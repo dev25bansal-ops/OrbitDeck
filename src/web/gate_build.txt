@@ -132,9 +132,19 @@ dist/assets/LineChart-Du3HK-tv.js                         351.44 kB │ gzip:   
 dist/assets/QualificationCertificateModal-CIYSPHNS.js     407.44 kB │ gzip:   132.48 kB
 dist/assets/three-vendor-DlaHcZKJ.js                      968.94 kB │ gzip:   259.36 kB
 
-[32m✓ built in 2.70s[39m
+[32m✓ built in 10.22s[39m
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+[PLUGIN_TIMINGS] Your build spent 86% of 10.2s inside plugin hooks (8.8s).
+Measured inside the callback, so queue time is excluded and time the callback itself awaited is not:
+  - vite:prepare-out-dir renderStart (61%, 6.2s, 1 call)
+  - @tailwindcss/vite:generate:build transform (12%, 1.2s, 1 call)
+Those rows are 73% of the build; the rest of the 86% is below.
+Not measurable — 2 hooks whose calls overlap, so elapsed time covers work other calls were doing. Profile with `node --cpu-prof`:
+  - vite:asset load (9 calls)
+  - vite:worker-import-meta-url transform (6 calls)
+See https://rolldown.rs/reference/InputOptions.checks#plugintimings for more details.
+
