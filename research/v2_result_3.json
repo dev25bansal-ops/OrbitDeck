@@ -1,0 +1,201 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "Checked every named APAC entity directly (Saber sitemap=64 URLs, Satrec training page, Axelspace HRMOS postings, Synspective careers, NuSpace sitemap+education page, Inovor, LatConnect60 news, KARI/KARIST, PhilSA programs, JAXA Tsukuba, ispace) plus GMV's full A-Z catalog (SimCraft/Lyra/Hifly characterized) and arXiv searches (SmallSatSim etc.) - all are either turnkey ops, classroom/OJT training, engineering sims, or research prototypes. Caveat: absence of evidence after web search is weaker than proof; US/EU vendors beyond GMV not exhaustively swept.",
+   "verdict_from_this_dimension": "SUPPORTED BY ABSENCE IN APAC (not globally proven)"
+  },
+  {
+   "claim": "C2",
+   "evidence": "Bing/DDG returned CAPTCHA/junk for these queries, NTRS gave no figures, ESA Operations landing page has no stats, arXiv 'satellite anomalies' papers give no root-cause breakdown, Semantic Scholar permanently rate-limited. No NASA/ESA document asserting ~30% was located.",
+   "verdict_from_this_dimension": "UNVERIFIED"
+  },
+  {
+   "claim": "C3",
+   "evidence": "No APAC or general source states operator onboarding duration or a measured effect of rehearsal infrastructure on it. Saber's own model (turnkey RSOC ops) implies some operators avoid the ramp entirely rather than compress it.",
+   "verdict_from_this_dimension": "UNVERIFIED"
+  },
+  {
+   "claim": "C4",
+   "evidence": "ISRO chief: 'India has to triple its satellites in orbit in next three years' (Economic Times/Business Standard, Jul 25 2025, headline-level only). The specific '50+ private satellites by 2027' figure and the INR 2-4 crore/year per-satellite team cost were not found in any fetched source.",
+   "verdict_from_this_dimension": "PARTIALLY SUPPORTED ADJACENTLY, CORE FIGURES UNVERIFIED"
+  },
+  {
+   "claim": "C5",
+   "evidence": "Zenodo API search returned open-access records: 'OPSSAT-AD - anomaly detection dataset for satellite telemetry' DOI 10.5281/zenodo.15108715 (CC BY 4.0, ~19.5 MB, segments.csv raw telemetry + labeled segments + notebooks, 8.5K downloads) and 'The OPS-SAT case: test dataset' DOI 10.5281/zenodo.10301862; paper arXiv:2407.04730 documents the benchmark; esa.int confirms the reentry dataset and OPS-SAT Space Lab researcher access.",
+   "verdict_from_this_dimension": "CONFIRMED"
+  }
+ ],
+ "dimension": "Asia-Pacific satellite operations training/simulation landscape",
+ "findings": [
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Satrec Initiative (Korea)",
+   "relevance_to_orbitdeck": "CONFIRMED LEAD validated: a real commercial APAC training product line exists, but it is human-instructor/OJT capability transfer, not a software rehearsal product; simulators appear only inside its MCS ground-software feature list (page/22), not as a standalone training simulator.",
+   "status": "CONFIRMED",
+   "url": "https://www.satreci.com/page/23",
+   "what": "Advertises 'Satellite Technology Training' as one of three product lines (with Satellite Systems and Ground Systems). Three components: (1) tailored Training Courses for Satellite Systems spanning mission analysis to ground station operation plus post-launch CAL/VAL; (2) On-the-Job Training (OJT) - engineers teach design/manufacture/test/operation to build partner in-house capability; (3) Launch & Early Operation and In-orbit Commissioning technical support. Target customers: industry partners seeking self-standing satellite development capability. No simulators mentioned on the training page; no durations or prices published."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Satrec Initiative Ground Systems (MCS)",
+   "relevance_to_orbitdeck": "Simulator exists as an engineering/validation tool inside a ground software suite - a different category from operator FDIR rehearsal; strengthens C1 by showing APAC simulators target software V&V, not human training.",
+   "status": "CONFIRMED",
+   "url": "https://www.satreci.com/page/22",
+   "what": "Its Mission Control System (MCS) software lists Satellite Control, Flight Dynamics, Mission Planning, Data Management, and a 'Satellite Simulator' among features; IRPS covers image receiving/processing. The simulator is a component of MCS, not a standalone training product."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "KARI / KARIST (Korea)",
+   "relevance_to_orbitdeck": "Government capacity-building, not commercial; no simulator/rehearsal component described. Not a competitor to a commercial rehearsal product but evidence APAC operators currently rely on short classroom programs.",
+   "status": "CONFIRMED",
+   "url": "https://www.kari.re.kr/eng/contents/129",
+   "what": "KARI runs 'International Space Training (KARIST)': a free annual two-week program since 2010 for young professionals from developing/emerging space nations; 336 trainees from 36 countries as of 2022. Curriculum shares Korea's space technology knowledge/lessons learned (e.g., 2019 UNOOSA joint session on disaster-management applications); no detailed course catalog published."
+  },
+  {
+   "date_of_info": "2026-08-25 (sitemap); Commander release 2026-07-20",
+   "entity": "Saber Astronautics (Australia)",
+   "relevance_to_orbitdeck": "HIGH-PRIORITY lead largely DISPROVEN as a training seller: current Saber sells software and outsourced flying, not operator courses. Its Pre-flight 'procedure rehearsal' language is the single closest marketing overlap found in APAC - but it means testing the spacecraft/procedures before launch, not rehearsing humans on faults.",
+   "status": "CONFIRMED",
+   "url": "https://www.saberastro.com/service-overview",
+   "what": "Full sitemap crawl (64 URLs) finds NO operator training courses or training services anywhere on saberastro.com. Products: SBMS (space battle management, 3000+ users), Commander (mission control software, released 20 Jul 2026), RSOC (turnkey 24/7 ops flown by Saber's own operators in US+Australia, '33 tons' claimed under operation). Services: Mission Design, Pre-flight ('command-loop validation...pass planning, PROCEDURE REHEARSAL, and OPERATOR READINESS' - the only rehearsal wording found, referring to spacecraft pre-launch testing), Diagnostics (ML telemetry profiling, platinum service). No prices anywhere. PIGI (Predictive Interactive Ground-station Interface) is legacy command-and-control software first used live in 2014; current site brands this line as Commander."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Saber Astronautics - SACT exercise role",
+   "relevance_to_orbitdeck": "Military exercise leadership, not a commercial operator-rehearsal product; shows Saber participates in readiness exercises using live sensors rather than selling rehearsal tooling.",
+   "status": "CONFIRMED",
+   "url": "https://www.saberastro.com/pr/2020-08-26_pacific-sact",
+   "what": "Saber led the Pacific cell of US Space Force 'Sprint Advanced Concept Training' (SACT) exercises from its Sydney RSOC (2020-2022 per Wikipedia; NZ Defence Force took over lead 2023). Live-data readiness wargame, not a course."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Axelspace (Japan)",
+   "relevance_to_orbitdeck": "Job-posting evidence: GRUS operator readiness is built via internal engineering simulators and CONOPS authoring - exactly the manual, non-commercialized path OrbitDeck would productize. No external training offering.",
+   "status": "CONFIRMED",
+   "url": "https://hrmos.co/pages/axelspace/jobs",
+   "what": "All 18 job postings reviewed. AOCS Engineer/Manager roles include building/improving a high-fidelity AOCS simulator (space environment, attitude/orbit dynamics, sensor/actuator models) and executing initial on-orbit ops; Small Satellite PM defines on-orbit CONOPS and operation procedures; Ground System Development PM leads ground system dev+ops and CONOPS formulation. NO posting mentions training new operators or onboarding programs."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Synspective (Japan)",
+   "relevance_to_orbitdeck": "SAR fleet operator hires exist but no training/simulator signals in titles or listing text; constellation ops treated as internal function.",
+   "status": "CONFIRMED",
+   "url": "https://careers.synspective.com/",
+   "what": "50 open positions reviewed; includes Systems Engineer (Mission Control) in Data Production Dept and V&V test engineer. Listing page mentions no operator training, simulators, or procedures content. Employee blog includes one satellite-operations-engineer post (cloud tech) and a generic onboarding-program culture post."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "ispace Japan",
+   "relevance_to_orbitdeck": "No evidence of customer/operator training products from ispace Japan; lunar ops are run in-house.",
+   "status": "REPORTED",
+   "url": "https://www.ispace-inc.com/company/",
+   "what": "Tokyo HQ address listed (Nihonbashi Honcho M-SQUARE) but company/careers/news pages contain no description of a Tokyo mission control center, operator training, or simulation. News feed instead shows ispace-U.S. opened a Colorado Mission Control Center (Sep 2024). Mission pages cover HAKUTO-R M1/M2 landers (both landing attempts lost contact)."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "JAXA Tsukuba Space Center",
+   "relevance_to_orbitdeck": "No evidence JAXA has commercialized satellite operations training; Tsukuba's public-facing offer is tours/exhibits. Claim of commercialized JAXA ops training remains UNVERIFIED/unsupported.",
+   "status": "CONFIRMED",
+   "url": "https://visit-tsukuba.jaxa.jp/",
+   "what": "Public-facing Tsukuba presence is the Space Dome exhibition hall, paid guided facility tours by advance reservation, and events - a museum/visitor destination. Satellite control operations and astronaut training functions are not described there; no commercial/paid training courses for companies found. Internal HTV-X operational training (2022, JAXA human-spaceflight blog) is government activity."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Innospace (Korea)",
+   "relevance_to_orbitdeck": "Launch vehicle startup; no evidence of satellite-operator training products. English site unreachable so cannot fully rule out, but nothing surfaced in extensive coverage.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=Innospace+HANBIT+Korea",
+   "what": "Launch vehicle startup: HANBIT-TLV suborbital test flight succeeded Mar 2023; Hanbit-Nano commercial debut failed Dec 2025 with relaunch planned Nov 2026; engine tests through Jun 2026; Nova Scotia spaceport LOI Mar 2026. Corporate site innospace.kr refused connection; no training products found in any coverage."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "NuSpace (Singapore)",
+   "relevance_to_orbitdeck": "Only Singapore player advertising education/training found, but it is unfinished marketing copy aimed at students/professionals generally - no operations-rehearsal substance visible.",
+   "status": "CONFIRMED",
+   "url": "https://nuspace.sg/solutions/education/",
+   "what": "Operates NuLIoN LoRaWAN IoT nanosatellite constellation (launched on PSLV-C56, Jul 2023) and offers Satellite-as-a-Service (design/build/test/launch, AIT, rideshares). Site states it provides 'education/training courses'; the Education page targets 'secondary schools, universities and professionals' but is otherwise placeholder lorem ipsum - no curriculum, no simulators, no ops training detail."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Inovor Technologies (Australia)",
+   "relevance_to_orbitdeck": "Turnkey operator-included model like Saber RSOC; no training product. Reduces (but does not eliminate) demand-side need if customers outsource ops entirely.",
+   "status": "CONFIRMED",
+   "url": "https://inovor.com.au/",
+   "what": "Adelaide smallsat manufacturer offering turnkey missions 'from designing satellites...through to operations, and the launch.' Missions include Kanyini, SpIRIT, SWIFT OPTUS-1, MARSAT. No training or standalone ground segment offering mentioned."
+  },
+  {
+   "date_of_info": "2026-05-21 to 2026-08-20",
+   "entity": "LatConnect60 (Australia)",
+   "relevance_to_orbitdeck": "Fast-growing APAC constellation operator = potential future customer profile; no training/simulation product from them.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=LatConnect60",
+   "what": "Perth-based SWIR imaging constellation developer: 100-satellite network plan (Aviation Week May 2026), up to US$20M growth round (Via Satellite May 2026), expansion into Malaysia/UAE, Transcelestial optical network selected Aug 2026, Gilmour bus deal Nov 2024, Dragonfly imagers Jan 2025. No training or ops-rehearsal offering mentioned in any headline scanned (23 items)."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Rocket Lab ground segment",
+   "relevance_to_orbitdeck": "Ground-stations-as-a-service competitor for attention but no operator-training/rehearsal product evidenced in accessible sources.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=Rocket+Lab+ground+station+satellite+operators+services",
+   "what": "rocketlabcorp.com blocks fetching (403). News scan shows Global Ground Network offered as streamlined ground station service (KSAT partnership Aug 2024), lunar ground station services (2019), Viasat data-relay demo (Mar 2024). No mention of customer operator training in any headline."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "PhilSA (Philippines)",
+   "relevance_to_orbitdeck": "National-capability training is data-use oriented, not spacecraft FDIR/ops rehearsal; no commercial product here.",
+   "status": "CONFIRMED",
+   "url": "https://philsa.gov.ph/programs/",
+   "what": "Programs list includes SIICaP (Space Information Infrastructure Capacity Building - monthly webinars/hackathons/workshops/short courses mostly on EO/geospatial data), SIKAP+ (know-how promotion/training), ECRADLE (university CubeSat R&D), NNESTS (nationwide educational satellite ground stations), ACCESS Nanosat, InDUS3US. No dedicated satellite operations or FDIR training course listed."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "BRIN (Indonesia)",
+   "relevance_to_orbitdeck": "Could not verify any BRIN microsatellite ops training; leave as gap rather than assume.",
+   "status": "UNVERIFIED",
+   "url": "https://brin.go.id/",
+   "what": "Homepage is generic news/agenda portal with no satellite program content reachable in this scan; deeper organization pages returned 404s."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "GMV (global comparator, Spain)",
+   "relevance_to_orbitdeck": "Strongest global adjacent found: simulation exists but is aimed at validating SOFTWARE, and Lyra manages procedure artifacts - neither rehearses humans against faults in an interactive 3D environment. Supports C1's plausibility while defining the competitive boundary.",
+   "status": "CONFIRMED",
+   "url": "https://www.gmv.com/en/products/simcraft",
+   "what": "GMV SimCraft: 'fully configurable simulator designed to facilitate thorough validation of mission control centers (MCCs)' and ground segment apps; low-code scenario config; CCSDS SLE/CORTEX modules; explicitly agnostic to actual mission operations - a software-validation tool, not operator training. GMV Lyra: 'platform for satellite operations preparation' = secure authoring/validation/lifecycle management of operational PROCEDURES; no training/rehearsal of people. Hifly = complete solution for satellite operations (MCC suite)."
+  },
+  {
+   "date_of_info": "2024-06-24",
+   "entity": "ESA OPS-SAT telemetry availability",
+   "relevance_to_orbitdeck": "Directly validates C5: real labeled satellite telemetry is openly downloadable for model validation, though it is curated benchmark datasets (~19.5 MB) rather than a complete continuous telemetry archive.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/15108715",
+   "what": "OPSSAT-AD anomaly-detection benchmark dataset is PUBLIC on Zenodo (DOI 10.5281/zenodo.15108715, CC BY 4.0, published Jun 2024): segments.csv raw OPS-SAT telemetry (19 MB), labeled segment features, generator/modeling notebooks, baselines from 30 ML algorithms; code at github kplabs-pl/OPS-SAT-AD. Companion 'The OPS-SAT case: test dataset' also open (10.5281/zenodo.10301862). Paper: arXiv 2407.04730. ESA also hosts an OPS-SAT reentry dataset and free OPS-SAT Space Lab experimenter access (opssat.esa.int); mission ended May 2024."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Academic landscape (arXiv)",
+   "relevance_to_orbitdeck": "Academia builds sims for autonomy algorithms, not human FDIR rehearsal; zero commercial browser-based rehearsal platforms surfaced in scholarly scans.",
+   "status": "CONFIRMED",
+   "url": "http://export.arxiv.org/api/query?search_query=all:%22OPS-SAT%22&max_results=20",
+   "what": "Searches for satellite operator-training simulators return only research prototypes: SmallSatSim (MuJoCo close-proximity ops toolkit with configurable failure models, open-source, 2026), RL digital-twin works (2025 Small Satellite Conference et al.), OPSSAT-AD benchmark. Zero hits for 'mission operations'+rehearsal; zero commercial products."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Operator-error ~30% statistic (claimed NASA/ESA attribution)",
+   "relevance_to_orbitdeck": "C2 remains unverified; the concept note should either cite the actual study behind it or soften/remove the figure.",
+   "status": "UNVERIFIED",
+   "url": "https://ntrs.nasa.gov/search?q=human%20error%20mission%20operations",
+   "what": "Multiple attempts (Bing EN-forced queries, DuckDuckGo lite, NTRS search, ESA Operations pages, arXiv anomaly-cause papers, Semantic Scholar - persistently rate-limited 429) found NO source attributing ~30% of mission-impacting anomalies to operator error."
+  },
+  {
+   "date_of_info": "2026-07-25",
+   "entity": "India private satellite growth figures (C4)",
+   "relevance_to_orbitdeck": "Directionally supportive of a growing Indian operator market, but the specific 50+ by 2027 count and INR 2-4 crore/yr/satellite staffing cost need primary sourcing (IN-SPACe/EY reports) before use.",
+   "status": "UNVERIFIED",
+   "url": "https://news.google.com/rss/search?q=India+private+satellites+IN-SPACe+2027",
+   "what": "No source found for '50+ private satellites by 2027' or 'INR 2-4 crore/year per satellite for a 5-person 24/7 ops team'. Adjacent confirmed headline: ISRO chief said India must triple satellites in orbit within three years (Economic Times/Business Standard, Jul 2025); Skyroot targets monthly Vikram launches from 2027."
+  }
+ ],
+ "gaps": "(1) Semantic Scholar API was rate-limited (HTTP 429) on every attempt including after waits - literature verification of the 30% operator-error figure and operator-onboarding-duration studies could not be completed; retry off-peak or with an API key. (2) Search engines degraded: DuckDuckGo hard-CAPTCHA'd both html and lite endpoints; Bing served localized irrelevant results (Chinese/Japanese/Indian content) for most aerospace queries even with ensearch/cc/setlang parameters, so discovery leaned heavily on Google News RSS and direct company-site crawls. (3) Blocked/unreachable properties: rocketlabcorp.com (403), spaceanddefense.io and lotfourteen.com.au (403), satreci.co.kr Korean site (self-signed cert), innospace.kr (connection refused), vnsc.org.vn (cert error), saberastronautics.com (wrong domain - correct is saberastro.com), latconnect60.com DNS-failed (site may be down or renamed; relied on 23 news headlines). (4) Pricing absent everywhere: Satrec training, Saber services, GMV products publish no prices - any price claims in the concept note must come from interviews, not web. (5) PIGI status ambiguous: Wikipedia names PIGI as Saber's command-and-control product (2012, live 2014), but the live saberastro.com now brands the mission-control line 'Commander' (released Jul 2026); whether PIGI is still sold, and whether any legacy PIGI training existed historically, could not be confirmed from the current site (no training URLs in its 64-page sitemap). (6) Not reached despite effort: Vietnam VNSC MicroDragon/NanoDragon ops training, Indonesia BRIN LAPAN-heritage satellite org pages (404s), Rocket Lab ground-segment product detail pages (403), Satrec training customer list (the DongA Aug 2025 'passing on know-how' interview was unreachable via redirect), JAXA J-SPARC commercialization pipeline details. (7) C3 (6-12 months vs 8-10 weeks) found no supporting source anywhere in this scan - treat as internal estimate unless a named customer study can be cited."
+}

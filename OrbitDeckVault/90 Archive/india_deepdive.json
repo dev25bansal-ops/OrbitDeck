@@ -1,0 +1,185 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "Fetched GMV's space page (gmv.com/en/sectors/space): OST Suite 'web-based tools supporting mission-critical operations' (ESA Columbus), Columbus Desktop Trainer, orbitSIM interactive 3D ISS visualization, Ka-band antenna trainer on ESOC SIMULUS, mission simulators for Copernicus/EarthCARE — all desktop/institutional, none browser-based FDIR rehearsal for private operators. Searches for commercial browser-based FDIR rehearsal platforms returned nothing relevant.",
+   "verdict_from_this_dimension": "PLAUSIBLE — no contradicting product found, but absence cannot be proven with available search endpoints; important adjacent products exist"
+  },
+  {
+   "claim": "C2",
+   "evidence": "Semantic Scholar search found qualitative literature (Fuller 2002 'Crew Resource Management in Satellite Operations'; Burk 2012 'Avoiding Human Error in Mission Operations: Cassini Flight Experience'; Mitchell et al. 2025 Ergonomics in Design on reducing human error in satellite ops) but abstracts withheld and NO percentage statistic in any accessible source.",
+   "verdict_from_this_dimension": "UNVERIFIED — the ~30% figure could not be traced to any NASA/ESA source"
+  },
+  {
+   "claim": "C3",
+   "evidence": "No source found quantifying satellite-operator onboarding duration or rehearsal-driven compression. Related signal: Melville et al. 2025 IEEE Aerospace 'A Review of Automation in Small Satellite Operations' argues automation reduces operational burden/errors, but gives no onboarding timeline.",
+   "verdict_from_this_dimension": "UNVERIFIED — both the 6-12 month baseline and 8-10 week reduction lack any located source"
+  },
+  {
+   "claim": "C4",
+   "evidence": "Count side: Wikipedia/eoPortal say Pixxel plans 24 commercial sats (NOT 36); Allied Orbits constellation satellite count undisclosed; Jio 1,600-LEO approval (Business Standard Jul 17 2026) is long-horizon; ISRO chief 'triple satellites in orbit in next three years' (ET Jul 25 2025). Cost side: PayScale India Aerospace Engineer avg Rs 709,572/yr, range Rs 1.07-30L (187 profiles, fetched 2026-08-26); ISRO scientists leaving for better PRIVATE-sector pay (News18 Jul 16 2026) implies private salaries are elevated but still far below Rs 40L average. A realistic 5-person loaded team is roughly Rs 0.6-1.5 crore/yr, and one team typically flies a fleet, so '/satellite' pricing double-counts. INR 2-4 Cr/yr/satellite is not supported by located salary data.",
+   "verdict_from_this_dimension": "PARTIAL — '50+ private satellites by 2027' unverified though directionally plausible; INR 2-4 crore/yr/satellite for a 5-person team is CONTRADICTED by salary benchmarks"
+  },
+  {
+   "claim": "C5",
+   "evidence": "arXiv 2407.04730 (Ruszczak et al. 2024): 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' releases OPSSAT-AD, an AI-ready annotated telemetry benchmark from the ESA mission. Wikipedia (OPS-SAT): launched Dec 18 2019, deorbited May 22 2024; first ESA mission controllable by the public over the internet. Caveat: mission ended May 2024 — data is historical/static, useful for model validation but not live rehearsal data.",
+   "verdict_from_this_dimension": "CONFIRMED — with the nuance that OPS-SAT concluded in May 2024"
+  }
+ ],
+ "dimension": "India market deep-dive — private satellite operations (counts, regulation, market size, ops costs, funding, competing training offerings)",
+ "findings": [
+  {
+   "date_of_info": "Wikipedia table current to Aug 2025; eoPortal Apr 2022 updated post-Aug 2025",
+   "entity": "Pixxel",
+   "relevance_to_orbitdeck": "Core India prospect: 6 operational Fireflies today, 24 planned — a live constellation ops customer; the concept note's '36-sat plan' is NOT corroborated (sources consistently say 24)",
+   "status": "CONFIRMED",
+   "url": "https://en.wikipedia.org/wiki/Pixxel ; https://www.eoportal.org/satellite-missions/pixxel",
+   "what": "9 satellites launched total: 3 demonstrators (Shakuntala/TD2 Apr 2022, Anand/TD1 Nov 2022) + 6 commercial Fireflies (Firefly 1-3 on Transporter-12 Jan 14 2025; Firefly 4-6 Aug 26 2025 on SpaceX NAOS mission). Constellation PLAN per Wikipedia and eoPortal is 24 commercial satellites (six Fireflies 2025 + eighteen more by 2026, next batch named 'Honeybees'), NOT 36. Total raised $95M (Series B ext $24M Dec 2024, M&G Catalyst/Glade Brook). Shakuntala reached end-of-life after ~620 days."
+  },
+  {
+   "date_of_info": "Aug 12-14, 2025 and Jan 21, 2026",
+   "entity": "Pixxel — national EO constellation win",
+   "relevance_to_orbitdeck": "Creates a multi-startup shared-fleet ops environment in India — direct demand signal for standardized ops rehearsal",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=Allied+Orbits+constellation+satellites+IN-SPACe (via domain-b.com, Moneycontrol, Economic Times headlines)",
+   "what": "Selected by IN-SPACe (Aug 2025) to lead India's first private EO constellation under PPP; leads 'Allied Orbits' consortium which signed a Rs 1,200-crore pact with IN-SPACe on Jan 21, 2026 (bid at zero cost to government); final approval stated by Jitendra Singh Aug 13, 2026. Satellite count/timeline not disclosed in headlines."
+  },
+  {
+   "date_of_info": "May-Jul 2026 (events); Aug 10, 2026 (acquisition)",
+   "entity": "GalaxEye",
+   "relevance_to_orbitdeck": "Strongest validation anecdote available: India's flagship private satellite lost months after launch amid an anomaly-response crisis; also proves ops-talent consolidation via the StarOps acquisition",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=GalaxEye+Drishti+lost+contact+solar+storm (Moneycontrol, The Hindu, TOI, ET, NDTV headlines Jul 7 2026; acquisition headlines Aug 10 2026)",
+   "what": "Launched Mission Drishti May 3, 2026 — billed world's first OptoSAR (optical+SAR) and India's heaviest private satellite (IIT-Madras-incubated; AIT by Ananth Technologies). Tracker 'tumbling' alarm mid-May 2026 (founder denied). Lost contact July 7, 2026 after solar/geomagnetic storm; recovery assessed unlikely; building 2 replacement OptoSAR satellites, 2 launches within 24 months. Acquired Bengaluru spacecraft-engineering firm StarOps Aug 10, 2026 to internalize satellite engineering. Series A Rs 44 cr Mar 13, 2026."
+  },
+  {
+   "date_of_info": "Jan 2025 - Feb 2026; product catalog fetched Aug 2026",
+   "entity": "Digantara",
+   "relevance_to_orbitdeck": "SCOT/SSA covers the see-the-problem layer (conjunction/track anomalies like Drishti's), not crew training/FDIR rehearsal — leaves OrbitDeck lane open but shows SSA adjacency",
+   "status": "CONFIRMED",
+   "url": "https://digantara.co.in ; https://news.google.com/rss/search?q=Digantara+SCOT (SpaceNews, TechCrunch, ET headlines)",
+   "what": "SCOT (Space Camera for Object Tracking) launched Jan 14, 2025 on Transporter-12 — India's first homegrown commercial space-surveillance satellite; commissioned Mar 8, 2025. Raised $50M Dec 16, 2025 (SpaceNews/TechCrunch), expanding from SSA toward missile-defense tech. Partnerships: ArianeGroup (Feb 2025, space traffic management), Telespazio/Intella (Aug 2025), Singapore DSTA (Feb 2026). Product families on site: PRISM/PULSE/SKYGATE (hardware), LOCUS/IRIS (data), STARS/MAP (analytics), AIRA (intelligence). No mission-ops training or simulation product listed."
+  },
+  {
+   "date_of_info": "Site fetched Aug 2026; news Jul 2024 - Jun 2026",
+   "entity": "Dhruva Space (missing from concept note)",
+   "relevance_to_orbitdeck": "Most likely early OrbitDeck customer/partner: runs its own missions plus hosts university/inexperienced operator teams via GSaaS and Polar Access-1 — exactly the audience needing rehearsal before pass support",
+   "status": "CONFIRMED",
+   "url": "https://www.dhruvaspace.com ; https://news.google.com/rss/search?q=%22Dhruva+Space%22 (The Hindu, ET, YourStory headlines)",
+   "what": "Full-stack Hyderabad company. Satellite platforms: P-DoT (TRL9), P-30 / P-30_HPS hosted-payload (TRL9), P-Nu upcoming (ISRO IMS-1 bus tech transfer), Solis/Solis+. Deployers DSOD-1U/3U/6U flown on PSLV (plus 12U/16U variants). IN-SPACe-authorized Ground Station as a Service (Jul 2024): 1.4m VHF/UHF up to 11m S/X/Ka tri-band antennas; Swedish Space Corp and Infostellar network partnerships. Missions: Thybolt (PSLV-C54), LEAP-TD (POEM-3), LEAP-1 first commercial mission on Falcon 9 (~Aug 2025, India-Australia), Polar Access-1 enabling 10 university missions on PSLV in 2026 (CGUSAT-1, LACHIT-1 etc.), LEAP-2 upcoming. Rs 105 cr central backing for 500 kg-class platform (May 14, 2026). ICEYE full-stack partnership Jun 17, 2026. Pre-Series B $6M Nov 29, 2025."
+  },
+  {
+   "date_of_info": "May-Aug 2026",
+   "entity": "Azista BST Aerospace",
+   "relevance_to_orbitdeck": "Adds to the pool of Indian private satellite owner-operators beyond the concept note's list",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=%22Azista%22 (ThePrint, CNBC TV18, News18 headlines)",
+   "what": "Hyderabad-backed firm built a satellite reported to track foreign assets in space (coverage May 6, 2026); partnership with Suhora to enhance satellite-data capabilities (News18, Aug 22, 2026)."
+  },
+  {
+   "date_of_info": "Dec 2024 - Jul 2025",
+   "entity": "Ananth Technologies",
+   "relevance_to_orbitdeck": "Established private AIT/ops player — potential channel partner or customer for ops training",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search (The Hindu Dec 4 2024; Business Standard Jul 5 2025)",
+   "what": "First private company authorized to provide GSO communication satellite services (Dec 4, 2024); launching India's first private satellite broadband service (Jul 5, 2025); carried out AIT of GalaxEye's Drishti (May 5, 2026 coverage)."
+  },
+  {
+   "date_of_info": "May 2025 (latest activity found)",
+   "entity": "Kawa Space",
+   "relevance_to_orbitdeck": "Imagery/geo-intel player rather than satellite operator; weaker fit for OrbitDeck",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=%22Kawa+Space%22 (The New Indian Express, News18, India Today May 2025)",
+   "what": "Thiruvananthapuram-founded imagery startup whose satellite imagery was used to verify strikes during Operation Sindoor (May 2025). Most recent funding coverage dates to 2019 (Vijay Shekhar Sharma investment). No new satellite announcements found 2025-26."
+  },
+  {
+   "date_of_info": "Jun 2026",
+   "entity": "SatSure",
+   "relevance_to_orbitdeck": "Data/analytics layer, not an operator; indirect relevance only",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=SatSure (Reuters, ET, Safran press Jun 2026)",
+   "what": "Safran strategic GEOINT partnership for India (Jun 22, 2026); won $2.6M grant from IN-SPACe Technology Adoption Fund for AI-powered Earth observation models (Jun 11, 2026). Partner on Dhruva ecosystem."
+  },
+  {
+   "date_of_info": "Mar-Jul 2026",
+   "entity": "Bellatrix Aerospace",
+   "relevance_to_orbitdeck": "Propulsion/VLEO supplier, not an ops-training buyer; ecosystem health signal",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=%22Bellatrix+Aerospace%22 (Reuters, Entrackr, outlookbusiness headlines)",
+   "what": "$20M pre-Series B led by Cactus Partners (Mar 27-28, 2026; ~Rs 107 cr per Entrackr); reportedly in talks for up to $100M Series B (Jul 30, 2026); VLEO mission partnership with Korea's TelePIX (Jun 2026); MoUs with Bharat Electronics for VLEO tech (Mar 2026); targeting 5x revenue jump as production scales (ET Jul 10, 2026)."
+  },
+  {
+   "date_of_info": "Mar 2025 - Aug 2026",
+   "entity": "TakeMe2Space",
+   "relevance_to_orbitdeck": "Closest Indian entity touching 'space mission experience for non-experts', but consumer/education-oriented — no professional FDIR rehearsal offering found; validates white space while defining its boundary",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=%22TakeMe2Space%22 (TOI, ThePrint, India Today, analyticsindiamag headlines)",
+   "what": "Hyderabad startup: Rs 5.5 cr pre-seed (Seafund, Mar 2025) for MOI-1 'India's first AI lab in space'; rents orbital compute at ~$2/minute ('space cybercafe', India Today Jan 11, 2026); $5M seed led by Chiratae Ventures for orbital data centre (Jan 8, 2026); MOI-1a switched from failed PSLV-C62 to SpaceX Falcon 9 (Apr-May 2026); BlueBlocks school CubeSat payload built by students (Mar 2025). Education/student angle exists but no operator-training simulator product found."
+  },
+  {
+   "date_of_info": "Jul-Aug 2026",
+   "entity": "IN-SPACe authorizations (cumulative)",
+   "relevance_to_orbitdeck": "Regulatory pipeline real and accelerating; 450+ startups but only ~52 entities actually authorized — OrbitDeck's addressable operator base is these dozens plus hundreds preparing",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=IN-SPACe+authorisations+granted (ET/ThePrint Aug 12 2026; ANI Jul 22 2026; DD News Jul 23 2026)",
+   "what": "113 authorisations granted to 52 non-government entities (Jitendra Singh, Aug 12, 2026); ANI separately reported 130 authorizations with India's private space sector crossing 450 startups (Jul 22, 2026); 17-18 startups hold nods for space activities; private investment crossed $618M (Jul 2026). Figures differ across sources depending on metric/date."
+  },
+  {
+   "date_of_info": "Apr 2023 - Aug 2026",
+   "entity": "Indian Space Policy 2023 implementation",
+   "relevance_to_orbitdeck": "Policy plumbing exists but no comprehensive Space Activities Act yet — ops/compliance workflows (including anomaly response and re-entry) are being defined now, a window for OrbitDeck to become standard practice",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=IN-SPACe (Times of India, Live Law, India Today headlines)",
+   "what": "Policy released Apr 2023; Norms/Guidelines/Procedures issued May 2024. Since then: Starlink authorized (Jul 2025), SES satellites approved (Jul 2025), Thaicom approved (Dec 2024), Reliance Jio approval for 1,600-satellite LEO network (Jul 17, 2026), Grahaa nanosatellite approval (Nov 2025); first-ever re-entry rules requiring IN-SPACe approval for planned re-entry (Jul 29-30, 2026); 10+ ISRO technologies transferred to private firms (Jul-Aug 2025); Satellite Bus-as-a-Service call (Apr 2025); common testing facilities in Gujarat/Tamil Nadu (May 2026). Live Law: 'India's Space Law Vacuum' — comprehensive legislation still absent (Aug 2, 2026)."
+  },
+  {
+   "date_of_info": "Oct 2025 - Aug 2026",
+   "entity": "India space economy $44B-by-2033 target",
+   "relevance_to_orbitdeck": "Market-size claim in concept note remains officially current as of Aug 2026",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=India+space+economy+%2444+billion (DD News Oct 8 2025; Times of India Mar 18 2025; TV BRICS Aug 24 2026)",
+   "what": "Target still current: reiterated by minister Jitendra Singh at India Mobile Congress (Oct 8, 2025), attributed to FICCI-EY-Isro decadal report (Times of India, Mar 18, 2025), repeated as recently as Aug 24, 2026 (TV BRICS); parallel '$40-45 bn over a decade' formulation appeared Aug 14, 2026. $100B-by-2040 aspiration also still cited (Financial Express, Aug 11, 2026). Backed by Cabinet-cleared Rs 1,000-cr startup VC fund (Mar 2025) and IN-SPACe technology fund (Feb 2025)."
+  },
+  {
+   "date_of_info": "PayScale data fetched Aug 26, 2026; attrition coverage Jul 2026",
+   "entity": "Ops-cost sanity check (salaries)",
+   "relevance_to_orbitdeck": "C4's cost math appears inflated: a 5-person 24/7 ops team plausibly costs ~Rs 0.6-1.5 crore/yr fully loaded, and teams operate fleets (amortizing across many satellites), so 'Rs 2-4 crore/year/satellite' likely overstates by ~2-4x",
+   "status": "CONFIRMED",
+   "url": "https://www.payscale.com/research/IN/Job=Aerospace_Engineer/Salary ; https://news.google.com/rss/search?q=ISRO+scientists+leaving (Livemint/News18 Jul 2026)",
+   "what": "PayScale: Aerospace Engineer India average Rs 709,572/yr (~7.1 lakh), total-pay range Rs 1.07L-Rs 30L, 90th percentile Rs 30L/yr (187 profiles). AmbitionBox/Naukri role pages were unreachable (403/timeouts/ECONNRESET across ~6 attempts). Press context: 100+ ISRO scientists quit citing low salaries vs private-sector opportunities (Livemint/News18/Outlook, Jul 16-18, 2026) — private pays above ISRO Pay-Level-10 but no evidence Indian sat-ops engineers command Rs 40L+ averages implied by the claim's upper bound."
+  },
+  {
+   "date_of_info": "Dec 2025 - Aug 2026",
+   "entity": "Indian spacetech funding 2025-2026",
+   "relevance_to_orbitdeck": "Funding environment recovered sharply in 2025-26; deep-tech VCs (Speciale, Artha) actively deploying into space — viable investor profile for OrbitDeck; Blume/Micelio spacetech deals NOT found in this period's feeds",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=spacetech+funding+India (BW Businessworld Jul 29 2026; Entrackr; YourStory headlines)",
+   "what": "Sector: India spacetech funding hit ~$200M in 2025 (BW Businessworld, Jul 29, 2026) after a 55% drop in 2024 (Reuters, Jan 6, 2025). Funds: Speciale Invest closed Fund III at Rs 600 cr target (Aug 12, 2025) and launched Rs 1,400-cr Growth Fund II (Dec 18, 2025); Artha Select Fund closed Rs 432 cr (Aug 18, 2025); Riceberg $20M deeptech/space fund (Jan 2025); Unicorn India third fund toward Rs 1,200 cr incl. space (Aug 2025). Deals: Digantara $50M (Dec 2025), Dhruva $6M pre-Series B (Nov 2025), GalaxEye Rs 44 cr Series A (Mar 2026), Bellatrix $20M pre-Series B (Mar 2026), Agnikul $17M at ~$500M valuation (Nov 2025), InspeCity $5.6M (May 2025), Xovian $2.5M (Aug 2025), Inbound Aerospace $1M (Speciale-led, Jul 2025). Micelio's visible 2025-26 cheques were EV/deeptech (StrideGreen, Moonrider), none spacetech found."
+  },
+  {
+   "date_of_info": "Page fetched Aug 26, 2026",
+   "entity": "Competing training/simulation offerings (global adjacency)",
+   "relevance_to_orbitdeck": "Confirms professional-grade ops TRAINING simulators exist but are desktop, institution-built, ISS/large-mission oriented — nothing found matching 'browser-based 3D FDIR rehearsal for private smallsat operators'",
+   "status": "CONFIRMED",
+   "url": "https://www.gmv.com/en/sectors/space",
+   "what": "GMV sells hifly/fleet satellite-ops software (controls ~40% of global telecom launches) plus OST Suite (web-based tools for mission-critical ops, used on ESA's Columbus), Columbus Desktop Trainer (configurable ops-training simulator), orbitSIM (interactive 3D ISS/Columbus visualization), a Ka-band antenna trainer on ESOC SIMULUS framework, and mission simulators for Copernicus Sentinel-1/5P and EarthCARE."
+  },
+  {
+   "date_of_info": "Paper 2024; mission ended May 2024",
+   "entity": "OPS-SAT public telemetry (basis of claim C5)",
+   "relevance_to_orbitdeck": "C5 holds: public annotated OPS-SAT telemetry benchmark exists for model validation — but dataset is static/historical (mission deorbited May 2024), so it supports model validation rather than live rehearsal data",
+   "status": "CONFIRMED",
+   "url": "https://arxiv.org/abs/2407.04730 ; https://en.wikipedia.org/wiki/OPS-SAT",
+   "what": "OPS-SAT (ESA) launched Dec 18, 2019, deorbited May 22, 2024; first CubeSat operated directly by ESA and first ESA mission controllable by the public over the internet. The 'OPSSAT-AD' benchmark (arXiv 2407.04730, Ruszczak/Kotowski/Evans/Nalepa 2024) publishes an AI-ready, ground-truth-annotated real-telemetry dataset from OPS-SAT, created explicitly because previously no public annotated satellite-telemetry datasets existed; evaluated with 30 supervised/unsupervised ML baselines."
+  },
+  {
+   "date_of_info": "Jan 2026",
+   "entity": "PSLV-C62 launch failure (ecosystem risk context)",
+   "relevance_to_orbitdeck": "Demonstrates Indian private payloads already face mission shocks — strengthens need-for-rehearsal narrative and affects customer pipeline timing",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=%22TakeMe2Space%22 (India Today, ThePrint, ETV Bharat Jan 2026)",
+   "what": "PSLV-C62 failed around Jan 11-14, 2026, destroying payloads including TakeMe2Space's MOI-1a path and Eos Anvesha; affected startups shifted to SpaceX Falcon 9 rideshare."
+  }
+ ],
+ "gaps": "(1) AmbitionBox and Naukri salary pages repeatedly failed (HTTP 403, 60s timeouts, ECONNRESET across ~6 attempts) — India-specific satellite-operations salary distribution rests on one PayScale profile set (aerospace engineer, n=187) plus qualitative press; the C4 cost refutation is directional, not precise. (2) DuckDuckGo HTML was CAPTCHA-walled on every attempt; Bing frequently returned irrelevant results for niche queries, so the competitive-landscape sweep (C1) relied on Google News RSS + direct site fetches — a dedicated global product audit (Ansys/AGI, Siemens, Rocket Lab, LOFT Orbital, Kayhan) could not be completed. (3) The '~30% operator error' statistic (C2) was not traceable to any NASA/ESA primary source; Fuller 2002 and Burk 2012 abstracts were publisher-withheld. (4) Onboarding-duration benchmarks (C3: 6-12 months) found no source at all. (5) Pixxel's '36-satellite plan' in the concept note conflicts with Wikipedia AND eoPortal (both say 24 commercial; CEO's Dec 2023 statement: six in 2025 + eighteen more by 2026) — correct to 24 unless a newer company statement exists (pixxel.space itself 403'd). (6) Allied Orbits constellation satellite count and launch schedule undisclosed in headline-level coverage. (7) Blume Ventures and Micelio 2025-26 spacetech deals did not surface in news feeds (may exist but unverified). (8) Digantara product detail (PRISM/LOCUS/STARS etc.) came from nav-level fetch only; sub-product pages not inspected. (9) Exact current count of Indian private satellites in orbit (basis for C4's 50+-by-2027) not found in any fetched source."
+}

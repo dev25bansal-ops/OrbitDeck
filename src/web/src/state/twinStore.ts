@@ -1,0 +1,694 @@
+/**
+ * ENH-01 (2026-09-09): twinStore — module-singleton owner of the digital-twin
+ * tick pipeline, replacing the 10 Hz context-wide setState in
+ * useSatelliteState (which re-rendered every mounted component ten times per
+ * second, defeating React.memo via fresh object identity).
+ *
+ * ENH-03 (2026-09-09): the twin + ticker no longer live here. They moved into
+ * the twin transport (`../sim/twinTransport.ts`): a physics Web Worker on
+ * real browsers (mission clock off the main thread; tab throttling and GC no
+ * longer distort dt) or the identical main-thread SatelliteDigitalTwin when
+ * workers are unavailable (jsdom/vitest, legacy) — the determinism suites
+ * keep running against the class directly. This store now:
+ *   - consumes 10 Hz snapshot pushes from the transport (tick, ring buffer,
+ *     1 Hz history sampling all happen here off the raw stream),
+ *   - forwards mutations (faults, commands, acks) via the transport,
+ *   - keeps the exact same subscription/version/signature surface for the
+ *     slice hooks — components notice nothing except a smoother clock.
+ *
+ * Design (unchanged from ENH-01):
+ *  - `version` bumps on every tick/mutation; selectors compare cached
+ *    *signatures* (string fingerprints of the fields they render) so a
+ *    component only re-renders when its visible data actually changed.
+ *  - Throttled tiers (`subscribeThrottled`) serve coarse DOM surfaces at 4 Hz.
+ *  - The interval is ref-counted (start/stop) so StrictMode double-mount
+ *    leaves exactly one ticker (now: one worker ticker).
+ *  - The public surface of useSatelliteState (20+ fields) is preserved by the
+ *    adapter hook.
+ */
+import { SCENARIO_LIBRARY } from '../scenarios/scenarioLibrary';
+import { FDIRScenario, SatelliteState, AlarmItem, AARRecord, SpacecraftModel, DEFAULT_AAR_BASELINE } from '../types/satellite';
+import type { MissionEvent } from '../sim/branchSimulator';
+import { TelemetrySnapshot } from '../components/replay/TelemetryReplayBar';
+import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
+import { resolveScenarioFault } from '../scenarios/faultRouting';
+import { showToast } from '../utils/toast';
+import { audioManager } from '../utils/audioManager';
+import { getTwinTransport, TwinTransport } from '../sim/twinTransport';
+import { SatelliteDigitalTwin } from '../sim/physicsEngine';
+import { loadScenarioPacks } from '../services/scenarioPackService';
+// ENH-07: multiplayer room integration. Mirrors and remote effects land in the
+// SAME store render path as local telemetry (single render path for local and
+// remote truth); the host relay streams this store's snapshots to the room.
+import {
+  onMirrorState,
+  onHostCommand,
+  onRemoteEffect,
+  onRoomError,
+  sendHostState,
+} from '../services/socketService';
+import { normalizeFaultType } from '@shared/faultNames';
+// ADV-03: spoken alarm callouts — the watcher diffs fresh alarm lists; the
+// service owns capability/mute/once-only semantics.
+import { voiceIO } from '../services/voiceIOService';
+
+const TICK_MS = 100;
+const HISTORY_SAMPLE_EVERY_N_TICKS = 10; // 1 Hz presentation history
+const HISTORY_CAP = 120; // H-2 fix: bounded presentation history
+/** ADV-01: journal cap — 5k events ≈ a multi-hour session of fault drills.
+ *  Oldest events fall off; branching accuracy degrades only for forks older
+ *  than the retained window. */
+const MISSION_EVENTS_CAP = 5000;
+
+export interface TwinSnapshot {
+  /** Monotonic counter bumped on every tick or store mutation. */
+  version: number;
+  /** Latest render snapshot from the twin (fresh identity per tick). */
+  state: SatelliteState;
+  /** Latest alarm list (fresh from the twin each tick). */
+  alarms: AlarmItem[];
+  /** 1 Hz presentation history for the replay bar. */
+  history: TelemetrySnapshot[];
+  /** Live/replay mode; when false, tick-driven render updates pause. */
+  isLive: boolean;
+  /** Replay seek index into `history`. */
+  playbackIndex: number;
+}
+
+type Listener = (snap: TwinSnapshot) => void;
+
+class TwinStore {
+  readonly ringBuffer: TelemetryRingBuffer;
+  /** Underlying transport (worker or main-thread twin). */
+  readonly transport: TwinTransport;
+  /** Compatibility handle (instructor panel, campaign, tests): the
+   *  transport-backed mutation surface in SatelliteDigitalTwin's call shapes.
+   *  NOT a general state access — read state from snapshots (getLastState /
+   *  useSyncExternalStore slices). `executeCommand` is async (worker RPC). */
+  readonly twin: {
+    injectFault: (f: string, i: number) => void;
+    clearAllFaults: () => void;
+    executeCommand: (cmd: string, params?: Record<string, unknown>) => Promise<{ success: boolean; message: string }>;
+    acknowledgeAlarm: (id: string) => void;
+    setSpacecraftModel: (m: SpacecraftModel) => void;
+    /** Last pushed alarm list (snapshot-sourced). */
+    getAlarms: () => AlarmItem[];
+  };
+
+  private snap: TwinSnapshot;
+  private listeners = new Set<Listener>();
+  private tickerCount = 0;
+  private lastState: SatelliteState;
+  private tickCounter = 0;
+  private scenarioList: FDIRScenario[] = SCENARIO_LIBRARY;
+  private activeScenario: FDIRScenario = SCENARIO_LIBRARY[0];
+  private scenarioRunId = 0;
+  private aarRecord: AARRecord | null = null;
+  private missionEventSeq = 0;
+  private aarListeners = new Set<Listener>();
+  private scenarioListeners = new Set<Listener>();
+  private startupFaultTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsubscribeSnapshots: () => void;
+  // ── ADV-01: mission-event journal (deterministic branching) ─────────────
+  /** Chronological record of every fault/command mutation on THIS console.
+   *  Replayable as a timeline — the counterfactual engine reconstructs the
+   *  twin's fault state at any history frame from it. Bounded to avoid
+   *  unbounded growth over multi-hour sessions. */
+  private missionEvents: MissionEvent[] = [];
+  // ── ENH-07: multiplayer room state ───────────────────────────────────────
+  /** True while THIS console streams mirrors to the room (host seat). */
+  private hosting = false;
+  /** True while THIS console renders mirrored state from a host. */
+  private following = false;
+  /** Teardown for the room listeners (single room connection per tab). */
+  private unsubscribeRoom: (() => void) | null = null;
+
+  constructor() {
+    this.ringBuffer = new TelemetryRingBuffer(600, 32);
+    this.transport = getTwinTransport();
+
+    // Seed the store with the twin's initial nominal state so consumers never
+    // see undefined before the first snapshot (≤100 ms after ticker start).
+    // enableLiveFeeds:false — this instance is ONLY a shape seed; the live
+    // feed poller belongs to the transport's twin.
+    this.snap = {
+      version: 1,
+      state: new SatelliteDigitalTwin(undefined, { enableLiveFeeds: false }).getState(),
+      alarms: [],
+      history: [],
+      isLive: true,
+      playbackIndex: 0,
+    };
+    this.lastState = this.snap.state;
+
+    // ENH-03: the snapshot stream IS the tick pipeline now.
+    this.unsubscribeSnapshots = this.transport.onSnapshot(({ state, alarms, missionStartMs }) => {
+      // ADV-03: spoken callouts only for the LOCAL twin's alarms. While
+      // FOLLOWING a host, this console's local twin is a private bystander —
+      // announcing its alarms over the followed mission is wrong; the
+      // mirrored host alarms announce via the mirror ingest path below.
+      this.ingestSnapshot(state, alarms, missionStartMs, !this.following);
+    });
+
+    // Compatibility proxy (instructor panel, campaign orchestrator, tests):
+    // same call shapes as SatelliteDigitalTwin for the mutation surface.
+    this.twin = {
+      injectFault: (f, i) => this.injectFault(f, i),
+      clearAllFaults: () => this.clearAllFaults(),
+      executeCommand: (cmd, params) => this.executeCommand(cmd, params),
+      acknowledgeAlarm: (id) => this.acknowledgeAlarm(id),
+      setSpacecraftModel: (m) => this.handleSelectSpacecraft(m),
+      getAlarms: () => this.snap.alarms,
+    };
+
+    // ENH-04: layer instructor-authored server packs over the bundled library at
+    // boot. Fire-and-forget — the bundled library renders immediately and packs
+    // hot-merge when the fetch resolves (server offline = no-op, never blocks).
+    void this.refreshScenarioPacks();
+
+    // ENH-07: room listeners are subscribed ONCE at boot (fire-and-forget —
+    // nothing touches the socket until a room modal connects/joins).
+    this.unsubscribeRoom = this.bindRoomListeners();
+  }
+
+  // ── ENH-07: multiplayer room integration ─────────────────────────────────
+  /** Subscribe the store to the room event surface (mirror stream, host
+   *  commands, remote effects, room errors). No-ops until a socket exists. */
+  private bindRoomListeners(): () => void {
+    const unsubs = [
+      // Follower ingest: the SAME ingestSnapshot path as local physics, so
+      // alarms/history/ring buffer stay consistent and every slice hook
+      // re-renders identically. Single-writer rule: this runs ONLY when not
+      // hosting (a host ignores its own echoed mirrors by construction — the
+      // gateway never sends mirror_state back to the host seat).
+      onMirrorState(({ state, alarms }) => {
+        if (!this.following || this.hosting) return;
+        try {
+          this.ingestSnapshot(state as SatelliteState, alarms as AlarmItem[]);
+        } catch {
+          // A malformed/foreign snapshot must never wedge the follower UI.
+        }
+      }),
+      // Host applies intents from other seats. Vocabulary is normalized via
+      // the shared fault table (unknown names fall back — the twin no-ops
+      // unsupported strings); commands go through the same async execute path
+      // as the local terminal.
+      onHostCommand(async (cmd) => {
+        if (cmd.kind === 'inject') {
+          const fault = normalizeFaultType(cmd.faultType) ?? 'RW2_BEARING_DEGRADATION';
+          this.injectFault(fault, cmd.intensity ?? 1);
+        } else if (cmd.kind === 'clear') {
+          this.clearAllFaults();
+        } else if (cmd.kind === 'command') {
+          if (cmd.commandName) await this.executeCommand(cmd.commandName, cmd.parameters);
+        }
+      }),
+      // Server RBAC events (instructor seated at a second console): the
+      // gateway relays after role checks; the HOST applies them against its
+      // twin. Non-host seats toast — and ADV-01 journals the room-level
+      // mutation so a follower's debrief reconstructs the room's real fault
+      // timeline (mirror snapshots alone carry no event record).
+      onRemoteEffect((effect) => {
+        if (!this.hosting) {
+          showToast(
+            effect.type === 'anomaly'
+              ? `[Room] ${effect.by} injected ${effect.faultType}`
+              : `[Room] ${effect.by} uplinked ${effect.commandName}`,
+            'info'
+          );
+          if (effect.type === 'anomaly') {
+            this.journalEvent('inject', {
+              faultType: normalizeFaultType(effect.faultType) ?? effect.faultType,
+              intensity: effect.intensity ?? 1,
+              label: `[Room] ${effect.by}: ${effect.faultType}`,
+            });
+          } else {
+            this.journalEvent('command', {
+              commandName: effect.commandName,
+              parameters: effect.parameters,
+              label: `[Room] ${effect.by}: ${effect.commandName}`,
+            });
+          }
+          return;
+        }
+        if (effect.type === 'anomaly') {
+          const fault = normalizeFaultType(effect.faultType) ?? 'RW2_BEARING_DEGRADATION';
+          this.injectFault(fault, effect.intensity);
+        } else {
+          void this.executeCommand(effect.commandName, effect.parameters);
+        }
+      }),
+      onRoomError((err) => {
+        if (err.code === 'RATE_LIMITED' || err.code === 'VALIDATION_ERROR') return; // noisy; logged by the service
+        showToast(`[Room] ${err.message ?? err.code ?? 'room error'}`, 'warning');
+      }),
+    ];
+    return () => unsubs.forEach((u) => u());
+  }
+
+  /** Enable HOST mode: this console's 10 Hz snapshots stream to the room. */
+  startHosting = (): void => {
+    if (this.hosting) return;
+    this.hosting = true;
+    this.following = false;
+    // Session-state listener is registered by the room modal; mirrors use the
+    // subscription core so each push also carries the current snapshot.
+    this._mirrorPush = (snap: TwinSnapshot): void => {
+      if (!this.hosting) return;
+      sendHostState({
+        state: snap.state as unknown,
+        alarms: snap.alarms as unknown,
+        missionTimeSeconds: snap.state.missionTimeSeconds,
+        from: 'host',
+        ts: Date.now(),
+      });
+    };
+    this.listeners.add(this._mirrorPush);
+  };
+  private _mirrorPush: Listener | null = null;
+
+  /** Disable HOST mode (seat released on the gateway by disconnect, or by
+   *  another seat claiming hosting — first mirror wins). */
+  stopHosting = (): void => {
+    this.hosting = false;
+    if (this._mirrorPush) {
+      this.listeners.delete(this._mirrorPush);
+      this._mirrorPush = null;
+    }
+  };
+  isHosting = (): boolean => this.hosting;
+
+  /** Enable FOLLOW mode: render mirrored snapshots from the room's host. */
+  startFollowing = (): void => {
+    this.following = true;
+    this.hosting = false;
+    if (this._mirrorPush) {
+      this.listeners.delete(this._mirrorPush);
+      this._mirrorPush = null;
+    }
+  };
+
+  /** Disable FOLLOW mode: back to local physics. */
+  stopFollowing = (): void => {
+    this.following = false;
+  };
+  isFollowing = (): boolean => this.following;
+
+  // ── snapshot ingest (the old tick body, fed by the transport) ─────────────
+  /** ADV-01: the twin's pinned epoch from the transport's snapshot stream.
+   *  Mirrors (follower seats) do not carry it; the last locally-seen epoch is
+   *  kept so history frames stay self-describing for the debrief. */
+  private missionEpochMs: number | null = null;
+  private ingestSnapshot = (state: SatelliteState, alarms: AlarmItem[], missionStartMs?: number, announceAlarms = true): void => {
+    this.lastState = state;
+    if (typeof missionStartMs === 'number' && Number.isFinite(missionStartMs)) {
+      this.missionEpochMs = missionStartMs;
+    }
+    // ADV-03: spoken alarm annunciation (diffing + mute/once-only inside the
+    // service; a no-op while annunciation is off). announceAlarms=false
+    // suppresses the LOCAL twin's alarms on follower seats (bystander twin).
+    if (announceAlarms) voiceIO.observeAlarms(alarms);
+
+    // M-6 fix carried over: RW1/RW2 currents recorded, not hardcoded.
+    const rw1 = state.reactionWheels.find((w) => w.id === 1);
+    const rw2 = state.reactionWheels.find((w) => w.id === 2);
+    this.ringBuffer.push(state.missionTimeSeconds, [
+      state.altitudeKm,
+      state.latitudeDeg,
+      state.longitudeDeg,
+      state.attitude.ratesDegS[0],
+      state.attitude.ratesDegS[1],
+      state.attitude.ratesDegS[2],
+      rw1 ? rw1.currentDrawAmps : 0.42,
+      rw2 ? rw2.currentDrawAmps : 0.38,
+      rw2 ? rw2.temperatureC : 24.1,
+      state.battery.busVoltageV,
+      state.battery.stateOfChargePct,
+      state.propulsion.tankPressureBar,
+    ]);
+
+    this.tickCounter += 1;
+    let history = this.snap.history;
+    if (this.snap.isLive && this.tickCounter % HISTORY_SAMPLE_EVERY_N_TICKS === 0) {
+      const snapshot: TelemetrySnapshot = {
+        timeSec: state.missionTimeSeconds,
+        timestamp: new Date().toTimeString().split(' ')[0],
+        missionStartMs: this.missionEpochMs ?? undefined,
+        state,
+        isAlarmActive: state.activeAlarmsCount > 0,
+      };
+      history = [...history, snapshot];
+      if (history.length > HISTORY_CAP) history = history.slice(history.length - HISTORY_CAP);
+    }
+
+    if (this.snap.isLive) {
+      this.commit({ state, alarms, history });
+    } else if (history !== this.snap.history) {
+      // Paused: only history keeps sampling; the render state stays frozen.
+      this.commit({ history });
+    }
+  };
+
+  // ── subscription core ─────────────────────────────────────────────────────
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  /** Coarse surfaces (viewer HUD): notify at most every `minIntervalMs`. */
+  subscribeThrottled = (listener: Listener, minIntervalMs: number): (() => void) => {
+    let lastSent = 0;
+    let pending: number | null = null;
+    const wrapped: Listener = (snap) => {
+      const now = Date.now();
+      if (now - lastSent >= minIntervalMs) {
+        lastSent = now;
+        listener(snap);
+      } else if (pending === null) {
+        pending = window.setTimeout(() => {
+          pending = null;
+          lastSent = Date.now();
+          listener(this.snap);
+        }, minIntervalMs - (now - lastSent));
+      }
+    };
+    this.listeners.add(wrapped);
+    return () => {
+      if (pending !== null) window.clearTimeout(pending);
+      this.listeners.delete(wrapped);
+    };
+  };
+
+  getSnapshot = (): TwinSnapshot => this.snap;
+
+  /** Immutably replace the snapshot and notify every subscriber. */
+  private commit(patch: Partial<TwinSnapshot>): void {
+    this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 };
+    for (const l of this.listeners) l(this.snap);
+  }
+
+  // ── ticker lifecycle (ref-counted; StrictMode-safe) ───────────────────────
+  startTicker = (): void => {
+    this.tickerCount += 1;
+    if (this.tickerCount === 1) this.transport.startTicker();
+  };
+
+  stopTicker = (): void => {
+    this.tickerCount = Math.max(0, this.tickerCount - 1);
+    if (this.tickerCount === 0) this.transport.stopTicker();
+  };
+
+  /** Startup scenario fault (the old hook's 1500 ms mount effect).
+   *  Idempotent: re-arming cancels the previous timer. */
+  armStartupFault = (): void => {
+    this.disarmStartupFault();
+    this.startupFaultTimer = setTimeout(() => {
+      this.startupFaultTimer = null;
+      this.injectFault('RW2_BEARING_DEGRADATION', 1.0);
+    }, 1500);
+  };
+
+  disarmStartupFault = (): void => {
+    if (this.startupFaultTimer) {
+      clearTimeout(this.startupFaultTimer);
+      this.startupFaultTimer = null;
+    }
+  };
+
+  // ── ADV-01: mission-event journal ───────────────────────────────────────
+  /** Journal one mutation stamped with the LIVE twin's mission clock
+   *  (this.lastState — updated by every transport snapshot even while the
+   *  replay view is paused, so a mutation applied during replay is never
+   *  back-dated to the replayed frame). Remote commands and scenario faults
+   *  flow through these journaling wrappers too. */
+  private journalEvent(kind: MissionEvent['kind'], detail: Partial<MissionEvent>): void {
+    const partial = {
+      seq: ++this.missionEventSeq,
+      kind,
+      atMissionTimeSeconds: this.lastState.missionTimeSeconds,
+      wallClockMs: Date.now(),
+      ...detail,
+    };
+    const ev: MissionEvent = {
+      ...partial,
+      label:
+        detail.label ??
+        (kind === 'command'
+          ? partial.commandName ?? 'command'
+          : partial.faultType ?? kind),
+    };
+    this.missionEvents.push(ev);
+    if (this.missionEvents.length > MISSION_EVENTS_CAP) {
+      this.missionEvents = this.missionEvents.slice(this.missionEvents.length - MISSION_EVENTS_CAP);
+    }
+  }
+
+  /** ADV-01: journal access for the debrief — chronological mutation record. */
+  getMissionEventJournal = (): readonly MissionEvent[] => this.missionEvents;
+  /** ADV-01: fork-frame picker source (1 Hz presentation history). */
+  getHistory = (): TelemetrySnapshot[] => this.snap.history;
+
+  // ── scenario / lifecycle actions ──────────────────────────────────────────
+  handleSelectSpacecraft = (model: SpacecraftModel): void => {
+    this.transport.setSpacecraftModel(model);
+    this.ringBuffer.clear();
+    // ADV-01: new spacecraft = new mission context; the journal is the old
+    // run's timeline and must not seed the new run's counterfactuals.
+    this.missionEvents = [];
+    this.missionEventSeq = 0;
+    // ADV-03: new mission context — re-enable spoken alarms for the new run
+    // (fault alarm ids are stable strings, so once-only tracking must reset).
+    voiceIO.resetSpokenAlarms();
+    // The reset snapshot (fresh nominal state) arrives within one tick; until
+    // then keep the last known state rather than fabricating fields.
+    this.tickCounter = 0;
+    this.commit({ alarms: [], history: [] });
+    this.notifyScenario();
+  };
+
+  handleSelectScenario = (sc: FDIRScenario): void => {
+    this.activeScenario = sc;
+    this.scenarioRunId += 1;
+    // ADV-01: a scenario restart is a new run — reset BOTH halves of the
+    // branch-source state together (journal AND history). The old asymmetry
+    // (journal cleared, history kept) let the debrief offer stale frames from
+    // the previous run against the new run's journal — silently wrong forks.
+    this.transport.clearAllFaults();
+    this.missionEvents = [];
+    this.missionEventSeq = 0;
+    this.commit({ history: [] });
+    // ADV-03: scenario restart = new run; re-enable spoken alarms (stable
+    // fault-alarm ids would otherwise suppress the restarted run entirely).
+    voiceIO.resetSpokenAlarms();
+    const resolved = resolveScenarioFault(sc);
+    if (resolved.declaredFaultType) {
+      showToast(
+        `Scenario fault type '${resolved.declaredFaultType}' is not supported — injecting ${resolved.fault} instead.`,
+        'warning'
+      );
+    }
+    // ADV-01: the scenario's defining fault journals like any inject (the
+    // journaling wrapper, not the raw transport) so the debrief's baseline
+    // reconstruction sees the run's own fault.
+    this.injectFault(resolved.fault, resolved.intensity);
+    this.notifyScenario();
+  };
+
+  handleAddCustomScenario = (newSc: FDIRScenario): void => {
+    this.scenarioList = [newSc, ...this.scenarioList];
+    this.handleSelectScenario(newSc);
+  };
+
+  handleRestartScenario = (): void => {
+    this.handleSelectScenario(this.activeScenario);
+    this.setAarRecord(null);
+  };
+
+  /** ENH-03: command execution is async (worker RPC). The transport pushes a
+   *  fresh snapshot right after applying the command, so alarms refresh
+   *  immediately after the promise resolves. */
+  executeCommand = async (cmd: string, params?: Record<string, unknown>): Promise<{ success: boolean; message: string }> => {
+    const result = await this.transport.executeCommand(cmd, params);
+    if (result.success) {
+      this.journalEvent('command', { commandName: cmd, parameters: params ?? {}, label: cmd });
+    }
+    return result;
+  };
+
+  acknowledgeAlarm = (id: string): void => {
+    this.transport.acknowledgeAlarm(id);
+  };
+
+  injectFault = (fault: string, intensity: number): void => {
+    this.transport.injectFault(fault, intensity);
+    this.journalEvent('inject', { faultType: fault, intensity, label: fault });
+  };
+
+  clearAllFaults = (): void => {
+    this.transport.clearAllFaults();
+    this.journalEvent('clear', { label: 'Clear all faults' });
+  };
+
+  // ── escape hatches (API compatibility; the old hook exposed raw setters) ─
+  /** Write-through state override (paused/replay tooling; no live caller). */
+  overrideState = (state: SatelliteState): void => {
+    this.commit({ state });
+  };
+
+  overrideAlarms = (alarms: AlarmItem[]): void => {
+    this.commit({ alarms });
+  };
+
+  overrideHistory = (history: TelemetrySnapshot[]): void => {
+    this.commit({ history });
+  };
+
+  setScenarioList = (next: FDIRScenario[]): void => {
+    this.scenarioList = next;
+    this.notifyScenario();
+  };
+
+  /**
+   * ENH-04: hot-reload server-persisted instructor packs on top of the bundled
+   * library. Called at boot and after every authoring-studio publish. Pack
+   * scenarios are appended (never replacing the deterministic base), and invalid
+   * packs toast their errors instead of being silently dropped.
+   */
+  refreshScenarioPacks = (): Promise<void> => {
+    return loadScenarioPacks().then(({ scenarios, invalid }) => {
+      // Deterministic base + every valid pack scenario (deduped by scenario id
+      // so a re-published pack replaces its earlier compile, not duplicates it).
+      const byId = new Map<string, FDIRScenario>(SCENARIO_LIBRARY.map((s) => [s.id, s]));
+      for (const packScenario of scenarios) byId.set(packScenario.id, packScenario);
+      this.scenarioList = [...byId.values()];
+      this.notifyScenario();
+      if (invalid.length) {
+        const detail = invalid.map((p) => `${p.id}: ${p.errors[0]}`).join('; ');
+        showToast(`Scenario packs loaded with ${invalid.length} invalid pack(s) — ${detail}`, 'warning');
+      } else if (scenarios.length) {
+        showToast(`${scenarios.length} instructor scenario pack(s) hot-loaded into the library.`, 'success');
+      }
+    });
+  };
+
+  /** Sets the active scenario WITHOUT the restart semantics (no runId bump,
+   *  no fault injection) — use handleSelectScenario for the full action. */
+  setActiveScenario = (sc: FDIRScenario): void => {
+    this.activeScenario = sc;
+    this.notifyScenario();
+  };
+
+  // ── replay / live mode ────────────────────────────────────────────────────
+  setIsLive = (live: boolean): void => {
+    if (this.snap.isLive === live) return;
+    if (live) {
+      // Returning to live: request a fresh push from the twin NOW (both
+      // transports respond synchronously or within one task) so the render
+      // state re-syncs immediately, as the old in-store implementation did.
+      this.commit({ isLive: true });
+      this.transport.requestSnapshot();
+    } else {
+      this.commit({ isLive: false });
+    }
+  };
+
+  handleSeek = (index: number): void => {
+    const h = this.snap.history;
+    if (!this.snap.isLive && h[index]) {
+      this.commit({ playbackIndex: index, state: h[index].state });
+    } else {
+      this.commit({ playbackIndex: index });
+    }
+  };
+
+  // ── scenario/selector surfaces (stable identity between mutations) ───────
+  getScenarioList = (): FDIRScenario[] => this.scenarioList;
+  getActiveScenario = (): FDIRScenario => this.activeScenario;
+  getScenarioRunId = (): number => this.scenarioRunId;
+  /** Latest twin state (last snapshot). For imperative readers. */
+  getLastState = (): SatelliteState => this.lastState;
+
+  subscribeScenario = (listener: Listener): (() => void) => {
+    this.scenarioListeners.add(listener);
+    return () => this.scenarioListeners.delete(listener);
+  };
+  private notifyScenario(): void {
+    for (const l of this.scenarioListeners) l(this.snap);
+  }
+
+  // ── AAR record (rare mutation, own listener set) ─────────────────────────
+  /** H-3/C-4 fix carried over verbatim: build the AAR from REAL run metrics.
+   *  Scoring model (documented in the AAR UI):
+   *  100 base − 0.5×(elapsed − expert, clamped ≥0) − 10×rejectedCommands
+   *  − 5×incompleteSteps + health bonus scaled from live globalHealth (0–15). */
+  handleScenarioComplete = (timing?: {
+    elapsedSeconds: number;
+    stepCompletions: number[];
+    rejectedCommands: number;
+  }): void => {
+    audioManager.playRecoverySuccess();
+
+    const s = this.lastState;
+    const elapsed = Math.max(1, Math.round(timing?.elapsedSeconds ?? 0));
+    const stepsDone = timing?.stepCompletions.length ?? this.activeScenario.steps.length;
+    const totalSteps = this.activeScenario.steps.length;
+    const rejected = timing?.rejectedCommands ?? 0;
+    const expert = DEFAULT_AAR_BASELINE.expert_time_seconds;
+    const avgOperator = DEFAULT_AAR_BASELINE.average_operator_time_seconds;
+
+    const timePenalty = Math.max(0, 0.5 * (elapsed - expert));
+    const incompletePenalty = 5 * Math.max(0, totalSteps - stepsDone);
+    const rejectionPenalty = 10 * rejected;
+    const healthBonus = (s.globalHealth / 100) * 15;
+    const score = Math.round(
+      Math.max(0, Math.min(100, 100 - timePenalty - incompletePenalty - rejectionPenalty + healthBonus))
+    );
+
+    const status: AARRecord['status'] =
+      stepsDone < totalSteps ? 'Mission Impaired'
+      : s.globalHealth < 60 ? 'Mission Impaired'
+      : 'Recovered';
+
+    const record: AARRecord = {
+      scenarioId: this.activeScenario.id,
+      scenarioTitle: this.activeScenario.title,
+      startTime: Date.now() - elapsed * 1000,
+      endTime: Date.now(),
+      durationSeconds: elapsed,
+      status,
+      score,
+      reactionTimeSeconds: timing?.stepCompletions[0] ?? elapsed,
+      stepsCompleted: stepsDone,
+      totalSteps,
+      hesitationCount: rejected,
+      mistakes: rejected > 0 ? [`${rejected} telecommand${rejected > 1 ? 's' : ''} rejected during procedure`] : [],
+      seniorBaselineComparison: {
+        expertTimeSeconds: expert,
+        averageOperatorTimeSeconds: avgOperator,
+        userTimeSeconds: elapsed,
+      },
+      telemetryLogCount: this.ringBuffer.getCount(),
+      subsystemIntegrityPcts: {
+        adcs: s.reactionWheels.reduce((acc, w) => acc + (w.isActive ? w.health : 0), 0) / Math.max(1, s.reactionWheels.filter(w => w.isActive).length),
+        eps: s.battery.status === 'critical' ? 55 : s.battery.cells.some(c => c.status === 'offline') ? 80 : 96,
+        thermal: s.thermalNodes.some(n => n.temperatureC > n.maxTempLimitC) ? 70 : 98,
+        comms: s.rf.carrierLock ? 100 : 60,
+      },
+    };
+    this.setAarRecord(record);
+  };
+
+  subscribeAar = (listener: Listener): (() => void) => {
+    this.aarListeners.add(listener);
+    return () => this.aarListeners.delete(listener);
+  };
+
+  setAarRecord = (record: AARRecord | null): void => {
+    this.aarRecord = record;
+    for (const l of this.aarListeners) l(this.snap);
+  };
+  getAarRecord = () => this.aarRecord;
+}
+
+export const twinStore = new TwinStore();
+export type { TwinStore };

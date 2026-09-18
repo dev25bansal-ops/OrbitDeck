@@ -1,0 +1,260 @@
+# OrbitDeck
+
+OrbitDeck is a browser-based satellite operations rehearsal platform for FDIR
+(Fault Detection, Isolation and Recovery) training. Trainees work at a mission-control
+console in front of an interactive 3D satellite twin; an instructor injects faults from
+a second seat, the trainee must detect, isolate and recover against a scenario
+checklist, and an after-action review scores the run against the scenario rubric.
+It is built by OrbitDeck Aerospace Technologies Pvt. Ltd. (pre-incorporation,
+DPIIT registration in process), Tamil Nadu, India.
+
+## The problem
+
+Small-satellite operators must staff mission control around the clock, but there is
+no cheap, safe way to rehearse failure response: flying hardware cannot be faulted on
+demand, and classical flight-controller training is a long classroom process. Human
+error accounted for 38% of the 1,580 in-flight anomalies reported across JPL's Voyager
+and Magellan missions (Bruno et al. 1993, NTRS 19940007062). OrbitDeck addresses the
+rehearsal gap: scenario drills run in a browser, faults are injected safely in
+software, and every run is measured and reviewed.
+
+## What is in the box (verified)
+
+- Browser 3D satellite twin — React 19 + React Three Fiber + three.js, with
+  fault-driven subsystem material states and a GPU capability probe that degrades
+  gracefully on software rasterisers.
+- 4 fault scenarios in a YAML DSL (`src/web/src/scenarios/library/`) plus a
+  10-scenario PSLV-C59 Proba-3 LEOP campaign (`src/campaigns/pslv-c59.yaml`) with a
+  recorded expert/average-operator baseline for after-action comparison.
+- IsolationForest anomaly detectors (100 trees) trained on NASA Telemanom channels
+  and ESA OPSSAT-AD segments, exported to ONNX and served in-browser via
+  onnxruntime-web; evaluation against the labeled test split is recorded in the
+  model metadata (`src/web/src/data/mlTrainedModelsMetadata.json`).
+- CCSDS Space Packet framing with CRC-16-CCITT verification in a packet inspector.
+- Multi-user instructor/trainee Socket.IO rooms with JWT auth (RS256 with HS256
+  fallback) and role-based command gating. ENH-07: the client room console
+  (Room button) wires this into the product — instructor/observer seats mint
+  rooms and inject/uplink through the RBAC-gated server events; any member
+  seat can HOST PHYSICS (its browser runs the authoritative twin and streams
+  10 Hz mirrors to the room) while other seats FOLLOW the mirrored stream.
+  Contract single-sourced in `src/shared/roomEvents.ts`.
+- ADV-01 deterministic counterfactual branching (Mission Debrief): fork a
+  "what-if" from any replay frame, edit the branch timeline (faults/clears/
+  telecommands from the shared vocabulary), and run it against a re-simulated
+  baseline with the deterministic physics (checkpoint/restore verified
+  against the determinism suite; runs in a one-off physics worker so the
+  console stays interactive). The branch timeline includes the mission's real
+  journaled events, so an empty edit means "do nothing different" and verdicts
+  compare what the operator changed — nothing else.
+- ADV-02 Mission Theater: the gateway journals room mutations (inject /
+  clear / uplink / host command / seat and host-seat changes) plus a 1 Hz
+  sample of the host mirror stream into a SHA-256 hash-chained session
+  journal sealed in true append order — any insertion, drop, or alteration is
+  detectable via `verifyJournalChain` (WebCrypto with a pure-JS SHA-256
+  fallback for non-secure contexts). `GET /api/rooms/:id/journal` serves the
+  evidence bundle to the mission's seats (membership-gated; journals survive
+  room teardown in a bounded in-memory archive — a gateway restart clears
+  them, in-memory v1); the Theater modal scrubs the recorded timeline with
+  event markers.
+- ADV-03 voice I/O co-pilot: spoken alarm callouts (opt-in toggle;
+  `speechSynthesis` announces each new unacknowledged alarm once, with the
+  severity prefix spoken naturally) and push-to-talk telecommand uplink
+  (hold the mic button or Shift+V). Recognition is constrained to the closed
+  flight-command grammar — free dictation is discarded, never executed. A
+  match is ambiguous only when a runner-up command is phonetically close;
+  those ask for a spoken "confirm" (confirmation words are deliberately
+  outside the grammar and resolve through the no-match path), and every
+  voice uplink executes through the same `executeCommand` path as the
+  keyboard (result toasts included). Voice is an input method, never a
+  bypass. Speech recognition is Chromium-first and English-only; where
+  unavailable the mic button degrades to an accessible disabled state while
+  spoken callouts remain available.
+- ADV-05 federated anomaly detection: real room-scoped rounds over the
+  multiplayer layer. Each seat trains on its own telemetry ring (L2-clipped,
+  privacy-noised weight deltas — never raw telemetry) and contributes to the
+  room's open round; the instructor/host closes the round and the gateway
+  aggregates with deterministic FedAvg (sorted-operatorId order — rounds
+  are bit-reproducible, asserted by tests; per-seat influence is capped at
+  median×4 sample weight) and signs the result into a round receipt (RS256
+  when the gateway has keypairs installed, HMAC-over-JWT-secret dev fallback
+  otherwise). Every seat sees the round accounting (who contributed, when,
+  sample counts). Retention is honest: only the latest receipt per room, and
+  receipts survive room teardown via a bounded archive (64 rooms, in-memory)
+  — capture a receipt at close time if you need it beyond that. The demo
+  global-aggregate path (4.3 panel → `POST /api/ml/federated/weightUpdate`)
+  still ships alongside; its honesty label remains "demo purposes only".
+  The round label is upgraded: authenticated participants, non-private
+  updates — still NOT formal differential privacy (no DP budget accounting);
+  formal DP is out of scope.
+- ADV-06 flight-tested packs: before an instructor publishes a scenario
+  pack, the authoring studio flight-tests it — a headless twin simulates the
+  declared fault at its declared onset/intensity and replays the procedure's
+  command snippets sequentially. A pack whose steps' telecommands are
+  rejected by the engine (or whose fault never crosses an alarm threshold at
+  the declared intensity, or whose procedure can't fit its time limits) is
+  rejected with the exact failing criterion; the publish flow requires a
+  passing flight test. Deterministic (fixed epoch, no harness RNG) and
+  time-bounded (sim cap + frozen-simulation watchdog — a pathological pack
+  cannot hang the modal); run in a one-off worker so the UI stays
+  interactive. Honest scope: "flight-tested" means the pack compiled and the
+  headless twin ran its procedure without a command rejection — not that a
+  human operator can execute it in tempo.
+- C++ digital-twin library (`src/models/twin`) with an `extern "C"` API and a
+  33-assertion verification harness run through CMake/CTest.
+- Tests: web unit suite (vitest, 36 files), server unit/integration suite (vitest,
+  16 files), 2 Playwright E2E
+  specs. CI workflow included (`.github/workflows/ci.yml`): typecheck, tests, build,
+  dist-parity and bundle-budget gates, plus a dataset-absent ML parity check.
+- Docker Compose deployment (nginx-served web + Node server, optional Redis).
+
+## Architecture
+
+Four layers, as defined in the build plan. Items marked *(planned)* are on the
+roadmap; everything else is implemented in this repository.
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│ L1  3D WEB FRONTEND (src/web)                                       │
+│     React 19 + React Three Fiber + three.js                         │
+│     MCC console · satellite twin viewport · alarms                  │
+│     FDIR checklist · AAR replay + certificate · CCSDS inspector     │
+│     ML anomaly monitor (onnxruntime-web) · space-weather HUD        │
+│     Socket.IO client · WebXR manager behind a capability probe      │
+├─────────────────────────────────────────────────────────────────────┤
+│ L2  SESSION & SCENARIO ORCHESTRATION (src/server)                   │
+│     Node.js + Express + Socket.IO rooms (instructor/trainee/        │
+│     observer) · JWT auth (RS256, HS256 fallback) · zod validation   │
+│     YAML scenario → fault-injection routing · rate limiting         │
+│     In-memory sessions, optional Redis (REDIS_URL) / Postgres       │
+├─────────────────────────────────────────────────────────────────────┤
+│ L3  DIGITAL TWIN ENGINE                                             │
+│     JS physics engine (src/web/src/sim/physicsEngine.ts) +          │
+│     C++ twin library (src/models/twin, extern "C", 100 Hz Euler,    │
+│     33-assertion verify harness)                                    │
+│     MATLAB/Simulink Production Server path: planned (Phase 2)       │
+├─────────────────────────────────────────────────────────────────────┤
+│ L4  TELEMETRY & CONTEXT                                             │
+│     Telemetry endpoints over public datasets (OPSSAT-AD, Telemanom; │
+│     503 with a clear error when datasets are not installed)         │
+│     Space weather: NOAA SWPC feeds (Kp, GOES X-ray, solar wind,     │
+│     F10.7) polled and cached server-side · satellite.js propagation │
+│     MQTT/Kafka + InfluxDB ingest: planned                           │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+## Quickstart (development)
+
+Prerequisites: Node 20+, npm. Python 3.12+ is only needed to retrain the ML
+detectors; Docker is optional.
+
+```bash
+# 1. Server (terminal 1)
+cd src/server
+cp .env.example .env        # then edit JWT_SECRET and TOKEN_REGISTRATION_SECRET
+npm install
+npm run dev                 # Express + Socket.IO on http://localhost:4000
+
+# 2. Web client (terminal 2)
+cd src/web
+npm install
+npm run dev                 # Vite dev server on http://localhost:5173
+```
+
+`JWT_SECRET` signs session tokens (HS256 by default; RS256 is used automatically if
+`JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY` are set). `TOKEN_REGISTRATION_SECRET` is required
+to mint instructor/observer tokens — without it the server issues trainee tokens only
+(fail-closed). See `docs/installation.md` for every variable and how to mint an
+instructor token.
+
+## Quickstart (Docker Compose)
+
+```bash
+JWT_SECRET=<random-256-bit> TOKEN_REGISTRATION_SECRET=<another-random> \
+  docker compose up
+# App:   http://localhost:8080   (nginx serves the SPA, proxies /api and /socket.io)
+# Health: http://localhost:8080/api/health
+# Optional Redis-backed sessions:
+JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
+  docker compose --profile full up
+```
+
+Both secrets are mandatory; compose refuses to start without them.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `src/web/` | Browser client: Vite + React 19 + R3F, FDIR console, 3D twin, ML monitor, AAR |
+| `src/server/` | Session gateway: Express + Socket.IO, auth, rooms, telemetry/space-weather endpoints |
+| `src/web/src/scenarios/library/` | Canonical runtime YAML fault scenarios (`01_ADCS-RW-001`, etc.) |
+| `src/scenarios/` | Reference/archived scenario templates |
+| `src/campaigns/` | PSLV-C59 Proba-3 campaign (YAML canonical + JSON copy) |
+| `src/models/ml/` | Python training pipeline (`train_on_real_data.py`), joblib models, ONNX exports |
+| `src/models/twin/` | C++ twin library, `extern "C"` header, `verify_twin.cpp` harness, CMakeLists |
+| `datasets/` | Downloaded public datasets (OPSSAT-AD, Telemanom, ESA-ADB) — not committed; see `datasets/LICENSE_NOTE.md` |
+| `.github/workflows/ci.yml` | CI: typecheck, both unit suites, campaign-parity, builds, dist-parity, bundle + asset budgets, ML parity |
+| `Dockerfile`, `docker-compose.yml` | Production-shaped two-service deployment (+ optional Redis profile) |
+| `OrbitDeckVault/` | Design and research vault (concept note, build plan, claims register, analyses) |
+| `docs/` | Submission documentation: stack, licences, installation, salient features |
+
+## Tests and verification
+
+| Suite | Command (from package root) | Expected |
+|---|---|---|
+| Web unit (vitest) | `cd src/web && npx vitest run` | 346 passed (36 files) |
+| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 163 passed (16 files) |
+| Browser E2E (Playwright) | `cd src/web && npx playwright test` | 2 specs (FDIR flow + perf gate) |
+| C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | 33 assertions, non-zero exit on any violation |
+
+Server tests must run with `--no-file-parallelism` because parallel workers collide
+on port 4000. The CI workflow runs both typechecks, both unit suites, both builds,
+a campaign-parity check (the runtime pslv-c59.json must match the canonical
+compiled copy), a dist-parity grep (the privileged-token fix must be present in
+the built output), a 700 KB bundle-budget gate on the largest web entry chunk,
+an 800 KB asset-budget gate on the largest public model file, and an ML parity job
+that verifies the training script exits cleanly when datasets are absent.
+
+## Scenario and ML evidence
+
+- Scenarios are YAML files carrying fault injection parameters, telemetry effects,
+  an FDIR checklist and scoring weights; `src/web/src/scenarios/faultRouting.ts`
+  compiles the `inject:` block to runtime faults. The PSLV-C59 campaign chains 10
+  scenarios across a compressed 12-hour LEOP timeline and records an
+  expert (95 s) vs average-operator (165 s) baseline for AAR comparison.
+- The four IsolationForest detectors (ADCS, POWER_EPS, THERMAL, SENSOR_SOLAR) are
+  trained on NASA Telemanom channels and ESA OPSSAT-AD segments (26-feature lag/
+  diff/rolling window vector), exported to ONNX, and evaluated on the labeled
+  Telemanom test split with results recorded in the model metadata. Example
+  event-level recall from that evaluation: SENSOR_SOLAR detected 29 of 30 labeled
+  events (0.967), POWER_EPS 30 of 34 (0.882), THERMAL 20 of 23 (0.870), ADCS 11 of
+  17 (0.647). Point-level precision is lower and channel-dependent; the full
+  per-channel tables are in `src/web/src/data/mlTrainedModelsMetadata.json`.
+
+## Licences and data attribution
+
+Code dependencies are MIT/Apache-2.0/BSD/ISC licensed — see
+`docs/open-source-licenses.md` for the per-package table. Datasets used:
+
+- **OPSSAT-AD** — ESA OPS-SAT anomaly-detection telemetry, Zenodo,
+  DOI [10.5281/zenodo.15108715](https://doi.org/10.5281/zenodo.15108715), CC BY 4.0.
+- **NASA Telemanom** — JPL SMAP/MSL anomaly benchmark data and code,
+  [github.com/khundman/telemanom](https://github.com/khundman/telemanom), Apache-2.0;
+  Hundman et al., "Detecting Spacecraft Anomalies Using LSTMs and Nonparametric
+  Dynamic Thresholding", KDD 2018.
+- **ESA-ADB** — anomaly-detection benchmark, Zenodo records 12528696 / 15237121,
+  CC BY 3.0 IGO.
+
+See `datasets/LICENSE_NOTE.md` for the full triage. The repository application code
+itself is released under the MIT License — see [`LICENSE`](LICENSE) at the
+repository root; third-party components and datasets keep their own licences
+(per `docs/open-source-licenses.md`).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/technical-stack.md`](docs/technical-stack.md) | Per-layer stack with versions and rationale |
+| [`docs/open-source-licenses.md`](docs/open-source-licenses.md) | Dependency licences and dataset attribution |
+| [`docs/installation.md`](docs/installation.md) | Prerequisites, env vars, tests, Docker, troubleshooting |
+| [`docs/salient-features.md`](docs/salient-features.md) | Feature list with repository pointers and screenshot plan |
+| [`ax.md`](ax.md) | XR + MathWorks + AI integration and developer learnings |

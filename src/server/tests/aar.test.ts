@@ -1,0 +1,272 @@
+/**
+ * W47/W54 — AAR persistence + certificate verification tests.
+ *
+ *   W47: POST /api/aar (JWT, any role) → 201 {id, storedAt}; the record lands
+ *        in the JSONL store pointed at by ORBITDECK_DATA_DIR (temp dir here —
+ *        the network is never touched and the repo data/ dir is never written).
+ *        GET /api/aar (JWT, newest first, limit ≤ 100) and GET /api/aar/:id
+ *        round-trip exactly what the client posted. Invalid payloads → 400,
+ *        unauthenticated requests → 401.
+ *   W54: GET /api/aar/:id/verify recomputes recordHash with the SAME
+ *        canonicalization the client uses (buildCertificateHashInput in
+ *        src/web/src/components/aar/QualificationCertificateModal.tsx — JSON
+ *        key ORDER is load-bearing). The expected hash is computed HERE with
+ *        an independent re-implementation of the client algorithm, so a drift
+ *        on either side fails the test. ?hash=<hex> → matchesClientHash.
+ *
+ * supertest + local token minting, same pattern as tests/rooms.test.ts. This
+ * file makes ~14 HTTP requests — well under the global 120/min limiter.
+ */
+
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import jwt from 'jsonwebtoken';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Freeze the JWT env BEFORE importing server — server.ts picks JWT_ALGO at
+// module load (same pattern as rooms.test.ts).
+const KEYS_DIR = path.resolve(__dirname, '../keys');
+const HAS_RS256 = fs.existsSync(path.join(KEYS_DIR, 'jwt_private.pem'))
+  && fs.existsSync(path.join(KEYS_DIR, 'jwt_public.pem'));
+
+if (HAS_RS256) {
+  process.env.JWT_PRIVATE_KEY = fs.readFileSync(path.join(KEYS_DIR, 'jwt_private.pem'), 'utf8');
+  process.env.JWT_PUBLIC_KEY = fs.readFileSync(path.join(KEYS_DIR, 'jwt_public.pem'), 'utf8');
+} else {
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-unit-tests';
+  delete process.env.JWT_PRIVATE_KEY;
+  delete process.env.JWT_PUBLIC_KEY;
+}
+
+// W47: point the JSONL store at a per-run temp dir (env is read at CALL time
+// by persistence.getDataDir(), so this applies to every request below).
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitdeck-aar-test-'));
+process.env.ORBITDECK_DATA_DIR = DATA_DIR;
+const AAR_FILE = path.join(DATA_DIR, 'aar.jsonl');
+
+let request: typeof import('supertest').default;
+let app: import('express').Express;
+
+beforeAll(async () => {
+  const supertestMod = await import('supertest');
+  request = supertestMod.default;
+  const mod = await import('../src/server.js');
+  app = mod.__test__.app;
+});
+
+beforeEach(() => {
+  // Per-test isolation: start from an empty store.
+  fs.rmSync(AAR_FILE, { force: true });
+});
+
+afterAll(() => {
+  fs.rmSync(DATA_DIR, { recursive: true, force: true });
+});
+
+function mintToken(role: 'instructor' | 'trainee' | 'observer'): string {
+  const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
+  const algo = HAS_RS256 ? 'RS256' : 'HS256';
+  return jwt.sign(
+    { operatorId: `FC-AAR-${role.toUpperCase()}`, role, callsign: 'AAR-T' },
+    key,
+    { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m' },
+  );
+}
+
+// Fixture mirrors the client AARRecord shape (src/web/src/types/satellite.ts)
+// plus the two fields the POST contract adds (id, certNumber).
+function aarFixture(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'AAR-TEST-001',
+    scenarioId: 'SCN-ADCS-01',
+    scenarioTitle: 'RW-2 Bearing Degradation Recovery',
+    startTime: 1720000000000,
+    endTime: 1720000001200,
+    durationSeconds: 1200,
+    status: 'Recovered',
+    score: 87,
+    reactionTimeSeconds: 4.2,
+    stepsCompleted: 9,
+    totalSteps: 11,
+    hesitationCount: 2,
+    mistakes: ['late star-tracker swap'],
+    seniorBaselineComparison: { averageOperatorTimeSeconds: 950, expertTimeSeconds: 780, userTimeSeconds: 1200 },
+    telemetryLogCount: 4213,
+    subsystemIntegrityPcts: { adcs: 92, eps: 98, thermal: 95, comms: 99 },
+    rejectedCommands: 1,
+    certNumber: 'OD-CERT-000001-TN26',
+    ...overrides,
+  };
+}
+
+// W54: independent re-implementation of the CLIENT algorithm (see the test
+// header) — same key order as buildCertificateHashInput, SHA-256 lowercase hex.
+function clientCertificateHash(record: Record<string, unknown>, certNumber: string): string {
+  const canonical = JSON.stringify({
+    certNumber,
+    scenarioId: record.scenarioId,
+    scenarioTitle: record.scenarioTitle,
+    startTime: record.startTime,
+    endTime: record.endTime,
+    durationSeconds: record.durationSeconds,
+    status: record.status,
+    score: record.score,
+    reactionTimeSeconds: record.reactionTimeSeconds,
+    stepsCompleted: record.stepsCompleted,
+    totalSteps: record.totalSteps,
+    telemetryLogCount: record.telemetryLogCount,
+  });
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+describe('W47: POST /api/aar', () => {
+  it('stores the record (201 {id, storedAt}) and it round-trips via list + get-by-id', async () => {
+    const record = aarFixture();
+    const post = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(record);
+    expect(post.status).toBe(201);
+    expect(post.body.id).toBe('AAR-TEST-001');
+    expect(typeof post.body.storedAt).toBe('string');
+    expect(Number.isNaN(Date.parse(post.body.storedAt))).toBe(false);
+
+    // JSONL store on disk: one envelope line {storedAt, record}.
+    const raw = fs.readFileSync(AAR_FILE, 'utf8');
+    const lines = raw.split('\n').filter((l) => l.trim().length > 0);
+    expect(lines).toHaveLength(1);
+    const envelope = JSON.parse(lines[0]) as { storedAt: string; record: Record<string, unknown> };
+    expect(envelope.storedAt).toBe(post.body.storedAt);
+    expect(envelope.record).toEqual(record);
+
+    // List contains it (newest first) with an honest total.
+    const list = await request(app)
+      .get('/api/aar')
+      .set('authorization', `Bearer ${mintToken('instructor')}`);
+    expect(list.status).toBe(200);
+    expect(list.body.total).toBe(1);
+    expect(list.body.aars).toHaveLength(1);
+    expect(list.body.aars[0].id).toBe('AAR-TEST-001');
+    expect(list.body.aars[0].storedAt).toBe(post.body.storedAt);
+    expect(list.body.aars[0].record).toEqual(record);
+
+    // Get-by-id roundtrip: exactly what the client sent.
+    const got = await request(app)
+      .get('/api/aar/AAR-TEST-001')
+      .set('authorization', `Bearer ${mintToken('observer')}`);
+    expect(got.status).toBe(200);
+    expect(got.body.id).toBe('AAR-TEST-001');
+    expect(got.body.storedAt).toBe(post.body.storedAt);
+    expect(got.body.record).toEqual(record);
+  });
+
+  it('lists newest first when several records exist', async () => {
+    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(aarFixture({ id: 'AAR-ORDER-1' }));
+    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(aarFixture({ id: 'AAR-ORDER-2' }));
+    const list = await request(app).get('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`);
+    expect(list.status).toBe(200);
+    expect(list.body.total).toBe(2);
+    expect(list.body.aars.map((a: { id: string }) => a.id)).toEqual(['AAR-ORDER-2', 'AAR-ORDER-1']);
+  });
+
+  it('returns 400 for a payload missing required fields', async () => {
+    const res = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send({ scenarioId: 'SCN-ADCS-01', stepsCompleted: 1, totalSteps: 2, durationSeconds: 10 });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/Invalid AAR record/);
+  });
+
+  it('returns 400 when neither durationSeconds nor elapsedSeconds is present', async () => {
+    const { durationSeconds, ...noDuration } = aarFixture() as { durationSeconds?: number } & Record<string, unknown>;
+    expect(durationSeconds).toBeDefined();
+    const res = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(noDuration);
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects unauthenticated POST / list / get-by-id with 401', async () => {
+    const post = await request(app).post('/api/aar').send(aarFixture());
+    expect(post.status).toBe(401);
+    const list = await request(app).get('/api/aar');
+    expect(list.status).toBe(401);
+    const got = await request(app).get('/api/aar/AAR-TEST-001');
+    expect(got.status).toBe(401);
+  });
+
+  it('returns 404 for an unknown id', async () => {
+    const got = await request(app)
+      .get('/api/aar/AAR-DOES-NOT-EXIST')
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
+    expect(got.status).toBe(404);
+  });
+});
+
+describe('W54: GET /api/aar/:id/verify', () => {
+  it('recomputes recordHash identical to the client algorithm, and ?hash= compares honestly', async () => {
+    const record = aarFixture();
+    const post = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(record);
+    expect(post.status).toBe(201);
+
+    const expected = clientCertificateHash(record, 'OD-CERT-000001-TN26');
+    const verify = await request(app)
+      .get('/api/aar/AAR-TEST-001/verify')
+      .set('authorization', `Bearer ${mintToken('observer')}`);
+    expect(verify.status).toBe(200);
+    expect(verify.body.id).toBe('AAR-TEST-001');
+    expect(typeof verify.body.storedAt).toBe('string');
+    // The core W54 assertion: server-side recomputation == client algorithm.
+    expect(verify.body.recordHash).toBe(expected);
+    // Without ?hash= the comparison field is absent (never fabricated).
+    expect(verify.body.matchesClientHash).toBeUndefined();
+
+    const match = await request(app)
+      .get(`/api/aar/AAR-TEST-001/verify?hash=${expected}`)
+      .set('authorization', `Bearer ${mintToken('observer')}`);
+    expect(match.status).toBe(200);
+    expect(match.body.matchesClientHash).toBe(true);
+
+    const mismatch = await request(app)
+      .get(`/api/aar/AAR-TEST-001/verify?hash=${'0'.repeat(64)}`)
+      .set('authorization', `Bearer ${mintToken('observer')}`);
+    expect(mismatch.status).toBe(200);
+    expect(mismatch.body.matchesClientHash).toBe(false);
+  });
+
+  it('accepts a ?certNumber= override for records stored without one', async () => {
+    const { certNumber, ...noCert } = aarFixture({ id: 'AAR-NO-CERT' }) as { certNumber?: string } & Record<string, unknown>;
+    expect(certNumber).toBeDefined();
+    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`).send(noCert);
+
+    const verify = await request(app)
+      .get('/api/aar/AAR-NO-CERT/verify?certNumber=OD-CERT-000001-TN26')
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
+    expect(verify.status).toBe(200);
+    expect(verify.body.recordHash).toBe(
+      clientCertificateHash(noCert, 'OD-CERT-000001-TN26'),
+    );
+  });
+
+  it('returns 404 for an unknown id and 401 unauthenticated', async () => {
+    const anon = await request(app).get('/api/aar/AAR-TEST-001/verify');
+    expect(anon.status).toBe(401);
+    const missing = await request(app)
+      .get('/api/aar/AAR-DOES-NOT-EXIST/verify')
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
+    expect(missing.status).toBe(404);
+  });
+});

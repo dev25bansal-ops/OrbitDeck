@@ -1,0 +1,557 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  CampaignOrchestrator,
+  Campaign,
+  CampaignProgress,
+  reportCampaignFDIRTiming,
+  takeCampaignFDIRTiming,
+  clearCampaignFDIRTiming,
+} from '../../src/scenarios/campaignOrchestrator';
+import type { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
+import type { FDIRScenario, FDIRStep } from '../../src/types/satellite';
+
+// W24 work package: campaign AARs must tell the truth (FEAT-6), pause/resume must handle
+// pending timers correctly (FEAT-7 / WEB-B12), unknown scenario ids must be skipped, not
+// silently remapped (FEAT-8), and parseYaml must actually parse YAML (WEB-B13).
+
+// Timings under the default compression factor (VITE_CAMPAIGN_REALTIME unset → 0.0027):
+//  - first scenario at T+00:00 → max(3000, 0) = 3000 ms
+//  - gap T+00:00 → T+01:00 = 3600 s → 3_600_000 * 0.0027 = 9720 ms
+//  - onset_s = 10000 → 10_000_000 * 0.0027 = 27000 ms
+const FIRST_SCENARIO_MS = 3000;
+const ONE_HOUR_GAP_MS = 9720;
+const LONG_ONSET_MS = 27000;
+
+function makeStep(i: number): FDIRStep {
+  return {
+    id: `s${i + 1}`,
+    phase: 'detect',
+    label: `Step ${i + 1}`,
+    description: 'test step',
+    actionRequired: 'none',
+    completed: false,
+    consequencesIfSkipped: 'none',
+  };
+}
+
+function makeScenario(id: string, stepCount = 3): FDIRScenario {
+  return {
+    id,
+    code: id,
+    title: `FDIR ${id}`,
+    subsystem: 'adcs',
+    difficulty: 'Standard',
+    summary: 'test scenario',
+    historicalAnalog: 'test analog',
+    triggerTimeSeconds: 0,
+    steps: Array.from({ length: stepCount }, (_, i) => makeStep(i)),
+    successCriteria: ['recovered'],
+    recommendedTelemetryLookups: [],
+  };
+}
+
+function makeCampaign(ids: string[], opts: { ats?: string[]; onsetS?: number[] } = {}): Campaign {
+  return {
+    campaign_id: 'test-campaign',
+    title: 'Test Campaign',
+    description: 'test',
+    spacecraft: 'isro-ims1-01',
+    ground_stations: [],
+    aar_baseline: { expert_time_seconds: 95, average_operator_time_seconds: 165 },
+    scenarios: ids.map((id, i) => ({
+      at: opts.ats?.[i] ?? 'T+00:00',
+      scenario_id: id,
+      title: `Scenario ${i + 1}`,
+      inject: { fault: 'RW2_BEARING_DEGRADATION', intensity: 1, onset_s: opts.onsetS?.[i] ?? 5 },
+      fdir_phase: 'detect',
+      time_limit_s: 600,
+    })),
+  };
+}
+
+function makeTwin() {
+  return { clearAllFaults: vi.fn(), injectFault: vi.fn() } as unknown as SatelliteDigitalTwin;
+}
+
+describe('CampaignOrchestrator.parseYaml (WEB-B13)', () => {
+  it('parses a minimal campaign YAML document via the yaml package', () => {
+    const yamlText = `
+campaign_id: yaml-campaign
+title: YAML Campaign
+description: parsed by the yaml package, not globalThis.jsyaml
+spacecraft: isro-ims1-01
+ground_stations:
+  - istrac-blr
+aar_baseline:
+  expert_time_seconds: 95
+  average_operator_time_seconds: 165
+scenarios:
+  - at: T+00:00
+    scenario_id: SCN-ADCS-01
+    title: First
+    inject:
+      fault: RW2_BEARING_DEGRADATION
+      intensity: 1
+      onset_s: 5
+    fdir_phase: detect
+    time_limit_s: 60
+`;
+    const campaign = CampaignOrchestrator.parseYaml(yamlText);
+    expect(campaign.campaign_id).toBe('yaml-campaign');
+    expect(campaign.title).toBe('YAML Campaign');
+    expect(campaign.aar_baseline.expert_time_seconds).toBe(95);
+    expect(campaign.ground_stations).toEqual(['istrac-blr']);
+    expect(campaign.scenarios).toHaveLength(1);
+    expect(campaign.scenarios[0].scenario_id).toBe('SCN-ADCS-01');
+    expect(campaign.scenarios[0].inject.fault).toBe('RW2_BEARING_DEGRADATION');
+    expect(campaign.scenarios[0].time_limit_s).toBe(60);
+  });
+
+  it('still parses JSON campaign payloads (existing behavior kept)', () => {
+    const campaign = CampaignOrchestrator.parseYaml(JSON.stringify(makeCampaign(['SCN-A'])));
+    expect(campaign.campaign_id).toBe('test-campaign');
+    expect(campaign.scenarios[0].scenario_id).toBe('SCN-A');
+  });
+});
+
+describe('reportCampaignFDIRTiming / takeCampaignFDIRTiming bridge (W24 FEAT-6)', () => {
+  it('hands off the latest run metrics once, then clears', () => {
+    expect(takeCampaignFDIRTiming()).toBeNull();
+    const timing = {
+      elapsedSeconds: 12,
+      stepCompletions: [{ id: 's1', ok: true, seconds: 3 }],
+      rejectedCommands: 1,
+    };
+    reportCampaignFDIRTiming(timing);
+    expect(takeCampaignFDIRTiming()).toEqual(timing);
+    expect(takeCampaignFDIRTiming()).toBeNull();
+  });
+});
+
+describe('clearCampaignFDIRTiming cross-campaign leak guard (REVIEW-3)', () => {
+  afterEach(() => {
+    // Keep the module-level bridge clean for later suites.
+    clearCampaignFDIRTiming();
+  });
+
+  it('take-after-clear returns null', () => {
+    reportCampaignFDIRTiming({
+      elapsedSeconds: 5,
+      stepCompletions: [{ id: 's1', ok: true, seconds: 1 }],
+      rejectedCommands: 0,
+    });
+    clearCampaignFDIRTiming();
+    expect(takeCampaignFDIRTiming()).toBeNull();
+  });
+
+  it('a timing reported under campaign A is not consumed after loadCampaign(B)', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    reportCampaignFDIRTiming({
+      elapsedSeconds: 9,
+      stepCompletions: [{ id: 's1', ok: true, seconds: 2 }],
+      rejectedCommands: 0,
+    });
+    orch.loadCampaign(makeCampaign(['SCN-B'])); // new campaign must drop the stale handoff
+    expect(takeCampaignFDIRTiming()).toBeNull();
+  });
+
+  it('start() also clears any stale bridge entry', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    reportCampaignFDIRTiming({ elapsedSeconds: 9, stepCompletions: [], rejectedCommands: 0 });
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    expect(takeCampaignFDIRTiming()).toBeNull();
+    orch.pause(); // cancel the scheduled scenario timer (real timers in this describe)
+  });
+});
+
+describe('CampaignOrchestrator.loadCampaign timer cleanup (REVIEW-4)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('loadCampaign clears the previous campaign’s pending scenario and inject timers', () => {
+    const onStart = vi.fn();
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A'], { onsetS: [10000] }));
+    orch.on('scenarioStart', onStart);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario 1 running; inject timer pending (+27000 ms)
+    expect(vi.getTimerCount()).toBe(1); // the pending fault-inject timer
+
+    orch.loadCampaign(makeCampaign(['SCN-A'], { onsetS: [10000] })); // reload mid-run
+    expect(vi.getTimerCount()).toBe(0); // REVIEW-4: both timers cleared
+    vi.advanceTimersByTime(LONG_ONSET_MS + FIRST_SCENARIO_MS + ONE_HOUR_GAP_MS);
+    expect(twin.injectFault).not.toHaveBeenCalled(); // stale inject must not fire
+    // The one legitimate scenarioStart happened BEFORE the reload; nothing may fire after it.
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CampaignOrchestrator AAR metrics (W24 FEAT-6)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('derives stepsCompleted/totalSteps, reaction time and integrity from real run data', () => {
+    const library = [makeScenario('SCN-A', 5)];
+    const orch = new CampaignOrchestrator(makeTwin(), library);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario starts
+
+    const aar = orch.completeCurrentScenario({
+      elapsedSeconds: 40,
+      stepCompletions: [
+        { id: 's1', ok: true, seconds: 7 },
+        { id: 's2', ok: true, seconds: 19 },
+        { id: 's3', ok: true, seconds: 40 },
+      ],
+      rejectedCommands: 2,
+    });
+    expect(aar).not.toBeNull();
+    expect(aar!.stepsCompleted).toBe(3); // from stepCompletions length
+    expect(aar!.totalSteps).toBe(5); // from the real library scenario's step count
+    expect(aar!.reactionTimeSeconds).toBe(7); // real first (detect) step completion time
+    // penalty = 2 rejected × 4 + 2 missed × 6 + 0 alarms × 2 = 20 → integrity 80 everywhere
+    expect(aar!.subsystemIntegrityPcts).toEqual({ adcs: 80, eps: 80, thermal: 80, comms: 80 });
+  });
+
+  it('keeps the documented demo-only synthetic fallback when no real data is provided', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A', 4)]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario();
+    expect(aar).not.toBeNull();
+    expect(aar!.stepsCompleted).toBe(3);
+    expect(aar!.totalSteps).toBe(3);
+    expect(aar!.reactionTimeSeconds).toBe(aar!.durationSeconds * 0.3);
+    expect(aar!.subsystemIntegrityPcts).toEqual({ adcs: 96, eps: 94, thermal: 98, comms: 100 });
+  });
+});
+
+describe('CampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('pause cancels the pending fault-injection timer; resume re-arms only the remainder', () => {
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A'], { onsetS: [10000] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario starts; inject due at +27000 ms
+    vi.advanceTimersByTime(5000); // t = 8000, inject still 22000 ms away
+    orch.pause();
+    vi.advanceTimersByTime(60000);
+    expect(twin.injectFault).not.toHaveBeenCalled(); // paused → no injection fired
+
+    orch.resume();
+    vi.advanceTimersByTime(21999);
+    expect(twin.injectFault).not.toHaveBeenCalled(); // remainder not yet elapsed
+    vi.advanceTimersByTime(1);
+    expect(twin.injectFault).toHaveBeenCalledTimes(1);
+  });
+
+  it('resume re-arms only the remaining inter-scenario delay, not the full gap', () => {
+    const onStart = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('scenarioStart', onStart);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario 1 starts at t = 3000
+    expect(onStart).toHaveBeenCalledTimes(1);
+    orch.completeCurrentScenario(); // schedules scenario 2 at t = 3000 + 9720 = 12720
+
+    vi.advanceTimersByTime(2000); // 2000 ms into the 9720 ms gap → t = 5000
+    orch.pause();
+    orch.resume(); // remaining = 9720 − 2000 = 7720 → scenario 2 still fires at t = 12720
+    vi.advanceTimersByTime(7719);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(onStart).toHaveBeenCalledTimes(2);
+  });
+
+  it('resume after completion and double start() are no-ops', () => {
+    const onStart = vi.fn();
+    const onComplete = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('scenarioStart', onStart);
+    orch.on('campaignComplete', onComplete);
+
+    orch.start();
+    orch.start(); // double invoke — must not stack a second timer
+    expect(vi.getTimerCount()).toBe(1);
+    expect(onStart).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    orch.completeCurrentScenario();
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS + 100); // scenario 2 starts and its inject fires
+    expect(onStart).toHaveBeenCalledTimes(2);
+    orch.completeCurrentScenario();
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    orch.resume(); // post-completion resume must not re-fire onCampaignComplete
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('resume() before start() is a no-op', () => {
+    const onStart = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.on('scenarioStart', onStart);
+    orch.resume();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS * 10);
+    expect(onStart).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // ── BUG-06: pause/resume must not drop, duplicate or reorder sub-second injects ──
+
+  it('pause→resume neither drops, duplicates nor reorders the pending inject (BUG-06)', () => {
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A'], { onsetS: [5] })); // inject due 5000*0.0027 = 13.5ms after start
+    orch.start();
+    // First scenario fires at FIRST_SCENARIO_MS; its inject is then 13.5ms away.
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    expect(twin.injectFault).not.toHaveBeenCalled();
+    expect(twin.clearAllFaults).toHaveBeenCalledTimes(1); // beginScenario ran
+
+    // Pause in the SAME sub-second window as the inject, advance well past its due
+    // time, then resume — exactly once, in order, and at the preserved remainder.
+    orch.pause();
+    vi.advanceTimersByTime(60_000);
+    expect(twin.injectFault).not.toHaveBeenCalled(); // not dropped-fired while paused
+
+    orch.resume();
+    vi.advanceTimersByTime(12); // inject remainder is 13.5ms — not yet elapsed
+    expect(twin.injectFault).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(3);
+    expect(twin.injectFault).toHaveBeenCalledTimes(1); // neither dropped nor duplicated
+    expect(twin.injectFault).toHaveBeenCalledWith('RW2_BEARING_DEGRADATION', 1);
+    expect(twin.clearAllFaults).toHaveBeenCalledTimes(1); // no reorder → no re-beginScenario
+  });
+
+  it('completeCurrentScenario() while paused does not let the next scenario run mid-pause (BUG-06)', () => {
+    const onStart = vi.fn();
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('scenarioStart', onStart);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario 1 running
+    expect(onStart).toHaveBeenCalledTimes(1);
+
+    orch.pause();
+    const aar = orch.completeCurrentScenario(); // allowed while paused (UI button stays enabled)
+    expect(aar).not.toBeNull();
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS * 2); // nothing may run while paused
+    expect(onStart).toHaveBeenCalledTimes(1); // scenario 2 must NOT start mid-pause
+    expect(twin.injectFault).not.toHaveBeenCalled(); // no mid-pause inject either
+
+    orch.resume(); // scenario 2 must now advance — exactly once, with a live timer
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS - 1);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(onStart).toHaveBeenCalledTimes(2); // exactly once — the old orphaned-timer double-fire is gone
+    expect((onStart.mock.calls[1][0] as { scenario_id: string }).scenario_id).toBe('SCN-B');
+    // the completed scenario's pending inject was retired at completion — scenario 2's
+    // own inject (not scenario 1's) must be the only future fault
+    expect(twin.injectFault).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100); // scenario 2's inject (onset 5s → 13.5ms) fires now
+    expect(twin.injectFault).toHaveBeenCalledTimes(1);
+  });
+
+  it('resume() after a complete-while-paused fires runScenario once (no orphaned timer) (BUG-06)', () => {
+    // Regression pin for the resume() orphan: pre-fix, resume() assigned this.timer
+    // without clearing the mid-pause-armed timer, so both fired.
+    const onStart = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('scenarioStart', onStart);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    orch.pause();
+    orch.completeCurrentScenario();
+    expect(vi.getTimerCount()).toBe(0); // paused: scheduleNext must NOT arm a live timer
+
+    orch.resume();
+    expect(vi.getTimerCount()).toBe(1); // exactly one timer re-armed
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS + 100);
+    expect(onStart).toHaveBeenCalledTimes(2); // 1 initial + 1 post-resume, never 3
+  });
+
+  it('a completed scenario’s orphaned inject timer cannot fire the next scenario’s fault early (BUG-06)', () => {
+    // Pre-fix, completeCurrentScenario left scenario 1’s inject timer armed; scenario 2’s
+    // beginScenario then OVERWROTE pendingInjectScenario. The orphan fired firePendingInject
+    // with the CURRENT pending — scenario 2’s fault — at scenario 1’s original wake time,
+    // 17280 ms before scenario 2’s scheduled onset: a genuine inject reordering.
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'], onsetS: [10000, 10000] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario 1 running; its inject due at t+27000
+    orch.completeCurrentScenario(); // completes long before its inject fires
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS); // scenario 2 begins at t=12720; its inject due at t=39720
+    // Pre-fix orphan (scenario 1’s timer, due t=30000) would fire scenario 2’s fault
+    // (pendingInjectScenario had been overwritten) at t=30000 — 9720 ms early. Advance
+    // past the orphan wake time but NOT to scenario 2’s own onset.
+    vi.advanceTimersByTime(18_000); // t = 30720 — past the orphan (30000), before onset (39720)
+    expect(twin.injectFault).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(10_000); // t = 40720 — past scenario 2’s true onset (39720)
+    expect(twin.injectFault).toHaveBeenCalledTimes(1); // fired once, at its own onset
+  });
+
+  it('pause() before start() no longer freezes a stale pausedAt stamp (BUG-06)', () => {
+    // Pre-fix, pause-before-start set pausedAt; start() did not reset it, so a later
+    // pause→resume measured remaining delay against the stale stamp and replayed delay
+    // that elapsed before the campaign began.
+    const onStart = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('scenarioStart', onStart);
+    orch.pause(); // before start — must be inert
+    orch.start(); // must clear the stale pausedAt
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    orch.completeCurrentScenario(); // scenario 2 due 9720ms from now
+    vi.advanceTimersByTime(2000);
+    orch.pause();
+    vi.advanceTimersByTime(5000); // paused — nothing advances
+    orch.resume(); // remaining = 9720 − 2000 = 7720
+    vi.advanceTimersByTime(7720);
+    expect(onStart).toHaveBeenCalledTimes(2); // fires on the true remainder, not inflated
+  });
+
+  it('a second pause/resume cycle during a resume-started scenario does not duplicate-restart it (BUG-06)', () => {
+    // Pre-fix, resume()'s re-armed timer callback did NOT null scenarioDueAt /
+    // scheduledScenarioIndex (unlike scheduleNext's own callback). After a scenario began
+    // via the RESUME path, the pair was left stale with a dueAt already in the past; a
+    // second pause/resume during that scenario then computed remaining = max(0, past − now)
+    // = 0 and duplicate-restarted the running scenario: a second onScenarioStart for the
+    // SAME scenario, a clearAllFaults() wiping live injects, a reset scenarioStartAt
+    // (distorting AAR durationSeconds) and an orphaned inject timer firing early.
+    const onStart = vi.fn();
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'], onsetS: [10000, 10000] }));
+    orch.on('scenarioStart', onStart);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // t = 3000: scenario 1 running
+    expect(onStart).toHaveBeenCalledTimes(1);
+    orch.completeCurrentScenario(); // scenario 2 due at t = 12720
+
+    // Cycle 1: pause DURING the inter-scenario gap, then resume.
+    vi.advanceTimersByTime(2000); // t = 5000, 7720 ms of gap left
+    orch.pause();
+    vi.advanceTimersByTime(4000); // paused — nothing may fire
+    orch.resume(); // arms the timer for the 7720 ms remainder
+    vi.advanceTimersByTime(7720); // t = 16720: scenario 2 starts VIA THE RESUME PATH
+    expect(onStart).toHaveBeenCalledTimes(2);
+    expect((onStart.mock.calls[1][0] as { scenario_id: string }).scenario_id).toBe('SCN-B');
+    expect(twin.clearAllFaults).toHaveBeenCalledTimes(2); // one per legitimate beginScenario
+    const scenario2StartAt = orch.getProgress()!.scenarioStartAt; // basis for the AAR duration
+
+    // Cycle 2: pause DURING scenario 2, then resume. The resume-callback must have
+    // consumed the wake pair, so this resume re-arms ONLY the inject remainder —
+    // pre-fix it fired runScenario(SCN-B) again after 0 ms.
+    vi.advanceTimersByTime(5000); // t = 21720, scenario 2's inject still 22000 ms away
+    orch.pause();
+    vi.advanceTimersByTime(3000); // paused — inject timer cancelled, nothing may fire
+    orch.resume();
+    vi.advanceTimersByTime(1); // t = 24721 — a 0 ms re-arm would have fired here already
+    expect(onStart).toHaveBeenCalledTimes(2); // NOT restarted a third time
+    expect(twin.clearAllFaults).toHaveBeenCalledTimes(2);
+    expect(twin.injectFault).not.toHaveBeenCalled();
+
+    // Scenario 2's inject fires exactly once, on the pause-adjusted remainder
+    // (original due t = 43720, shifted by the 3000 ms pause → t = 46720), and never
+    // from an orphaned earlier timer.
+    vi.advanceTimersByTime(21998); // t = 46719 — not yet due
+    expect(twin.injectFault).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); // t = 46720 — due
+    expect(twin.injectFault).toHaveBeenCalledTimes(1);
+    expect(twin.injectFault).toHaveBeenCalledWith('RW2_BEARING_DEGRADATION', 1);
+
+    vi.advanceTimersByTime(10_000); // well past any duplicate-restart inject timer
+    expect(twin.injectFault).toHaveBeenCalledTimes(1); // no orphan fired, no double inject
+    expect(onStart).toHaveBeenCalledTimes(2);
+    expect(twin.clearAllFaults).toHaveBeenCalledTimes(2);
+    expect(orch.getProgress()!.scenarioStartAt).toBe(scenario2StartAt); // AAR basis not reset
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('CampaignOrchestrator unknown scenario ids (W24 FEAT-8)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('skips an unknown scenario id with a warning instead of mapping it to library[0]', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onStart = vi.fn();
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-NOPE', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('scenarioStart', onStart);
+
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    expect(onStart).not.toHaveBeenCalled(); // unknown id: NOT remapped to ADCS-RW-001
+    expect(twin.clearAllFaults).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS); // next scenario still runs on schedule
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect((onStart.mock.calls[0][1] as FDIRScenario).id).toBe('SCN-B');
+
+    const progress: CampaignProgress = orch.getProgress()!;
+    expect(progress.skipped).toHaveLength(1);
+    expect(progress.skipped[0]).toEqual({
+      scenarioId: 'SCN-NOPE',
+      title: 'Scenario 1',
+      reason: expect.stringContaining('FEAT-8'),
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('SCN-NOPE'));
+  });
+
+  it('falls back to library[0] only when scenario_id is missing entirely, and records it', () => {
+    const onStart = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('scenarioStart', onStart);
+
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect((onStart.mock.calls[0][1] as FDIRScenario).id).toBe('SCN-A'); // library[0] fallback
+
+    const skipped = orch.getProgress()!.skipped;
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0].scenarioId).toBeNull();
+    expect(skipped[0].reason).toContain('missing');
+  });
+});

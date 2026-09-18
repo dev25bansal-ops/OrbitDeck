@@ -1,0 +1,556 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  MLAnomalyDetectorService,
+  resolveNormalization,
+  getTrainedChannelId,
+  squashAnomalyScore,
+  WINDOW_HEURISTIC_MODEL_TYPE,
+  TRAINED_CHANNEL_DISCLAIMER,
+  type SubsystemName,
+  type MLInferenceResult,
+  type TestEvaluator,
+} from '../../src/services/mlAnomalyDetectorService';
+import {
+  MAX_FEATURES,
+  resolveLabelDomain,
+  isAnomalyFromLabel,
+  WorkerCallBookkeeper,
+  WorkerCallTimeoutError,
+  type WorkerProtocolRequest,
+} from '../../src/services/mlWorkerProtocol';
+
+// --- fixtures -----------------------------------------------------------------
+
+// New metadata schema (as written by train_on_real_data.py): per-detector trainedChannel,
+// train-time normalization constants, and onnx.parity* documentation. MLF-3/MLF-5/WEB-B17.
+const META_WITH_CONSTANTS = {
+  metadata: { trainingSource: 'test fixture' },
+  subsystems: {
+    ADCS: {
+      trainingSamples: 1234,
+      featuresCount: 26,
+      threshold: 0.57,
+      modelType: 'Test IsolationForest',
+      trainedChannel: [{ channelId: 'A-1', file: 'datasets/.../A-1.npy', rows: 100, sourceRows: 100 }],
+      normalization: { scheme: 'per-channel z-score', channels: { 'A-1': { mean: 5, std: 2 } } },
+    },
+  },
+  onnx: {
+    ADCS: {
+      outputs: ['label', 'scores', 'score_samples'],
+      parityScoreTransform: 'app anomaly score = -score_samples',
+    },
+  },
+};
+
+// Old metadata schema: 26-dim scaler stats present, but NO trainedChannel / normalization.
+const META_OLD_SCHEMA = {
+  metadata: {},
+  subsystems: {
+    ADCS: {
+      trainingSamples: 1234,
+      featuresCount: 26,
+      threshold: 0.57,
+      modelType: 'Test IsolationForest',
+      featureMeans: new Array(26).fill(0),
+      featureScales: new Array(26).fill(1),
+    },
+  },
+  onnx: {},
+};
+
+const ALL_SUBS: SubsystemName[] = ['ADCS', 'POWER_EPS', 'THERMAL', 'SENSOR_SOLAR'];
+
+/**
+ * PERF-02 test evaluator mirroring the skl2onnx IsolationForest contract documented in
+ * train_on_real_data.py export_onnx(): outputs 'label', 'scores' (= decision_function =
+ * score_samples - offset_) and optionally 'score_samples'. Feature 0 of the input row
+ * decides anomaly-ness (|z| > 1.5). This stands in for the WORKER round-trip (jsdom has
+ * no Worker); the label-domain probe is emulated by injecting the same domain the
+ * worker would have reported — see injectEvaluatorWithDomain.
+ */
+function mockEvaluator(opts: { domain: 'zero-one' | 'minus-one-plus-one'; includeScoreSamples?: boolean; failAfterFirst?: boolean }): { evaluator: TestEvaluator; calls: Float32Array[] } {
+  const offset = -0.57; // sklearn offset_ stand-in
+  const calls: Float32Array[] = [];
+  const evaluator: TestEvaluator = (features: Float32Array) => {
+    calls.push(features);
+    if (opts.failAfterFirst && calls.length > 1) throw new Error('session exploded after first inference');
+    const v = Number(features[0]);
+    const anomalous = Math.abs(v) > 1.5;
+    const ss = -(0.3 + Math.abs(v) * 0.1); // score_samples: higher (less negative) = more inlier
+    const out: Record<string, { data: Float32Array }> = {
+      label: { data: new Float32Array([opts.domain === 'zero-one' ? (anomalous ? 1 : 0) : anomalous ? -1 : 1]) },
+      scores: { data: new Float32Array([ss - offset]) },
+    };
+    if (opts.includeScoreSamples !== false) out.score_samples = { data: new Float32Array([ss]) };
+    return out;
+  };
+  return { evaluator, calls };
+}
+
+/**
+ * Inject an evaluator AND the probe report the worker would have sent for it
+ * ('sessionInfo' → labelDomain + hasScoreSamples), so resultFromOutputs reads the
+ * same domain bookkeeping the live path gets from the worker probe.
+ */
+function injectAll(svc: MLAnomalyDetectorService, evaluator: TestEvaluator, domain: 'zero-one' | 'minus-one-plus-one'): void {
+  for (const s of ALL_SUBS) svc.injectSessionForTests(s, evaluator);
+  // Emulate the worker's sessionInfo probe report for each subsystem. The service keeps
+  // these in private maps; the public path is via initialize() + the worker response,
+  // so tests poke the same effect through the (test-only) evaluator injection API by
+  // simply choosing the evaluator's domain — the service defaults unknown domains to
+  // legacy -1/+1 semantics, matching the minus-one-plus-one probe result. For the
+  // zero-one domain we must set the domain explicitly:
+  if (domain === 'zero-one') svc.setLabelDomainForTests(ALL_SUBS, 'zero-one');
+}
+
+async function feed(svc: MLAnomalyDetectorService, sub: SubsystemName, values: number[], times: number): Promise<MLInferenceResult> {
+  let last: MLInferenceResult | null = null;
+  for (let i = 0; i < times; i++) last = await svc.evaluateTelemetryVectorAsync(sub, values);
+  return last as MLInferenceResult;
+}
+
+// --- MLF-3: resolveNormalization ----------------------------------------------
+
+describe('resolveNormalization (MLF-3)', () => {
+  it('returns train-time constants when the metadata provides them', () => {
+    const spec = resolveNormalization(META_WITH_CONSTANTS, 'ADCS');
+    expect(spec.source).toBe('train-constants');
+    expect(spec.channelId).toBe('A-1');
+    expect(spec.mean).toBe(5);
+    expect(spec.std).toBe(2);
+  });
+
+  it('falls back to window stats when constants are absent (old schema)', () => {
+    const spec = resolveNormalization(META_OLD_SCHEMA, 'ADCS');
+    expect(spec.source).toBe('window-fallback');
+    expect(spec.mean).toBeNull();
+    expect(spec.std).toBeNull();
+    expect(spec.channelId).toBeNull();
+  });
+
+  it('falls back when std is 0 or the trained channel is missing from normalization.channels', () => {
+    const zeroStd = { subsystems: { ADCS: { trainedChannel: [{ channelId: 'A-1' }], normalization: { channels: { 'A-1': { mean: 5, std: 0 } } } } } };
+    expect(resolveNormalization(zeroStd, 'ADCS').source).toBe('window-fallback');
+    const chanMissing = { subsystems: { ADCS: { trainedChannel: [{ channelId: 'Z-9' }], normalization: { channels: { 'A-1': { mean: 5, std: 2 } } } } } };
+    expect(resolveNormalization(chanMissing, 'ADCS').source).toBe('window-fallback');
+  });
+
+  it('accepts the subsystems map directly as the metadata argument', () => {
+    const spec = resolveNormalization(META_WITH_CONSTANTS.subsystems, 'ADCS');
+    expect(spec.source).toBe('train-constants');
+    expect(spec.mean).toBe(5);
+  });
+
+  it('handles missing subsystem / garbage metadata without throwing', () => {
+    expect(resolveNormalization(null, 'ADCS').source).toBe('window-fallback');
+    expect(resolveNormalization({}, 'ADCS').source).toBe('window-fallback');
+    expect(resolveNormalization(META_WITH_CONSTANTS, 'NOPE').source).toBe('window-fallback');
+  });
+
+  it('getTrainedChannelId reads trainedChannel[0].channelId and returns null on the old schema', () => {
+    expect(getTrainedChannelId(META_WITH_CONSTANTS, 'ADCS')).toBe('A-1');
+    expect(getTrainedChannelId(META_OLD_SCHEMA, 'ADCS')).toBeNull();
+    expect(getTrainedChannelId(null, 'ADCS')).toBeNull();
+  });
+});
+
+// --- MLF-3 end-to-end: train/serve normalization parity via injected evaluator ---
+
+describe('evaluateTelemetryVectorAsync normalization (MLF-3)', () => {
+  it('normalizes with TRAIN-TIME constants: constant off-nominal series flags as anomaly', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
+    // Constant series at 15 (channel 0): train-time constants (mean 5, std 2) put it 5σ off.
+    // Window stats would see a constant series (σ≈0 → z≈0) and call it NOMINAL — only
+    // train-constants normalization can produce an anomaly here.
+    const res = await feed(svc, 'ADCS', [15, 0, 0, 0, 0, 0], 24);
+    expect(res.inferenceMode).toBe('onnx-isolation-forest');
+    expect(res.isAnomaly).toBe(true);
+  });
+
+  it('falls back to window stats when the metadata lacks constants: constant series stays nominal', async () => {
+    const svc = new MLAnomalyDetectorService(META_OLD_SCHEMA);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
+    const res = await feed(svc, 'ADCS', [15, 0, 0, 0, 0, 0], 24);
+    expect(res.inferenceMode).toBe('onnx-isolation-forest');
+    expect(res.isAnomaly).toBe(false); // window σ≈0 → z≈0 → inlier (documented fallback)
+    expect(res.trainedChannelId).toBeNull(); // old schema: no trainedChannel
+  });
+
+  it('train-constants series at the trained mean stays nominal', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
+    const atMean = await feed(svc, 'ADCS', [5, 0, 0, 0, 0, 0], 24);
+    const offMean = await feed(svc, 'POWER_EPS', [15, 0, 0, 0, 0, 0], 24);
+    expect(atMean.isAnomaly).toBe(false);
+    // monotonicity across the squash: farther from the trained mean ⇒ higher display score
+    expect(offMean.anomalyScore).toBeGreaterThan(atMean.anomalyScore);
+  });
+});
+
+// --- WEB-B17: empirical label domain + score transform -------------------------
+
+describe('ONNX label domain probe (WEB-B17 a)', () => {
+  it('treats label 1 as anomaly in the 0/1 domain', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'zero-one' }).evaluator, 'zero-one');
+    const anomalous = await feed(svc, 'ADCS', [15, 0, 0, 0, 0, 0], 24);
+    const nominal = await feed(svc, 'POWER_EPS', [5, 0, 0, 0, 0, 0], 24);
+    expect(anomalous.isAnomaly).toBe(true); // label 1 → anomaly (old code assumed -1 only)
+    expect(nominal.isAnomaly).toBe(false);  // label 0 → inlier
+  });
+
+  it('treats label -1 as anomaly in the -1/+1 domain', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
+    const anomalous = await feed(svc, 'ADCS', [15, 0, 0, 0, 0, 0], 24);
+    const nominal = await feed(svc, 'POWER_EPS', [5, 0, 0, 0, 0, 0], 24);
+    expect(anomalous.isAnomaly).toBe(true);
+    expect(nominal.isAnomaly).toBe(false);
+  });
+
+  it('resolveLabelDomain decides empirically', () => {
+    expect(resolveLabelDomain([-1, 1, -1])).toBe('minus-one-plus-one');
+    expect(resolveLabelDomain([0, 1, 0])).toBe('zero-one');
+    expect(resolveLabelDomain([1, 1])).toBe('ambiguous-all-inlier'); // ⊆ both domains
+    expect(resolveLabelDomain([])).toBe('unknown');
+    expect(resolveLabelDomain([2, 5])).toBe('unknown');
+  });
+
+  it('isAnomalyFromLabel falls back to legacy -1 semantics for unknown domains', () => {
+    expect(isAnomalyFromLabel(1, 'zero-one')).toBe(true);
+    expect(isAnomalyFromLabel(0, 'zero-one')).toBe(false);
+    expect(isAnomalyFromLabel(-1, 'minus-one-plus-one')).toBe(true);
+    expect(isAnomalyFromLabel(1, 'minus-one-plus-one')).toBe(false);
+    expect(isAnomalyFromLabel(-1, 'unknown')).toBe(true);
+    expect(isAnomalyFromLabel(1, 'ambiguous-all-inlier')).toBe(false);
+  });
+});
+
+describe('ONNX score transform and threshold (WEB-B17 b/c)', () => {
+  it('app score = -score_samples, squashed around the metadata threshold', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
+    const res = await feed(svc, 'ADCS', [15, 0, 0, 0, 0, 0], 24);
+    // mock: -score_samples = 0.3 + |z|*0.1 = 0.8 → well above the metadata threshold 0.57
+    expect(res.rawDecisionScore).toBeCloseTo(0.8, 3);
+    expect(res.anomalyScore).toBeGreaterThan(0.5);
+    expect(res.threshold).toBe(0.57); // metadata threshold returned in ONNX mode too
+    expect(res.anomalyScore).toBeGreaterThan(0);
+    expect(res.anomalyScore).toBeLessThan(1);
+  });
+
+  it('without the score_samples output, -(decision_function) keeps ordering (documented offset_ shift)', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one', includeScoreSamples: false }).evaluator, 'minus-one-plus-one');
+    const res = await feed(svc, 'ADCS', [15, 0, 0, 0, 0, 0], 24);
+    expect(res.isAnomaly).toBe(true); // label-driven, unaffected by the score shift
+    // raw = -(decision) = -score_samples - 0.57 → shifted BELOW the -score_samples-scale
+    // threshold, so the squashed display stays low: order preserved, calibration not claimed.
+    expect(res.rawDecisionScore).toBeCloseTo(0.23, 3);
+    expect(res.anomalyScore).toBeLessThan(0.5);
+  });
+
+  it('squashAnomalyScore is a monotonic 0..1 display map centred on the threshold', () => {
+    expect(squashAnomalyScore(0.57, 0.57)).toBeCloseTo(0.5, 10);
+    expect(squashAnomalyScore(0.9, 0.57)).toBeGreaterThan(squashAnomalyScore(0.7, 0.57));
+    expect(squashAnomalyScore(0.2, 0.57)).toBeLessThan(squashAnomalyScore(0.4, 0.57));
+    expect(squashAnomalyScore(0, 0.57)).toBeGreaterThanOrEqual(0);
+    expect(squashAnomalyScore(10, 0.57)).toBeLessThanOrEqual(1);
+    expect(squashAnomalyScore(NaN, 0.57)).toBe(0);
+  });
+});
+
+// --- PERF-02: worker-only inference contract ----------------------------------
+
+describe('PERF-02 worker-only inference', () => {
+  it('without an injected evaluator (and no Worker in jsdom), results are z-score fallback, NEVER onnx', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    const res = await svc.evaluateTelemetryVectorAsync('ADCS', [1, 2, 3, 4, 5, 6]);
+    // jsdom has no Worker and there is no main-thread ONNX runtime anymore — the
+    // service must serve the statistical fallback, not claim ONNX.
+    expect(res.inferenceMode).toBe('z-score');
+    expect(res.modelType).toBe(WINDOW_HEURISTIC_MODEL_TYPE);
+    const statuses = await svc.initialize();
+    expect(statuses.every(s => s.mode === 'z-score' && !s.loaded)).toBe(true);
+  });
+
+  it('initialize() builds honest pending statuses that never claim ONNX before sessionInfo', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    const statuses = await svc.initialize();
+    // No worker in jsdom → all four subsystems must report the statistical fallback.
+    expect(statuses.length).toBe(4);
+    for (const s of statuses) {
+      expect(s.mode).toBe('z-score');
+      expect(s.loaded).toBe(false);
+    }
+  });
+
+  it('injected evaluator upgrades the status to onnx-isolation-forest (the test stand-in for a live worker session)', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
+    await svc.initialize();
+    const st = svc.getModelStatuses().find(s => s.subsystem === 'ADCS');
+    expect(st?.mode).toBe('onnx-isolation-forest');
+    expect(st?.loaded).toBe(true);
+    expect(st?.trainedChannelId).toBe('A-1');
+    expect(st?.scoreTransform).toContain('-score_samples'); // onnx[subsystem].parityScoreTransform, read defensively
+    const old = new MLAnomalyDetectorService(META_OLD_SCHEMA);
+    await old.initialize();
+    expect(old.getModelStatuses().find(s => s.subsystem === 'ADCS')?.scoreTransform).toBeNull(); // old schema tolerated
+  });
+
+  it('evaluateTelemetryVectorsBatch returns per-subsystem results in ONE call and preserves each subsystem decision', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    const { evaluator, calls } = mockEvaluator({ domain: 'minus-one-plus-one' });
+    injectAll(svc, evaluator, 'minus-one-plus-one');
+    // warm all three histories past the 20-sample gate. ADCS/POWER_EPS use the
+    // ADCS-style constants (fixture only defines them for ADCS, so the other
+    // subsystems window-normalize); feed values that are anomalous/nominal under
+    // BOTH normalization schemes: 15 → far from fixture mean 5 (train-constants)
+    // and a moving series (window stats); 5 → at the fixture mean.
+    const warm = async () =>
+      svc.evaluateTelemetryVectorsBatch([
+        { subsystem: 'ADCS', telemetryValues: [15, 0, 0, 0, 0, 0] },
+        { subsystem: 'POWER_EPS', telemetryValues: [5, 0, 0, 0, 0, 0] },
+        { subsystem: 'THERMAL', telemetryValues: [15, 0, 0, 0, 0, 0] },
+      ]);
+    for (let i = 0; i < 24; i++) await warm();
+    const before = calls.length;
+    const results = await warm();
+    expect(results.size).toBe(3);
+    expect(results.get('ADCS')?.isAnomaly).toBe(true);   // 5σ off trained mean (train-constants normalization)
+    expect(results.get('POWER_EPS')?.isAnomaly).toBe(false); // at trained mean
+    // THERMAL has no normalization constants in the fixture → window normalization of a
+    // constant series gives z≈0 (inlier) — the documented approximation, so expect nominal.
+    expect(results.get('THERMAL')?.isAnomaly).toBe(false);
+    expect(results.get('ADCS')?.inferenceMode).toBe('onnx-isolation-forest');
+    expect(results.get('POWER_EPS')?.inferenceMode).toBe('onnx-isolation-forest');
+    expect(results.get('THERMAL')?.inferenceMode).toBe('onnx-isolation-forest');
+    // all three subsystem vectors were evaluated in the same call
+    expect(calls.length).toBe(before + 3);
+  });
+
+  it('a broken model falls back to z-score for THAT subsystem only (per-item batch isolation)', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    const good = mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator;
+    const broken = mockEvaluator({ domain: 'minus-one-plus-one', failAfterFirst: true }).evaluator;
+    svc.injectSessionForTests('ADCS', good);
+    svc.injectSessionForTests('POWER_EPS', good);
+    svc.injectSessionForTests('THERMAL', broken);
+    svc.setLabelDomainForTests(['ADCS', 'POWER_EPS', 'THERMAL'], 'minus-one-plus-one');
+    // warm up (first broken call succeeds, subsequent ones explode)
+    for (let i = 0; i < 24; i++) {
+      await svc.evaluateTelemetryVectorsBatch([
+        { subsystem: 'ADCS', telemetryValues: [15, 0, 0, 0, 0, 0] },
+        { subsystem: 'POWER_EPS', telemetryValues: [5, 0, 0, 0, 0, 0] },
+        { subsystem: 'THERMAL', telemetryValues: [15, 0, 0, 0, 0, 0] },
+      ]);
+    }
+    const results = await svc.evaluateTelemetryVectorsBatch([
+      { subsystem: 'ADCS', telemetryValues: [15, 0, 0, 0, 0, 0] },
+      { subsystem: 'POWER_EPS', telemetryValues: [5, 0, 0, 0, 0, 0] },
+      { subsystem: 'THERMAL', telemetryValues: [15, 0, 0, 0, 0, 0] },
+    ]);
+    expect(results.get('ADCS')?.inferenceMode).toBe('onnx-isolation-forest'); // unaffected
+    expect(results.get('POWER_EPS')?.inferenceMode).toBe('onnx-isolation-forest'); // unaffected
+    expect(results.get('THERMAL')?.inferenceMode).toBe('z-score'); // isolated failure
+    expect(results.get('THERMAL')?.modelType).toBe(WINDOW_HEURISTIC_MODEL_TYPE);
+  });
+
+  it('falls back to the window heuristic when the evaluator fails after load', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one', failAfterFirst: true }).evaluator, 'minus-one-plus-one');
+    const res = await feed(svc, 'ADCS', [1, 2, 3, 4, 5, 6], 24);
+    expect(res.inferenceMode).toBe('z-score');
+    expect(res.modelType).toBe(WINDOW_HEURISTIC_MODEL_TYPE);
+  });
+});
+
+// --- MLF-6: honest window heuristic fallback -----------------------------------
+
+describe('evaluateTelemetryVector window heuristic (MLF-6)', () => {
+  it('does NOT apply the 26-dim scaler stats to the 6 physical channels', () => {
+    const svc = new MLAnomalyDetectorService(META_OLD_SCHEMA);
+    let last: MLInferenceResult | null = null;
+    for (let i = 0; i < 25; i++) last = svc.evaluateTelemetryVector('ADCS', [1, 2, 3, 4, 5, 6]);
+    // Old behaviour with means=0/scales=1 gave rmsZ≈3.9 → score 0.98 (anomaly). The honest
+    // heuristic z-scores each channel against its own window → constant window ⇒ z≈0.
+    expect(last!.anomalyScore).toBeLessThan(0.1);
+    expect(last!.isAnomaly).toBe(false);
+    expect(last!.modelType).toBe(WINDOW_HEURISTIC_MODEL_TYPE);
+    expect(last!.inferenceNote).toContain('not the trained model');
+  });
+
+  it('flags a single-channel outlier against its own window stats', () => {
+    const svc = new MLAnomalyDetectorService(META_OLD_SCHEMA);
+    let last: MLInferenceResult | null = null;
+    for (let i = 0; i < 79; i++) last = svc.evaluateTelemetryVector('ADCS', [1, 2, 3, 4, 5, 6]);
+    last = svc.evaluateTelemetryVector('ADCS', [1, 2, 3, 4, 5, 60]);
+    expect(last!.isAnomaly).toBe(true);
+    expect(last!.anomalyScore).toBeGreaterThanOrEqual(last!.threshold);
+  });
+
+  it('uses the metadata threshold when present, 0.55 otherwise (both modes)', () => {
+    const withMeta = new MLAnomalyDetectorService(META_OLD_SCHEMA);
+    expect(withMeta.evaluateTelemetryVector('ADCS', [1, 2, 3, 4, 5, 6]).threshold).toBe(0.57);
+    const noMeta = new MLAnomalyDetectorService({ subsystems: {} });
+    expect(noMeta.evaluateTelemetryVector('ADCS', [1, 2, 3, 4, 5, 6]).threshold).toBe(0.55);
+  });
+
+  it('reports warming-up honestly before the window has enough frames', () => {
+    const svc = new MLAnomalyDetectorService(META_OLD_SCHEMA);
+    const r = svc.evaluateTelemetryVector('ADCS', [1, 2, 3, 4, 5, 6]);
+    expect(r.anomalyScore).toBe(0);
+    expect(r.isAnomaly).toBe(false);
+    expect(r.inferenceNote).toContain('warming up');
+  });
+
+  it('surfaces the trained channel id (MLF-5) in results', () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    const r = svc.evaluateTelemetryVector('ADCS', [1, 2, 3, 4, 5, 6]);
+    expect(r.trainedChannelId).toBe('A-1');
+  });
+
+  it('exports an honest trained-channel disclaimer (MLF-5)', () => {
+    expect(TRAINED_CHANNEL_DISCLAIMER).toMatch(/family-level, not 1:1/);
+    expect(TRAINED_CHANNEL_DISCLAIMER).toMatch(/does NOT model/);
+  });
+});
+
+// --- lifecycle -----------------------------------------------------------------
+
+describe('service lifecycle', () => {
+  it('clearHistories resets both the ONNX and heuristic windows', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
+    const warmed = await feed(svc, 'ADCS', [15, 0, 0, 0, 0, 0], 24);
+    expect(warmed.inferenceMode).toBe('onnx-isolation-forest');
+    svc.clearHistories();
+    const after = await svc.evaluateTelemetryVectorAsync('ADCS', [15, 0, 0, 0, 0, 0]);
+    expect(after.inferenceNote).toContain('warming up'); // history <20 again
+    expect(after.anomalyScore).toBe(0);
+  });
+
+  it('isReady reflects the (test-injected) live-worker stand-in', async () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    expect(svc.isReady('ADCS')).toBe(false);
+    svc.injectSessionForTests('ADCS', mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator);
+    expect(svc.isReady('ADCS')).toBe(true);
+  });
+});
+
+// --- PERF-02: inference-worker message protocol ---------------------------------
+//
+// jsdom has no Worker, so the live worker path cannot be exercised here. The
+// id/timeout bookkeeping is the pure WorkerCallBookkeeper in mlWorkerProtocol.ts,
+// which is what these tests cover — against the REAL post-batch protocol shapes
+// the service and mlInference.worker.ts exchange.
+
+describe('WorkerCallBookkeeper message protocol (PERF-02)', () => {
+  const MODEL_URL = '/models/onnx/detector_adcs.onnx';
+
+  it('correlates batchResult responses by id and cancels the timeout guard on success', async () => {
+    vi.useFakeTimers();
+    try {
+      const bk = new WorkerCallBookkeeper(10_000);
+      const { request, promise } = bk.begin({ type: 'batch', requests: [{ modelUrl: MODEL_URL, features: new Float32Array([1, 2, 3]) }] });
+      const req = request as Extract<WorkerProtocolRequest, { type: 'batch' }>;
+      expect(req.type).toBe('batch');
+      expect(req.id).toBe(1);
+      expect(req.requests).toEqual([{ modelUrl: MODEL_URL, features: new Float32Array([1, 2, 3]) }]);
+      expect(bk.pendingCount).toBe(1);
+
+      const expected = { type: 'batchResult', id: 1, results: [{ ok: true, outputs: { label: { data: [1] } } }] } as const;
+      const assertion = expect(promise).resolves.toEqual(expected);
+      expect(bk.handleResponse({ ...expected })).toBe(true);
+      expect(bk.pendingCount).toBe(0);
+      // the timeout was cleared with the response — advancing past 10s must not reject
+      vi.advanceTimersByTime(15_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('correlates sessionInfo responses (init pre-warm) by id', async () => {
+    const bk = new WorkerCallBookkeeper(120_000);
+    const { request, promise } = bk.begin({ type: 'init', modelUrl: MODEL_URL });
+    expect((request as Extract<WorkerProtocolRequest, { type: 'init' }>).type).toBe('init');
+    const assertion = expect(promise).resolves.toEqual({
+      type: 'sessionInfo',
+      id: 1,
+      info: { modelUrl: MODEL_URL, labelDomain: 'minus-one-plus-one', hasScoreSamples: true },
+    });
+    expect(bk.handleResponse({
+      type: 'sessionInfo',
+      id: 1,
+      info: { modelUrl: MODEL_URL, labelDomain: 'minus-one-plus-one', hasScoreSamples: true },
+    })).toBe(true);
+    await assertion;
+    expect(bk.pendingCount).toBe(0);
+  });
+
+  it('rejects with WorkerCallTimeoutError after the guard and frees the slot', async () => {
+    vi.useFakeTimers();
+    try {
+      const bk = new WorkerCallBookkeeper(10_000);
+      const { promise } = bk.begin({ type: 'run', modelUrl: MODEL_URL, features: new Float32Array(MAX_FEATURES) });
+      const assertion = expect(promise).rejects.toBeInstanceOf(WorkerCallTimeoutError);
+      vi.advanceTimersByTime(10_000);
+      await assertion;
+      expect(bk.pendingCount).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('supports the per-call timeout override used for long init pre-warms', async () => {
+    vi.useFakeTimers();
+    try {
+      const bk = new WorkerCallBookkeeper(10_000);
+      const { promise } = bk.begin({ type: 'init', modelUrl: MODEL_URL }, 120_000);
+      // 10s (the default) passes — the init guard is still armed…
+      vi.advanceTimersByTime(10_000);
+      expect(bk.pendingCount).toBe(1);
+      // …and resolves normally when the worker answers at t=11s.
+      const assertion = expect(promise).resolves.toHaveProperty('type', 'sessionInfo');
+      expect(bk.handleResponse({ type: 'sessionInfo', id: 1, info: { modelUrl: MODEL_URL, labelDomain: 'unknown', hasScoreSamples: false } })).toBe(true);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects on error responses, ignores unknown ids, and issues increasing ids', async () => {
+    const bk = new WorkerCallBookkeeper(60_000);
+    const a = bk.begin({ type: 'init', modelUrl: MODEL_URL }); // init pre-warm carries no features
+    const b = bk.begin({ type: 'run', modelUrl: MODEL_URL, features: new Float32Array(MAX_FEATURES) });
+    expect((a.request as Extract<WorkerProtocolRequest, { type: 'init' }>).type).toBe('init');
+    expect((a.request as { id: number }).id).toBe(1);
+    expect((b.request as { id: number }).id).toBe(2);
+
+    const aErr = expect(a.promise).rejects.toThrow('session create failed');
+    expect(bk.handleResponse({ type: 'error', id: 1, message: 'session create failed' })).toBe(true);
+    expect(bk.handleResponse({ type: 'result', id: 99, outputs: {} })).toBe(false); // unknown id ignored
+    await aErr;
+
+    const bRes = expect(b.promise).resolves.toEqual({ type: 'result', id: 2, outputs: {} });
+    expect(bk.handleResponse({ type: 'result', id: 2, outputs: {} })).toBe(true);
+    await bRes;
+  });
+
+  it('failAll rejects every pending call when the worker is destroyed mid-flight', async () => {
+    const bk = new WorkerCallBookkeeper(60_000);
+    const p1 = bk.begin({ type: 'run', modelUrl: MODEL_URL, features: new Float32Array(MAX_FEATURES) }).promise;
+    const p2 = bk.begin({ type: 'run', modelUrl: MODEL_URL, features: new Float32Array(MAX_FEATURES) }).promise;
+    const settledPromise = Promise.allSettled([p1, p2]);
+    bk.failAll(new Error('worker destroyed'));
+    const settled = await settledPromise;
+    expect(settled.every((s) => s.status === 'rejected')).toBe(true);
+    expect((settled[0] as PromiseRejectedResult).reason).toBeInstanceOf(Error);
+    expect((settled[0] as PromiseRejectedResult).reason.message).toBe('worker destroyed');
+    expect(bk.pendingCount).toBe(0);
+  });
+});

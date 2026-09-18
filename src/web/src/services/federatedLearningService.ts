@@ -1,0 +1,354 @@
+import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
+import { getApiToken, clearApiToken } from './apiAuth';
+
+/**
+ * 4.3 Federated Learning Anomaly Detection — demo-grade, privacy-noised weight deltas.
+ *
+ * WEB-B15 (honesty fix): the noise added here is PRIVACY-NOISE, NOT formal differential
+ * privacy — there is no sensitivity analysis, no per-update budget accounting, and the
+ * delta is an unauthenticated, client-computed aggregate. Do not present it as DP.
+ * What IS done: the delta vector is L2-clipped to unit norm (bounding any single channel's
+ * influence) BEFORE Gaussian noise is added, so the noise magnitude σ is meaningful
+ * relative to a bounded signal. Updates are unauthenticated aggregates for demo purposes
+ * only.
+ *
+ * WEB-B14 (baseline fix): the "global means" baseline used to be hardcoded literals that
+ * did not match the actual ring channels (SOC off ~6, pressure off ~13 → 2/6 deltas were
+ * permanent garbage). The baseline is now a running per-channel EMA of this client's own
+ * recent window means — a LOCAL-ONLY BASELINE UNTIL A REAL AGGREGATOR EXISTS — so the
+ * delta is a genuine drift signal instead of a fixed offset.
+ *
+ * Browser trains local model on ringBuffer window, sends weight Float64Array delta
+ * (not raw telemetry) to POST /api/ml/federated/weightUpdate.
+ * Addresses Global Landscape Report.md:195 moat via Chronos/TimesFM/MOMENT synthesis.
+ */
+
+export const FEDERATED_PRIVACY_DISCLAIMER =
+  'privacy-noise (NOT formal differential privacy — no sensitivity clipping or budget accounting); ' +
+  'updates are unauthenticated aggregates for demo purposes only';
+
+/**
+ * ADV-05: room-scoped rounds upgrade the honesty label — contributions are
+ * AUTHENTICATED (JWT operatorId) and the round accounting identifies every
+ * participant. Updates remain NON-PRIVATE (no DP budget accounting); formal
+ * differential privacy is out of scope.
+ */
+export const FEDERATED_ROUND_DISCLAIMER =
+  'authenticated participants, non-private updates (operators are identifiable in round accounting; no formal differential privacy)';
+
+/** ADV-05: a round-path rejection with the SERVER's reason (rate limit,
+ *  not-a-seat, room gone) preserved for the UI — never collapsed. */
+export class RoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RoundError';
+  }
+}
+
+/**
+ * REVIEW-1 fix: thrown by sendUpdate when the aggregator still rejects the update as
+ * unauthenticated (401/403) after a fresh-token retry. Lets the UI distinguish an auth
+ * failure from the offline no-op (null return) path.
+ */
+export class FederatedAuthError extends Error {
+  constructor(status: number) {
+    super(`Federated update rejected with HTTP ${status} after token refresh`);
+    this.name = 'FederatedAuthError';
+  }
+}
+
+export interface FederatedUpdate {
+  clientId: string;
+  modelVersion: number;
+  subsystem: 'adcs' | 'eps' | 'thermal' | 'sensor_solar';
+  weightDelta: number[]; // mean delta per feature (length 6), L2-clipped to norm ≤ 1.0 + privacy noise (WEB-B15)
+  samples: number; // WEB-B16: contributing frames only
+  dpSigma: number;
+  timestamp: string;
+}
+
+export interface GlobalModel {
+  version: number;
+  subsystems: Record<string, { featureMeans: number[]; featureScales: number[]; samples: number }>;
+  updatedAt: string;
+}
+
+export interface ClippedDelta {
+  delta: number[];
+  originalNorm: number;
+  wasClipped: boolean;
+  maxNorm: number;
+}
+
+/**
+ * WEB-B15: L2-clip a delta vector to `maxNorm` (default 1.0) before adding privacy noise,
+ * so the noise σ is meaningful relative to a bounded signal. Non-finite entries are zeroed
+ * first (a NaN delta must never reach the network layer).
+ */
+export function clipDeltaL2(delta: number[], maxNorm = 1.0): ClippedDelta {
+  const safe = delta.map(v => (Number.isFinite(v) ? v : 0));
+  const originalNorm = Math.sqrt(safe.reduce((s, v) => s + v * v, 0));
+  if (originalNorm <= maxNorm || originalNorm === 0) {
+    return { delta: safe, originalNorm, wasClipped: false, maxNorm };
+  }
+  const scale = maxNorm / originalNorm;
+  return { delta: safe.map(v => v * scale), originalNorm, wasClipped: true, maxNorm };
+}
+
+function gaussianNoise(sigma: number): number {
+  // Box-Muller
+  const u1 = Math.random();
+  const u2 = Math.random();
+  const z = Math.sqrt(-2 * Math.log(Math.max(1e-9, u1))) * Math.cos(2 * Math.PI * u2);
+  return z * sigma;
+}
+
+function getClientId(): string {
+  const key = 'orbitdeck_federated_client_id';
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = `client_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
+export class FederatedLearningService {
+  private clientId: string;
+  private modelVersion = 0;
+  // WEB-B14: running per-channel EMA of this client's own window means — local-only baseline
+  // until a real aggregator exists — keyed by subsystem.
+  private baselineMeans: Map<string, number[]> = new Map();
+  private static BASELINE_EMA_ALPHA = 0.2;
+
+  constructor() {
+    try {
+      this.clientId = getClientId();
+    } catch {
+      this.clientId = `client_${Math.random().toString(36).slice(2, 8)}`;
+    }
+  }
+
+  /**
+   * Train local model on ring buffer and compute weight delta.
+   * weightDelta = (current window means) − (running local baseline, WEB-B14), L2-clipped
+   * to unit norm and privacy-noised (WEB-B15). Real IsolationForest would send tree splits.
+   */
+  async trainLocal(
+    ring: TelemetryRingBuffer,
+    subsystem: FederatedUpdate['subsystem'] = 'adcs',
+    dpSigma = 1e-4,
+  ): Promise<FederatedUpdate | null> {
+    const count = ring.getCount();
+    if (count < 50) {
+      console.warn(`[Federated] Need 50+ samples, have ${count} — skipping`);
+      return null;
+    }
+    // Collect channel means over ring (channel 0=alt, 3=roll, 6=rw1, 7=rw2, 8=rw2Temp, 9=busV, 10=soc, 11=pressure)
+    const channelIndices = [6, 7, 8, 9, 10, 11];
+    const sums = new Array(6).fill(0);
+    const contribs = new Array(6).fill(0); // WEB-B16: count only CONTRIBUTING frames per channel
+    let framesUsed = 0;
+    for (let i = 0; i < count; i++) {
+      const f = ring.getFrame(i);
+      if (!f) continue; // defensive: gap in the ring
+      framesUsed++;
+      for (let c = 0; c < channelIndices.length; c++) {
+        const v = f.values[channelIndices[c]];
+        // WEB-B16: a missing/NaN channel value must not be averaged in as 0 (it used to drag
+        // means toward zero — e.g. SOC ~91 averaged with fake zeros).
+        if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+        sums[c] += v;
+        contribs[c]++;
+      }
+    }
+    if (framesUsed === 0) {
+      console.warn('[Federated] No contributing frames in window — skipping');
+      return null;
+    }
+    // WEB-B16: divide by contributing frames only, per channel.
+    const means: number[] = sums.map((s, c) => (contribs[c] > 0 ? s / contribs[c] : NaN));
+
+    // WEB-B14: local-only baseline (EMA of previous window means) until a real aggregator exists.
+    // The very first window initializes the baseline, so its delta is 0 by construction; later
+    // deltas are genuine drift of recent telemetry vs this client's own running mean.
+    const key = String(subsystem);
+    let baseline = this.baselineMeans.get(key);
+    if (!baseline) {
+      baseline = means.map(m => (Number.isFinite(m) ? m : 0));
+      this.baselineMeans.set(key, baseline);
+    }
+    const rawDelta = means.map((m, i) =>
+      Number.isFinite(m) && Number.isFinite(baseline![i]) ? m - baseline![i] : 0,
+    );
+    // WEB-B15: L2-clip the delta (norm ≤ 1.0) BEFORE noise
+    const { delta: clipped } = clipDeltaL2(rawDelta, 1.0);
+    const noisyDelta = clipped.map(d => d + gaussianNoise(dpSigma));
+    // Advance the baseline EMA toward the current window AFTER computing the delta
+    // (channels with no contributing data this window keep their previous baseline).
+    const alpha = FederatedLearningService.BASELINE_EMA_ALPHA;
+    this.baselineMeans.set(
+      key,
+      baseline.map((b, i) => (Number.isFinite(means[i]) ? b + alpha * (means[i] - b) : b)),
+    );
+
+    return {
+      clientId: this.clientId,
+      modelVersion: this.modelVersion,
+      subsystem,
+      weightDelta: noisyDelta,
+      samples: framesUsed, // WEB-B16: contributing frames only
+      dpSigma,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Send delta to server (do not send raw telemetry).
+   * WEB-B15: the payload carries privacy-noise, NOT formal differential privacy (see module docstring).
+   *
+   * REVIEW-1 fix: the endpoint requires a JWT (SRV-M6). Mint a token once per session
+   * (apiAuth.getApiToken — trainee role, no registration secret needed) and attach it as
+   * a Bearer header; on 401/403 clear the cached token and retry ONCE with a fresh one.
+   * If token minting fails (e.g. server offline) the historical offline no-op is kept:
+   * return null and retry on the next window. A 401/403 that persists after the fresh-token
+   * retry throws FederatedAuthError so the UI can distinguish auth failure from offline.
+   */
+  async sendUpdate(update: FederatedUpdate): Promise<GlobalModel | null> {
+    const post = (token: string) => fetch('/api/ml/federated/weightUpdate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(update),
+    });
+    try {
+      const token = await getApiToken();
+      if (!token) {
+        console.warn('[Federated] No mission token available — aggregator treated as unavailable, will retry next window');
+        return null;
+      }
+      let res = await post(token);
+      if (res.status === 401 || res.status === 403) {
+        // Stale/expired token — drop the cache, mint fresh, retry once.
+        clearApiToken();
+        const fresh = await getApiToken();
+        if (!fresh) return null; // mint failed (offline) — offline no-op
+        res = await post(fresh);
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new FederatedAuthError(res.status);
+      }
+      if (!res.ok) {
+        console.warn('[Federated] Server rejected update', res.status);
+        return null;
+      }
+      const global = (await res.json()) as GlobalModel;
+      this.modelVersion = global.version;
+      console.log(`[Federated] Global model v${global.version} updated with ${update.samples} local samples (privacy-noise σ=${update.dpSigma}; not formal DP)`);
+      return global;
+    } catch (e) {
+      if (e instanceof FederatedAuthError) throw e; // surfaced to the UI, not swallowed as "offline"
+      console.warn('[Federated] Network error, will retry next window', e);
+      return null;
+    }
+  }
+
+  /**
+   * One-shot: train + send. Call every ~5 min or on 600-sample window.
+   */
+  async trainAndSend(ring: TelemetryRingBuffer, subsystem: FederatedUpdate['subsystem'] = 'adcs'): Promise<GlobalModel | null> {
+    const update = await this.trainLocal(ring, subsystem);
+    if (!update) return null;
+    return this.sendUpdate(update);
+  }
+
+  // ── ADV-05: room-scoped federated rounds ─────────────────────────────────
+  // Rounds run over the ENH-07 room layer: seats contribute their (already
+  // L2-clipped, privacy-noised) deltas to a room round; the instructor/host
+  // closes it; the gateway runs deterministic FedAvg and signs the receipt.
+  // The seat-identity token (room-scoped) carries the operatorId the gateway
+  // stamps into the round accounting.
+
+  /** Train locally and contribute to the room's open round.
+   *  Returns the acceptance ack, null when offline/insufficient samples,
+   *  or throws a RoundError carrying the SERVER's rejection reason so the UI
+   *  can distinguish rate-limit (429) from dis-seating (403) from room-gone
+   *  (404) — never collapsed into one generic string. */
+  async trainAndContributeToRound(
+    ring: TelemetryRingBuffer,
+    roomId: string,
+    subsystem: FederatedUpdate['subsystem'] = 'adcs',
+    dpSigma = 1e-4,
+  ): Promise<{ roundId: string; contributions: number } | null> {
+    const update = await this.trainLocal(ring, subsystem, dpSigma);
+    if (!update) return null;
+    const { getRoomScopedApiToken } = await import('./socketService');
+    const token = await getRoomScopedApiToken();
+    if (!token) {
+      throw new RoundError('No seat token available — join the room from the Room console first');
+    }
+    try {
+      const res = await fetch('/api/ml/federated/roundContribution', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          roomId,
+          subsystem: update.subsystem,
+          weightDelta: update.weightDelta,
+          samples: update.samples,
+          dpSigma: update.dpSigma,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new RoundError(`${body.error ?? `HTTP ${res.status}`} (${res.status})`);
+      }
+      const ack = (await res.json()) as { roundId: string; contributions: number };
+      console.log(`[Federated] Contributed to ${ack.roundId} (${ack.contributions} contribution(s) — ${FEDERATED_ROUND_DISCLAIMER})`);
+      return ack;
+    } catch (e) {
+      if (e instanceof RoundError) throw e;
+      throw new RoundError('Network error reaching the federated round endpoint');
+    }
+  }
+
+  /** Round accounting + latest receipt for the seat's room. */
+  async fetchRoundAccounting(roomId: string): Promise<{
+    openRound: { roundId: string; openedAt: number; contributions: Array<{ operatorId: string; subsystem: string; samples: number; receivedAt: number }> } | null;
+    latestReceipt: { result: { roundId: string; participants: string[]; totalSamples: number; closedAt: number; federatedMeans: Record<string, number[]> }; digest: string; signature: string; algorithm: string } | null;
+    disclaimer: string;
+  } | null> {
+    const { getRoomScopedApiToken } = await import('./socketService');
+    const token = await getRoomScopedApiToken();
+    if (!token) return null;
+    try {
+      const res = await fetch(`/api/ml/federated/rounds/${encodeURIComponent(roomId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  /** Close the room's open round (instructor/host seat). Returns the signed
+   *  receipt or an error message. */
+  async closeRound(roomId: string): Promise<{ ok: true; receipt: unknown } | { ok: false; error: string }> {
+    const { getRoomScopedApiToken } = await import('./socketService');
+    const token = await getRoomScopedApiToken();
+    if (!token) return { ok: false, error: 'No seat token available' };
+    try {
+      const res = await fetch(`/api/ml/federated/closeRound/${encodeURIComponent(roomId)}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string; [k: string]: unknown };
+      if (!res.ok) return { ok: false, error: body.error ?? `HTTP ${res.status}` };
+      return { ok: true, receipt: body };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+}
+
+export const federatedLearningService = new FederatedLearningService();

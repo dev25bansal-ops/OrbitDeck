@@ -1,0 +1,48 @@
+# =============================================================================
+# .dockerignore — keeps the build context free of dependencies, build outputs,
+# heavy datasets, and secrets. The Dockerfile rebuilds node_modules and dist
+# inside the image, so shipping them from the host would only bloat the
+# context and risk stale layers.
+#
+# NOTE on OrbitDeckVault: the whole vault is excluded EXCEPT the five markdown
+# files that src/web/src/components/vault/VaultViewerModal.tsx imports via
+# Vite `?raw` — those resolve at BUILD time (vite build fails without them)
+# and are already inlined into the JS bundle the repo ships today. Use
+# `dir/**` (not the bare dir) so the per-file negations below are always
+# evaluated rather than the directory being pruned outright.
+# =============================================================================
+
+# --- dependencies (rebuilt in-image) ---
+**/node_modules
+
+# --- build outputs (rebuilt in-image) ---
+**/dist
+
+# --- heavy data: never in an image (see compose header note) ---
+datasets/
+
+# --- vault: excluded except the ?raw-imported build inputs ---
+OrbitDeckVault/**
+!OrbitDeckVault/10 Research/Corrected Claims v2.md
+!OrbitDeckVault/10 Research/Constellation Fleet Specifications.md
+!OrbitDeckVault/10 Research/Data Assets.md
+!OrbitDeckVault/10 Research/Evidence Base.md
+!OrbitDeckVault/30 Competitors/Slingshot Watch.md
+
+# --- secrets: the committed dev JWT keypair must never enter a layer ---
+src/server/keys/
+.env
+.env.*
+**/.env
+
+# --- VCS / CI (not needed inside the build) ---
+.git
+.github
+
+# --- test & tooling artifacts ---
+playwright-report/
+test-results/
+*.log
+
+# --- local tooling state ---
+.workbuddy-ai/

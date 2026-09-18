@@ -1,0 +1,283 @@
+/**
+ * ADV-05: room-scoped federated rounds (server integration).
+ *
+ * Covers the full round lifecycle over the room layer:
+ *   - contribution requires a seat in the room (outsider → 403)
+ *   - two seats contribute; the instructor closes; the receipt's FedAvg
+ *     means match a locally recomputed deterministic aggregate and the
+ *     digest matches the canonical re-hash (bit-reproducible rounds)
+ *   - one contribution per operator: a second contribution replaces the first
+ *   - close requires instructor/host (trainee → 403)
+ *   - the receipt signature verifies against the gateway's public key
+ *   - round accounting lists exactly who contributed
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
+import jwt from 'jsonwebtoken';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import {
+  aggregateRound,
+  roundResultCanonical,
+  type RoundContribution,
+} from '../../shared/federatedRounds.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const KEYS_DIR = path.resolve(__dirname, '../keys');
+const HAS_RS256 = fs.existsSync(path.join(KEYS_DIR, 'jwt_private.pem'))
+  && fs.existsSync(path.join(KEYS_DIR, 'jwt_public.pem'));
+
+if (HAS_RS256) {
+  process.env.JWT_PRIVATE_KEY = fs.readFileSync(path.join(KEYS_DIR, 'jwt_private.pem'), 'utf8');
+  process.env.JWT_PUBLIC_KEY = fs.readFileSync(path.join(KEYS_DIR, 'jwt_public.pem'), 'utf8');
+} else {
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-unit-tests';
+}
+
+let serverUrl = '';
+let httpServer: import('http').Server;
+
+function mintToken(payload: object): string {
+  const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
+  const algo = HAS_RS256 ? 'RS256' : 'HS256';
+  return jwt.sign(payload, key, { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m' });
+}
+
+function connect(token: string): Promise<ClientSocket> {
+  return new Promise((resolve, reject) => {
+    const sock = ioClient(serverUrl, {
+      auth: { token },
+      forceNew: true,
+      reconnection: false,
+      transports: ['websocket'],
+    });
+    const t = setTimeout(() => reject(new Error('connect timeout')), 3000);
+    sock.on('connect', () => { clearTimeout(t); resolve(sock); });
+    sock.on('connect_error', (err) => { clearTimeout(t); reject(err); });
+  });
+}
+
+function nextEvent<T = unknown>(sock: ClientSocket, event: string, timeoutMs = 1500): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timeout waiting for ${event}`)), timeoutMs);
+    sock.once(event, (payload: T) => { clearTimeout(t); resolve(payload); });
+  });
+}
+
+async function createRoom(roomId: string, instructorToken: string): Promise<void> {
+  const res = await fetch(`${serverUrl}/api/rooms`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${instructorToken}` },
+    body: JSON.stringify({ roomId, spacecraftId: 'pixxel-firefly-01', scenarioId: 'SCN-ADCS-01' }),
+  });
+  if (!res.ok && res.status !== 409) {
+    throw new Error(`createRoom failed: ${res.status} ${await res.text()}`);
+  }
+}
+
+async function api(method: 'GET' | 'POST', url: string, token: string, body?: unknown): Promise<{ status: number; body: any }> {
+  const res = await fetch(`${serverUrl}${url}`, {
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      authorization: `Bearer ${token}`,
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+beforeAll(async () => {
+  const mod = await import('../src/server.js');
+  httpServer = mod.__test__.server;
+  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', () => resolve()));
+  const addr = httpServer.address();
+  if (typeof addr === 'object' && addr) serverUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+});
+
+describe('ADV-05 room-scoped federated rounds', () => {
+  it('full lifecycle: seats contribute, instructor closes, receipt is deterministic + signed', async () => {
+    const instructorToken = mintToken({ operatorId: 'FR-INSTR', role: 'instructor', callsign: 'i' });
+    const traineeToken = mintToken({ operatorId: 'FR-TRAINEE', role: 'trainee', callsign: 't' });
+    await createRoom('fed-round-room-1', instructorToken);
+
+    const instr = await connect(instructorToken);
+    const trainee = await connect(traineeToken);
+    try {
+      const iJoined = nextEvent(instr, 'session_state_update', 3000);
+      instr.emit('join_room', { roomId: 'fed-round-room-1' });
+      await iJoined;
+      const tJoined = nextEvent(trainee, 'session_state_update', 3000);
+      trainee.emit('join_room', { roomId: 'fed-round-room-1' });
+      await tJoined;
+
+      // Both seats contribute (different deltas/samples).
+      const contrib1 = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: 'fed-round-room-1', subsystem: 'adcs', weightDelta: [0.5, 0.1, -0.2, 0, 0, 0.3], samples: 120,
+      });
+      expect(contrib1.status).toBe(202);
+      const contrib2 = await api('POST', '/api/ml/federated/roundContribution', traineeToken, {
+        roomId: 'fed-round-room-1', subsystem: 'adcs', weightDelta: [-0.4, 0.2, 0.6, 0.1, -0.1, 0], samples: 80,
+      });
+      expect(contrib2.status).toBe(202);
+      expect(contrib2.body.contributions).toBe(2);
+
+      // Round accounting shows exactly who contributed.
+      const acc = await api('GET', '/api/ml/federated/rounds/fed-round-room-1', instructorToken);
+      expect(acc.status).toBe(200);
+      expect(acc.body.openRound.contributions).toHaveLength(2);
+      const operatorIds = acc.body.openRound.contributions.map((c: any) => c.operatorId).sort();
+      expect(operatorIds).toEqual(['FR-INSTR', 'FR-TRAINEE']);
+      expect(acc.body.disclaimer).toContain('non-private');
+
+      // A second contribution from the SAME operator replaces (still 2 total).
+      const contrib1b = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: 'fed-round-room-1', subsystem: 'adcs', weightDelta: [0.7, 0, 0, 0, 0, 0], samples: 150,
+      });
+      expect(contrib1b.status).toBe(202);
+      expect(contrib1b.body.contributions).toBe(2);
+
+      // The trainee may NOT close.
+      const traineeClose = await api('POST', '/api/ml/federated/closeRound/fed-round-room-1', traineeToken);
+      expect(traineeClose.status).toBe(403);
+
+      // The instructor closes → signed receipt.
+      const closed = await api('POST', '/api/ml/federated/closeRound/fed-round-room-1', instructorToken);
+      expect(closed.status).toBe(200);
+      const receipt = closed.body;
+      expect(receipt.result.participants).toEqual(['FR-INSTR', 'FR-TRAINEE']);
+      expect(receipt.result.totalSamples).toBe(230);
+
+      // DETERMINISM: recompute the FedAvg from the same contributions and the
+      // digest must match bit-for-bit.
+      const recomputed = aggregateRound([
+        { operatorId: 'FR-INSTR', samples: 150, subsystem: 'adcs', weightDelta: [0.7, 0, 0, 0, 0, 0], receivedAt: 0 },
+        { operatorId: 'FR-TRAINEE', samples: 80, subsystem: 'adcs', weightDelta: [-0.4, 0.2, 0.6, 0.1, -0.1, 0], receivedAt: 0 },
+      ] as RoundContribution[]);
+      expect(receipt.result.federatedMeans).toEqual(recomputed.federatedMeans);
+      const expectedDigest = (await import('node:crypto'))
+        .createHash('sha256')
+        .update(roundResultCanonical({
+          roundId: receipt.result.roundId,
+          roomId: receipt.result.roomId,
+          participants: receipt.result.participants,
+          federatedMeans: receipt.result.federatedMeans,
+          totalSamples: receipt.result.totalSamples,
+        }))
+        .digest('hex');
+      expect(receipt.digest).toBe(expectedDigest);
+
+      // SIGNATURE verifies against the gateway's public key (RS256 deployments).
+      if (receipt.algorithm === 'RS256' && HAS_RS256) {
+        const { createVerify } = await import('node:crypto');
+        const ok = createVerify('RSA-SHA256')
+          .update(receipt.digest)
+          .verify(process.env.JWT_PUBLIC_KEY!, receipt.signature, 'base64');
+        expect(ok).toBe(true);
+      }
+
+      // The closed round is the latest receipt; no open round remains.
+      const acc2 = await api('GET', '/api/ml/federated/rounds/fed-round-room-1', traineeToken);
+      expect(acc2.body.openRound).toBeNull();
+      expect(acc2.body.latestReceipt.result.roundId).toBe(receipt.result.roundId);
+    } finally {
+      instr.disconnect();
+      trainee.disconnect();
+    }
+  });
+
+  it('a non-seat operator cannot contribute or read (403)', async () => {
+    const instructorToken = mintToken({ operatorId: 'FR-INSTR2', role: 'instructor', callsign: 'i' });
+    const outsiderToken = mintToken({ operatorId: 'FR-OUTSIDER', role: 'instructor', callsign: 'x' });
+    await createRoom('fed-round-room-2', instructorToken);
+
+    const denied = await api('POST', '/api/ml/federated/roundContribution', outsiderToken, {
+      roomId: 'fed-round-room-2', subsystem: 'adcs', weightDelta: [0, 0, 0, 0, 0, 0], samples: 10,
+    });
+    expect(denied.status).toBe(403);
+
+    const read = await api('GET', '/api/ml/federated/rounds/fed-round-room-2', outsiderToken);
+    expect(read.status).toBe(403);
+  });
+
+  it('REGRESSION (audit): round state dies with the room — teardown cleans it and the receipt archives for seats', async () => {
+    const instructorToken = mintToken({ operatorId: 'FR-INSTR4', role: 'instructor', callsign: 'i' });
+    await createRoom('fed-round-room-4', instructorToken);
+    const sock = await connect(instructorToken);
+    try {
+      const joined = nextEvent(sock, 'session_state_update', 3000);
+      sock.emit('join_room', { roomId: 'fed-round-room-4' });
+      await joined;
+      const contrib = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: 'fed-round-room-4', subsystem: 'adcs', weightDelta: [0.3, 0, 0, 0, 0, 0], samples: 90,
+      });
+      expect(contrib.status).toBe(202);
+      const closed = await api('POST', '/api/ml/federated/closeRound/fed-round-room-4', instructorToken);
+      expect(closed.status).toBe(200);
+    } finally {
+      sock.disconnect(); // last seat leaves → empty-room GC → deleteSession
+    }
+    await new Promise((r) => setTimeout(r, 300));
+
+    // Room is gone: creating it again must NOT inherit the old round.
+    await createRoom('fed-round-room-4b', instructorToken);
+    const sock2 = await connect(instructorToken);
+    try {
+      const joined2 = nextEvent(sock2, 'session_state_update', 3000);
+      sock2.emit('join_room', { roomId: 'fed-round-room-4b' });
+      await joined2;
+      // A NEW room id must have NO open round (no contamination).
+      const acc = await api('GET', '/api/ml/federated/rounds/fed-round-room-4b', instructorToken);
+      expect(acc.status).toBe(200);
+      expect(acc.body.openRound).toBeNull();
+      expect(acc.body.latestReceipt).toBeNull();
+    } finally {
+      sock2.disconnect();
+    }
+
+    // The torn-down room's receipt is still archived for the seated identity.
+    const archived = await api('GET', '/api/ml/federated/rounds/fed-round-room-4', instructorToken);
+    expect(archived.status).toBe(200);
+    expect(archived.body.openRound).toBeNull();
+    expect(archived.body.latestReceipt.result.participants).toEqual(['FR-INSTR4']);
+  });
+
+  it('rejects malformed contributions (delta length, NaN, sample range)', async () => {
+    const instructorToken = mintToken({ operatorId: 'FR-INSTR3', role: 'instructor', callsign: 'i' });
+    await createRoom('fed-round-room-3', instructorToken);
+    const sock = await connect(instructorToken);
+    try {
+      const joined = nextEvent(sock, 'session_state_update', 3000);
+      sock.emit('join_room', { roomId: 'fed-round-room-3' });
+      await joined;
+
+      const badLen = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: 'fed-round-room-3', subsystem: 'adcs', weightDelta: [1, 2, 3], samples: 10,
+      });
+      expect(badLen.status).toBe(400);
+      const nan = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: 'fed-round-room-3', subsystem: 'adcs', weightDelta: ['NaN', 1, 2, 3, 4, 5], samples: 10,
+      });
+      expect(nan.status).toBe(400);
+      const huge = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: 'fed-round-room-3', subsystem: 'adcs', weightDelta: [100, 1, 2, 3, 4, 5], samples: 10,
+      });
+      expect(huge.status).toBe(400);
+      const samples = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: 'fed-round-room-3', subsystem: 'adcs', weightDelta: [0, 0, 0, 0, 0, 0], samples: 99999,
+      });
+      expect(samples.status).toBe(400);
+      // Empty round close → 409 (nothing to close).
+      const close = await api('POST', '/api/ml/federated/closeRound/fed-round-room-3', instructorToken);
+      expect(close.status).toBe(409);
+    } finally {
+      sock.disconnect();
+    }
+  });
+});

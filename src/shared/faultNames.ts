@@ -1,0 +1,56 @@
+/**
+ * ENH-10: single source of truth for the digital-twin fault vocabulary.
+ *
+ * Previously allowlisted in three places that could (and did) drift:
+ *   - web:  src/web/src/scenarios/faultRouting.ts (SUPPORTED_FAULT_TYPES)
+ *   - web:  src/web/src/sim/physicsEngine.ts (injectFault/healthPenaltyForFault switch)
+ *   - server: src/server/src/server.ts (InjectAnomalySchema zod enum)
+ *
+ * Both sides now import from HERE. Drift becomes a compile error.
+ */
+
+/** The exact fault strings SatelliteDigitalTwin has physics effects for. */
+export const SUPPORTED_FAULT_TYPES = [
+  'RW2_BEARING_DEGRADATION',
+  'BATTERY_CELL2_THERMAL_RUNAWAY',
+  'STAR_TRACKER_LOCK_LOSS',
+  'PROPULSION_OVERPRESSURE',
+] as const;
+
+export type SupportedFaultType = (typeof SUPPORTED_FAULT_TYPES)[number];
+
+/** Safe fallback when a scenario declares nothing usable. */
+export const DEFAULT_FALLBACK_FAULT: SupportedFaultType = 'RW2_BEARING_DEGRADATION';
+
+/** Library scenario id → fault mapping (library YAMLs keep this as fallback). */
+export const LIBRARY_SCENARIO_FAULTS: Record<string, SupportedFaultType> = {
+  'SCN-ADCS-01': 'RW2_BEARING_DEGRADATION',
+  'SCN-EPS-02': 'BATTERY_CELL2_THERMAL_RUNAWAY',
+  'SCN-ADCS-03': 'STAR_TRACKER_LOCK_LOSS',
+  'SCN-PROP-04': 'PROPULSION_OVERPRESSURE',
+};
+
+/**
+ * Authored YAML may use either the exact twin fault strings or the friendlier
+ * FDIR design names; normalize (trim + case-insensitive) through this alias
+ * table. Unknown values return null → caller warns and falls back safely.
+ */
+const FAULT_TYPE_ALIASES: Record<string, SupportedFaultType> = {
+  RW2_BEARING_DEGRADATION: 'RW2_BEARING_DEGRADATION',
+  BAT_CELL2_THERMAL_RUNAWAY: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+  BATTERY_CELL2_THERMAL_RUNAWAY: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+  STAR_TRACKER_BLIND: 'STAR_TRACKER_LOCK_LOSS',
+  STAR_TRACKER_LOCK_LOSS: 'STAR_TRACKER_LOCK_LOSS',
+  PROP_TANK_LEAK: 'PROPULSION_OVERPRESSURE',
+  PROPULSION_OVERPRESSURE: 'PROPULSION_OVERPRESSURE',
+  // The physical fault names used by the canonical library YAMLs.
+  FRICTION_RAMP: 'RW2_BEARING_DEGRADATION',
+  EXOTHERMIC_THERMAL_RUNAWAY: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+  SEU_RADIATION_BIT_FLIP: 'STAR_TRACKER_LOCK_LOSS',
+  THERMAL_OVERPRESSURE_RAMP: 'PROPULSION_OVERPRESSURE',
+};
+
+export function normalizeFaultType(raw: unknown): SupportedFaultType | null {
+  if (typeof raw !== 'string') return null;
+  return FAULT_TYPE_ALIASES[raw.trim().toUpperCase()] ?? null;
+}

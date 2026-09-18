@@ -1,0 +1,7 @@
+# I4: never commit private key
+jwt_private.pem
+# Keep jwks + public for verification
+!jwks.json
+!jwt_public.pem
+!README.md
+!rotate-keys.sh

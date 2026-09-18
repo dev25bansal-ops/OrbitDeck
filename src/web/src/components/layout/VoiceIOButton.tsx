@@ -1,0 +1,230 @@
+/**
+ * ADV-03: push-to-talk uplink button (header control).
+ *
+ * Hold-to-talk: pointerdown (or Shift+V) starts a recognition burst;
+ * releasing (or end-of-utterance) stops it. Matches go through the SAME
+ * twinStore.executeCommand path as the keyboard (result toasts included —
+ * voice is an input method, never a bypass). Ambiguous matches enter a
+ * confirm state: the chip asks to "say confirm" — confirmation words are
+ * NOT grammar phrases, so they arrive via onNoMatch and are resolved there
+ * (see voiceIO.tryResolveConfirmWord). A pending confirm expires after 15 s
+ * or when a new grammar match replaces it.
+ *
+ * Annunciation toggle: click the speaker icon — spoken alarm callouts,
+ * off by default. Where the Web Speech API is unavailable the mic button
+ * degrades to an aria-disabled span WITH an accessible reason.
+ */
+import React from 'react';
+import { Mic, MicOff, Volume2, Square } from 'lucide-react';
+import { twinStore } from '../../state/twinStore';
+import { voiceIO, PushToTalkSession, type VoiceMatch } from '../../services/voiceIOService';
+import { showToast } from '../../utils/toast';
+
+const CONFIRM_TIMEOUT_MS = 15_000;
+
+export const VoiceIOButton: React.FC = () => {
+  const [annunciation, setAnnunciation] = React.useState(voiceIO.isAnnunciationEnabled());
+  const [listening, setListening] = React.useState(false);
+  const [pendingConfirm, setPendingConfirm] = React.useState<VoiceMatch | null>(null);
+  const sessionRef = React.useRef<PushToTalkSession | null>(null);
+  const confirmTimerRef = React.useRef<number | null>(null);
+  const latestConfirm = React.useRef<VoiceMatch | null>(null);
+
+  const recognitionAvailable = voiceIO.isRecognitionAvailable();
+
+  const executeMatch = (match: VoiceMatch) => {
+    showToast(`VOICE UPLINK: ${match.command}…`, 'info');
+    void twinStore.executeCommand(match.command).then((result) => {
+      showToast(result.message, result.success ? 'success' : 'warning');
+    });
+  };
+
+  const clearConfirmTimer = () => {
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+  };
+
+  const setConfirm = (match: VoiceMatch | null) => {
+    clearConfirmTimer();
+    voiceIO.setPendingConfirm(match);
+    latestConfirm.current = match;
+    setPendingConfirm(match);
+    if (match) {
+      // A pending confirm that is never answered must not linger — expire it.
+      confirmTimerRef.current = window.setTimeout(() => {
+        voiceIO.clearPendingConfirm();
+        latestConfirm.current = null;
+        setPendingConfirm(null);
+      }, CONFIRM_TIMEOUT_MS);
+    }
+  };
+
+  const handleMatch = (match: VoiceMatch) => {
+    if (match.needsConfirm) {
+      setConfirm(match);
+      voiceIO.speak(`Did you mean ${match.command.replace(/_/g, ' ')}? Say confirm or cancel.`);
+      return;
+    }
+    executeMatch(match);
+  };
+
+  const handleNoMatch = (transcript: string) => {
+    // Confirmation words are not grammar phrases — they land HERE. Resolve
+    // the pending confirm from the raw transcript when one is pending.
+    if (voiceIO.getPendingConfirm()) {
+      const accepted = voiceIO.tryResolveConfirmWord(transcript);
+      if (accepted) {
+        clearConfirmTimer();
+        latestConfirm.current = null;
+        setPendingConfirm(null);
+        executeMatch(accepted);
+        return;
+      }
+      setConfirm(null);
+      showToast('Voice uplink cancelled.', 'info');
+      return;
+    }
+    showToast(
+      transcript
+        ? `Not a flight command: "${transcript.slice(0, 60)}" — voice uplink is constrained to the command grammar.`
+        : 'No recognizable command.',
+      'warning'
+    );
+  };
+
+  const startSession = () => {
+    if (sessionRef.current) return; // one burst at a time
+    setListening(true);
+    const session = new PushToTalkSession({
+      onMatch: (match) => {
+        setListening(false);
+        sessionRef.current = null;
+        // A grammar match while a confirm is pending REPLACES the pending
+        // match (never silently cancels): ambiguous-then-clear speech is the
+        // natural "say it again properly" flow.
+        if (voiceIO.getPendingConfirm() && match.needsConfirm) {
+          handleMatch(match);
+          return;
+        }
+        if (voiceIO.getPendingConfirm()) {
+          // A new CLEAR command while pending: drop the pending and run it.
+          setConfirm(null);
+        }
+        handleMatch(match);
+      },
+      onNoMatch: (transcript) => {
+        setListening(false);
+        sessionRef.current = null;
+        handleNoMatch(transcript);
+      },
+      onError: (message) => {
+        setListening(false);
+        sessionRef.current = null;
+        showToast(message, 'error');
+      },
+      onEnd: () => {
+        setListening(false);
+        sessionRef.current = null;
+      },
+    });
+    sessionRef.current = session;
+    session.start();
+  };
+
+  const stopSession = () => {
+    sessionRef.current?.stop();
+    sessionRef.current = null;
+  };
+
+  // Shift+V is the desk alternative (hold). Keyup on V alone stops the burst
+  // (releasing Shift before V must not strand a hot mic), and unmount always
+  // stops a live session and clears the confirm timer.
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (e.code === 'KeyV' && e.shiftKey) {
+        e.preventDefault();
+        startSession();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyV' && sessionRef.current) stopSession();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      stopSession();
+      clearConfirmTimer();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggleAnnunciation = () => {
+    const next = !annunciation;
+    voiceIO.setAnnunciation(next);
+    setAnnunciation(next);
+    showToast(
+      next
+        ? 'Spoken alarm callouts ON — new alarms will be announced.'
+        : 'Spoken alarm callouts OFF.',
+      'info'
+    );
+  };
+
+  return (
+    <span className="flex items-center" title="Click speaker: toggle spoken alarm callouts · Hold mic (or Shift+V): push-to-talk uplink">
+      <button
+        onClick={toggleAnnunciation}
+        aria-label={annunciation ? 'Disable spoken alarm callouts' : 'Enable spoken alarm callouts'}
+        aria-pressed={annunciation}
+        className="p-1.5 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-300 transition shadow-sm"
+      >
+        <Volume2 className={`w-3.5 h-3.5 ${annunciation ? 'text-emerald-600' : 'text-slate-400'}`} />
+      </button>
+      {recognitionAvailable ? (
+        <button
+          onPointerDown={(e) => { e.preventDefault(); startSession(); }}
+          onPointerUp={stopSession}
+          onPointerLeave={stopSession}
+          onPointerCancel={stopSession}
+          aria-label={listening ? 'Listening — release to stop' : 'Hold to talk: uplink a flight command'}
+          aria-pressed={listening}
+          className={`ml-1 p-1.5 rounded-lg border transition shadow-sm ${
+            listening
+              ? 'bg-red-100 border-red-400 animate-pulse'
+              : 'bg-slate-50 border-slate-300 hover:bg-slate-100'
+          }`}
+        >
+          {listening ? (
+            <Square className="w-3.5 h-3.5 text-red-600" />
+          ) : (
+            <Mic className="w-3.5 h-3.5 text-sky-600" />
+          )}
+        </button>
+      ) : (
+        <span
+          role="img"
+          aria-label="Speech recognition is not available in this browser — push-to-talk disabled; spoken alarm callouts remain available"
+          className="ml-1 p-1.5 rounded-lg border border-slate-200 bg-slate-50"
+          title="Speech recognition is not available in this browser"
+        >
+          <MicOff className="w-3.5 h-3.5 text-slate-300" />
+        </span>
+      )}
+      {pendingConfirm && (
+        <span
+          className="ml-2 px-2 py-0.5 text-[11px] font-bold rounded-lg border border-amber-400 bg-amber-50 text-amber-800 animate-pulse"
+          role="status"
+        >
+          Say “confirm” to uplink {pendingConfirm.command.replace(/_/g, ' ')} — or say anything else to cancel
+        </span>
+      )}
+    </span>
+  );
+};

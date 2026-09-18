@@ -1,0 +1,167 @@
+# OrbitDeck — Installation Guide
+
+## Prerequisites
+
+| Requirement | When it is needed |
+|---|---|
+| Node.js 20+ and npm | Always (web and server packages) |
+| Python 3.12+ | Only to retrain the ML detectors (the repo ships pre-trained `.joblib` + `.onnx` models) |
+| Docker + Docker Compose | Only for the containerised deployment path |
+| CMake + a C++ compiler | Only to build/run the C++ twin verify harness (`src/models/twin`) |
+| Public datasets | Only for live telemetry endpoints and ML retraining — see "Datasets" below |
+
+## 1. Development setup
+
+### 1.1 Server (`src/server`)
+
+```bash
+cd src/server
+cp .env.example .env
+npm install
+npm run dev          # tsx watch — Express + Socket.IO on http://localhost:4000
+```
+
+Edit `src/server/.env` before running. The variables and what they do:
+
+| Variable | Purpose |
+|---|---|
+| `PORT` | Server port (default `4000`). The web dev proxy and tests expect this. |
+| `JWT_SECRET` | Secret for HS256 session tokens. Set a long random string (256-bit) for anything beyond a throwaway run. If `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY` (PEM) are set instead, RS256 is used automatically and takes precedence. Production refuses the known insecure fallback. |
+| `TOKEN_REGISTRATION_SECRET` | Shared secret required to mint **privileged** (instructor/observer) tokens. Unset or empty = privileged issuance is disabled and the server fail-closes with 403; trainee tokens still work. |
+| `ALLOW_GUEST` | When `true`, socket logins may proceed without a JWT. Never ship `true` in production — it disables socket auth for unauthenticated trainees. Default `false`. |
+| `ALLOWED_ORIGINS` | Comma-separated browser origins allowed by CORS and Socket.IO (dev: `http://localhost:5173,http://localhost:3000`). Production forbids `*`. |
+| `TRUST_PROXY_HOPS` | Number of reverse-proxy hops in front of the server, used by express-rate-limit to resolve the real client IP. Too high lets clients spoof their IP. |
+| `REDIS_URL` | Optional. Enables the Redis session store and Socket.IO adapter; empty = in-memory (sessions lost on restart). |
+| `PG_URL` | Optional Postgres connection for session persistence. |
+| `TWIN_RUNTIME` | Twin selection (`js-fallback` today; `mps`/`compiled` per the build plan roadmap). |
+| `ORBITDECK_REPO_ROOT` | Optional absolute path to the directory containing `datasets/`. The server auto-detects it by walking up from its own location; set it when running a copied `dist/`. |
+
+### 1.2 Minting an instructor token
+
+Privileged roles are fail-closed: without a matching secret the endpoint returns 403.
+
+```bash
+# .env holds TOKEN_REGISTRATION_SECRET=<your-secret>
+curl -X POST http://localhost:4000/api/auth/token \
+  -H "Content-Type: application/json" \
+  -d '{"operatorId":"FC-INSTR-01","role":"instructor","callsign":"INSTRUCTOR-1","registrationSecret":"<your-secret>"}'
+```
+
+Response: `{ "token": "<jwt>", "operatorId": "...", "role": "instructor", "expiresInSeconds": 5400, "algo": "HS256" }`.
+
+- Trainee tokens need no secret (omit `registrationSecret` and pass `"role":"trainee"`, or omit the role entirely — it defaults to trainee).
+- Tokens expire after 90 minutes.
+- Only instructors may create rooms: `POST /api/rooms` with the Bearer token and a
+  body like `{"roomId":"demo-room-1"}`. Trainees then `join_room` over Socket.IO.
+
+### 1.3 Web client (`src/web`)
+
+```bash
+cd src/web
+npm install
+npm run dev          # Vite dev server on http://localhost:5173
+```
+
+Open http://localhost:5173. Optional Vite flags: `VITE_CAMPAIGN_REALTIME=true`
+runs the campaign timeline in real time instead of compressed (12 h → ~120 s),
+and `VITE_ENABLE_WEBGPU=false` disables the WebGPU physics path.
+
+### 1.4 Datasets (optional)
+
+Live telemetry endpoints stream from public datasets under `datasets/raw/`
+(OPSSAT-AD CSV/segments, Telemanom `.npy`). They are **not committed** to the
+repository. When the datasets are absent, the telemetry endpoints respond
+**503 with an explanatory error** rather than failing — everything else keeps
+working. To enable them, download the datasets listed in
+`docs/open-source-licenses.md` into `datasets/raw/` (see
+`datasets/LICENSE_NOTE.md` for the expected layout).
+
+### 1.5 Production key permissions & secrets management (SEC-03)
+
+In production deployments (e.g. Linux / Kubernetes), ensure the private signing
+key is strictly protected with POSIX permissions:
+```bash
+chmod 600 src/server/keys/jwt_private.pem
+```
+Alternatively, inject the PEM contents directly into the `JWT_PRIVATE_KEY`
+environment variable via your production secrets manager (AWS Secrets Manager,
+HashiCorp Vault, Kubernetes Secrets) to eliminate key files from the container
+filesystem. `src/server/.env` must never be committed to source control and is
+already covered by `.gitignore`.
+
+## 2. Running the tests
+
+| Suite | Command | Expected |
+|---|---|---|
+| Web unit (vitest) | `cd src/web && npx vitest run` | 261 passed (27 files) |
+| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 122 passed (12 files) |
+| Typecheck web | `cd src/web && npx tsc -b` | exit 0 |
+| Typecheck server | `cd src/server && npx tsc --noEmit` | exit 0 |
+| E2E (Playwright) | `cd src/web && npx playwright test` | 3 specs, chromium |
+| C++ twin harness | `cd src/models/twin && cmake -S . -B build && cmake --build build --config Release && ctest --test-dir build` | 33 assertions pass |
+
+Notes:
+
+- Server tests **must** use `--no-file-parallelism` — parallel workers each bind
+  port 4000 and collide. The package's `npm test` script already includes the flag.
+- Playwright starts its own Vite dev server on port 5173 if none is listening
+  (`reuseExistingServer: true` means it reuses one you already have running).
+  It runs with one worker by design (the app has global audio/socket state).
+- Playwright browsers must be installed once: `cd src/web && npx playwright install chromium`.
+
+## 3. Docker Compose deployment
+
+```bash
+JWT_SECRET=$(openssl rand -hex 32) \
+TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) \
+  docker compose up --build
+
+# App:    http://localhost:8080
+# Health: http://localhost:8080/api/health
+```
+
+Topology: nginx (port 8080) serves the built SPA and proxies `/api/*` and
+`/socket.io/*` to the Node server. The server container also publishes port
+4000 directly, so the API is reachable at http://localhost:4000 as well. Both
+secrets are mandatory — compose refuses to start without them, so the server
+cannot silently boot with the insecure dev fallback or with privileged token
+issuance disabled.
+
+Optional Redis-backed sessions (survive server restarts):
+
+```bash
+JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
+  docker compose --profile full up
+```
+
+Honest limitations (also documented in `docker-compose.yml`): no volumes are
+mounted, so nothing persists; datasets are not baked into the images, so live
+telemetry endpoints return 503 inside containers unless a dataset volume is
+added; the healthcheck allows a generous start period because the stream cache
+warms up over the first seconds after boot.
+
+## 4. ML retraining (optional)
+
+```bash
+pip install numpy pandas scikit-learn joblib skl2onnx onnxruntime
+cd src/models/ml
+python train_on_real_data.py --subsystem ADCS          # or all subsystems
+```
+
+The script reads `datasets/raw/telemanom_full/` and `datasets/raw/opssat_ad_full/`,
+writes joblib + ONNX models and a metadata JSON (normalization constants,
+thresholds, labeled-test evaluation, sklearn↔ONNX parity). Without datasets it
+prints `SKIP <subsystem>: no training data` and exits 0 — CI asserts exactly this
+behaviour on a fresh clone.
+
+## 5. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Server tests fail with `EADDRINUSE` / port 4000 errors | Parallel vitest workers collide on port 4000. Run `npx vitest run --no-file-parallelism` (the `npm test` script already does), and stop any dev server still listening on 4000. |
+| `403 Privileged role issuance disabled` when minting an instructor token | `TOKEN_REGISTRATION_SECRET` is unset on the server, or the request's `registrationSecret` does not match it. Set it in `.env` and restart `npm run dev`. |
+| `403 Invalid registrationSecret` | The secret sent in the request body differs from `TOKEN_REGISTRATION_SECRET`. Copy it exactly from `src/server/.env`. |
+| Telemetry endpoints return `503` | Datasets are not installed under `datasets/raw/` (or the server cannot find the repo root — set `ORBITDECK_REPO_ROOT`). This is the designed graceful path; the rest of the app works. `/api/health` also reports 503 for the first ~5–10 s after boot while the space-weather/TLE caches warm up, or when upstream feeds are unreachable. |
+| Socket connects but commands are rejected | Check the JWT role: trainees may only send a trainee-allowlisted command set; fault injection and privileged uplinks require an instructor token minted with the registration secret. |
+| 3D viewer shows a blank scene on a virtual machine / CI runner | The GPU capability probe detected a software rasteriser (SwiftShader, llvmpipe, etc.) and disabled image-based lighting and normal maps to keep the context alive. Run on real hardware for the full fidelity stack. |
+| Vite dev server port busy | Another Vite instance (often a Playwright webServer) is on 5173; stop it or let Playwright reuse the running server. |

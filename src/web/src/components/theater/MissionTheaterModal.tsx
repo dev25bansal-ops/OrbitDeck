@@ -1,0 +1,258 @@
+/**
+ * ADV-02: Mission Theater — synchronized session replay for the room.
+ *
+ * Fetches the room's hash-chained session journal (events + 1 Hz mirror
+ * samples) from the gateway, verifies the chain (evidence property), and
+ * scrubs the mirror timeline: channel chart + event markers (injects,
+ * uplinks, clears, seat changes) + the raw event log. All seats replay the
+ * SAME recording (prefilled from the seat's joined room), which is what
+ * makes debriefs synchronized.
+ *
+ * Journal lifetime: in-memory v1 — a journal survives room teardown in a
+ * bounded gateway-side archive (64 rooms, FIFO), and a gateway restart
+ * clears both live journals and the archive.
+ */
+import React from 'react';
+import {
+  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
+} from 'recharts';
+import { Modal } from '../layout/Modal';
+import { getRoomScopedApiToken, getJoinedRoomId } from '../../services/socketService';
+import { verifyJournalChain, type RoomJournal, type JournalEvent } from '@shared/missionJournal';
+
+const CHANNELS: Array<{ key: string; label: string; color: string }> = [
+  { key: 'rw2CurrentAmps', label: 'RW-2 current (A)', color: '#8884d8' },
+  { key: 'globalHealth', label: 'Global health', color: '#82ca9d' },
+  { key: 'socPct', label: 'SoC (%)', color: '#ffc658' },
+];
+
+interface TheaterProps {
+  onClose: () => void;
+  /** Room id to load (defaults to the room input below). */
+  initialRoomId?: string;
+}
+
+export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRoomId }) => {
+  const [roomId, setRoomId] = React.useState(initialRoomId ?? getJoinedRoomId() ?? '');
+  const [journal, setJournal] = React.useState<RoomJournal | null>(null);
+  const [chainOk, setChainOk] = React.useState<boolean | null>(null);
+  const [chainReason, setChainReason] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [frame, setFrame] = React.useState(0);
+  const [playing, setPlaying] = React.useState(false);
+
+  const load = async () => {
+    if (!roomId.trim()) return;
+    setLoading(true);
+    setError(null);
+    setJournal(null);
+    setChainOk(null);
+    setChainReason(null);
+    setPlaying(false);
+    try {
+      // Seat-identity token: journal reads are membership-gated on the
+      // operatorId this console joined the room with.
+      const token = await getRoomScopedApiToken();
+      const res = await fetch(`/api/rooms/${encodeURIComponent(roomId.trim())}/journal`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        const detail = body?.error ?? `Journal fetch failed (HTTP ${res.status})`;
+        throw new Error(
+          res.status === 403
+            ? `${detail} — join this room from the Room console first (journals are readable by the mission's seats only)`
+            : detail
+        );
+      }
+      const data = (await res.json()) as RoomJournal;
+      const verdict = await verifyJournalChain(data);
+      setChainOk(verdict.ok);
+      if (!verdict.ok && verdict.reason) {
+        setChainReason(
+          verdict.reason === 'webcrypto-unavailable'
+            ? 'no secure-context crypto available in this browser context'
+            : verdict.reason === 'malformed'
+              ? 'journal payload is malformed'
+              : 'a sealed entry was altered, dropped, or inserted'
+        );
+      }
+      setJournal(data);
+      setFrame(0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Playback: 10 frames/s over the 1 Hz samples (10× scrub speed).
+  React.useEffect(() => {
+    if (!playing || !journal || journal.mirrors.length === 0) return;
+    const id = window.setInterval(() => {
+      setFrame((f) => {
+        if (f >= journal.mirrors.length - 1) {
+          setPlaying(false);
+          return f;
+        }
+        return f + 1;
+      });
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [playing, journal]);
+
+  const mirrors = journal?.mirrors ?? [];
+  const current = mirrors[Math.min(frame, Math.max(0, mirrors.length - 1))];
+
+  const chartData = React.useMemo(
+    () =>
+      mirrors.slice(0, frame + 1).map((m) => ({
+        t: m.t,
+        rw2CurrentAmps: m.channels.rw2CurrentAmps ?? null,
+        globalHealth: m.channels.globalHealth ?? null,
+        socPct: m.channels.socPct ?? null,
+      })),
+    [mirrors, frame]
+  );
+
+  const eventsUpToNow = React.useMemo(() => {
+    if (!current) return [];
+    return (journal?.events ?? []).filter((e) => e.ts <= current.wallClockMs);
+  }, [journal, current]);
+
+  const fmtEvent = (e: JournalEvent): string => {
+    const what = e.faultType ?? e.commandName ?? '';
+    return `${new Date(e.ts).toISOString().slice(11, 19)} · ${e.actor} (${e.role}) ${e.kind}${what ? ` ${what}` : ''}`;
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
+        <Modal title="Mission Theater — Room Session Replay">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: 13, opacity: 0.8 }}>
+            The room's recorded session: journaled mutations + 1 Hz mirror samples, hash-chained for evidence.
+          </span>
+          <button type="button" onClick={onClose} aria-label="Close mission theater"
+            style={{ border: '1px solid rgba(128,128,128,.4)', borderRadius: 6, padding: '2px 10px', fontSize: 12 }}>
+            Close ✕
+          </button>
+        </div>
+
+        {/* ── Load ──────────────────────────────────────────────────────── */}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <input
+            value={roomId}
+            onChange={(e) => setRoomId(e.target.value)}
+            placeholder="room id (e.g. room-demo-1)"
+            style={{ flex: '1 1 220px', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(128,128,128,.4)' }}
+          />
+          <button type="button" onClick={load} disabled={loading || !roomId.trim()} style={{ padding: '6px 16px', fontWeight: 600 }}>
+            {loading ? 'Loading…' : 'LOAD JOURNAL'}
+          </button>
+        </div>
+
+        {error && (
+          <p style={{ margin: 0, color: '#b91c1c', fontSize: 13 }} role="alert">{error}</p>
+        )}
+
+        {journal && chainOk === false && (
+          <p style={{ margin: 0, color: '#b91c1c', fontSize: 13, fontWeight: 600 }} role="alert">
+            ⚠ Journal chain verification FAILED ({chainReason ?? 'the sealed chain does not match the published head'})
+            — this recording is incomplete or has been altered. Do not use as evidence.
+          </p>
+        )}
+
+        {journal && (
+          <>
+            <div style={{ display: 'flex', gap: 16, fontSize: 13, flexWrap: 'wrap' }}>
+              <span>Room <strong>{journal.roomId}</strong></span>
+              <span>Scenario <strong>{journal.scenarioId}</strong></span>
+              <span>{journal.events.length} events · {journal.mirrors.length} samples</span>
+              {chainOk === true && <span style={{ color: '#15803d', fontWeight: 600 }}>✓ chain verified</span>}
+            </div>
+
+            {mirrors.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 13, opacity: 0.75 }}>
+                No mirror samples recorded — the room had no HOST PHYSICS session (events below are still the
+                authoritative journal).
+              </p>
+            ) : (
+              <>
+                {/* ── Scrub bar ───────────────────────────────────────── */}
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                  <button type="button" onClick={() => setPlaying((p) => !p)} disabled={mirrors.length < 2}
+                    style={{ padding: '4px 12px' }}>
+                    {playing ? '⏸ Pause' : '▶ Play'}
+                  </button>
+                  <input
+                    type="range" min={0} max={Math.max(0, mirrors.length - 1)} value={frame}
+                    onChange={(e) => { setFrame(Number(e.target.value)); setPlaying(false); }}
+                    style={{ flex: 1 }}
+                    aria-label="Scrub mission timeline"
+                  />
+                  <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+                    T+{current ? current.t.toFixed(0) : '—'} s ({frame + 1}/{mirrors.length})
+                  </span>
+                </div>
+
+                {/* ── Chart ───────────────────────────────────────────── */}
+                <div style={{ height: 240 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
+                      <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => `T+${Number(v).toFixed(0)}`} />
+                      <YAxis tick={{ fontSize: 11 }} width={44} />
+                      <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `T+${Number(v).toFixed(1)} s`} />
+                      <Legend wrapperStyle={{ fontSize: 12 }} />
+                      {eventsUpToNow.map((e) => {
+                        // Clamp markers to the sampled window: events before the
+                        // first sample (e.g. the session-start event, which always
+                        // precedes hosting) anchor at the first sample's t; events
+                        // after the last sample anchor at the last. Without this,
+                        // ReferenceLine x={undefined} silently drops the marker.
+                        const nextSample = mirrors.find((m) => m.wallClockMs >= e.ts);
+                        const anchorT = nextSample?.t ?? mirrors[mirrors.length - 1]?.t;
+                        if (typeof anchorT !== 'number') return null;
+                        return (
+                          <ReferenceLine
+                            key={e.seq}
+                            x={anchorT}
+                            stroke={e.kind === 'inject' ? '#dc2626' : e.kind === 'clear' ? '#16a34a' : e.kind === 'session' ? '#0ea5e9' : '#7c3aed'}
+                            strokeDasharray="4 4"
+                            label={{ value: e.kind, fontSize: 10, position: 'top' }}
+                          />
+                        );
+                      })}
+                      {CHANNELS.map((c) => (
+                        <Line key={c.key} type="monotone" dataKey={c.key} name={c.label} dot={false} stroke={c.color} strokeWidth={2} />
+                      ))}
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            )}
+
+            {/* ── Event log ───────────────────────────────────────────── */}
+            <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 10, maxHeight: 180, overflowY: 'auto' }}>
+              <legend style={{ fontSize: 12, opacity: 0.8 }}>Event journal ({journal.events.length})</legend>
+              {journal.events.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 13, opacity: 0.7 }}>No events recorded.</p>
+              ) : (
+                <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.7 }}>
+                  {journal.events.map((e) => (
+                    <li key={e.seq}>{fmtEvent(e)}</li>
+                  ))}
+                </ol>
+              )}
+            </fieldset>
+          </>
+        )}
+          </div>
+        </Modal>
+      </div>
+    </div>
+  );
+};

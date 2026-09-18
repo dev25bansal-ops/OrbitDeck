@@ -1,0 +1,63 @@
+import React from 'react';
+import { Activity } from 'lucide-react';
+import type { ChartPoint } from './ReactionWheelChart';
+
+/**
+ * PERF-01 (2026-09-13): dependency-free stand-in rendered while the recharts
+ * strip chart chunk streams in (React.lazy boundary in TelemetryDashboard).
+ * Pure inline SVG — no chart library, no layout shift (same header + h-44
+ * box as the real chart), and it keeps the ADCS tab visually live because it
+ * renders the SAME rolling window the full chart will show.
+ */
+export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ history }) => {
+  const w = 600;
+  const h = 120; // the chart's h-44 content box ≈ 120px of plot area
+  const pad = 4;
+  const maxAmps = 1.2; // matches the full chart's Y domain [0, 1.2]
+
+  const n = history.length;
+  const x = (i: number) => (n <= 1 ? pad : pad + (i * (w - 2 * pad)) / (n - 1));
+  const y = (v: number) => h - pad - Math.min(1, Math.max(0, v / maxAmps)) * (h - 2 * pad);
+
+  const line = (key: 'rw1_amps' | 'rw2_amps' | 'rw3_amps') =>
+    history.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+
+  const rw2Latest = history.length ? history[history.length - 1].rw2_amps : null;
+
+  return (
+    <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs font-mono font-bold text-slate-800 flex items-center space-x-1.5">
+          <Activity className="w-3.5 h-3.5 text-sky-600" />
+          <span>REACTION WHEEL MOTOR CURRENT STRIP CHART (AMPS)</span>
+        </span>
+        <span className="text-[10px] font-mono text-slate-400">10 Hz Telemetry Streaming</span>
+      </div>
+      <div className="h-44 w-full flex items-center justify-center">
+        {n === 0 ? (
+          <span className="text-[10px] font-mono text-slate-400 animate-pulse">ACQUIRING TELEMETRY…</span>
+        ) : (
+          <svg
+            viewBox={`0 0 ${w} ${h}`}
+            className="w-full h-32"
+            role="img"
+            aria-label="Reaction wheel current sparkline (full chart loading)"
+          >
+            {/* nominal RW-1 / RW-3 */}
+            <path d={line('rw1_amps')} fill="none" stroke="#059669" strokeWidth="1.5" />
+            <path d={line('rw3_amps')} fill="none" stroke="#0284c7" strokeWidth="1.5" />
+            {/* fault channel RW-2 */}
+            <path d={line('rw2_amps')} fill="none" stroke="#dc2626" strokeWidth="2" />
+            {rw2Latest !== null && (
+              <text x={w - pad} y={Math.max(10, y(rw2Latest))} textAnchor="end" fontSize="9" fill="#dc2626" fontFamily="monospace">
+                RW-2 {rw2Latest.toFixed(2)}A
+              </text>
+            )}
+          </svg>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default ReactionWheelSparkline;

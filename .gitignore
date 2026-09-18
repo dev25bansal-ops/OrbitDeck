@@ -1,0 +1,37 @@
+# OrbitDeck root — L-5 fix: ignore Obsidian local pane state (was committed → merge conflicts on branch switch)
+OrbitDeckVault/.obsidian/workspace.json
+OrbitDeckVault/.obsidian/workspace-mobile.json
+OrbitDeckVault/.obsidian/hotkeys.json
+OrbitDeckVault/.obsidian/appearance.json
+
+# Keep vault markdowns but ignore OS/IDE
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
+dist/
+
+# Fleet wave 0 (2026-09-05): secrets & heavy data must never enter history
+.env
+src/server/.env
+datasets/
+src/web/playwright-report/
+test-results/
+.workbuddy-ai/
+
+# coverage output
+src/web/coverage/
+coverage/
+
+# W61/W47: orchestrator artifacts
+_archive/
+data/
+
+# ADV-01/02 session-scratch: agent/live-verification logs, repro scripts,
+# audit outputs, project ids — never evidence, never product code
+.freebuff/
+
+# Vite build output dirs (dist + any debug/out-of-tree build dirs, e.g. the
+# PERF-01 diagnostic vite.perf01debug.ts emitted dist-perf01debug/ which broke
+# the oxlint gate by being linted as source)
+dist-perf01debug/

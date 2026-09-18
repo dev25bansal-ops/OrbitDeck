@@ -1,0 +1,65 @@
+# W39: canonical runtime scenario source (compiled by src/web/src/scenarios/loader.ts).
+scenario_id: SCN-PROP-04
+code: PROP-VALVE-004
+title: "RCS Cold-Gas Manifold Overpressure & Purge"
+subsystem: propulsion
+difficulty: Standard
+summary: >-
+  Thermal soak from solar array driver induces pressure buildup in the cold-gas RCS
+  propellant manifold (>22 Bar). High pressure risks seal blowout. Operator must execute
+  controlled manifold purge through thruster cluster #2.
+historical_analog: "ESA GOCE and SmallSat cold-gas propulsion regulator sticking incidents."
+trigger_time_s: 5
+recommended_telemetry_lookups: [PROP_PRESSURE, CHAMBER_TEMP, VALVE_STATE]
+
+inject:
+  target_component: "propulsion.tankPressureBar"
+  fault_type: thermal_overpressure_ramp   # alias → PROPULSION_OVERPRESSURE
+  onset_time_s: 5.0
+  parameters:
+    pressure_ramp_rate_bar_per_sec: 0.12
+    terminal_pressure_bar: 22.5
+    burst_threshold_bar: 25.0
+
+telemetry_signatures:
+  - parameter: PROP_TANK_PRESSURE_BAR
+    nominal_envelope: [14.0, 18.0]
+    warning_threshold: 21.0
+    critical_threshold: 23.5
+    apid: 0x501
+  - parameter: PROP_CHAMBER_TEMP_C
+    nominal_envelope: [15.0, 30.0]
+    apid: 0x501
+
+steps:
+  - id: step_detect_prop
+    phase: detect
+    label: "1. Acknowledge Propulsion Manifold Pressure Alarm"
+    description: "Observe RCS tank transducer pressure reaching 21.8 Bar (nominal < 18 Bar)."
+    action_required: "Acknowledge overpressure annunciator on propulsion console."
+    consequences_if_skipped: "Pressure relief valve rupture will induce uncontrollable body spin."
+    time_limit_s: 45
+  - id: step_purge_valve
+    phase: recover
+    label: "2. Uplink Controlled Manifold Purge Command"
+    description: >-
+      Execute pneumatic pulse command sequence to vent excess propellant through secondary
+      thruster nozzle.
+    command_snippet: "PROPULSION_PURGE_VALVE"
+    action_required: "Transmit manifold purge sequence."
+    consequences_if_skipped: "Structural burst of propellant tank line."
+    time_limit_s: 60
+  - id: step_verify_prop
+    phase: verify
+    label: "3. Verify Tank Pressure Normalization < 18 Bar"
+    description: >-
+      Confirm manifold pressure settles between 15.0 and 17.5 Bar with nominal chamber
+      temperatures.
+    action_required: "Confirm propulsion telemetry nominal indicators."
+    consequences_if_skipped: "Secondary overpressure excursion."
+    time_limit_s: 40
+
+success_criteria:
+  - "Tank pressure stabilized under 18 Bar"
+  - "No delta-V attitude perturbation"
+  - "Propellant loss < 0.15 kg"

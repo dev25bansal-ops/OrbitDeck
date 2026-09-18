@@ -1,0 +1,83 @@
+# =============================================================================
+# OrbitDeck full-stack compose (post-restructure layout)
+#
+# TOPOLOGY (honest version):
+#   browser -> web (nginx :8080)  — serves the vite SPA build from the image
+#           -> /api/*, /.well-known/*, /socket.io/* proxied to server:4000
+#   server (node :4000)           — REST + Socket.IO gateway, in-memory or
+#                                   Redis-backed sessions (REDIS_URL)
+#
+# HONEST LIMITATIONS — read before relying on this stack:
+# 1. src/server/src/server.ts does NOT serve static files (no express.static /
+#    sendFile anywhere in src/server/src). That is why the SPA is served by
+#    nginx here; a future wave could add static serving to the server and
+#    collapse this to a single service.
+# 2. Datasets (datasets/) are NOT in any image. The telemetry stream cache
+#    polls upstream sources at runtime; /api/health answers 503 while the
+#    cache is cold (~first 5-10s) or upstream feeds are unreachable, so the
+#    server healthcheck uses a generous start_period.
+# 3. No volumes are mounted — nothing persists. redis (profile `full`) is
+#    ephemeral (restart wipes sessions).
+#
+# USAGE:
+#   JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... docker compose up
+#   # with optional redis-backed sessions:
+#   JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
+#     docker compose --profile full up
+#   App: http://localhost:8080   API health: http://localhost:8080/api/health
+# =============================================================================
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: server
+    image: orbitdeck-server:local
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      # Required — compose refuses to start without them (fail fast instead of
+      # letting the server boot with the insecure dev fallback or with
+      # privileged token issuance silently disabled):
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (shell env or .env)}
+      TOKEN_REGISTRATION_SECRET: ${TOKEN_REGISTRATION_SECRET:?set TOKEN_REGISTRATION_SECRET (shell env or .env)}
+      # Browser origin is nginx on :8080; the server's CORS + Socket.IO
+      # origin allowlist must include it (production forbids '*').
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+      # SEC-05: this deployment runs the API behind the nginx proxy (one hop,
+      # TRUST_PROXY_HOPS=1 default). The flag silences the direct-exposure
+      # trust-proxy warning at boot and documents the topology assumption.
+      ORBITDECK_BEHIND_PROXY: "true"
+      # Guest socket logins are opt-in ('true' enables); default off.
+      ALLOW_GUEST: "false"
+      # Empty -> in-memory sessions. With --profile full set e.g.
+      # REDIS_URL=redis://redis:6379 so sessions survive server restarts.
+      REDIS_URL: ${REDIS_URL:-}
+      # Optional RS256 alternative to JWT_SECRET (PEM bodies, not files):
+      # JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+      # JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
+    image: orbitdeck-web:local
+    ports:
+      - "8080:80"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  # Optional: shared session store / Socket.IO adapter backend.
+  # Start with `docker compose --profile full up` AND set
+  # REDIS_URL=redis://redis:6379 on the server service.
+  redis:
+    image: redis:7-alpine
+    profiles: ["full"]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped

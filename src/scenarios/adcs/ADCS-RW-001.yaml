@@ -1,0 +1,85 @@
+scenario_id: adcs-rw2-bearing-degradation-001
+code: ADCS-RW-001
+title: "Reaction Wheel Bearing Degradation & High Current Stalling"
+subsystem: adcs
+difficulty: Standard
+historical_analog: "Hubble Space Telescope RW-3 friction rise (1999) & Kepler reaction wheel mechanical failures"
+
+spacecraft_compatibility:
+  - pixxel-firefly-01
+  - galaxeye-drishti-01
+  - dhruva-p30-01
+  - isro-ims1-01
+
+orbit_conditions:
+  altitude_km: 520.0
+  inclination_deg: 97.4
+  in_eclipse: false
+
+inject:
+  target_component: "reaction_wheel[2]"
+  fault_type: "friction_ramp"          # step | friction_ramp | stochastic_weibull | sensor_noise
+  onset_time_s: 5.0
+  parameters:
+    friction_coeff_initial: 0.011
+    friction_rate_per_sec: 0.0015
+    friction_coeff_terminal: 0.085
+    motor_torque_constant_kt: 0.035     # Nm/A
+    thermal_coupling_c_per_amp: 18.5
+
+telemetry_signatures:
+  - parameter: "ADCS_RW2_CURRENT_AMPS"
+    nominal_envelope: [0.35, 0.45]
+    warning_threshold: 0.55
+    critical_threshold: 0.85
+    apid: 0x102
+  - parameter: "ADCS_RW2_TEMPERATURE_C"
+    nominal_envelope: [20.0, 26.0]
+    critical_threshold: 45.0
+    apid: 0x102
+  - parameter: "ADCS_PITCH_RATE_DEGS"
+    nominal_envelope: [-0.005, 0.005]
+    critical_threshold: 0.05
+    apid: 0x101
+
+fdir_checklist:
+  - id: step_detect_rw2
+    phase: detect
+    label: "1. Acknowledge RW-2 Alarm & Identify Current Surge"
+    description: "Verify RW-2 telemetry on the ADCS console. Note the current draw escalation (>0.60A) and telemetry deviation relative to nominal RW-1/RW-3 baseline."
+    time_limit_s: 45
+    consequence_if_delayed: "Bearing seizure will induce satellite body spin rates >0.5 deg/s, causing loss of nadir lock."
+    expected_alarm: "adcs_rw2_critical"
+
+  - id: step_telemetry_confirm
+    phase: isolate
+    label: "2. Perform Subsystem Diagnostics & Cross-Check Friction Model"
+    description: "Check telemetry strip charts to rule out bus voltage drop or sensor noise. Confirm friction coefficient ramp."
+    command_snippet: "TELEMETRY_QUERY_ADCS_SUBSYSTEM(RW_BAY)"
+    time_limit_s: 60
+    consequence_if_delayed: "Misdiagnosis could lead to unnecessary payload shutdown."
+
+  - id: step_isolate_rw2
+    phase: isolate
+    label: "3. Execute Command: Deselect Degraded RW-2 & Spin Down"
+    description: "Uplink command to deselect RW-2 from the active attitude allocation matrix and spin up cold redundant wheel RW-4."
+    command_snippet: "ADCS_SWITCH_WHEEL_SPARE"
+    time_limit_s: 90
+    consequence_if_delayed: "Motor coils may overheat and permanently short the ADCS distribution harness."
+
+  - id: step_verify_recovery
+    phase: verify
+    label: "4. Verify Redundant Wheel #4 Online & Attitude Stabilization"
+    description: "Confirm RW-4 spin-up to 1800 RPM. Verify satellite body rates damp below 0.005 deg/s and Nadir Pointing mode locks."
+    time_limit_s: 60
+    consequence_if_delayed: "Unverified recovery leaves spacecraft vulnerable to tumble."
+
+acceptance_criteria:
+  - "RW-2 current draw drops to 0.0 A"
+  - "RW-4 successfully commanded to 1800 RPM"
+  - "Spacecraft body rates < 0.005 deg/s"
+  - "Total recovery executed under 180 seconds"
+
+validation_benchmark:
+  dataset_doi: "10.5281/zenodo.15108715"
+  source: "ESA OPS-SAT Anomaly Benchmark (arXiv:2407.04730)"

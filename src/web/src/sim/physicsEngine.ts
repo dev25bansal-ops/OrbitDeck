@@ -1,0 +1,1291 @@
+import {
+  SatelliteState, AlarmItem, GroundStation, SpacecraftModel, SpaceWeatherState, SubsystemType
+} from '../types/satellite';
+import { SPACECRAFT_MODELS } from './spacecraftModels';
+import { audioManager } from '../utils/audioManager';
+import { liveTelemetryService } from '../services/liveTelemetryService';
+import { OrbitPropagator } from './orbitPropagator';
+// W58 (ARCH-07): the WebGPU physics module was removed — computeOrbitsBatch was a no-op,
+// computeThermal had no caller and webgpuReady was never read; every twin construction
+// paid a navigator.gpu init attempt (and its console noise) for nothing. JS propagation
+// below is the only physics path.
+import { predictPasses, type GroundStation as PlannerStation } from '../utils/groundPassPlanner';
+
+// WEB-B23: canonical FDIR warn/crit thresholds — single source of truth for the physics
+// engine, the FOD rulebook and the saraswati telemetry tool output (which previously
+// drifted: physics used 0.65 crit, the tool/rulebook said 0.85). Frozen so no consumer
+// can mutate the values. The fault handlers below keep their historical limits until a
+// dedicated re-wire; new code must import from here.
+export const THRESHOLDS = Object.freeze({
+  rw2Current: Object.freeze({ warnAmps: 0.55, critAmps: 0.85 }),
+  rw2Temp: Object.freeze({ warnC: 35, critC: 45 }),
+  batteryCell2Temp: Object.freeze({ warnC: 35, critC: 45 }),
+  tankPressure: Object.freeze({ warnBar: 21.0, critBar: 23.0 }),
+} as const);
+
+// WEB-B2: recovery-tail tuning — after a fault is cleared (or the spare wheel switch
+// runs), degraded telemetry decays exponentially toward nominal and snaps to the exact
+// nominal value at the end of the tail, so readings never freeze at faulted levels.
+const RECOVERY_TAIL_TAU_SEC = 2.5;
+const RECOVERY_TAIL_DURATION_SEC = 10;
+
+// WEB-B20: battery power-balance constants — ONE coherent topology (documented in the
+// section-4 comment of update()): a 4S1P Li-ion pack (cells in SERIES; totalVoltageV is
+// the series cell sum and is telemetry only) feeding a regulated 28 V bus. All power math
+// is LOAD-SIDE in watts; every derived quantity uses exactly one voltage:
+//   totalCurrentAmps      = loadDemandWatts / busVoltageV      (28 V bus equation)
+//   per-cell currentDraw  = totalCurrentAmps / active strings  (≈0.93 A each)
+//   SOC integrates netPowerWatts against Wh at the NOMINAL 4S pack voltage (14.8 V).
+export const ORBITDECK_BASE_LOAD_W = 105;   // housekeeping + ADCS + comms bus demand (W)
+const ORBITDECK_SHED_SAVINGS_W = 30;        // payload share dropped by emergency shedding (W)
+const ORBITDECK_PACK_NOMINAL_V = 14.8;      // nominal 4S Li-ion pack voltage (Wh math only)
+const ORBITDECK_NOMINAL_CELL_DRAW_A = 0.93; // ≈ 105 W / 28.12 V bus / 4 active strings
+
+export class SatelliteDigitalTwin {
+  private state: SatelliteState;
+  private alarms: AlarmItem[] = [];
+  private activeFaults: Map<string, { type: string; intensity: number; startTime: number; startMissionTime: number }> = new Map();
+  private missionStartTime: number;
+  // I2/I16: SGP4 propagator per spacecraft model; null means use fallback sine
+  private orbitPropagator: OrbitPropagator | null = null;
+  // I9/I10: cached live external data (updated via external 30s poll, not hot loop)
+  private cachedLiveKp: number | null = null;
+  private cachedLiveXray: { fluxClass: 'A'|'B'|'C'|'M'|'X'; fluxMagnitude: number } | null = null;
+  private livePollTimer: ReturnType<typeof setInterval> | null = null;
+  // H-2 fix: latched load-shedding state — EPS_ENABLE_EMERGENCY_SHEDDING must persist across ticks
+  private loadSheddingActive = false;
+  // Monotonic sequence counter for 100% deterministic alarm IDs across replays
+  private alarmSequenceId: number = 0;
+  // Accumulated propellant pressure vented via purge commands (bars)
+  private propulsionPurgeReliefBar: number = 0;
+  // L-7 fix: stale health penalty for cleared faults. When a fault is cleared, the
+  // health-penalty it contributed is moved here and decays over ~20s so the global health
+  // gauge recovers gradually instead of snapping to 100.
+  private staleHealthPenalty = 0;
+  // WEB-B2: pending telemetry recovery tails (key → apply(dt) returning true when settled).
+  // Each tail is a deterministic function of state+dt (no RNG, no wall clock) so the
+  // Mulberry32 replay contract holds. Driven from update() before the fault handlers.
+  private recoveryTails: Map<string, (dtSeconds: number) => boolean> = new Map();
+  // ADV-01: headless instances (branch simulations) run silent — cues from a
+  // what-if twin must never sound over the live console, and the flag is
+  // twin-scoped so even a main-thread branch run cannot mute live alarms.
+  public silent: boolean = false;
+  constructor(
+    initialModel?: SpacecraftModel,
+    // W51 determinism option: pin the mission epoch so replays are wall-clock-independent
+    // (eclipse geometry and SGP4 ground tracks derive from missionStartTime + Date.now()
+    // otherwise — two runs at different times of day diverge). Production callers omit it;
+    // the determinism certificate and replay verification pass it explicitly.
+    options?: { missionStartMs?: number; enableLiveFeeds?: boolean }
+  ) {
+    this.missionStartTime = options?.missionStartMs ?? Date.now();
+    const model = initialModel || SPACECRAFT_MODELS[0];
+    this.state = this.getInitialNominalState(model);
+    this.initPropagatorForModel(model);
+    // P1-11: Quarantines live network polling during scripted determinism replays or when disabled
+    const shouldPoll = options?.enableLiveFeeds ?? (options?.missionStartMs === undefined);
+    if (shouldPoll) {
+      this.startLiveFeedPolling();
+    }
+  }
+
+  private initPropagatorForModel(model: SpacecraftModel) {
+    if (model.tleLine1 && model.tleLine2) {
+      try {
+        this.orbitPropagator = new OrbitPropagator(model.tleLine1, model.tleLine2);
+      } catch { this.orbitPropagator = null; }
+    } else {
+      this.orbitPropagator = null;
+    }
+  }
+
+  // I9/I10: Poll external feeds on 30s cadence via backend proxy preferred; not in 10 Hz hot loop
+  private async pollLiveExternalFeeds() {
+    try {
+      // Prefer backend proxy /api/spaceweather (avoids CORS); fallback to direct NOAA
+      const proxyKp = await this.fetchViaProxyOrDirect();
+      if (proxyKp.kp !== null) this.cachedLiveKp = proxyKp.kp;
+      if (proxyKp.xray !== null) this.cachedLiveXray = proxyKp.xray;
+      if (this.cachedLiveKp !== null) this.state.spaceWeather.kpIndex = this.cachedLiveKp;
+      if (this.cachedLiveXray !== null) {
+        this.state.spaceWeather.solarXrayFlux = this.cachedLiveXray.fluxClass;
+        this.state.spaceWeather.solarXrayMagnitude = this.cachedLiveXray.fluxMagnitude;
+      }
+      // I9: ISS proxy conflates altitude — only update lat/lng if altitude within LEO bounds for this bus
+      const liveCoords = await liveTelemetryService.fetchLiveSatelliteCoordinates();
+      if (liveCoords !== null) {
+        const modelAlt = this.state.spacecraftModel.orbitAltitudeKm;
+        // Only accept ISS as lat/lng proxy if delta-alt < 150km (prevents 520km bus jumping to 420km ISS)
+        if (Math.abs(liveCoords.altKm - modelAlt) < 150) {
+          // Use SGP4 if available; otherwise accept lat/lng but keep model alt/vel authoritative
+          if (!this.orbitPropagator) {
+            this.state.latitudeDeg = liveCoords.lat;
+            this.state.longitudeDeg = (liveCoords.lng + 360) % 360;
+          }
+        }
+      }
+    } catch { /* graceful degrade to synthetic twin */ }
+  }
+
+  private async fetchViaProxyOrDirect(): Promise<{ kp: number | null; xray: { fluxClass: 'A'|'B'|'C'|'M'|'X'; fluxMagnitude: number } | null }> {
+    // Try backend proxy first (avoids CORS, respects rate limits)
+    try {
+      const res = await fetch('/api/spaceweather', { signal: AbortSignal.timeout(4000) });
+      if (res.ok) {
+        const data = await res.json() as { kpIndex: number | null; xray: { fluxClass: string; fluxMagnitude: number } | null };
+        return {
+          kp: data.kpIndex,
+          xray: data.xray ? { fluxClass: data.xray.fluxClass as 'A'|'B'|'C'|'M'|'X', fluxMagnitude: data.xray.fluxMagnitude } : null,
+        };
+      }
+    } catch { /* fall through to direct */ }
+    // Direct fallback (I9: with timeout semantics handled in liveTelemetryService which rate-limits 30s)
+    const [kp, xray] = await Promise.all([
+      liveTelemetryService.fetchRealKpIndex(),
+      liveTelemetryService.fetchRealXrayFlux(),
+    ]);
+    return { kp, xray };
+  }
+
+  private startLiveFeedPolling() {
+    // Initial poll
+    this.pollLiveExternalFeeds();
+    // 30s cadence (not in 10 Hz loop per I10)
+    this.livePollTimer = setInterval(() => this.pollLiveExternalFeeds(), 30000);
+  }
+
+  public destroy() {
+    if (this.livePollTimer) clearInterval(this.livePollTimer);
+  }
+
+  public setSpacecraftModel(model: SpacecraftModel) {
+    this.state = this.getInitialNominalState(model);
+    this.alarms = [];
+    this.activeFaults.clear();
+    // WEB-B1: vehicle B must not inherit vehicle A's latched load-shed nor its
+    // still-decaying health deficit — both are per-vehicle state that outlived the
+    // model swap. Pending recovery tails reference the old vehicle's objects, so
+    // they are dropped too.
+    this.loadSheddingActive = false;
+    this.propulsionPurgeReliefBar = 0;
+    this.staleHealthPenalty = 0;
+    this.recoveryTails.clear();
+    this.initPropagatorForModel(model);
+  }
+
+  private getInitialNominalState(model: SpacecraftModel): SatelliteState {
+    const groundStations: GroundStation[] = [
+      {
+        id: 'istrac-blr',
+        name: 'ISTRAC Bengaluru GS-1',
+        country: 'India',
+        latitude: 12.9716,
+        longitude: 77.5946,
+        elevationM: 920,
+        frequencyBand: 'S-Band',
+        minElevationDeg: 5,
+        isInPass: true,
+        azimuthDeg: 142.4,
+        elevationDeg: 38.6,
+        slantRangeKm: 785.2,
+        nextPassInSeconds: 0,
+        passDurationSeconds: 580,
+        maxElevationDeg: 78.4,
+      },
+      {
+        id: 'svalbard-norway',
+        name: 'Svalbard Polar Ground Station (KSAT)',
+        country: 'Norway',
+        latitude: 78.2232,
+        longitude: 15.6267,
+        elevationM: 400,
+        frequencyBand: 'X-Band',
+        minElevationDeg: 5,
+        isInPass: false,
+        azimuthDeg: 310.2,
+        elevationDeg: 0,
+        slantRangeKm: 2150.0,
+        nextPassInSeconds: 840,
+        passDurationSeconds: 620,
+        maxElevationDeg: 82.0,
+      },
+      {
+        id: 'kiruna-sweden',
+        name: 'ESOC Kiruna Station',
+        country: 'Sweden',
+        latitude: 67.8558,
+        longitude: 20.2253,
+        elevationM: 500,
+        frequencyBand: 'S-Band',
+        minElevationDeg: 5,
+        isInPass: false,
+        azimuthDeg: 28.5,
+        elevationDeg: 0,
+        slantRangeKm: 3400.0,
+        nextPassInSeconds: 1240,
+        passDurationSeconds: 540,
+        maxElevationDeg: 65.2,
+      },
+      {
+        id: 'port-blair',
+        name: 'ISTRAC Port Blair Downrange',
+        country: 'India',
+        latitude: 11.6234,
+        longitude: 92.7265,
+        elevationM: 16,
+        frequencyBand: 'S-Band',
+        minElevationDeg: 5,
+        isInPass: false,
+        azimuthDeg: 88.0,
+        elevationDeg: 0,
+        slantRangeKm: 1650.0,
+        nextPassInSeconds: 420,
+        passDurationSeconds: 510,
+        maxElevationDeg: 59.0,
+      },
+      {
+        id: 'santiago-chile',
+        name: 'Santiago Ground Facility (AGSO)',
+        country: 'Chile',
+        latitude: -33.4489,
+        longitude: -70.6693,
+        elevationM: 570,
+        frequencyBand: 'X-Band',
+        minElevationDeg: 5,
+        isInPass: false,
+        azimuthDeg: 210.0,
+        elevationDeg: 0,
+        slantRangeKm: 8900.0,
+        nextPassInSeconds: 2890,
+        passDurationSeconds: 590,
+        maxElevationDeg: 71.0,
+      }
+    ];
+
+    const spaceWeather: SpaceWeatherState = {
+      solarXrayFlux: 'B',
+      solarXrayMagnitude: 2.8e-7,
+      kpIndex: 1.0,
+      solarWindSpeedKmS: 418,
+      protonFluxPfu: 0.18,
+      isInSaaRegion: false,
+      seuRiskLevel: 'NOMINAL',
+      atmosphericDensityKgM3: 4.8e-13,
+    };
+
+    return {
+      timestamp: Date.now(),
+      missionTimeSeconds: 0,
+      spacecraftModel: model,
+
+      spaceWeather,
+
+      altitudeKm: model.orbitAltitudeKm,
+      velocityKmS: 7.61,
+      latitudeDeg: 12.9716,
+      longitudeDeg: 77.5946,
+      inclinationDeg: model.inclinationDeg,
+      inEclipse: false,
+      orbitalPeriodMin: model.orbitalPeriodMin ?? 95.2,
+      apogeeKm: model.orbitAltitudeKm + 4.5,
+      perigeeKm: model.orbitAltitudeKm - 3.8,
+
+      groundStations,
+      activeGroundStation: groundStations[0],
+
+      attitude: {
+        rollDeg: 0.08,
+        pitchDeg: -0.04,
+        yawDeg: 0.15,
+        ratesDegS: [0.002, -0.001, 0.003],
+        mode: 'NadirPointing',
+        targetQuat: [0, 0, 0, 1],
+        estimatedQuat: [0.001, -0.001, 0.002, 0.999],
+      },
+
+      reactionWheels: [
+        { id: 1, serialNumber: 'RW-SIN-0142', speedRpm: 2450, targetSpeedRpm: 2400, currentDrawAmps: 0.42, temperatureC: 23.5, frictionCoeff: 0.012, health: 98, status: 'nominal', isActive: true },
+        { id: 2, serialNumber: 'RW-SIN-0143', speedRpm: 1820, targetSpeedRpm: 1800, currentDrawAmps: 0.38, temperatureC: 24.1, frictionCoeff: 0.011, health: 99, status: 'nominal', isActive: true },
+        { id: 3, serialNumber: 'RW-SIN-0144', speedRpm: 2100, targetSpeedRpm: 2150, currentDrawAmps: 0.40, temperatureC: 22.8, frictionCoeff: 0.013, health: 97, status: 'nominal', isActive: true },
+        { id: 4, serialNumber: 'RW-SIN-0145', speedRpm: 0, targetSpeedRpm: 0, currentDrawAmps: 0.02, temperatureC: 19.5, frictionCoeff: 0.010, health: 100, status: 'nominal', isActive: false },
+      ],
+
+      magnetorquers: [
+        { axis: 'X', dipoleMomentAm2: 0.15, currentAmps: 0.08, isActive: true },
+        { axis: 'Y', dipoleMomentAm2: -0.12, currentAmps: 0.07, isActive: true },
+        { axis: 'Z', dipoleMomentAm2: 0.05, currentAmps: 0.03, isActive: true },
+      ],
+
+      starTrackers: [
+        { id: 1, serialNumber: 'ST-OPT-901', locked: true, trackedStars: 18, quaternion: [0.0, 0.0, 0.0, 1.0], validRate: true, status: 'nominal' },
+        { id: 2, serialNumber: 'ST-OPT-902', locked: true, trackedStars: 14, quaternion: [0.0, 0.0, 0.0, 1.0], validRate: true, status: 'nominal' },
+      ],
+
+      propulsion: {
+        propellantMassKg: 3.45,
+        tankPressureBar: 18.2,
+        chamberTempC: 21.0,
+        valveState: 'Closed',
+        thrustN: 0.0,
+        specificImpulseS: 220,
+        status: 'nominal',
+      },
+
+      // WEB-B20: per-cell draws are bus-demand shares (≈ ORBITDECK_BASE_LOAD_W / 28.12 V /
+      // 4 strings ≈ 0.93 A), NOT independent 1.85 A cell sums; totalCurrentAmps is the
+      // bus-side current. netPowerWatts seeds the sunlight steady state (~130 W array).
+      battery: {
+        cells: [
+          { id: 1, voltageV: 4.12, temperatureC: 21.4, stateOfChargePct: 91.2, currentDrawAmps: 0.93, status: 'nominal' },
+          { id: 2, voltageV: 4.11, temperatureC: 21.8, stateOfChargePct: 91.0, currentDrawAmps: 0.92, status: 'nominal' },
+          { id: 3, voltageV: 4.13, temperatureC: 21.2, stateOfChargePct: 91.5, currentDrawAmps: 0.94, status: 'nominal' },
+          { id: 4, voltageV: 4.12, temperatureC: 22.0, stateOfChargePct: 91.3, currentDrawAmps: 0.93, status: 'nominal' },
+        ],
+        totalVoltageV: 16.48,
+        busVoltageV: 28.12,
+        totalCurrentAmps: 3.72,
+        stateOfChargePct: 91.25,
+        netPowerWatts: 25.1,
+        capacityAh: 20.0,
+        status: 'nominal',
+      },
+
+      solarArrays: [
+        { panel: 'Port', sunAngleDeg: 14.2, voltageV: 32.4, currentAmps: 2.1, powerWatts: 68.0, isDeployed: true, temperatureC: 45.2 },
+        { panel: 'Starboard', sunAngleDeg: 14.8, voltageV: 32.2, currentAmps: 2.05, powerWatts: 66.0, isDeployed: true, temperatureC: 44.8 },
+      ],
+
+      thermalNodes: [
+        { id: 'OBC', name: 'On-Board Computer Core', temperatureC: 28.5, minTempLimitC: -10, maxTempLimitC: 55, heaterActive: false, status: 'nominal' },
+        { id: 'BAT', name: 'Battery Module Assembly', temperatureC: 21.6, minTempLimitC: 0, maxTempLimitC: 40, heaterActive: false, status: 'nominal' },
+        { id: 'PAYLOAD', name: 'Optical/SAR Payload Assembly', temperatureC: 18.2, minTempLimitC: -20, maxTempLimitC: 35, heaterActive: false, status: 'nominal' },
+        { id: 'RW_BOX', name: 'ADCS Reaction Wheel Bay', temperatureC: 23.5, minTempLimitC: -15, maxTempLimitC: 50, heaterActive: false, status: 'nominal' },
+        { id: 'TX_S_BAND', name: 'S-Band Transmitter Amplifier', temperatureC: 34.2, minTempLimitC: -10, maxTempLimitC: 65, heaterActive: false, status: 'nominal' },
+      ],
+
+      rf: {
+        txPowerDbm: 30.0,
+        rxSignalDbm: -88.4,
+        snrDb: 18.2,
+        bitErrorRate: 1e-7,
+        downlinkDataRateKbps: 2048,
+        uplinkDataRateKbps: 64,
+        carrierLock: true,
+        frequencyMhz: 2245.5,
+        polarization: 'RHCP',
+        dopplerShiftHz: 1420.0,
+      },
+
+      globalHealth: 100,
+      activeAlarmsCount: 0,
+    };
+  }
+
+  public injectFault(faultType: string, intensity: number = 1.0): void {
+    if (faultType === 'PROPULSION_OVERPRESSURE') {
+      this.propulsionPurgeReliefBar = 0;
+    }
+    this.activeFaults.set(faultType, {
+      type: faultType,
+      intensity,
+      startTime: Date.now(),
+      startMissionTime: this.state.missionTimeSeconds,
+    });
+    // WEB-B2: a re-injected fault cancels any pending recovery tail for the same
+    // subsystem so the fault ramp owns the telemetry again.
+    const tailKey = SatelliteDigitalTwin.recoveryTailKeyForFault(faultType);
+    if (tailKey) this.recoveryTails.delete(tailKey);
+    if (!this.silent) audioManager.playCriticalAlarm();
+  }
+
+  public clearFault(faultType: string): void {
+    // L-7 fix: if the fault is still active, snapshot the health penalty we already paid
+    // and continue applying it (decaying) so the gauge recovers smoothly instead of snapping
+    // back to 100. For the rest of this tick's update() the fault is gone, so subsequent
+    // increment of healthPenalty is 0.
+    this.staleHealthPenalty += this.healthPenaltyForFault(faultType);
+    this.activeFaults.delete(faultType);
+    if (faultType === 'PROPULSION_OVERPRESSURE') {
+      this.propulsionPurgeReliefBar = 0;
+    }
+    // WEB-B2: schedule the telemetry recovery tail so degraded readings decay back to
+    // nominal inside update() instead of freezing at their last faulted values (the
+    // fault handlers are the only writers of e.g. rw2.frictionCoeff / cell-2 temperature).
+    this.scheduleRecoveryTailForFault(faultType);
+  }
+
+  // Sum the maximum penalty that this fault type can contribute to globalHealth. Used to
+  // snapshot the "stale" health penalty when a fault is cleared so the gauge climbs
+  // gracefully instead of jumping to 100.
+  private healthPenaltyForFault(faultType: string): number {
+    switch (faultType) {
+      case 'RW2_BEARING_DEGRADATION': return 50; // 35 (critical) + 15 (warning)
+      case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 65; // 45 (critical) + 20 (warning)
+      case 'STAR_TRACKER_LOCK_LOSS': return 25;
+      case 'PROPULSION_OVERPRESSURE': return 45; // 20 (warn) + 25 (crit)
+      default: return 0;
+    }
+  }
+
+  public clearAllFaults(): void {
+    // WEB-B2: every cleared fault gets the same treatment as a single clearFault —
+    // stale health penalty snapshot plus a telemetry recovery tail (SCN instructor
+    // "clear all" and campaign restarts previously froze degraded telemetry too).
+    for (const faultType of this.activeFaults.keys()) {
+      this.staleHealthPenalty += this.healthPenaltyForFault(faultType);
+      this.scheduleRecoveryTailForFault(faultType);
+    }
+    this.propulsionPurgeReliefBar = 0;
+    this.activeFaults.clear();
+    this.alarms = [];
+  }
+
+  // WEB-B2: which recovery-tail slot a fault type owns (null = no telemetry tail).
+  private static recoveryTailKeyForFault(faultType: string): string | null {
+    switch (faultType) {
+      case 'RW2_BEARING_DEGRADATION': return 'rw2_recovery';
+      case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 'cell2_recovery';
+      default: return null;
+    }
+  }
+
+  // WEB-B2: first-order exponential approach toward a target. Deterministic pure
+  // function of (current, target, dt, tau) — no RNG, no wall clock.
+  private static approach(current: number, target: number, dtSeconds: number, tauSec: number): number {
+    return target + (current - target) * Math.exp(-dtSeconds / tauSec);
+  }
+
+  // WEB-B2: map a cleared fault to the telemetry it degraded and schedule a recovery
+  // tail that decays those readings back to nominal over ~10s inside update().
+  private scheduleRecoveryTailForFault(faultType: string): void {
+    if (faultType === 'RW2_BEARING_DEGRADATION') {
+      const rw2 = this.state.reactionWheels.find(w => w.id === 2);
+      if (!rw2) return;
+      // ADCS_SWITCH_WHEEL_SPARE deselects RW-2 BEFORE clearing the fault, so this one
+      // hook covers both cases: repair-in-place (active nominals, spin holds 1800) and
+      // spare-switch spin-down (0 A draw, 0 rpm, friction baseline restored).
+      const targets = rw2.isActive
+        ? { friction: 0.011, currentAmps: 0.38, tempC: 24.1, speedRpm: rw2.targetSpeedRpm }
+        : { friction: 0.011, currentAmps: 0.0, tempC: 24.1, speedRpm: 0 };
+      let elapsed = 0;
+      this.recoveryTails.set('rw2_recovery', (dtSeconds) => {
+        elapsed += dtSeconds;
+        rw2.frictionCoeff = SatelliteDigitalTwin.approach(rw2.frictionCoeff, targets.friction, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        rw2.currentDrawAmps = SatelliteDigitalTwin.approach(rw2.currentDrawAmps, targets.currentAmps, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        rw2.temperatureC = SatelliteDigitalTwin.approach(rw2.temperatureC, targets.tempC, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        rw2.speedRpm = Math.max(0, SatelliteDigitalTwin.approach(rw2.speedRpm, targets.speedRpm, dtSeconds, RECOVERY_TAIL_TAU_SEC));
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          rw2.frictionCoeff = targets.friction;
+          rw2.currentDrawAmps = targets.currentAmps;
+          rw2.temperatureC = targets.tempC;
+          rw2.speedRpm = targets.speedRpm;
+          rw2.status = 'nominal';
+          return true;
+        }
+        return false;
+      });
+      return;
+    }
+
+    if (faultType === 'BATTERY_CELL2_THERMAL_RUNAWAY') {
+      const cell2 = this.state.battery.cells.find(c => c.id === 2);
+      if (!cell2) return;
+      // SCN-EPS-02 step 4: after the SSR isolation the cell is 'offline' — only the
+      // temperature quench applies; a plain clear (instructor/campaign) also restores
+      // voltage/current to nominal.
+      const offline = cell2.status === 'offline';
+      let elapsed = 0;
+      this.recoveryTails.set('cell2_recovery', (dtSeconds) => {
+        elapsed += dtSeconds;
+        cell2.temperatureC = SatelliteDigitalTwin.approach(cell2.temperatureC, 24.5, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        if (!offline) {
+          cell2.voltageV = SatelliteDigitalTwin.approach(cell2.voltageV, 4.11, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+          // WEB-B20: nominal per-cell draw is now the bus-demand share (~0.93 A).
+          cell2.currentDrawAmps = SatelliteDigitalTwin.approach(cell2.currentDrawAmps, ORBITDECK_NOMINAL_CELL_DRAW_A, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        }
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          cell2.temperatureC = 24.5;
+          if (!offline) {
+            cell2.voltageV = 4.11;
+            cell2.currentDrawAmps = ORBITDECK_NOMINAL_CELL_DRAW_A;
+            cell2.status = 'nominal';
+          }
+          return true;
+        }
+        return false;
+      });
+    }
+  }
+
+  // WEB-B2: drive pending recovery tails from update(). Returns nothing; settled tails
+  // retire themselves. Runs BEFORE the fault handlers so a re-injected fault's ramp
+  // always wins over a stale decay job.
+  private applyRecoveryTails(dtSeconds: number): void {
+    if (this.recoveryTails.size === 0) return;
+    for (const [key, apply] of this.recoveryTails) {
+      if (apply(dtSeconds)) this.recoveryTails.delete(key);
+    }
+  }
+
+  public executeCommand(commandName: string, params: Record<string, unknown> = {}): { success: boolean; message: string } {
+    if (!this.silent) audioManager.playCommandAck();
+
+    switch (commandName) {
+      case 'ADCS_SWITCH_WHEEL_SPARE': {
+        const rw2 = this.state.reactionWheels.find(w => w.id === 2);
+        const rw4 = this.state.reactionWheels.find(w => w.id === 4);
+        if (rw2 && rw4) {
+          rw2.isActive = false;
+          rw2.targetSpeedRpm = 0;
+          rw4.isActive = true;
+          rw4.targetSpeedRpm = 1800;
+          rw4.status = 'nominal';
+          this.clearFault('RW2_BEARING_DEGRADATION');
+          // WEB-B2: RW-4 spins UP from 0 to its 1800 rpm target over the recovery tail
+          // (previously the speed never left 0) and its draw rises to the nominal
+          // active-wheel current; RW-2's 0 A spin-down tail was scheduled by clearFault.
+          let spinElapsed = 0;
+          this.recoveryTails.set('rw4_spinup', (dtSeconds) => {
+            spinElapsed += dtSeconds;
+            rw4.speedRpm = Math.max(0, SatelliteDigitalTwin.approach(rw4.speedRpm, rw4.targetSpeedRpm, dtSeconds, 3.0));
+            rw4.currentDrawAmps = SatelliteDigitalTwin.approach(rw4.currentDrawAmps, 0.40, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+            // Damp angular pitch rate back toward nominal (0.001 deg/s)
+            this.state.attitude.ratesDegS[1] = SatelliteDigitalTwin.approach(this.state.attitude.ratesDegS[1], 0.001, dtSeconds, 1.5);
+            if (spinElapsed >= RECOVERY_TAIL_DURATION_SEC) {
+              rw4.speedRpm = rw4.targetSpeedRpm;
+              rw4.currentDrawAmps = 0.40;
+              rw4.status = 'nominal';
+              this.state.attitude.ratesDegS[1] = 0.001;
+              return true;
+            }
+            return false;
+          });
+          this.addAlarm('adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Deselected & Spun Down to Safe State');
+          this.addAlarm('adcs', 'Reaction Wheel #4 (Spare)', 'warning', 'RW-4 Commanded Active - Speed Tracking Nominal');
+          return { success: true, message: 'CMD ACK: RW2 isolated, RW4 (Spare) active. Momentum compensation running.' };
+        }
+        break;
+      }
+
+      case 'ADCS_ENTER_SAFE_HOLD': {
+        this.state.attitude.mode = 'SafeHold';
+        this.state.attitude.ratesDegS = [0.01, 0.01, 0.01];
+        this.state.magnetorquers.forEach(m => { m.isActive = true; m.currentAmps = 0.15; });
+        return { success: true, message: 'CMD ACK: Satellite placed in B-Dot Safe Hold Mode. Solar panel sun-tracking initiated.' };
+      }
+
+      case 'EPS_ISOLATE_BATTERY_CELL': {
+        const cellId = params.cellId || 2;
+        const cell = this.state.battery.cells.find(c => c.id === cellId);
+        if (cell) {
+          cell.status = 'offline';
+          cell.currentDrawAmps = 0;
+          this.clearFault('BATTERY_CELL2_THERMAL_RUNAWAY');
+          return { success: true, message: `CMD ACK: Battery Cell #${cellId} bypassed via solid-state relay. Bus voltage stabilized.` };
+        }
+        break;
+      }
+
+      case 'EPS_ENABLE_EMERGENCY_SHEDDING':
+      // BUG-04/W42: SARASWATI's rulebook tool suggests EPS_SHED_NONESSENTIAL_LOADS — it was
+      // never implemented, so the copilot's suggested command drew CMD REJ. Same effect as
+      // EPS_ENABLE_EMERGENCY_SHEDDING, distinct ACK so the operator log reads naturally.
+      case 'EPS_SHED_NONESSENTIAL_LOADS': {
+        const pl = this.state.thermalNodes.find(n => n.id === 'PAYLOAD');
+        if (pl) pl.temperatureC = 12.0;
+        // WEB-B20: display placeholder until the next tick recomputes the bus-side current
+        // from the shed demand (105 − 30 W) / 28.12 V ≈ 2.7 A (was the old 3.2 A fudge).
+        this.state.battery.totalCurrentAmps = 2.7;
+        // H-2 fix: shedding must persist — latched flag consumed by the battery update so the
+        // next tick doesn't overwrite totalCurrentAmps with the full cell sum (was a one-tick no-op).
+        this.loadSheddingActive = true;
+        this.state.battery.status = 'warning';
+        return {
+          success: true,
+          message:
+            commandName === 'EPS_SHED_NONESSENTIAL_LOADS'
+              ? 'CMD ACK: Non-essential loads shed. Payload powered down to safe standby.'
+              : 'CMD ACK: Non-essential load shedding active. Payload powered down.',
+        };
+      }
+
+      case 'EPS_DISABLE_EMERGENCY_SHEDDING':
+      case 'EPS_RESTORE_PAYLOAD_POWER': {
+        this.loadSheddingActive = false;
+        const pl = this.state.thermalNodes.find(n => n.id === 'PAYLOAD');
+        if (pl) pl.temperatureC = 18.2;
+        if (this.state.battery.cells.every(c => c.status !== 'critical')) {
+          this.state.battery.status = 'nominal';
+        }
+        return { success: true, message: 'CMD ACK: Non-essential load shedding disabled. Payload power restored (30W).' };
+      }
+
+      // BUG-04/W42: read-only telemetry query the copilot and the RW-001 checklist reference —
+      // previously unimplemented (CMD REJ). Returns a real, formatted snapshot of the requested
+      // subsystem; never mutates state.
+      case 'TELEMETRY_QUERY_ADCS_SUBSYSTEM': {
+        const subsystem = typeof params.subsystem === 'string' ? params.subsystem.toUpperCase() : 'ADCS';
+        const summary = ((): string => {
+          switch (subsystem) {
+            case 'ADCS':
+              return this.state.reactionWheels
+                .map((w) => `RW-${w.id}:${w.currentDrawAmps.toFixed(2)}A/${w.speedRpm}rpm/${w.temperatureC.toFixed(1)}C`)
+                .join(' | ');
+            case 'EPS':
+              return `bus ${this.state.battery.busVoltageV.toFixed(1)}V, SoC ${this.state.battery.stateOfChargePct.toFixed(1)}%, cells ${this.state.battery.cells.map((c) => `${c.temperatureC.toFixed(1)}C`).join('/')}`;
+            case 'PROPULSION':
+              return `tank ${this.state.propulsion.tankPressureBar.toFixed(1)}bar, chamber ${this.state.propulsion.chamberTempC.toFixed(1)}C`;
+            default:
+              return `global health ${this.state.globalHealth.toFixed(0)}%, mission T+${this.state.missionTimeSeconds.toFixed(0)}s`;
+          }
+        })();
+        return { success: true, message: `CMD ACK: ${subsystem} telemetry snapshot — ${summary}` };
+      }
+
+      case 'ADCS_RESET_STAR_TRACKER': {
+        const stId = params.trackerId || 1;
+        const st = this.state.starTrackers.find(s => s.id === stId);
+        if (st) {
+          st.locked = true;
+          st.trackedStars = 16;
+          st.validRate = true;
+          st.status = 'nominal';
+          this.clearFault('STAR_TRACKER_LOCK_LOSS');
+          this.state.attitude.ratesDegS[2] = 0.001;
+          return { success: true, message: `CMD ACK: Star Tracker #${stId} firmware watchdog reset. Attitude quaternion valid.` };
+        }
+        break;
+      }
+
+      case 'ADCS_SWITCH_SECONDARY_STAR_TRACKER': {
+        const st2 = this.state.starTrackers.find(s => s.id === 2);
+        if (st2) {
+          st2.locked = true;
+          st2.validRate = true;
+          st2.status = 'nominal';
+          this.clearFault('STAR_TRACKER_LOCK_LOSS');
+          this.state.attitude.ratesDegS[2] = 0.001;
+          return { success: true, message: 'CMD ACK: Primary ADCS navigation switched to Star Tracker #2. Fault cleared.' };
+        }
+        break;
+      }
+
+      case 'SET_ATTITUDE_MODE': {
+        const ALLOWED_MODES = ['SunPointing', 'NadirPointing', 'TargetTracking', 'Detumbling', 'SafeHold', 'Manual'] as const;
+        type AttMode = typeof ALLOWED_MODES[number];
+        const raw = typeof params.mode === 'string' ? params.mode : 'NadirPointing';
+        const mode: AttMode = (ALLOWED_MODES as readonly string[]).includes(raw) ? raw as AttMode : 'NadirPointing';
+        this.state.attitude.mode = mode;
+        return { success: true, message: `CMD ACK: Attitude control mode set to ${mode}.` };
+      }
+
+      case 'PROPULSION_PURGE_VALVE': {
+        this.propulsionPurgeReliefBar += 1.5;
+        this.state.propulsion.tankPressureBar = Math.max(12.0, this.state.propulsion.tankPressureBar - 1.5);
+        // M-1 / P0-03 fix: successful purge below the warning threshold clears the overpressure fault
+        if (this.state.propulsion.tankPressureBar <= 21.0) {
+          this.clearFault('PROPULSION_OVERPRESSURE');
+          this.state.propulsion.status = 'nominal';
+          this.state.propulsion.chamberTempC = Math.max(21.0, this.state.propulsion.chamberTempC - 8.0);
+          this.propulsionPurgeReliefBar = 0;
+        }
+        return { success: true, message: 'CMD ACK: RCS cold-gas thruster manifold purged successfully.' };
+      }
+
+      default:
+        return { success: false, message: `CMD REJ: Unknown command '${commandName}'` };
+    }
+
+    return { success: false, message: 'CMD EXEC ERR' };
+  }
+
+  public update(dtSeconds: number = 0.1): SatelliteState {
+    const now = Date.now();
+    this.state.timestamp = now;
+    this.state.missionTimeSeconds += dtSeconds;
+
+    // I10: Removed hot-loop pollLiveExternalFeeds() — live feeds now polled on 30s interval via startLiveFeedPolling()
+    // Sync cached live weather into state (already done in poll, but keep hot copy here)
+    if (this.cachedLiveKp !== null) this.state.spaceWeather.kpIndex = this.cachedLiveKp;
+    if (this.cachedLiveXray !== null) {
+      this.state.spaceWeather.solarXrayFlux = this.cachedLiveXray.fluxClass;
+      this.state.spaceWeather.solarXrayMagnitude = this.cachedLiveXray.fluxMagnitude;
+    }
+
+    // 1. Orbital Dynamics & Ground Track — I2: SGP4 primary, sine fallback
+    if (this.orbitPropagator) {
+      const epochMs = this.missionStartTime + this.state.missionTimeSeconds * 1000;
+      const sgp4 = this.orbitPropagator.propagate(new Date(epochMs));
+      if (sgp4) {
+        this.state.latitudeDeg = sgp4.latitudeDeg;
+        this.state.longitudeDeg = sgp4.longitudeDeg;
+        this.state.altitudeKm = sgp4.altitudeKm;
+        this.state.velocityKmS = sgp4.velocityKmS;
+      } else {
+        // fallback if propagate returns null
+        const earthRotDegPerSec = 360 / 86400;
+        const satOrbitalSpeedDegPerSec = 360 / (this.state.orbitalPeriodMin * 60);
+        this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * dtSeconds) % 360 + 360) % 360;
+        this.state.latitudeDeg = Math.sin(this.state.missionTimeSeconds * 0.0011) * this.state.inclinationDeg;
+      }
+    } else {
+      const earthRotDegPerSec = 360 / 86400;
+      const satOrbitalSpeedDegPerSec = 360 / (this.state.orbitalPeriodMin * 60);
+      this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * dtSeconds) % 360 + 360) % 360;
+      this.state.latitudeDeg = Math.sin(this.state.missionTimeSeconds * 0.0011) * this.state.inclinationDeg;
+    }
+
+    // Check SAA Region — I2: include altitude 200-500km per Space Weather & SAA Environment.md:25
+    const altInSaaBand = this.state.altitudeKm >= 200 && this.state.altitudeKm <= 600;
+    const isInSaa = altInSaaBand && this.state.latitudeDeg < 0 && this.state.latitudeDeg > -50 && (this.state.longitudeDeg > 270 || this.state.longitudeDeg < 40);
+    this.state.spaceWeather.isInSaaRegion = isInSaa;
+    this.state.spaceWeather.seuRiskLevel = isInSaa ? 'ELEVATED' : 'NOMINAL';
+    // Proton flux modulation in SAA (for later radiationDecay)
+    this.state.spaceWeather.protonFluxPfu = isInSaa ? 8.5 : 0.18;
+    this.state.spaceWeather.atmosphericDensityKgM3 = this.state.inEclipse ? 2.1e-13 : 4.8e-13;
+
+    // Orbit Phase & Eclipse — I2/I9 fix: solar beta angle vs Earth shadow (JB2008/NRLMSISE density uses eclipse)
+    // Compute beta ≈ inclination - solar declination (declination ~23.44*sin(2π*(doy-81)/365))
+    const orbitPhase = (this.state.missionTimeSeconds % (this.state.orbitalPeriodMin * 60)) / (this.state.orbitalPeriodMin * 60);
+    const epochMs = this.missionStartTime + this.state.missionTimeSeconds * 1000;
+    const epochDate = new Date(epochMs);
+    const startOfYear = new Date(epochDate.getFullYear(), 0, 0);
+    const doy = Math.floor((epochDate.getTime() - startOfYear.getTime()) / 86400000);
+    const solarDeclinationDeg = 23.44 * Math.sin((2 * Math.PI * (doy - 81)) / 365);
+    const deltaRad = (solarDeclinationDeg * Math.PI) / 180;
+    const incRad = (this.state.inclinationDeg * Math.PI) / 180;
+    // W57/TD-06 fix: standard orbital beta angle (sin β = cos δ sin i sin(Ω−α) + sin δ cos i).
+    // For an SSO/LEO orbit (e.g. 10:30 LTAN), (Ω−α) ≈ -22.5°.
+    const ltanRad = -22.5 * Math.PI / 180;
+    const sinBeta = Math.cos(deltaRad) * Math.sin(incRad) * Math.sin(ltanRad) + Math.sin(deltaRad) * Math.cos(incRad);
+    const betaRad = Math.asin(Math.max(-1, Math.min(1, sinBeta)));
+    // Eclipse threshold: beta > ~68° at 520km (Earth angular radius ~67.5°) => no eclipse
+    // Eclipse half-width in phase: arccos(cos(rho)/cos(beta)) / 360 where sin(rho)=R/(R+alt)
+    const R = 6378.137;
+    const alt = this.state.altitudeKm;
+    const sinRho = R / (R + alt);
+    const rhoRad = Math.asin(sinRho);
+    let inEclipse = false;
+    if (Math.abs(betaRad) <= rhoRad) {
+      // Shadow half-angle
+      const shadowHalfRad = Math.acos(Math.cos(rhoRad) / Math.cos(betaRad));
+      const eclipseFraction = shadowHalfRad / Math.PI; // fraction of orbit in shadow
+      // Center eclipse at phase 0 (tune so that fixed 0.65 maps to ~0.0 for backward compat, but now beta-aware)
+      // Map orbitPhase 0..1 where 0 = subsolar noon, 0.5 = midnight; eclipse centered at 0.5
+      const phaseFromMidnight = Math.abs(orbitPhase - 0.5);
+      inEclipse = phaseFromMidnight < (eclipseFraction / 2);
+    } else {
+      inEclipse = false; // beta too high, sun never shadowed
+    }
+    this.state.inEclipse = inEclipse;
+    // Update density per eclipse (JB2008/NRLMSISE 2008 proxy): eclipse ~2.1e-13 vs sun 4.8e-13
+    this.state.spaceWeather.atmosphericDensityKgM3 = inEclipse ? 2.1e-13 : 4.8e-13;
+
+    // Ground Station Pass Calculation — H-1 fix: passes now close after duration and re-schedule
+    // Before: countdown → isInPass=true forever (no LOS). After: AOS window ~580-620s, then next pass ~orbitalPeriod - duration
+    this.state.groundStations.forEach((gs) => {
+      if (gs.isInPass) {
+        // Currently in pass — count down remaining pass duration
+        gs.passDurationSeconds = Math.max(0, gs.passDurationSeconds - dtSeconds);
+        if (gs.passDurationSeconds <= 0) {
+          // LOS: restore pass duration and schedule next AOS
+          const nominalDurations: Record<string, number> = {
+            'istrac-blr': 580, 'svalbard-norway': 620, 'kiruna-sweden': 540, 'port-blair': 510, 'santiago-chile': 590,
+          };
+          const nominal = nominalDurations[gs.id] ?? 580;
+          gs.passDurationSeconds = nominal;
+          gs.isInPass = false;
+          // P1-06: Deterministic jitter from missionTime (Mulberry32 seeded) to avoid Math.random / LCG drift
+          const jitter = (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 9301) * 60 - 30); // -30..+30s
+          const orbitalPeriodS = this.state.orbitalPeriodMin * 60;
+          gs.nextPassInSeconds = Math.max(300, orbitalPeriodS - nominal + jitter);
+          // If active station just set LOS, switch active to next station closest to AOS
+          if (this.state.activeGroundStation.id === gs.id) {
+            const next = this.state.groundStations
+              .filter((g) => !g.isInPass)
+              .sort((a, b) => a.nextPassInSeconds - b.nextPassInSeconds)[0];
+            if (next) this.state.activeGroundStation = next;
+          }
+        }
+      } else if (gs.nextPassInSeconds > 0) {
+        gs.nextPassInSeconds = Math.max(0, gs.nextPassInSeconds - dtSeconds);
+        if (gs.nextPassInSeconds === 0) {
+          gs.isInPass = true;
+          this.state.activeGroundStation = gs;
+        }
+      } else if (!gs.isInPass && gs.nextPassInSeconds === 0) {
+        // Edge: countdown already 0 but not yet marked in-pass (initial state fallthrough)
+        gs.isInPass = true;
+        this.state.activeGroundStation = gs;
+      }
+    });
+
+    // M-10 fix: recompute look angles each tick (was static 142.4°/38.6°/785km forever)
+    // Before: azimuth/elevation/slantRange set only in getInitialNominalState and never updated → HUD frozen
+    this.state.groundStations.forEach((gs) => {
+      const out = this.computeLookAngles(
+        this.state.latitudeDeg,
+        this.state.longitudeDeg,
+        this.state.altitudeKm,
+        gs.latitude,
+        gs.longitude,
+        gs.elevationM,
+      );
+      gs.azimuthDeg = out.azimuthDeg;
+      gs.elevationDeg = out.elevationDeg;
+      gs.slantRangeKm = out.slantRangeKm;
+      // Optionally derive isInPass from elevation when not in countdown mode (elevation > minElevation 5°)
+      // We keep countdown-based isInPass as primary for deterministic rehearsal, but elevation provides realism
+    });
+    // Keep activeGroundStation reference in sync with recomputed values
+    const activeId = this.state.activeGroundStation.id;
+    const freshActive = this.state.groundStations.find((g) => g.id === activeId);
+    if (freshActive) this.state.activeGroundStation = freshActive;
+
+    // 2. Solar Arrays
+    const solarIrradiance = this.state.inEclipse ? 0 : 1361;
+    this.state.solarArrays.forEach((panel, idx) => {
+      if (this.state.inEclipse) {
+        panel.voltageV = 0.2;
+        panel.currentAmps = 0;
+        panel.powerWatts = 0;
+        panel.temperatureC = Math.max(-40, panel.temperatureC - 0.2 * dtSeconds);
+      } else {
+        const sunFactor = Math.cos((panel.sunAngleDeg * Math.PI) / 180);
+        // H-5 / P1-06 fix: seeded deterministic noise (integer-rounded missionTime + panel idx)
+        panel.voltageV = 32.0 + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + idx * 7919) * 0.4 - 0.2);
+        panel.currentAmps = (solarIrradiance / 1361) * 2.1 * sunFactor;
+        panel.powerWatts = panel.voltageV * panel.currentAmps;
+        panel.temperatureC = Math.min(65, panel.temperatureC + 0.1 * dtSeconds);
+      }
+    });
+
+    const totalSolarPower = this.state.solarArrays.reduce((sum, p) => sum + p.powerWatts, 0);
+
+    // 3. Process Active Faults
+    // WEB-B2: run pending recovery tails first (exp decay toward nominal), so a
+    // re-injected fault's ramp applied below always owns the telemetry.
+    this.applyRecoveryTails(dtSeconds);
+    let healthPenalty = 0;
+    // WEB-B20: fault-driven power accounting — reset every tick, re-armed by FAULT 2 and
+    // consumed by the section-4 battery balance. Locals (not state) so they stay a pure
+    // function of the active fault set and the Mulberry32 replay contract holds.
+    let batteryFaultLoadWatts = 0;
+    let batteryCell2ExtraAmps = 0;
+
+    // FAULT 1: RW-2 Bearing Degradation — deterministic on missionTime not wall-clock
+    if (this.activeFaults.has('RW2_BEARING_DEGRADATION')) {
+      const fault = this.activeFaults.get('RW2_BEARING_DEGRADATION')!;
+      const elapsedSec = this.state.missionTimeSeconds - (fault.startMissionTime ?? 0);
+      const rw2 = this.state.reactionWheels.find(w => w.id === 2);
+
+      if (rw2 && rw2.isActive) {
+        rw2.frictionCoeff = Math.min(0.085, 0.011 + elapsedSec * 0.0015 * fault.intensity);
+        // H-5 / P1-06 fix: deterministic noise seeded by integer-rounded missionTime
+        rw2.currentDrawAmps = 0.38 + (rw2.frictionCoeff - 0.011) * 35.0 + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 11) * 0.08 - 0.04);
+        rw2.temperatureC = Math.min(78.0, 24.1 + (rw2.frictionCoeff - 0.011) * 650.0);
+        rw2.speedRpm = Math.max(0, 1800 - (rw2.frictionCoeff > 0.03 ? (rw2.frictionCoeff - 0.03) * 12000 : 0) + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 13) * 40 - 20));
+
+        if (rw2.currentDrawAmps > 0.85 || rw2.temperatureC > 45) {
+          rw2.status = 'critical';
+          healthPenalty += 35;
+          this.triggerAlarmIfNotExists('adcs_rw2_critical', 'adcs', 'Reaction Wheel #2', 'critical', 'RW-2 High Current Spike & Bearing Thermal Anomaly', 'Deselect RW-2 and activate redundant RW-4.');
+        } else if (rw2.currentDrawAmps > 0.55 || rw2.temperatureC > 32) {
+          rw2.status = 'warning';
+          healthPenalty += 15;
+          this.triggerAlarmIfNotExists('adcs_rw2_warn', 'adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Current Deviation Exceeds Nominal Envelope');
+        }
+
+        if (rw2.frictionCoeff > 0.04) {
+          // H-5 / P1-06 fix: deterministic pitch perturbation
+          this.state.attitude.pitchDeg += (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 17) * 0.4 - 0.2) * dtSeconds * 10;
+          this.state.attitude.ratesDegS[1] = 0.08 * fault.intensity;
+        }
+      }
+    }
+
+    // FAULT 2: Battery Cell 2 Thermal Runaway — deterministic
+    if (this.activeFaults.has('BATTERY_CELL2_THERMAL_RUNAWAY')) {
+      const fault = this.activeFaults.get('BATTERY_CELL2_THERMAL_RUNAWAY')!;
+      const elapsedSec = this.state.missionTimeSeconds - (fault.startMissionTime ?? 0);
+      const cell2 = this.state.battery.cells.find(c => c.id === 2);
+
+      if (cell2 && cell2.status !== 'offline') {
+        cell2.temperatureC = Math.min(88.0, 21.8 + elapsedSec * 0.8 * fault.intensity);
+        cell2.voltageV = Math.max(2.1, 4.11 - elapsedSec * 0.03 * fault.intensity);
+        // WEB-B20: the runaway cell sinks extra current (internal soft short) on top of its
+        // computed per-cell share — section 4 applies this add-on. Kept the 0.05 A/s ramp.
+        batteryCell2ExtraAmps = Math.min(2.0, elapsedSec * 0.05) * fault.intensity;
+        // WEB-B20: fault-driven bus load — the battery-module thermal-protection bank kicks
+        // in as the cell cooks, adding up to ~12 W of demand (visible in netPowerWatts).
+        batteryFaultLoadWatts = Math.min(12.0, elapsedSec * 0.8) * fault.intensity;
+
+        if (cell2.temperatureC > 55) {
+          cell2.status = 'critical';
+          healthPenalty += 45;
+          this.triggerAlarmIfNotExists('bat_cell2_critical', 'eps', 'Battery Cell #2', 'emergency', 'BAT-CELL-2 Thermal Runaway >55°C - BURST RISK', 'Isolate Cell #2 via SSR and engage load shedding.');
+        } else if (cell2.temperatureC > 35) {
+          cell2.status = 'warning';
+          healthPenalty += 20;
+          this.triggerAlarmIfNotExists('bat_cell2_warn', 'eps', 'Battery Cell #2', 'critical', 'BAT-CELL-2 Over-Temperature Warning');
+        }
+      }
+    }
+
+    // FAULT 3: Star Tracker Lock Loss
+    if (this.activeFaults.has('STAR_TRACKER_LOCK_LOSS')) {
+      const st1 = this.state.starTrackers.find(s => s.id === 1);
+      if (st1) {
+        st1.locked = false;
+        st1.trackedStars = 1;
+        st1.validRate = false;
+        st1.status = 'critical';
+        healthPenalty += 25;
+        this.triggerAlarmIfNotExists('st1_loss', 'adcs', 'Star Tracker #1', 'critical', 'ST-1 Lost Inertial Star Lock - Pattern Match Failed', 'Switch navigation to ST-2 and reset ST-1 FPGA.');
+        this.state.attitude.yawDeg += 0.08 * dtSeconds;
+      }
+    }
+
+    // FAULT 4: RCS Cold-Gas Manifold Overpressure — M-1 fix (was injected by SCN-PROP-04 but had no
+    // handler: tankPressureBar stayed nominal forever and the scenario showed no anomaly).
+    // Physics: thermal soak from solar-array driver drives pressure ramp toward burst threshold.
+    if (this.activeFaults.has('PROPULSION_OVERPRESSURE')) {
+      const fault = this.activeFaults.get('PROPULSION_OVERPRESSURE')!;
+      const elapsed = this.state.missionTimeSeconds - (fault.startMissionTime ?? 0);
+      const prop = this.state.propulsion;
+
+      // Ramp 0.12 bar/s toward 24.5 bar terminal minus accumulated vented pressure (P0-03)
+      const unventedPressure = 18.2 + elapsed * 0.12 * fault.intensity;
+      prop.tankPressureBar = Math.max(12.0, Math.min(24.5, unventedPressure - this.propulsionPurgeReliefBar));
+      prop.chamberTempC = Math.min(48.0, 21.0 + elapsed * 0.35 * fault.intensity);
+      prop.valveState = 'Closed';
+
+      if (prop.tankPressureBar > 21.0) {
+        prop.status = 'critical';
+        healthPenalty += 20;
+        this.triggerAlarmIfNotExists('prop_overpressure_warn', 'propulsion', 'RCS Propellant Manifold', 'warning', 'RCS Manifold Overpressure >21 Bar (Nominal <18)', 'Uplink PROPULSION_PURGE_VALVE to vent through secondary thruster nozzle.');
+      }
+      if (prop.tankPressureBar > 23.0) {
+        prop.status = 'emergency';
+        healthPenalty += 25;
+        this.triggerAlarmIfNotExists('prop_overpressure_crit', 'propulsion', 'RCS Propellant Manifold', 'emergency', 'RCS Manifold Approaching Burst Threshold 25 Bar', 'Immediate purge required — relief seal rupture imminent.');
+      }
+    }
+
+    // 4. Battery State Update — WEB-B20 fix: ONE coherent power topology (replaces the M-2
+    // mix that summed cell voltages (series) AND cell currents (parallel), then multiplied
+    // the 7.4 A sum by the 28 V bus → ~208 W demand vs ~130 W solar → SOC drained ~25 %/h
+    // with no faults).
+    //
+    // Topology: 4S1P Li-ion pack feeding a regulated 28 V bus; accounting is LOAD-SIDE in
+    // watts and every equation below uses exactly ONE voltage:
+    //   loadDemandWatts  = ORBITDECK_BASE_LOAD_W + fault loads (− payload when shedding) [W]
+    //   totalCurrentAmps = loadDemandWatts / busVoltageV      ← 28 V BUS equation
+    //   currentDrawAmps  = totalCurrentAmps / active strings  ← per-cell share (≈0.93 A)
+    //   netPowerWatts    = totalSolarPower − loadDemandWatts  ← W vs W, voltage-free
+    //   SOC delta integrates Wh against the NOMINAL 4S pack voltage (14.8 V) — the only
+    //   place the pack voltage appears.
+    // totalVoltageV (series cell sum, ≈16.5 V) is pack telemetry and never enters the math.
+    // Steady-state numbers (no faults): sunlight net ≈ +25 W (SOC charges ~8.4 %/h);
+    // eclipse −105 W (−35.5 %/h on the 20 Ah × 14.8 V = 296 Wh pack).
+    let loadDemandWatts = ORBITDECK_BASE_LOAD_W + batteryFaultLoadWatts;
+    if (this.loadSheddingActive) {
+      // WEB-B20: shedding is a demand-side reduction — the payload (≈30 W of the base load)
+      // is powered down; the per-cell draws below follow the reduced bus demand.
+      loadDemandWatts = Math.max(0, loadDemandWatts - ORBITDECK_SHED_SAVINGS_W);
+      const payloadNode = this.state.thermalNodes.find((n) => n.id === 'PAYLOAD');
+      if (payloadNode) payloadNode.temperatureC = Math.max(12.0, payloadNode.temperatureC - 0.5 * dtSeconds * 10);
+    }
+    const activeCells = this.state.battery.cells.filter(c => c.status !== 'offline');
+    // [28 V BUS equation] I = P / V on the regulated bus.
+    const busCurrentAmps = loadDemandWatts / this.state.battery.busVoltageV;
+    this.state.battery.totalCurrentAmps = busCurrentAmps;
+    // Series cell-voltage sum (pack telemetry, ≈16.5 V) — deliberately not used above.
+    this.state.battery.totalVoltageV = activeCells.reduce((sum, c) => sum + c.voltageV, 0);
+    // Per-cell draw: the bus current shared across the active series strings, plus the
+    // thermal-runaway soft-short add-on on cell 2. Offline cells draw 0 (SSR bypassed).
+    const perCellShareAmps = activeCells.length > 0 ? busCurrentAmps / activeCells.length : 0;
+    this.state.battery.cells.forEach((c) => {
+      if (c.status === 'offline') return;
+      c.currentDrawAmps = perCellShareAmps + (c.id === 2 ? batteryCell2ExtraAmps : 0);
+    });
+
+    this.state.battery.netPowerWatts = totalSolarPower - loadDemandWatts;
+
+    // [14.8 V PACK equation] Wh capacity = capacityAh × nominal 4S pack voltage.
+    const packCapacityWh = this.state.battery.capacityAh * ORBITDECK_PACK_NOMINAL_V;
+    const socDeltaPct = (this.state.battery.netPowerWatts / packCapacityWh) * 100 * (dtSeconds / 3600);
+    this.state.battery.stateOfChargePct = Math.max(5, Math.min(100, this.state.battery.stateOfChargePct + socDeltaPct));
+
+    // 5. Global Health — L-7 fix: combine the live fault penalty with the stale bucket
+    // (transferred by clearFault) and let it decay exponentially. dt = 0.1s, half-life ≈ 1.4s
+    // gives a ~7-10s recovery tail. Health never drops below 5 (instrumentation floor).
+    const totalPenalty = healthPenalty + this.staleHealthPenalty;
+    this.state.globalHealth = Math.max(5, 100 - totalPenalty);
+    this.staleHealthPenalty = Math.max(0, this.staleHealthPenalty * (1 - dtSeconds * 0.5));
+    this.state.activeAlarmsCount = this.alarms.filter(a => !a.cleared).length;
+
+    return this.state;
+  }
+
+  // M-5 fix: typed subsystem/severity (was any) → enforces SubsystemType and AlarmItem severity
+  private triggerAlarmIfNotExists(id: string, subsystem: SubsystemType, component: string, severity: AlarmItem['severity'], title: string, suggestedAction?: string) {
+    if (!this.alarms.some(a => a.id === id && !a.cleared)) {
+      this.alarms.unshift({
+        id,
+        timestamp: this.state.timestamp,
+        subsystem,
+        component,
+        severity,
+        title,
+        message: `${component}: Anomalous telemetry signature detected. Immediate verification required.`,
+        acknowledged: false,
+        cleared: false,
+        suggestedAction,
+      });
+      if (!this.silent) audioManager.playCriticalAlarm();
+    }
+  }
+
+  // H-5 fix: deterministic PRNG seeded by missionTime (replaces Math.random for replay determinism)
+  // Mulberry32 — fast, 32-bit, deterministic for given seed; returns 0..1
+  private seededRandom(seed: number): number {
+    let t = (seed + 0x6d2b79f5) | 0;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  // M-10 helper: compute azimuth/elevation/slantRange from sat to ground station (spherical earth, per Vallado)
+  private computeLookAngles(
+    satLatDeg: number,
+    satLngDeg: number,
+    satAltKm: number,
+    gsLatDeg: number,
+    gsLngDeg: number,
+    gsElevM: number,
+  ): { azimuthDeg: number; elevationDeg: number; slantRangeKm: number } {
+    const R = 6378.137;
+    const toRad = Math.PI / 180;
+    const satLat = satLatDeg * toRad;
+    const satLng = satLngDeg * toRad;
+    const gsLat = gsLatDeg * toRad;
+    const gsLng = gsLngDeg * toRad;
+    const dLng = satLng - gsLng;
+    const cosCentral = Math.sin(gsLat) * Math.sin(satLat) + Math.cos(gsLat) * Math.cos(satLat) * Math.cos(dLng);
+    const central = Math.acos(Math.max(-1, Math.min(1, cosCentral)));
+    const satR = R + satAltKm;
+    const gsR = R + gsElevM / 1000;
+    const slant = Math.sqrt(satR * satR + gsR * gsR - 2 * satR * gsR * Math.cos(central));
+    // Elevation
+    const sinEl = (satR * Math.cos(central) - gsR) / Math.max(1e-6, slant);
+    const elevRad = Math.asin(Math.max(-1, Math.min(1, sinEl)));
+    const elevationDeg = elevRad * 180 / Math.PI;
+    // Azimuth
+    const y = Math.sin(dLng) * Math.cos(satLat);
+    const x = Math.cos(gsLat) * Math.sin(satLat) - Math.sin(gsLat) * Math.cos(satLat) * Math.cos(dLng);
+    let az = Math.atan2(y, x) * 180 / Math.PI;
+    az = (az + 360) % 360;
+    return { azimuthDeg: parseFloat(az.toFixed(1)), elevationDeg: parseFloat(elevationDeg.toFixed(1)), slantRangeKm: parseFloat(slant.toFixed(1)) };
+  }
+
+  // I2: test helper — altitude-aware SAA check (exposed for unit tests)
+  public isInSaaRegion(latDeg: number, lngDeg: number, altKm: number): boolean {
+    const altInBand = altKm >= 200 && altKm <= 600;
+    return altInBand && latDeg < 0 && latDeg > -50 && (lngDeg > 270 || lngDeg < 40);
+  }
+
+  private addAlarm(subsystem: SubsystemType, component: string, severity: AlarmItem['severity'], title: string) {
+    this.alarms.unshift({
+      id: `alarm_${Math.round(this.state.missionTimeSeconds * 1000)}_${++this.alarmSequenceId}`,
+      timestamp: this.state.timestamp,
+      subsystem,
+      component,
+      severity,
+      title,
+      message: `${component}: Status transition event logged.`,
+      acknowledged: false,
+      cleared: false,
+    });
+    if (!this.silent) audioManager.playWarningBeep();
+  }
+
+  public acknowledgeAlarm(id: string): void {
+    const alarm = this.alarms.find(a => a.id === id);
+    if (alarm) alarm.acknowledged = true;
+  }
+
+  public getAlarms(): AlarmItem[] {
+    return structuredClone(this.alarms);
+  }
+
+  public getState(): SatelliteState {
+    return structuredClone(this.state);
+  }
+
+  // H-8 fix: single source of truth for render-safe clone (was duplicated in App.tsx:121-140 and hook)
+  // Before: callers had to choose getState (deep structuredClone 1Hz) vs getStateRef (mutable) vs manual shallow copy (App)
+  // → easy to pick wrong and reintroduce aliasing. After: use getStateForRender for 10Hz render path (efficient shallow+array clone),
+  // getState for history/AAR deep clone, getStateRef only for tests that need mutable ref (marked @internal).
+  public getStateForRender(): SatelliteState {
+    const s = this.state;
+    return {
+      ...s,
+      attitude: {
+        ...s.attitude,
+        ratesDegS: [...s.attitude.ratesDegS],
+        targetQuat: [...s.attitude.targetQuat],
+        estimatedQuat: [...s.attitude.estimatedQuat],
+      },
+      battery: { ...s.battery, cells: s.battery.cells.map((c) => ({ ...c })) },
+      reactionWheels: s.reactionWheels.map((w) => ({ ...w })),
+      magnetorquers: s.magnetorquers.map((m) => ({ ...m })),
+      starTrackers: s.starTrackers.map((st) => ({ ...st, quaternion: [...st.quaternion] })),
+      thermalNodes: s.thermalNodes.map((n) => ({ ...n })),
+      solarArrays: s.solarArrays.map((p) => ({ ...p })),
+      groundStations: s.groundStations.map((g) => ({ ...g })),
+      activeGroundStation: { ...s.activeGroundStation },
+      spaceWeather: { ...s.spaceWeather },
+      propulsion: { ...s.propulsion },
+      rf: { ...s.rf },
+    } as SatelliteState;
+  }
+
+  /** @internal — mutable ref for tests/advanced consumers; do not mutate outside physicsEngine */
+  public getStateRef(): SatelliteState {
+    return this.state;
+  }
+
+  // Ground-track fix: expose wall-clock mission start so any consumer rendering an
+  // SGP4-derived ground track can derive a single epoch that's coherent with the
+  // live marker (which also uses missionStartTime + missionTimeSeconds*1000).
+  // Before, OrbitGroundTrackMap mixed Date.now() with missionTimeSeconds, so the
+  // polyline slid at ~2x the live marker.
+  public getMissionStartMs(): number {
+    return this.missionStartTime;
+  }
+
+  // ─── ADV-01: deterministic time-travel — full-state checkpoint/restore ────
+  //
+  // The physics is pure apart from wall-clock (proven by determinismRun.test.ts
+  // + the Mulberry32 replay contract): the per-call RNG is seeded from mission
+  // time (no cursor), SGP4 derives from missionStartTime + missionTimeSeconds,
+  // and update()'s Date.now() write is display metadata only. A branch twin can
+  // therefore be re-instantiated and fast-forwarded to a history frame with
+  // bit-identical trajectory from that point on.
+  //
+  // recoveryTails are closures over internals (not serializable), so restore
+  // DROPS them and instead synthesizes a one-shot tail per affected subsystem
+  // from the checkpointed degraded values toward the nominal targets — the
+  // same deterministic approach() decay the live run used. Post-clear
+  // telemetry therefore recovers in the branch/baseline too, instead of
+  // freezing at the fork's degraded readings for the whole horizon.
+
+  /** Opaque full-state checkpoint (deep-cloned; safe to hold long-term). */
+  public exportCheckpoint(): TwinCheckpoint {
+    return {
+      state: structuredClone(this.state),
+      activeFaults: [...this.activeFaults.values()].map((f) => ({ ...f })),
+      alarmSequenceId: this.alarmSequenceId,
+      staleHealthPenalty: this.staleHealthPenalty,
+      loadSheddingActive: this.loadSheddingActive,
+      propulsionPurgeReliefBar: this.propulsionPurgeReliefBar,
+    };
+  }
+
+  /**
+   * Restore a checkpoint produced by exportCheckpoint. Used by the branch
+   * simulator (ADV-01) to seed a what-if twin from a history frame. Not
+   * intended to rewind the LIVE twin. The SGP4 propagator is re-initialized
+   * from the CHECKPOINTED spacecraft model so the branch propagates the
+   * vehicle the run actually flew, not whatever model the constructor seeded.
+   */
+  public restoreCheckpoint(cp: TwinCheckpoint): void {
+    this.state = structuredClone(cp.state);
+    this.activeFaults = new Map(cp.activeFaults.map((f) => [f.type, { ...f }]));
+    this.alarms = [];
+    this.alarmSequenceId = cp.alarmSequenceId;
+    this.staleHealthPenalty = cp.staleHealthPenalty;
+    this.loadSheddingActive = cp.loadSheddingActive;
+    this.propulsionPurgeReliefBar = cp.propulsionPurgeReliefBar;
+    this.recoveryTails.clear();
+    this.initPropagatorForModel(this.state.spacecraftModel);
+    // Synthesize one-shot recovery tails when the checkpointed telemetry is
+    // still degraded (fork within ~10 s of a real clear/spare-switch). Pure
+    // approach() decays — no RNG, no wall clock — so determinism holds.
+    const rw2 = this.state.reactionWheels.find(w => w.id === 2);
+    if (rw2 && (
+      Math.abs(rw2.frictionCoeff - 0.011) > 0.0015 ||
+      Math.abs(rw2.currentDrawAmps - (rw2.isActive ? 0.38 : 0)) > 0.03 ||
+      Math.abs(rw2.temperatureC - 24.1) > 0.5
+    )) {
+      this.recoveryTails.set('rw2_recovery', this.synthesizeRecoveryTail('rw2_recovery', 'RW2_BEARING_DEGRADATION'));
+    }
+    const cell2 = this.state.battery.cells.find(c => c.id === 2);
+    if (cell2 && cell2.status !== 'offline' && Math.abs(cell2.temperatureC - 24.5) > 0.5) {
+      this.recoveryTails.set('cell2_recovery', this.synthesizeRecoveryTail('cell2_recovery', 'BATTERY_CELL2_THERMAL_RUNAWAY'));
+    }
+  }
+
+  /** Deterministic fresh recovery tail for restoreCheckpoint: decays the
+   *  CURRENT (checkpointed) readings toward nominal over the standard tail
+   *  duration. Deterministic function of state + dt only. */
+  private synthesizeRecoveryTail(key: 'rw2_recovery' | 'cell2_recovery', _faultType: 'RW2_BEARING_DEGRADATION' | 'BATTERY_CELL2_THERMAL_RUNAWAY'): (dtSeconds: number) => boolean {
+    let elapsed = 0;
+    if (key === 'rw2_recovery') {
+      const rw2 = this.state.reactionWheels.find(w => w.id === 2)!;
+      const targets = rw2.isActive
+        ? { friction: 0.011, currentAmps: 0.38, tempC: 24.1, speedRpm: rw2.targetSpeedRpm }
+        : { friction: 0.011, currentAmps: 0.0, tempC: 24.1, speedRpm: 0 };
+      return (dtSeconds: number) => {
+        elapsed += dtSeconds;
+        rw2.frictionCoeff = SatelliteDigitalTwin.approach(rw2.frictionCoeff, targets.friction, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        rw2.currentDrawAmps = SatelliteDigitalTwin.approach(rw2.currentDrawAmps, targets.currentAmps, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        rw2.temperatureC = SatelliteDigitalTwin.approach(rw2.temperatureC, targets.tempC, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        rw2.speedRpm = Math.max(0, SatelliteDigitalTwin.approach(rw2.speedRpm, targets.speedRpm, dtSeconds, RECOVERY_TAIL_TAU_SEC));
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          rw2.frictionCoeff = targets.friction;
+          rw2.currentDrawAmps = targets.currentAmps;
+          rw2.temperatureC = targets.tempC;
+          rw2.speedRpm = targets.speedRpm;
+          rw2.status = 'nominal';
+          return true;
+        }
+        return false;
+      };
+    }
+    const cell2 = this.state.battery.cells.find(c => c.id === 2)!;
+    const offline = cell2.status === 'offline';
+    return (dtSeconds: number) => {
+      elapsed += dtSeconds;
+      cell2.temperatureC = SatelliteDigitalTwin.approach(cell2.temperatureC, 24.5, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+      if (!offline) {
+        cell2.voltageV = SatelliteDigitalTwin.approach(cell2.voltageV, 4.11, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        cell2.currentDrawAmps = SatelliteDigitalTwin.approach(cell2.currentDrawAmps, ORBITDECK_NOMINAL_CELL_DRAW_A, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+      }
+      if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+        cell2.temperatureC = 24.5;
+        if (!offline) {
+          cell2.voltageV = 4.11;
+          cell2.currentDrawAmps = ORBITDECK_NOMINAL_CELL_DRAW_A;
+          cell2.status = 'nominal';
+        }
+        return true;
+      }
+      return false;
+    };
+  }
+}
+
+/** ADV-01: serializable full-state checkpoint of the digital twin. */
+export interface TwinCheckpoint {
+  state: SatelliteState;
+  /** Active faults verbatim — including original startMissionTime so ramps
+   *  continue from their real phase (a branch seeded mid-fault keeps the
+   *  same ramp slope, not a restart). */
+  activeFaults: Array<{ type: string; intensity: number; startTime: number; startMissionTime: number }>;
+  alarmSequenceId: number;
+  staleHealthPenalty: number;
+  loadSheddingActive: boolean;
+  propulsionPurgeReliefBar: number;
+}

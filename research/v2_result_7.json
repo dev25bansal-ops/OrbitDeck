@@ -1,0 +1,193 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "Fetched pages show: GMV HiFly product page lists no training/3D/browser features; GMV SimCraft is MCC-validation only; Kratos quantumCMD/EPOCH have no training modules (EPOCH Triggers is automated response, not rehearsal); Kubos gone (Xplore 2022); Amphinicy/Telespazio have no ops-training products; Ball COSMOS suspended, OpenC3 has none; Qwaltec = browser e-learning without simulation; ESA Sim-Ops = scenario rehearsal but open-source desktop/non-commercial. Caveats: CGI's brochure claims 'digital 3D' simulators used for training (services model, delivery format unstated); Saber PIGI has game-style anomaly visualization (desktop, no FDIR rehearsal evidence). Scan could not cover every vendor (e.g., Rocket Lab max.space, Loft Orbital, Leaf Space unexamined) nor verify absence behind login walls.",
+   "verdict_from_this_dimension": "NOT CONTRADICTED / PLAUSIBLE BUT UNPROVABLE — no vendor found matching the full combination (commercial + browser + 3D-interactive + FDIR rehearsal for private operators)"
+  },
+  {
+   "claim": "C2",
+   "evidence": "Crossref searches for 'human error spacecraft anomalies', 'satellite anomalies cause statistics' surfaced adjacent literature (Health Scorecard of Spacecraft Platforms AIAA 2010 DOI 10.2514/6.2010-2046; Factors Affecting Spacecraft In-Orbit Anomalies Causing Insurance Losses 2024; Overview of In-Orbit Radiation Induced Spacecraft Anomalies IEEE TNS 2013) but none fetched states a 30% human-error share attributed to NASA/ESA incident reviews. Semantic Scholar API rate-limited (429) throughout the session.",
+   "verdict_from_this_dimension": "UNVERIFIED — no source located for the ~30% figure or its 'NASA/ESA incident reviews' attribution"
+  },
+  {
+   "claim": "C3",
+   "evidence": "No published source found quantifying operator onboarding duration or rehearsal-driven reduction. Indirect support only: Qwaltec markets its course as designed 'to reduce hiring managers' onboarding load'; CGI/GMV sell simulators for 'preparation, validation and training', implying recognized need. The numbers themselves are unsourced.",
+   "verdict_from_this_dimension": "UNVERIFIED — no source found for either the 6-12 month baseline or 8-10 week reduced figure"
+  },
+  {
+   "claim": "C4",
+   "evidence": "CONFIRMED adjacent facts: India space economy $8.4B today targeting ~$44B by 2033 (NewsOnAIR quoting Dr. Jitendra Singh Dec 2024; TV BRICS / ET Government Aug 23-24 2026; NDTV Sep 2025 report); India plans 52 spy satellites over five years with private companies building half (~26) (Wikipedia Space_industry_of_India, May 2025 plan); 400+ space startups and >$500M investment (Phys.org Jul 17 2026). But the specific '50+ private satellites by 2027' projection was not located in IN-SPACe materials or news (inspace.gov.in unreachable from this network). The INR 2-4 crore/year/satellite team cost found nowhere.",
+   "verdict_from_this_dimension": "PARTIALLY UNVERIFIED — market growth directionally confirmed, exact '50+ by 2027' count and cost figures unsourced"
+  },
+  {
+   "claim": "C5",
+   "evidence": "Semantic Scholar record: 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' (Scientific Data, 2024, plus 2025 correction) — abstract states 'there are no available datasets of real satellite telemetry with annotations... We address this gap and introduce the AI-ready benchmark dataset (OPSSAT-AD) containing the telemetries acquired on board OPS-SAT'. Independent GitHub projects consume it (kplabs-pl/OPS-SAT-AD; saaddkh/OPSSAT-Hybrid-FDIR; prathdotexe/OPS-SAT-Satellite-Anomaly-Detection; khouchou-ben-amara/esa-opssat-mission-control-telemetry-dashboard), demonstrating practical public availability for model validation including FDIR-style anomaly detection research.",
+   "verdict_from_this_dimension": "CONFIRMED"
+  }
+ ],
+ "dimension": "Direct competitor scan: ground-segment vendors with simulation/training/rehearsal features (browser-based 3D FDIR rehearsal gap assessment for OrbitDeck)",
+ "findings": [
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "GMV — Hifly",
+   "relevance_to_orbitdeck": "Market-leading incumbent has no advertised operator-training or rehearsal module; deployment is server/dockerized, not browser-delivered; supports C1 (no competing browser 3D FDIR trainer from the #1 MCC vendor)",
+   "status": "CONFIRMED",
+   "url": "https://www.gmv.com/en/products/space/hifly",
+   "what": "Flagship satellite monitoring & control system, operating since 2004, ~150 satellites supported, claims No.1 global position in telecom-operator control centers (40% of commercial COMSATs launched past decade). Commercial licensed product (clients incl. Eutelsat, SES, OneWeb, Hispasat). Product page lists family members Archiva (archive) and Autofly (procedure automation); NO operator training module, NO 3D visualization, NO browser-based claim (only physical/virtualized dockerized deployments), NO explicit FDIR feature."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "GMV — SimCraft",
+   "relevance_to_orbitdeck": "Closest GMV capability is a test/validation simulator aimed at engineers, not an operator-facing training/rehearsal product — leaves the operator-rehearsal gap open",
+   "status": "CONFIRMED",
+   "url": "https://www.gmv.com/en/products/simcraft",
+   "what": "Configurable simulator for validating mission control centers and ground segment apps; simulates mission parameters/scenarios incl. out-of-concept cases; CCSDS SLE and CORTEX interfaces; low-code, containerizable. Positioned for MCC development-team VALIDATION, explicitly not operator training; no browser, no 3D, no FDIR terminology."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "GMV — Columbus Desktop Trainer / SIMULUS trainers / orbitSIM",
+   "relevance_to_orbitdeck": "Training simulators exist inside GMV but only for institutional/manned programs (ESA ESOC SIMULUS framework), not as a commercial product for private satellite operators",
+   "status": "CONFIRMED",
+   "url": "https://www.gmv.com/en/sectors/space",
+   "what": "GMV space sector page mentions a Columbus Desktop Trainer (simulated/real-time data), a Ka-band antenna trainer simulator built on ESA ESOC SIMULUS framework (used by Columbus flight control team for training/procedure validation), and orbitSIM described as an interactive 3D tool complementing training and presentations."
+  },
+  {
+   "date_of_info": "2026-08-26 (page fetched); brochure dated 2022-08",
+   "entity": "CGI — satellite operations simulators",
+   "relevance_to_orbitdeck": "Strongest incumbent overlap found: CGI already sells high-fidelity simulators used for operator training incl. digital 3D — but as bespoke engineering services, not a productized commercial off-the-shelf browser product; OrbitDeck must differentiate on productized, browser-based, self-service delivery",
+   "status": "CONFIRMED",
+   "url": "https://www.cgi.com/en/space/satellite-operations",
+   "what": "CGI's satellite operations page confirms 'a range of simulators that model satellite subsystems, ground stations, orbits and the environment' brought together into 'comprehensive operational simulators that model all aspects of the spacecraft mission', existing 'to support operations preparation, validation and training'. CGI-in-Space brochure: 'Our simulators faithfully reproduce satellite behavior in a digital 3D environment—i.e., digital twinning.' These are custom/services deliverables, not a branded commercial product; no browser-based claim, no FDIR scenario product, no mission-rehearsal wording."
+  },
+  {
+   "date_of_info": "2002 press release; checked 2026-08-26",
+   "entity": "CGI — ECLIPSE ground software",
+   "relevance_to_orbitdeck": "Concept note's premise that ECLIPSE is a current CGI product with training features could not be verified; treat as legacy Raytheon heritage unless CGI documentation surfaces",
+   "status": "UNVERIFIED",
+   "url": "https://spaceref.com/press-release/raytheon-eclipse-satellite-command-and-control-software-chosen-by-boeing-satellite-systems/",
+   "what": "ECLIPSE satellite command-and-control software originated at Raytheon (2002 press release re: Boeing Satellite Systems selection). It does NOT appear anywhere on cgi.com's current space pages or the 2022 CGI-in-space brochure. Whether CGI now owns/markets ECLIPSE, and whether it has training features, could not be confirmed from official pages (press-release page content empty on fetch; search engines failed)."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "RHEA Group — 'OpenCOSMO-Space'",
+   "relevance_to_orbitdeck": "Concept note cites a product that cannot be verified; recommend correcting/removing this vendor reference before investor scrutiny",
+   "status": "UNVERIFIED",
+   "url": "https://www.rheagroup.com/services-solutions/space/space-infrastructure/mission-operations/",
+   "what": "No product named 'OpenCOSMO-Space' exists on rheagroup.com (site search for 'OpenCOSMO' returns zero hits; GitHub search shows OpenCOSMO repos are unrelated chemistry/astrophysics projects). RHEA's Mission Operations page describes services ('mission preparation, validation and training activities') with NO named software products. RHEA's known heritage line is ESA's SCOS-2000/COSMOS mission control software family (not directly verified this session due to search-engine failures)."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Kratos — quantumCMD (concept note says 'QuantumCommand')",
+   "relevance_to_orbitdeck": "Confirms even modern web-native COTS C2 lacks training/rehearsal/FDIR-scenario capability — supports C1; correct product naming for the concept note (quantumCMD, not QuantumCommand)",
+   "status": "CONFIRMED",
+   "url": "https://www.kratosspace.com/products/satellites/command-and-control/quantumcmd",
+   "what": "Actual product name is quantumCMD: commercial-off-the-shelf (COTS), pre-integrated appliance for smallsat operations up to 4 satellites; 'Fully Web-based, HTML5 user interface' with anywhere access. NO operator training module, NO spacecraft simulation for training, NO 3D visualization claim, NO explicit FDIR."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Kratos — EPOCH IPS",
+   "relevance_to_orbitdeck": "Incumbent covers anomaly detection/response automation and forensics but no rehearsal/training layer — supports C1",
+   "status": "CONFIRMED",
+   "url": "https://www.kratosspace.com/products/satellites/command-and-control/epoch-ips",
+   "what": "Real-time satellite C2 proven in 300 missions/30 years; web-based access via Webic product plus Windows client. Components include EPOCH Triggers (detects ground/spacecraft system conditions and takes action — functionally akin to automated FDIR logic) and EPOCH ABE (offline telemetry analysis for post-event investigation). NO dedicated operator training module, NO 3D visualization claimed."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Kratos — OpenSpace platform",
+   "relevance_to_orbitdeck": "OpenSpace is ground-infrastructure virtualization, not operator training; no overlap with OrbitDeck's rehearsal concept",
+   "status": "CONFIRMED",
+   "url": "https://www.kratosspace.com/virtual-ground/platform",
+   "what": "Virtualized ground segment platform/orchestration family (OpenSpace Platform, OpenSpace quantum virtual products, OpsCenter). Catalog includes Test & Simulation items (RF Channel Simulator, T400 radar emulator) which are RF hardware-test tools, not operator training."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Telespazio",
+   "relevance_to_orbitdeck": "Major European ground-segment player offers services, not an ops-training software product; no competitive overlap",
+   "status": "CONFIRMED",
+   "url": "https://www.telespazio.com/en/business/space-centres-teleports",
+   "what": "Satellite services operator (Fucino teleport, global centres) providing telecom, in-orbit control, monitoring, EO. No dedicated operator-training program or simulator product on its pages; only generic training activity noted (e-GEOS leading training for African Space Agency)."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Amphinicy Technologies",
+   "relevance_to_orbitdeck": "Ground-station vendor with no operator-training or FDIR-rehearsal offering; no overlap",
+   "status": "CONFIRMED",
+   "url": "https://amphinicy.com/visage",
+   "what": "Products: Monica (ground station monitoring & control software), Blink (pure-software wideband modem), ViSAGE (virtualised SatCom ground equipment bridging SatCom and 5G NTN). ViSAGE 'virtualisation' replaces physical modem hardware in live operations — not a training simulator. No operator training, no 3D, no FDIR."
+  },
+  {
+   "date_of_info": "homepage current as of 2026-08-26; PIGI details from NASA Spinoff 2018",
+   "entity": "Saber Astronautics",
+   "relevance_to_orbitdeck": "Closest visual/anomaly-response philosophy to OrbitDeck (game-style interactive fault localization) with commercial licensing history; however desktop-oriented, no browser claim, no packaged FDIR rehearsal curriculum, EU presence unclear — key competitor to profile further",
+   "status": "REPORTED",
+   "url": "https://spinoff.nasa.gov/Spinoff2018/it_9.html",
+   "what": "Current homepage lists SBMS, Commander, RSOC (ops from US and Australia; new Sydney R&D facility Apr 2026; no EU office shown). Historical flagship PIGI (NASA Spinoff 2018): game-style UI co-designed with a video game designer, fleet-wide zoom, click-to-inspect, 'explode' view exposing components, anomalies turn craft red and pinpoint failing parts — predictive cause-effect modeling across constellations; commercial licensing tiers (casual/student late 2016, small-business 2018, enterprise planned) with ground stations planned in Canada, Australia, London, US."
+  },
+  {
+   "date_of_info": "2022-04-04",
+   "entity": "Kubos",
+   "relevance_to_orbitdeck": "Removes one cloud/browser-C2 competitor; its open-source Kubos SDK had no training module; concept note should cite acquisition when discussing prior art",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=Kubos+satellite+software&hl=en-US&gl=US&ceid=US:en",
+   "what": "Acquired by Xplore April 2022 (Xplore acquired assets of Kubos flight software company and its Major Tom cloud ground software — SpaceNews and GeekWire, both Apr 4 2022). No longer independent."
+  },
+  {
+   "date_of_info": "site notice current as of 2026-08-26 (repo updated 2026-08-25)",
+   "entity": "Ball Aerospace COSMOS (open-source)",
+   "relevance_to_orbitdeck": "The dominant open-source ground tooling has zero training/3D/FDIR-rehearsal features and the original OSS line is discontinued — strengthens C1; OrbitDeck could integrate with OpenC3 rather than compete",
+   "status": "CONFIRMED",
+   "url": "https://ballaerospace.github.io/cosmos-website/",
+   "what": "GPLv3 open-source command & control; browser-accessed (open a browser to localhost:2900); used by NASA, Lockheed Martin etc. CRITICAL: site announces 'Ball Aerospace is suspending further development of the COSMOS open source software' beyond Version 5. No training/simulation features, no 3D. Ball Aerospace brand now under BAE Systems ownership (not verifiable from these pages)."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "OpenC3 COSMOS",
+   "relevance_to_orbitdeck": "Free browser-based core lowers ground-tooling cost but contains no rehearsal/training capability — complementary rather than competing",
+   "status": "CONFIRMED",
+   "url": "https://openc3.com",
+   "what": "Continuation ecosystem around COSMOS: Core free & open-source ('de facto open-source command & control platform'), Enterprise tier commercial (SSO, RBAC, scheduling/automation engine, SLAs; no seat/node limits). Features: telemetry & commanding, Script Runner (Ruby/Python automation), limits & alerts, dashboards, logging & replay, plugin store. Paid Training & certification SERVICES exist; NO built-in simulator/training feature, NO 3D, no formal rehearsal tooling."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "Qwaltec — Satellite Operator Training Course",
+   "relevance_to_orbitdeck": "Direct evidence competitors serve the same onboarding pain with static e-learning only — validates demand while confirming no interactive FDIR rehearsal product exists in the commercial training niche",
+   "status": "CONFIRMED",
+   "url": "https://www.qwaltec.com/products/satellite-operating-training-course",
+   "what": "Commercial self-paced ONLINE satellite operator training curriculum built with Arizona State University (Career Catalyst platform), from basics of space terminology to ground/spacecraft systems; 20+ years training operators for NASA, NOAA, DoD, national security, commercial programs; explicitly designed 'to reduce hiring managers' onboarding load'. Knowledge-based lessons live; performance-based lessons promised. NOT a simulator: no 3D, no simulated consoles, no FDIR/anomaly drills on the page."
+  },
+  {
+   "date_of_info": "2026-08-26",
+   "entity": "ESA OPS-SAT Space Lab — Sim-Ops training",
+   "relevance_to_orbitdeck": "Nearest rehearsal-style offering found anywhere (scenario-driven spacecraft ops exercises), but institutional, desktop, non-commercial, and without FDIR-specific branding — closest proxy for OrbitDeck's category; cite Sim-Ops as prior art",
+   "status": "CONFIRMED",
+   "url": "https://opssat.esa.int/training",
+   "what": "ESA runs operational simulations where participants 'navigate pre-designed scenarios while adhering to established voice communication protocols' making time-constrained critical decisions; tiered difficulty up to commanding an engineering model or the orbiting spacecraft for industry partners. Runs on Sim-Ops, 'an open-source software suite for running spacecraft operations simulations exercises' bundling a minimalist spacecraft simulator, ground station simulator, and MCS (standalone software at sim-ops.opssat.esa.int, not browser-based; community mirror github.com/nunorc/sim-ops). FDIR scenarios not explicitly named."
+  },
+  {
+   "date_of_info": "2026-08-22 to 2026-08-24 news; Dec 2024 statement",
+   "entity": "India private-space market signals (for claim C4)",
+   "relevance_to_orbitdeck": "Directional market-growth support for C4, but the specific '50+ private satellites by 2027' count and the INR 2-4 crore/year ops-team cost were not found in any source; concept note should re-anchor C4 on verifiable figures ($8.4B→$44B/2033, 52-satellite defense program, 400+ startups)",
+   "status": "REPORTED",
+   "url": "https://www.newsonair.gov.in/indias-space-economy-will-grow-5-times-from-8-4-billion-to-44-billion-by-2033-dr-jitendra-singh/",
+   "what": "Multiple Aug 2026 outlets confirm India's space economy at ~$9B ($8.4B baseline) targeting US$44 billion by 2033 (Dr. Jitendra Singh; ISpA DG Lt Gen AK Bhatt echoes $40-45B by 2037). Phys.org (Jul 17 2026): 400+ space startups, >$500M investment, Skyroot Vikram-1 first private orbital launch. Wikipedia Space-industry-of-India (May 2025 plan): India to launch 52 reconnaissance satellites over five years, private companies building half (~26) — the closest verified 'private satellite count'; no '50+ private satellites by 2027' projection located (IN-SPACe site unreachable from this network)."
+  },
+  {
+   "date_of_info": "2024 publication (correction 2025); checked 2026-08-26",
+   "entity": "OPSSAT-AD benchmark dataset (for claim C5)",
+   "relevance_to_orbitdeck": "Directly validates C5 and gives OrbitDeck a citable, peer-reviewed public telemetry benchmark for FDIR/anomaly-detection model validation",
+   "status": "CONFIRMED",
+   "url": "https://www.nature.com/articles/s41597-024-03237-0",
+   "what": "Peer-reviewed paper in Scientific Data (2024, correction 2025): 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' introduces OPSSAT-AD, an AI-ready public benchmark of annotated telemetries acquired onboard ESA's OPS-SAT CubeSat, with baselines from 30 supervised/unsupervised ML algorithms; abstract notes it fills the gap of 'no available datasets of real satellite telemetry with annotations'. Multiple independent GitHub repos consume ESA OPS-SAT telemetry datasets (kplabs-pl/OPS-SAT-AD, saaddkh/OPSSAT-Hybrid-FDIR, prathdotexe/OPS-SAT-Satellite-Anomaly-Detection)."
+  },
+  {
+   "date_of_info": "2011-2016 papers; Springer article 2025; checked 2026-08-26",
+   "entity": "Operator-training literature (context for claims C2/C3)",
+   "relevance_to_orbitdeck": "Establishes academic precedent that simulation-based operator training is accepted best practice (supports OrbitDeck thesis qualitatively) but provides no sourced numbers for C2's 30% figure or C3's 6-12-month onboarding claim",
+   "status": "REPORTED",
+   "url": "https://doi.org/10.1007/s12567-025-00651-6",
+   "what": "Crossref-indexed corpus confirms simulation-based operator training is established practice: Kalden & Bodemann 'Spacecraft operator training from simulation to application' (2011, RAST conf.); Pfau et al. 'Spacecraft Operator Training with Virtual Team MATES' (SpaceOps 2016); Owens & Crocker 'SimSup's Loop: control theory approach to spacecraft operator training' (IEEE Aerospace 2015); CEAS Space Journal article 2025 (DOI 10.1007/s12567-025-00651-6, content not read). No paper located quantifying '~30% of anomalies from operator error' attributed to NASA/ESA reviews."
+  }
+ ],
+ "gaps": "(1) Search-engine reliability was poor this session: DuckDuckGo served CAPTCHAs, Bing returned randomized irrelevant results for most aerospace queries, Brave rate-limited then bot-blocked curl, Mojeek 403, Startpage unfetchable. Findings rest mainly on direct vendor-page fetches, GitHub API, Google News RSS, Crossref, arXiv, and two successful Brave queries. (2) 'OpenCOSMO-Space' (concept note) could not be matched to ANY real RHEA product — likely a fabricated/misremembered name; needs confirmation with the note's author before it appears in investor materials. (3) CGI ECLIPSE current status unresolved: verified only as a 2002 Raytheon product; absent from CGI's current web presence; CGI's real simulator offering is custom services (confirmed 3D digital-twin language in brochure PDF). (4) C2's ~30% human-error attribution unverified despite Crossref/arXiv searches; Semantic Scholar API rate-limited all session — recommend citing specific NASA SATCON working-group or ESA anomaly-database studies after targeted lookup, or dropping the number. (5) C3 onboarding timelines: no public source found; consider primary research (interviews with Indian ops teams) instead. (6) C4's '50+ private satellites by 2027' and INR 2-4 crore ops-team cost unsourced; inspace.gov.in DNS-unreachable from this environment; nearest verified proxies are the 52-spy-satellite plan (half private-built) and the $44B-by-2033 economy target. (7) Vendors NOT examined that merit follow-up: Leaf Space, Rocket Lab ground (max.space), Loft Orbital, RBC Signals, ATLAS Space Operations, Kayhan Aerospace, and Indian incumbents (Dhruva Space ground segment, Azista BST Aerospace, Ananth Technologies, Bellatrix) — the India-incumbent angle matters most for OrbitDeck go-to-market. (8) Saber PIGI's current post-SBMS form and whether any vendor sells a true browser 3D FDR trainer behind sales walls (not publicly indexed) remain open."
+}

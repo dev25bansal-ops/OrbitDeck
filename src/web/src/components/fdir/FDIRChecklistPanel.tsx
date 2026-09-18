@@ -1,0 +1,382 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { FDIRScenario, SatelliteState, SubsystemType, ComponentStatus } from '../../types/satellite';
+import { reportCampaignFDIRTiming } from '../../scenarios/campaignOrchestrator';
+import {
+  CheckCircle, Circle, AlertTriangle, Clock, ArrowRight,
+  ShieldCheck, RotateCcw, Zap, Radio
+} from 'lucide-react';
+
+interface FDIRChecklistPanelProps {
+  scenario: FDIRScenario;
+  satelliteState: SatelliteState;
+  // ENH-03: worker RPC — command execution is async.
+  onExecuteCommand: (cmd: string, params?: Record<string, any>) => Promise<{ success: boolean; message: string }>;
+  onCompleteScenario: (timing?: { elapsedSeconds: number; stepCompletions: number[]; rejectedCommands: number }) => void;
+  onRestartScenario: () => void;
+}
+
+/**
+ * C-3 fix: scenario command snippets are decorated ("CMD(param=val)") while the twin's
+ * executeCommand only accepts bare names. Parse "NAME(key=val,...)" → name + params so
+ * EPS_ISOLATE_BATTERY_CELL(cellId=2) actually executes. TELEMETRY_QUERY_* is a read-only
+ * diagnostic (not an uplink) — treat it as auto-completed with an informative message.
+ * M-9 fix: execution result drives banner color — CMD REJ shows red, not fake green.
+ */
+function parseCommandSnippet(snippet: string): { name: string; params: Record<string, unknown>; isQueryOnly: boolean } {
+  const match = snippet.match(/^([A-Z0-9_]+)\s*(?:\((.*)\))?$/);
+  if (!match) return { name: snippet.trim(), params: {}, isQueryOnly: false };
+  const name = match[1];
+  const params: Record<string, unknown> = {};
+  if (match[2]) {
+    for (const pair of match[2].split(',')) {
+      const kv = pair.split('=');
+      if (kv.length === 2) {
+        const raw = kv[1].trim();
+        const num = Number(raw);
+        params[kv[0].trim()] = Number.isFinite(num) && raw !== '' ? num : raw;
+      }
+    }
+  }
+  return { name, params, isQueryOnly: name.startsWith('TELEMETRY_QUERY_') };
+}
+
+export type SubsystemHealthBand = 'nominal' | 'degraded' | 'faulted';
+
+/**
+ * §3.A — FDIR checklist auto-binding: derive a per-subsystem health band from the live
+ * twin state, mirroring the conventions used by the AAR's subsystemIntegrityPcts
+ * (useSatelliteState.ts:226-231): adcs ← active reaction wheels, eps ← battery, thermal ←
+ * thermal-node limit excursions, comms ← RF carrier lock. payload/obc/propulsion fall
+ * back to the twin-wide globalHealth proxy since no dedicated per-component telemetry
+ * is aggregated for them in SatelliteState.
+ */
+export function getSubsystemHealth(subsystem: SubsystemType, state: SatelliteState): SubsystemHealthBand {
+  const isBad = (s: ComponentStatus) => s === 'critical' || s === 'emergency' || s === 'offline';
+  const isWarn = (s: ComponentStatus) => s === 'warning' || s === 'recovering';
+  switch (subsystem) {
+    case 'adcs': {
+      const active = state.reactionWheels.filter(w => w.isActive);
+      const pool = active.length ? active : state.reactionWheels;
+      if (pool.some(w => isBad(w.status))) return 'faulted';
+      if (pool.some(w => isWarn(w.status) || w.health < 70)) return 'degraded';
+      return 'nominal';
+    }
+    case 'eps': {
+      if (isBad(state.battery.status)) return 'faulted';
+      if (isWarn(state.battery.status) || state.battery.cells.some(c => isWarn(c.status) || isBad(c.status))) return 'degraded';
+      return 'nominal';
+    }
+    case 'thermal': {
+      if (state.thermalNodes.some(n => isBad(n.status) || n.temperatureC > n.maxTempLimitC || n.temperatureC < n.minTempLimitC)) return 'faulted';
+      if (state.thermalNodes.some(n => isWarn(n.status))) return 'degraded';
+      return 'nominal';
+    }
+    case 'comms': {
+      if (isBad(state.battery.status) && !state.rf.carrierLock) return 'faulted';
+      if (!state.rf.carrierLock || state.rf.snrDb < 3) return 'degraded';
+      return 'nominal';
+    }
+    // payload / obc / propulsion: no dedicated per-component aggregation exists on
+    // SatelliteState, so fall back to the twin-wide health scalar.
+    case 'propulsion':
+      if (isBad(state.propulsion.status)) return 'faulted';
+      if (isWarn(state.propulsion.status)) return 'degraded';
+      return 'nominal';
+    default:
+      if (state.globalHealth < 60 || state.activeAlarmsCount > 0) return 'faulted';
+      if (state.globalHealth < 85) return 'degraded';
+      return 'nominal';
+  }
+}
+
+export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
+  scenario,
+  satelliteState,
+  onExecuteCommand,
+  onCompleteScenario,
+  onRestartScenario,
+}) => {
+  const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const [elapsedScenarioSeconds, setElapsedScenarioSeconds] = useState(0);
+  const [isScenarioRunning, setIsScenarioRunning] = useState(true);
+  const [checklistSteps, setChecklistSteps] = useState(scenario.steps);
+  const [executionMessage, setExecutionMessage] = useState<{ text: string; success: boolean } | null>(null);
+  // C-4 fix: track real per-step timing + rejected uplinks, handed to App's AAR on completion
+  const stepTimingsRef = useRef<{ completions: number[]; rejectedCommands: number }>({ completions: [], rejectedCommands: 0 });
+  const elapsedRef = useRef(0);
+
+  // Scenario Timer — H-3 fix: keep elapsed seconds in a ref too so completion handler
+  // reads the true value without waiting for a re-render race.
+  useEffect(() => {
+    let timer: any;
+    if (isScenarioRunning) {
+      timer = setInterval(() => {
+        elapsedRef.current += 1;
+        setElapsedScenarioSeconds(elapsedRef.current);
+      }, 1000);
+    }
+    return () => clearInterval(timer);
+  }, [isScenarioRunning]);
+
+  // Reset when scenario changes — I12 fix: avoid sync setState cascade by deriving in render where possible
+  // oxlint-disable-next-line react(set-state-in-effect)
+  useEffect(() => {
+    setChecklistSteps(scenario.steps.map(s => ({ ...s, completed: false })));
+    setCurrentStepIndex(0);
+    elapsedRef.current = 0;
+    setElapsedScenarioSeconds(0);
+    setIsScenarioRunning(true);
+    setExecutionMessage(null);
+    stepTimingsRef.current = { completions: [], rejectedCommands: 0 };
+  }, [scenario]);
+
+  const handleStepComplete = async (stepIndex: number) => {
+    const step = checklistSteps[stepIndex];
+    if (!step) return;
+
+    // C-3 / P0-05 fix: parse decorated snippet → bare name + params; query-only snippets are diagnostics
+    if (step.commandSnippet) {
+      const { name, params, isQueryOnly } = parseCommandSnippet(step.commandSnippet);
+      if (isQueryOnly) {
+        setExecutionMessage({ text: `${name} — diagnostic snapshot captured (read-only telemetry query, no uplink).`, success: true });
+      } else {
+        const res = await onExecuteCommand(name, params);
+        setExecutionMessage({ text: res.message, success: res.success });
+        if (!res.success) {
+          stepTimingsRef.current.rejectedCommands += 1;
+          // P0-05: Abort step completion and advancement if telecommand was rejected
+          return;
+        }
+      }
+    }
+
+    const updated = [...checklistSteps];
+    updated[stepIndex].completed = true;
+    updated[stepIndex].completedAt = elapsedScenarioSeconds;
+    setChecklistSteps(updated);
+    stepTimingsRef.current.completions.push(elapsedRef.current);
+
+    if (stepIndex + 1 < checklistSteps.length) {
+      setCurrentStepIndex(stepIndex + 1);
+    } else {
+      // Scenario Completed! — C-4 fix: hand real timing + rejection count to the AAR
+      setIsScenarioRunning(false);
+      onCompleteScenario({
+        elapsedSeconds: elapsedRef.current,
+        stepCompletions: [...stepTimingsRef.current.completions],
+        rejectedCommands: stepTimingsRef.current.rejectedCommands,
+      });
+      // W24 FEAT-6: publish the same real metrics to the campaign bridge so CampaignRunner
+      // can pass them to CampaignOrchestrator.completeCurrentScenario — campaign AARs must
+      // reflect the actual run, not the demo-only synthetic fallback. Steps complete in
+      // checklist order, so completions[i] maps onto checklistSteps[i].
+      reportCampaignFDIRTiming({
+        elapsedSeconds: elapsedRef.current,
+        stepCompletions: stepTimingsRef.current.completions.map((seconds, i) => ({
+          id: checklistSteps[i]?.id ?? `step-${i + 1}`,
+          ok: true,
+          seconds,
+        })),
+        rejectedCommands: stepTimingsRef.current.rejectedCommands,
+      });
+    }
+  };
+
+  // ── §3.A: FDIR checklist auto-binding to live subsystem health ──────────────
+  // Visual/verification steps whose subsystem is nominal are auto-ticked (green).
+  // Steps carrying a commandSnippet are NEVER auto-completed — an uplink always
+  // requires explicit operator action; that gate is the whole point of the trainer.
+  // Debounce: the twin ticks ~1 Hz; we require 2 consecutive nominal health ticks
+  // of the same band before auto-ticking, so a single transient flap (e.g. a
+  // recover-from-warning blip) cannot complete a step on its own.
+  const currentStep = checklistSteps[currentStepIndex];
+  const currentBand = getSubsystemHealth(scenario.subsystem, satelliteState);
+  // Sequence guard: an operator-completed step also counts as confirmation, so the
+  // debounce streak only accumulates while the same step is the current one.
+  const stabilityRef = useRef<{ stepId: string | null; band: SubsystemHealthBand | null; streak: number }>(
+    { stepId: null, band: null, streak: 0 },
+  );
+  // §3.A: steps auto-verified by the health debounce — recorded so the row badge
+  // shows "AUTO-VERIFIED" instead of a manual completion timestamp.
+  const [autoVerifiedSteps, setAutoVerifiedSteps] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    // Only the active step binds; completed steps and post-scenario states are frozen.
+    if (!isScenarioRunning || !currentStep) return;
+    // Command steps require explicit operator action — never auto-complete.
+    if (currentStep.commandSnippet) return;
+
+    const stability = stabilityRef.current;
+    if (stability.stepId !== currentStep.id) {
+      stability.stepId = currentStep.id;
+      stability.band = null;
+      stability.streak = 0;
+    }
+    if (stability.band === currentBand) {
+      stability.streak += 1;
+    } else {
+      stability.band = currentBand;
+      stability.streak = 1;
+    }
+
+    // Auto-tick visual steps once the subsystem has been nominal for 2 stable ticks in the 'verify' phase.
+    if (currentStep.phase === 'verify' && currentBand === 'nominal' && stability.streak >= 2) {
+      setAutoVerifiedSteps(prev => ({ ...prev, [currentStep.id]: true }));
+      handleStepComplete(currentStepIndex);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [satelliteState, currentStepIndex, currentStep, currentBand, isScenarioRunning]);
+
+  return (
+    <div className="flex flex-col h-full bg-white border border-slate-300 rounded-xl overflow-hidden shadow-lg">
+      {/* Header with Scenario Code & Timer */}
+      <div className="bg-slate-50 p-3.5 border-b border-slate-200 flex items-center justify-between">
+        <div>
+          <div className="flex items-center space-x-2">
+            <span className="bg-rose-600 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm">
+              {scenario.code}
+            </span>
+            <span className="text-xs font-mono font-bold text-slate-800 truncate max-w-[200px]">
+              {scenario.title}
+            </span>
+          </div>
+          <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+            Analog: {scenario.historicalAnalog}
+          </div>
+        </div>
+
+        <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-300 font-mono text-xs text-sky-700 font-bold shadow-sm">
+            <Clock className="w-3.5 h-3.5" />
+            <span>{Math.floor(elapsedScenarioSeconds / 60)}:{(elapsedScenarioSeconds % 60).toString().padStart(2, '0')}</span>
+          </div>
+          <button
+            onClick={onRestartScenario}
+            className="p-1.5 bg-white hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-300 transition shadow-sm"
+            title="Reset Scenario"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Interactive Step Timeline */}
+      <div className="p-3.5 flex-1 overflow-y-auto space-y-3 bg-slate-50/50">
+        <div className="space-y-2.5">
+          {checklistSteps.map((step, idx) => {
+            const isCurrent = idx === currentStepIndex && isScenarioRunning;
+            const isDone = step.completed;
+            // §3.A: live cross-reference of this row's subsystem to twin health.
+            // The current row shows the real-time band; completed rows show the
+            // band frozen at their completion (nominal once verified).
+            const rowBand = isCurrent ? currentBand : isDone ? 'nominal' : getSubsystemHealth(scenario.subsystem, satelliteState);
+            const bandStyles: Record<SubsystemHealthBand, string> = {
+              nominal: 'bg-emerald-100 text-emerald-800 border border-emerald-400',
+              degraded: 'bg-amber-100 text-amber-800 border border-amber-400',
+              faulted: 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse',
+            };
+            const wasAutoVerified = autoVerifiedSteps[step.id] === true;
+
+            return (
+              <div
+                key={step.id}
+                className={`p-3.5 rounded-xl border transition shadow-sm ${
+                  isDone
+                    ? 'bg-emerald-50/70 border-emerald-300 text-slate-600'
+                    : isCurrent
+                    ? 'bg-white border-sky-500 text-slate-900 ring-2 ring-sky-500/20'
+                    : 'bg-white/60 border-slate-200 text-slate-400'
+                }`}
+              >
+                <div className="flex items-start justify-between">
+                  <div className="flex items-start space-x-2.5">
+                    {isDone ? (
+                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <Circle className={`w-4 h-4 shrink-0 mt-0.5 ${isCurrent ? 'text-sky-600 animate-pulse' : 'text-slate-300'}`} />
+                    )}
+                    <div>
+                      <div className="text-xs font-mono font-bold flex items-center space-x-2">
+                        <span className={isCurrent ? 'text-sky-800' : isDone ? 'text-emerald-700' : 'text-slate-500'}>
+                          {step.label}
+                        </span>
+                        <span className={`text-[9px] uppercase px-1.5 py-0.2 rounded font-mono font-bold ${
+                          step.phase === 'detect' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
+                          step.phase === 'isolate' ? 'bg-rose-100 text-rose-800 border border-rose-300' :
+                          step.phase === 'recover' ? 'bg-sky-100 text-sky-800 border border-sky-300' :
+                          'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                        }`}>
+                          {step.phase}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                        {step.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  {step.completedAt !== undefined && (
+                    <span className="text-[10px] font-mono text-emerald-700 font-bold shrink-0">
+                      T+{step.completedAt}s
+                    </span>
+                  )}
+                </div>
+
+                {/* Current Active Step Actions */}
+                {isCurrent && (
+                  <div className="mt-3 pt-2.5 border-t border-slate-200 flex flex-col space-y-2">
+                    <div className="text-[11px] font-mono text-amber-900 bg-amber-50 p-2 rounded-lg border border-amber-300 flex items-center space-x-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                      <span>{step.consequencesIfSkipped}</span>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[10px] font-mono text-slate-500">
+                        Target Time: &lt; {step.timeLimitSeconds}s
+                      </span>
+                      <button
+                        onClick={() => handleStepComplete(idx)}
+                        className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-mono text-xs font-bold rounded-lg shadow-md flex items-center space-x-1.5 transition active:scale-95"
+                      >
+                        <span>{step.commandSnippet ? 'Uplink Recovery CMD' : 'Confirm & Proceed'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Command Feedback Banner */}
+        {executionMessage && (
+          <div className={`p-3 rounded-lg font-mono text-xs flex items-center space-x-2 shadow-sm border ${
+            executionMessage.success
+              ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+              : 'bg-rose-50 border-rose-400 text-rose-900'
+          }`}>
+            <Zap className={`w-4 h-4 shrink-0 ${executionMessage.success ? 'text-emerald-600' : 'text-rose-600'}`} />
+            <span className="font-bold">{executionMessage.text}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Success Metrics Footer */}
+      <div className="bg-slate-50 p-3 border-t border-slate-200">
+        <div className="text-[10px] font-mono font-bold text-slate-600 mb-1 flex items-center space-x-1">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+          <span>FDIR RECOVERY ACCEPTANCE CRITERIA:</span>
+        </div>
+        <div className="space-y-0.5">
+          {scenario.successCriteria.map((crit, idx) => (
+            <div key={idx} className="text-[10px] font-mono text-slate-600 flex items-center space-x-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+              <span>{crit}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

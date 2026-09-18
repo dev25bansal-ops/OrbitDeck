@@ -1,0 +1,12 @@
+{
+  "keys": [
+    {
+      "kty": "RSA",
+      "n": "59XFB99EG3rKkYgUx8R9mrzLY6nPx-bnp8pHkgYZiMEOGjLenDy_Ie0Qmk_8ly671jsJCJ-seQqEpWpd_uz689vPv_NaAY3-NxUE3wwi7596b3zkhGQxonC_bHikBYO8KsXDLLTVh1EASqEvnf0JQCANi4W6HaWc87KTa4ZdRCaqF59VFBE1BTI2bGH8hkyGggGbCNf3913FzzIoZspV-vKmRi4E8uhvBVXSuuXRKHsY1516AxTHeu_a3aMc0e-igf-i-sJ-F4TyZGpA0HU0VALso-AAeCiXx3cTK--12Q5L6W_VfsSPQDJ_RYQmfUzPu0twgJ_4EtOgxWt3cKmxPQ",
+      "e": "AQAB",
+      "kid": "orbitdeck-1",
+      "alg": "RS256",
+      "use": "sig"
+    }
+  ]
+}

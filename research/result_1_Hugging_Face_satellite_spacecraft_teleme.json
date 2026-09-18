@@ -1,0 +1,193 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "HF hub searches for 'satellite telemetry', 'spacecraft telemetry', 'FDIR', 'telemetry anomaly detection' return zero platform-type artifacts (only datasets/models); full-text 'FDIR' across all HF datasets returns 1 hit (anonymousOwl/HydroAgent-dataset, unrelated). Consistent with absence of any browser-based FDIR rehearsal product being distributed via HF, but HF is not a marketplace for such platforms.",
+   "verdict_from_this_dimension": "UNVERIFIED (consistent, not contradicted)"
+  },
+  {
+   "claim": "C2",
+   "evidence": "No incident-statistics content encountered in any fetched page this dimension.",
+   "verdict_from_this_dimension": "NOT INFORMED by HF research"
+  },
+  {
+   "claim": "C3",
+   "evidence": "No onboarding-time or training-duration content on HF.",
+   "verdict_from_this_dimension": "NOT INFORMED by HF research"
+  },
+  {
+   "claim": "C4",
+   "evidence": "HF searches surfaced no Indian private-satellite fleet datasets or staffing-cost references; closest is Shoriful025/orbital_satellite_constellation_health_logs (9 rows CSV, unrelated origin unknown).",
+   "verdict_from_this_dimension": "NOT INFORMED by HF research"
+  },
+  {
+   "claim": "C5",
+   "evidence": "OPSSAT-AD: real on-board OPS-SAT telemetry + ground-truth annotations, Zenodo https://zenodo.org/records/12588359, CC BY 4.0, published 2024-06-29 (newer version exists), paper arXiv:2407.04730 / Sci Data DOI 10.1038/s41597-025-05035-3 (accessed 2026-08-25). Additionally ESA Anomaly Dataset (Zenodo 12528696, CC BY 3.0 IGO, 11.6 GB, 3 anonymized ESA missions — OPS-SAT not named) and its ESA-ADB benchmark (github.com/kplabs-pl/ESA-ADB, 119 stars; Kaggle esa-adb-challenge). Caveat for OrbitDeck wording: the flagship ESA-ADB benchmark does NOT brand its missions as OPS-SAT (anonymized Mission1-3); the OPS-SAT-specific public asset is OPSSAT-AD (18.5 MB, small but AI-ready). On Hugging Face itself there is NO official OPS-SAT telemetry mirror (quicksearch 'opssat'/'ops-sat' = 0 relevant datasets); nearest HF-hosted real spacecraft telemetry is patrickfleith/GOCE-satellite-telemtry (ESA EO T&C) and juliensimon/esa-mars-express-observations (CC BY-NC 3.0 IGO — non-commercial).",
+   "verdict_from_this_dimension": "CONFIRMED (with precision caveats)"
+  }
+ ],
+ "dimension": "Hugging Face satellite/spacecraft telemetry anomaly datasets and models, plus time-series foundation model inventory (all data fetched live from huggingface.co API / Zenodo / arXiv / GitHub on 2026-08-25)",
+ "findings": [
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "appleparan/telemanom (HF dataset)",
+   "relevance_to_orbitdeck": "The ONLY substantive HF-hosted copy of the classic NASA SMAP+MSL telemanom benchmark; usable directly for OrbitDeck model validation. Open (not gated).",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/appleparan/telemanom",
+   "what": "NASA SMAP and MSL Spacecraft Anomaly Detection Dataset repackaged as parquet, 27 channel configs (A-1..A-9, B-1..B-0 range, C-1..C-2, D-1..D-15), size 100K<n<1M, tags timeseries/anomaly-detection/spacecraft/telemetry/NASA. Downloads: 1,439. Last modified: 2026-04-09. License: BSD-3-Clause. Gated: false."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "thuml/Time-Series-Library (HF dataset)",
+   "relevance_to_orbitdeck": "Canonical ML-ready mirror of SMAP/MSL/SMD/PSM/SWaT benchmarks maintained by Tsinghua THUML; best single open download for OrbitDeck baseline validation.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/thuml/Time-Series-Library",
+   "what": "Official TSLib benchmark collection including anomaly-detection configs SMD-data/label, MSL-data/label ('NASA Mars Science Laboratory (MSL) anomaly detection'), SMAP-data/label ('NASA Soil Moisture Active Passive (SMAP) anomaly detection'), PSM-data/label, SWaT. Downloads: 19,447. Last modified: 2025-11-12. License: CC-BY-4.0. Gated: false."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "THUgewu/SMAP (HF dataset)",
+   "relevance_to_orbitdeck": "Third SMAP anomaly copy on HF; confirms multiple mirrors exist but no single canonical NASA-owned upload.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/THUgewu/SMAP",
+   "what": "'Apache TsFile version of the SMAP anomaly-detection subset of thuml/Time-Series-Library' — Soil Moisture Active Passive satellite telemetry (25 channels), task time-series-forecasting/anomaly-detection, arxiv:2407.13278. Downloads: 104. Last modified: 2026-08-21. License: CC-BY-4.0. Gated: false."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "NCass/esa-adb-mission1 (HF dataset)",
+   "relevance_to_orbitdeck": "Evidence someone attempted an ESA-ADB HF mirror but it is EMPTY; the real ESA-ADB data lives on Zenodo/GitHub/Kaggle, not HF.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/NCass/esa-adb-mission1",
+   "what": "Attempted HF mirror of ESA-ADB Mission 1 — but contains ONLY .gitattributes and README.md (license: apache-2.0); no data files. Downloads: 11. Last modified: 2025-08-11."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "patrickfleith/GOCE-satellite-telemtry (HF dataset)",
+   "relevance_to_orbitdeck": "Real operational spacecraft telemetry on HF (nominal-only, no anomaly labels); useful for forecasting pretraining/familiarization; licensing tied to ESA EO T&C rather than a standard OSS license.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/patrickfleith/GOCE-satellite-telemtry",
+   "what": "Real ESA GOCE satellite telemetry: 327 parameter time series over full mission life (Mar 2009 - Oct 2013), raw + 10-min and 6-h resampled stats parquet, 1B<n<10B rows, metadata.csv. Downloads: 433. Likes: 3. Last modified: 2024-09-09. License note in card: 'subject to European Space Agency's Earth Observation Terms and Conditions'. Not gated."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "juliensimon/esa-mars-express-observations (HF dataset)",
+   "relevance_to_orbitdeck": "Real ESA mission operations metadata on HF; non-commercial license restricts commercial reuse; part of a larger 'space probe and mission datasets' collection by the same user.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/juliensimon/esa-mars-express-observations",
+   "what": "Complete ESA Mars Express observation metadata catalog (100K<n<1M rows parquet), part of a space-probe dataset collection. Downloads: 73. Last modified: 2026-08-24. License: other / cc-by-nc-3.0-igo (NON-commercial). Not gated."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "atenareply/mars-express-telemetry-logs (HF dataset)",
+   "relevance_to_orbitdeck": "Synthetic (self-declared), unclear license — low value for validation, flagged so OrbitDeck does not mistake it for real telemetry.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/atenareply/mars-express-telemetry-logs",
+   "what": "Self-described SYNTHETIC Mars Express telemetry-log text corpus (2,530 docs, ~22.7M tokens, tag 'synthetic'). Downloads: 46. Last modified: 2026-07-02. License field: 'unknown'."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "alerterra/satellite_anomaly (HF dataset)",
+   "relevance_to_orbitdeck": "Gated and tiny (<1K rows) with no provenance; likely not useful; noted because it matches 'satellite anomaly' keyword.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/alerterra/satellite_anomaly",
+   "what": "Small CSV satellite anomaly dataset (n<1K, sample_satellite_anomaly.csv). Downloads: 6. Last modified: 2026-03-14. GATED: 'auto' (requires accepting conditions). No license tag."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Daemons-Q/qsh-satellite-telemanom-esa (HF model)",
+   "relevance_to_orbitdeck": "Independent confirmation that practitioners train Telemanom-style LSTM detectors on ESA telemetry and cite ESA-ADB event-wise F0.5 baselines; also documents metric protocol subtleties (time-level TNR multiplier, split differences).",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/Daemons-Q/qsh-satellite-telemanom-esa",
+   "what": "ONNX Telemanom-style per-channel LSTM forecaster (2x LSTM(80), seq len 250, dynamic threshold) trained on ESA telemetry within a quantum-safe demo project; model card benchmarks against ESA-ADB (arXiv:2406.17826 v2) baselines incl. 'Telemanom-ESA-Pruned corrected event-wise F0.5 0.968' from ESA-ADB Supplementary Table 9. Companion: qsh-satellite-telemanom-ckks-student. Downloads: 0 each. Last modified: 2026-08-22. License: other / cc-by-3.0-igo."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "ClarusC64/satellite-navigation-ground-ops-coherence-risk-v0.1 (HF dataset)",
+   "relevance_to_orbitdeck": "Only 'ops-sat' string match on all of HF; it is unrelated to ESA OPS-SAT (keyword collision). Important negative result for C5: no official OPS-SAT telemetry mirror on HF.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/ClarusC64/satellite-navigation-ground-ops-coherence-risk-v0.1",
+   "what": "Synthetic cross-domain classification set (satellite nav stability vs ground dependency), marked 'pre_release'. MIT license. Downloads: 19. Last modified: 2026-02-17. Surfaces as the top hit for 'ops-sat' searches but has nothing to do with ESA OPS-SAT telemetry."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Other HF 'spacecraft' hits (EPFL-CVLAB-SPACECRAFT/SwissCube dl 2,230; RiceD2KLab/SWiM-SpacecraftWithMasks dl 4,213; jaelin215/SMAP_L3_SM_P dl 38; Falah/spacecraft_prompts; juliensimon/spacecraft-database dl 44; Shoriful025/orbital_satellite_constellation_health_logs dl 9)",
+   "relevance_to_orbitdeck": "Confirms HF has NO dedicated spacecraft-telemetry-anomaly corpus beyond SMAP/MSL mirrors; vision datasets dominate the 'spacecraft' tag.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/api/datasets?search=spacecraft",
+   "what": "Inventory sweep results: SwissCube/SWiM/PocketQube are spacecraft IMAGE datasets (pose estimation/segmentation), SMAP_L3_SM_P is soil-moisture science data (not telemetry anomalies), spacecraft-database is a model catalog, orbital_satellite_constellation_health_logs is a tiny unlabeled CSV. None are telemetry anomaly datasets."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "esa/anomaly-dataset (GitHub) -> ESA Anomaly Dataset on Zenodo record 12528696",
+   "relevance_to_orbitdeck": "Strongest real-world satellite-telemetry anomaly resource anywhere; NOT hosted on HF. Missions anonymized (community speculation on identities unverified). Open access, attribution-style license.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/12528696",
+   "what": "Official ESA Anomaly Dataset (ESA-AD): 'first large-scale, real-life satellite telemetry dataset with curated anomaly annotations originated from three ESA missions'. Files ESA-Mission1.zip (3.8GB), ESA-Mission2.zip (4.1GB), ESA-Mission3.zip (3.7GB), total 11.6 GB; missions ANONYMIZED (numbered, not named). Published June 25, 2024 (a newer version exists at /latest). License: CC BY 3.0 IGO. Consortium: Airbus DS + KP Labs + ESA/ESOC, ESA contract 4000137682/22/D-SR, A2I Roadmap. Benchmark: ESA-ADB (github.com/kplabs-pl/ESA-ADB, 119 stars, updated 2026-08-17); Kaggle competition esa-adb-challenge; paper arXiv:2406.17826 'European Space Agency Benchmark for Anomaly Detection in Satellite Telemetry' (published 2024-06-25, v2 2025-08-17, 87pp)."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "OPSSAT-AD benchmark (arXiv:2407.04730; Zenodo 12588359; github kplabs-pl/OPS-SAT-AD)",
+   "relevance_to_orbitdeck": "Directly validates concept-note claim C5: OPS-SAT telemetry IS publicly available for model validation — via OPSSAT-AD specifically (small, 18.5 MB, labeled events) — though the flagship ESA-ADB benchmark's missions are anonymized and do not include OPS-SAT among its two benchmarked missions. Note: Kelvins 'The OPS-SAT case' competition (kelvins.esa.int/opssat/, ended Oct 31 2022) was few-shot IMAGE classification on-board, NOT telemetry anomaly detection; no 'ops-sat-anomaly' Kelvins competition exists (URL 404s).",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/12588359",
+   "what": "OPSSAT-AD: 'AI-ready benchmark dataset containing telemetry data acquired on board OPS-SAT — a CubeSat mission operated by ESA (mission ended night of 22-23 May 2024)', with baseline results of 30 supervised+unsupervised ML algorithms. Journal: Ruszczak, Kotowski, Evans, Nalepa, Scientific Data (Springer Nature) DOI:10.1038/s41597-025-05035-3; arXiv:2407.04730 (submitted 2024-06-29). Zenodo DOI:10.5281/zenodo.12588359 published June 29, 2024, LICENSE CC BY 4.0, files dataset.csv (507.6 kB) + segments.csv (18 MB), newer version exists. Code repo kplabs-pl/OPS-SAT-AD (36 stars, updated 2026-08-10)."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Chronos family (Amazon) on HF",
+   "relevance_to_orbitdeck": "Chronos-Bolt/Chronos-2 exist, are Apache-2.0, extremely widely downloaded; prime candidates for OrbitDeck zero-shot telemetry forecasting-based residual anomaly detection.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/amazon/chronos-2",
+   "what": "ALL VERIFIED under org 'amazon': chronos-2 (34,553,087 downloads, likes 407, Apache-2.0, upd 2026-06-05), chronos-bolt-small (5,550,711 dl, Apache-2.0), chronos-t5-small/base/large (927,836 / 1,068,185 / 131,617 dl, Apache-2.0). Under org 'autogluon': chronos-bolt-base (2,168,421 dl), chronos-bolt-mini (918,012 dl), Apache-2.0."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "TimesFM (Google) on HF",
+   "relevance_to_orbitdeck": "TimesFM exists under org 'google', Apache-2.0; 2.5-200m-transformers is the current workhorse (69k dl).",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/google/timesfm-2.5-200m-transformers",
+   "what": "ALL VERIFIED under org 'google': timesfm-2.5-200m-transformers (69,314 dl, likes 133, Apache-2.0), timesfm-2.5-200m-pytorch (Apache-2.0, upd 2025-10-02), timesfm-2.0-500m-pytorch (29,946 dl, likes 261), timesfm-2.0-500m-jax (29 dl), timesfm-1.0-200m (571 dl, likes 832), timesfm-1.0-200m-pytorch (10,640 dl), all Apache-2.0."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "MOMENT (AutonLab / CMU) on HF",
+   "relevance_to_orbitdeck": "MOMENT is explicitly trained for anomaly detection among its tasks; MIT license permits commercial use in OrbitDeck.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/AutonLab/MOMENT-1-large",
+   "what": "VERIFIED under org 'AutonLab': MOMENT-1-large (36,385 dl, likes 100), MOMENT-1-small (64,783 dl), MOMENT-1-base (38,967 dl), lastModified 2025-03-26, MIT license."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Lag-Llama on HF",
+   "relevance_to_orbitdeck": "Exists; org name is 'time-series-foundation-models' (NOT 'kashif' or 'lag-llama'); permissive license; good probabilistic-forecast candidate for telemetry.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/time-series-foundation-models/Lag-Llama",
+   "what": "VERIFIED: time-series-foundation-models/Lag-Llama (likes 257, gated false, upd 2024-05-14; HF download counter reads 0 — weights distributed via repo, usage via pip lag-llama). Official GitHub time-series-foundation-models/lag-llama: 1,601 stars, updated 2026-08-24."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Moirai / Moirai-MoE (Salesforce) on HF",
+   "relevance_to_orbitdeck": "CAUTION for OrbitDeck: Moirai weights are NON-COMMERCIAL licensed (CC-BY-NC-4.0) — fine for research validation, problematic for a commercial product unless retrained/replaced. Chronos/TimesFM/MOMENT/IBM-TTM carry permissive licenses instead.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/Salesforce/moirai-1.0-R-small",
+   "what": "ALL VERIFIED under org 'Salesforce': moirai-1.0-R-small/base/large (144,348 / 4,490 / 70,373 dl), moirai-1.1-R-small/base/large (54,615 / 55,326 / 30,637 dl), moirai-moe-1.0-R-small/base (318,398 / 87,847 dl). LICENSES: moirai-1.0-R-small = CC-BY-NC-4.0, moirai-moe-1.0-R-small = CC-BY-NC-4.0 (NON-COMMERCIAL)."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Bonus foundation models verified during inventory (IBM Granite TTM, Timer/THUML)",
+   "relevance_to_orbitdeck": "TTM-r2 is a strong edge-friendly option (small, fast, Apache-2.0) for onboard/ground lightweight telemetry monitoring.",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/ibm-granite/granite-timeseries-ttm-r2",
+   "what": "ibm-granite/granite-timeseries-ttm-r2: 396,094 dl, likes 165, Apache-2.0 (upd 2025-02-26). ibm-research/ttm-research-r2: 3,183 dl, CC-BY-NC-SA-4.0. thuml/timer-base-84m: 8,846 dl, likes 67, Apache-2.0."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Anomaly Transformer (Xu et al. 2022) and TimeChat on HF",
+   "relevance_to_orbitdeck": "OrbitDeck should implement Anomaly Transformer from the reference GitHub (thuml/Anomaly-Transformer on github.com) rather than expect a maintained HF checkpoint; TimeChat is video-domain, not suitable for telemetry.",
+   "status": "UNVERIFIED",
+   "url": "https://huggingface.co/api/models/thuml/Anomaly-Transformer",
+   "what": "NO official 'thuml/Anomaly-Transformer' HF repo verifiable: HF API returns HTTP 401 'Invalid username or password' BOTH for nonexistent and for private/gated repos when unauthenticated (control test with fabricated ID returned identical 401), so existence cannot be distinguished from absence; model-search listings never surface it (only toy third-party models like kkonathala/powerplant-anomaly-transformer, dl 3). 'TimeChat' hits on HF are VIDEO temporal-grounding LLMs (ShuhuaiRen/TimeChat-7b etc.), NOT time-series foundation models; Maple728/TimeChat unverifiable for same 401 reason. Official Anomaly Transformer code lives on GitHub (thuml/Anomaly-Transformer), not confirmed on HF."
+  }
+ ],
+ "gaps": "(1) HF unauthenticated API returns HTTP 401 identically for nonexistent AND gated/private repos, so thuml/Anomaly-Transformer and Maple728/TimeChat existence could not be settled; they never appear in any search listing, suggesting they do not exist under those exact IDs. (2) WebSearch tool returned empty results for both queries this session; Bing/DDG scraping was blocked or polluted (India 'Old Pension Scheme' noise); Semantic Scholar rate-limited (HTTP 429) after retries — literature-side corroboration relied on direct arXiv/Zenodo/GitHub fetches instead, which succeeded. (3) Identities of the three anonymized ESA missions in the ESA Anomaly Dataset (Zenodo 12528696) are officially undisclosed; I deliberately did not record community speculation as fact. (4) Whether a NEWER version of OPSSAT-AD (post-June-2024) changed file contents was not checked (the /latest redirect was not followed). (5) HF 'downloads' counters are point-in-time snapshots taken 2026-08-25 and Lag-Llama's HF counter (0) understates adoption since weights are consumed via pip/GitHub (1,601 GH stars). (6) Claims C2/C3/C4 require entirely different source classes (incident statistics, workforce/staffing data, Indian market reports) — outside this HF-focused pass and untouched here. (7) The Kaggle esa-adb-challenge overview page body could not be rendered (JS-only page), so its end date/rules were not directly read; its existence and linkage were confirmed via the official ESA-ADB README badges."
+}

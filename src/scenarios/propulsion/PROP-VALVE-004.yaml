@@ -1,0 +1,60 @@
+scenario_id: prop-manifold-overpressure-004
+code: PROP-VALVE-004
+title: "RCS Cold-Gas Manifold Overpressure & Pneumatic Purge"
+subsystem: propulsion
+difficulty: Standard
+historical_analog: "ESA GOCE and SmallSat cold-gas propulsion regulator sticking incidents"
+
+spacecraft_compatibility:
+  - pixxel-firefly-01
+  - galaxeye-drishti-01
+  - dhruva-p30-01
+  - isro-ims1-01
+
+inject:
+  target_component: "propulsion.tankPressureBar"
+  fault_type: "thermal_overpressure_ramp"
+  onset_time_s: 5.0
+  parameters:
+    pressure_ramp_rate_bar_per_sec: 0.12
+    terminal_pressure_bar: 22.5
+    burst_threshold_bar: 25.0
+
+telemetry_signatures:
+  - parameter: "PROP_TANK_PRESSURE_BAR"
+    nominal_envelope: [14.0, 18.0]
+    warning_threshold: 21.0
+    critical_threshold: 23.5
+    apid: 0x501
+  - parameter: "PROP_VALVE_STATE"
+    nominal_value: "Closed"
+    apid: 0x501
+
+fdir_checklist:
+  - id: step_detect_prop
+    phase: detect
+    label: "1. Acknowledge Propulsion Manifold Pressure Alarm"
+    description: "Observe RCS tank transducer pressure reaching 21.8 Bar (nominal < 18 Bar)."
+    time_limit_s: 45
+    consequence_if_delayed: "Pressure relief valve rupture will induce uncontrollable body spin."
+    expected_alarm: "prop_overpressure_warn"
+
+  - id: step_purge_valve
+    phase: recover
+    label: "2. Uplink Controlled Manifold Purge Command"
+    description: "Execute pneumatic pulse command sequence to vent excess propellant through secondary thruster nozzle."
+    command_snippet: "PROPULSION_PURGE_VALVE"
+    time_limit_s: 60
+    consequence_if_delayed: "Structural burst of propellant tank line."
+
+  - id: step_verify_prop
+    phase: verify
+    label: "3. Verify Tank Pressure Normalization < 18 Bar"
+    description: "Confirm manifold pressure settles between 15.0 and 17.5 Bar with nominal chamber temperatures."
+    time_limit_s: 40
+    consequence_if_delayed: "Secondary overpressure excursion."
+
+acceptance_criteria:
+  - "Tank pressure stabilized under 18 Bar"
+  - "No delta-V attitude perturbation"
+  - "Propellant loss < 0.15 kg"

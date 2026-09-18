@@ -1,0 +1,249 @@
+name: OrbitDeck CI — typecheck / tests / builds / parity gates
+
+# Post-restructure layout: src/web (Vite+React), src/server (Node/TS), src/models (ML+twin).
+# Replaces the stale pre-restructure workflow (apps/web layout, "Vitest 12/12" claim,
+# CMake twin build and Playwright E2E are NOT part of this gate wave).
+
+on:
+  push:
+    # QL-05 fix (2026-09-09): the default branch is `master` — it was missing
+    # from this list, so CI never ran on default-branch pushes (green by
+    # absence; this is how the server typecheck regression shipped).
+    branches: [master, main, develop]
+  pull_request:
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # (a) Server: typecheck -> vitest -> tsc build -> dist-parity gate
+  # ---------------------------------------------------------------------------
+  server:
+    name: Server — typecheck, tests, build, dist-parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          # Both lockfiles so the npm cache key covers the whole monorepo,
+          # not just the tree this job installs.
+          cache-dependency-path: |
+            src/server/package-lock.json
+            src/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (tsc --noEmit)
+        run: npx tsc --noEmit
+
+      - name: Unit tests (vitest run --no-file-parallelism)
+        run: npm test
+
+      # dist/ is gitignored and package.json only builds via prestart — CI must
+      # build explicitly so type errors surface here, not at first deploy.
+      - name: Build (tsc)
+        run: npm run build
+
+      # SRV-C1 regression guard: the SRV-C1 security fix wires privileged token
+      # issuance behind TOKEN_REGISTRATION_SECRET. If a future refactor drops the
+      # fix from source, the tests above may still pass while the built artifact
+      # silently regresses. grep the BUILT dist/server.js, not the source.
+      - name: Dist-parity gate — SRV-C1 fix present in build output
+        run: |
+          if ! grep -q "TOKEN_REGISTRATION_SECRET" dist/server.js; then
+            echo "::error::dist/server.js does not contain TOKEN_REGISTRATION_SECRET — the SRV-C1 privileged-issuance fix regressed in the build output"
+            exit 1
+          fi
+          echo "dist-parity OK: TOKEN_REGISTRATION_SECRET present in dist/server.js"
+
+  # ---------------------------------------------------------------------------
+  # (b) Web: typecheck -> vitest -> campaign parity -> vite build -> bundle + asset budget gates
+  # ---------------------------------------------------------------------------
+  web:
+    name: Web — typecheck, tests, campaign parity, build, bundle + asset budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            src/server/package-lock.json
+            src/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (tsc -b, project references)
+        run: npx tsc -b
+
+      - name: Unit tests (vitest run)
+        run: npx vitest run
+
+      # ARCH-06 (2026-09-09): the runtime campaign JSON (src/web/src/data/) is a
+      # checked-in artifact compiled from the canonical YAML in src/campaigns/.
+      # Nothing regenerated it on change, so a YAML edit could silently diverge
+      # from the copy the browser actually loads (same duplication class as the
+      # v1 BUG-06 corpus contradiction).
+      - name: Campaign parity — runtime JSON matches canonical compiled copy
+        run: |
+          if ! cmp -s src/campaigns/pslv-c59.json src/web/src/data/pslv-c59.json; then
+            echo "::error::src/web/src/data/pslv-c59.json has drifted from src/campaigns/pslv-c59.json — recompile the runtime copy from the canonical YAML (src/campaigns/pslv-c59.yaml)"
+            exit 1
+          fi
+          echo "Campaign parity OK: runtime JSON byte-identical to canonical compiled copy"
+
+      - name: Build (vite)
+        run: npx vite build
+
+      # PERF-01 (2026-09-13): gate the PRELOAD SET, not just chunk size. The eager
+      # entry must stay free of the heavy vendor libraries — three.js/R3F
+      # (three-vendor), recharts (LineChart/ReferenceLine), jspdf/html2canvas (+ its
+      # core-js index.es), and onnxruntime (ort.bundle + .wasm). All of these are
+      # reached only via React.lazy, so if any lands in the entry's STATIC import
+      # closure it is on the first-paint critical path (~1–2.5 s extra TTI on venue
+      # Wi-Fi). This is the regression that manualChunks co-location caused: a named
+      # vendor chunk that swallowed a shared helper (the dynamic-import preload fn)
+      # forced the entry to statically import the whole ~600 KB chunk. Chunk SIZE
+      # alone would not catch it (the entry is small; the leak is in WHAT it pulls).
+      - name: Preload-set gate — entry static closure excludes heavy vendors
+        run: |
+          node -e '
+          const fs = require("fs"), path = require("path");
+          const dir = "dist/assets";
+          const files = fs.readdirSync(dir).filter(f => f.endsWith(".js"));
+          const realImports = (s) => {
+            const re = /import\s*(\{[^}]*\})?\s*(?:as\s+\w+)?\s*from\s*["\x27]\.\/([^"\x27]+)["\x27]/g;
+            const out = new Set(); let m;
+            while ((m = re.exec(s))) out.add(m[2]);
+            return out;
+          };
+          const entry = files.find(f => /^index-[A-Za-z0-9_-]+\.js$/.test(f));
+          if (!entry) { console.error("::error::no dist/assets/index-*.js entry chunk found"); process.exit(1); }
+          // BFS the entry static-import closure (what the browser MUST fetch at boot).
+          const closure = new Set([entry]); const queue = [entry];
+          while (queue.length) {
+            const f = queue.pop();
+            for (const d of realImports(fs.readFileSync(path.join(dir, f), "utf8")))
+              if (!closure.has(d)) { closure.add(d); queue.push(d); }
+          }
+          const closureAll = [...closure];
+          // Heavy vendor chunk families — all are lazy-only, so none may be eager.
+          const heavy = {
+            "three-vendor-": "three.js / R3F (lazy 3D viewer)",
+            "LineChart-": "recharts (lazy charts)",
+            "ReferenceLine-": "recharts (lazy charts)",
+            "html2canvas-": "html2canvas (lazy PDF cert)",
+            "index.es-": "core-js via jspdf (lazy PDF cert)",
+            "ort.bundle": "onnxruntime-web (lazy ML worker)",
+          };
+          const bad = closureAll.filter(f => Object.keys(heavy).some(p => f.includes(p)));
+          // The ORT .wasm (26.5 MB) must also never be preloaded; it is worker-fetched.
+          const preloads = (fs.readFileSync("dist/index.html", "utf8").match(/assets\/[A-Za-z0-9._-]+\.(js|wasm)/g) || []);
+          const badPre = preloads.filter(p => /\.(wasm)$/.test(p) || Object.keys(heavy).some(k => p.includes(k)));
+          if (bad.length || badPre.length) {
+            console.error("::error::PERF-01 regression — heavy vendor chunks reached the entry critical path:");
+            [...new Set([...bad, ...badPre])].forEach(c => console.error("::error::  " + c + " (" + (heavy[c] || (c.endsWith(".wasm") ? "ORT WASM (worker-fetched, never preload)" : "unknown")) + ")"));
+            process.exit(1);
+          }
+          console.log("Preload-set OK: entry static closure = " + closureAll.length + " chunks, no heavy vendors; modulepreload set has no heavy-vendor or .wasm refs");
+          '
+
+      # Bundle budget: gate the LARGEST dist/assets/index-*.js (entry + lazy
+      # chunks; there are currently two, entry ~280 KB / largest lazy chunk
+      # ~302 KB after the WEB-P1 vendor split moved three.js/R3F and recharts
+      # out of the entry). The 700 KB budget (not the 500 KB aspirational one)
+      # now just guards against accidental regression bloat.
+      - name: Bundle budget gate — index-*.js <= 700 KB
+        run: |
+          LIMIT=$((700 * 1024))  # 716800 bytes
+          MAX=0
+          MAX_FILE=""
+          for f in dist/assets/index-*.js; do
+            SIZE=$(wc -c < "$f")
+            echo "$f: $SIZE bytes"
+            if [ "$SIZE" -gt "$MAX" ]; then
+              MAX=$SIZE
+              MAX_FILE="$f"
+            fi
+          done
+          if [ -z "$MAX_FILE" ]; then
+            echo "::error::No dist/assets/index-*.js found — did vite build produce output?"
+            exit 1
+          fi
+          if [ "$MAX" -gt "$LIMIT" ]; then
+            echo "::error::Bundle budget exceeded: $MAX_FILE is $MAX bytes; budget is $LIMIT bytes (700 KB)"
+            exit 1
+          fi
+          echo "Bundle budget OK: largest index-*.js = $MAX bytes <= $LIMIT bytes (700 KB)"
+
+      # PERF-03 (2026-09-09): public/ binary assets ship on every console load
+      # but were invisible to the JS bundle budget — satellite.glb regressed
+      # 552 KB -> 1.24 MB unnoticed. Gate the largest public model asset.
+      - name: Asset budget gate — public/models/** <= 800 KB
+        run: |
+          LIMIT=$((800 * 1024))
+          MAX=0
+          MAX_FILE=""
+          while IFS= read -r -d '' f; do
+            SIZE=$(wc -c < "$f")
+            echo "$f: $SIZE bytes"
+            if [ "$SIZE" -gt "$MAX" ]; then MAX=$SIZE; MAX_FILE="$f"; fi
+          done < <(find public/models -type f -print0)
+          if [ -z "$MAX_FILE" ]; then
+            echo "::error::No files found under public/models — expected the satellite GLB asset"
+            exit 1
+          fi
+          if [ "$MAX" -gt "$LIMIT" ]; then
+            echo "::error::Asset budget exceeded: $MAX_FILE is $MAX bytes; budget is $LIMIT bytes (800 KB)"
+            exit 1
+          fi
+          echo "Asset budget OK: largest public model asset = $MAX bytes <= $LIMIT bytes"
+
+  # ---------------------------------------------------------------------------
+  # (c) ML parity: train_on_real_data.py must run from the post-restructure
+  #     layout and SKIP gracefully when datasets/ is absent (MLF-1 path
+  #     anchoring), exiting 0 instead of crashing.
+  # ---------------------------------------------------------------------------
+  ml-parity:
+    name: ML — dataset-absent skip parity (MLF-1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install ML dependencies
+        run: pip install --no-cache-dir numpy pandas scikit-learn joblib skl2onnx onnxruntime
+
+      # Runner has NO datasets/ (gitignored, never uploaded). ORBITDECK_ROOT
+      # anchors the script at the workspace root; find_repo_root() honours it
+      # even without a datasets dir, so this exercises exactly the path the
+      # script takes on a fresh clone: every subsystem reports
+      # "SKIP <name>: no training data" and the script exits 0.
+      - name: Train script must SKIP cleanly without datasets (exit 0)
+        env:
+          ORBITDECK_ROOT: ${{ github.workspace }}
+        run: |
+          set -o pipefail
+          python src/models/ml/train_on_real_data.py --subsystem ADCS --no-eval | tee ml_parity.log
+          grep -q "SKIP ADCS" ml_parity.log || {
+            echo "::error::Expected 'SKIP ADCS: no training data' — script did not take the graceful data-absent path"
+            exit 1
+          }
+          echo "MLF-1 path anchoring OK: ran from repo root, skipped cleanly, exit 0"

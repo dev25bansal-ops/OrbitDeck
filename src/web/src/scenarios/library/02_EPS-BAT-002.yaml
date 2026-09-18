@@ -1,0 +1,86 @@
+# W39: canonical runtime scenario source (compiled by src/web/src/scenarios/loader.ts).
+scenario_id: SCN-EPS-02
+code: EPS-BAT-002
+title: "Li-Ion Battery Cell #2 Thermal Runaway Excursion"
+subsystem: eps
+difficulty: Elevated
+summary: >-
+  Internal short in Battery Cell #2 causes rapid exothermic heating (>55°C) and voltage
+  degradation. Immediate solid-state relay bypass and emergency non-essential load shedding
+  required before thermal propagation.
+historical_analog: "Mars Global Surveyor battery overheating incident (2006) and commercial smallsat EPS failures."
+trigger_time_s: 5
+recommended_telemetry_lookups: [BAT_CELL_VOLTAGE, BAT_TEMPERATURE, BUS_VOLTAGE]
+
+inject:
+  target_component: "battery.cells[2]"
+  fault_type: exothermic_thermal_runaway   # alias → BATTERY_CELL2_THERMAL_RUNAWAY
+  onset_time_s: 5.0
+  parameters:
+    internal_short_resistance_ohm: 0.08
+    exothermic_heating_rate_c_per_sec: 0.8
+    terminal_temperature_c: 88.0
+    voltage_decay_rate_v_per_sec: 0.03
+
+telemetry_signatures:
+  - parameter: EPS_BAT_CELL2_TEMP_C
+    nominal_envelope: [18.0, 26.0]
+    critical_threshold: 45.0
+    emergency_threshold: 55.0
+    apid: 0x202
+  - parameter: EPS_BAT_CELL2_VOLTAGE_V
+    nominal_envelope: [3.8, 4.15]
+    critical_threshold: 3.20
+    apid: 0x202
+  - parameter: EPS_BUS_VOLTAGE_V
+    nominal_envelope: [27.5, 28.5]
+    critical_threshold: 24.5
+    apid: 0x201
+
+steps:
+  - id: step_detect_bat
+    phase: detect
+    label: "1. Acknowledge Critical EPS Emergency Alarm"
+    description: >-
+      Acknowledge the audible and visual annunciator. Inspect Cell #2 temperature gauge
+      rising above 40°C.
+    action_required: "Acknowledge the flashing Emergency Alarm on the top annunciator."
+    consequences_if_skipped: >-
+      Thermal propagation to adjacent cells 1 and 3 will cause irreversible battery pack
+      explosion.
+    time_limit_s: 30
+  - id: step_isolate_cell
+    phase: isolate
+    label: "2. Execute Command: Isolate Faulty Cell #2 via SSR Bypass"
+    description: >-
+      Command the EPS power distribution unit to open solid-state relay SSR-BAT-02, cutting
+      Cell #2 from the battery string.
+    command_snippet: "EPS_ISOLATE_BATTERY_CELL(cellId=2)"
+    action_required: "Send the battery cell isolation command sequence."
+    consequences_if_skipped: "Bus voltage collapse will induce an unrecoverable power-on-reset loop."
+    time_limit_s: 60
+  - id: step_load_shed
+    phase: recover
+    label: "3. Enable Emergency Load Shedding (De-power Payload)"
+    description: >-
+      Reduce electrical load on degraded 3-cell string by commanding the optical payload
+      into low-power safe standby.
+    command_snippet: "EPS_ENABLE_EMERGENCY_SHEDDING"
+    action_required: "Trigger payload power cutoff sequence."
+    consequences_if_skipped: "Remaining battery capacity will deplete rapidly in eclipse."
+    time_limit_s: 60
+  - id: step_verify_eps
+    phase: verify
+    label: "4. Verify Bus Voltage Stability & Cell Temperature Quench"
+    description: >-
+      Verify 28V regulated bus stabilizes, Cell #2 temperature begins exponential decay
+      toward 25°C, and net charge rate remains positive.
+    action_required: "Confirm nominal EPS health status indicator."
+    consequences_if_skipped: "Unverified bus health risks brownout on upcoming eclipse entry."
+    time_limit_s: 45
+
+success_criteria:
+  - "Battery Cell #2 isolated and current drops to 0A"
+  - "Bus voltage maintained > 26.5V"
+  - "Payload safely de-powered without bus surge"
+  - "Recovery completed within 150 seconds"

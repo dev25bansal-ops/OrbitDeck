@@ -1,0 +1,240 @@
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { SatelliteState } from '../../types/satellite';
+import {
+  Play, Pause, Download, GitBranch
+} from 'lucide-react';
+
+export interface TelemetrySnapshot {
+  timeSec: number;
+  timestamp: string;
+  state: SatelliteState;
+  /** ADV-01: the twin's pinned epoch (ms). The branch twin re-derives SGP4
+   *  eclipse geometry from it; the display-only `timestamp` string above must
+   *  never be parsed back into an epoch (Date.parse of "HH:MM:SS" is NaN). */
+  missionStartMs?: number;
+  eventLabel?: string;
+  isAlarmActive: boolean;
+}
+
+interface TelemetryReplayBarProps {
+  history: TelemetrySnapshot[];
+  isLive: boolean;
+  playbackIndex: number;
+  onToggleLive: (live: boolean) => void;
+  onSeek: (index: number) => void;
+  onExportCsv: () => void;
+  /** ADV-01: open the mission debrief seeded at the current frame. */
+  onForkCounterfactual?: () => void;
+}
+
+export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
+  history,
+  isLive,
+  playbackIndex,
+  onToggleLive,
+  onSeek,
+  onExportCsv,
+  onForkCounterfactual,
+}) => {
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2 | 5>(1);
+  const playbackRef = useRef({ index: playbackIndex, length: history.length });
+  // BUG-01: assigned in useLayoutEffect (never during render) so a concurrent
+  // re-render cannot commit a torn snapshot into the replay interval below.
+  useLayoutEffect(() => {
+    playbackRef.current = { index: playbackIndex, length: history.length };
+  });
+
+  // L-2 fix: stable replay timer. Previously depended on playbackIndex/history.length, so every
+  // 100ms seek tore down and recreated the timer. A snapshot is 1 second (not 0.1s).
+  // FEAT-19: speed now compresses wall-clock time instead of skipping frames — the interval
+  // is 1000/speed ms and each tick advances exactly one 1-second snapshot, so 5x replays
+  // five snapshots per second rather than jumping 5 s every second. The effect re-subscribes
+  // on playbackSpeed changes so the new cadence applies immediately mid-playback.
+  useEffect(() => {
+    if (isLive || !isPlaying) return;
+    const interval = setInterval(() => {
+      const { index, length } = playbackRef.current;
+      const next = Math.min(Math.max(0, length - 1), index + 1);
+      onSeek(next);
+      if (next >= Math.max(0, length - 1)) setIsPlaying(false);
+    }, 1000 / playbackSpeed);
+    return () => clearInterval(interval);
+  }, [isLive, isPlaying, onSeek, playbackSpeed]);
+
+  // §3.D quick-win: keyboard shortcuts for replay control.
+  // Space = play/pause, ←/→ = step ±1 frame, R = return to live.
+  // The window listener is bound once; the handler ref is refreshed every commit
+  // via useLayoutEffect (BUG-01: never assigned during render) so the handler
+  // always sees the latest playback state without rebinding on every history tick.
+  const handleKeydownRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useLayoutEffect(() => {
+    handleKeydownRef.current = (e: KeyboardEvent) => {
+    // Never hijack modified keystrokes (Ctrl/Cmd+R = reload, etc.).
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Skip while an operator is focused on a form field — typing must not
+    // drive playback (command console, scrub slider, text areas).
+    const el = (document.activeElement ?? e.target) as HTMLElement | null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) {
+      return;
+    }
+
+    if (e.key === ' ') {
+      e.preventDefault();
+      if (isLive) {
+        onToggleLive(false);
+        setIsPlaying(true);
+      } else {
+        setIsPlaying(!isPlaying);
+      }
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const last = Math.max(0, history.length - 1);
+      const base = isLive ? last : playbackIndex;
+      const next = e.key === 'ArrowLeft' ? Math.max(0, base - 1) : Math.min(last, base + 1);
+      onToggleLive(false);
+      setIsPlaying(false);
+      onSeek(next);
+    } else if (e.key === 'r' || e.key === 'R') {
+      onToggleLive(true);
+      setIsPlaying(false);
+      onSeek(Math.max(0, history.length - 1));
+    }
+    };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => handleKeydownRef.current(e);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const maxIndex = Math.max(0, history.length - 1);
+  const currentSnapshot = history[playbackIndex] || history[history.length - 1];
+  const bookmarkedEvents = history.filter(h => Boolean(h.eventLabel));
+
+  return (
+    <div className="bg-white/95 backdrop-blur-md border-t border-slate-300 px-4 py-2 flex items-center justify-between font-mono text-xs z-30 shrink-0 select-none shadow-md">
+      {/* Playback Controls */}
+      <div className="flex items-center space-x-2 w-64 shrink-0">
+        <button
+          onClick={() => {
+            if (isLive) {
+              onToggleLive(false);
+              setIsPlaying(true);
+            } else {
+              setIsPlaying(!isPlaying);
+            }
+          }}
+          className={`p-1.5 rounded-lg transition border shadow-sm ${
+            !isLive && isPlaying
+              ? 'bg-amber-500 text-white border-amber-600'
+              : 'bg-slate-50 text-sky-700 border-slate-300 hover:bg-slate-100'
+          }`}
+          title={`${isPlaying ? 'Pause Replay' : 'Play Historical Telemetry'} (Space) · ←/→ step frame · R return live`}
+        >
+          {!isLive && isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+        </button>
+
+        <button
+          onClick={() => {
+            onToggleLive(true);
+            setIsPlaying(false);
+            onSeek(maxIndex);
+          }}
+          className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition flex items-center space-x-1.5 shadow-sm ${
+            isLive
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-400 ring-2 ring-emerald-400/20'
+              : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+          }`}
+        >
+          <div className={`w-2 h-2 rounded-full ${isLive ? 'bg-emerald-600 animate-pulse' : 'bg-slate-400'}`} />
+          <span>{isLive ? 'LIVE · SNAPSHOTS 1 Hz' : 'RETURN LIVE'}</span>
+        </button>
+
+        {/* Speed Selector */}
+        {!isLive && (
+          <div className="flex items-center bg-slate-100 rounded-lg border border-slate-300 p-0.5 text-[10px]">
+            {([1, 2, 5] as const).map(s => (
+              <button
+                key={s}
+                onClick={() => setPlaybackSpeed(s)}
+                className={`px-2 py-0.5 rounded-md font-bold ${playbackSpeed === s ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600'}`}
+              >
+                {s}x
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Center Timeline Scrubber */}
+      <div className="flex-1 mx-6 flex items-center space-x-3">
+        <span className="text-[10px] text-slate-500 font-semibold shrink-0">
+          T+{Math.max(0, maxIndex).toString().padStart(2, '0')}s
+        </span>
+
+        <div className="relative flex-1 flex items-center">
+          <input
+            type="range"
+            min={0}
+            max={maxIndex}
+            value={isLive ? maxIndex : playbackIndex}
+            onChange={(e) => {
+              onToggleLive(false);
+              setIsPlaying(false);
+              onSeek(Number(e.target.value));
+            }}
+            className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-sky-600 hover:accent-sky-700"
+          />
+
+          {/* Bookmark Event Markers */}
+          {bookmarkedEvents.map((evt, idx) => {
+            const posPct = maxIndex > 0 ? (history.indexOf(evt) / maxIndex) * 100 : 0;
+            return (
+              <div
+                key={idx}
+                style={{ left: `${posPct}%` }}
+                className="absolute -top-1 w-2.5 h-4 bg-rose-500 rounded-sm cursor-pointer hover:scale-125 transition shadow-sm"
+                title={evt.eventLabel}
+                onClick={() => {
+                  onToggleLive(false);
+                  onSeek(history.indexOf(evt));
+                }}
+              />
+            );
+          })}
+        </div>
+
+        <span className="text-[10px] text-sky-800 font-bold shrink-0">
+          {currentSnapshot ? currentSnapshot.timestamp : '--:--:--'}
+        </span>
+      </div>
+
+      {/* Telemetry Metrics & Export Actions */}
+      <div className="flex items-center space-x-3 shrink-0 text-[10px]">
+        <div className="text-slate-500 font-semibold">
+          BUFFER: <strong className="text-slate-800">{history.length} frames</strong>
+        </div>
+        {onForkCounterfactual && (
+          <button
+            onClick={onForkCounterfactual}
+            className="px-3 py-1 bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-lg border border-sky-300 flex items-center space-x-1.5 transition font-bold shadow-sm"
+            title="Fork a deterministic counterfactual from the current frame (ADV-01)"
+          >
+            <GitBranch className="w-3.5 h-3.5 text-sky-600" />
+            <span>Fork Counterfactual</span>
+          </button>
+        )}
+        <button
+          onClick={onExportCsv}
+          className="px-3 py-1 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 flex items-center space-x-1.5 transition font-bold shadow-sm"
+          title="Export CSV Flight Telemetry"
+        >
+          <Download className="w-3.5 h-3.5 text-sky-600" />
+          <span>Export CSV</span>
+        </button>
+      </div>
+    </div>
+  );
+};

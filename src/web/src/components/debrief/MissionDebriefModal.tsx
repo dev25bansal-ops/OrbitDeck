@@ -1,0 +1,334 @@
+/**
+ * ADV-01: Mission Debrief — deterministic counterfactual branching UI.
+ *
+ * "FORK COUNTERFACTUAL" from any replay frame: the fork state comes from the
+ * store's 1 Hz presentation history; the real timeline is the store's
+ * mission-event journal. The operator edits the BRANCH timeline (drop / add /
+ * re-time mutations), runs both timelines headless through the branch
+ * simulator, and reads the verdict — e.g. "had RW-2 → RW-4 been uplinked 30 s
+ * earlier, peak current stays at 0.62 A vs 3.0 A."
+ *
+ * The run goes to a ONE-OFF physics worker (the main thread stays
+ * interactive), with a synchronous fallback where no Worker exists (tests).
+ * Audio is twin-scoped suppressed during headless runs; the live console's
+ * alarms are never muted. Cancellation: closing the modal mid-run voids the
+ * result so a stale run never touches an unmounted component.
+ */
+import React from 'react';
+import {
+  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
+} from 'recharts';
+import { Modal } from '../layout/Modal';
+import { twinStore } from '../../state/twinStore';
+import { runCounterfactualAsync, type BranchResult, type BranchEvent } from '../../sim/branchSimulator';
+import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
+import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
+import { showToast } from '../../utils/toast';
+
+const HORIZON_OPTIONS_S = [60, 120, 300];
+
+interface BranchRow {
+  id: number;
+  kind: BranchEvent['kind'];
+  /** Seconds AFTER the fork (0 = at fork). */
+  offsetSec: number;
+  faultType?: string;
+  commandName?: string;
+  intensity: number;
+  enabled: boolean;
+}
+
+let rowSeq = 1;
+const newRow = (kind: BranchEvent['kind']): BranchRow => ({
+  id: rowSeq++, kind, offsetSec: 0, intensity: 1.0, enabled: true,
+});
+
+interface MissionDebriefModalProps {
+  onClose: () => void;
+  /** Mission time (s) to preselect as the fork (the replay bar's current
+   *  frame). undefined = default to the latest history frame. */
+  initialForkTimeSec?: number;
+}
+
+export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClose, initialForkTimeSec }) => {
+  const [history, setHistory] = React.useState(() => twinStore.getHistory());
+  const [events, setEvents] = React.useState(() => twinStore.getMissionEventJournal().slice());
+  const [scenario] = React.useState(() => twinStore.getActiveScenario());
+  const [forkIdx, setForkIdx] = React.useState<number>(() => {
+    if (initialForkTimeSec !== undefined) {
+      const i = history.findIndex((h) => h.timeSec >= initialForkTimeSec);
+      if (i >= 0) return i;
+      // The operator's chosen frame fell out of the retained history window
+      // (HISTORY_CAP) — retarget to the OLDEST retained frame and say so, so
+      // the fork moment is never silently different from the viewed one.
+      if (history.length > 0 && initialForkTimeSec < history[0].timeSec) {
+        showToast(
+          `Fork frame T+${initialForkTimeSec.toFixed(0)} s has scrolled out of the retained history window — starting from the oldest retained frame (T+${history[0].timeSec.toFixed(0)} s).`,
+          'warning'
+        );
+        return 0;
+      }
+    }
+    return Math.max(0, history.length - 1);
+  });
+  const [horizonS, setHorizonS] = React.useState(120);
+  const [rows, setRows] = React.useState<BranchRow[]>([]);
+  const [result, setResult] = React.useState<BranchResult | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [showBaseline, setShowBaseline] = React.useState(true);
+  const mountedRef = React.useRef(true);
+  const runSeqRef = React.useRef(0);
+
+  const fork = history[forkIdx];
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // Keep the pickers fed while live (history grows at 1 Hz; the journal can
+  // also grow — a live inject while the debrief is open must be replayable).
+  React.useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!mountedRef.current) return;
+      setHistory(twinStore.getHistory());
+      setEvents(twinStore.getMissionEventJournal().slice());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const branchEvents: BranchEvent[] = React.useMemo(() => {
+    if (!fork) return [];
+    const forkT = fork.timeSec;
+    // Branch timeline = the REAL journal PLUS the operator's rows. The
+    // checkpoint folds the real pre-fork events into the fork state, and the
+    // post-fork real events apply to the branch too — so an EMPTY branch is
+    // genuinely "do nothing different" and matches the baseline exactly.
+    const real = events.map((e) => ({ ...e }));
+    const userRows = rows
+      .filter((r) => r.enabled)
+      .map((r) => ({
+        atMissionTimeSeconds: forkT + r.offsetSec,
+        kind: r.kind,
+        ...(r.kind === 'command' ? { commandName: r.commandName } : { faultType: r.faultType }),
+        intensity: r.kind === 'inject' ? r.intensity : undefined,
+        label: r.kind === 'command' ? (r.commandName ?? 'command') : (r.faultType ?? r.kind),
+      }));
+    return [...real, ...userRows];
+  }, [rows, fork, events]);
+
+  const onRun = () => {
+    if (!fork) return;
+    // Twin's pinned epoch: threaded through the store from the transport's
+    // snapshot stream (full-precision ms). The display timestamp is a
+    // "HH:MM:SS" string and MUST NOT be parsed (Date.parse of it is NaN).
+    const missionStartMs = fork.missionStartMs ?? fork.state.timestamp - fork.timeSec * 1000;
+    if (typeof missionStartMs !== 'number' || !Number.isFinite(missionStartMs)) {
+      showToast('Cannot fork: mission epoch unavailable for this frame.', 'error');
+      return;
+    }
+    setBusy(true);
+    const runId = ++runSeqRef.current;
+    runCounterfactualAsync({
+      frameState: fork.state,
+      missionStartMs,
+      baselineEvents: events,
+      branchEvents,
+      horizonSeconds: horizonS,
+    })
+      .then((r) => {
+        if (runSeqRef.current !== runId || !mountedRef.current) return;
+        setResult(r);
+      })
+      .catch((e: unknown) => {
+        if (runSeqRef.current !== runId || !mountedRef.current) return;
+        showToast(e instanceof Error ? e.message : 'Branch simulation failed', 'error');
+      })
+      .finally(() => {
+        if (runSeqRef.current === runId && mountedRef.current) setBusy(false);
+      });
+  };
+
+  const updateRow = (id: number, patch: Partial<BranchRow>) =>
+    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  const chartData = React.useMemo(() => {
+    if (!result) return [];
+    return result.baseline.map((b, i) => ({
+      t: b.t,
+      baselineRw2: b.rw2CurrentAmps,
+      branchRw2: result.branch[i]?.rw2CurrentAmps ?? null,
+      baselineRate: b.bodyRateMagDegS,
+      branchRate: result.branch[i]?.bodyRateMagDegS ?? null,
+    }));
+  }, [result]);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
+        <Modal title="Mission Debrief — Counterfactual Branching">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="button" onClick={onClose} aria-label="Close mission debrief"
+            style={{ border: '1px solid rgba(128,128,128,.4)', borderRadius: 6, padding: '2px 10px', fontSize: 12 }}>
+            Close ✕
+          </button>
+        </div>
+        <p style={{ margin: 0, opacity: 0.85, fontSize: 13 }}>
+          Scenario: <strong>{scenario.title}</strong> · journal: {events.length} event{events.length === 1 ? '' : 's'} ·
+          re-simulated with the deterministic physics engine (no live feeds, no audio). Both timelines run from the fork —
+          the baseline doubles as a checkpoint-fidelity check against the real history.
+        </p>
+
+        {/* ── Fork picker ─────────────────────────────────────────────── */}
+        <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
+          <legend style={{ fontSize: 12, opacity: 0.8 }}>1 · Fork frame</legend>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 13 }}>
+              Mission time (s):
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, history.length - 1)}
+                value={forkIdx}
+                onChange={(e) => setForkIdx(Number(e.target.value))}
+                style={{ marginLeft: 8, verticalAlign: 'middle' }}
+              />
+              <strong style={{ marginLeft: 8 }}>T+{fork ? fork.timeSec.toFixed(0) : '—'}</strong>
+            </label>
+            <label style={{ fontSize: 13 }}>
+              Horizon:
+              <select value={horizonS} onChange={(e) => setHorizonS(Number(e.target.value))} style={{ marginLeft: 8 }}>
+                {HORIZON_OPTIONS_S.map((h) => (
+                  <option key={h} value={h}>{h} s</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </fieldset>
+
+        {/* ── Branch timeline editor ──────────────────────────────────── */}
+        <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
+          <legend style={{ fontSize: 12, opacity: 0.8 }}>2 · Branch timeline (the &quot;what if&quot;)</legend>
+          {rows.length === 0 && (
+            <p style={{ margin: '4px 0 8px', fontSize: 13, opacity: 0.7 }}>
+              Empty branch = &quot;do nothing different&quot; — the real timeline runs for both branch and
+              baseline. Add rows to act differently from the fork (e.g. an earlier wheel switch).
+            </p>
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {rows.map((r) => (
+              <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+                <select value={r.kind} onChange={(e) => updateRow(r.id, { kind: e.target.value as BranchRow['kind'] })}>
+                  <option value="inject">inject fault</option>
+                  <option value="clear">clear all faults</option>
+                  <option value="command">telecommand</option>
+                </select>
+                {r.kind === 'command' ? (
+                  <select value={r.commandName ?? ''} onChange={(e) => updateRow(r.id, { commandName: e.target.value })}>
+                    <option value="" disabled>select command…</option>
+                    {FLIGHT_COMMANDS.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                ) : r.kind === 'inject' ? (
+                  <>
+                    <select value={r.faultType ?? ''} onChange={(e) => updateRow(r.id, { faultType: e.target.value })}>
+                      <option value="" disabled>select fault…</option>
+                      {SUPPORTED_FAULT_TYPES.map((f) => <option key={f} value={f}>{f}</option>)}
+                    </select>
+                    <label>
+                      ×{r.intensity.toFixed(1)}
+                      <input
+                        type="range" min={0.2} max={2} step={0.1} value={r.intensity}
+                        onChange={(e) => updateRow(r.id, { intensity: Number(e.target.value) })}
+                        style={{ marginLeft: 6, verticalAlign: 'middle' }}
+                      />
+                    </label>
+                  </>
+                ) : null}
+                <label>
+                  +{r.offsetSec}s
+                  <input
+                    type="number" min={0} max={horizonS} step={1} value={r.offsetSec}
+                    onChange={(e) => updateRow(r.id, { offsetSec: Math.max(0, Number(e.target.value) || 0) })}
+                    style={{ marginLeft: 4, width: 64 }}
+                  />
+                </label>
+                <label style={{ opacity: r.enabled ? 1 : 0.5 }}>
+                  <input
+                    type="checkbox" checked={r.enabled}
+                    onChange={(e) => updateRow(r.id, { enabled: e.target.checked })}
+                  />{' '}enabled
+                </label>
+                <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}>remove</button>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button type="button" onClick={() => setRows((rs) => [...rs, newRow('inject')])}>+ inject</button>
+            <button type="button" onClick={() => setRows((rs) => [...rs, newRow('clear')])}>+ clear</button>
+            <button type="button" onClick={() => setRows((rs) => [...rs, newRow('command')])}>+ telecommand</button>
+          </div>
+        </fieldset>
+
+        {/* ── Run ─────────────────────────────────────────────────────── */}
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={onRun}
+            disabled={busy || !fork}
+            style={{ padding: '8px 18px', fontWeight: 600 }}
+          >
+            {busy ? 'Simulating…' : '▶ RUN COUNTERFACTUAL'}
+          </button>
+          {result && (
+            <label style={{ fontSize: 13 }}>
+              <input type="checkbox" checked={showBaseline} onChange={(e) => setShowBaseline(e.target.checked)} /> show baseline
+            </label>
+          )}
+        </div>
+
+        {/* ── Results ─────────────────────────────────────────────────── */}
+        {result && (
+          <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
+            <legend style={{ fontSize: 12, opacity: 0.8 }}>
+              3 · Verdict — fork at T+{result.fromMissionTimeSeconds.toFixed(0)} s, horizon {result.horizonSeconds} s
+            </legend>
+            <p style={{ margin: '4px 0 10px', fontSize: 14, fontWeight: 600 }}>{result.summary.verdict}</p>
+            <div style={{ height: 260 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
+                  <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => `T+${v.toFixed(0)}`} />
+                  <YAxis yAxisId="a" tick={{ fontSize: 11 }} width={44} label={{ value: 'A', position: 'insideLeft', fontSize: 11 }} />
+                  <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 11 }} width={56} label={{ value: '°/s', position: 'insideRight', fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{ fontSize: 12 }}
+                    labelFormatter={(v) => `T+${Number(v).toFixed(1)} s`}
+                    formatter={(v, n) => [typeof v === 'number' ? v.toFixed(3) : String(v), String(n)]}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <ReferenceLine yAxisId="a" x={result.fromMissionTimeSeconds} stroke="#888" strokeDasharray="4 4" label={{ value: 'fork', fontSize: 11 }} />
+                  {showBaseline && (
+                    <Line yAxisId="a" type="monotone" dataKey="baselineRw2" name="RW-2 A (real)" dot={false} stroke="#8884d8" strokeWidth={2} />
+                  )}
+                  <Line yAxisId="a" type="monotone" dataKey="branchRw2" name="RW-2 A (branch)" dot={false} stroke="#82ca9d" strokeWidth={2} />
+                  {showBaseline && (
+                    <Line yAxisId="r" type="monotone" dataKey="baselineRate" name="body rate °/s (real)" dot={false} stroke="#c8b7e6" strokeWidth={1.5} strokeDasharray="5 3" />
+                  )}
+                  <Line yAxisId="r" type="monotone" dataKey="branchRate" name="body rate °/s (branch)" dot={false} stroke="#7fd8d8" strokeWidth={1.5} strokeDasharray="5 3" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+            <div style={{ display: 'flex', gap: 18, fontSize: 13, marginTop: 8, flexWrap: 'wrap' }}>
+              <span>Peak RW-2: <strong>{result.summary.peakRw2CurrentAmps.branch.toFixed(2)} A</strong> vs {result.summary.peakRw2CurrentAmps.baseline.toFixed(2)} A</span>
+              <span>Settle: <strong>{result.summary.settleTimeSeconds.branch !== null ? `${result.summary.settleTimeSeconds.branch.toFixed(0)} s` : 'never'}</strong> vs {result.summary.settleTimeSeconds.baseline !== null ? `${result.summary.settleTimeSeconds.baseline.toFixed(0)} s` : 'never'}</span>
+              <span>End SoC: <strong>{result.summary.socAtEndPct.branch.toFixed(1)}%</strong> vs {result.summary.socAtEndPct.baseline.toFixed(1)}%</span>
+            </div>
+          </fieldset>
+        )}
+          </div>
+        </Modal>
+      </div>
+    </div>
+  );
+};

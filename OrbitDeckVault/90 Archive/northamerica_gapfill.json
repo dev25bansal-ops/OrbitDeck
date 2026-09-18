@@ -1,0 +1,161 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "Deep-dive of the closest adjacent player found: Slingshot DST = 'interactive 3D visualization' for monitoring/replay only (no fault-management or rehearsal features on page); Agatha = anomaly detection/characterization, explicitly not response training or FDIR; all Slingshot TRAINING revenue ($27M + $69.2M MENTAT/OTTI) targets Space Force Guardians exclusively, press releases state no commercial participation. No US vendor surfaced offering browser-based 3D FDIR rehearsal to commercial fleets. Caveat: a global negative claim is unfalsifiable; scope wording ('globally') exceeds what any scan can prove — recommend 'we found no... as of Aug 2026' phrasing.",
+   "verdict_from_this_dimension": "SUPPORTED by absence-of-evidence in North America; not provable globally"
+  },
+  {
+   "claim": "C2",
+   "evidence": "Six targeted searches (Semantic Scholar x4 incl. rate-limited retries, arXiv, Bing) failed to locate ANY NASA/ESA source quantifying ~30% operator-error contribution to mission-impacting anomalies. Closest hit: Heinrich, McAndrew & Pretty (2021), 'Human Factors Considerations in Satellite Operation's Human-Computer Interaction Technologies', arXiv:2110.04880 — reviews boredom/complacency/automation-bias risks in satellite ops but contains NO percentages. The attribution to 'NASA/ESA incident reviews' appears unsourced.",
+   "verdict_from_this_dimension": "UNVERIFIED — no primary source found; recommend removing or re-citing the figure"
+  },
+  {
+   "claim": "C3",
+   "evidence": "No operator (Planet, Spire, SES/Intelsat) publishes onboarding-time metrics; no training vendor publishes before/after figures; Semantic Scholar searches for supporting literature were mostly rate-limited. The 6-12mo baseline and 8-10wk post-rehearsal figure have no public corroboration found.",
+   "verdict_from_this_dimension": "UNTESTED this scan — no evidence found either way"
+  },
+  {
+   "claim": "C4",
+   "evidence": "This was a North America scan; India satellite-count projections and Indian ops-team salary benchmarks require an India-market dimension scan (NSIL, Dhruva, Pixxel, Azista, Digantara hiring/market data).",
+   "verdict_from_this_dimension": "OUT OF SCOPE for this dimension — not assessed"
+  },
+  {
+   "claim": "C5",
+   "evidence": "arXiv:2407.04730 (Ruszczak, Kotowski, Evans [ESA], Nalepa; Jun 2024): 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' introduces OPSSAT-AD, an AI-ready public dataset of real OPS-SAT onboard telemetry with ground-truth labels, baselines from 30 ML algorithms, defined splits and metrics. Caveats for OrbitDeck: (a) OPS-SAT mission ENDED 22-23 May 2024 — dataset is static/historical, not a live feed; (b) hosting location (GitHub/Zenodo) not stated on the arXiv page and ESA-AILab/opssat-ad GitHub guess 404'd — pin the exact download URL before relying on it; (c) CubeSat telemetry may transfer imperfectly to GEO/large-fleet FDIR patterns.",
+   "verdict_from_this_dimension": "CONFIRMED with caveats"
+  }
+ ],
+ "dimension": "North America gap-fill scan: Slingshot Aerospace product deep-dive, US commercial constellation operator behavior, STARCOM/OTTI training vendors, flight-sim giant (CAE) space entry, university spaceflight-ops programs",
+ "findings": [
+  {
+   "date_of_info": "2026-08-26 (page live)",
+   "entity": "Slingshot Aerospace — Digital Space Twin (DST)",
+   "relevance_to_orbitdeck": "Confirms the closest 3D-orbital product is visualization/analytics, NOT interactive FDIR rehearsal for commercial fleets. Strengthens C1's narrow form.",
+   "status": "CONFIRMED",
+   "url": "https://www.slingshot.space/product-dst",
+   "what": "Marketed as 'an interactive 3D visualization platform that transforms orbital data into operational understanding' (Space-Track.org toggle + SGSN near-real-time feeds, multi-frame 2D/3D views, GEO behavioral analytics, Seradata-enriched object profiles). Page contains NO fault management, FDIR, anomaly-response rehearsal, simulation-based training, or operator certification features. Audience spans Government & Defense AND Commercial Operators & Enterprise, but use cases are monitoring/conjunction/maneuver-replay."
+  },
+  {
+   "date_of_info": "2026-08-26 (page live)",
+   "entity": "Slingshot Aerospace — Anomaly Analytics (Agatha)",
+   "relevance_to_orbitdeck": "Detection-only. No commercial entity found in this scan selling anomaly-RESPONSE training — supports the white space OrbitDeck targets.",
+   "status": "CONFIRMED",
+   "url": "https://www.slingshot.space/product-agatha",
+   "what": "AI for space-domain anomaly DETECTION & characterization: outlier detection at scale, pattern-of-life modeling, explainable-AI alerts with root-cause hints, API delivery. Explicitly a detection-and-analysis tool — no FDIR execution, no anomaly-response services, no operator training programs. Response remains the operator's job."
+  },
+  {
+   "date_of_info": "2026-08-26 (site-wide check)",
+   "entity": "Slingshot Aerospace — pricing",
+   "relevance_to_orbitdeck": "Sales-led enterprise pricing means no published price anchor; also implies no self-serve/browser product for fleet ops training.",
+   "status": "CONFIRMED",
+   "url": "https://www.slingshot.space/",
+   "what": "NO pricing appears anywhere on homepage, DST, or Agatha pages. Only 'Try Portal free' (portal.slingshot.space) and Contact Sales / Book A Demo CTAs."
+  },
+  {
+   "date_of_info": "2026-01-15 (press release)",
+   "entity": "Slingshot Aerospace — $27M USSF contract (AI-driven training environment)",
+   "relevance_to_orbitdeck": "Slingshot's training business is 100% military wargaming/adversary simulation — zero commercial-fleet fault-management training. Confirms prior scan's HIGH-threat classification is confined to government buyers.",
+   "status": "CONFIRMED",
+   "url": "https://www.slingshot.space/news/slingshot-aerospace-awarded-27-million-space-force-contract-to-power-the-ai-driven-training-environment-for-space-warfare",
+   "what": "$27M U.S. Space Force award (Commercial Solutions Opening, Warfighting Acquisition System; 18 months) to modernize the Operational Test and Training Infrastructure (OTTI) program. Core is TALOS AI (behavior-cloning agent imitating satellite tactics, generating adaptive machine-speed adversaries); STARCOM tested TALOS as force multiplier. Operator-training simulators not explicitly named; commercial fleet operator component: NONE."
+  },
+  {
+   "date_of_info": "2026-07-15 (press release)",
+   "entity": "Slingshot Aerospace — $69.2M USSF MENTAT contract",
+   "relevance_to_orbitdeck": "Largest Slingshot award to date deepens military moat but does NOT enter commercial FDIR training. Threat to OrbitDeck remains adjacency, not head-on competition.",
+   "status": "CONFIRMED",
+   "url": "https://www.slingshot.space/news/slingshot-aerospace-wins-69-2-million-u-s-space-force-contract-to-advance-ai-powered-mission-readiness-for-space-defense",
+   "what": "$69.2M, 4.5-year SBIR Phase III (largest in company history) for MENTAT — AI-powered mission rehearsal and operational training for Guardians defending US/allied interests, built on DST + TALOS, under OTTI. Rehearsal moves into home stations for continuous prep. FDIR training NOT mentioned; commercial operators NOT included (defense-exclusive)."
+  },
+  {
+   "date_of_info": "2026-08-19",
+   "entity": "CACI — USSF training systems modernization",
+   "relevance_to_orbitdeck": "Adds another large integrator competing for USSF training dollars — reinforces that military training budget flows to incumbents, not to commercial-fleet tooling.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/articles/CBMidkFVX3lxTE8zNDNEb3J1NGQ2MnBHVnk3SGpneVhXYlZpZk1pQzd3WXJuNzEzQlVPSkt3NDVIT2l3NW9pQnpUQlladDdqYWdfclBUMUViVkM0Z09rREhBUS1KcWc3X1F4SXBPaDNTdUZTb25DMlY3NkpDWU9JdXfSAXtBVV95cUxNVWVFT1g4WV9ISGc4eE55T3Fsd25BVVp3LW8tdkJrTldOS3FlRjg3OGhXVkdBdV9Fd2RkdkM0VWlSd1I0VmZ0RXdZbkVvR3E3aUFWYkJkeWp3QmlxdzM2MVpNSmlHV3RVRzdaUmxMOHBaaTF4V1VQS2NNRk0?oc=5",
+   "what": "'CACI Wins US Space Force Contract to Modernize Training Systems' (The Defense Post, Aug 19, 2026). Headline-level only; program details/value not extracted (Bing follow-up returned generic CACI corporate pages)."
+  },
+  {
+   "date_of_info": "2026-07-31 (SpaceNews) / 2026-08-03 (A&SF Magazine)",
+   "entity": "USSF NITE-STAR — 15 awardees",
+   "relevance_to_orbitdeck": "The $981M vehicle is now populated; awardee list would reveal whether any vendor overlaps into commercial ops training. Unresolved.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=space+force+training+simulator+contract+2026&hl=en-US&gl=US&ceid=US:en",
+   "what": "'Space Force picks 15 companies for $981 million training range contract' (SpaceNews, Jul 31, 2026); Air & Space Forces Magazine follow-up Aug 3, 2026. Individual awardee names NOT identified in accessible headlines. Related: RFP for Physical Test and Training Range (Mar 26, 2026) and contractor pool for physical/live training (Breaking Defense, Jan 30, 2026)."
+  },
+  {
+   "date_of_info": "2011-02-09 and 2018-01-23",
+   "entity": "SATCOM operator trainer market",
+   "relevance_to_orbitdeck": "Government SATCOM trainer demand exists historically but no active commercial vendor surfaced in 2026 news — the niche between legacy military trainers and commercial fleets looks empty in NA news coverage.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=SATCOM+operator+trainer+simulator&hl=en-US&gl=US&ceid=US:en",
+   "what": "News RSS search surfaced only legacy items: Schriever training simulator debut (af.mil, Feb 2011) and Army first wideband satellite operator training system (army.mil, Jan 2018). No current-generation commercial SATCOM operator-trainer vendor appeared in 2026 news."
+  },
+  {
+   "date_of_info": "2026-08-17 (latest relevant posting date)",
+   "entity": "Planet Labs PBC — fleet ops staffing",
+   "relevance_to_orbitdeck": "Largest US EO fleet staffs ops in-house with zero external training-tool signals. Operators hired per-constellation; no evidence of buying third-party ops training.",
+   "status": "CONFIRMED",
+   "url": "https://boards-api.greenhouse.io/v1/boards/planetlabs/jobs",
+   "what": "Greenhouse board (86 openings total) shows satellite-side roles: 'Senior Missions Manager, Constellation Services' (Berlin, req 804, pub 2026-06-09), 'Senior Satellite Constellation Manager' (UAE, req 1048, pub 2026-08-17), 'Senior Spacecraft Qualification Engineer' (Berlin), plus Flight Dynamics Engineer (SF) and Missions Software engineers (remote US/CA). ZERO roles mentioning training, simulator, or operator development; general careers page lists no such content either."
+  },
+  {
+   "date_of_info": "2026-07-22 (article date)",
+   "entity": "Planet Labs — Planet University",
+   "relevance_to_orbitdeck": "Shows the build-in-house pattern extends even to customer education; nobody in NA commercial ops sells operator FDIR training because big fleets self-train on internal tooling — the gap OrbitDeck must attack is mid-size/new entrants.",
+   "status": "CONFIRMED",
+   "url": "https://www.planet.com/pulse/what-is-planet-university",
+   "what": "Free online learning hub: 100+ on-demand courses on Planet DATA products (PlanetScope, SkySat, Pelican, Tanager, Planetary Variables, remote sensing fundamentals, GIS integrations). Entirely about using imagery/platform — NOT satellite operations, ground systems, or how Planet trains its own mission operators."
+  },
+  {
+   "date_of_info": "2026-08-26 (page live)",
+   "entity": "Spire Global",
+   "relevance_to_orbitdeck": "Spire's answer to ops competence is automation (CMP) and outsourcing (Space Services) — not operator training. Supports thesis that ops automation alone doesn't create trained humans, but also shows big operators avoid formal training products.",
+   "status": "CONFIRMED",
+   "url": "https://spire.com/spireforspace/",
+   "what": "Vertically integrated: designs/builds/operates own constellation, ground stations, software. Constellation Management Platform (CMP) described as 'automating operations, simplifying tasks and enabling direct communication with space assets'; Space Services offers hosted constellations ('deploy your own at maximum speed'). No operator training programs or courses referenced. Careers page: only 'Software and Satellite Operations Quality Assurance Engineer' (Glasgow) touches ops; no training/simulator roles."
+  },
+  {
+   "date_of_info": "2025-07-17 (acquisition close)",
+   "entity": "Intelsat / Maxar fleet ops",
+   "relevance_to_orbitdeck": "Consolidated GEO operator landscape gives no public signal on buy-vs-build for ops training; nothing contradicts C1.",
+   "status": "REPORTED",
+   "url": "https://www.ses.com/press-release/ses-completes-acquisition-intelsat-creating-global-multi-orbit-connectivity",
+   "what": "SES completed Intelsat acquisition Jul 17, 2025 creating combined GEO/MEO operator; Bing search surfaced no operator-training curricula, named Satellite Operations Center facility detail, or training purchases. Maxar satellite-ops team info did not surface."
+  },
+  {
+   "date_of_info": "2025-09-22 (interview) + 2026-08 news sweep",
+   "entity": "CAE (Montreal)",
+   "relevance_to_orbitdeck": "The world's largest training-simulation company shows NO satellite-ops training module in current coverage — validates C1 against the most obvious potential entrant, though CAE would be the fastest follower if it chose to enter.",
+   "status": "CONFIRMED",
+   "url": "https://www.airandspaceforces.com/cae-delivers-next-gen-training-for-the-future-force/",
+   "what": "No space/satellite training module found. A&SF Magazine booth interview (Sep 22, 2025) covers only fighter-aircraft next-gen training architecture, LVC integration, SCARS simulator standardization — zero space content despite the venue. Bing News RSS (Aug 2026): all aviation items (United Denver 40 CAE devices, Mumbai pilot training centre, $258M Army Global 6500 pilot contract, Saab GlobalEye). Targeted CAE-Starlab/Voyager searches returned nothing usable — any historic CAE astronaut-training partnership remains UNVERIFIED after genuine effort."
+  },
+  {
+   "date_of_info": "2026-08-26 (pages live)",
+   "entity": "Embry-Riddle Aeronautical University — Space Operations programs",
+   "relevance_to_orbitdeck": "Pipeline exists (grads to SpaceX/Blue Origin/OneWeb/NASA MCC) but no commercial spinout competing with OrbitDeck; could instead be a partner/validation channel.",
+   "status": "CONFIRMED",
+   "url": "https://erau.edu/degrees/bachelor/space-operations",
+   "what": "B.S. Space Operations confirmed (120 credits, Daytona Beach, Dept of Applied Aviation Sciences; curriculum includes mission operations AND TRAINING, launch licensing, human factors, spacecraft systems evaluation; developed with NASA and FAA-AST input; graduates to SpaceX, Blue Origin, NASA Mission Control, Northrop Grumman, Airbus OneWeb; avg salary $66,667 2023-24). M.S. Space Operations exists at Daytona Beach and Worldwide/Online. NOTE: no program named 'Commercial Space Operations' or 'Spaceflight Operations' currently exists (that URL 404s); NO commercial spinout mentioned on any program page."
+  },
+  {
+   "date_of_info": "2024-06-29 (paper posted)",
+   "entity": "OPSSAT-AD benchmark (ESA OPS-SAT telemetry)",
+   "relevance_to_orbitdeck": "Directly validates C5. Caveats: mission ended 22-23 May 2024 so dataset is static/historical (not live telemetry); hosting location (GitHub/Zenodo) not stated on arXiv page and a guessed repo URL 404'd; Hugging Face search found nothing. It is a single-CubeSat dataset — limited representativity for large-fleet/GEO FDIR.",
+   "status": "CONFIRMED",
+   "url": "https://arxiv.org/abs/2407.04730",
+   "what": "Paper 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' (arXiv:2407.04730, Jun 29 2024; Ruszczak, Kotowski, Evans [ESA], Nalepa) introduces OPSSAT-AD: an AI-ready PUBLIC benchmark of telemetry acquired aboard ESA's OPS-SAT CubeSat, with ground-truth labels, train/test split, quality metrics, and baselines from 30 supervised/unsupervised classic+deep algorithms. Authors note no comparable public labeled satellite-telemetry datasets existed before."
+  },
+  {
+   "date_of_info": "2021 (paper)",
+   "entity": "Human factors in satellite operations literature (claim C2 check)",
+   "relevance_to_orbitdeck": "C2's '~30%, attributed to NASA/ESA incident reviews' found NO matching primary source in six attempts (Semantic Scholar x3 incl. rate-limit retries, arXiv x3, Bing x3). Treat the 30% figure and its attribution as unsupported until a specific NASA/ESA document is cited.",
+   "status": "CONFIRMED",
+   "url": "https://arxiv.org/abs/2110.04880v1",
+   "what": "Heinrich, McAndrew & Pretty (2021), 'Human Factors Considerations in Satellite Operation's Human-Computer Interaction Technologies' (Int'l J. of Managing Information Technology 13:23-43) reviews boredom, complacency, habituation, vigilance, circadian/shift-work, automation bias in satellite ops and calls for mitigating 'catastrophic human error' — but contains NO quantified percentage of anomalies attributable to operator error."
+  }
+ ],
+ "gaps": "(1) C2's ~30% operator-error figure: no NASA/ESA primary source located despite 6+ targeted queries; the concept note should cite a specific mishap-review document (e.g., a named ESA anomaly report or NASA ASAF/NTRS study) or drop the number. (2) The 15 NITE-STAR awardee companies are unnamed in accessible headlines — pulling the SpaceNews/AirAndSpaceFaces article bodies would identify whether any overlaps commercial ops tooling. (3) Slingshot's 'Commercial Operators & Enterprise' solution page exists per nav but /solutions/commercial-operators 404'd — the real path (likely /solutions/commercial or similar) was not found; its content could theoretically mention training ambitions for commercial fleets. (4) CAE: two dedicated searches failed to resurface any Starlab/astronaut-training tie; if the concept note names CAE as a threat/entrant, keep it UNVERIFIED. (5) Semantic Scholar rate-limited (HTTP 429) on 4 of 5 calls, limiting the academic sweep for onboarding-time (C3) evidence. (6) C4 (India 50+ satellites by 2027; INR 2-4 crore/yr team cost) is outside this North America dimension and remains unchecked — needs an India-market scan. (7) DuckDuckGo HTML endpoint CAPTCHA-blocked twice; Bing keyword drift produced several junk result pages (astronomy 'planets', slingshots, percentage calculators), so negative results there are weak evidence. (8) Exact OPSSAT-AD download location (GitHub/Zenodo DOI) still unpinned — arXiv page omits it; needed before OrbitDeck promises hands-on validation against it."
+}

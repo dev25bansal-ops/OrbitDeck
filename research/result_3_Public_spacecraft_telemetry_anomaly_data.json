@@ -1,0 +1,241 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "Verified analogs: NASA Open MCT IS browser-based mission control (Apache-2.0, 'web based mission control framework'); Yamcs (AGPL-3.0) is another browser-capable open-source mission control missing from the dismissal list; STK is desktop COTS since 1989 (Wikipedia); cFS/NOS3/NMF are frameworks/simulators, not FDIR training products; OPS-SAT was a research flight lab, ended May 2024; CesiumJS is just an engine. None of the checked products is a commercial browser-based 3D FDIR/anomaly-response REHEARSAL platform, but absence-of-product cannot be confirmed globally without commercial market scans (largely blocked this session). Recommend rephrasing as 'to our knowledge...' and adding Yamcs to the dismissed-analog list.",
+   "verdict_from_this_dimension": "UNVERIFIED AS AN ABSOLUTE CLAIM (plausible but unproven)"
+  },
+  {
+   "claim": "C2",
+   "evidence": "No NASA or ESA incident review or peer-reviewed study stating '~30% of mission-impacting anomalies stem from operator error' could be located despite searches via Crossref, arXiv API, DataCite, and rate-limited Semantic Scholar/OpenAlex. Real relevant literature EXISTS and should be cited instead: Tafazoli, 'A study of on-orbit spacecraft failures', Acta Astronautica 64 (2009), DOI 10.1016/j.actaastro.2008.07.019 (353 citations; paywalled) and AIAA 2023-4674 'An Analysis of Ground Test and On-Orbit Failures of American Spacecraft'. The 30% figure must either be sourced to a specific document or removed/replaced.",
+   "verdict_from_this_dimension": "UNVERIFIED"
+  },
+  {
+   "claim": "C3",
+   "evidence": "No public source found supporting either the 6-12 month onboarding figure or the 8-10 week post-rehearsal figure. Searches for satellite operations training duration literature were inconclusive (search engines bot-blocked, scholarly APIs rate-limited). Treat as internal estimate until sourced.",
+   "verdict_from_this_dimension": "UNVERIFIED"
+  },
+  {
+   "claim": "C4",
+   "evidence": "Directionally supported: India's space industry was US$9B in 2023 with government-projected rise to US$40-45 billion within 8-10 years (Wikipedia: Space industry of India, accessed 2026-08-25); Pixxel alone is deploying 24 hyperspectral satellites (6 in Jan/Aug 2025, 18 more by 2026). But the specific '50+ private satellites by 2027' count and the 'INR 2-4 crore/year per satellite for a 5-person 24/7 team' cost figure could not be verified in any accessible source (IN-SPACe site is JS-rendered; news sources inaccessible/bot-blocked). Both numbers need sourcing or hedging.",
+   "verdict_from_this_dimension": "PARTIALLY SUPPORTED"
+  },
+  {
+   "claim": "C5",
+   "evidence": "CONFIRMED public OPS-SAT-derived datasets usable for validation: (1) OPSSAT-AD anomaly-detection telemetry benchmark, Zenodo 15108715, CC BY 4.0, uploaded 2024-06-24 (segments.csv + features + notebooks; 30 algorithm baselines; paper arXiv:2407.04730). (2) 'The OPS-SAT case' image/tile datasets: Zenodo 6524750 and 10301862 (both carry CC BY 4.0 in Zenodo metadata; NOTE the Kelvins data page https://kelvins.esa.int/opssat/data/ states CC BY-NC-SA 4.0 - a license discrepancy to resolve before commercial use of the imagery). (3) ESA Anomaly Dataset, Zenodo 15237121 (2025-04-17), annotated telemetry from THREE ESA missions, CC BY 3.0 IGO per record page, ~11.6 GB. Caveat: these are curated benchmark extracts, not a bulk raw-telemetry archive; raw access historically went through the OPS-SAT experimenter program (now opssat.esa.int for follow-on missions).",
+   "verdict_from_this_dimension": "MOSTLY TRUE WITH CAVEATS"
+  }
+ ],
+ "dimension": "Public spacecraft telemetry/anomaly datasets and infrastructure (OPS-SAT, Telemanom SMAP/MSL, Mars Express, cFS/NOS3, agency anomaly databases, NORAD/Space-Track)",
+ "findings": [
+  {
+   "date_of_info": "Page current as of 2026-08-25; end-of-mission announced June 2024",
+   "entity": "ESA OPS-SAT (OPS-SAT-1)",
+   "relevance_to_orbitdeck": "C1 analog and C5 basis. OPS-SAT is dead as a platform; only its datasets live on. Concept note citing OPS-SAT as a competing 'platform' should reference its datasets instead.",
+   "status": "CONFIRMED",
+   "url": "https://www.esa.int/Enabling_Support/Operations/OPS-SAT",
+   "what": "Mission ENDED: came to an end during the night of 22-23 May 2024 (CEST), via atmospheric reentry. Launched 18 December 2019 on Soyuz Fregat with CHEOPS into 515 km polar orbit. Independently corroborated by arXiv:2407.04730 abstract ('has come to an end during the night of 22--23 May 2024')."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "OPS-SAT Space Lab (successor program)",
+   "relevance_to_orbitdeck": "Follow-on program context; experimenter access to telemetry goes through this program, not a public archive.",
+   "status": "CONFIRMED",
+   "url": "https://opssat.esa.int/",
+   "what": "Portal continues with follow-on missions PRETTY, VOLT, ORIOLE. FAQ says the Lab will 'collect telemetry datasets for you or help you collect the data' for accepted experiments - i.e., raw telemetry access is program-gated, not a public bulk download. A 're-entry dataset' tab exists on the OPS-SAT-1 mission page (https://opssat.esa.int/missions/ops-sat-1), but the linked URL currently 404s."
+  },
+  {
+   "date_of_info": "Competition dates fetched 2026-08-25",
+   "entity": "Kelvins 'The OPS-SAT case' competition",
+   "relevance_to_orbitdeck": "C1/C5: it was an image-classification edge-AI challenge, NOT a telemetry anomaly-detection challenge - the concept note mischaracterizes it if it implies anomaly detection.",
+   "status": "CONFIRMED",
+   "url": "https://kelvins.esa.int/opssat/home/",
+   "what": "Data-centric edge-AI competition, ran July 1 to Oct 31, 2022, marked 'The competition is over.' Task: train an assigned, unmutable EfficientNet-Lite0 to classify 200x200 tiles (8 landcover classes: Agricultural, Cloud, Mountain, Natural, River, Sea_Ice, Snow, Water) cropped from 26 raw OPS-SAT onboard-camera Earth images; competitors submitted model PARAMETERS; winners invited to run models on-board in a flight campaign. Final leaderboard top entry 'inovor', quantized score 0.38109281447392784."
+  },
+  {
+   "date_of_info": "Fetched 2026-08-25",
+   "entity": "Kelvins OPS-SAT case DATA LICENSE",
+   "relevance_to_orbitdeck": "CRITICAL for commercial use: if Kelvins page governs, the OPS-SAT case imagery is NON-COMMERCIAL. Resolve discrepancy before using this dataset commercially.",
+   "status": "CONFIRMED",
+   "url": "https://kelvins.esa.int/opssat/data/",
+   "what": "DISCREPANCY FOUND: Kelvins data page states verbatim 'The data for this competition is released under the CC BY-NC-SA 4.0 license.' However the mirrored Zenodo records carry cc-by-4.0 metadata (see next two findings). Two authoritative sources disagree."
+  },
+  {
+   "date_of_info": "Record published 2022-05-18; fetched 2026-08-25",
+   "entity": "Zenodo record 6524750 - 'The OPS-SAT case dataset'",
+   "relevance_to_orbitdeck": "C5: publicly downloadable (ops_sat.zip, 105 MB). License conflict with Kelvins page must be flagged.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/6524750",
+   "what": "Official competition dataset: 26 raw unprocessed PNG Earth images (~2048x1944) + labeled tiles. Zenodo metadata license: CC BY 4.0. DOI 10.5281/zenodo.6524750. File ops_sat.zip 105,349,374 bytes. Communities: esa, esa-act, kelvins."
+  },
+  {
+   "date_of_info": "Record published 2023-12-08; fetched 2026-08-25",
+   "entity": "Zenodo record 10301862 - 'The OPS-SAT case: test dataset'",
+   "relevance_to_orbitdeck": "C5 supplementary validation split, CC BY 4.0 per Zenodo.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/10301862",
+   "what": "Test split: 588 manually-labeled 200x200 PNG patches across the same 8 classes. Zenodo metadata license: CC BY 4.0. DOI 10.5281/zenodo.10301862. File ops_sat_test.zip 25,346,369 bytes."
+  },
+  {
+   "date_of_info": "Checked 2026-08-25",
+   "entity": "Zenodo community 'OPS-SAT' (as claimed in concept note)",
+   "relevance_to_orbitdeck": "Concept note's reference to a 'Zenodo community (OPS-SAT)' is imprecise; point readers to zenodo.org/communities/kelvins and /esa instead.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/api/communities/kelvins",
+   "what": "NO such community exists: Zenodo community API returns 404 for slugs ops-sat, opssat, esa-ops-sat. OPS-SAT records live in the 'Kelvins' community ('Curated datasets released as competition in ESA's Advanced Concepts Team Kelvins platform') and the 'European Space Agency' / 'esa-act' communities."
+  },
+  {
+   "date_of_info": "Dataset published 2024-06-24; fetched 2026-08-25",
+   "entity": "OPSSAT-AD - OPS-SAT telemetry anomaly-detection benchmark",
+   "relevance_to_orbitdeck": "STRONGEST C5 asset: real OPS-SAT telemetry with labels, CC BY 4.0 (commercial use OK with attribution). Use this instead of the image datasets for FDIR-model validation claims.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/15108715",
+   "what": "AI-ready benchmark of REAL OPS-SAT on-board-acquired telemetry with manual anomaly annotations: segments.csv (19 MB raw signals) + dataset.csv (engineered segment features) + generator/modeling notebooks + 30 supervised/unsupervised classic & deep baselines. Zenodo metadata license: CC BY 4.0. Companion paper: arXiv:2407.04730 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' (Ruszczak, Kotowski, Evans, Nalepa et al., published 2024-06-29, verified via arXiv API), which also confirms mission end date 22-23 May 2024."
+  },
+  {
+   "date_of_info": "Record published 2025-04-17; fetched 2026-08-25",
+   "entity": "ESA Anomaly Dataset (ESA Anomaly Detection Benchmark, ESA-ADB)",
+   "relevance_to_orbitdeck": "MAJOR new public resource (postdates typical knowledge cutoffs): largest public labeled satellite-telemetry anomaly corpus; directly supports C5 and provides realistic scenario material for a rehearsal product. CC BY 3.0 IGO permits commercial reuse with attribution; confirm exact license on the record before shipping derivatives.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/15237121",
+   "what": "'First large-scale, real-life satellite telemetry dataset with curated anomaly annotations' from THREE ESA missions (two included in the benchmark). ~11.6 GB total (ESA-Mission1/2/3.zip, 3.7-4.1 GB each). Produced by 18-month ESA-funded consortium: Airbus Defence and Space + KP Labs + ESA/ESOC under the AI for Automation (A2I) Roadmap. License per record page: CC BY 3.0 IGO (open access). Paper: arXiv:2406.17826 'European Space Agency Benchmark for Anomaly Detection in Satellite Telemetry' (submitted 2024-06-25, v2 2025-08-17; authors Kotowski, Haskamp, ... De Canio). Code: github.com/kplabs-pl/ESA-ADB, MIT licensed, 119 stars, active (pushed 2026-07-09); README directs downloads to Zenodo DOI 10.5281/zenodo.12528696."
+  },
+  {
+   "date_of_info": "Repo current 2026-08-25 (last push 2025-01-17)",
+   "entity": "NASA SMAP + MSL Telemanom dataset & code (Hundman et al. 2018)",
+   "relevance_to_orbitdeck": "C5-adjacent: the canonical public spacecraft anomaly dataset; usable for model validation. Data license inherited from JPL release (not explicitly stated beyond repo); mirrors exist (Kaggle patrickfleith/nasa-anomaly-detection-dataset-smap-msl per official README; Hugging Face appleparan/telemanom tagged bsd-3-clause - third-party tag, verify provenance).",
+   "status": "CONFIRMED",
+   "url": "https://github.com/khundman/telemanom",
+   "what": "Code repo (Apache 2.0 - LICENSE.txt verified: 'Copyright (c) 2018, California Institute of Technology... U.S. Government sponsorship acknowledged'; 1186 stars). Wiki documents the data: real, time-anonymized telemetry from SMAP and Curiosity/MSL; values pre-scaled (-1,1); channel IDs anonymized (first letter = type, P=power etc.). Stats table: SMAP 55 unique channels / 69 anomaly sequences / 28 ISAs; MSL 27 channels / 36 sequences / 19 ISAs; TOTALS 82 channels, 105 sequences (62 point / 43 contextual), 47 ISAs, 496,444 telemetry values evaluated. Baseline F0.5: SMAP 0.71, MSL 0.69."
+  },
+  {
+   "date_of_info": "Published 2018-02-13 (arXiv); verified 2026-08-25",
+   "entity": "Hundman et al. 2018 paper",
+   "relevance_to_orbitdeck": "Canonical citation for the SMAP/MSL dataset.",
+   "status": "CONFIRMED",
+   "url": "https://arxiv.org/abs/1802.04431",
+   "what": "'Detecting Spacecraft Anomalies Using LSTMs and Nonparametric Dynamic Thresholding', Kyle Hundman, Valentino Constantinou, Christopher Laporte, Ian Colwell, Tom Soderstrom (NASA JPL), arXiv:1802.04431, KDD 2018. Verified via arXiv API id_list=1802.04431."
+  },
+  {
+   "date_of_info": "Competition dates and rules fetched 2026-08-25",
+   "entity": "Mars Express Power Challenge (dataset + competition)",
+   "relevance_to_orbitdeck": "C5: another public ESA operational-telemetry dataset, CC BY 4.0 (commercially usable). Good for power-subsystem scenario modeling.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/records/6327379",
+   "what": "Kelvins competition ran April 1 - Aug 1, 2016 ('The competition is over'): predict MEX thermal subsystem power consumption from 3 Martian years of real ESOC telemetry (train) + 1 Martian year context (test). Context inputs: SAAF solar aspect angles, DMOP Detailed Mission Operations Plan, FTL flight-dynamics timeline, EVTF events. No cash prize (ESOC visit reimbursed up to EUR 2000). Dataset on Zenodo: record 6327379, 'Mars Express Power Challenge dataset', CC BY 4.0 (verified via API and record page), mars-express-power-3years.zip 153.7 MB, published 2016-04-06, DOI 10.5281/zenodo.6327379. Newer related: 'Mars Express thermal power dataset' Zenodo 6417900, CC BY 4.0, 2022-04-06."
+  },
+  {
+   "date_of_info": "Repo/release state 2026-08-25; latest release v7.0.1 on 2026-05-14",
+   "entity": "NASA cFS (core Flight System)",
+   "relevance_to_orbitdeck": "(d) Dual role confirmed: FREE-COMPETITOR RISK (any startup can assemble a flight-software-ground stack at zero license cost) AND TESTBED (OrbitDeck can integrate against cFS/NOS3 simulations for realistic synthetic telemetry). Apache 2.0 = no copyleft contamination.",
+   "status": "CONFIRMED",
+   "url": "https://github.com/nasa/cfs",
+   "what": "Open-source flight software framework: Apache License 2.0 (LICENSE file verified + GitHub API spdx_id Apache-2.0; 1467 stars). Official GSFC page (etd.gsfc.nasa.gov/capabilities/core-flight-system/): 'platform-independent, reusable software framework', powered 40+ NASA missions incl. Roman Space Telescope; layers PSP/OSAL/cFE; OS support Linux, RTEMS, VxWorks, QNX. README states the open-source release is limited to framework + common apps/libraries/tools; a government-internal 'cFS Gov' variant with extra security/AI/robotics features planned for internal release by October 2026."
+  },
+  {
+   "date_of_info": "Latest release v1_07_05 on 2026-06-30; fetched 2026-08-25",
+   "entity": "NASA NOS3 (NASA Operational Simulator for Space Systems)",
+   "relevance_to_orbitdeck": "(d) Core dual-use finding: NOS3 gives anyone a free full-stack satellite simulator + ground station (Yamcs) + cFS flight stack - a genuine free-competitor threat to simulation-heavy value propositions, but also the ideal free testbed to generate synthetic multi-channel telemetry with injected faults for OrbitDeck demos/validation. Commercial USE is allowed (NOSA grants use/sale rights) but redistribution carries obligations and the no-endorsement clause constrains marketing language.",
+   "status": "CONFIRMED",
+   "url": "https://github.com/nasa/nos3",
+   "what": "Suite from NASA Katherine Johnson IV&V Facility: dev environment, multi-target build, operator interface/ground station, dynamics/environment simulation, hardware models; integrates cFS (and F-Prime configurable). LICENSE verified: NASA OPEN SOURCE AGREEMENT Version 1.3 (NOSA 1.3), GSC-17737-1, 613 stars, actively maintained. NOSA 1.3 grants use/reproduction/distribution/modification/redistribution and sale, BUT requires preserving notices/marking modified code, requests registration, prohibits implying NASA endorsement (clause E), and clause on Modifications requires source availability when distributed (weak-ish copyleft). No ITAR/export-control text found in README or docs. Docs: nos3.readthedocs.io."
+  },
+  {
+   "date_of_info": "License file header 2014-2024; fetched 2026-08-25",
+   "entity": "NASA Open MCT",
+   "relevance_to_orbitdeck": "(C1 dismissed analog) VERIFIED as browser-based and open-source - but it is a telemetry dashboarding FRAMEWORK, not an FDIR rehearsal/training product. Its existence weakens any claim that browser-based ops UIs are novel; novelty must rest specifically on 3D-interactive FDIR rehearsal, which Open MCT does not provide out of the box.",
+   "status": "CONFIRMED",
+   "url": "https://github.com/nasa/openmct",
+   "what": "'A web based mission control framework' (repo description). License: Apache 2.0 (LICENSE.md verified). 13,093 stars."
+  },
+  {
+   "date_of_info": "Article current as of 2026-08-25",
+   "entity": "AGI/Ansys STK (Systems Tool Kit)",
+   "relevance_to_orbitdeck": "(C1 dismissed analog) Confirmed commercial desktop COTS - not browser-native, not a rehearsal-training product. Supports dismissal, though Ansys product pages were Cloudflare-blocked so current product-line details (e.g., newer browser offerings after the Synopsys-Ansys merger) are UNVERIFIED.",
+   "status": "CONFIRMED",
+   "url": "https://en.wikipedia.org/wiki/Systems_Tool_Kit",
+   "what": "Commercial off-the-shelf physics/geometry analysis tool for air/space/defense, developed since 1989 (originally Satellite Tool Kit by Analytical Graphics, now Ansys after acquisition; ansys.com space pages redirect to ansys.synopsys.com and were 403-blocked during research). Desktop Windows heritage; clients incl. NASA, ESA, CNES, DLR, Boeing, ISRO, Lockheed, Northrop, Airbus, US DoD."
+  },
+  {
+   "date_of_info": "Fetched 2026-08-25",
+   "entity": "Bright Ascension",
+   "relevance_to_orbitdeck": "(C1 dismissed analog) Company existence well-known but its CURRENT product capabilities (esp. any browser-based 3D ops/training features) could not be verified this session - do not characterize its offering in the concept note without checking.",
+   "status": "UNVERIFIED",
+   "url": "https://www.brightascension.com/",
+   "what": "UK flight-software/mission-management vendor. Website returned HTTP 403 to automated fetching; product claims could not be verified directly."
+  },
+  {
+   "date_of_info": "License file header 2014-2024; fetched 2026-08-25",
+   "entity": "CesiumJS",
+   "relevance_to_orbitdeck": "(C1 dismissed analog) It is a rendering ENGINE, not a product - correct to dismiss as competitor; it is in fact the natural BUILDING BLOCK for OrbitDeck's own 3D layer (Apache 2.0 allows commercial embedding).",
+   "status": "CONFIRMED",
+   "url": "https://github.com/CesiumGS/cesium",
+   "what": "Open-source 3D geospatial/globe engine, Apache-2.0 (GitHub API), 15,603 stars. Maintained by Cesium GS ecosystem; cesium.com offers commercial ion services separately."
+  },
+  {
+   "date_of_info": "Fetched 2026-08-25",
+   "entity": "Yamcs (open-source mission control) - ADDITIONAL ANALOG not in concept-note list",
+   "relevance_to_orbitdeck": "(C1) Should be added to dismissed-analog list: free browser-accessible operational MCS strengthens need to scope novelty precisely to interactive 3D FDIR rehearsal. AGPL-3.0 means OrbitDeck can run it as separate process/service without licensing its own code, but cannot distribute merged derivative works except under AGPL.",
+   "status": "CONFIRMED",
+   "url": "https://github.com/yamcs/yamcs",
+   "what": "'A framework for mission control' - open-source MCS used operationally (incl. as NOS3's default ground). License: AGPL-3.0 (GitHub API), 302 stars. Browser UI (yamcs-web) ships with it."
+  },
+  {
+   "date_of_info": "Repos current 2026-08-25",
+   "entity": "ESA open-source mission software (SCOS-2000, EGS-CC, NMF)",
+   "relevance_to_orbitdeck": "(C1/'NASA internal OSS' analog) ESA's core MCS (SCOS-2000) and EGS-CC are NOT freely available on GitHub (both 404), so they pose little free-competitor risk; the ESA-PL weak-copyleft family is commercial-usable with source-sharing obligations on modifications.",
+   "status": "CONFIRMED",
+   "url": "https://github.com/esa",
+   "what": "ESA's GitHub org contains CCSDS MO stacks and NanoSat MO Framework (esa/nanosat-mo-framework, 123 stars) plus nmf-mission-ops-sat (OPS-SAT-specific, 24 stars), both licensed 'European Space Agency Public License (ESA-PL) Weak Copyleft - v2.4' (LICENCE.md files verified). ESA-PL grants worldwide royalty-free use/modify/distribute/sell with patent grant, but requires source distribution for distributed Modifications (weak copyleft, external-module carve-outs in 3.2.3). SCOS-2000 and EGS-CC are NOT on public GitHub (404)."
+  },
+  {
+   "date_of_info": "Documentation current as of 2026-08-25",
+   "entity": "Space-Track.org (NORAD catalog / USSPACECOM)",
+   "relevance_to_orbitdeck": "(f) Orbital-context data (ground tracks, pass prediction, constellation visualization) is commercially usable IF basic-tier data is cited properly; avoid building products on CDMs or beyond-basic data without agreement. Registration friction (per-user accounts, renewals) argues for CelesTrak as the programmatic source.",
+   "status": "CONFIRMED",
+   "url": "https://www.space-track.org/documentation",
+   "what": "Free registration-required portal (18th Space Defense Squadron / USSPACECOM): SATCAT, TLE/GP data in OMM/TLE/JSON/CSV, decay predictions, CDMs for owner/operators, 138M+ historical element sets. User Agreement: no transfer of data to another entity WITHOUT prior express approval (10 USC 2274(c)(2)), BUT 'express blanket approval for transfer/redistribution of basic SSA data' = TLEs/OMMs, SATCAT, decay/reentry data, CONDITIONED ON APPROPRIATE CITATION. Public TLEs warned unsuitable for conjunction assessment. Accounts individual, non-transferable, renewable; US Gov may change terms anytime."
+  },
+  {
+   "date_of_info": "Usage policy current 2026-08-25 (endpoints live-tested today)",
+   "entity": "CelesTrak (Dr. T.S. Kelso, 501(c)(3))",
+   "relevance_to_orbitdeck": "(f) Practical recommendation: use CelesTrak (or self-published operator ephemerides) for orbit context rather than reselling Space-Track dumps; respect rate limits (cache aggressively; GP updates every ~2h); plan for OMM/CSV formats as legacy TLE dies.",
+   "status": "CONFIRMED",
+   "url": "https://celestrak.org/usage-policy.php",
+   "what": "Freely accessible SATCAT + GP/TLE data with NO account. Live-verified today: satcat.txt (HTTP 200, 1 MB) and gp.php?CATNR=25544 ISS TLE fetch succeeded. Usage policy is query-etiquette (download only what you need, once per update, stop on non-200, proxy caching for NATs, directory queries max hourly); GP updates every 2 hours. NO explicit commercial-use prohibition and NO explicit redistribution/attribution license terms stated - policy silent on licensing; contact required for clarity. Legacy TLE/fixed-field format being phased out ~mid-July 2026 when catalog numbers exceed 5 digits; CSV/OMM recommended."
+  },
+  {
+   "date_of_info": "Attempted 2026-08-25",
+   "entity": "NASA GSFC spacecraft anomaly database / NASA LLIS",
+   "relevance_to_orbitdeck": "(e) Agency anomaly databases remain effectively closed to the public - this ABSENCE of accessible institutional anomaly data is itself a market argument for OrbitDeck (public benchmarks like ESA-ADB are the only realistic validation corpora). Do not cite GSFC database as an accessible resource.",
+   "status": "UNVERIFIED",
+   "url": "https://llis.nasa.gov/",
+   "what": "No public NASA GSFC spacecraft anomaly database could be verified. NASA's Lessons Learned Information System (llis.nasa.gov) serves only a JS-rendered shell to automated fetches ('Llis'), preventing verification of contents/access restrictions. GSFC's internal anomaly databases (historically curated by GSFC Reliability/ORRA office) are widely reported as internal/government-access; no public URL found. Search engines were bot-blocked this session, limiting discovery."
+  },
+  {
+   "date_of_info": "Crossref metadata retrieved 2026-08-25",
+   "entity": "Literature on spacecraft failure causes (for claim C2)",
+   "relevance_to_orbitdeck": "(C2) These are citable anchors for any human-error statistic; neither abstract yielded a percentage. If the 30% figure cannot be traced to a specific NASA/ESA document, replace or drop it.",
+   "status": "REPORTED",
+   "url": "https://doi.org/10.1016/j.actaastro.2008.07.019",
+   "what": "Two key studies exist but their quantitative cause-breakdowns are paywalled: (1) Tafazoli, 'A study of on-orbit spacecraft failures', Acta Astronautica 64(2-3), 2009, DOI 10.1016/j.actaastro.2008.07.019 (353 citations per Semantic Scholar; abstract unavailable via API). (2) 'An Analysis of Ground Test and On-Orbit Failures of American Spacecraft', AIAA SciTech 2023-4674, DOI 10.2514/6.2023-4674 (abstract unavailable). Neither verifies the '~30% operator error' figure attributed to 'NASA/ESA incident reviews'; no accessible NASA/ESA review stating 30% was found."
+  },
+  {
+   "date_of_info": "Wikipedia current as of 2026-08-25; Pixxel launches through Aug 2025",
+   "entity": "India private-space growth (for claim C4)",
+   "relevance_to_orbitdeck": "(C4) Market-direction claim supportable; the precise '50+' count and the INR 2-4 crore ops-cost figure remain unsourced and should be softened or sourced before publishing.",
+   "status": "REPORTED",
+   "url": "https://en.wikipedia.org/wiki/Space_industry_of_India",
+   "what": "India's space industry: US$9B (2-3% of global) employing 45,000+ in 2023; Government projects growth 4-5x over next 8-10 years to US$40-45 billion, 8% global share target by 2030 (Wikipedia, secondary). Sector opened to private participation June 2020 (IN-SPACe created); IN-SPACe launched Rs 500 crore Technology Adoption Fund (Feb 2025) and Satellite Bus as a Service (Apr 2025); Reuters-cited Rs 10 bln space VC fund (July 2024). Private operators emerging: Pixxel (US-Indian) has 6 Firefly hyperspectral sats launched Jan/Aug 2025 and plans 18 more by 2026 (24 total); Dhruva Space, Digantara, GalaxEye, Manastu, Skyroot (Vikram-1 reached orbit 18 July 2026). '50+ private satellites by 2027': NOT FOUND in accessible sources. INR 2-4 crore/year per satellite ops-team cost: NOT FOUND (no public benchmark)."
+  },
+  {
+   "date_of_info": "Fetched 2026-08-25",
+   "entity": "Hugging Face / Kaggle mirrors of SMAP-MSL data",
+   "relevance_to_orbitdeck": "(b) Convenient distribution channels for SMAP/MSL data; prefer the official repo/Kaggle path for provenance, and note underlying JPL data carries no explicit commercial-use statement (Caltech copyright asserted on code; data anonymized and publicly released since 2018 without known restrictions).",
+   "status": "CONFIRMED",
+   "url": "https://huggingface.co/datasets/appleparan/telemanom",
+   "what": "appleparan/telemanom on HF (tagged bsd-3-clause, parquet, 1439 downloads, lastModified 2026-04-09) mirrors 'NASA SMAP and MSL Spacecraft Anomaly Detection Dataset'; description correctly attributes origin to the 2018 KDD paper and telemanom repo. Official telemanom README instructs downloading via Kaggle dataset patrickfleith/nasa-anomaly-detection-dataset-smap-msl. Third-party mirror tags do not override upstream Caltech/JPL terms."
+  }
+ ],
+ "gaps": "Major gaps and limitations of this research session: (1) The WebSearch tool returned EMPTY results for every query all session, and DuckDuckGo (CAPTCHA), Bing (irrelevant results), Brave (429), Mojeek (403), Startpage, and Marginalia were all unusable or bot-blocked - broad web discovery relied on direct URL fetches, Zenodo/DataCite/Crossref/arXiv APIs, and the GitHub API via authenticated gh CLI. Semantic Scholar was persistently 429-rate-limited; OpenAlex worked early then began returning 429/timeouts. (2) Claim C2 (~30% operator error): no NASA/ESA source found; the two most relevant studies (Tafazoli 2009 Acta Astronautica DOI 10.1016/j.actaastro.2008.07.019; AIAA 2023-4674 DOI 10.2514/6.2023-4674) are paywalled with abstracts unavailable via APIs - a human with library access should read their cause taxonomies before finalizing the number. (3) Claim C3 (onboarding 6-12 months -> 8-10 weeks): zero public sourcing found; likely internal/consulting estimates - treat as assumptions. (4) Claim C4 specifics: IN-SPACe site is JS-rendered and yielded no figures; '50+ private satellites by 2027' and 'INR 2-4 crore/year/satellite ops cost' unverified - Indian trade press (Economic Times, SpaceNews India coverage) needs human review. (5) NASA GSFC anomaly database and NASA LLIS could not be assessed (JS shells/Cloudflare); ESA internal FRACAS/anomaly systems similarly opaque - both treated as non-public. (6) Bright Ascension and Ansys/AGI product pages blocked (403/Cloudflare) - current product capabilities, especially any post-Ansys/Synopsys-merger browser offerings from AGI, unverified. (7) The OPS-SAT reentry-dataset link on opssat.esa.int is currently broken (404 after a 308 redirect); its new location (likely a Zenodo record) could not be confirmed because the Zenodo API began returning 403 Forbidden mid-session (rate limiting) - retry zenodo.org/search?q='OPS-SAT reentry' later. (8) License discrepancy between the Kelvins OPS-SAT-case data page (CC BY-NC-SA 4.0) and Zenodo record metadata (CC BY 4.0) is unresolved - legal review needed before any commercial use of those particular image assets; the telemetry datasets (OPSSAT-AD, ESA Anomaly Dataset) are cleanly CC BY. (9) Exact ESA Anomaly Dataset license string came from the rendered record page (CC BY 3.0 IGO) while the REST API returned license:null - confirm on the record landing page before redistribution. (10) Space-Track's full signed user agreement is behind login; the blanket-redistribution-with-citation term comes from the public documentation page summary - obtain the actual agreement text before relying on it contractually. (11) CelesTrak states no explicit license/redistribution terms at all - commercial redistribution clarity requires contacting Dr. Kelso."
+}

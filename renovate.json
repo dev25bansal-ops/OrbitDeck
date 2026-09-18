@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits"],
+  "rangeStrategy": "bump",
+  "packageRules": [
+    { "description": "Group minor+patch for the web app", "matchPaths": ["src/web/package.json"], "matchUpdateTypes": ["minor", "patch"], "groupName": "web minor+patch" },
+    { "description": "Group minor+patch for the server", "matchPaths": ["src/server/package.json"], "matchUpdateTypes": ["minor", "patch"], "groupName": "server minor+patch" },
+    { "description": "Hold major bumps for manual review (three/R3F/onnxruntime are release-sensitive)", "matchUpdateTypes": ["major"], "dependencyDashboardApproval": true }
+  ],
+  "vulnerabilityAlerts": { "enabled": true },
+  "osvVulnerabilityAlerts": true
+}

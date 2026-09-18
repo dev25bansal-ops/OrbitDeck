@@ -1,0 +1,84 @@
+# W39: canonical runtime scenario source (compiled by src/web/src/scenarios/loader.ts).
+scenario_id: SCN-ADCS-03
+code: ADCS-ST-003
+title: "Primary Star Tracker Optical Lock Loss & Attitude Drift"
+subsystem: adcs
+difficulty: Critical
+summary: >-
+  Stray light or radiation Single-Event Upset (SEU) corrupts Star Tracker #1 pattern
+  matching. Quaternion estimation becomes invalid, causing ADCS to enter open-loop drift.
+  Operator must switch to secondary Star Tracker #2 and issue a software watchdog reset.
+historical_analog: "Deep Space 1 autonomous navigation optical blindness & ESA Mars Express star tracker single-event upsets."
+trigger_time_s: 5
+recommended_telemetry_lookups: [STAR_COUNT, QUATERNION_RESIDUAL, YAW_DRIFT_RATE]
+
+inject:
+  target_component: "star_trackers[1]"
+  fault_type: seu_radiation_bit_flip   # alias → STAR_TRACKER_LOCK_LOSS
+  onset_time_s: 5.0
+  parameters:
+    corrupted_pattern_matching: true
+    tracked_stars_drop_to: 1
+    quaternion_noise_sigma: 0.25
+
+telemetry_signatures:
+  - parameter: ADCS_ST1_TRACKED_STARS
+    nominal_envelope: [12, 20]
+    critical_threshold: 3
+    apid: 0x101
+  - parameter: ADCS_ST1_LOCKED_FLAG
+    expected_nominal: true
+    fault_value: false
+    apid: 0x101
+  - parameter: ADCS_YAW_RATE_DEGS
+    nominal_envelope: [-0.005, 0.005]
+    critical_threshold: 0.05
+    apid: 0x101
+
+steps:
+  - id: step_detect_st
+    phase: detect
+    label: "1. Acknowledge ADCS Star Tracker Loss Alarm"
+    description: >-
+      Notice tracked stars dropping from 18 to 0 on ST-1. Verify invalid quaternion flag in
+      navigation telemetry.
+    action_required: "Acknowledge the ST-1 Loss of Lock alarm."
+    consequences_if_skipped: >-
+      Spacecraft attitude drift will mispoint communication antenna, resulting in loss of
+      signal (LOS).
+    time_limit_s: 40
+  - id: step_switch_st2
+    phase: recover
+    label: "2. Switch Primary Navigation Source to Star Tracker #2"
+    description: >-
+      Command ADCS Kalman filter to ignore ST-1 and designate ST-2 as primary attitude
+      reference.
+    command_snippet: "ADCS_SWITCH_SECONDARY_STAR_TRACKER"
+    action_required: "Execute navigation source transfer command."
+    consequences_if_skipped: "Attitude control algorithms will diverge on corrupted input."
+    time_limit_s: 60
+  - id: step_reset_st1
+    phase: recover
+    label: "3. Uplink Watchdog Reset & Calibration Command to ST-1"
+    description: >-
+      Issue warm reboot to ST-1 processing FPGA to clear memory bit-flips and restore star
+      pattern matching.
+    command_snippet: "ADCS_RESET_STAR_TRACKER(trackerId=1)"
+    action_required: "Execute ST-1 firmware watchdog reset."
+    consequences_if_skipped: "Leaves satellite without attitude sensor redundancy."
+    time_limit_s: 60
+  - id: step_verify_st
+    phase: verify
+    label: "4. Verify Dual Star Tracker Lock & 3D Globe Alignment"
+    description: >-
+      Confirm both Star Trackers report >12 tracked stars, valid quaternions, and attitude
+      error <0.02°.
+    action_required: "Inspect 3D satellite viewport and verify nadir lock restoration."
+    consequences_if_skipped: "Incomplete verification risks secondary lock loss."
+    time_limit_s: 45
+
+success_criteria:
+  - "Navigation switched to ST-2 without attitude divergence"
+  - "ST-1 rebooted and restored to >14 tracked stars"
+  - "Attitude errors bounded < 0.05°"
+  - "Downlink RF link maintained throughout sequence"

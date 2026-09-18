@@ -1,0 +1,340 @@
+/**
+ * ADV-01: deterministic counterfactual branching ("what-if" time travel).
+ *
+ * A branch twin is instantiated headless (no live feeds, no ticker, no audio),
+ * seeded from a FULL checkpoint reconstructed for a history frame, then
+ * fast-forwarded along a command timeline. Because the physics is pure apart
+ * from wall-clock (Mulberry32 replay contract — RNG is a pure function of
+ * mission time, SGP4 derives from epoch + missionTimeSeconds), two timelines
+ * that differ only in their event lists produce bit-comparable trajectories.
+ *
+ * Checkpoint reconstruction is EVENT-BASED: the store records every mutation
+ * (inject/clear/command) with its mission time, so the fault state at any
+ * history frame is recomputed by replaying that record. This keeps the design
+ * transport-independent (worker, main-thread, and tests all behave
+ * identically) at the cost of two documented approximations:
+ *   - event phase accuracy ±0.1 s (one tick),
+ *   - staleHealthPenalty resets to 0 at the fork (health reads slightly
+ *     optimistic right after a mid-run clear; does not affect fault ramps),
+ *   - events strictly BEFORE the fork are replayed into the fork CHECKPOINT
+ *     (fault anchors, load-shed/purge flags); events AT the fork are applied
+ *     by the post-fork timeline — but the fork STATE is still the real frame
+ *     — physics that diverged before the fork is not re-simulated.
+ *     Post-fork divergence is exact; pre-fork divergence understates the
+ *     branch's head start. The baseline timeline re-simulates the recorded
+ *     events from the same fork frame, so branch-vs-baseline VERDICTS are
+ *     exact comparisons on identical physics (baseline-vs-recorded-history
+ *     is a qualitative sanity check, not a bit-exact assertion — the live
+ *     run's history is sampled at 1 Hz and its events at ±0.1 s phase).
+ */
+import { SatelliteDigitalTwin, TwinCheckpoint } from './physicsEngine';
+import type { SatelliteState } from '../types/satellite';
+
+/** A recorded (or proposed) mutation on the mission timeline. */
+export interface BranchEvent {
+  /** Mission time (s) at which the mutation was applied / should apply. */
+  atMissionTimeSeconds: number;
+  kind: 'inject' | 'clear' | 'command';
+  faultType?: string;
+  intensity?: number;
+  commandName?: string;
+  parameters?: Record<string, unknown>;
+  /** Human-readable actor/source (rendered on the debrief timeline). */
+  label: string;
+}
+
+/** A journal-recorded mutation (twinStore's chronological run history).
+ *  Structurally a BranchEvent (assignable wherever timelines are consumed)
+ *  plus the bookkeeping the store stamps at record time. */
+export interface MissionEvent extends BranchEvent {
+  /** Store-unique sequence number (insertion order). */
+  seq: number;
+  /** Wall-clock stamp (ms) — provenance only, never drives the physics. */
+  wallClockMs: number;
+}
+
+/** One sampled comparison point (branch and/or baseline). */
+export interface BranchSeriesPoint {
+  /** Mission time (s) — absolute, same clock as history frames. */
+  t: number;
+  rw2CurrentAmps: number;
+  bodyRateMagDegS: number;
+  batterySocPct: number;
+  globalHealth: number;
+}
+
+export interface BranchSummary {
+  peakRw2CurrentAmps: { branch: number; baseline: number };
+  /** First time body rates settle < 0.005 °/s (sustained 3 samples); null = never within horizon. */
+  settleTimeSeconds: { branch: number | null; baseline: number | null };
+  socAtEndPct: { branch: number; baseline: number };
+  verdict: string;
+}
+
+export interface BranchResult {
+  fromMissionTimeSeconds: number;
+  horizonSeconds: number;
+  /** Re-simulated baseline (validates checkpoint fidelity against real history). */
+  baseline: BranchSeriesPoint[];
+  /** The counterfactual timeline. */
+  branch: BranchSeriesPoint[];
+  baselineEvents: BranchEvent[];
+  branchEvents: BranchEvent[];
+  summary: BranchSummary;
+}
+
+const STEP_S = 0.1;
+const SAMPLE_EVERY_N_STEPS = 10; // 1 Hz comparison series
+const SETTLE_THRESHOLD_DEG_S = 0.005;
+const SETTLE_SUSTAIN_SAMPLES = 3;
+
+function bodyRateMag(s: SatelliteState): number {
+  const r = s.attitude.ratesDegS;
+  return Math.hypot(r[0] ?? 0, r[1] ?? 0, r[2] ?? 0);
+}
+
+function rw2Current(s: SatelliteState): number {
+  return s.reactionWheels.find((w) => w.id === 2)?.currentDrawAmps ?? 0;
+}
+
+function sample(t: number, s: SatelliteState): BranchSeriesPoint {
+  return {
+    t,
+    rw2CurrentAmps: rw2Current(s),
+    bodyRateMagDegS: bodyRateMag(s),
+    batterySocPct: s.battery.stateOfChargePct,
+    globalHealth: s.globalHealth,
+  };
+}
+
+/** Commands whose engine effect clears faults (physicsEngine.executeCommand
+ *  calls clearFault internally). Checkpoint reconstruction must treat them as
+ *  clears, or the fork keeps re-ramping a fault the real run had resolved. */
+const CLEARING_COMMANDS: Record<string, string[]> = {
+  ADCS_SWITCH_WHEEL_SPARE: ['RW2_BEARING_DEGRADATION'],
+  EPS_ISOLATE_BATTERY_CELL: ['BATTERY_CELL2_THERMAL_RUNAWAY'],
+  ADCS_RESET_STAR_TRACKER: ['STAR_TRACKER_LOCK_LOSS'],
+  ADCS_SWITCH_SECONDARY_STAR_TRACKER: ['STAR_TRACKER_LOCK_LOSS'],
+  PROPULSION_PURGE_VALVE: ['PROPULSION_OVERPRESSURE'],
+};
+
+/** Shedding on/off pairs and the purge magnitude — derived from the ENGINE's
+ *  own handling (physicsEngine.executeCommand) so reconstruction cannot drift
+ *  from the real command semantics. */
+const SHED_ON_COMMANDS = new Set(['EPS_ENABLE_EMERGENCY_SHEDDING', 'EPS_SHED_NONESSENTIAL_LOADS']);
+const SHED_OFF_COMMANDS = new Set(['EPS_DISABLE_EMERGENCY_SHEDDING', 'EPS_RESTORE_PAYLOAD_POWER']);
+const PURGE_RELIEF_PER_COMMAND_BAR = 1.5; // physicsEngine: propulsionPurgeReliefBar += 1.5
+
+/**
+ * Reconstruct the twin's fault-state at a history frame by replaying recorded
+ * events (see module doc). Faults injected before the frame and not cleared
+ * by it stay active with their ORIGINAL mission-time anchor, so ramps continue
+ * from their real phase instead of restarting.
+ */
+export function reconstructCheckpoint(
+  frameState: SatelliteState,
+  events: BranchEvent[],
+  atMissionTimeSeconds: number
+): TwinCheckpoint {
+  const active: TwinCheckpoint['activeFaults'] = [];
+  let loadSheddingActive = false;
+  let purgeRelief = 0;
+  const sorted = [...events].sort((a, b) => a.atMissionTimeSeconds - b.atMissionTimeSeconds);
+  for (const e of sorted) {
+    // STRICTLY before the fork: at-fork events belong to the post-fork
+    // timeline (they are the operator's "switch NOW" semantics), so folding
+    // them here too would double-apply them.
+    if (e.atMissionTimeSeconds >= atMissionTimeSeconds - 1e-9) break;
+    if (e.kind === 'inject' && e.faultType) {
+      const existing = active.find((f) => f.type === e.faultType);
+      if (existing) {
+        existing.intensity = e.intensity ?? existing.intensity;
+        existing.startMissionTime = e.atMissionTimeSeconds;
+      } else {
+        active.push({
+          type: e.faultType,
+          intensity: e.intensity ?? 1.0,
+          startTime: frameState.timestamp - (atMissionTimeSeconds - e.atMissionTimeSeconds) * 1000,
+          startMissionTime: e.atMissionTimeSeconds,
+        });
+      }
+    } else if (e.kind === 'clear') {
+      active.length = 0;
+    } else if (e.kind === 'command' && e.commandName) {
+      // Engine-faithful command semantics (see the tables above).
+      const cleared = CLEARING_COMMANDS[e.commandName];
+      if (cleared) {
+        for (const faultType of cleared) {
+          const idx = active.findIndex((f) => f.type === faultType);
+          if (idx >= 0) active.splice(idx, 1);
+        }
+      }
+      if (e.commandName === 'PROPULSION_PURGE_VALVE') {
+        // Engine semantics: the purge vents 1.5 bar; from the nominal-ish
+        // manifold that drops pressure ≤ the 21 bar threshold, the engine
+        // then CLEARS the fault and resets accumulated relief to 0 — model
+        // the clear+reset atomically, exactly as executeCommand does.
+        purgeRelief += PURGE_RELIEF_PER_COMMAND_BAR;
+        const clearedOverpressure = (cleared ?? []).includes('PROPULSION_OVERPRESSURE')
+          && active.every((f) => f.type !== 'PROPULSION_OVERPRESSURE');
+        if (clearedOverpressure) purgeRelief = 0;
+      }
+      if (SHED_ON_COMMANDS.has(e.commandName)) loadSheddingActive = true;
+      if (SHED_OFF_COMMANDS.has(e.commandName)) loadSheddingActive = false;
+    }
+  }
+  return {
+    state: structuredClone(frameState),
+    activeFaults: active,
+    alarmSequenceId: 0, // branch alarm ids never surface as live alarms
+    staleHealthPenalty: 0, // documented approximation
+    loadSheddingActive,
+    propulsionPurgeReliefBar: purgeRelief,
+  };
+}
+
+function firstSettleTime(series: BranchSeriesPoint[]): number | null {
+  let streak = 0;
+  for (const p of series) {
+    streak = p.bodyRateMagDegS < SETTLE_THRESHOLD_DEG_S ? streak + 1 : 0;
+    if (streak >= SETTLE_SUSTAIN_SAMPLES) {
+      return series[Math.max(0, series.indexOf(p) - (SETTLE_SUSTAIN_SAMPLES - 1))].t;
+    }
+  }
+  return null;
+}
+
+/** Run one timeline forward from a checkpoint. The branch twin is SILENT
+ *  (twin-scoped flag — the live console's audio is never muted, even on the
+ *  main-thread fallback path). */
+function simulateTimeline(
+  checkpoint: TwinCheckpoint,
+  missionStartMs: number,
+  events: BranchEvent[],
+  horizonSeconds: number
+): BranchSeriesPoint[] {
+  const twin = new SatelliteDigitalTwin(checkpoint.state.spacecraftModel, {
+    missionStartMs,
+    enableLiveFeeds: false,
+  });
+  twin.silent = true;
+  twin.restoreCheckpoint(checkpoint);
+  const sorted = [...events].sort((a, b) => a.atMissionTimeSeconds - b.atMissionTimeSeconds);
+  let pointer = 0;
+  const startT = checkpoint.state.missionTimeSeconds;
+  const steps = Math.ceil(horizonSeconds / STEP_S);
+  const series: BranchSeriesPoint[] = [];
+  for (let i = 0; i < steps; i++) {
+    const t = startT + i * STEP_S;
+    while (pointer < sorted.length && sorted[pointer].atMissionTimeSeconds <= t + 1e-9) {
+      const e = sorted[pointer++];
+      if (e.kind === 'inject' && e.faultType) twin.injectFault(e.faultType, e.intensity ?? 1.0);
+      else if (e.kind === 'clear') twin.clearAllFaults();
+      else if (e.kind === 'command' && e.commandName) twin.executeCommand(e.commandName, e.parameters ?? {});
+    }
+    const s = twin.update(STEP_S);
+    if (i % SAMPLE_EVERY_N_STEPS === 0) series.push(sample(t, s));
+  }
+  twin.destroy();
+  return series;
+}
+
+export interface CounterfactualRequest {
+  /** Full state at the fork frame (from the store's 1 Hz history). */
+  frameState: SatelliteState;
+  /** Epoch of the recorded run (derived: frameState.timestamp − t·1000). */
+  missionStartMs: number;
+  /** The REAL timeline up to and including the fork (baseline continues from it). */
+  baselineEvents: BranchEvent[];
+  /** The counterfactual timeline (baseline events kept/dropped + new ones). */
+  branchEvents: BranchEvent[];
+  horizonSeconds: number;
+}
+
+export function runCounterfactual(req: CounterfactualRequest): BranchResult {
+  const forkT = req.frameState.missionTimeSeconds;
+  const baselineCp = reconstructCheckpoint(req.frameState, req.baselineEvents, forkT);
+  const branchCp = reconstructCheckpoint(req.frameState, req.branchEvents, forkT);
+
+  // Event partition (complete + disjoint with the checkpoint reconstruction):
+  //   atMissionTimeSeconds <  forkT → folded into the fork checkpoint
+  //   atMissionTimeSeconds >= forkT → applied by the post-fork timeline
+  // (a strict `>` here would silently DROP at-fork events — the whole point
+  // of "act at the fork").
+  const atOrAfterFork = (e: BranchEvent) => e.atMissionTimeSeconds >= forkT - 1e-9;
+  const baseline = simulateTimeline(baselineCp, req.missionStartMs, req.baselineEvents.filter(atOrAfterFork), req.horizonSeconds);
+  const branch = simulateTimeline(branchCp, req.missionStartMs, req.branchEvents.filter(atOrAfterFork), req.horizonSeconds);
+
+  const peak = (s: BranchSeriesPoint[]) => s.reduce((m, p) => Math.max(m, p.rw2CurrentAmps), 0);
+  const endSoc = (s: BranchSeriesPoint[]) => s.length ? s[s.length - 1].batterySocPct : 0;
+  const settleB = firstSettleTime(branch);
+  const settleBase = firstSettleTime(baseline);
+
+  const dPeak = peak(branch) - peak(baseline);
+  const parts: string[] = [];
+  parts.push(`peak RW-2 current ${peak(branch).toFixed(2)} A vs ${peak(baseline).toFixed(2)} A baseline (${dPeak <= 0 ? '−' : '+'}${Math.abs(dPeak).toFixed(2)} A)`);
+  if (settleB !== null && settleBase !== null) {
+    const d = settleB - settleBase;
+    parts.push(`body rates settle ${settleB.toFixed(0)} s vs ${settleBase.toFixed(0)} s (${d <= 0 ? `${Math.abs(d).toFixed(0)} s sooner` : `${d.toFixed(0)} s later`})`);
+  } else if (settleB === null && settleBase !== null) {
+    parts.push('branch never settles within the horizon');
+  } else if (settleB !== null && settleBase === null) {
+    parts.push('branch settles within the horizon where the baseline does not');
+  }
+  const dSoc = endSoc(branch) - endSoc(baseline);
+  parts.push(`end-of-horizon SoC ${endSoc(branch).toFixed(1)}% vs ${endSoc(baseline).toFixed(1)}% (${dSoc >= 0 ? '+' : '−'}${Math.abs(dSoc).toFixed(1)} pts)`);
+
+  return {
+    fromMissionTimeSeconds: forkT,
+    horizonSeconds: req.horizonSeconds,
+    baseline,
+    branch,
+    baselineEvents: req.baselineEvents,
+    branchEvents: req.branchEvents,
+    summary: {
+      peakRw2CurrentAmps: { branch: peak(branch), baseline: peak(baseline) },
+      settleTimeSeconds: { branch: settleB, baseline: settleBase },
+      socAtEndPct: { branch: endSoc(branch), baseline: endSoc(baseline) },
+      verdict: parts.join(' · '),
+    },
+  };
+}
+
+/**
+ * ADV-01: async branch run for the debrief UI. Prefers a ONE-OFF physics
+ * worker (spawned per run) so the multi-thousand-tick simulation — plus the
+ * worker module's first compilation — never blocks the main thread (measured
+ * live: ~20 s frozen without this; the unit-test environment falls back to
+ * the synchronous path since jsdom has no Worker).
+ */
+export async function runCounterfactualAsync(req: CounterfactualRequest): Promise<BranchResult> {
+  if (typeof Worker === 'undefined') return runCounterfactual(req);
+  try {
+    return await new Promise<BranchResult>((resolve, reject) => {
+      const worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
+      const timeout = window.setTimeout(() => {
+        worker.terminate();
+        reject(new Error('Branch simulation timed out'));
+      }, 60_000);
+      worker.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as { type: string; ok?: boolean; result?: BranchResult; error?: string };
+        if (msg.type === 'result') {
+          window.clearTimeout(timeout);
+          worker.terminate();
+          if (msg.ok && msg.result) resolve(msg.result);
+          else reject(new Error(msg.error ?? 'Branch simulation failed'));
+        }
+      };
+      worker.onerror = (e) => {
+        window.clearTimeout(timeout);
+        worker.terminate();
+        reject(new Error(e.message || 'Branch worker failed to start'));
+      };
+      worker.postMessage({ type: 'branch', id: 1, request: req });
+    });
+  } catch {
+    // Worker spawn failure (dev cold-start race etc.) — degrade to the sync
+    // run rather than failing the debrief.
+    return runCounterfactual(req);
+  }
+}

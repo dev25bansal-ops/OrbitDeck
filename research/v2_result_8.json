@@ -1,0 +1,209 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "Across ~40 targeted fetches (ESA, NASA, vendor sites, Google News RSS across 12 query formulations, arXiv, GitHub), no product combining browser-based delivery + 3D interactivity + FDR/anomaly-response rehearsal for commercial/private satellite operators surfaced. Closest adjacencies that a reviewer could cite against C1: Slingshot Digital Space Twin (interactive 3D orbital environment 'built for operators, analysts, and educators' slingshot.space/product-talos) and TALOS (ops decision-support/training, Space Force-funded, defense-oriented, not browser FDIR rehearsal for private operators); DiSTI VE Studio (a platform with which one COULD commission such a system - custom services, not a product); ESA Academy anomaly simulation (classroom, students only); Telesat Lightspeed Network Emulator (network emulation, not FDR rehearsal). None matches the claim's exact scope.",
+   "verdict_from_this_dimension": "SUPPORTED-NOT-CONTRADICTED (absence of evidence, not proof): audit found no counter-example; nearest adjacencies are Slingshot Digital Space Twin/TALOS (interactive 3D + AI space-ops training, but defense/government-focused, maneuver/wargame-oriented, not browser-delivered FDR rehearsal for private operators) and DiSTI VE Studio (custom-build VR platform, no off-the-shelf satellite-ground-ops FDR product)"
+  },
+  {
+   "claim": "C2",
+   "evidence": "No NASA/ESA incident-review document stating ~30% operator-error contribution was encountered during this audit. This figure needs a separate primary-source check (e.g., ESA mishap reports, NASA lessons-learned databases) before use.",
+   "verdict_from_this_dimension": "NOT ASSESSED / UNVERIFIED from this dimension"
+  },
+  {
+   "claim": "C3",
+   "evidence": "Nothing fetched substantiates or refutes either figure. The only related observation: ESA Academy teaches spacecraft operations fundamentals to students in 1 week (Ladybird course), indicating compressed instruction is feasible for basics, but that is not evidence about professional-operator onboarding timelines.",
+   "verdict_from_this_dimension": "UNVERIFIED from this dimension"
+  },
+  {
+   "claim": "C4",
+   "evidence": "No source confirming '50+ private satellites by 2027' nor any Indian ops-team salary benchmarks were retrieved. Dhruva Space Polar Access-1 programme (10 university missions on PSLV, Jan 2026 headlines) shows a growing pipeline of Indian satellites whose operators would need training, consistent with the claimed direction but not quantifying it.",
+   "verdict_from_this_dimension": "UNVERIFIED from this dimension (India market figures outside this audit's scope)"
+  },
+  {
+   "claim": "C5",
+   "evidence": "github.com/kplabs-pl/OPS-SAT-AD README (fetched): 'Code of the OPS-SAT benchmark for detecting anomalies in satellite telemetry'; dataset hosted at https://doi.org/10.5281/zenodo.12588359 ('DATASET: OPSSAT-AD - anomaly detection dataset for satellite telemetry'); companion paper Scientific Data, DOI 10.1038/s41597-025-05035-3, benchmarking 30 supervised/unsupervised models; Nature news item 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' (29 Apr 2025). ESA ops page confirms mission end 22-23 May 2024 and points to OPS-SAT Space Lab for gathered data. Caveat: what is cleanly public is the curated AD benchmark; blanket 'all telemetry publicly available' should be softened to 'curated public benchmark dataset'.",
+   "verdict_from_this_dimension": "CONFIRMED"
+  }
+ ],
+ "dimension": "XR/VR training in the space domain (astronaut vs. mission-control/ground-segment), competitor scan relevant to OrbitDeck's browser-based 3D satellite-operations FDR/FDIR rehearsal concept",
+ "findings": [
+  {
+   "date_of_info": "archived snapshot 2026-06-10 (site currently returns 503)",
+   "entity": "ESA Nebula (lead from prior run)",
+   "relevance_to_orbitdeck": "The prior run's lead conflated two distinct ESA things. Neither is a commercial XR training product; 'Nebula' is a publications library, not a VR mission-control room. Removes one phantom competitor.",
+   "status": "CONFIRMED",
+   "url": "https://nebula.esa.int/",
+   "what": "'Nebula' is NOT a VR training product: nebula.esa.int is the 'Nebula Public Library - the knowledge bank of ESA's R&D programmes' (TDE/GSTP/Discovery project database). Verified via Wayback capture of the live site."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched); project announced Jun 2022",
+   "entity": "ESA Virtual Mission Control Room (VMCR)",
+   "relevance_to_orbitdeck": "Closest academic relative of OrbitDeck: XR aimed at the mission-control environment (ground segment), not astronaut training. But it is a funded early-stage study, not a commercial product; detailed description is login-gated on OSIP.",
+   "status": "REPORTED",
+   "url": "https://www.esa.int/Enabling_Support/Preparing_for_the_Future/Discovery_and_Preparation/The_Discovery_Campaign_on_extended_realities_XR",
+   "what": "The real 'VMCR' is 'The Virtual Mission Control Room (VMCR)', an ESA OSIP Discovery-Campaign XR project by Julius Maximilian University of Würzburg, listed among 8 funded ideas ('design a virtual mission control room'; image caption 'A virtual mission control room'). Article URL confirmed live; idea details require OSIP login."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched)",
+   "entity": "ESA Discovery Campaign on extended realities (XR)",
+   "relevance_to_orbitdeck": "Shows ESA treats XR-for-operations as R&D experiments, not operational commercial tooling; also names Ilmenau TU 'Digital Twins of Humans for Space Operations with XR telepresence' including 'monitoring in mission control'.",
+   "status": "CONFIRMED",
+   "url": "https://www.esa.int/Enabling_Support/Preparing_for_the_Future/Discovery_and_Preparation/The_Discovery_Campaign_on_extended_realities_XR",
+   "what": "Lists the OSIP 'New ideas to make XR a reality' portfolio: Mars Xlab (Sirin Orbital Systems), VMCR (Würzburg), X-aRm exoskeleton (Space Applications Services), lightfield teleoperation (VTT), audiovisual feedback for spacewalks (Ilmenau), underwater VR astronaut training (Würzburg), XR human digital twins for space operations (Ilmenau), haptics project."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched)",
+   "entity": "ESA sci-fi-inspired XR announcement",
+   "relevance_to_orbitdeck": "Confirms VMCR exists as an ESA-funded concept targeting mission-control work ('operate distant missions'), i.e., ground-segment direction, but explicitly R&D-stage.",
+   "status": "CONFIRMED",
+   "url": "https://www.esa.int/Enabling_Support/Preparing_for_the_Future/Discovery_and_Preparation/ESA_brings_sci-fi-inspired_extended_reality_to_space",
+   "what": "ESA frames XR around four applications: 'training, maintenance, design, and telepresence'; projects will 'design a virtual mission control room' and improve ability 'to operate instruments and rovers remotely'."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched); centre established 2026",
+   "entity": "ESA Extended Reality Competence Centre (XR-CC)",
+   "relevance_to_orbitdeck": "ESA's XR effort concentrates on astronaut training and engineering collaboration; no commercial satellite ground-ops FDR offering emerges from it.",
+   "status": "CONFIRMED",
+   "url": "https://www.esa.int/Enabling_Support/Space_Engineering_Technology/ESA_Extended_Reality_Competence_Centre",
+   "what": "Established 2026 as ESA's focal point for XR (VR/AR/MR); runs ESA XR Conference, XR Education, releases the ESA XR Plugin (Unreal Engine + OpenXR) with 'realistic physics, multiplayer collaboration... interactive procedures'."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched; article May 2026)",
+   "entity": "ESA XR Lab / Extended Reality at ESA",
+   "relevance_to_orbitdeck": "Direct confirmation that institutional XR training investment flows to crew/in-space ops, NOT to satellite ground-control personnel - supports the gap OrbitDeck claims.",
+   "status": "CONFIRMED",
+   "url": "https://www.esa.int/Enabling_Support/Space_Engineering_Technology/Extended_Reality_at_ESA_opens_new_pathways_for_space_exploration",
+   "what": "XR usage 'to support training, enhance operations, improve simulation environments': XR Lab at the European Astronaut Centre builds immersive astronaut trainings (ISS layout, robotic arm, spacewalks); Mixed Reality Facility for ISS; ESA XR Universe pilot for design reviews and EO decision-making. Mission control/ground segment NOT explicitly mentioned."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched)",
+   "entity": "DiSTI Corporation - space solutions",
+   "relevance_to_orbitdeck": "Confirmed real and space-active, but its space training is vehicle/avionics/maintenance VR, not satellite ground-ops FDIR rehearsal; 'Ground Telemetry' is the sole nod toward ground segment. A potential bespoke-build competitor, not an off-the-shelf rival.",
+   "status": "CONFIRMED",
+   "url": "https://www.disti.com/marketing-solutions/space/",
+   "what": "DiSTI markets GL Studio ('dozens different space related production programs', MARS500 to 'ARTEMIS Gateway', lunar landing sims, 'ground telemetry') and VE Studio VMT ('immersive augmented and virtual reality space training solutions'), FAQ: trainees 'interact with high-fidelity 3D procedures in an immersive, interactive environment'."
+  },
+  {
+   "date_of_info": "news items dated 2021-06-11, 2025-12-17, 2026-01-07",
+   "entity": "PaleBlue (lead from prior run)",
+   "relevance_to_orbitdeck": "Company confirmed alive and shipping VR training, but zero satellite ground-ops footprint found; does NOT compete in the space domain.",
+   "status": "CONFIRMED",
+   "url": "https://news.google.com/rss/search?q=PaleBlue+simulation+space+OR+satellite&hl=en-US&gl=US&ceid=US:en",
+   "what": "PaleBlue is a VR simulation-training vendor active in OIL & GAS and MARITIME: Neptune Energy VR pilot 'for Astronauts on Gjøa Platform' (Energy Industry Review, Jun 2021 - offshore theme, not actual astronauts), ROV Simulator for the French Navy (Dec 2025), Aramco MoU for digital workforce training (Jan 2026). No space/satellite offerings found in news feed; paleblue.com rendered empty to fetches."
+  },
+  {
+   "date_of_info": "searched 2026-08-26",
+   "entity": "S.T.A.R.S. VR (lead from prior run)",
+   "relevance_to_orbitdeck": "Dead lead. Possible garble of Boeing 'Starline-VR' (Starliner VR astronaut training, collectSPACE Jun 2020) or of STARCOM/STAR-related US Space Force training ranges; neither matches a product called S.T.A.R.S. VR.",
+   "status": "UNVERIFIED",
+   "url": "https://news.google.com/rss/search?q=%22S.T.A.R.S.%22+VR+space+training&hl=en-US&gl=US&ceid=US:en",
+   "what": "No entity named 'S.T.A.R.S. VR' in the space-training domain could be identified. Google News queries returned nothing matching; Bing returned unrelated results."
+  },
+  {
+   "date_of_info": "searched 2026-08-26",
+   "entity": "CyberRTS (lead from prior run)",
+   "relevance_to_orbitdeck": "Dead lead; likely confusion with Apollo CyberRT middleware or with RTS-style orbital wargames coverage (e.g., Slingshot 'AI adversaries for orbital wargames'). No such company/product verified.",
+   "status": "UNVERIFIED",
+   "url": "https://api.github.com/search/repositories?q=CyberRTS&per_page=10",
+   "what": "No 'CyberRTS' space-simulation entity found. Google News feed empty; GitHub hits are all Apollo CyberRT (autonomous-driving middleware), unrelated."
+  },
+  {
+   "date_of_info": "article 2025-03-05 (exercise fall 2024)",
+   "entity": "NASA JSC VR capability (Prototype Immersive Technology lab)",
+   "relevance_to_orbitdeck": "As suspected, this is INTERNAL government astronaut/EVA training - not a commercial offering, and not ground-segment training. Confirms the astronaut-vs-ground-ops distinction OrbitDeck relies on.",
+   "status": "CONFIRMED",
+   "url": "https://science.nasa.gov/blogs/earth/2025/03/how-nasa-is-using-virtual-reality-to-prepare-for-science-on-moon/",
+   "what": "NASA ran the 'Artemis III Surface Extra-Vehicular VR Mini-Simulation' at JSC's Prototype Immersive Technology (PIT) lab (fall 2024): geology team + flight directors rehearsed moonwalks of Nobile Rim 1 built from LRO data; stand-ins wore VR headsets. Separate item: 'NASA Tests Mixed Reality Pilot Simulation in Vertical Motion Simulator' (Jul 2025). Historical: DOUG VR graphics for spacewalk training (Inverse 2016)."
+  },
+  {
+   "date_of_info": "headline dated 2025-03-09 (page fetch blocked)",
+   "entity": "NASA Meta Quest 3 Artemis training",
+   "relevance_to_orbitdeck": "Consumer-headset enterprise deployment in government astronaut training; again crew-side, not satellite ops.",
+   "status": "REPORTED",
+   "url": "https://mixed-news.com/en/to-the-moon-with-meta-quest-3-nasa-trains-in-virtual-reality-for-artemis-missions/",
+   "what": "Headline: 'To the moon with Meta Quest 3: NASA trains in Virtual Reality for Artemis missions' (MIXED Reality News, Mar 2025). Direct fetch returned HTTP 403; corroborated by NASA Science blog above (VR headset brand unnamed there)."
+  },
+  {
+   "date_of_info": "2020-06-11 and 2025-12-17 headlines",
+   "entity": "Boeing + Varjo VR astronaut training (Starliner)",
+   "relevance_to_orbitdeck": "Enterprise headset (Varjo XR) deployment in aerospace training - crew/cockpit side. Demonstrates 2020-2025 maturation of headset-based aerospace training; still not satellite ground ops.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=Boeing+Varjo+astronaut+virtual+reality&hl=en-US&gl=US&ceid=US:en",
+   "what": "GeekWire (Jun 2020): Boeing teams with Varjo on VR training for Starliner ('Starline-VR', collectSPACE). Boeing press release (Dec 17, 2025): 'Boeing conducts first-ever astronaut training in virtual reality using Varjo headsets'. Both confirmed only via Google News RSS titles/headlines; GeekWire and boeing.com pages returned 403/404 to direct fetch."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched)",
+   "entity": "NASTAR Center (Environmental Tectonics Corp)",
+   "relevance_to_orbitdeck": "Confirmed commercial space training exists but is flight-participant physiology/dynamics training - no overlap with satellite ground-ops FDR.",
+   "status": "CONFIRMED",
+   "url": "https://www.nastarcenter.com/",
+   "what": "First FAA-approved commercial human spaceflight training center (Cert SA 10-001, 14 CFR 460.5); courses: Suborbital/Orbital Spaceflight Participant + Refreshers, Advanced Spaceflight; centrifuge-based; trained Inspiration4 and Axiom Ax-3 crews; MOU with The Spaceflight Institute (Toulouse)."
+  },
+  {
+   "date_of_info": "2026-08-26 (fetched)",
+   "entity": "CAE - space modules",
+   "relevance_to_orbitdeck": "CAE's space training = military synthetic environments/wargaming (digital-twin based), not commercial satellite operator onboarding or FDR rehearsal; civilian CAE pages show no space training products.",
+   "status": "CONFIRMED",
+   "url": "https://www.cae.com/defense-security/space/",
+   "what": "CAE's Space page (Defense & Security only): 'Training & mission support for the final frontier'; delivers 'the synthetic training environment the space force will need'; simulation ecosystem for 'planning, analysis, training and wargaming' incl. space domain; features Single Synthetic Environment/Digital Twin."
+  },
+  {
+   "date_of_info": "headline dated 2021-03-12/14 (pages blocked)",
+   "entity": "US Space Force VR satellite-operator training (Guardians)",
+   "relevance_to_orbitdeck": "This IS VR training FOR satellite operators - the critical ground-ops category - but military (government), not commercial/private operators; details behind paywall.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=Space+Force+satellite+operator+training+simulator&hl=en-US&gl=US&ceid=US:en",
+   "what": "Washington Post (Mar 12, 2021) and stripes.com syndication (Mar 14, 2021): 'Space Force is using virtual-reality headsets to train its Guardians to work on satellites'. Direct fetches blocked (403/404). Related: Army.mil (Jan 2018) 'Army Opens First-of-its-Kind Training System for Wideband Satellite Operators' (fetch 403)."
+  },
+  {
+   "date_of_info": "items Jul 2025 - Jul 2026",
+   "entity": "Slingshot Aerospace (Digital Space Twin, TALOS, AI training contracts)",
+   "relevance_to_orbitdeck": "Strongest adjacency found to OrbitDeck: interactive 3D + AI for space-ops training/rehearsal. But: defense/government customer base, maneuver/wargaming focus (not fault/anomaly-response procedure rehearsal), not positioned as browser-based FDR for private operators. Watch closely; their $69M contract pushes 'AI Mission Rehearsal' wording into commercial territory.",
+   "status": "CONFIRMED",
+   "url": "https://www.slingshot.space/product-talos",
+   "what": "Product page (fetched): TALOS AI = 'AI for Maneuver Planning & Decision Support', 'GEO wargaming to real-time course of action (CoA) recommendations in LEO', operator-focused interface; Digital Space Twin = 'An interactive 3D environment for modeling and visualizing near real-time orbital data... built for operators, analysts, and educators alike'. News record: $25M SpaceWERX digital space twin contract (2022); TALOS launch (Jul 2025); $27M 'AI-Driven Training Environment' (Jan 2026); $69.2M 'AI-Powered Mission Readiness'/'Mission Rehearsal' (Jul 2026)."
+  },
+  {
+   "date_of_info": "course page fetched 2026-08-26 (edition 7-11 Sep 2026)",
+   "entity": "ESA ESEC-Galaxia / ESA Academy training",
+   "relevance_to_orbitdeck": "ESA's formal spacecraft-operations training is classroom + software simulator for students - no VR/XR component, no commercial-operator audience. Confirms both parts of the OrbitDeck premise (ground-ops training exists; interactive 3D commercial rehearsal does not, at least within ESA's education arm).",
+   "status": "CONFIRMED",
+   "url": "https://www.esa.int/Education/ESA_Academy/Apply_for_the_Ladybird_Guide_to_Spacecraft_Operations_Training_Course",
+   "what": "Ladybird Guide to Spacecraft Operations Training Course 2026 at ESEC-Galaxia (Redu, Belgium): BSc/MSc/PhD students; subsystems (ADCS, orbit, power, thermal, TT&C, OBDH, OBS), Redu visit (Galileo/PROBA ops), 'simulation practices', session with OPS-SAT Space Lab team 'before an anomaly simulation exercise'; taught by ESOC Operations Department engineer. Page states NO VR component. Other Galaxia activities: Fly Your Satellite! training weeks, CubeSat Hands-On Training Week, Concurrent Engineering Workshops (Google News RSS, esa.int items 2018-2026)."
+  },
+  {
+   "date_of_info": "dataset DOI 10.5281/zenodo.12588359; paper DOI 10.1038/s41597-025-05035-3; checked 2026-08-26",
+   "entity": "OPS-SAT telemetry (public availability)",
+   "relevance_to_orbitdeck": "Validates OrbitDeck's model-validation data path: real operator-labeled telemetry anomalies from an ESA mission are openly downloadable. Caveat: it is a curated anomaly-detection benchmark, not a complete raw-telemetry archive.",
+   "status": "CONFIRMED",
+   "url": "https://github.com/kplabs-pl/OPS-SAT-AD",
+   "what": "OPS-SAT-AD benchmark: 'Code of the OPS-SAT benchmark for detecting anomalies in satellite telemetry' (GitHub, MIT license); dataset public on Zenodo at https://doi.org/10.5281/zenodo.12588359 ('DATASET: OPSSAT-AD - anomaly detection dataset for satellite telemetry'); companion paper in Scientific Data (DOI 10.1038/s41597-025-05035-3) benchmarking 30 supervised/unsupervised anomaly-detection models; Nature news item 'The OPS-SAT benchmark for detecting anomalies in satellite telemetry' (Apr 29, 2025). Mission ended with reentry May 22-23, 2024 (esa.int OPS-SAT page, fetched)."
+  },
+  {
+   "date_of_info": "paper published Jul 17, 2023",
+   "entity": "Academic VR mission-control prototypes (literature scan)",
+   "relevance_to_orbitdeck": "Supports the reading that VR mission-control work is stuck at prototype/pilot stage with no visible productization - consistent with OrbitDeck's whitespace claim; weak literature presence also means low competitive-publishing risk.",
+   "status": "CONFIRMED",
+   "url": "https://arxiv.org/abs/2307.08589",
+   "what": "arXiv full-text search for 'mission control'+virtual reality returns exactly ONE paper: Skorupska et al. 2023, 'A Case for VR Briefings: Comparing Communication in Daily Audio and VR Mission Control in a Simulated Lunar Mission' (analog habitat, Horizon Workrooms). Searches for 'satellite operations'+VR and 'ground segment'+VR return ZERO arXiv results. Semantic Scholar API rate-limited (429) throughout the session, so broader scholarly coverage unverified."
+  },
+  {
+   "date_of_info": "headline dated 2024-09-17",
+   "entity": "Telesat Lightspeed Network Emulator",
+   "relevance_to_orbitdeck": "Ground-segment emulation for operator-facing purposes exists commercially (network layer, not 3D/FDR); shows operators buy rehearsal-type infrastructure when packaged for them.",
+   "status": "REPORTED",
+   "url": "https://news.google.com/rss/search?q=virtual+reality+%22satellite%22+training+operator&hl=en-US&gl=US&ceid=US:en",
+   "what": "Telesat item 'Seeing is believing - The Telesat Lightspeed Network Emulator' (Sep 2024): emulation of the LEO ground/network segment. Surfaced in a satellite-operator-training news query; treated as ground-network emulation rather than VR training."
+  },
+  {
+   "date_of_info": "headline dated 2026-02-25 (article fetch blocked)",
+   "entity": "Viasat-BSNL satellite skilling programme (India)",
+   "relevance_to_orbitdeck": "Signals Indian ground-segment workforce-skilling demand addressed via telco partnership (likely Gateway/enterprise skills, not simulator-based FDR rehearsal); relevant color for OrbitDeck's India market narrative, not proof of C4 numbers.",
+   "status": "REPORTED",
+   "url": "https://telecom.economictimes.indiatimes.com/bsnl-viasat-expand-partnership-to-launch-satellite-skilling-programme-82561",
+   "what": "'BSNL, Viasat expand partnership to launch satellite skilling programme' (ET Telecom, Feb 25, 2026). Direct fetch blocked by domain policy; headline only."
+  }
+ ],
+ "gaps": "Search-engine constraints shaped this audit: DuckDuckGo CAPTCHA-blocked, Bing returned irrelevant results for niche queries, WebSearch unavailable; Google News RSS and direct primary-source fetches carried the load. Semantic Scholar API returned 429 on every attempt (even after long backoffs), so the academic scan rests on arXiv API only - conference literature (AIAA SciTech, SpaceOps) on VR ground-segment training may exist unexamined. Several key pages blocked by 403/paywalls (army.mil wideband SATCOM trainer, Washington Post/Stripes Space Force VR piece, spacenews Slingshot articles, mixed-news Quest 3 piece, GeekWire Varjo piece): those findings are REPORTED-level (headline/date/source confirmed via Google News RSS, body text unread). The OSIP record for the Würzburg VMCR idea is login-gated, so VMCR scope/details (does it simulate FDIR workflows? console positions?) remain unknown. nebula.esa.int was down (503) live; assessed via Wayback. NOT FOUND after genuine effort: S.T.A.R.S. VR and CyberRTS as space-domain entities - both flagged dead leads rather than invented into something. No pricing data for any product was found. Nothing fetched proves a negative for C1; a determined search for bespoke integrator demos (YouTube/Vimeo reels, LinkedIn case studies of DiSTI/Lockheed/Peraton satellite-console trainers for commercial customers) was not exhaustively completed. C2/C3/C4 quantitative claims were out of this dimension's reach and need dedicated sourcing (incident-analysis literature; workforce/onboarding studies; IN-SPACe filings and Indian compensation data)."
+}

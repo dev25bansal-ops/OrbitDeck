@@ -1,0 +1,423 @@
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { useFrame } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
+import type { SatelliteState } from '../../types/satellite';
+import { SatelliteModel, type ViewShading } from './SatelliteModel';
+import {
+  getGoldMLITexture,
+  getSilverMLITexture,
+  getSolarCellTexture,
+  getCarbonFiberTexture,
+  getThermalColor,
+} from './proceduralTextures';
+import {
+  COLOR_RW2_HEX_RED,
+  COLOR_RED_DEEP,
+  COLOR_RW2_HEX_AMBER,
+  COLOR_AMBER_900,
+  COLOR_RW2_HEX_SLATE,
+  COLOR_GREEN_ACTIVE,
+  COLOR_INDIGO_RW2_PULSE_BASE,
+  COLOR_RW2_HOUSING_HEX,
+  COLOR_RED_CRITICAL,
+  COLOR_SKY_BLUE,
+  COLOR_VEL_VEC_GREEN,
+  COLOR_SOLAR_PANEL_EMISSIVE,
+  COLOR_HEX_BLACK,
+  COLOR_HEX_WHITE,
+  RW2_PULSE_FREQ_HZ,
+  RW2_PULSE_BASE,
+  RW2_PULSE_AMP,
+  ST1_PULSE_FREQ,
+  ST1_PULSE_BASE,
+  ST1_PULSE_AMP,
+  LED_BLINK_FREQ_HZ,
+  LED_LOCKED_INTENSITY,
+  LED_UNLOCKED_PEAK,
+  LED_UNLOCKED_BASE,
+  SOLAR_POWER_LOW_W,
+  SOLAR_POWER_HIGH_W,
+  SOLAR_POWER_BASE_INTENSITY,
+  SOLAR_XRAY_BOOST,
+  EMISSIVE_HALF,
+  RW_ROTATION_FACTOR,
+  DISH_SWAY_FREQ_HZ,
+  DISH_SWAY_DEG,
+  DISH_SWAY_FREQ2_RATIO,
+} from './tuning';
+import { useTelemetryStore, selectXray } from '../../state/telemetryStore';
+
+const GLB_URL = '/models/satellite/satellite.glb';
+let glbCheckCache: Promise<boolean> | null = null;
+
+function checkGlbAvailable(): Promise<boolean> {
+  if (!glbCheckCache) {
+    glbCheckCache = fetch(GLB_URL, { method: 'HEAD' })
+      .then((res) => res.ok)
+      .catch(() => false);
+  }
+  return glbCheckCache;
+}
+
+interface SatelliteModelProps {
+  /** Snapshot for the initial render (seed only). Live telemetry flows via
+   *  `stateRef` — see useTwinStateRef — so the canvas never re-renders. */
+  state?: SatelliteState;
+  /** ENH-01: live store ref. When provided, the useFrame loop reads
+   *  `stateRef.current` so 10 Hz telemetry flows WITHOUT React re-renders
+   *  (the `state` prop then only seeds the initial render). */
+  stateRef: React.MutableRefObject<SatelliteState>;
+  shadingMode: ViewShading;
+  showVectors: boolean;
+  onSelect: (id: string) => void;
+}
+
+export function isRw1Node(name: string): boolean {
+  return /RW[_\-# ]?1(?!\d)/i.test(name);
+}
+export function isRw2Node(name: string): boolean {
+  return /RW[_\-# ]?2(?!\d)/i.test(name);
+}
+export function isRw3Node(name: string): boolean {
+  return /RW[_\-# ]?3(?!\d)/i.test(name);
+}
+export function isRw4Node(name: string): boolean {
+  return /RW[_\-# ]?4(?!\d)/i.test(name);
+}
+
+/** BUG-01 fix: GLTF node/material discoveries from the `prepared` traversal.
+ *  Render-scoped values carried on the memo result (useFrame reads them via
+ *  its re-registered closure) — replaces the ~16 refs previously written
+ *  during render. Not-found nodes stay `null`, so the frame loop's existing
+ *  `if (x && rw)` guards keep applying unchanged. */
+interface GltfParts {
+  root: THREE.Object3D;
+  rw1Mesh: THREE.Object3D | null;
+  rw2Mesh: THREE.Object3D | null;
+  rw3Mesh: THREE.Object3D | null;
+  rw4Mesh: THREE.Object3D | null;
+  rw1Mat: THREE.MeshStandardMaterial | null;
+  rw2Mat: THREE.MeshStandardMaterial | null;
+  rw3Mat: THREE.MeshStandardMaterial | null;
+  rw4Mat: THREE.MeshStandardMaterial | null;
+  st1Mat: THREE.MeshStandardMaterial | null;
+  st2Mat: THREE.MeshStandardMaterial | null;
+  solarPort: THREE.Object3D | null;
+  solarStarboard: THREE.Object3D | null;
+  portPanelMats: THREE.MeshStandardMaterial[];
+  starboardPanelMats: THREE.MeshStandardMaterial[];
+  beaconMat: THREE.MeshStandardMaterial | null;
+  busMat: THREE.MeshStandardMaterial | null;
+  radiatorMat: THREE.MeshStandardMaterial | null;
+  dishMesh: THREE.Object3D | null;
+}
+
+const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, shadingMode, onSelect }) => {
+  const { scene } = useGLTF(GLB_URL);
+
+  const groupRef = useRef<THREE.Group>(null);
+  // BUG-01 fix: no local mirror + no render-time write. The frame loop reads
+  // the live store ref directly (and the seeded `state` prop only mattered
+  // pre-subscription), so there is no second ref to keep in sync.
+
+  // BUG-01 fix (rule 1): the GLTF node/material discoveries written into ~16
+  // refs during the `prepared` render below now live on the memo result
+  // itself. The useFrame loop closes over that render-scoped value (R3F
+  // re-registers the callback every render), so there is no mirror ref to
+  // tear under concurrent rendering.
+
+  const rw2PhaseRef = useRef(0);
+  const st1PhaseRef = useRef(0);
+  const ledPhaseRef = useRef(0);
+  const dishPhaseRef = useRef(0);
+  const xrayBoostRef = useRef(1);
+
+  useEffect(() => {
+    return useTelemetryStore.subscribe((snap) => {
+      const xray = selectXray(snap);
+      // X-ray snapshot shape is { latest: { fluxClass, ... }, history, fetchedAt } —
+      // the class lives on .latest (and history entries), matching SatelliteModel.tsx's
+      // own flare-boost subscription.
+      const fluxClass = xray?.latest?.fluxClass ?? '';
+      xrayBoostRef.current = fluxClass.toUpperCase().startsWith('X') ? SOLAR_XRAY_BOOST : 1.0;
+    });
+  }, []);
+
+  const isThermal = shadingMode === 'thermal';
+  const wireframe = shadingMode === 'wireframe';
+
+  const prepared = useMemo<GltfParts>(() => {
+    const root = scene.clone(true);
+    const parts: GltfParts = {
+      root,
+      rw1Mesh: null,
+      rw2Mesh: null,
+      rw3Mesh: null,
+      rw4Mesh: null,
+      rw1Mat: null,
+      rw2Mat: null,
+      rw3Mat: null,
+      rw4Mat: null,
+      st1Mat: null,
+      st2Mat: null,
+      solarPort: null,
+      solarStarboard: null,
+      portPanelMats: [],
+      starboardPanelMats: [],
+      beaconMat: null,
+      busMat: null,
+      radiatorMat: null,
+      dishMesh: null,
+    };
+
+    root.traverse((obj: THREE.Object3D) => {
+      const name = obj.name;
+
+      if (/SOLAR_ARRAY_PORT/i.test(name)) {
+        parts.solarPort = obj;
+      } else if (/SOLAR_ARRAY_STARBOARD/i.test(name)) {
+        parts.solarStarboard = obj;
+      } else if (/DISH/i.test(name) || name === 'DISH') {
+        parts.dishMesh = obj;
+      }
+
+      if (name === 'RW_1') parts.rw1Mesh = obj;
+      else if (name === 'RW_2') parts.rw2Mesh = obj;
+      else if (name === 'RW_3') parts.rw3Mesh = obj;
+      else if (name === 'RW_4') parts.rw4Mesh = obj;
+
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+
+      const apply = (mat: THREE.Material) => {
+        const m = mat.clone() as THREE.MeshStandardMaterial;
+        const matName = m.name.toUpperCase();
+        if (matName.startsWith('MLI_GOLD')) m.map = getGoldMLITexture();
+        else if (matName.startsWith('MLI_SILVER')) m.map = getSilverMLITexture();
+        else if (matName.startsWith('SOLAR_CELL')) m.map = getSolarCellTexture();
+        else if (matName.startsWith('DARK_CARBON')) m.map = getCarbonFiberTexture();
+
+        if (m.map) {
+          m.color = new THREE.Color(COLOR_HEX_WHITE);
+          m.needsUpdate = true;
+        }
+        m.wireframe = wireframe;
+        return m;
+      };
+
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map(apply);
+      } else if (mesh.material) {
+        mesh.material = apply(mesh.material);
+      }
+
+      const activeMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+
+      if (name === 'BUS') parts.busMat = activeMat;
+      else if (name === 'RADIATOR') parts.radiatorMat = activeMat;
+      else if (name === 'RW_1') parts.rw1Mat = activeMat;
+      else if (name === 'RW_2') parts.rw2Mat = activeMat;
+      else if (name === 'RW_3') parts.rw3Mat = activeMat;
+      else if (name === 'RW_4') parts.rw4Mat = activeMat;
+      else if (/ST_1_LENS/i.test(name) || name === 'ST_1') parts.st1Mat = activeMat;
+      else if (/ST_2_LENS/i.test(name) || name === 'ST_2') parts.st2Mat = activeMat;
+      else if (/PANEL_PORT_[123]$/i.test(name)) parts.portPanelMats.push(activeMat);
+      else if (/PANEL_STARBOARD_[123]$/i.test(name)) parts.starboardPanelMats.push(activeMat);
+      else if (/LED_BEACON/i.test(name)) parts.beaconMat = activeMat;
+
+      mesh.castShadow = false;
+    });
+
+    return parts;
+  }, [scene, wireframe]);
+
+  useFrameIfPresent((_, delta) => {
+    // BUG-01 fix: read the live store ref directly. The per-frame sync line
+    // (`if (liveStateRef) stateRef.current = ...`) wrote a ref outside an
+    // event/effect — that write is now a READ of the single source of truth.
+    const s = liveStateRef.current;
+
+    // 1. Attitude Kinematics
+    if (groupRef.current) {
+      groupRef.current.rotation.x = (s.attitude.pitchDeg * Math.PI) / 180;
+      groupRef.current.rotation.y = (s.attitude.yawDeg * Math.PI) / 180;
+      groupRef.current.rotation.z = (s.attitude.rollDeg * Math.PI) / 180;
+    }
+
+    // 2. Reaction wheels spin
+    const rw1 = s.reactionWheels.find(w => w.id === 1);
+    const rw2 = s.reactionWheels.find(w => w.id === 2);
+    const rw3 = s.reactionWheels.find(w => w.id === 3);
+    const rw4 = s.reactionWheels.find(w => w.id === 4);
+
+    if (prepared.rw1Mesh && rw1) prepared.rw1Mesh.rotation.y += (rw1.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
+    if (prepared.rw2Mesh && rw2) prepared.rw2Mesh.rotation.y += (rw2.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
+    if (prepared.rw3Mesh && rw3) prepared.rw3Mesh.rotation.y += (rw3.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
+    if (prepared.rw4Mesh && rw4) prepared.rw4Mesh.rotation.y += (rw4.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
+
+    // 3. Solar array sun tracking
+    const sa0 = s.solarArrays[0];
+    if (sa0) {
+      const sunRad = (sa0.sunAngleDeg * Math.PI) / 180;
+      if (prepared.solarPort) prepared.solarPort.rotation.y = Math.PI - sunRad;
+      if (prepared.solarStarboard) prepared.solarStarboard.rotation.y = Math.PI - sunRad;
+    }
+
+    // 4. Solar panel power ramp
+    const portWing = s.solarArrays.find(w => w.panel === 'Port');
+    const stbdWing = s.solarArrays.find(w => w.panel === 'Starboard');
+    const applyWingPower = (mats: THREE.MeshStandardMaterial[], watts: number | undefined) => {
+      if (!mats.length || watts === undefined) return;
+      const t = THREE.MathUtils.clamp((watts - SOLAR_POWER_LOW_W) / (SOLAR_POWER_HIGH_W - SOLAR_POWER_LOW_W), 0, 1);
+      const intensity = SOLAR_POWER_BASE_INTENSITY * t * xrayBoostRef.current;
+      for (const m of mats) {
+        m.emissiveIntensity = intensity;
+        m.emissive.setHex(t > 0 ? COLOR_SOLAR_PANEL_EMISSIVE : COLOR_HEX_BLACK);
+      }
+    };
+    applyWingPower(prepared.portPanelMats, portWing?.powerWatts);
+    applyWingPower(prepared.starboardPanelMats, stbdWing?.powerWatts);
+
+    // 5. RW-2 Bearing Anomaly Thermal Shader & Status
+    const rw2Mat = prepared.rw2Mat;
+    if (rw2Mat && rw2) {
+      if (isThermal) {
+        const c = getThermalColor(rw2.temperatureC);
+        rw2Mat.color.copy(c);
+        rw2Mat.emissive.copy(c);
+        rw2Mat.emissiveIntensity = EMISSIVE_HALF;
+      } else if (rw2.status === 'critical') {
+        rw2Mat.color.setHex(COLOR_RW2_HEX_RED);
+        rw2Mat.emissive.setHex(COLOR_RED_DEEP);
+        rw2PhaseRef.current += delta * RW2_PULSE_FREQ_HZ;
+        rw2Mat.emissiveIntensity = RW2_PULSE_BASE + Math.sin(rw2PhaseRef.current) * RW2_PULSE_AMP;
+      } else if (rw2.status === 'warning') {
+        rw2Mat.color.setHex(COLOR_RW2_HEX_AMBER);
+        rw2Mat.emissive.setHex(COLOR_AMBER_900);
+        rw2Mat.emissiveIntensity = EMISSIVE_HALF;
+      } else {
+        rw2Mat.color.setHex(COLOR_RW2_HEX_SLATE);
+        rw2Mat.emissive.setHex(COLOR_HEX_BLACK);
+        rw2Mat.emissiveIntensity = 0;
+      }
+    }
+
+    // 6. Spare RW-4 Active Indicator
+    const rw4Mat = prepared.rw4Mat;
+    if (rw4Mat && rw4) {
+      if (rw4.isActive) {
+        rw4Mat.color.setHex(COLOR_GREEN_ACTIVE);
+        rw4Mat.emissive.setHex(COLOR_INDIGO_RW2_PULSE_BASE);
+        rw4Mat.emissiveIntensity = 0.6;
+      } else {
+        rw4Mat.color.setHex(COLOR_RW2_HOUSING_HEX);
+        rw4Mat.emissive.setHex(COLOR_HEX_BLACK);
+        rw4Mat.emissiveIntensity = 0;
+      }
+    }
+
+    // 7. Star Tracker 1 & 2 Lock Loss Alert
+    const st1 = s.starTrackers.find(st => st.id === 1);
+    const st1Mat = prepared.st1Mat;
+    if (st1Mat && st1 && st1Mat.emissive) {
+      if (!st1.locked) {
+        st1Mat.emissive.setHex(COLOR_RED_CRITICAL);
+        st1PhaseRef.current += delta * ST1_PULSE_FREQ;
+        st1Mat.emissiveIntensity = ST1_PULSE_BASE + Math.sin(st1PhaseRef.current) * ST1_PULSE_AMP;
+      } else {
+        st1Mat.emissive.setHex(COLOR_SKY_BLUE);
+        st1Mat.emissiveIntensity = 0.3;
+      }
+    }
+
+    const st2 = s.starTrackers.find(st => st.id === 2);
+    const st2Mat = prepared.st2Mat;
+    if (st2Mat && st2 && st2Mat.emissive) {
+      if (!st2.locked) {
+        st2Mat.emissive.setHex(COLOR_RED_CRITICAL);
+        st2Mat.emissiveIntensity = ST1_PULSE_BASE + Math.sin(st1PhaseRef.current) * ST1_PULSE_AMP;
+      } else {
+        st2Mat.emissive.setHex(COLOR_SKY_BLUE);
+        st2Mat.emissiveIntensity = 0.3;
+      }
+    }
+
+    // 8. S-Band Dish Lissajous Sway (W102a)
+    const dish = prepared.dishMesh;
+    if (dish && s.rf.carrierLock) {
+      dishPhaseRef.current += delta * DISH_SWAY_FREQ_HZ * Math.PI * 2;
+      const swayRad = THREE.MathUtils.degToRad(DISH_SWAY_DEG);
+      dish.rotation.x = Math.sin(dishPhaseRef.current) * swayRad;
+      dish.rotation.y = Math.sin(dishPhaseRef.current * DISH_SWAY_FREQ2_RATIO) * swayRad;
+    }
+
+    // 9. Carrier Lock LED Beacon
+    const beaconMat = prepared.beaconMat;
+    if (beaconMat && beaconMat.emissive) {
+      if (!s.rf.carrierLock) {
+        ledPhaseRef.current += delta * LED_BLINK_FREQ_HZ * Math.PI;
+        const blink = Math.sin(ledPhaseRef.current) > 0 ? LED_UNLOCKED_PEAK : LED_UNLOCKED_BASE;
+        beaconMat.emissive.setHex(COLOR_RED_CRITICAL);
+        beaconMat.emissiveIntensity = blink;
+      } else {
+        beaconMat.emissive.setHex(COLOR_VEL_VEC_GREEN);
+        beaconMat.emissiveIntensity = LED_LOCKED_INTENSITY;
+      }
+    }
+
+    // 9. FLIR False-Color Thermal Mode on Bus & Radiator
+    if (isThermal) {
+      const obcTemp = s.thermalNodes.find(n => n.id === 'OBC')?.temperatureC || 24;
+      const radTemp = s.thermalNodes.find(n => n.id === 'PAYLOAD')?.temperatureC || 18;
+      if (prepared.busMat) {
+        const c = getThermalColor(obcTemp);
+        prepared.busMat.color.copy(c);
+        prepared.busMat.emissive.copy(c);
+        prepared.busMat.emissiveIntensity = 0.45;
+      }
+      if (prepared.radiatorMat) {
+        const c = getThermalColor(radTemp);
+        prepared.radiatorMat.color.copy(c);
+        prepared.radiatorMat.emissive.copy(c);
+        prepared.radiatorMat.emissiveIntensity = 0.45;
+      }
+    }
+  });
+
+  return (
+    <group ref={groupRef} onClick={(e) => { e.stopPropagation(); onSelect('Satellite'); }}>
+      <primitive object={prepared.root} />
+    </group>
+  );
+};
+
+function useFrameIfPresent(
+  cb: (state: unknown, delta: number) => void
+): void {
+  useFrame((s, delta) => cb(s, delta));
+}
+
+export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (props) => {
+  const [glbOk, setGlbOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    checkGlbAvailable().then((ok) => {
+      if (!cancelled) setGlbOk(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (glbOk === null || glbOk === false) {
+    return <SatelliteModel {...props} />;
+  }
+  return (
+    <Suspense fallback={<SatelliteModel {...props} />}>
+      <GltfSatellite {...props} />
+    </Suspense>
+  );
+};
+
+export default SatelliteModelGltfOrProcedural;

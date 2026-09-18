@@ -1,0 +1,233 @@
+{
+ "claim_impact": [
+  {
+   "claim": "C1",
+   "evidence": "Fetched 2026-08-25: brightascision.com/products (HELIX: Flightkit/Ops/Groundkit/Edge; no sim/3D/training features), flightops-cloud URL 404; gmv.com/en/products/space/hifly (modules: Archiva/Autofly/Flyplan only, 'No satellite simulator module ... appears anywhere on this page'); github.com/nunorc/sim-ops (GPL-3.0, 'minimalist spacecraft simulator, a ground station simulator and a Monitoring and Control System', 20 stars, 21 commits, Docker Compose deploy); opssat.esa.int/training (Sim-Ops used for 'spacecraft operations simulations exercises'); sstl.co.uk/what-we-do/customer-training (courses, no simulator); ses.com flight-operations page ('satellite operations training' once, 'no simulators are mentioned'); telespazio.com sitemap.xml has zero training/academy URLs.",
+   "verdict_from_this_dimension": "STRENGTHENED for Europe, with one addition to the dismissed-analogs list. Across ~18 European vendors/institutions fetched, no commercial browser-based 3D-interactive FDIR/anomaly-rehearsal product was found. However, ESA's open-source Sim-Ops suite IS a browser-based spacecraft operations rehearsal environment (web MCS frontend, spacecraft simulator, ground-station simulator, scenario exercises) and must be added to the concept note's dismissed-analog list alongside NASA Open MCT etc. Differentiators for OrbitDeck remain: commercial support, 3D interactivity, FDIR-specificity, per-operator mission fidelity vs Sim-Ops's minimalist generic training tooling. Also correct the analog name: Bright Ascension currently sells 'HELIX Ops', not 'FlightOps'."
+  },
+  {
+   "claim": "C2",
+   "evidence": "Crossref API (fetched 2026-08-25) confirms: title, venue '20th AIAA International Communication Satellite Systems Conference and Exhibit', issued 2002-05-12, https://doi.org/10.2514/6.2002-2072. Abstract field absent in Crossref record; arc.aiaa.org returned HTTP 403 to direct fetch; Semantic Scholar rate-limited (HTTP 429) on every attempt.",
+   "verdict_from_this_dimension": "PARTIALLY SUPPORTED / NUMBER UNVERIFIED. A dedicated peer-reviewed line of work on human error in satellite operations exists (AIAA 2002 CRM paper confirmed real), which supports the premise that operator error is a recognized mission risk. But the specific '~30%' attribution to 'NASA/ESA incident reviews' could not be verified in any accessible source and should be re-sourced or softened."
+  },
+  {
+   "claim": "C3",
+   "evidence": "No European source fetched provides onboarding-time or rehearsal-to-onboarding-reduction figures; searches returned nothing relevant.",
+   "verdict_from_this_dimension": "NOT ADDRESSED BY THIS DIMENSION (Europe scan). No European vendor page fetched quantifies operator onboarding duration or rehearsal-driven reductions. The 6-12 month and 8-10 week figures remain unsupported by any evidence gathered here."
+  },
+  {
+   "claim": "C4",
+   "evidence": "Out of geographic scope; no India-related sources fetched.",
+   "verdict_from_this_dimension": "NOT ADDRESSED BY THIS DIMENSION (Europe scan; India market sizing belongs to another scan)."
+  },
+  {
+   "claim": "C5",
+   "evidence": "zenodo.org/api/records?q=OPSSAT (fetched 2026-08-25): record 15108715 'OPSSAT-AD - anomaly detection dataset for satellite telemetry' (2024-06-24); records 6524750/10301862 'The OPS-SAT case' datasets (images); record 20616832 'Explainable Machine Learning for Anomaly Detection in Satellite Telemetry Using OPS-SAT Data' code+models (2026-06-09). kelvins.esa.int/opssat/home/: challenge data = 'tile coming directly from the spacecraft imaging sensor'. esa.int OPS-SAT page: mission ended 22-23 May 2024.",
+   "verdict_from_this_dimension": "PARTIALLY TRUE BUT NEEDS REWORDING. Public OPS-SAT-derived datasets do exist for model validation, including genuine telemetry anomaly-detection datasets (e.g., OPSSAT-AD, Zenodo DOI 10.5281/zenodo.6524750-family and 15108715). But (a) the most-cited 'OPS-SAT case' dataset is camera images, not telemetry; (b) there is no blanket public live-telemetry archive — access is via curated Zenodo/Kelvins releases; and (c) the spacecraft is decommissioned (May 2024), so validation is against historical data only. Recommend citing the specific Zenodo DOIs rather than 'ESA OPS-SAT telemetry is publicly available'."
+  }
+ ],
+ "dimension": "EUROPE country-by-country scan: UK (SSTL, Bright Ascension, RAL Space, Satellite Applications Catapult), Germany (OHB, Tesat, DLR GSOC), France (Thales Alenia, CNES, Anywaves), Spain (GMV/HiFly, Deimos/Indra), Italy (Telespazio/e-GEOS/Fucino), Luxembourg/NL/CZ (Amphinicy, SES, LuxSpace, ISISpace, Beyond Gravity, Honeywell), plus ESA OPS-SAT legacy exploitation and ESOC simulator commercialization. Access date for all sources: 2026-08-25.",
+ "findings": [
+  {
+   "date_of_info": "2026-08-25 (page undated)",
+   "entity": "GMV (Spain) — HiFly",
+   "relevance_to_orbitdeck": "The leading European commercial fleet-ops M&C suite does NOT advertise a simulator/training module on its vendor page — the concept note's assumed 'HiFly simulator module' is not confirmed by the vendor. Supports C1: even Europe's dominant ops suite lacks a rehearsal product.",
+   "status": "CONFIRMED",
+   "url": "https://www.gmv.com/en/products/space/hifly",
+   "what": "HiFly is GMV's flagship satellite monitoring & control system, 'the complete solution for satellite operations'. First operated 2004 during LEOP of Eutelsat W3A; guides ~150 satellites (Eutelsat, Arabsat, Hispasat, StarOne, SES, Turksat, Measat, OneWeb); claimed No.1 in telecom control centers and support of 40% of commercial COMSATs launched in the last decade; deploys on physical or virtualized/dockerized infrastructure. Named family members on the page: Archiva (telemetry archive) and Autofly (procedure automation); Flyplan also referenced. NO satellite simulator module is listed anywhere on the product page."
+  },
+  {
+   "date_of_info": "2026-08-25 (page undated)",
+   "entity": "ESA OPS-SAT / OPS-SAT Space Lab",
+   "relevance_to_orbitdeck": "Directly informs C1 (OPS-SAT is a named dismissed analog — its legacy is experiment-focused, not a commercial rehearsal platform) and C5 (dataset availability nuance).",
+   "status": "CONFIRMED",
+   "url": "https://www.esa.int/Enabling_Support/Operations/OPS-SAT and https://opssat.esa.int/",
+   "what": "OPS-SAT-1 was DECOMMISSIONED the night of 22-23 May 2024 (mission-complete article published 04/06/2024; launched 18 Dec 2019; prime contractor TU Graz; >100 registered experimenters from 17 countries). Legacy continues via OPS-SAT Space Lab (opssat.esa.int): free participation ('No charge, contract or paperwork'), eligibility tied to ESA Member State/EU/Canada affiliation, follow-on missions OPS-SAT PRETTY (operational now, 50% mission time to Space Lab), OPS-SAT VOLT and OPS-SAT ORIOLE (both launch 2027, ARTES ScyLight). All experiments are tested on an engineering model / FlatSat before running on the satellite."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "ESA OPS-SAT Space Lab — Sim-Ops",
+   "relevance_to_orbitdeck": "CRITICAL for C1: this IS a browser-based spacecraft operations rehearsal/simulation environment — but it is non-commercial, open-source, minimalist, research-grade, and aimed at institutional training exercises, not private operators' FDIR rehearsal. It must be added to OrbitDeck's dismissed-analog list; differentiation rests on commercial support, mission-specific fidelity, and 3D interactivity.",
+   "status": "CONFIRMED",
+   "url": "https://opssat.esa.int/training -> https://github.com/nunorc/sim-ops",
+   "what": "ESA's OPS-SAT training page lists 'Operations Simulations' (voice-protocol scenario exercises) and 'Sim-Ops': 'an open-source software suite for running spacecraft operations simulations exercises and demonstrations'. The GitHub repo (nunorc/sim-ops) contains 'a minimalist spacecraft simulator, a ground station simulator and a Monitoring and Control System (MCS)': Python/FastAPI backend, npm/Vite web-based MCS frontend, Docker Compose deployment (MCS on port 8080), MQTT broker + MinIO storage. GPL-3.0 license; 20 stars, 21 commits; credited to 'The Sim-Ops Team' (Nuno Carvalho, Peter Stöferle, David Evans, et al.)."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Bright Ascension (UK)",
+   "relevance_to_orbitdeck": "Confirms the dismissed-analog exists but under a different name today (HELIX Ops); no simulation/3D/rehearsal features advertised — supports C1.",
+   "status": "CONFIRMED",
+   "url": "https://www.brightascension.com/ and https://www.brightascension.com/products",
+   "what": "Current product suite is the HELIX Suite: Flightkit (flight software dev), Ops (ground software, monitoring & control), Groundkit (integration env), Edge (payload software). NO product named 'FlightOps' (Cloud/Core/MDK) appears anywhere on the current site — the URL brightascision.com/products/flightops-cloud returns 404. 'Ops' is described only as easy-to-use M&C designed to grow with your mission; browser-based architecture, simulation, 3D visualization, and training are NOT mentioned. Company stats: 15 years, 60+ spacecraft launched."
+  },
+  {
+   "date_of_info": "2026-08-25 (page undated)",
+   "entity": "SSTL (Surrey Satellite Technology Ltd, UK)",
+   "relevance_to_orbitdeck": "Shows commercial ops-related training exists in Europe but is consultancy-style know-how transfer, not a repeatable simulator/rehearsal product — supports C1's white-space claim.",
+   "status": "CONFIRMED",
+   "url": "https://www.sstl.co.uk/what-we-do/customer-training",
+   "what": "SSTL commercially sells customer training: 'Training Satellite Build Programme', 'Exploiting Your Satellite', ranging 'from short thematic courses to complete know-how transfer in satellite design, manufacture, integration, testing, operations and use of the satellites'; brochure mentions 'Hands On Engineering Programme + Launch & In-country Ground Segment'. No prices published; no dedicated flight/ground-station simulator named."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Satellite Applications Catapult (UK)",
+   "relevance_to_orbitdeck": "No competitive threat on ops rehearsal; UK training landscape is workforce-development oriented.",
+   "status": "CONFIRMED",
+   "url": "https://sa.catapult.org.uk/",
+   "what": "Offers 'Skills and Workforce Development', space sector internships, and test facilities (ISAM Test Facility, Satellite AIT). No formal satellite-operations training curriculum and no spacecraft-operations simulator/rehearsal facility named on the site."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "RAL Space (STFC, UK)",
+   "relevance_to_orbitdeck": "No European national-lab competitor offering commercialized ops simulators found in the UK.",
+   "status": "CONFIRMED",
+   "url": "https://www.ralspace.stfc.ac.uk/",
+   "what": "Lists 'Mission operations' among capabilities plus communications test environment and satellite tracking suite. No dedicated spacecraft simulator facility or operations-training service named on the homepage."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "DLR GSOC (Germany)",
+   "relevance_to_orbitdeck": "GSOC's famed internal simulator estate could not be evidenced in-session; treat any claim about GSOC simulators or spin-offs as unverified until dlr.de pages are reached directly.",
+   "status": "UNVERIFIED",
+   "url": "https://en.wikipedia.org/wiki/German_Space_Operations_Center",
+   "what": "Wikipedia confirms GSOC's role/history (Oberpfaffenhofen; Spacelab ops 1985/1993; TerraSAR-X, Galileo GIOVE-B, EDRS, COMSATBw etc.) but contains NO information about SIMULUS, simulator training, or industry cooperation. Direct dlr.de/gsoc fetch returned 404; Bing/DDG queries for 'SIMULUS' were polluted by irrelevant results (PING golf, Microsoft support). The existence and details of the GSOC SIMULUS simulator facility therefore remain UNVERIFIED in this session."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "OHB System (Germany)",
+   "relevance_to_orbitdeck": "Large primes show no public commercial rehearsal-product activity.",
+   "status": "CONFIRMED",
+   "url": "https://www.ohb.de/en",
+   "what": "Segments: Space Systems, Access to Space, Digital. Site shows a job posting 'Team Leader, Space Operations' (Bremen) implying internal ops activity, but lists no satellite operations services, ground-segment products, or training offerings publicly."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Tesat (Germany)",
+   "relevance_to_orbitdeck": "Optical-terminal OEM; adjacent at most.",
+   "status": "CONFIRMED",
+   "url": "https://www.tesat.de/",
+   "what": "Product lines: Laser Products (SCOT135/SCOT20/SCOT80 optical communication terminals), Datalink/Active/Passive Products; services include Engineering Services and an unnamed 'Operations Services' category. No ground-segment software, simulators, or operator training named on the homepage."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "CNES (France)",
+   "relevance_to_orbitdeck": "French agency shows no public commercial ops-training product; gap noted for deeper check of CNES internal training.",
+   "status": "CONFIRMED",
+   "url": "https://cnes.fr/en",
+   "what": "Homepage lists internships/PhDs and audience pages, but no spacecraft-operations training academy, no commercial training products, no external simulator offerings."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Thales Alenia Space (France/Italy)",
+   "relevance_to_orbitdeck": "Prime integrator; no off-the-shelf rehearsal product visible.",
+   "status": "CONFIRMED",
+   "url": "https://www.thalesaleniaspace.com/",
+   "what": "Homepage names no commercial M&C system, control-center simulator, or operator-training product; ground involvement cited via programs (e.g., Galileo Second Generation Ground Mission Segment), not products."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Anywaves (France/Luxembourg)",
+   "relevance_to_orbitdeck": "Corrects the concept note: Anywaves should be removed from the competitor/landscape list — they are component suppliers, not an ops-services or training player.",
+   "status": "CONFIRMED",
+   "url": "https://www.anywaves.com/",
+   "what": "IMPORTANT CORRECTION: Anywaves is a space RF HARDWARE manufacturer (antennas, payload electronics/SDRs, EGSE 'Test Hats'), formed by merger of Anywaves + EmTroniX; entities in France, Luxembourg, US; 120+ staff; 2,000+ RF products delivered; flight heritage includes ESA Hera (Oct 2024), LizzieSat (Mar 2024), Pandore (Mar 2025). NOT an operations-as-a-service provider; no simulators/training/browser tools."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "DEIMOS Space (Spain)",
+   "relevance_to_orbitdeck": "Spanish mid-tier absorbed into Indra; no named simulator/training product surfaced at group level.",
+   "status": "REPORTED",
+   "url": "https://space.indragroup.com/en",
+   "what": "deimos-space.com 301-redirects to Indra's space site. Offerings listed at group level: satellite platforms, avionics/ADCS, ground segment, GNSS, SSA systems, quantum comms; 500+ projects, 50+ missions. No named ground-software product, simulator, or training offering on the homepage; DEIMOS branding absent from the landing page."
+  },
+  {
+   "date_of_info": "2026-08-25 (Wikipedia historical)",
+   "entity": "Telespazio / Fucino Space Centre (Italy)",
+   "relevance_to_orbitdeck": "The concept note's assumption of a 'Fucino training academy' with a commercial simulator is NOT supported by Telespazio's public web presence. Supports C1.",
+   "status": "REPORTED",
+   "url": "https://en.wikipedia.org/wiki/Fucino_Space_Centre and https://www.telespazio.com/sitemap.xml",
+   "what": "Fucino (Centro Spaziale Piero Fanti) is run by Telespazio (Leonardo 67% / Thales 33%); called the largest civilian teleport in the world; ~250 employees; performs third-party satellite control/TT&C (COSMO-SkyMed segment command & control; ~40 Galileo earth stations). The English Wikipedia article mentions NO training academy. Telespazio's own sitemap (56 URLs, fetched 2026-08-25) contains ZERO URLs containing 'training', 'academy', 'formazione', 'master', or 'fucino' — no public academy pages on the current corporate site. (Note: Telespazio has historically hosted master's/education activities reported elsewhere; not verifiable from current site.)"
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "e-GEOS (Italy)",
+   "relevance_to_orbitdeck": "EO downstream player; training is domain capacity-building, not ops rehearsal.",
+   "status": "REPORTED",
+   "url": "https://www.e-geos.it/",
+   "what": "Earth-observation data/services company (COSMO-SkyMed distributor; platforms CLEOS, AWARE, brAInt etc.; Matera Space Center; H24 Emergency Room). Homepage press item states e-GEOS leads training activities for the African Space Agency. No satellite-operations simulator or commercial ops-training product named."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Amphinicy Technologies (Luxembourg/Zagreb)",
+   "relevance_to_orbitdeck": "Ground-tooling vendor without a rehearsal/training play; Luxembourg cluster shows no competing product for OrbitDeck.",
+   "status": "CONFIRMED",
+   "url": "https://amphinicy.com/",
+   "what": "Software engineering for satellite industry, 25+ years, 75+ experts in Zagreb and Luxembourg. Products: Blink (wideband pure-software modem) and Monica (monitoring & control for satellite ground stations, usable out-of-the-box or as framework). R&D: ViSAGE. Customers include ESA, SES, Airbus DS, AWS. Kratos ownership NOT mentioned on the page; no simulators or training offerings named."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "SES / Intelsat combined operator (Luxembourg)",
+   "relevance_to_orbitdeck": "Evidence that outsourced ops + generic training exist at the incumbent level, but no productized rehearsal platform. Relevant context for C3 (onboarding burden) since large operators internalize training.",
+   "status": "CONFIRMED",
+   "url": "https://www.ses.com/solutions/space-services/satellite-flight-operations-and-engineering",
+   "what": "SES sells outsourced flight operations: 'operates and maintains approximately 90 GEO satellites ... from all major manufacturers', two geographically separate 24/7/365 control centers; services span lifecycle incl. flight control system creation/testing/integration, TOSS/LEOP (>60 antennas, 20 ground stations), IOT with portable test system. Under 'Coordinate Support & Training' it offers 'satellite operations training' — the ONLY training mention; NO simulators mentioned anywhere on the page."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "LuxSpace (Luxembourg)",
+   "relevance_to_orbitdeck": "Small operator with in-house 24/7 ops; potential customer profile rather than competitor.",
+   "status": "CONFIRMED",
+   "url": "https://www.luxspace.lu/",
+   "what": "OHB subsidiary (founded 2004): Triton-X micro/mini LEO platform (7 launched systems incl. ESAIL/Triton-2, Sep 2020); second business line runs 24/7 operations of its own ground segment for maritime AIS/EO applications. No training, simulators, or software tools offered externally."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "ISISpace (Netherlands)",
+   "relevance_to_orbitdeck": "Platform supplier; no rehearsal-product competition from Dutch smallsat sector found (TU Delft not checked — gap).",
+   "status": "CONFIRMED",
+   "url": "https://www.isispace.nl/",
+   "what": "CubeSat/smallsat supplier: 3U-16U platforms, QuadPack/DuoPack/Deep Space deployers (250+ units), IMEPS/ICEPS power systems, antennas, TestPod. Offers integration and operational support and ground segment support (e.g., turnkey BRIK-II with ground station). No simulators, ops software products, or training programs named."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Beyond Gravity, formerly RUAG Space (Switzerland)",
+   "relevance_to_orbitdeck": "Swiss hardware prime shows no ops-simulator product line.",
+   "status": "CONFIRMED",
+   "url": "https://www.beyondgravity.com/",
+   "what": "Launcher structures/separation systems, satellite electronics (OBCs Lynx, cOBC), mechanisms, MGSE, testing services, plus a small SSA data service (6+ years of data on 10,000+ satellites). NO mission simulation tools, ground-station/ops software, or training products listed."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Honeywell (Czech Republic)",
+   "relevance_to_orbitdeck": "Unresolved; Czech dimension incomplete.",
+   "status": "UNVERIFIED",
+   "url": "https://www.honeywellaerospace.com/us/en/home",
+   "what": "Honeywell Aerospace site timed out on fetch; Czech-entity space/ground/simulator/training offerings could not be verified in this session."
+  },
+  {
+   "date_of_info": "2026-08-25 (publication dates as noted)",
+   "entity": "OPS-SAT public datasets (Zenodo)",
+   "relevance_to_orbitdeck": "Directly informs C5: telemetry-based validation data EXISTS but is fragmented, curated, and post-decommission; the famous 'OPS-SAT case' set is imagery. Claim should cite specific DOIs, not imply blanket telemetry availability.",
+   "status": "CONFIRMED",
+   "url": "https://zenodo.org/api/records?q=OPSSAT (records 6524750, 10301862, 15108715, 7244991, 5570448, 20616832)",
+   "what": "Multiple public OPS-SAT-derived datasets confirmed on Zenodo: 'The OPS-SAT case dataset' (2022-05-18, DOI 10.5281/zenodo.6524750) = 26 raw Earth CAMERA IMAGES (2048x1944 png) for ESA Kelvins few-shot onboard classification challenge (competition ran Jul 1-Oct 31 2022, organized by ESA ACT + Phi-Lab + OPS-SAT team; now closed); 'The OPS-SAT case: test dataset' (2023-12-08); 'OPSSAT-AD - anomaly detection dataset for satellite TELEMETRY' (2024-06-24, zenodo.org/records/15108715); 'Toward on-board detection of anomalous events from OPS-SAT telemetry using deep learning' (2022-09-28); 'Explainable Machine Learning for Anomaly Detection in Satellite Telemetry Using OPS-SAT Data' analysis code + trained models (2026-06-09, zenodo.org/records/20616832)."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "Human error in satellite operations literature (for C2)",
+   "relevance_to_orbitdeck": "C2: the phenomenon (human/crew error in sat ops) is documented in aerospace literature, but the specific ~30% figure attributed to 'NASA/ESA incident reviews' could NOT be verified and needs a primary citation or softening.",
+   "status": "CONFIRMED",
+   "url": "https://doi.org/10.2514/6.2002-2072 (via api.crossref.org)",
+   "what": "Crossref confirms existence of 'Crew Resource Management in Satellite Operations: Methods to Reduce Human Performance Error', 20th AIAA International Communication Satellite Systems Conference, 2002-05-12, DOI 10.2514/6.2002-2072. Abstract NOT retrievable (arc.aiaa.org returns HTTP 403; Semantic Scholar rate-limited 429 throughout session), so the often-quoted percentage attributable to human error could not be extracted from primary text."
+  },
+  {
+   "date_of_info": "2026-08-25",
+   "entity": "ESA ESOC simulator commercialization / ESA Academy",
+   "relevance_to_orbitdeck": "No evidence ESA sells simulators commercially; institutional training is student-targeted. Reinforces the commercial white-space in C1 while noting ESA gives away basic training tooling free (Sim-Ops).",
+   "status": "UNVERIFIED",
+   "url": "https://www.esa.int/Education/ESA_Academy and bing.com SERP checks",
+   "what": "No evidence found that ESOC sells or licenses its operational simulators commercially; targeted searches returned nothing (though search-engine quality was poor). ESA Academy training is directed at university students (current opportunities framed for students; courses like Mission Success through Product Assurance 2026, Rocketry programme, CubeSat Summer School via OPS-SAT training page); no commercial fee-paying operator training found."
+  }
+ ],
+ "gaps": "(1) DLR GSOC SIMULUS: could not be verified from any fetched page this session — dlr.de/gsoc 404'd and every search-engine query for SIMULUS was poisoned by irrelevant results (PING golf, Microsoft support, Google Translate); needs a direct crawl of dlr.de site search. Same for any GSOC spin-offs (e.g., companies like VECAD — vecad.in DNS no longer resolves, suggesting possible closure/rebrand; worth verifying independently). (2) GitHub API rate-limited (403/429) all session: the esa-opssat organization repository list and the canonical NanoSat MO Framework repo location could not be enumerated; github.com/search HTML scraping returned empty. Only nunorc/sim-ops was directly confirmed. (3) Semantic Scholar rate-limited (429) on every attempt — the ~30% human-error statistic and modern follow-up literature (e.g., anomaly-attribution studies) remain unsourced. (4) TU Delft (NL) and Honeywell Czech entity not checked (Honeywell timeout). (5) Telespazio: absence of academy URLs in the current sitemap is strong negative evidence, but offline/historical programmes (e.g., master courses once co-run with universities at Fucino) may still exist outside the corporate site — check telespazionews magazine and Italian university partners. (6) GMV SimCraft appeared in the A-Z catalog (name only); whether it covers spacecraft simulation could not be determined (product URL 404). (7) HiFly brochure PDF link could not be resolved (404) — module list beyond Archiva/Autofly/Flyplan unconfirmed; older secondary sources describe additional HiFly modules but none were verifiable today. (8) No pricing data found anywhere in Europe (all vendors are quote-based enterprise sales) — relevant to C4 costing assumptions but unverifiable publicly."
+}

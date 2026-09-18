@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "orbitdeck-scenario.schema.json",
+  "title": "OrbitDeck FDIR Scenario",
+  "description": "W40: canonical scenario DSL. The runtime validator (src/web/src/scenarios/loader.ts validateScenarioAgainstSchema) implements the required/type/enum subset of this schema by hand (no ajv dependency); this file is the formal spec for tooling and the future scenario marketplace.",
+  "type": "object",
+  "required": [
+    "scenario_id",
+    "code",
+    "title",
+    "subsystem",
+    "difficulty",
+    "summary",
+    "historical_analog",
+    "trigger_time_s",
+    "inject",
+    "steps",
+    "success_criteria"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "scenario_id": { "type": "string", "pattern": "^SCN-[A-Z0-9]+-[0-9]{2,}$" },
+    "code": { "type": "string" },
+    "title": { "type": "string", "minLength": 1 },
+    "subsystem": { "enum": ["adcs", "eps", "propulsion", "thermal", "comms"] },
+    "difficulty": { "enum": ["Standard", "Elevated", "Critical"] },
+    "summary": { "type": "string", "minLength": 1 },
+    "historical_analog": { "type": "string", "minLength": 1 },
+    "trigger_time_s": { "type": "number", "minimum": 0 },
+    "recommended_telemetry_lookups": { "type": "array", "items": { "type": "string" } },
+    "inject": {
+      "type": "object",
+      "required": ["fault_type"],
+      "properties": {
+        "target_component": { "type": "string" },
+        "fault_type": { "type": "string" },
+        "onset_time_s": { "type": "number", "minimum": 0 },
+        "intensity": { "type": "number", "minimum": 0.1, "maximum": 2 },
+        "parameters": { "type": "object" }
+      }
+    },
+    "telemetry_signatures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["parameter"],
+        "properties": {
+          "parameter": { "type": "string" },
+          "nominal_envelope": { "type": "array", "items": { "type": "number" } },
+          "warning_threshold": { "type": "number" },
+          "critical_threshold": { "type": "number" },
+          "emergency_threshold": { "type": "number" },
+          "apid": { "type": "number" }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "phase", "label", "description", "action_required", "consequences_if_skipped", "time_limit_s"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "phase": { "enum": ["detect", "isolate", "recover", "verify"] },
+          "label": { "type": "string", "minLength": 1 },
+          "description": { "type": "string", "minLength": 1 },
+          "command_snippet": { "type": "string" },
+          "action_required": { "type": "string", "minLength": 1 },
+          "consequences_if_skipped": { "type": "string", "minLength": 1 },
+          "time_limit_s": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    },
+    "success_criteria": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+  }
+}

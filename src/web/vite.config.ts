@@ -1,0 +1,109 @@
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import path from 'node:path'
+
+
+// https://vite.dev/config/
+export default defineConfig({
+  // ENH-10: the shared twin-event contract package (src/shared) is imported by
+  // both the web app and the server; alias it so bundler + vitest resolution
+  // works uniformly from any depth (server consumes it via relative path).
+  resolve: {
+    alias: {
+      '@shared': path.resolve(__dirname, '../shared'),
+    },
+  },
+  plugins: [
+    react(),
+    tailwindcss(),
+  ],
+  server: {
+    port: 5173,
+    host: true,
+    fs: {
+      // M-11 fix: allow importing vault markdowns via ?raw from outside web root (OrbitDeckVault)
+      allow: ['.', '..', '../..', '../../..', '../../../..', '../../../../..'],
+    },
+    proxy: {
+      '/api': {
+        target: 'http://localhost:4000',
+        changeOrigin: true,
+      },
+      // ENH-07: the room socket (socket.io) talks to window.location.origin —
+      // forward it (with WebSocket upgrade) to the session gateway.
+      '/socket.io': {
+        target: 'http://localhost:4000',
+        changeOrigin: true,
+        ws: true,
+      },
+      '/.well-known': {
+        target: 'http://localhost:4000',
+        changeOrigin: true,
+      },
+    },
+  },
+  worker: { format: 'es' },
+  build: {
+    target: 'esnext',
+    // WEB-P1 / PERF-01 (2026-09-13): vendor code-splitting. The eager entry had grown
+    // because heavy vendors and app code shared it. The split:
+    //   - react-vendor: react + react-dom + scheduler + zustand (+ use-sync-external-
+    //     store). Matched FIRST so the React core — shared by the entry, recharts, and
+    //     @react-three/fiber — lands here rather than being absorbed into a heavier
+    //     vendor chunk. Including zustand matters: it was previously co-located into
+    //     three-vendor, so the eager telemetryStore pulled all ~970 KB of three just to
+    //     get zustand's store factory. Carving it out keeps the entry off three-vendor.
+    //   - three-vendor: three + three-stdlib + @react-three/*. Reached only via the
+    //     React.lazy 3D viewer, so it stays off the first-paint path.
+    //   - recharts and jspdf/html2canvas are deliberately NOT named: they are reached
+    //     only via React.lazy, so rolldown already isolates them into dynamic chunks.
+    //     Naming them instead forced rolldown to co-locate the shared dynamic-import
+    //     preload helper INSIDE those vendor chunks, which made the eager entry STATICALLY
+    //     import the ~600 KB pdf + ~395 KB charts chunks just to grab a ~50-byte helper.
+    //     Leaving them unnamed is what keeps charts/pdf/three off the critical path.
+    //   - ml (onnxruntime-web) is intentionally NOT named: it is dynamically imported
+    //     inside the inference worker, so ORT already lands in its own lazy chunk
+    //     (ort.bundle.min-*.js, ~405 KB) and a named group would only rename it.
+    // The CI "preload-set gate" enforces the invariant: no heavy vendor chunk may be in
+    // the entry's static-import closure (a chunk-size cap would not catch this leak).
+    // Vite 8 is rolldown-based: `rolldownOptions` is the supported spelling of the
+    // classic `rollupOptions.output.manualChunks` API.
+    rolldownOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler|zustand|use-sync-external-store)[\\/]/.test(id)) return 'react-vendor';
+          if (/[\\/]node_modules[\\/](three|three-stdlib|@react-three[\\/][^\\/]+)[\\/]/.test(id)) return 'three-vendor';
+          // PERF-01 (2026-09-13): NO named chunks for recharts or jspdf/html2canvas.
+          // Both are reached ONLY via React.lazy (TelemetryDashboard, MissionDebriefModal,
+          // MissionTheaterModal, QualificationCertificateModal), so rolldown already places
+          // them in their own dynamic chunks. Naming them forced rolldown to co-locate the
+          // shared dynamic-import preload helper INSIDE those vendor chunks, which made the
+          // eager entry STATICALLY import the 600 KB pdf + 395 KB charts chunks just to grab
+          // a ~50-byte helper. Omitting the groups keeps the helper in a shared chunk and
+          // keeps charts/pdf off the critical path (the CI preload-set gate enforces this).
+          return undefined;
+        },
+      },
+    },
+  },
+  // L-2 fix: document why satellite.js is excluded from pre-bundle
+  // satellite.js ships 200KB UMD (base-release/index.js + pthreads-release) vs 3.1KB ESM entry.
+  // Excluding prevents Vite from pulling WASM/pthreads UMD into optimizeDeps, keeps treeshakable ESM path
+  // and avoids "node:module"/"node:worker_threads" externalize warnings (see vite build log).
+  optimizeDeps: { exclude: ['satellite.js'] },
+  // @ts-ignore — vitest `test` prop extends Vite UserConfig at runtime (needs vitest/config types)
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: ['./tests/setup.ts'],
+    include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html'],
+      // §6.F hardening: raised from lines 60/branches 50 per the test-strategy report.
+      thresholds: { lines: 70, branches: 60 },
+    },
+  },
+} as any)
