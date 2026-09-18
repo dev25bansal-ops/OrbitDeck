@@ -61,8 +61,8 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 | M10 | Integration: header, layout, video wall wiring | orchestrator | MccWorkspace.tsx (new), App.tsx, MissionHeader.tsx, VoiceIOButton.tsx, ConsoleLayout MapTile, VideoWall live tiles, utils/mccTrack.ts | DONE (25bf810) — deep links ?view=mcc&console=eps, ?view=wall; MET/T- chip in header; MapTile → GroundTrackWall+PassLutTable |
 | M10b | Legacy panel dark-theme pass | glazier | TelemetryDashboard, OrbitGroundTrackMap, FDIRChecklistPanel, TelemetryReplayBar | DONE (25bf810) |
 | M11 | Review: full gates, spec-vs-build audit | marvel | — | DONE — 0 BLOCKER / 2 MAJOR / 3 MINOR / 6 NIT (all findings dispatched to sweep) |
-| M11b | Audit findings fix sweep | sweep | VoiceLoop, LaunchSequencer, missionClock, VideoWall, ConsoleLayout, MasterAlarmPanel, launchSequence, GoNoGoPoll, mccTrack.test | IN PROGRESS |
-| M12 | Ledger + README feature update | orchestrator | MCC_FLEET.md, README.md | IN PROGRESS |
+| M11b | Audit findings fix sweep | sweep | VoiceLoop, LaunchSequencer, missionClock, VideoWall, ConsoleLayout, MasterAlarmPanel, launchSequence, GoNoGoPoll, mccTrack.test | DONE — 2 MAJOR + 3 MINOR + 6 NIT all fixed (+11 tests) |
+| M12 | Ledger + README feature update | orchestrator | MCC_FLEET.md, README.md | DONE |
 | M13 | Obsidian vault organization (OrbitDeckVault hub/index/session note) | librarian | OrbitDeckVault/*.md | DONE (798f558) — Home/Index rebuilt, 0 broken links; + moc: 5 MOCs, Archive Manifest (798f558) |
 | M14 | 24/7 continuous-build automation (hourly gate sweep + checkpoint commits) | orchestrator | docs/continuous-build/ (runtime) | DONE — automation `orbitdeck-24-7-continuous-build`, FREQ=HOURLY, ACTIVE |
 
