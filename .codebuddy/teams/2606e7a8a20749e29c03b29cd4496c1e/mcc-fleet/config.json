@@ -10,16 +10,34 @@
   "isAutoTeam": false,
   "members": [
     {
-      "memberId": "chrono@mcc-fleet",
-      "name": "chrono",
-      "role": "M02 mission clock module",
-      "sessionId": "a3481ad8cad547cda80ae352cc1f8ac9"
-    },
-    {
       "memberId": "survey@mcc-fleet",
       "name": "survey",
       "role": "M05a ground station network + LUT",
       "sessionId": "d3dfc544902c437b88e7049a4fc349f8"
+    },
+    {
+      "memberId": "console@mcc-fleet",
+      "name": "console",
+      "role": "M03 console positions layout",
+      "sessionId": "ca773f75b6404e98a0e126f38fef3cc8"
+    },
+    {
+      "memberId": "poll@mcc-fleet",
+      "name": "poll",
+      "role": "M06 GO/NO-GO poll round",
+      "sessionId": "da4311e61a4547be92fe28128ed22cc7"
+    },
+    {
+      "memberId": "seq@mcc-fleet",
+      "name": "seq",
+      "role": "M07 launch/LEOP sequencer",
+      "sessionId": "753ca2dc536a443eb52de2a252ba8a54"
+    },
+    {
+      "memberId": "moc@mcc-fleet",
+      "name": "moc",
+      "role": "Vault MOC network pass",
+      "sessionId": "df8a20f8b0314cc6b123d123973c5a90"
     }
   ]
 }

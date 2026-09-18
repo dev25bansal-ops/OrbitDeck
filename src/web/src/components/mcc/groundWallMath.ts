@@ -1,0 +1,282 @@
+/**
+ * M05b — Pure math helpers for the MCC ground-track wall (no DOM, no timers).
+ *
+ * Provides:
+ *  - lonLatToXY(): equirectangular projection matching the wall viewBox.
+ *  - greatCircleFootprintPoints(): instantaneous visibility footprint polygon
+ *    from the sub-satellite point (central-angle circle r = acos(R / (R+h)),
+ *    spherical Earth R = 6378.137 km — same constant as utils/passLut).
+ *  - splitPolylineAtAntimeridian(): break a polyline wherever consecutive
+ *    vertices jump more than 180° of longitude, inserting interpolated
+ *    ±180 endpoints so the SVG never draws a wrap-around streak.
+ *  - passRowToLutRows() + formatters: display formatting for the pass
+ *    look-up-table strip (T+ MET / HH:MM:SS UTC).
+ */
+
+import type { PassRow } from '../../utils/passLut';
+import { DEFAULT_LEO_ALTITUDE_KM, EARTH_RADIUS_KM } from '../../utils/passLut';
+
+const DEG = Math.PI / 180;
+
+/** A bare geographic point (also the polyline vertex type). */
+export interface LatLon {
+  latDeg: number;
+  lonDeg: number;
+}
+
+/** Projected canvas point in SVG user units. */
+export interface XY {
+  x: number;
+  y: number;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/** Wrap a longitude into (-180, +180]. */
+export function normalizeLonDeg(lonDeg: number): number {
+  const wrapped = ((lonDeg + 180) % 360 + 360) % 360 - 180;
+  // Represent the -180 boundary consistently as +180.
+  return wrapped === -180 ? 180 : wrapped;
+}
+
+/**
+ * Equirectangular projection into a width x height SVG canvas:
+ * lon -180..180 -> x 0..width, lat +90..-90 -> y 0..height.
+ */
+export function lonLatToXY(lonDeg: number, latDeg: number, width: number, height: number): XY {
+  return {
+    x: ((lonDeg + 180) / 360) * width,
+    y: ((90 - latDeg) / 180) * height,
+  };
+}
+
+/** Great-circle central angle between two points, degrees (haversine). */
+export function centralAngleDeg(a: LatLon, b: LatLon): number {
+  const la1 = a.latDeg * DEG;
+  const la2 = b.latDeg * DEG;
+  const dLa = la2 - la1;
+  const dLo = (b.lonDeg - a.lonDeg) * DEG;
+  const h =
+    Math.sin(dLa / 2) ** 2 +
+    Math.cos(la1) * Math.cos(la2) * Math.sin(dLo / 2) ** 2;
+  return (2 * Math.asin(clamp(Math.sqrt(h), 0, 1))) / DEG;
+}
+
+/**
+ * Angular radius of the zero-elevation visibility footprint for a circular
+ * orbit at `altitudeKm`: r = acos(R / (R + h)). ~23.0° at 550 km LEO.
+ */
+export function footprintCentralAngleDeg(
+  altitudeKm: number,
+  earthRadiusKm: number = EARTH_RADIUS_KM,
+): number {
+  const r = earthRadiusKm + Math.max(0, altitudeKm);
+  return Math.acos(clamp(earthRadiusKm / r, -1, 1)) / DEG;
+}
+
+/**
+ * Sample the footprint circle as `n` vertices around the sub-satellite point
+ * (great-circle destinations at constant angular distance, bearings 0..360°).
+ * Longitudes are normalised to (-180, 180]; split with
+ * splitPolylineAtAntimeridian() before projecting.
+ */
+export function greatCircleFootprintPoints(
+  centerLatDeg: number,
+  centerLonDeg: number,
+  altitudeKm: number,
+  n: number = 64,
+  earthRadiusKm: number = EARTH_RADIUS_KM,
+): LatLon[] {
+  const count = Math.max(3, Math.floor(n));
+  const d = footprintCentralAngleDeg(altitudeKm, earthRadiusKm) * DEG;
+  const p1 = clamp(centerLatDeg, -90, 90) * DEG;
+  const l1 = centerLonDeg * DEG;
+  const sinP1 = Math.sin(p1);
+  const cosP1 = Math.cos(p1);
+  const sinD = Math.sin(d);
+  const cosD = Math.cos(d);
+  const pts: LatLon[] = [];
+  for (let i = 0; i < count; i++) {
+    const bearing = (i / count) * 2 * Math.PI;
+    const sinLat2 = sinP1 * cosD + cosP1 * sinD * Math.cos(bearing);
+    const lat2 = Math.asin(clamp(sinLat2, -1, 1));
+    const lon2 =
+      l1 +
+      Math.atan2(
+        Math.sin(bearing) * sinD * cosP1,
+        cosD - sinP1 * sinLat2,
+      );
+    pts.push({
+      latDeg: lat2 / DEG,
+      lonDeg: normalizeLonDeg(lon2 / DEG),
+    });
+  }
+  return pts;
+}
+
+/** True when `station` sits inside the footprint circle of `subSat`. */
+export function isWithinFootprint(
+  station: LatLon,
+  subSat: LatLon,
+  altitudeKm: number,
+  earthRadiusKm: number = EARTH_RADIUS_KM,
+): boolean {
+  return centralAngleDeg(station, subSat) <= footprintCentralAngleDeg(altitudeKm, earthRadiusKm);
+}
+
+/**
+ * Split a polyline wherever consecutive vertices cross the antimeridian
+ * (|Δlon| > 180°). Each crossing becomes a clean break: the outgoing segment
+ * ends at ±180 and the incoming segment starts at ∓180 with the latitude
+ * linearly interpolated between the bracketing vertices. Returns one or more
+ * segments; a track that never crosses yields exactly one segment.
+ */
+export function splitPolylineAtAntimeridian(points: readonly LatLon[]): LatLon[][] {
+  if (points.length === 0) return [];
+  const segments: LatLon[][] = [];
+  let current: LatLon[] = [points[0]];
+
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    const dLon = cur.lonDeg - prev.lonDeg;
+
+    if (Math.abs(dLon) > 180) {
+      // Crossing detected. Unwrap `cur` relative to `prev` and interpolate
+      // the crossing latitude at the boundary longitude (±180).
+      const boundary = prev.lonDeg >= 0 ? 180 : -180;
+      const curUnwrapped =
+        cur.lonDeg + (prev.lonDeg >= 0 ? (cur.lonDeg < 0 ? 360 : 0) : cur.lonDeg > 0 ? -360 : 0);
+      const span = curUnwrapped - prev.lonDeg;
+      const f = span === 0 ? 0 : (boundary - prev.lonDeg) / span;
+      const crossLat = prev.latDeg + f * (cur.latDeg - prev.latDeg);
+
+      current.push({ latDeg: crossLat, lonDeg: boundary });
+      segments.push(current);
+      current = [{ latDeg: crossLat, lonDeg: -boundary }, cur];
+    } else {
+      current.push(cur);
+    }
+  }
+  segments.push(current);
+  return segments;
+}
+
+// ─── Pass-LUT display formatting ────────────────────────────────────────────
+
+export type LutStatus = 'past' | 'now' | 'future';
+
+/** One display-ready LUT row derived from a PassRow. */
+export interface LutRow {
+  stationId: string;
+  /** Callsign-style label (shortCode when a map is supplied, else id). */
+  stationLabel: string;
+  aosMs: number;
+  losMs: number;
+  durationS: number;
+  peakElevationDeg: number;
+  /** "T+HH:MM:SS" mission-elapsed AOS; '' when no MET epoch was supplied. */
+  aosTPlus: string;
+  /** "HH:MM:SS" wall-clock AOS in UTC. */
+  aosUtc: string;
+  /** "MM:SS" (or "HH:MM:SS" above one hour) pass duration. */
+  durationLabel: string;
+  /** Peak elevation with one decimal, e.g. "72.4". */
+  elevationLabel: string;
+  status: LutStatus;
+  /** 0..2 for the next three upcoming (incl. in-progress) rows; else null. */
+  nextRank: number | null;
+}
+
+export interface LutFormatOptions {
+  /** Mission-epoch (MET=0) wall-clock time, ms. Omit to drop T+ labels. */
+  metEpochMs?: number;
+  /** "Now" for status/rank computation. Default Date.now(). */
+  nowMs?: number;
+  /** stationId -> short display label (typically station.shortCode). */
+  stationLabels?: Record<string, string>;
+}
+
+function pad2(v: number): string {
+  return v.toString().padStart(2, '0');
+}
+
+/**
+ * Format mission-elapsed seconds as "T+HH:MM:SS" (or "T-HH:MM:SS" before
+ * the epoch). Values beyond 99 h clamp the hours field to 3 digits.
+ */
+export function formatTPlus(missionElapsedSec: number): string {
+  if (!Number.isFinite(missionElapsedSec)) return 'T+00:00:00';
+  const sign = missionElapsedSec < 0 ? 'T-' : 'T+';
+  const s = Math.floor(Math.abs(missionElapsedSec));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return `${sign}${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`;
+}
+
+/** Format epoch milliseconds as UTC "HH:MM:SS". */
+export function formatUtcHms(epochMs: number): string {
+  const d = new Date(epochMs);
+  if (!Number.isFinite(epochMs) || Number.isNaN(d.getTime())) return '--:--:--';
+  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+}
+
+/** Format a duration in seconds as "MM:SS", upgrading to "HH:MM:SS" ≥ 1 h. */
+export function formatDurationHms(seconds: number): string {
+  const s = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return hh > 0 ? `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}` : `${pad2(mm)}:${pad2(ss)}`;
+}
+
+/**
+ * Convert raw PassRows into display-ready LutRows:
+ * sorted by AOS ascending, each tagged past / now / future against `nowMs`,
+ * with the next three upcoming (in-progress counts as upcoming) ranked 0..2.
+ */
+export function passRowToLutRows(
+  passes: readonly PassRow[],
+  options: LutFormatOptions = {},
+): LutRow[] {
+  const nowMs = options.nowMs ?? Date.now();
+  const metEpochMs = options.metEpochMs;
+  const labels = options.stationLabels;
+  const hasMet = metEpochMs !== undefined && Number.isFinite(metEpochMs);
+
+  const sorted = passes
+    .filter((p) => Number.isFinite(p.aosMs) && Number.isFinite(p.losMs))
+    .slice()
+    .sort((a, b) => a.aosMs - b.aosMs);
+
+  let upcomingSeen = 0;
+  return sorted.map((p) => {
+    const status: LutStatus =
+      p.losMs < nowMs ? 'past' : p.aosMs <= nowMs ? 'now' : 'future';
+    let nextRank: number | null = null;
+    if (status !== 'past') {
+      if (upcomingSeen < 3) nextRank = upcomingSeen;
+      upcomingSeen += 1;
+    }
+    return {
+      stationId: p.stationId,
+      stationLabel: labels?.[p.stationId] ?? p.stationId,
+      aosMs: p.aosMs,
+      losMs: p.losMs,
+      durationS: p.durationS,
+      peakElevationDeg: p.peakElevationDeg,
+      aosTPlus: hasMet ? formatTPlus((p.aosMs - (metEpochMs as number)) / 1000) : '',
+      aosUtc: formatUtcHms(p.aosMs),
+      durationLabel: formatDurationHms(p.durationS),
+      elevationLabel: p.peakElevationDeg.toFixed(1),
+      status,
+      nextRank,
+    };
+  });
+}
+
+/** Default altitude re-export so the wall module has one import site. */
+export const WALL_DEFAULT_ALTITUDE_KM = DEFAULT_LEO_ALTITUDE_KM;

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "msg-1789750403196-gt46e2",
+    "from": "team-lead",
+    "to": "seq",
+    "type": "message",
+    "content": "From orchestrator — your full-suite run flagged a failure in YOUR package: src/components/mcc/launchSequence.test.ts \"ACTIVE within the 30 s approach window\" (line 85) failed in a concurrent 494/495 run. Fix before your final report; full `npx vitest run` must be green at wave gate.",
+    "timestamp": "2026-09-18T16:53:23.196Z",
+    "read": true
+  },
+  {
+    "id": "shutdown-1789751503764",
+    "from": "team-lead",
+    "to": "seq",
+    "type": "shutdown_request",
+    "content": "{\"type\":\"shutdown_request\",\"request_id\":\"shutdown-1789751503764\",\"reason\":\"M07 accepted — 505/505 confirmed at orchestrator gate. Shut down.\",\"from\":\"team-lead\",\"timestamp\":\"2026-09-18T17:11:43.764Z\"}",
+    "timestamp": "2026-09-18T17:11:43.764Z",
+    "read": true
+  }
+]

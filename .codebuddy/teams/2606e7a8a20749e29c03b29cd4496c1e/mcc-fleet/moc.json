@@ -1,0 +1,11 @@
+[
+  {
+    "id": "shutdown-1789751504791",
+    "from": "team-lead",
+    "to": "moc",
+    "type": "shutdown_request",
+    "content": "{\"type\":\"shutdown_request\",\"request_id\":\"shutdown-1789751504791\",\"reason\":\"MOC pass accepted — 5 MOCs + archive manifest solid; Index.md count fix folded into final docs pass. Shut down.\",\"from\":\"team-lead\",\"timestamp\":\"2026-09-18T17:11:44.791Z\"}",
+    "timestamp": "2026-09-18T17:11:44.791Z",
+    "read": true
+  }
+]

@@ -1,0 +1,287 @@
+/**
+ * M06 (2026-09-18): pollSequencer test suite.
+ *
+ * The core is PURE reducer-style functions taking (state, nowMs), so the
+ * simulated-poll sequence, the NOGO hold/override flow, abort/reset and the
+ * isAllGo rule are all covered without timers. Determinism coverage drives
+ * autoRespondNext exactly at the seeded deadlines from seededConsoleDraws
+ * and asserts two identical runs produce identical logs (same seed → same
+ * order/timing — mulberry32 on roundId, never Math.random). Store-level
+ * subscription semantics (notify only on real transitions, stable snapshot
+ * identity) use the module singleton with tracked teardown.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  abortPoll,
+  autoRespondNext,
+  initialPollState,
+  isAllGo,
+  mulberry32,
+  pollSequencer,
+  resetPoll,
+  respond,
+  seededConsoleDraws,
+  startPoll,
+  type PollConsole,
+  type PollSnapshot,
+  type PollState,
+} from './pollSequencer';
+
+const E = 1_700_000_000_000; // fixed epoch for the whole suite
+
+const ROSTER: PollConsole[] = [
+  { id: 'flight', callsign: 'FLIGHT', role: 'Flight Director' },
+  { id: 'gnc', callsign: 'GNC', role: 'Guidance & Control' },
+  { id: 'eps', callsign: 'EPS', role: 'Electrical Power' },
+];
+
+/** Run the full simulated poll, overriding any scripted NOGO to GO, and
+ *  return the answer log (id=answer at the exact deadline instant). */
+function runSimulatedRound(): { roundId: number; log: string[]; phase: PollState['phase'] } {
+  let s = startPoll(initialPollState(), ROSTER, 'LIFTOFF', E);
+  const roundId = s.roundId;
+  const draws = seededConsoleDraws(roundId, ROSTER.length);
+  const log: string[] = [];
+  let t = E;
+  let guard = 0;
+  while (s.phase === 'POLLING' && guard < 50) {
+    guard += 1;
+    const idx = s.currentIndex;
+    const c = ROSTER[idx];
+    t += draws[idx].delayMs; // land exactly on the console's deadline
+    const before = s;
+    s = autoRespondNext(s, t);
+    expect(s).not.toBe(before); // at the deadline the poll MUST advance
+    const answer = s.responses[c.id];
+    log.push(`${c.id}=${answer}`);
+    if (answer === 'NOGO') {
+      // Held: waiting longer must not self-clear the flag.
+      expect(autoRespondNext(s, t + draws[idx].delayMs * 4)).toBe(s);
+      s = respond(s, c.id, 'GO'); // human FLIGHT override
+      log.push(`${c.id}=GO(override)`);
+    }
+  }
+  expect(guard).toBeLessThan(50); // terminated, never spun
+  return { roundId, log, phase: s.phase };
+}
+
+describe('seededConsoleDraws — deterministic script', () => {
+  it('same (roundId, count) → identical delays and answers', () => {
+    expect(seededConsoleDraws(7, 4)).toEqual(seededConsoleDraws(7, 4));
+    expect(seededConsoleDraws(7, 4).length).toBe(4);
+  });
+
+  it('delays stay in the seeded band; answers are GO/NOGO/STANDBY', () => {
+    for (const d of seededConsoleDraws(1, 200)) {
+      expect(d.delayMs).toBeGreaterThanOrEqual(300);
+      expect(d.delayMs).toBeLessThan(1800);
+      expect(['GO', 'NOGO', 'STANDBY']).toContain(d.answer);
+    }
+  });
+
+  it('different roundIds produce different scripts (seed actually varies)', () => {
+    const a = JSON.stringify(seededConsoleDraws(1, 10));
+    const b = JSON.stringify(seededConsoleDraws(2, 10));
+    expect(a).not.toBe(b);
+  });
+
+  it('mulberry32 is a pure uniform generator', () => {
+    const r1 = mulberry32(42);
+    const r2 = mulberry32(42);
+    for (let i = 0; i < 5; i += 1) {
+      const v = r1();
+      expect(v).toBe(r2());
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThan(1);
+    }
+  });
+});
+
+describe('poll core — simulated round (pure, no timers)', () => {
+  it('start → autoRespondNext is deterministic: same seed → same order/timing', () => {
+    const a = runSimulatedRound();
+    const b = runSimulatedRound();
+    expect(a).toEqual(b); // identical log, roundId and terminal phase
+    expect(a.roundId).toBe(1); // fresh initial state → first round
+    expect(a.phase).toBe('COMPLETE');
+  });
+
+  it('startPoll pre-arms PENDING for every console and opens the round', () => {
+    const s = startPoll(initialPollState(), ROSTER, 'LEOP', E);
+    expect(s.phase).toBe('POLLING');
+    expect(s.roundLabel).toBe('LEOP');
+    expect(s.currentIndex).toBe(0);
+    expect(Object.values(s.responses)).toEqual(['PENDING', 'PENDING', 'PENDING']);
+    // before the first console's delay elapses, nothing happens (same object)
+    const delay0 = seededConsoleDraws(s.roundId, ROSTER.length)[0].delayMs;
+    expect(autoRespondNext(s, E + delay0 - 1)).toBe(s);
+  });
+
+  it('startPoll is ignored mid-round (one round at a time)', () => {
+    const s = startPoll(initialPollState(), ROSTER, 'A', E);
+    expect(startPoll(s, ROSTER, 'B', E + 1)).toBe(s);
+  });
+
+  it('autoRespondNext outside a POLLING round is a no-op', () => {
+    const idle = initialPollState();
+    expect(autoRespondNext(idle, E + 999_999)).toBe(idle);
+    const aborted = abortPoll(startPoll(idle, ROSTER, 'X', E));
+    expect(autoRespondNext(aborted, E + 999_999)).toBe(aborted);
+  });
+
+  it('NOGO blocks completion; override to GO completes the round', () => {
+    let s = startPoll(initialPollState(), ROSTER, 'LIFTOFF', E);
+    s = respond(s, 'flight', 'GO');
+    expect(s.currentIndex).toBe(1);
+    s = respond(s, 'gnc', 'NOGO');
+    expect(s.phase).toBe('POLLING'); // held, not completed
+    expect(s.currentIndex).toBe(1); // cursor parked on the NOGO console
+    expect(isAllGo(s)).toBe(false);
+    // the sim cannot clear its own hold, no matter how long we wait
+    expect(autoRespondNext(s, E + 100_000_000)).toBe(s);
+    // STANDBY also clears the hold and lets the poll roll on
+    s = respond(s, 'gnc', 'STANDBY');
+    expect(s.currentIndex).toBe(2);
+    expect(s.phase).toBe('POLLING');
+    s = respond(s, 'eps', 'GO');
+    expect(s.phase).toBe('COMPLETE');
+    expect(s.currentIndex).toBe(3);
+    expect(isAllGo(s)).toBe(true);
+  });
+
+  it('manual GO on the current console advances the sim cursor', () => {
+    let s = startPoll(initialPollState(), ROSTER, 'X', E);
+    s = respond(s, 'flight', 'STANDBY'); // STANDBY counts as answered
+    expect(s.currentIndex).toBe(1);
+    // re-answering identically is a no-op (same object → no notification)
+    expect(respond(s, 'flight', 'STANDBY')).toBe(s);
+  });
+
+  it('respond guards: unknown console and non-POLLING phases are no-ops', () => {
+    let s = startPoll(initialPollState(), ROSTER, 'X', E);
+    expect(respond(s, 'nobody', 'GO')).toBe(s);
+    s = abortPoll(s);
+    expect(respond(s, 'flight', 'GO')).toBe(s);
+    const idle = initialPollState();
+    expect(respond(idle, 'flight', 'GO')).toBe(idle);
+  });
+});
+
+describe('abort / reset / isAllGo rules', () => {
+  it('abort halts the round (answers kept); reset returns to a cold IDLE', () => {
+    let s = startPoll(initialPollState(), ROSTER, 'X', E);
+    s = respond(s, 'flight', 'GO');
+    const ab = abortPoll(s);
+    expect(ab.phase).toBe('ABORTED');
+    expect(ab.responses.flight).toBe('GO'); // display keeps the record
+    expect(autoRespondNext(ab, E + 99_999)).toBe(ab);
+    expect(abortPoll(ab)).toBe(ab); // idempotent
+    const rs = resetPoll(ab);
+    expect(rs.phase).toBe('IDLE');
+    expect(rs.consoles).toHaveLength(0);
+    expect(Object.keys(rs.responses)).toHaveLength(0);
+    expect(rs.roundId).toBe(0);
+    expect(resetPoll(rs)).toBe(rs); // already cold → no-op
+  });
+
+  it('a new round after COMPLETE/ABORTED re-seeds via roundId+1', () => {
+    let s = startPoll(initialPollState(), ROSTER, 'A', E);
+    s = respond(s, 'flight', 'GO');
+    s = respond(s, 'gnc', 'GO');
+    s = respond(s, 'eps', 'GO');
+    expect(s.phase).toBe('COMPLETE');
+    const again = startPoll(s, ROSTER, 'B', E + 10);
+    expect(again.roundId).toBe(2);
+    expect(again.phase).toBe('POLLING');
+    expect(Object.values(again.responses)).toEqual(['PENDING', 'PENDING', 'PENDING']);
+  });
+
+  it('isAllGo is true only when every console answers GO or STANDBY', () => {
+    let s = startPoll(initialPollState(), ROSTER, 'X', E);
+    expect(isAllGo(s)).toBe(false); // all PENDING
+    s = respond(s, 'flight', 'GO');
+    s = respond(s, 'gnc', 'GO');
+    expect(isAllGo(s)).toBe(false); // eps still PENDING
+    s = respond(s, 'eps', 'NOGO');
+    expect(isAllGo(s)).toBe(false); // NOGO is not a go
+    s = respond(s, 'eps', 'STANDBY');
+    expect(isAllGo(s)).toBe(true); // GO/STANDBY mix qualifies
+    expect(s.phase).toBe('COMPLETE');
+  });
+
+  it('empty roster completes immediately (vacuous all-go)', () => {
+    const s = startPoll(initialPollState(), [], 'EMPTY', E);
+    expect(s.phase).toBe('COMPLETE');
+    expect(isAllGo(s)).toBe(true);
+  });
+});
+
+describe('pollSequencer store (singleton)', () => {
+  const subs: Array<() => void> = [];
+  const sub = (l: (s: PollSnapshot) => void): (() => void) => {
+    const unsub = pollSequencer.subscribe(l);
+    subs.push(unsub);
+    return unsub;
+  };
+
+  beforeEach(() => {
+    pollSequencer.resetPoll();
+  });
+
+  afterEach(() => {
+    subs.splice(0).forEach((u) => u());
+    pollSequencer.resetPoll();
+  });
+
+  it('subscribe fires on transitions only — no-op actions never notify', () => {
+    const l = vi.fn();
+    sub(l);
+    const v0 = pollSequencer.getSnapshot().version;
+
+    pollSequencer.autoRespondNext(E); // IDLE → no-op
+    pollSequencer.abortPoll(); // IDLE → no-op
+    pollSequencer.respond('flight', 'GO'); // no round → no-op
+    expect(l).not.toHaveBeenCalled();
+
+    pollSequencer.startPoll(ROSTER, 'X', E);
+    expect(l).toHaveBeenCalledTimes(1);
+
+    pollSequencer.autoRespondNext(E); // before any deadline → no-op
+    expect(l).toHaveBeenCalledTimes(1);
+
+    const delay0 = seededConsoleDraws(pollSequencer.getSnapshot().roundId, ROSTER.length)[0].delayMs;
+    pollSequencer.autoRespondNext(E + delay0); // exactly at the deadline → transition
+    expect(l).toHaveBeenCalledTimes(2);
+
+    pollSequencer.abortPoll();
+    expect(l).toHaveBeenCalledTimes(3);
+    pollSequencer.abortPoll(); // already ABORTED → no-op
+    expect(l).toHaveBeenCalledTimes(3);
+
+    const v3 = pollSequencer.getSnapshot().version;
+    pollSequencer.resetPoll();
+    expect(pollSequencer.getSnapshot().version).toBe(v3 + 1);
+    expect(pollSequencer.getSnapshot().phase).toBe('IDLE');
+  });
+
+  it('snapshot identity is stable between commits (useSyncExternalStore-safe)', () => {
+    const a = pollSequencer.getSnapshot();
+    pollSequencer.autoRespondNext(E + 5_000); // no-op
+    expect(pollSequencer.getSnapshot()).toBe(a);
+    pollSequencer.startPoll(ROSTER, 'X', E);
+    const b = pollSequencer.getSnapshot();
+    expect(b).not.toBe(a);
+    expect(b.version).toBe(a.version + 1);
+    expect(pollSequencer.getSnapshot()).toBe(b); // identity held
+  });
+
+  it('store isAllGo reflects the live round', () => {
+    pollSequencer.startPoll(ROSTER, 'X', E);
+    expect(pollSequencer.isAllGo()).toBe(false);
+    pollSequencer.respond('flight', 'GO');
+    pollSequencer.respond('gnc', 'STANDBY');
+    pollSequencer.respond('eps', 'GO');
+    expect(pollSequencer.isAllGo()).toBe(true);
+    expect(pollSequencer.getSnapshot().phase).toBe('COMPLETE');
+  });
+});

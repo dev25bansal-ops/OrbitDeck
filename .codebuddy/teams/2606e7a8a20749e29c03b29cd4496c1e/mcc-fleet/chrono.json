@@ -16,5 +16,23 @@
     "content": "From orchestrator — gate report on your package: `npx vitest run src/state/missionClock.test.ts` currently has 2 DETERMINISTIC failures: (1) \"post-liftoff hold freezes MET via the driver too\" expected 4 ≈ 4.5; (2) \"driver notifies subscribers\" expected 2 to be 4. Both are fake-timer arithmetic in your own package. Please fix before final report; full-suite green is the wave gate. Also confirm your 1 Hz driver setInterval doesn't leak across tests (subscriber-count smell).",
     "timestamp": "2026-09-18T16:05:16.460Z",
     "read": true
+  },
+  {
+    "id": "shutdown-1789749355293",
+    "from": "team-lead",
+    "to": "chrono",
+    "type": "shutdown_request",
+    "content": "{\"type\":\"shutdown_request\",\"request_id\":\"shutdown-1789749355293\",\"reason\":\"M02 accepted, gate green (441/441). Shut down.\",\"from\":\"team-lead\",\"timestamp\":\"2026-09-18T16:35:55.293Z\"}",
+    "timestamp": "2026-09-18T16:35:55.293Z",
+    "read": true
+  },
+  {
+    "id": "nudge-1789749385308-47iy7u",
+    "from": "team-lead",
+    "to": "chrono",
+    "type": "message",
+    "content": "Reminder: a previous shutdown_request (request_id=shutdown-1789749355293) is still awaiting your response.\nPer the Shutdown Protocol, you MUST reply now with:\n  send_message(type='shutdown_response', approve=true, request_id='shutdown-1789749355293')\nIf you have unreported deliverables, send them via send_message first, then acknowledge.\nForce termination will occur shortly if no response is received.",
+    "timestamp": "2026-09-18T16:36:25.308Z",
+    "read": false
   }
 ]

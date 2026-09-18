@@ -97,5 +97,185 @@
     "content": "M02 (mission clock) DONE — all acceptance gates green.\n\nFiles created (my package):\n1. src/web/src/state/missionClock.ts — independent 1 Hz mission clock, twinStore-style module singleton (listener Set + version bump + subscribe/getSnapshot), twinStore.ts NOT edited. Core is the pure function advanceClock(state, nowMs) -> state+display (tetSeconds, metSeconds, tMinusSeconds, liftoffReached). State: phase PRELAUNCH|COUNTDOWN|HELD|ASCENT|NOMINAL_OPS|LEOP, running, epochMs, liftoffAtMs, countdownFromS, holdOffsetS, holdStartedAtMs, phaseBeforeHold. Semantics: TET = wall time since epoch (never frozen); pre-liftoff holds FREEZE T- and DELAY liftoff (actual T-0 = planned + holdOffset); post-liftoff holds FREEZE MET; countdown reaching 0 auto-rolls to ASCENT with MET reference pinned to the actual rollover instant. Public API: startMission, startCountdown, hold, resume, markLiftoff, setPhase, reset, getSnapshot, subscribe + formatters formatMet (\"T+HHH:MM:SS\", 3-digit hours, negatives/NaN clamp to 0), formatTminus (\"T-MM:SS\", total minutes), formatClockHMS. Driver: ref-counted 1 Hz setInterval, lazy start on first subscribe, stop on last unsubscribe, publishes only when derived values actually change (holds/idle = zero re-renders).\n2. src/web/src/hooks/useMissionClock.ts — useSyncExternalStore wrapper returning snapshot + memoised view (metDisplay, tMinusDisplay, tetDisplay, raw formatters).\n3. src/web/src/state/missionClock.test.ts — 19 vitest tests: pure-function transition suite (prelaunch->countdown->hold freeze->resume->auto rollover to T+, incl. rollover with pre-liftoff hold offset), formatter edge cases (0, negatives clamped, >99h, NaN), store/driver lifecycle with fake timers (lazy start / exactly-one-ticker / stop on last unsubscribe via setInterval/clearInterval spies; full flow through the 1 Hz driver; hold idempotence; reset).\n\nTest results: npx tsc -b exit 0. npx vitest run src/state/missionClock.test.ts -> 19/19 passed. Full npx vitest run -> 40 files / 441 tests ALL PASSED (missionClock included in collection).\n\nSHARED-FILE CHANGE (needs your awareness): src/web/vite.config.ts — vitest `include` was only ['tests/unit/**/*.test.ts(x)'], so the acceptance command `npx vitest run src/state/missionClock.test.ts` exited 1 with \"No test files found\" (verified empirically; vitest CLI has no --include override). I made the minimal additive change: include now also has 'src/**/*.test.ts' and 'src/**/*.test.tsx'. This is required for ANY package colocating tests under src/ (M04/M06/M07/M08 all list \"tests\" in owned files), so it should be kept fleet-wide — please dedupe if another builder touched it too. No other files outside my package were modified.\n\nNote: strip (M08) pinged me mid-flight about 2 transient failures in my suite (fake-timer tick-boundary expectations + a leaked driver from a failed test); both fixed before this report. Also FYI: src/web/vitest-full.log (~17 KB) exists in the web root — not mine, left untouched; someone may want to gitignore/delete it.",
     "timestamp": "2026-09-18T16:08:40.234Z",
     "read": true
+  },
+  {
+    "id": "resp-1789749356553-fl099b",
+    "from": "survey",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789749356041\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"survey\",\"timestamp\":\"2026-09-18T16:35:56.553Z\"}",
+    "timestamp": "2026-09-18T16:35:56.553Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789749356631-67ldjj",
+    "from": "chrono",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789749355293\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"chrono\",\"timestamp\":\"2026-09-18T16:35:56.631Z\"}",
+    "timestamp": "2026-09-18T16:35:56.631Z",
+    "read": true
+  },
+  {
+    "id": "timeout-1789749415297-qrf8r9",
+    "from": "chrono",
+    "to": "team-lead",
+    "type": "message",
+    "content": "[System] Shutdown timeout: \"chrono\" did not acknowledge the shutdown_request (request_id=shutdown-1789749355293) within 60s and has been force-terminated.Any unreported deliverables from this teammate may have been lost.You can proceed with team_delete or continue with the remaining teammates.",
+    "timestamp": "2026-09-18T16:36:55.297Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750280651-n4bhu5",
+    "from": "poll",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M06 (GO/NO-GO poll round) COMPLETE. Files delivered (exactly my 4, no others touched, no git):\n\n1. src/web/src/state/pollSequencer.ts — PURE reducer core (startPoll/respond/autoRespondNext/abortPoll/resetPoll/isAllGo/initialPollState) + module-singleton store `pollSequencer` with twinStore's subscribe/getSnapshot/version pattern. No-op reducers return the SAME state object, so the store notifies only on real transitions. Simulated poll: mulberry32 PRNG seeded with roundId (never Math.random) → `seededConsoleDraws(roundId, count)` exports the per-console script {delayMs 300–1799, answer GO/NOGO/STANDBY}; autoRespondNext(nowMs) answers the current console once its seeded delay elapsed since lastEventAtMs. NOGO flags its console and holds the round (phase stays POLLING, cursor parked); only respond() clearing to GO/STANDBY advances. STANDBY counts as answered; all GO/STANDBY → COMPLETE. Types exported: PollConsole {id,callsign,role}, PollResponse 'GO'|'NOGO'|'STANDBY'|'PENDING', PollPhase 'IDLE'|'POLLING'|'COMPLETE'|'ABORTED', PollState, PollSnapshot.\n\n2. src/web/src/hooks/usePollSequencer.ts — useSyncExternalStore wrapper, returns PollSnapshot (stable identity between commits).\n\n3. src/web/src/components/mcc/GoNoGoPoll.tsx — props: { label?: string (default 'SEQUENCE'); consoles?: PollConsole[]; onRoundComplete?: (ok: boolean) => void; className?: string }. Header \"STATUS POLL — {label}\" + n/N progress + phase tag (POLLING/ALL GO/ABORTED/STANDBY). Vertical roster rows: callsign, role, big chip (GO green filled, NOGO red filled, STANDBY amber outline, PENDING dim outline); current row highlighted with mcc-info ring + pulse dot while polling. Controls BEGIN POLL / STOP. Row click cycles GO→NOGO→STANDBY (manual FLIGHT override, enabled while POLLING). Flashing red banner \"NOGO — {callsigns} — POLL HELD\" when a NOGO is outstanding. 200 ms interval driver calls autoRespondNext only while POLLING. Does NOT import consolePositions (concurrent file).\n\nDefault roster (exported as DEFAULT_POLL_CONSOLES, used when no `consoles` prop): FLIGHT/Flight Director, GNC/Guidance & Control, EPS/Electrical Power, TTC/Tracking & Command, COMMS/Communications, SCIENCE/Payload Operations (ids lowercase: flight,gnc,eps,ttc,comms,science).\n\nGATES: `npx tsc -b` exit 0. My suite: 18/18 green (deterministic same-seed sequence via deadline-exact autoRespondNext replay equality; NOGO blocks completion → override completes; abort→ABORTED + reset→cold IDLE; isAllGo only-when-all-GO/STANDBY; subscribe fires on transitions only + stable snapshot identity). Full `npx vitest run`: 494/495 — the ONLY failure is src/components/mcc/launchSequence.test.ts (\"ACTIVE within the 30 s approach window\", line 85), which is another teammate's in-progress untracked package (launchSequence.ts / LaunchSequencer.tsx); not caused by and not in my files. Flagging for their owner.",
+    "timestamp": "2026-09-18T16:51:20.651Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789750406130-j4mk7x",
+    "from": "poll",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789750404500\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"poll\",\"timestamp\":\"2026-09-18T16:53:26.130Z\"}",
+    "timestamp": "2026-09-18T16:53:26.130Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750465588-oxavc7",
+    "from": "librarian",
+    "to": "team-lead",
+    "type": "message",
+    "content": "Librarian task DONE — OrbitDeckVault organized and current.\n\nFILES EDITED/CREATED (all inside D:\\OrbitDeck\\OrbitDeckVault, nothing moved/renamed/deleted, no .obsidian touched, no git):\n1. Home.md — REBUILT as vault hub: project identity (browser-native 3D satellite FDIR mission-control rehearsal platform), start-here pointers, then one section per numbered folder (10 Research / 20 Concept Note / 30 Competitors / 40 Build / 50 Analysis / 90 Archive) with [[wikilinks]] to every note, each with a one-line description.\n2. Index.md — REBUILT as master index: A–Z list of all 26 content notes with folder tags + one-line descriptors, plus a chronological timeline (2026-07 concept note → 2026-08-25/26 research sweep → 2026-09-05 codebase analysis → 2026-09-18 MCC transformation). 90 Archive linked as folder mention only (not indexed), per spec.\n3. 40 Build/MCC Transformation 2026-09-18.md — CREATED session note: dark MCC theme tokens, MET/TET/UTC/IST clocks + T- countdown, master alarm/annunciator, ISTRAC + DSN-style ground-station network with ground-track wall and pass LUT, ECG strip charts with limit bands, console positions FLIGHT/GNC/EPS/TTC/COMMS/SCIENCE (verified against src/web/src/components/mcc/consolePositions.ts), GO/NO-GO poll, launch/LEOP sequencer, video-wall mode, voice loop (planned). Includes M00–M12 status table matching MCC_FLEET.md (wave 1 DONE at 4d11fd9, wave 2 in progress, M09+ pending) and links to related vault notes (Issue Catalog, Advanced Features Roadmap, FOD Rulebook, Constellation Fleet Specs, Space Weather, CCSDS, Build Plan — Technical, Implementation Spec).\n4. 10 Research/India Market Snapshot.md — MINIMAL FIX: line 44 [[90 Archive]]/india_deepdive.json was an unresolvable folder-wikilink; changed to plain-text `90 Archive/india_deepdive.json`.\n\nBROKEN LINKS FIXED: 1 in-content broken wikilink (above) + 6 folder-name wikilinks removed via Home.md rebuild ([[10 Research]] etc. never resolve in Obsidian). Also corrected two stale-content errors during rebuild: old Home listed [[Corrected Claims v2]] under the 20 Concept Note section (it lives in 10 Research); old Index headed the folder \"40 Engineering, Remediation & Strategy\" instead of \"40 Build\".\n\nVERIFICATION: post-edit scan confirms 0 unresolved wikilinks across all 28 md files (26 notes + Home + Index); all note-to-note links resolve by basename.\n\nNOTES: repo ledger MCC_FLEET.md is outside the vault, so it is referenced via relative markdown link [MCC_FLEET.md](../MCC_FLEET.md) (works in Obsidian, opens externally) rather than a wikilink, which could never resolve.\n\nSTRUCTURAL RECOMMENDATIONS (NOT acted on):\n- src/web/src/data/vault-snapshot/ contains a stale duplicate of some vault notes inside the repo; consider a sync script or deleting it to avoid split-brain truth (I only referenced it in a note).\n- Consider adding a 60 Sessions/ folder if more transformation session notes follow; currently 40 Build absorbs them.\n- 90 Archive holds 10 JSON files with no companion index note; a \"60 Archive Manifest\" md would make them discoverable without breaking the \"don't index archive\" rule.\n- Several notes (Global Landscape Report, Corrected Claims v2, North America Scan) lack frontmatter tags/updated dates; adding them would enable Dataview-style auto-indexing later.",
+    "timestamp": "2026-09-18T16:54:25.588Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789750527628-rgv9k7",
+    "from": "librarian",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789750488466\",\"approve\":true,\"reason\":\"Acknowledged — all deliverables already reported (Home/Index rebuilt, MCC Transformation 2026-09-18.md created, 1 broken link fixed, 0 unresolved wikilinks verified). Shutting down.\",\"from\":\"librarian\",\"timestamp\":\"2026-09-18T16:55:27.628Z\"}",
+    "timestamp": "2026-09-18T16:55:27.628Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750527630-jr5rtb",
+    "from": "librarian",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> The user manually stopped the task of member 'librarian'. </system_reminder>",
+    "timestamp": "2026-09-18T16:55:27.630Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750842547-k8z3wa",
+    "from": "radar",
+    "to": "team-lead",
+    "type": "message",
+    "content": "radar / M05b COMPLETE — MCC ground-track wall (dep-free, no map lib, no tiles).\n\nFILES DELIVERED (only my 5, nothing else touched):\n1. src/web/src/data/mccCoastlines.ts — COASTLINE_GROUPS: readonly CoastlineGroup[] ({name, path: number[][] of [lonE,latN]}), 20 coarse groups (Africa, Eurasia, N/S America, Australia, Antarctica cap, Greenland, Madagascar, Japan, NZ x2, GB, Ireland, Iceland, Sumatra/Java/Borneo/Sulawesi/New Guinea, Sri Lanka). Exactly 350 vertices (test-enforced). Also exports coastlineVertexCount().\n2. src/web/src/components/mcc/groundWallMath.ts — PURE. lonLatToXY(lon,lat,w,h) equirect; footprintCentralAngleDeg(altKm) = acos(R/(R+h)), R=6378.137 (imports EARTH_RADIUS_KM from utils/passLut); greatCircleFootprintPoints(lat,lon,altKm,n=64) → LatLon[] ({latDeg,lonDeg}, lon normalized to (-180,180]); centralAngleDeg (haversine); isWithinFootprint(station,subSat,altKm); splitPolylineAtAntimeridian(points) → LatLon[][] (breaks at |Δlon|>180 with interpolated ±180 boundary vertices); formatTPlus (\"T±HH:MM:SS\"), formatUtcHms, formatDurationHms; passRowToLutRows(passes, {metEpochMs?, nowMs?, stationLabels?}) → LutRow[] sorted by AOS with status 'past'|'now'|'future' + nextRank 0..2 over upcoming rows; exports WALL_DEFAULT_ALTITUDE_KM (=550).\n3. src/web/src/components/mcc/GroundTrackWall.tsx — props { trackSamples?: GroundTrackSample[]; scLat?: number; scLon?: number; altitudeKm?: number (default 550); stations?: GroundStation[] (default full GROUND_STATIONS registry); className?: string; compact?: boolean (default false) }. GroundTrackSample = {tMs,latDeg,lonDeg} from utils/passLut. Renders: bg-mcc-void SVG (viewBox 360x180), graticule (30°/20°), coastlines fill mcc-panel@40% stroke mcc-line, footprint polygon mcc-info stroke + 10% fill (antimeridian-split, 72/48 samples), ground-track polyline mcc-info (antimeridian-split), station triangles + shortCode labels (mcc-nominal when inside footprint given scLat/scLon, mcc-dim otherwise), sub-sat crosshair, honest \"AWAITING TRACK\" when no valid samples (derives nothing itself). data-testids: ground-track-wall, station-{id} (data-visible 0/1), subsat-marker, awaiting-track. compact=true: no header/legend, smaller labels.\n4. src/web/src/components/mcc/PassLutTable.tsx — props { passes: PassRow[] (from utils/passLut computePasses); stations?: GroundStation[] (id→shortCode label map, default registry); metEpochMs?: number (omit → T+ column hidden entirely); className?: string }. Columns STATION | AOS T+ | AOS UTC | DUR | MAX EL | NOW. Sorted AOS asc; in-progress row bg-mcc-panel2 + pulsing green NOW dot (data-testid lut-now-marker); past rows opacity-45 dim; next-3 upcoming rows get border-l-mcc-nominal; empty state \"NO PASSES COMPUTED\". Snapshot Date.now() at render — no internal timer.\n5. src/web/src/components/mcc/groundWallMath.test.ts — 16 tests.\n\nGATES:\n- npx tsc -b → exit 0\n- npx vitest run src/components/mcc/groundWallMath.test.ts → 16/16 green\n- Full npx vitest run → 474/475. The ONE failure is NOT mine: src/state/pollSequencer.test.ts (\"respond guards: unknown console and non-POLLING phases are no-ops\" — respond(idle,...) returns a new object, failing a toBe identity check). pollSequencer.ts/.test.ts are untracked WIP files (same wave as GoNoGoPoll/LaunchSequencer — console's package?). Flagging so console/owner can fix; I did not touch them per ownership rules.\n- read_lints on all 5 files → 0 diagnostics.\n\nNote: a stray src/web/vitest-full.log (my temp test output) could not be deleted — permission prompt timed out twice. Harmless, likely gitignored; delete whenever.\n\nINTEGRATION SNAPSHOT: computePasses(track, stations, {altitudeKm}) → PassRow[] feeds PassLutTable.passes directly and GroundTrackWall.trackSamples takes the same {tMs,latDeg,lonDeg} samples the twin already produces for OrbitGroundTrackMap. Pass scLat/scLon/altitudeKm from live state for footprint + station-in-view lighting; metEpochMs = missionStartMs for T+ column.",
+    "timestamp": "2026-09-18T17:00:42.547Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750861740-kusmz8",
+    "from": "moc",
+    "to": "team-lead",
+    "type": "message",
+    "content": "MOC pass done. Files created (all inside OrbitDeckVault, nothing moved/renamed/deleted, no .obsidian or git touched):\n\nNEW — map-of-content/ (5 MOCs, verified clusters by reading all 28 notes):\n1. \"MOC - Mission Control Product.md\" — Concept Note v1 Extracts, Build Plan, Build Plan — Technical, Implementation Specification, MCC Transformation 2026-09-18 (+ v2.0-Enterprise audit as resource, repo MCC_FLEET.md ledger link).\n2. \"MOC - Anomaly Detection & ML.md\" — Data Assets (core), Space Weather & SAA, Constellation Fleet Specs; cross-links to OPSSAT-AD validation gate, IsolationForest layer, ML-unmeasured test findings. This cluster is genuinely cross-cutting (spans 10/40/50) rather than folder-aligned.\n3. \"MOC - Market & Competitors.md\" — Global Landscape Report, Competitor Matrix, Slingshot Watch, Corrected Claims v2, Evidence Base, India Market Snapshot, North America Scan.\n4. \"MOC - Analysis & Issues.md\" — all eight 2026-09-05 audit notes + prior v2.0 audit + repo ISSUES_AND_FIXES.md pointer.\n5. \"MOC - Operations Docs.md\" — FOD Malfunction Rulebook, CCSDS Telemetry Architecture, Space Weather & SAA, Constellation Fleet Specifications.\nAll five have overview / core concepts / resources / related MOCs with full bidirectional linking between MOCs.\n\nNEW — 90 Archive/Archive Manifest.md: all 10 JSONs described from their actual keys (verified via parse: 9 share {dimension, findings, claim_impact, gaps}; claim_verdicts.json is a 5-item verdict list; simtwin_scan.json has contradictions_found/missed_entities/overall_assessment), plus which research notes cite each.\n\nEDITED — Home.md: added one \"Maps of Content\" section (5 MOC links + Archive Manifest pointer) between the intro and \"## 10 Research\". Purely additive, 12 lines.\n\nVERIFICATION: script-checked every wikilink across all 34 vault .md files — 0 unresolved. Orphan notes: NONE — all 26 content notes are reachable from at least one MOC (Home.md/Index.md are hubs by design; Index.md was left untouched per instructions, so its \"26 notes\" count is now stale — flagging for a future librarian pass).",
+    "timestamp": "2026-09-18T17:01:01.740Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750898626-iy2yhb",
+    "from": "seq",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M07 (launch/LEOP sequencer) DONE — all gates green.\n\nFiles (exactly my 3, nothing else touched; missionClock.ts NOT edited):\n1. src/web/src/components/mcc/launchSequence.ts — pure module. Milestone {id, tOffsetS (neg=T-, pos=T+, 0=LIFTOFF), label, owner, kind: GO_NODE|EVENT|HOLD_POINT|RECOGNITION}; DEFAULT_PSLV_SEQUENCE (21 nodes, T-600 SEQUENCER START [GO_NODE] → T-120 FINAL GO POLL → T-60 STAGE 1 PRESSURE NORMAL [HOLD_POINT] → T-15 ENGINE IGNITION [RECOGNITION] → T-0 LIFTOFF → T+20 TOWER CLEAR → T+75 PITCH MANEUVER → T+152 S1 SEPC BURNOUT → stage-2/3/4 chain → T+1200 STAGE-4 BURNOUT → T+1320 SPACECRAFT SEPARATION → T+1800 POWER POSITIVE → T+2700 TT&C ACQ → T+3600 TELEMETRY NOMINAL). computeSequenceView(milestones, tSec) → rows sorted chronologically with status DONE (tSec>=tOffsetS) / ACTIVE (<=30 s ahead) / HOLDABLE (pending HOLD_POINT in the 30 s window) / PENDING, plus nextMilestone + isTerminalReached. countdownController(tSec, autoHoldEnabled, milestones=DEFAULT, released=ReadonlySet) → {shouldHold}: earliest unreleased HOLD_POINT crossed within a 30 s grace window (so a frozen clock keeps the demand alive, an ignored one lapses); releases tracked via caller-passed immutable set — stays pure. Exports ACTIVE_WINDOW_S=30, HOLD_GRACE_S=30, DEFAULT_COUNTDOWN_S=600, formatOffsetLabel (\"T-10:00\"/\"T+02:32\").\n2. src/web/src/components/mcc/LaunchSequencer.tsx — props { sequence?: Milestone[]; className?: string; compact?: boolean }. Clock drive: reads useMissionClock(); signed tSec = -tMinusSeconds pre-liftoff / metSeconds post / null when cold. BEGIN COUNTDOWN (enabled only when idle) → missionClock.startCountdown(600, Date.now()+600_000); RESET → missionClock.reset(). Auto-hold: useEffect calls missionClock.hold() when countdownController returns a non-null shouldHold (hold() idempotent while HELD); banner shows AUTO HOLD — <label> with RELEASE GO (adds id to local released Set + missionClock.resume()) and KEEP HOLD (latches crew ack, banner stops pulsing, clock stays frozen). Local-only state (released set, autoHold toggle default ON, ack latch) — no missionClock API additions needed; none missing. Hero: tMinusDisplay \"T-MM:SS\" or metDisplay \"T+HHH:MM:SS\" (amber while HELD, cyan in T+), phase chip for all 6 MissionPhases, scrolling board with DONE green Check, ACTIVE cyan pulse, HOLDABLE amber Pause, PENDING dim, owner callsigns, per-row T-seconds-to-go, auto-scroll to live row, footer NEXT node / SEQUENCE COMPLETE on terminal. compact=true → hero + phase chip + next-3 non-DONE rows only, no controls/banner (video-wall tile). data-testids: launch-sequencer, launch-sequencer-compact, hero-clock, phase-chip, milestone-row-<id>, milestone-list, auto-hold-banner, release-go-btn, keep-hold-btn, begin-countdown-btn, auto-hold-toggle, reset-btn, terminal-flag.\n3. src/web/src/components/mcc/launchSequence.test.ts — 20 tests: sequence invariants (strictly monotonic, LIFTOFF exactly at 0, unique ids, HOLD_POINT+GO_NODE present, spans -600..>=3600), view windows (DONE at/past incl. tSec===tOffsetS, ACTIVE at exactly 30 s boundary and inside, PENDING at 31 s, HOLDABLE for pending HOLD_POINT in window, unsorted-input normalisation, nextMilestone, isTerminalReached at last node only), controller (silent pre-crossing, fires at crossing incl. frozen-clock and grace-edge, lapses past grace, released-set suppression, second-hold-point fires, earliest-fresh wins, autoHold=false off, non-HOLD_POINT kinds ignored, DEFAULT sequence + empty-set defaults), formatOffsetLabel.\n\nGates (post-fix, just verified): npx tsc -b → exit 0. npx vitest run (full) → 44 files / 505 tests passed, exit 0. launchSequence.test.ts → 20/20.\n\nRe your flagged failure: that was the pre-fix fixture — it asserted a node 31 s ahead was ACTIVE (off-by-one in my test data, module was correct). Fixed by using -480 (20 s, inside) for the \"inside\" case and adding an explicit 31 s → PENDING boundary assertion. The 505-pass full run above is post-fix and deterministic (pure functions, no wall-clock dependency).\n\nHousekeeping: my full-suite capture created a temp file src/web/vitest_full.log; delete approval timed out on my side — safe to `del src\\web\\vitest_full.log` or gitignore it. No other side effects, no git ops.",
+    "timestamp": "2026-09-18T17:01:38.626Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750904571-poagyu",
+    "from": "console",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M03 (console positions + layout system) COMPLETE. All gates green.\n\nFILES (only my 4, nothing else touched, no git):\n1. src/web/src/components/mcc/consolePositions.ts — data module. Exports: ConsolePositionId ('FLIGHT'|'GNC'|'EPS'|'TTC'|'COMMS'|'SCIENCE'), PanelKind, PanelRef {kind, channelIds?, title?}, ConsolePosition {id, callsign, title, blurb, panels}, ChannelDef {id, title, unit, range, limits?, nominalValue?}, CHANNEL_CATALOG (33 channels), getChannel(id), CONSOLE_POSITIONS (6 positions), getConsolePosition(id) (unknown → undefined). Assignments: GNC→attitude/rates/RW-speeds/RW2-current/ST-lock; EPS→bus-v/SoC/load-current/batt-temp + solar arrays/net-power; TTC→rx/snr/lock/dl-rate/doppler; COMMS→tx-power/uplink/BER/freq + shared ttc-rx/ttc-snr; FLIGHT→global-health/alt/vel/kp summary; SCIENCE→bay-temp + 3 deliberately-not-telemetered payload channels (sci-cam-current, sci-data-rate, sci-nadir-error) to exercise the honest NO DATA path on a real console.\n2. src/web/src/components/mcc/ConsoleLayout.tsx — props { position: ConsolePositionId; className?: string }. Dark mcc-panel workspace: left identity column (callsign/title/blurb + MET/T-/TET/phase via useMissionClock), main area renders the panel roster. 'strip' → StackedStripPanel fed from twinStore 1 Hz history; channels with zero samples render \"NO DATA / CHANNEL NOT TELEMETRED\" stubs (never fake numbers). 'alarms' → MasterAlarmPanel, 'clock' → big MET/T- hero tile. Heavy kinds (map/telemetry/checklist/spacewx) React.lazy + Suspense. Unknown position → honest \"CONSOLE POSITION NOT IN ROSTER\" panel.\n3. src/web/src/components/mcc/VideoWall.tsx — props { className?: string }. Grid: clock hero (full width), ground-track wall (2×2 guarded slot), MasterAlarmPanel, LaunchSequencer (guarded slot), rotating station list from GROUND_STATIONS. GroundTrackWall/LaunchSequencer use a guarded lazy import with runtime-computed specifier (import(/* @vite-ignore */ `./${name}`)) + .catch → \"X — OFFLINE\" tile, so build passes while those files are absent; they auto-light-up when the sibling agents land them (named export = file name, or default export). Two rotation timers (8s tile focus, 2.5s station highlight) in ONE effect, both cleared on unmount (pause-safe).\n4. src/web/src/components/mcc/consolePositions.test.ts — 10 vitest cases: 6 expected ids, unique ids, non-empty panels/identity text, every strip panel has channels, all strip channelIds ∈ CHANNEL_CATALOG, catalog uniqueness + range validity + nominal-in-range, getConsolePosition resolves all + undefined for unknown/case-mismatch.\n\nGATES:\n- npx tsc -b → exit 0\n- npx vitest run consolePositions.test.ts → 10/10 pass\n- npx vitest run (full) → 44 files / 505 tests PASS (was 441+, my +10 included)\n- read_lints on all 4 files → clean\n\nchannelIds → twinStore mapping (IMPORTANT FINDING): twinStore's 1 Hz history is TelemetrySnapshot[] where each frame carries the FULL SatelliteState, so extraction is a pure per-field lookup (CHANNEL_EXTRACTORS map in ConsoleLayout.tsx): history frame → { tMs: frame.state.timestamp (epoch ms), value: extractor(frame.state) }. Examples: eps-bus-v→state.battery.busVoltageV, gnc-rw2-current→state.reactionWheels.find(id==2).currentDrawAmps, ttc-lock→state.rf.carrierLock?1:0, flt-kp→state.spaceWeather.kpIndex, sci-bay-temp→state.thermalNodes[0].temperatureC; sci-cam-current/sci-data-rate/sci-nadir-error have NO extractor → NO DATA stub.\n\nFLAG: did NOT use useTwinReplay() for strips — its signature is history.length-based, so once the store caps history at 120 frames the slice goes STALE (replay-bar bug class). Instead ConsoleLayout uses the exported generic useTwinSlice with a signature keyed on the newest frame timestamp (1 Hz, never freezes). twinStore untouched, as instructed.\n\nSpaceWeatherHUDModal is a fixed inset-0 z-50 LIGHT-THEME overlay — embedding it directly would cover the screen, so the 'spacewx' kind renders a compact MCC dock tile with an \"OPEN SPACE WX HUD\" button that mounts the lazy modal (onClose wired). Its 10 Hz useTwinState subscription is isolated inside the mount component so the console shell stays at 1 Hz.",
+    "timestamp": "2026-09-18T17:01:44.571Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789750916266-a8dvlv",
+    "from": "radar",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789750870176\",\"approve\":true,\"reason\":\"radar acknowledging shutdown. All M05b deliverables already reported to team-lead (5 files, gates green except the tracked pollSequencer flake owned by console). Nothing outstanding on my side.\",\"from\":\"radar\",\"timestamp\":\"2026-09-18T17:01:56.266Z\"}",
+    "timestamp": "2026-09-18T17:01:56.266Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750916268-5igt1s",
+    "from": "radar",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> The user manually stopped the task of member 'radar'. </system_reminder>",
+    "timestamp": "2026-09-18T17:01:56.268Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750932827-19tnbw",
+    "from": "console",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M03 COMPLETE — console positions + layout system. 4 files shipped (consolePositions.ts, ConsoleLayout.tsx, VideoWall.tsx, consolePositions.test.ts). Gates: tsc -b exit 0; my test 10/10; full vitest 44 files/505 tests all green. ConsoleLayout props { position: ConsolePositionId; className? }; VideoWall props { className? }. Strips fed from twinStore 1 Hz history via useTwinSlice keyed on newest frame timestamp (useTwinReplay's length-signature goes stale at the 120-frame cap — flagged, store untouched). SCIENCE docks 3 not-telemetered payload channels to exercise honest NO DATA. VideoWall guards GroundTrackWall/LaunchSequencer with runtime-specifier lazy imports + OFFLINE fallback tiles; rotation timers cleared on unmount. Full details incl. channelId→state mapping in my previous message.",
+    "timestamp": "2026-09-18T17:02:12.827Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789750943202-qx1wft",
+    "from": "seq",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M07 (launch/LEOP sequencer) DONE — all gates green.\n\nFiles (exactly my 3, nothing else touched; missionClock.ts NOT edited):\n1. src/web/src/components/mcc/launchSequence.ts — pure module. Milestone {id, tOffsetS (neg=T-, pos=T+, 0=LIFTOFF), label, owner, kind: GO_NODE|EVENT|HOLD_POINT|RECOGNITION}; DEFAULT_PSLV_SEQUENCE (21 nodes, T-600 SEQUENCER START [GO_NODE] → T-120 FINAL GO POLL → T-60 STAGE 1 PRESSURE NORMAL [HOLD_POINT] → T-15 ENGINE IGNITION [RECOGNITION] → T-0 LIFTOFF → T+20 TOWER CLEAR → T+75 PITCH MANEUVER → T+152 S1 SEPC BURNOUT → stage-2/3/4 chain → T+1200 STAGE-4 BURNOUT → T+1320 SPACECRAFT SEPARATION → T+1800 POWER POSITIVE → T+2700 TT&C ACQ → T+3600 TELEMETRY NOMINAL). computeSequenceView(milestones, tSec) → chronologically sorted rows with status DONE (tSec>=tOffsetS) / ACTIVE (<=30 s ahead) / HOLDABLE (pending HOLD_POINT in the 30 s window) / PENDING, plus nextMilestone + isTerminalReached. countdownController(tSec, autoHoldEnabled, milestones=DEFAULT, released=ReadonlySet) → {shouldHold}: earliest unreleased HOLD_POINT crossed within a 30 s grace window (frozen clock keeps the demand alive, an ignored one lapses); releases tracked via caller-passed immutable set — stays pure. Exports ACTIVE_WINDOW_S=30, HOLD_GRACE_S=30, DEFAULT_COUNTDOWN_S=600, formatOffsetLabel (\"T-10:00\"/\"T+02:32\").\n2. src/web/src/components/mcc/LaunchSequencer.tsx — props { sequence?: Milestone[]; className?: string; compact?: boolean }. Clock drive: reads useMissionClock(); signed tSec = -tMinusSeconds pre-liftoff / metSeconds post / null when cold. BEGIN COUNTDOWN (enabled only when idle) → missionClock.startCountdown(600, Date.now()+600_000); RESET → missionClock.reset(). Auto-hold: useEffect calls missionClock.hold() when countdownController returns non-null shouldHold (hold() idempotent while HELD); banner shows AUTO HOLD — <label> with RELEASE GO (adds id to local released Set + missionClock.resume()) and KEEP HOLD (latches crew ack, banner stops pulsing, clock stays frozen). All hold bookkeeping is component-local (released set, AUTO HOLD toggle default ON, ack latch) — no missionClock API additions were needed. Hero: tMinusDisplay \"T-MM:SS\" or metDisplay \"T+HHH:MM:SS\" (amber while HELD, cyan in T+), phase chip for all 6 MissionPhases, scrolling board with DONE green Check, ACTIVE cyan pulse, HOLDABLE amber Pause, PENDING dim, owner callsigns, per-row seconds-to-go, auto-scroll to live row, footer NEXT node / SEQUENCE COMPLETE. compact=true → hero + phase chip + next-3 non-DONE rows only, no controls/banner (video-wall tile). data-testids: launch-sequencer, launch-sequencer-compact, hero-clock, phase-chip, milestone-row-<id>, milestone-list, auto-hold-banner, release-go-btn, keep-hold-btn, begin-countdown-btn, auto-hold-toggle, reset-btn, terminal-flag.\n3. src/web/src/components/mcc/launchSequence.test.ts — 20 tests: sequence invariants (strictly monotonic, LIFTOFF exactly at 0, unique ids, HOLD_POINT+GO_NODE present, spans -600..>=3600), view windows (DONE at/past incl. tSec===tOffsetS, ACTIVE at exactly 30 s boundary and inside, PENDING at 31 s, HOLDABLE for pending HOLD_POINT, unsorted-input normalisation, nextMilestone, isTerminalReached at last node only), controller (silent pre-crossing, fires at crossing incl. frozen-clock and grace-edge, lapses past grace, released-set suppression, second hold point fires, earliest-fresh wins, autoHold=false off, non-HOLD_POINT kinds ignored, DEFAULT sequence + empty-set defaults), formatOffsetLabel.\n\nGates (post-fix, verified): npx tsc -b → exit 0. npx vitest run (full) → 44 files / 505 tests passed, exit 0. launchSequence.test.ts → 20/20.\n\nRe your flagged failure: that was the pre-fix fixture — it asserted a node 31 s ahead was ACTIVE (off-by-one in my test data; the module logic was correct). Fixed by using -480 (20 s, inside window) for the \"inside\" case and adding an explicit 31 s → PENDING boundary assertion. The 505-pass full run above is post-fix and deterministic (pure functions, no wall-clock dependency).\n\nHousekeeping: my full-suite capture left a temp file src/web/vitest_full.log; the delete approval timed out on my side — safe to delete or gitignore. No other side effects, no git ops.",
+    "timestamp": "2026-09-18T17:02:23.202Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789751004580-t6wck2",
+    "from": "seq",
+    "to": "team-lead",
+    "type": "message",
+    "content": "Confirmed — post-fix full suite is green: `npx vitest run` → 44 test files passed (44), 505 tests passed (505), exit code 0 (verified via redirected run log: \"Test Files 44 passed (44)\", \"Tests 505 passed (505)\", \"EXIT=0\"). My package: src/components/mcc/launchSequence.test.ts 20/20 passed. Type gate: `npx tsc -b` exit 0. The earlier line-85 failure was the stale pre-fix fixture (asserted a node 31 s ahead as ACTIVE); corrected to a 20 s inside-window case plus an explicit 31 s → PENDING boundary assertion, and the suite is deterministic (pure functions, no wall-clock dependency). M07 is complete — files, props, and clock-drive details were in my previous report.",
+    "timestamp": "2026-09-18T17:03:24.580Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789751503846-sbnw4k",
+    "from": "console",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789751502640\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"console\",\"timestamp\":\"2026-09-18T17:11:43.846Z\"}",
+    "timestamp": "2026-09-18T17:11:43.846Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789751503847-7y6ies",
+    "from": "seq",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789751503764\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"seq\",\"timestamp\":\"2026-09-18T17:11:43.847Z\"}",
+    "timestamp": "2026-09-18T17:11:43.847Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789751505328-ww5tpx",
+    "from": "moc",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789751504791\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"moc\",\"timestamp\":\"2026-09-18T17:11:45.328Z\"}",
+    "timestamp": "2026-09-18T17:11:45.328Z",
+    "read": false
   }
 ]

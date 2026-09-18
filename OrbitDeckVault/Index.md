@@ -1,38 +1,44 @@
 # 🛰️ OrbitDeck Vault Index
 
-- [[Home]]
-- [[Corrected Claims v2]]
+Master index of every Markdown note in the vault (26 notes + [[Home]] + this index). The raw research dumps in `90 Archive/` (10 JSON files) are intentionally not indexed here.
 
-## 10 Research & Global Intelligence
-- [[Global Landscape Report]]
-- [[India Market Snapshot]]
-- [[Evidence Base]]
-- [[Data Assets]]
-- [[Space Weather & SAA Environment]]
-- [[Constellation Fleet Specifications]]
-- [[North America Scan (run 1)]]
+## A–Z
 
-## 20 Concept Note
-- [[Concept Note v1 Extracts]]
+- [[Advanced Features Roadmap 2026-09-05]] — 50 Analysis · Tier 1–3 capability roadmap
+- [[Beyond the Brief 2026-09-05]] — 50 Analysis · GIEC readiness, claims integrity, governance
+- [[Build Plan]] — 40 Build · phased execution skeleton
+- [[Build Plan — Technical]] — 40 Build · engineering detail behind the build plan
+- [[CCSDS Telemetry Architecture]] — 40 Build · SPP framing, APIDs, de-commutation
+- [[Comprehensive Analysis 2026-09-05]] — 50 Analysis · audit entry point & headline verdict
+- [[Concept Note v1 Extracts]] — 20 Concept Note · submitted StartupTN note (DOC-OD-CN-001)
+- [[Constellation Fleet Specifications]] — 10 Research · fleet bus/orbit parameter sets + ground network
+- [[Corrected Claims v2]] — 10 Research · verified rewrites of claims C1–C5
+- [[Data Assets]] — 10 Research · open telemetry datasets for twin validation
+- [[Enhancement Recommendations 2026-09-05]] — 50 Analysis · subsystem upgrades
+- [[Evidence Base]] — 10 Research · human-factors & training primary sources
+- [[FOD Malfunction Rulebook]] — 40 Build · malfunction decision trees & thresholds
+- [[Global Competitor Matrix]] — 30 Competitors · vendor threat matrix
+- [[Global Landscape Report]] — 10 Research · full global market synthesis (Aug 2026)
+- [[India Market Snapshot]] — 10 Research · verified Indian private-space landscape
+- [[Issue Catalog 2026-09-05]] — 50 Analysis · 73 findings, severity/effort/wave
+- [[MCC Transformation 2026-09-18]] — 40 Build · mission-control transformation session note
+- [[New Additions 2026-09-05]] — 50 Analysis · new modules & integrations
+- [[North America Scan (run 1)]] — 10 Research · raw NA ecosystem scan (2026-08-25)
+- [[OrbitDeck — Comprehensive System Analysis, Technical Remediation & Strategic Roadmap]] — 40 Build · v2.0-Enterprise audit
+- [[OrbitDeck Implementation Specification]] — 40 Build · complete architecture spec
+- [[Slingshot Watch]] — 30 Competitors · top competitor watch file (monthly check)
+- [[Space Weather & SAA Environment]] — 10 Research · solar flux, Kp, SAA modeling
+- [[Strategic Opportunities 2026-09-05]] — 50 Analysis · differentiation pillars & targets
+- [[Verification & Testing Strategy 2026-09-05]] — 50 Analysis · test pyramid & CI gates
 
-## 30 Competitors
-- [[Global Competitor Matrix]]
-- [[Slingshot Watch]]
+## Chronological
 
-## 40 Engineering, Remediation & Strategy
-- [[OrbitDeck — Comprehensive System Analysis, Technical Remediation & Strategic Roadmap]]
-- [[OrbitDeck Implementation Specification]]
-- [[FOD Malfunction Rulebook]]
-- [[CCSDS Telemetry Architecture]]
-- [[Build Plan]]
-- [[Build Plan — Technical]]
+**2026-07** — [[Concept Note v1 Extracts]] (DOC-OD-CN-001 submitted to StartupTN XR Challenge)
 
-## 50 Full-Codebase Analysis (2026-09-05)
-- [[Comprehensive Analysis 2026-09-05]] — master note & top-10 priorities
-- [[Strategic Opportunities 2026-09-05]] — differentiation & moats
-- [[Issue Catalog 2026-09-05]] — 73 findings: severity, repro, effort, timeline
-- [[Enhancement Recommendations 2026-09-05]] — subsystem upgrades
-- [[Advanced Features Roadmap 2026-09-05]] — Tier 1–3 capabilities
-- [[New Additions 2026-09-05]] — integrations & infrastructure
-- [[Verification & Testing Strategy 2026-09-05]] — test pyramid & CI gates
-- [[Beyond the Brief 2026-09-05]] — GIEC readiness, claims integrity, governance
+**2026-08-25** — [[North America Scan (run 1)]]
+
+**2026-08-26 (global sweep + synthesis)** — [[Global Landscape Report]] · [[Corrected Claims v2]] · [[Evidence Base]] · [[Data Assets]] · [[India Market Snapshot]] · [[Space Weather & SAA Environment]] · [[Constellation Fleet Specifications]] · [[Global Competitor Matrix]] · [[Slingshot Watch]] · [[Build Plan]] · [[Build Plan — Technical]] · [[OrbitDeck Implementation Specification]] · [[FOD Malfunction Rulebook]] · [[CCSDS Telemetry Architecture]] · [[OrbitDeck — Comprehensive System Analysis, Technical Remediation & Strategic Roadmap]]
+
+**2026-09-05 (full-codebase analysis)** — [[Comprehensive Analysis 2026-09-05]] · [[Strategic Opportunities 2026-09-05]] · [[Issue Catalog 2026-09-05]] · [[Enhancement Recommendations 2026-09-05]] · [[Advanced Features Roadmap 2026-09-05]] · [[New Additions 2026-09-05]] · [[Verification & Testing Strategy 2026-09-05]] · [[Beyond the Brief 2026-09-05]]
+
+**2026-09-18 (MCC transformation)** — [[MCC Transformation 2026-09-18]] · repo ledger [`MCC_FLEET.md`](../MCC_FLEET.md)

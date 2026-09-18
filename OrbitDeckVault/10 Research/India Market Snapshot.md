@@ -41,4 +41,4 @@ Replaces the refuted v1.0 figures. Every line below was verified against a fetch
 Speciale Invest · Artha · Blume · Micelio · Cactus (Bellatrix $20M pre-B, Mar 2026) · Seafund (TakeMe2Space). TN angle: StartupTN incubation, TICEL/IIT-M RP infrastructure.
 
 ## Sources
-[[90 Archive]]/india_deepdive.json (19 findings with URLs) · [[Global Landscape Report]] §6
+`90 Archive/india_deepdive.json` (19 findings with URLs) · [[Global Landscape Report]] §6

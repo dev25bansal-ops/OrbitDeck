@@ -1,0 +1,279 @@
+/**
+ * M06 (2026-09-18): pollSequencer — GO/NO-GO status-poll rounds, the
+ * flight-director "poll the consoles" ritual that precedes a sequence step
+ * (liftoff, LEOP, payload switch-on). Every console answers GO / NOGO /
+ * STANDBY; the round is held until any NOGO is cleared to GO/STANDBY by a
+ * human override.
+ *
+ * Design mirrors twinStore.ts / missionClock.ts (module singleton + listener
+ * Set + versioned snapshot) but never imports them:
+ *  - the core is a set of PURE reducer-style functions
+ *    (`startPoll/respond/autoRespondNext/abortPoll/resetPoll`), each taking
+ *    the state and returning either a NEW state or the SAME object when the
+ *    action is a no-op — so the store notifies subscribers only on real
+ *    transitions, and every rule is unit-testable without timers;
+ *  - the simulated poll (autoRespondNext) answers the CURRENT console once
+ *    its seeded delay has elapsed. Delays and answers come from a
+ *    mulberry32 PRNG seeded with the roundId — NEVER Math.random — so a
+ *    given round replays identically (deterministic order + timing);
+ *  - a NOGO flags its console and holds the round (phase stays POLLING,
+ *    currentIndex parks on it); only respond() clearing it to GO/STANDBY
+ *    lets the poll advance. STANDBY counts as answered.
+ */
+
+// ── types ───────────────────────────────────────────────────────────────────
+
+export interface PollConsole {
+  id: string;
+  callsign: string;
+  role: string;
+}
+
+export type PollResponse = 'GO' | 'NOGO' | 'STANDBY' | 'PENDING';
+
+export type PollPhase = 'IDLE' | 'POLLING' | 'COMPLETE' | 'ABORTED';
+
+/** Full poll state — serialisable; the pure reducers' input and output. */
+export interface PollState {
+  /** Round counter; also the PRNG seed for the simulated answers. */
+  roundId: number;
+  /** Human label shown in the header ("LIFTOFF", "LEOP", …). */
+  roundLabel: string;
+  consoles: PollConsole[];
+  /** Console currently being polled (first unanswered/held slot);
+   *  equals consoles.length once the round is complete. */
+  currentIndex: number;
+  /** consoleId → latest answer. */
+  responses: Record<string, PollResponse>;
+  phase: PollPhase;
+  /** Epoch ms the round began (display only). */
+  startedAtMs: number;
+  /** Epoch ms of the last answer/advance — the delay gate reference. */
+  lastEventAtMs: number;
+}
+
+// ── deterministic PRNG (mulberry32; seeded per round, never Math.random) ───
+
+/** Classic mulberry32: 32-bit state, one uniform [0,1) draw per call. */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return (): number => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Answer probabilities for the simulated consoles. */
+const NOGO_P = 0.08;
+const STANDBY_P = 0.24; // cumulative band above NOGO_P
+const MIN_DELAY_MS = 300;
+const DELAY_SPAN_MS = 1500;
+
+export interface SeededDraw {
+  /** Simulated think-time before this console answers (ms). */
+  delayMs: number;
+  /** The simulated answer for this console slot. */
+  answer: PollResponse;
+}
+
+/**
+ * The round's simulated script: one draw pair per console, consumed in
+ * console order from a mulberry32 stream seeded with `roundId`. Same
+ * (roundId, count) → identical delays and answers, which is what makes
+ * autoRespondNext deterministic.
+ */
+export function seededConsoleDraws(roundId: number, count: number): SeededDraw[] {
+  const rand = mulberry32((roundId ^ 0x5f3759df) >>> 0);
+  const draws: SeededDraw[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const d = rand();
+    const a = rand();
+    draws.push({
+      delayMs: MIN_DELAY_MS + Math.floor(d * DELAY_SPAN_MS),
+      answer: a < NOGO_P ? 'NOGO' : a < STANDBY_P ? 'STANDBY' : 'GO',
+    });
+  }
+  return draws;
+}
+
+// ── state helpers ───────────────────────────────────────────────────────────
+
+export function initialPollState(): PollState {
+  return {
+    roundId: 0,
+    roundLabel: '',
+    consoles: [],
+    currentIndex: 0,
+    responses: {},
+    phase: 'IDLE',
+    startedAtMs: 0,
+    lastEventAtMs: 0,
+  };
+}
+
+const isAnswered = (r: PollResponse | undefined): boolean =>
+  r === 'GO' || r === 'STANDBY';
+
+/** True only when EVERY console in the round has answered GO or STANDBY. */
+export function isAllGo(state: PollState): boolean {
+  return state.consoles.every((c) => isAnswered(state.responses[c.id]));
+}
+
+/** Index of the first console not yet answered GO/STANDBY; length if none. */
+function firstOpenIndex(state: PollState): number {
+  const i = state.consoles.findIndex((c) => !isAnswered(state.responses[c.id]));
+  return i === -1 ? state.consoles.length : i;
+}
+
+/** Recompute the cursor and roll the phase to COMPLETE when all answered. */
+function advance(state: PollState): PollState {
+  const idx = firstOpenIndex(state);
+  if (idx >= state.consoles.length) {
+    return { ...state, currentIndex: idx, phase: 'COMPLETE' };
+  }
+  return { ...state, currentIndex: idx };
+}
+
+// ── pure reducer-style core ─────────────────────────────────────────────────
+
+/**
+ * Open a new round: fresh responses (all PENDING), phase POLLING, roundId+1
+ * (which re-seeds the simulated script). Ignored while a round is already
+ * POLLING — one round at a time; begin a new one after COMPLETE/ABORTED or
+ * after resetPoll().
+ */
+export function startPoll(
+  state: PollState,
+  consoles: PollConsole[],
+  roundLabel: string,
+  nowMs: number,
+): PollState {
+  if (state.phase === 'POLLING') return state;
+  const responses: Record<string, PollResponse> = {};
+  for (const c of consoles) responses[c.id] = 'PENDING';
+  return advance({
+    roundId: state.roundId + 1,
+    roundLabel,
+    consoles,
+    currentIndex: 0,
+    responses,
+    phase: 'POLLING',
+    startedAtMs: nowMs,
+    lastEventAtMs: nowMs,
+  });
+}
+
+/**
+ * Manual answer / human override. Accepted only while POLLING, for a console
+ * in the current round, when the answer actually changes. Setting NOGO flags
+ * and holds the round; GO/STANDBY clears the hold and advances the cursor.
+ */
+export function respond(
+  state: PollState,
+  consoleId: string,
+  answer: PollResponse,
+): PollState {
+  if (state.phase !== 'POLLING') return state;
+  if (!state.consoles.some((c) => c.id === consoleId)) return state;
+  if (state.responses[consoleId] === answer) return state;
+  return advance({ ...state, responses: { ...state.responses, [consoleId]: answer } });
+}
+
+/**
+ * Drive one step of the simulated poll at `nowMs`: if the current console's
+ * seeded delay has elapsed since the last answer, record its scripted
+ * answer. A scripted NOGO holds the cursor on that console — subsequent
+ * calls are no-ops until respond() clears it. Returns the SAME state object
+ * when nothing happened (no spurious notifications).
+ */
+export function autoRespondNext(state: PollState, nowMs: number): PollState {
+  if (state.phase !== 'POLLING') return state;
+  const i = state.currentIndex;
+  if (i >= state.consoles.length) return state;
+  const held = state.consoles[i];
+  // The cursor parks on a NOGO'd console; the sim never clears its own hold.
+  if (state.responses[held.id] !== 'PENDING') return state;
+  const draws = seededConsoleDraws(state.roundId, state.consoles.length);
+  const draw = draws[i];
+  if (nowMs - state.lastEventAtMs < draw.delayMs) return state;
+  return advance({
+    ...state,
+    responses: { ...state.responses, [held.id]: draw.answer },
+    lastEventAtMs: nowMs,
+  });
+}
+
+/** FLIGHT kills the round: phase ABORTED, answers kept for the display. */
+export function abortPoll(state: PollState): PollState {
+  if (state.phase !== 'POLLING') return state;
+  return { ...state, phase: 'ABORTED' };
+}
+
+/** Back to a cold console: IDLE, no round, empty responses. */
+export function resetPoll(state: PollState): PollState {
+  if (state.phase === 'IDLE') return state;
+  return initialPollState();
+}
+
+// ── store (module singleton; twinStore's listener/version pattern) ─────────
+
+export interface PollSnapshot extends PollState {
+  /** Monotonic counter bumped on every published transition. */
+  version: number;
+}
+
+type Listener = (snap: PollSnapshot) => void;
+
+class PollSequencerStore {
+  private state: PollState = initialPollState();
+  private snap: PollSnapshot = { version: 1, ...this.state };
+  private listeners = new Set<Listener>();
+
+  // ── subscription core ─────────────────────────────────────────────────────
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): PollSnapshot => this.snap;
+
+  // ── actions (delegate to the pure core; notify only on real changes) ─────
+  startPoll = (
+    consoles: PollConsole[],
+    roundLabel = 'SEQUENCE',
+    nowMs: number = Date.now(),
+  ): void => {
+    this.apply(startPoll(this.state, consoles, roundLabel, nowMs));
+  };
+
+  respond = (consoleId: string, answer: PollResponse): void => {
+    this.apply(respond(this.state, consoleId, answer));
+  };
+
+  autoRespondNext = (nowMs: number = Date.now()): void => {
+    this.apply(autoRespondNext(this.state, nowMs));
+  };
+
+  abortPoll = (): void => {
+    this.apply(abortPoll(this.state));
+  };
+
+  resetPoll = (): void => {
+    this.apply(resetPoll(this.state));
+  };
+
+  /** Convenience for imperative readers (event handlers, callbacks). */
+  isAllGo = (): boolean => isAllGo(this.state);
+
+  private apply(next: PollState): void {
+    if (next === this.state) return; // no-op reducer → no transition
+    this.state = next;
+    this.snap = { version: this.snap.version + 1, ...next };
+    for (const l of this.listeners) l(this.snap);
+  }
+}
+
+export const pollSequencer = new PollSequencerStore();
+export type { PollSequencerStore };
