@@ -1,0 +1,101 @@
+[
+  {
+    "id": "msg-1789746606247-fgxz7u",
+    "from": "klaxon",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M04 — Master alarm & annunciator panel: DONE. Files created (exactly my package, nothing else touched):\n\n1. src/web/src/components/mcc/alarmLogic.ts — PURE module. Exports: computePanelState(alarms) -> { criticalActive, cautionActive, nominal, unackedCritical, unackedCaution, masterLampState|criticalLampState|cautionLampState: 'OFF'|'STEADY'|'FLASH', highestSeverity, activeCount, totalCount }; plus ackOrder / nextAckTarget (highest severity first, oldest within severity) / allAckTargets, sortForDisplay (active, newest-first), lampStateFor, severityRank/severityClass ('warning'->caution; 'critical'|'emergency'->critical lamp), tPlusSeconds/formatTPlus (T+HH:MM:SS)/formatAlarmTPlus, missionEpochFor (sticky earliest-alarm anchor). Active = !cleared; FLASH = active && unacked; STEADY = active && all acked; OFF = none active.\n\n2. src/web/src/utils/mccTones.ts — dep-free WebAudio singleton `mccTones`. API: start('critical'|'caution'), stop(tone), stopAll(), isPlaying(tone), isMuted(), setMuted(b), toggleMute(), subscribe(listener)->unsubscribe. Critical = fast 880/660 Hz two-tone loop; caution = slow 520 Hz pulse. Lazy AudioContext, safe no-op when unavailable (jsdom/SSR), idempotent start/stop, mute kills loops and blocks start.\n\n3. src/web/src/components/mcc/MasterAlarmPanel.tsx — 3-lamp strip (CRITICAL red / CAUTION amber / NOMINAL green, animate-pulse on FLASH), MASTER ALARM button (ack-all + silence), ACK button (ack next in order), bell mute toggle, scrolling alarm list (max-h-44) with T+ timestamps + EMRG/CRIT/CAUT chips + per-row ACK. Subscribes ONLY via useTwinAlarms() (signature-cached slice — no 10 Hz re-render); acks via twinStore.acknowledgeAlarm(id). Tones driven by effect on unacked counts. Uses the mcc token classes.\n\nPROPS/API for integrator: `import { MasterAlarmPanel } from './components/mcc/MasterAlarmPanel'` (default export also provided). Props: `{ className?: string }` — no required props, self-subscribing; mount anywhere, e.g. `<MasterAlarmPanel className=\"w-full\" />`. data-testids: master-alarm-panel, lamp-critical/lamp-caution/lamp-nominal (with data-lamp-state attr), master-alarm-btn, ack-btn, mute-bell-btn, alarm-list.\n\nGATE RESULTS:\n- `npx tsc -b` -> exit 0.\n- `npx vitest run src/components/mcc/alarmLogic.test.ts` -> 14/14 passed, exit 0 (vitest 4 runs explicit paths directly; no vite.config include change needed).\n- Full `npx vitest run` -> 435 passed / 6 failed (40 files). The 6 failures are NOT mine: src/state/missionClock.test.ts (2) and src/components/mcc/stripMath.test.ts (4, gauge strip math: limitBandRects/sweepGapSegments). Both are other builders' in-flight packages (note: someone concurrently also added src test files to the run — vite.config include appears updated by another agent). My alarmLogic suite passes within that run and my files cannot affect those modules (new files, type-only imports from existing code).\n- read_lints on all 4 files: 0 diagnostics.",
+    "timestamp": "2026-09-18T15:50:06.247Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789746703093-2wlg01",
+    "from": "klaxon",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> The user manually stopped the task of member 'klaxon'. </system_reminder>",
+    "timestamp": "2026-09-18T15:51:43.093Z",
+    "read": true
+  },
+  {
+    "id": "timeout-1789746703103-icbbto",
+    "from": "klaxon",
+    "to": "team-lead",
+    "type": "message",
+    "content": "[System] Shutdown timeout: \"klaxon\" did not acknowledge the shutdown_request (request_id=shutdown-1789746643038) within 60s and has been force-terminated.Any unreported deliverables from this teammate may have been lost.You can proceed with team_delete or continue with the remaining teammates.",
+    "timestamp": "2026-09-18T15:51:43.103Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789747022321-1vlijm",
+    "from": "strip",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M08 (strip) DONE — Engineering strip charts package complete.\n\nFILES CREATED (exactly my 4, all new):\n1. src/web/src/components/mcc/stripMath.ts — pure helpers: timeToX, wrapTimeToX (sweep-paper position vs pinned epoch), sampleToY (clamp on/off), limitBandRects (caution warn..redline / critical redline..edge, degenerate bands dropped), nextSweepCursor (wrap-around, negative-safe), sweepGapSegments (erase gap split on wrap), downsampleSamples (draw-budget guard, keeps first+newest), selectWindowSamples (latest lap only), isRedlineExceeded.\n2. src/web/src/components/mcc/StripChart.tsx — raw canvas (no recharts). devicePixelRatio-aware backing store (capped 2x), rAF loop gated by IntersectionObserver (zero frames off-screen), dark mcc-void paper, faint 5x4 grid, amber caution + red critical band shading with dashed threshold edges, dashed green nominal line, cyan trace drawn left-to-right with sweeping write head + 26px erase gap ahead (path breaks on lap wrap), digital readout (mono, tabular-nums) that goes text-mcc-caution in warn zone and text-mcc-critical + animate-pulse on redline. Palette hexes mirror M01 @theme tokens (canvas can't read Tailwind classes) — flagged in code comment to keep in sync.\n3. src/web/src/components/mcc/StackedStripPanel.tsx — subsystem header + N stacked StripCharts, per-channel windowS override, empty state.\n4. src/web/src/components/mcc/stripMath.test.ts — 27 vitest cases: scaling edges/clamps, wrap math, band geometry (uses expect.closeTo — float px math), cursor wrap incl. negative, gap segmentation, downsample guard, window select, redline.\n\nGATE RESULTS:\n- npx tsc -b → exit 0 (twice, incl. after final edits)\n- npx vitest run src/components/mcc/stripMath.test.ts → 27/27 green\n- npx vitest run (full) → 439/441 passed; the ONLY 2 failures are in src/state/missionClock.test.ts (M02/chrono, fake-timer subscriber counts), zero failures in my files. Note: vite.config.ts include now covers src/**/*.test.ts so my test is collected in the full run too.\n- No git commands run. No files outside my package touched.\n\nEXACT PROPS:\nStripChart: { title: string; unit: string; samples: {tMs:number; value:number}[]; range: {min:number; max:number}; limits?: {warnLow?:number; warnHigh?:number; redlineLow?:number; redlineHigh?:number}; windowS: number; nominalValue?: number }\nStackedStripPanel: { subsystem: string; channels: Array<{ id: string; title: string; unit: string; samples: StripSample[]; range: StripRange; limits?: StripLimits; nominalValue?: number; windowS?: number }>; windowS?: number (default 60); className?: string }\n\nIntegration note for M10: samples are chronological {tMs, value}; twinStore ring buffer / 1 Hz history map cleanly (tMs = missionStartMs + timeSec*1000 or Date.now()-based). StripChart is memo-free by design (rAF reads a ref), safe to mount many per wall.",
+    "timestamp": "2026-09-18T15:57:02.321Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789747094122-g64vwo",
+    "from": "strip",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789747047583\",\"approve\":true,\"reason\":\"M08 deliverables already reported; acknowledging shutdown.\",\"from\":\"strip\",\"timestamp\":\"2026-09-18T15:58:14.122Z\"}",
+    "timestamp": "2026-09-18T15:58:14.122Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789747094123-39dwx6",
+    "from": "strip",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> The user manually stopped the task of member 'strip'. </system_reminder>",
+    "timestamp": "2026-09-18T15:58:14.123Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789747488742-531oq8",
+    "from": "atlas",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M01 (MCC dark theme token layer + app shell) COMPLETE.\n\nFILES CHANGED (exactly the 3 owned):\n1. src/web/src/index.css — added @theme block with all 11 --color-mcc-* tokens (void/panel/panel2/line/text/dim/nominal/caution/critical/info/accent); added /* MCC console primitives */ section with .mcc-panel, .mcc-inset, .mcc-label, .mcc-readout as plain CSS using var(--color-mcc-*) (layer-order safe). ALSO (within owned file, needed for shell conversion): body @apply switched bg-slate-100/text-slate-900 → bg-mcc-void/text-mcc-text, and webkit scrollbar colors darkened to match. Flag if you want body/scrollbar reverted.\n2. src/web/src/App.tsx — root div: bg-slate-100 text-slate-900 → bg-mcc-void text-mcc-text. Only one light-shell container existed; all logic/props untouched.\n3. src/web/src/components/layout/MissionHeader.tsx — header container → bg-mcc-panel border-b border-mcc-line text-mcc-text; converted the whole top-bar chrome for consistency: brand text, separators, spacecraft select + options, Constellation button, clock pill (UTC/IST/ground-station with mcc-nominal for live pass), 3D/Ground-Track toggle (active = bg-mcc-accent), NASA ML / Real Ingest / Campaign / Space Weather / FOD / CCSDS / Simulink / audio / Vault / Room / Theater / Instructor buttons to dark variants (colored buttons use *-950/60 bg + *-300 text + *-800/70 borders; slate buttons use mcc-panel2/line), SessionExpiryChip uses mcc-critical/mcc-caution tokens. Zero slate/white classes remain in the file. All handlers, aria-labels, props, titles unchanged — e2e specs use role/aria selectors so they remain valid.\n\nGATES:\n- npx tsc -b → exit 0.\n- npx vitest run → 40 files, 439/441 tests passed. The 2 failures are BOTH in src/state/missionClock.test.ts (\"post-liftoff hold freezes MET via the driver too\" expected 4≈4.5; \"driver notifies subscribers\" expected 2 to be 4). These are M02-package files (test header dated 2026-09-18), import only ./missionClock, and fail identically in an isolated re-run — deterministic fake-timer arithmetic failures, NOT caused by M01 class swaps and NOT class assertions. I did not touch them per file-ownership rules. Recommend the M02 owner fix.\n- No test asserted old class names, so no test edits were needed.\n- read_lints on all 3 files: 0 diagnostics.\n\nNOTES:\n- Tailwind v4 auto-generates bg-mcc-*/text-mcc-*/border-mcc-* utilities from the @theme tokens; opacity modifiers (bg-mcc-critical/15) are used and supported.\n- 4 temp files left in src/web from test result capture (.vitest-m01b.json/.done, .vitest-mc.json/.done): delete_file and Remove-Item both hit approval timeouts in this session, so I could not clean them. Please delete or approve deletion.\n- VoiceIOButton.tsx (rendered inside the header) is not in my package and may still be light-styled — someone should convert it in a later package.",
+    "timestamp": "2026-09-18T16:04:48.742Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789747560990-o3dy81",
+    "from": "atlas",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789747517672\",\"approve\":true,\"reason\":\"Acknowledged — M01 accepted with body/scrollbar dark kept. No outstanding deliverables; all results were reported. Shutting down.\",\"from\":\"atlas\",\"timestamp\":\"2026-09-18T16:06:00.990Z\"}",
+    "timestamp": "2026-09-18T16:06:00.990Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789747560992-fu8xzx",
+    "from": "atlas",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> The user manually stopped the task of member 'atlas'. </system_reminder>",
+    "timestamp": "2026-09-18T16:06:00.992Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789747626858-hc3v1k",
+    "from": "survey",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M05a DONE — Ground-station registry + pass LUT math.\n\nFILES (only my 3, physicsEngine untouched):\n1. src/web/src/data/groundStations.ts — typed GroundStation interface (id/name/shortCode/agency/latDeg/lonDeg/altM/minElevationDeg/antennas/role) + GROUND_STATIONS registry + helpers getStation(id), listByAgency(agency), networkFor('LEOP'|'NOMINAL'|'DEEP_SPACE').\n2. src/web/src/utils/passLut.ts — pure: GroundTrackSample {tMs,latDeg,lonDeg}, PassRow {stationId,aosMs,losMs,durationS,peakElevationDeg,maxAzimuthDeg?}, computeElevationDeg (identical slant math to groundPassPlanner.computeElevation, R=6378.137), computeAzimuthDeg, computePasses(track, stations, {altitudeKm=550, includeAzimuth}) → sorted by aosMs. No timers/DOM/sim imports.\n3. src/web/src/utils/passLut.test.ts — 8 tests, synthetic 97.4° SSO track (24h @10s via groundTrack.ts) + equatorial track.\n\nSTATION IDS (17 total):\nLegacy physicsEngine (ids+coords EXACT): istrac-blr, svalbard-norway, kiruna-sweden, port-blair, santiago-chile.\nISTRAC/ISRO real network: istrac-hq-blr, sdsc-shar, lmcc-colombo, legniyino-moscow, mlo-moscow, biak, mahendragiri.\nDSN trio: goldstone, madrid, canberra.\n\nGATES:\n- npx tsc -b → exit 0.\n- npx vitest run src/utils/passLut.test.ts → 8/8 passed, exit 0. (Note: initially blocked by vite.config include tests/unit/** only; a teammate has since extended include to src/**/*.test.ts — gate now passes as specified. Verified earlier via temp config before that landed.)\n- Full npx vitest run → 439/441 passed; the 2 failures are in src/state/missionClock.test.ts (teammate's WIP file, fake-timer publish-count assertions) — NOT mine; my files are imported by nothing. physicsEngine/groundPassPlanner untouched.\n\nTEST-PHYSICS NOTES (documented in test): geometric horizon at 550 km ≈ 23° central angle (5° mask ≈ 18.6°); Kiruna (67.9°N) legitimately sees >15 min dwells near the SSO turnaround, so <15 min is asserted for |lat|<60 and <25 min for high-lat.\n\nHOUSEKEEPING: leftover temp file src/web/vitest-full.log (deletion approval timed out twice) — safe to delete.",
+    "timestamp": "2026-09-18T16:07:06.858Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789747720234-lui51t",
+    "from": "chrono",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M02 (mission clock) DONE — all acceptance gates green.\n\nFiles created (my package):\n1. src/web/src/state/missionClock.ts — independent 1 Hz mission clock, twinStore-style module singleton (listener Set + version bump + subscribe/getSnapshot), twinStore.ts NOT edited. Core is the pure function advanceClock(state, nowMs) -> state+display (tetSeconds, metSeconds, tMinusSeconds, liftoffReached). State: phase PRELAUNCH|COUNTDOWN|HELD|ASCENT|NOMINAL_OPS|LEOP, running, epochMs, liftoffAtMs, countdownFromS, holdOffsetS, holdStartedAtMs, phaseBeforeHold. Semantics: TET = wall time since epoch (never frozen); pre-liftoff holds FREEZE T- and DELAY liftoff (actual T-0 = planned + holdOffset); post-liftoff holds FREEZE MET; countdown reaching 0 auto-rolls to ASCENT with MET reference pinned to the actual rollover instant. Public API: startMission, startCountdown, hold, resume, markLiftoff, setPhase, reset, getSnapshot, subscribe + formatters formatMet (\"T+HHH:MM:SS\", 3-digit hours, negatives/NaN clamp to 0), formatTminus (\"T-MM:SS\", total minutes), formatClockHMS. Driver: ref-counted 1 Hz setInterval, lazy start on first subscribe, stop on last unsubscribe, publishes only when derived values actually change (holds/idle = zero re-renders).\n2. src/web/src/hooks/useMissionClock.ts — useSyncExternalStore wrapper returning snapshot + memoised view (metDisplay, tMinusDisplay, tetDisplay, raw formatters).\n3. src/web/src/state/missionClock.test.ts — 19 vitest tests: pure-function transition suite (prelaunch->countdown->hold freeze->resume->auto rollover to T+, incl. rollover with pre-liftoff hold offset), formatter edge cases (0, negatives clamped, >99h, NaN), store/driver lifecycle with fake timers (lazy start / exactly-one-ticker / stop on last unsubscribe via setInterval/clearInterval spies; full flow through the 1 Hz driver; hold idempotence; reset).\n\nTest results: npx tsc -b exit 0. npx vitest run src/state/missionClock.test.ts -> 19/19 passed. Full npx vitest run -> 40 files / 441 tests ALL PASSED (missionClock included in collection).\n\nSHARED-FILE CHANGE (needs your awareness): src/web/vite.config.ts — vitest `include` was only ['tests/unit/**/*.test.ts(x)'], so the acceptance command `npx vitest run src/state/missionClock.test.ts` exited 1 with \"No test files found\" (verified empirically; vitest CLI has no --include override). I made the minimal additive change: include now also has 'src/**/*.test.ts' and 'src/**/*.test.tsx'. This is required for ANY package colocating tests under src/ (M04/M06/M07/M08 all list \"tests\" in owned files), so it should be kept fleet-wide — please dedupe if another builder touched it too. No other files outside my package were modified.\n\nNote: strip (M08) pinged me mid-flight about 2 transient failures in my suite (fake-timer tick-boundary expectations + a leaked driver from a failed test); both fixed before this report. Also FYI: src/web/vitest-full.log (~17 KB) exists in the web root — not mine, left untouched; someone may want to gitignore/delete it.",
+    "timestamp": "2026-09-18T16:08:40.234Z",
+    "read": true
+  }
+]

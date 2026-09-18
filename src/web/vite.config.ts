@@ -98,7 +98,10 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./tests/setup.ts'],
-    include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx'],
+    // M02 (2026-09-18): also collect module-colocated tests under src/
+    // (fleet MCC packages place their suites next to the module they test,
+    // e.g. src/state/missionClock.test.ts). Additive — tests/unit is unchanged.
+    include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

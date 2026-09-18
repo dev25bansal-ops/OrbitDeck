@@ -229,7 +229,7 @@ export function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-slate-100 text-slate-900 font-sans overflow-hidden">
+    <div className="flex flex-col h-screen w-screen bg-mcc-void text-mcc-text font-sans overflow-hidden">
       <MissionHeader
         satelliteState={satelliteState}
         missionClockUtc={missionClockUtc}

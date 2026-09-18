@@ -1,0 +1,25 @@
+{
+  "name": "mcc-fleet",
+  "mainConversationId": "2606e7a8a20749e29c03b29cd4496c1e",
+  "workspacePath": "d:/OrbitDeck",
+  "createdAt": "2026-09-18T15:30:38.305Z",
+  "options": {
+    "workspacePath": "d:/OrbitDeck",
+    "isAutoTeam": false
+  },
+  "isAutoTeam": false,
+  "members": [
+    {
+      "memberId": "chrono@mcc-fleet",
+      "name": "chrono",
+      "role": "M02 mission clock module",
+      "sessionId": "a3481ad8cad547cda80ae352cc1f8ac9"
+    },
+    {
+      "memberId": "survey@mcc-fleet",
+      "name": "survey",
+      "role": "M05a ground station network + LUT",
+      "sessionId": "d3dfc544902c437b88e7049a4fc349f8"
+    }
+  ]
+}

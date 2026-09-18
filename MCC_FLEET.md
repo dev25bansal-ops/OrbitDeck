@@ -1,0 +1,73 @@
+# OrbitDeck MCC Fleet — Mission Control Transformation Ledger
+
+> Goal: turn the OrbitDeck console into a full ISRO/NASA-class Mission Control
+> Center experience: dark flight-console theme, MET/TET mission clocks with T-
+> countdown, master alarm & annunciator panel, console positions (FLIGHT/GNC/
+> EPS/TT&C/COMMS), GO/NO-GO poll, launch/LEOP sequencer, ground-station network
+> wall with pass LUT, ECG-style telemetry strip charts, voice loop, and a
+> video-wall big-screen mode.
+>
+> Orchestrator: main agent. Builders own disjoint file sets. Every wave ends
+> with: web `npx tsc -b` + `npx vitest run` green, then a git commit.
+
+## Shared contracts (all builders MUST obey)
+
+### Theme tokens (Tailwind v4 `@theme`, defined by M01, usable by everyone)
+```
+--color-mcc-void    #05070d  app background
+--color-mcc-panel   #0b1018  panel background
+--color-mcc-panel2  #131c2a  elevated surfaces
+--color-mcc-line    #1e2a3a  borders / gridlines
+--color-mcc-text    #cfe3f5  primary text
+--color-mcc-dim     #64748b  secondary text
+--color-mcc-nominal #22c55e  GO / nominal
+--color-mcc-caution #f59e0b  caution
+--color-mcc-critical #ef4444 alarm / NO-GO
+--color-mcc-info    #22d3ee  informational accents
+--color-mcc-accent  #3b82f6  interactive accents
+```
+Tailwind utilities `bg-mcc-void`, `text-mcc-nominal`, `border-mcc-line` etc.
+are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
+
+### File-ownership rules
+- New MCC components live under `src/web/src/components/mcc/`.
+- New MCC state lives under `src/web/src/state/` (own file per module).
+- NEVER edit files outside your assigned package. Integration into
+  App.tsx / MissionHeader / WorkspaceGrid / ModalLayer is done by the
+  ORCHESTRATOR only (wave 3), except M01 which owns App.tsx root classes.
+- NEVER run git commands. Report changed files in your final message.
+- twinStore / twinStoreHooks are READ-ONLY for builders (import, don't edit).
+
+### Quality gates (per wave, orchestrator-run)
+- `cd src/web && npx tsc -b` → exit 0
+- `cd src/web && npx vitest run` → all green (baseline 346+)
+- `npx vite build` → entry chunk < 700 KB budget
+
+## Work packages
+
+| ID | Package | Owner | Files (owned) | Status |
+|---|---|---|---|---|
+| M00 | Git repair + baseline commit `1b2daaa` | orchestrator | — | DONE |
+| M01 | MCC dark theme token layer + App shell conversion | atlas | index.css, App.tsx (root classes only), theme note | pending |
+| M02 | Mission clock: MET/TET/UTC/IST + T- countdown + hold | chrono | state/missionClock.ts, hooks/useMissionClock.ts, missionClock.test.ts | pending |
+| M03 | Console positions + docking layout + video-wall mode | console | components/mcc/ConsoleLayout.tsx, consolePositions.ts | pending |
+| M04 | Master alarm & annunciator (3-light, ACK, aural) | klaxon | components/mcc/MasterAlarmPanel.tsx, utils/mccTones.ts, tests | pending |
+| M05a | Ground-station network data + pass LUT math | survey | data/groundStations.ts, utils/passLut.ts, tests | pending |
+| M05b | Ground-track wall (coastlines, footprint, station cones) | radar | components/mcc/GroundTrackWall.tsx (+coastline data file) | pending |
+| M06 | GO/NO-GO poll round (per-console, sequenced) | poll | components/mcc/GoNoGoPoll.tsx, state/pollSequencer.ts, tests | pending |
+| M07 | Launch/LEOP sequencer (T- timeline, holds, GO nodes) | seq | components/mcc/LaunchSequencer.tsx, tests | pending |
+| M08 | ECG-style telemetry strip charts w/ limit bands | strip | components/mcc/StripChart.tsx, tests | pending |
+| M09 | Voice loop / intercom w/ callsigns | voice | components/mcc/VoiceLoop.tsx | pending |
+| M10 | Integration: header, layout, video wall wiring | orchestrator | MissionHeader, WorkspaceGrid, ModalLayer, App.tsx | pending |
+| M11 | Review: full gates, spec-vs-build audit | reviewer | — | pending |
+| M12 | Ledger + README feature update | orchestrator | MCC_FLEET.md, README.md | pending |
+
+## Wave plan
+- Wave 1 (parallel): M01, M02, M04, M05a, M08 — foundations, disjoint files.
+- Wave 2 (parallel): M03, M05b, M06, M07 — build on wave-1 modules.
+- Wave 3: M09, then orchestrator integration (M10), review (M11), docs (M12).
+
+## Log
+- 2026-09-18 M00 DONE — .git object store was corrupt (all commits missing);
+  repo re-initialized, fresh baseline `1b2daaa` (305 files), tree clean,
+  web tsc -b: see wave log below.

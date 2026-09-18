@@ -1,0 +1,20 @@
+[
+  {
+    "id": "shutdown-1789746643038",
+    "from": "team-lead",
+    "to": "klaxon",
+    "type": "shutdown_request",
+    "content": "{\"type\":\"shutdown_request\",\"request_id\":\"shutdown-1789746643038\",\"reason\":\"M04 accepted — clean handoff, integration notes (self-subscribing MasterAlarmPanel, testids) recorded for wave gate. You may shut down.\",\"from\":\"team-lead\",\"timestamp\":\"2026-09-18T15:50:43.038Z\"}",
+    "timestamp": "2026-09-18T15:50:43.038Z",
+    "read": true
+  },
+  {
+    "id": "nudge-1789746673104-catdx1",
+    "from": "team-lead",
+    "to": "klaxon",
+    "type": "message",
+    "content": "Reminder: a previous shutdown_request (request_id=shutdown-1789746643038) is still awaiting your response.\nPer the Shutdown Protocol, you MUST reply now with:\n  send_message(type='shutdown_response', approve=true, request_id='shutdown-1789746643038')\nIf you have unreported deliverables, send them via send_message first, then acknowledge.\nForce termination will occur shortly if no response is received.",
+    "timestamp": "2026-09-18T15:51:13.104Z",
+    "read": true
+  }
+]

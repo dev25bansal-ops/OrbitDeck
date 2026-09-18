@@ -1,0 +1,207 @@
+/**
+ * M05a — passLut unit tests.
+ *
+ * Uses a synthetic 97.4° SSO circular ground track (latitude from the shared
+ * groundTrack.ts model, longitude drifting at the nodal-minus-Earth-rotation
+ * rate) sampled at 10 s over 24 h, plus a deterministic equatorial track for
+ * the unreachable-threshold case. Pure math only — no SGP4, no DOM, no timers.
+ */
+
+import { describe, expect, it } from 'vitest';
+import {
+  computeElevationDeg,
+  computePasses,
+  DEFAULT_LEO_ALTITUDE_KM,
+  type GroundTrackSample,
+} from './passLut';
+import { groundTrackLatitudeDeg } from './groundTrack';
+import {
+  GROUND_STATIONS,
+  getStation,
+  listByAgency,
+  networkFor,
+  type GroundStation,
+} from '../data/groundStations';
+
+const SSO_INC_DEG = 97.4;
+const SSO_PERIOD_MIN = 95.2;
+const SAMPLE_STEP_S = 10;
+const TRACK_HOURS = 24;
+
+/** Wrap longitude into [-180, 180). */
+function wrapLon(lonDeg: number): number {
+  return ((lonDeg + 180) % 360 + 360) % 360 - 180;
+}
+
+/** Synthetic sun-synchronous ground track: lat from groundTrack.ts,
+ *  lon drifting west by (orbital rate − Earth rotation rate). */
+function makeSsoTrack(): GroundTrackSample[] {
+  const t0 = Date.UTC(2026, 8, 18, 0, 0, 0);
+  const driftDegPerSec =
+    360 / (SSO_PERIOD_MIN * 60) - 360 / 86400;
+  const pts: GroundTrackSample[] = [];
+  const n = (TRACK_HOURS * 3600) / SAMPLE_STEP_S;
+  for (let k = 0; k <= n; k++) {
+    const tSec = k * SAMPLE_STEP_S;
+    pts.push({
+      tMs: t0 + tSec * 1000,
+      latDeg: groundTrackLatitudeDeg(tSec, SSO_INC_DEG, SSO_PERIOD_MIN),
+      lonDeg: wrapLon(80.5 + driftDegPerSec * tSec),
+    });
+  }
+  return pts;
+}
+
+/** Deterministic equatorial track: latitude pinned to 0°, lon sweeping. */
+function makeEquatorialTrack(): GroundTrackSample[] {
+  const t0 = Date.UTC(2026, 8, 18, 0, 0, 0);
+  const driftDegPerSec = 360 / (SSO_PERIOD_MIN * 60) - 360 / 86400;
+  const pts: GroundTrackSample[] = [];
+  const n = (6 * 3600) / SAMPLE_STEP_S; // 6 h is plenty
+  for (let k = 0; k <= n; k++) {
+    const tSec = k * SAMPLE_STEP_S;
+    pts.push({ tMs: t0 + tSec * 1000, latDeg: 0, lonDeg: wrapLon(driftDegPerSec * tSec) });
+  }
+  return pts;
+}
+
+function stationAt(id: string, latDeg: number, lonDeg: number, minElevationDeg = 5): GroundStation {
+  return {
+    id,
+    name: id,
+    shortCode: id.slice(0, 5).toUpperCase(),
+    agency: 'ISRO',
+    latDeg,
+    lonDeg,
+    altM: 0,
+    minElevationDeg,
+    antennas: ['S-Band 5m'],
+    role: 'backup',
+  };
+}
+
+const ssoTrack = makeSsoTrack();
+
+describe('groundStations registry (M05a)', () => {
+  it('keeps the five physicsEngine ids and coordinates EXACTLY', () => {
+    const legacy: Record<string, [number, number]> = {
+      'istrac-blr': [12.9716, 77.5946],
+      'svalbard-norway': [78.2232, 15.6267],
+      'kiruna-sweden': [67.8558, 20.2253],
+      'port-blair': [11.6234, 92.7265],
+      'santiago-chile': [-33.4489, -70.6693],
+    };
+    for (const [id, [lat, lon]] of Object.entries(legacy)) {
+      const s = getStation(id);
+      expect(s, `station ${id} must exist`).toBeDefined();
+      expect(s!.latDeg).toBe(lat);
+      expect(s!.lonDeg).toBe(lon);
+    }
+  });
+
+  it('exposes helpers getStation / listByAgency / networkFor', () => {
+    expect(getStation('nope')).toBeUndefined();
+    expect(listByAgency('NASA').map((s) => s.id)).toEqual(
+      expect.arrayContaining(['goldstone', 'madrid', 'canberra']),
+    );
+    const deep = networkFor('DEEP_SPACE');
+    expect(deep).toHaveLength(3);
+    expect(deep.every((s) => s.role === 'dsn')).toBe(true);
+    expect(networkFor('LEOP').some((s) => s.id === 'sdsc-shar')).toBe(true);
+    expect(networkFor('NOMINAL').some((s) => s.id === 'istrac-blr')).toBe(true);
+    // ids unique across the registry
+    expect(new Set(GROUND_STATIONS.map((s) => s.id)).size).toBe(GROUND_STATIONS.length);
+  });
+});
+
+describe('computeElevationDeg', () => {
+  it('is 90° at the sub-satellite point and falls off with distance', () => {
+    const st = stationAt('eq-station', 0, 0);
+    expect(computeElevationDeg(0, 0, st)).toBeCloseTo(90, 6);
+    const near = computeElevationDeg(0, 1, st); // 1° central angle
+    const far = computeElevationDeg(0, 5, st);
+    expect(near).toBeLessThan(90);
+    expect(far).toBeLessThan(near);
+    // Geometric horizon for a 550 km orbit is acos(R/(R+h)) ≈ 23° central
+    // angle; the 5° mask corresponds to ≈ 18.6°. 20° → still slightly above
+    // the horizon, 25° → below it.
+    expect(computeElevationDeg(0, 20, st)).toBeGreaterThan(0);
+    expect(computeElevationDeg(0, 25, st)).toBeLessThan(0);
+  });
+});
+
+describe('computePasses on synthetic 97.4° SSO track', () => {
+  const blr = getStation('istrac-blr')!;
+  const blrPasses = computePasses(ssoTrack, [blr]);
+
+  it('detects passes over a known station', () => {
+    expect(blrPasses.length).toBeGreaterThanOrEqual(1);
+    for (const p of blrPasses) {
+      expect(p.stationId).toBe('istrac-blr');
+      expect(p.peakElevationDeg).toBeGreaterThan(blr.minElevationDeg);
+    }
+  });
+
+  it('returns AOS/LOS monotonic, non-overlapping, duration-consistent rows', () => {
+    const rows = computePasses(ssoTrack, [blr, getStation('port-blair')!, getStation('biak')!]);
+    expect(rows.length).toBeGreaterThanOrEqual(blrPasses.length);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      expect(r.losMs).toBeGreaterThan(r.aosMs);
+      expect(r.durationS).toBeCloseTo((r.losMs - r.aosMs) / 1000, 6);
+      if (i > 0) expect(r.aosMs).toBeGreaterThanOrEqual(rows[i - 1].aosMs); // global sort
+    }
+    // per-station windows must not overlap
+    const byStation = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const list = byStation.get(r.stationId) ?? [];
+      list.push(r);
+      byStation.set(r.stationId, list);
+    }
+    for (const list of byStation.values()) {
+      for (let i = 1; i < list.length; i++) {
+        expect(list[i].aosMs).toBeGreaterThanOrEqual(list[i - 1].losMs);
+      }
+    }
+  });
+
+  it('keeps LEO pass durations plausible (< 15 min at 550 km)', () => {
+    const rows = computePasses(ssoTrack, [...GROUND_STATIONS], {
+      altitudeKm: DEFAULT_LEO_ALTITUDE_KM,
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      const station = getStation(r.stationId)!;
+      expect(r.durationS).toBeGreaterThan(0);
+      if (Math.abs(station.latDeg) < 60) {
+        // Classic mid-lat LEO pass: 5° mask at 550 km caps out near 12–13 min.
+        expect(r.durationS).toBeLessThan(15 * 60);
+      } else {
+        // High-latitude stations (Kiruna 67.9°N, Svalbard 78.2°N) legitimately
+        // dwell longer: the sub-satellite point's ground speed collapses near
+        // the 82.6° turnaround of a 97.4° SSO track.
+        expect(r.durationS).toBeLessThan(25 * 60);
+      }
+      expect(r.peakElevationDeg).toBeLessThanOrEqual(90);
+      if (r.maxAzimuthDeg !== undefined) {
+        expect(r.maxAzimuthDeg).toBeGreaterThanOrEqual(0);
+        expect(r.maxAzimuthDeg).toBeLessThan(360);
+      }
+    }
+  });
+
+  it('produces no passes when the elevation threshold is unreachable', () => {
+    // Equatorial track never comes within ~45° of a station at 45°N,
+    // while the 5° mask needs the sub-satellite point within ~18.6°.
+    const eqTrack = makeEquatorialTrack();
+    const distant = stationAt('distant-45n', 45, 0, 5);
+    expect(computePasses(eqTrack, [distant])).toEqual([]);
+    // Sanity: the SAME track does produce passes for an on-track station.
+    expect(computePasses(eqTrack, [stationAt('on-0n', 0, 30, 5)]).length).toBeGreaterThan(0);
+  });
+
+  it('handles empty and single-sample tracks', () => {
+    expect(computePasses([], [blr])).toEqual([]);
+    expect(computePasses([{ tMs: 0, latDeg: 12.9716, lonDeg: 77.5946 }], [blr])).toHaveLength(1);
+  });
+});

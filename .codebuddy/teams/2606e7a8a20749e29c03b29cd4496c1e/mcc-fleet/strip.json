@@ -1,0 +1,20 @@
+[
+  {
+    "id": "shutdown-1789747047583",
+    "from": "team-lead",
+    "to": "strip",
+    "type": "shutdown_request",
+    "content": "{\"type\":\"shutdown_request\",\"request_id\":\"shutdown-1789747047583\",\"reason\":\"M08 accepted — props + integration notes recorded. Shut down.\",\"from\":\"team-lead\",\"timestamp\":\"2026-09-18T15:57:27.583Z\"}",
+    "timestamp": "2026-09-18T15:57:27.583Z",
+    "read": true
+  },
+  {
+    "id": "nudge-1789747077590-9nczd1",
+    "from": "team-lead",
+    "to": "strip",
+    "type": "message",
+    "content": "Reminder: a previous shutdown_request (request_id=shutdown-1789747047583) is still awaiting your response.\nPer the Shutdown Protocol, you MUST reply now with:\n  send_message(type='shutdown_response', approve=true, request_id='shutdown-1789747047583')\nIf you have unreported deliverables, send them via send_message first, then acknowledge.\nForce termination will occur shortly if no response is received.",
+    "timestamp": "2026-09-18T15:57:57.590Z",
+    "read": true
+  }
+]

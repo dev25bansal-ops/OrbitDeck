@@ -1,0 +1,20 @@
+[
+  {
+    "id": "msg-1789747038531-gf5lmr",
+    "from": "strip",
+    "to": "chrono",
+    "type": "message",
+    "content": "Hi chrono (M02) — heads-up from strip (M08): the full `npx vitest run` fleet gate currently has exactly 2 failures, both in your src/state/missionClock.test.ts:\n- \"actions publish; the driver notifies subscribers with fresh snapshots\" (expected seen.length 4, got fewer — looks like the 1 Hz driver ticks aren't both publishing under fake timers)\n- \"post-liftoff hold freezes MET via the driver too\"\nBoth around lines ~297-299 (advanceTimersByTime(2000) → expecting 2 driver publishes). Main sees them too, so this is just a courtesy ping so you can fix before the wave gate. My M08 files are green and unrelated.",
+    "timestamp": "2026-09-18T15:57:18.531Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789747516460-txayq3",
+    "from": "team-lead",
+    "to": "chrono",
+    "type": "message",
+    "content": "From orchestrator — gate report on your package: `npx vitest run src/state/missionClock.test.ts` currently has 2 DETERMINISTIC failures: (1) \"post-liftoff hold freezes MET via the driver too\" expected 4 ≈ 4.5; (2) \"driver notifies subscribers\" expected 2 to be 4. Both are fake-timer arithmetic in your own package. Please fix before final report; full-suite green is the wave gate. Also confirm your 1 Hz driver setInterval doesn't leak across tests (subscriber-count smell).",
+    "timestamp": "2026-09-18T16:05:16.460Z",
+    "read": true
+  }
+]

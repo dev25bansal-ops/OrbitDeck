@@ -1,26 +1,68 @@
 @import "tailwindcss";
 
+/* M01 — MCC (mission-control-center) dark theme token layer.
+   Tailwind v4 @theme: each --color-mcc-* token generates the matching
+   utility classes (bg-mcc-void, text-mcc-text, border-mcc-line, …). */
+@theme {
+  --color-mcc-void: #05070d;
+  --color-mcc-panel: #0b1018;
+  --color-mcc-panel2: #131c2a;
+  --color-mcc-line: #1e2a3a;
+  --color-mcc-text: #cfe3f5;
+  --color-mcc-dim: #64748b;
+  --color-mcc-nominal: #22c55e;
+  --color-mcc-caution: #f59e0b;
+  --color-mcc-critical: #ef4444;
+  --color-mcc-info: #22d3ee;
+  --color-mcc-accent: #3b82f6;
+}
+
 @layer base {
   body {
-    @apply bg-slate-100 text-slate-900 antialiased overflow-hidden select-none;
+    @apply bg-mcc-void text-mcc-text antialiased overflow-hidden select-none;
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   }
 }
 
-/* Custom scrollbars for clean light UI */
+/* Custom scrollbars for the dark MCC console */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(241, 245, 249, 0.9);
+  background: rgba(5, 7, 13, 0.9);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.7);
+  background: rgba(30, 42, 58, 0.9);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 1);
+}
+
+/* MCC console primitives */
+.mcc-panel {
+  background-color: var(--color-mcc-panel);
+  border: 1px solid var(--color-mcc-line);
+  border-radius: 0.5rem;
+  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.5), 0 0 0 1px rgb(0 0 0 / 0.15);
+}
+.mcc-inset {
+  background-color: var(--color-mcc-void);
+  border: 1px solid var(--color-mcc-line);
+}
+.mcc-label {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--color-mcc-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+.mcc-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-mcc-text);
 }
 
 @keyframes pulse-glow {
