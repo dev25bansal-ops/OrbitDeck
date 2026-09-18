@@ -101,6 +101,22 @@ software, and every run is measured and reviewed.
   human operator can execute it in tempo.
 - C++ digital-twin library (`src/models/twin`) with an `extern "C"` API and a
   33-assertion verification harness run through CMake/CTest.
+- MCC console mode (2026-09-18 fleet): dark flight-console theme (Tailwind v4
+  `@theme` tokens), MET/TET mission clock with T− countdown and HOLD
+  (`src/web/src/state/missionClock.ts`), master-alarm 3-light annunciator with
+  aural tones (`components/mcc/MasterAlarmPanel`), ISTRAC/DSN ground-station
+  registry with a coastline ground-track wall and computed pass LUT
+  (`data/groundStations.ts`, `utils/passLut.ts`, `components/mcc/GroundTrackWall`),
+  ECG-style telemetry strip charts with caution/redline bands
+  (`components/mcc/StripChart`), six console positions
+  (FLIGHT/GNC/EPS/TTC/COMMS/SCI — `components/mcc/consolePositions.ts`),
+  GO/NO-GO status poll with deterministic simulated rosters + manual FLIGHT
+  override (`state/pollSequencer.ts`), PSLV launch/LEOP sequencer with
+  auto-hold at HOLD_POINTs (`components/mcc/LaunchSequencer`), A/G voice loop
+  with scripted ISRO callouts and 30 s PTT cutoff
+  (`components/mcc/VoiceLoop`), and a video-wall big-screen mode
+  (`?view=wall`). Deep links: `?view=mcc&console=eps`, `?view=wall`.
+  Fleet ledger: [`MCC_FLEET.md`](MCC_FLEET.md).
 - Tests: web unit suite (vitest, 36 files), server unit/integration suite (vitest,
   16 files), 2 Playwright E2E
   specs. CI workflow included (`.github/workflows/ci.yml`): typecheck, tests, build,

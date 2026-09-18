@@ -4,10 +4,37 @@ import { SatelliteState, SpacecraftModel } from '../../types/satellite';
 import {
   Orbit, Sliders, BookOpen, Clock, Radio, Globe2, Layers, Volume2, VolumeX,
   Satellite, Cpu, Terminal, Book, SunMedium, Database, BrainCircuit, Brain,
-  TimerReset, Users, Clapperboard,
+  TimerReset, Users, Clapperboard, LayoutDashboard, MonitorPlay,
 } from 'lucide-react';
 import { getApiToken, getApiTokenExpiresInMs } from '../../services/apiAuth';
 import { VoiceIOButton } from './VoiceIOButton';
+import { useMissionClock } from '../../hooks/useMissionClock';
+
+/** M10: MET / T- mission clock chip (M02 module, independent of the sim tick).
+ *  Shows T-MM:SS while counting down, T+HHH:MM:SS after liftoff, and an amber
+ *  HELD badge when the clock is on hold. Quiet "MET —" until a countdown starts. */
+const MissionClockChip: React.FC = () => {
+  const clock = useMissionClock();
+  const held = clock.phase === 'HELD';
+  const cold = clock.tMinusSeconds === null && clock.metSeconds === 0 && !clock.running;
+  const display = clock.tMinusDisplay ?? clock.metDisplay;
+  return (
+    <div
+      className="flex items-center space-x-1.5"
+      title="Mission clock — MET/T- from the MCC mission-clock module (M02)"
+      data-testid="mission-clock-chip"
+    >
+      <span className={`font-bold tabular-nums ${held ? 'text-mcc-caution' : 'text-mcc-info'}`}>
+        {cold ? 'MET —' : display}
+      </span>
+      {held && (
+        <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300 animate-pulse">
+          HELD
+        </span>
+      )}
+    </div>
+  );
+};
 
 /** ENH-06: session-expiry chip shown during the final 10 minutes of the JWT.
  *  getApiToken() refreshes with a 5-minute margin, so the chip is advisory —
@@ -54,8 +81,8 @@ interface MissionHeaderProps {
   satelliteState: SatelliteState;
   missionClockUtc: string;
   missionClockIst: string;
-  viewMode: '3d' | 'groundtrack';
-  setViewMode: (m: '3d' | 'groundtrack') => void;
+  viewMode: '3d' | 'groundtrack' | 'mcc' | 'wall';
+  setViewMode: (m: '3d' | 'groundtrack' | 'mcc' | 'wall') => void;
   isAudioMuted: boolean;
   onToggleAudio: () => void;
   onSelectSpacecraft: (m: SpacecraftModel) => void;
@@ -155,6 +182,8 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           <span>{missionClockIst}</span>
         </div>
         <span className="text-mcc-dim">/</span>
+        <MissionClockChip />
+        <span className="text-mcc-dim">/</span>
         <div className="flex items-center space-x-1.5 text-mcc-nominal font-bold">
           <Radio className="w-3.5 h-3.5 text-mcc-nominal animate-pulse" />
           <span>{satelliteState.activeGroundStation.name}</span>
@@ -182,6 +211,27 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           >
             <Globe2 className="w-3 h-3" />
             <span>Ground Track</span>
+          </button>
+          {/* M10: mission-control-center workspace + video-wall big-screen modes */}
+          <button
+            onClick={() => setViewMode('mcc')}
+            aria-label="Switch to MCC console workspace"
+            aria-pressed={viewMode === 'mcc'}
+            title="Mission Control Center — console positions, sequencer, poll, voice loop"
+            className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'mcc' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+          >
+            <LayoutDashboard className="w-3 h-3" />
+            <span>MCC</span>
+          </button>
+          <button
+            onClick={() => setViewMode('wall')}
+            aria-label="Switch to video wall big-screen mode"
+            aria-pressed={viewMode === 'wall'}
+            title="Video wall — control-room big screen (clock, alarms, ground track, sequencer)"
+            className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'wall' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+          >
+            <MonitorPlay className="w-3 h-3" />
+            <span>Wall</span>
           </button>
         </div>
         <button onClick={() => setShowAICoPilotModal(true)} aria-label="Open SARASWATI AI co-pilot" className="flex items-center space-x-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition text-[11px] font-bold shadow" title="SARASWATI — AI Flight Controller Co-Pilot">

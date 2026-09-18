@@ -6,13 +6,9 @@
  * slowly rotating ground-station list. Tiles cycle a focus ring so the wall
  * reads "alive" on a projector with nobody touching it.
  *
- * Concurrent-build discipline: GroundTrackWall and LaunchSequencer are being
- * authored right now by other agents. They are imported through a GUARDED
- * lazy loader — the specifier is a runtime variable so `tsc -b` and the
- * bundle build never resolve a file that may not exist, and any load failure
- * (missing module, missing export) falls back to an honest OFFLINE slot
- * tile. When the real components land with a named export matching the file
- * name (or a default export), they light up with zero changes here.
+ * M10 integration: the concurrent-build guard is retired — GroundTrackWall
+ * (with a live model-derived track + pass LUT) and the compact LaunchSequencer
+ * are docked directly.
  *
  * Timers: both rotation intervals are registered in a single effect and
  * cleared on unmount — the wall is pause-safe under StrictMode remounts.
@@ -21,54 +17,54 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import { MasterAlarmPanel } from './MasterAlarmPanel';
 import { GROUND_STATIONS } from '../../data/groundStations';
+// M10 integration: the concurrent-build window is closed — both sibling
+// modules shipped (798f558), so the wall docks them directly with LIVE data.
+import { GroundTrackWall } from './GroundTrackWall';
+import { LaunchSequencer } from './LaunchSequencer';
+import { PassLutTable } from './PassLutTable';
+import { computePasses } from '../../utils/passLut';
+import { deriveTrackSamples } from '../../utils/mccTrack';
+import { useTwinState } from '../../state/twinStoreHooks';
 
 export interface VideoWallProps {
   className?: string;
 }
 
-// ── guarded lazy tiles (concurrent-build contract, see header) ──────────────
+// ── live tiles (M10: modules shipped, guarded OFFLINE slots retired) ────────
 
-const OfflineSlot: React.FC<{ label: string }> = ({ label }) => (
-  <div
-    data-testid={`offline-slot-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-    className="h-full w-full flex flex-col items-center justify-center gap-2 border border-dashed border-mcc-line rounded-lg bg-mcc-void"
-  >
-    <span className="text-[11px] font-mono font-bold tracking-[0.2em] text-mcc-caution">
-      {label} — OFFLINE
-    </span>
-    <span className="text-[9px] font-mono tracking-widest text-mcc-dim">
-      AWAITING MODULE ON SHARED BUS
-    </span>
-  </div>
-);
-
-/**
- * Lazy-load `./Name` by a runtime-computed specifier: TS never resolves it
- * at compile time (so an absent sibling cannot break the build) and the
- * rejection/no-export paths both degrade to an OFFLINE slot.
- */
-function guardedWallTile(name: string, label: string): React.LazyExoticComponent<
-  React.ComponentType<{ className?: string }>
-> {
-  const specifier = `./${name}`;
-  return React.lazy(() =>
-    import(/* @vite-ignore */ specifier)
-      .then((mod: { [key: string]: unknown }) => {
-        const candidate = mod[name] ?? mod.default;
-        if (
-          candidate == null ||
-          (typeof candidate !== 'function' && typeof candidate !== 'object')
-        ) {
-          throw new Error(`${name}: no component export`);
-        }
-        return { default: candidate as React.ComponentType<{ className?: string }> };
-      })
-      .catch(() => ({ default: () => <OfflineSlot label={label} /> })),
+/** Ground-track wall tile: coastlines + footprint + station visibility with
+ *  the computed pass LUT underneath. Track recomputed per 10 s window. */
+const WallGroundTrack: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const state = useTwinState();
+  const memoKey = Math.floor(state.missionTimeSeconds / 10);
+  const samples = useMemo(
+    () => deriveTrackSamples(state),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [memoKey, state.spacecraftModel.id],
   );
-}
-
-const GroundTrackWallTile = guardedWallTile('GroundTrackWall', 'GROUND TRACK WALL');
-const LaunchSequencerTile = guardedWallTile('LaunchSequencer', 'LAUNCH SEQUENCER');
+  const passes = useMemo(
+    () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm || 550 }),
+    [samples, state.altitudeKm],
+  );
+  return (
+    <div
+      data-testid="videowall-groundtrack"
+      className={`h-full w-full min-h-0 flex flex-col gap-2 ${className}`}
+    >
+      <div className="flex-1 min-h-0">
+        <GroundTrackWall
+          trackSamples={samples}
+          scLat={state.latitudeDeg}
+          scLon={state.longitudeDeg}
+          altitudeKm={state.altitudeKm || 550}
+          compact
+          className="h-full"
+        />
+      </div>
+      <PassLutTable passes={passes} />
+    </div>
+  );
+};
 
 // ── tiles ────────────────────────────────────────────────────────────────────
 
@@ -186,17 +182,13 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
         <ClockHero />
       </div>
       <div className={`col-span-2 row-span-2 min-h-0 ${ring(0)}`}>
-        <React.Suspense fallback={<OfflineSlot label="GROUND TRACK WALL" />}>
-          <GroundTrackWallTile className="h-full w-full" />
-        </React.Suspense>
+        <WallGroundTrack />
       </div>
       <div className={`col-span-2 min-h-0 overflow-hidden ${ring(1)}`}>
         <MasterAlarmPanel className="h-full" />
       </div>
       <div className={`col-span-1 min-h-0 ${ring(2)}`}>
-        <React.Suspense fallback={<OfflineSlot label="LAUNCH SEQUENCER" />}>
-          <LaunchSequencerTile className="h-full w-full" />
-        </React.Suspense>
+        <LaunchSequencer compact className="h-full overflow-hidden" />
       </div>
       <div className={`col-span-1 min-h-0 ${ring(3)}`}>
         <StationList focusIdx={stationFocus} />

@@ -1,0 +1,216 @@
+/**
+ * M09 (2026-09-18): unit suite for the pure A/G voice-loop module.
+ * Covers: callout scheduling at exact tOffsets (liftoff at 0, nothing due
+ * before T-600), chronological ordering, releasedIds suppressing repeats,
+ * unknown-milestone skipping, the PTT state machine (IDLE→TX→IDLE, 30 s
+ * auto-cutoff at the exact boundary, IDLE inertness, same-reference no-ops),
+ * transcript append ordering + cap eviction, stamp formatting, and loopback
+ * gain clamping.
+ */
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_PSLV_SEQUENCE } from './launchSequence';
+import {
+  DEFAULT_CALLSCRIPT,
+  DEFAULT_LOOP_CHANNELS,
+  PTT_MAX_TX_MS,
+  TRANSCRIPT_CAP,
+  appendTranscript,
+  buildCalloutsFor,
+  formatMissionStamp,
+  initialPttState,
+  loopbackLevel,
+  makeTranscriptEntry,
+  pttReleaseTx,
+  pttRequestTx,
+  pttTick,
+  pttTxElapsedMs,
+  pttTxProgress,
+  resolveCalloutTimeS,
+  type TranscriptEntry,
+} from './voiceLoopLogic';
+
+const EMPTY: ReadonlySet<string> = new Set<string>();
+const dueIds = (tSec: number, released: ReadonlySet<string> = EMPTY): string[] =>
+  buildCalloutsFor(tSec, released).map((d) => d.callout.id);
+
+describe('DEFAULT_CALLSCRIPT wiring', () => {
+  it('every callout references a real DEFAULT_PSLV_SEQUENCE milestone', () => {
+    for (const c of DEFAULT_CALLSCRIPT) {
+      expect(resolveCalloutTimeS(c)).not.toBeNull();
+    }
+  });
+
+  it('liftoff callout resolves to exactly tOffsetS 0', () => {
+    const liftoff = DEFAULT_CALLSCRIPT.find((c) => c.id === 'vo-liftoff')!;
+    expect(resolveCalloutTimeS(liftoff)).toBe(0);
+    expect(liftoff.text).toMatch(/Liftoff! We have liftoff/);
+  });
+
+  it('internal-power callout rides the T-60 node', () => {
+    const ip = DEFAULT_CALLSCRIPT.find((c) => c.id === 'vo-internal-power')!;
+    expect(resolveCalloutTimeS(ip)).toBe(-60);
+    expect(ip.text).toBe('ISRO, Flight, the vehicle is on internal power.');
+  });
+
+  it('SECO, separation and TT&C acquisition are all scripted', () => {
+    expect(DEFAULT_CALLSCRIPT.some((c) => /SECO/.test(c.text))).toBe(true);
+    expect(DEFAULT_CALLSCRIPT.some((c) => c.milestoneId === 'sc-sep')).toBe(true);
+    expect(DEFAULT_CALLSCRIPT.some((c) => c.milestoneId === 'ttc-acq')).toBe(true);
+  });
+
+  it('channels cover the three panel loops with FLIGHT on each', () => {
+    expect(DEFAULT_LOOP_CHANNELS.map((c) => c.id)).toEqual([
+      'ag-primary',
+      'ag-backup',
+      'pad-intercom',
+    ]);
+    for (const ch of DEFAULT_LOOP_CHANNELS) expect(ch.callsigns).toContain('FLIGHT');
+    expect(DEFAULT_LOOP_CHANNELS.every((c) => c.callsigns.length > 0)).toBe(true);
+  });
+});
+
+describe('buildCalloutsFor - scheduling at exact tOffsets', () => {
+  it('nothing is due before the first node (T-600)', () => {
+    expect(buildCalloutsFor(-601, EMPTY)).toEqual([]);
+    expect(buildCalloutsFor(-1000, EMPTY)).toEqual([]);
+  });
+
+  it('the first node fires exactly at its offset', () => {
+    expect(dueIds(-600.5)).toEqual([]);
+    expect(dueIds(-600)).toEqual(['vo-seq-start']);
+  });
+
+  it('liftoff callout appears at tSec 0 and not at -0.5', () => {
+    expect(dueIds(-0.5)).not.toContain('vo-liftoff');
+    expect(dueIds(0)).toContain('vo-liftoff');
+  });
+
+  it('T-60 window: internal-power due at -60, final-go already due', () => {
+    expect(dueIds(-60)).toEqual(['vo-seq-start', 'vo-final-go', 'vo-internal-power']);
+  });
+
+  it('returns chronological order regardless of script order', () => {
+    const due = buildCalloutsFor(3000, EMPTY);
+    const offsets = due.map((d) => d.tOffsetS);
+    expect([...offsets].sort((a, b) => a - b)).toEqual(offsets);
+    expect(due.length).toBe(DEFAULT_CALLSCRIPT.length);
+  });
+
+  it('releasedIds suppress repeats but not unreleased nodes', () => {
+    const released = new Set(['vo-liftoff', 'vo-seq-start']);
+    const due = dueIds(0, released);
+    expect(due).not.toContain('vo-liftoff');
+    expect(due).not.toContain('vo-seq-start');
+    expect(due).toContain('vo-internal-power');
+  });
+
+  it('callouts with unknown milestone ids are skipped, not crashed', () => {
+    const ghost = { ...DEFAULT_CALLSCRIPT[0]!, id: 'vo-ghost', milestoneId: 'no-such-node' };
+    const due = buildCalloutsFor(3600, EMPTY, DEFAULT_PSLV_SEQUENCE, [...DEFAULT_CALLSCRIPT, ghost]);
+    expect(due.map((d) => d.callout.id)).not.toContain('vo-ghost');
+  });
+
+  it('late flight: SECO, separation and TT&C all due past T+2700', () => {
+    const due = dueIds(2700);
+    expect(due).toContain('vo-seco');
+    expect(due).toContain('vo-sc-sep');
+    expect(due).toContain('vo-ttc-acq');
+  });
+});
+
+describe('PTT state machine', () => {
+  it('boots IDLE with no burst', () => {
+    const s = initialPttState();
+    expect(s.phase).toBe('IDLE');
+    expect(s.startedAtMs).toBe(0);
+  });
+
+  it('IDLE → TX on request; a second request while TX is a no-op', () => {
+    const tx = pttRequestTx(initialPttState(), 1000);
+    expect(tx.phase).toBe('TX');
+    expect(tx.startedAtMs).toBe(1000);
+    expect(pttRequestTx(tx, 2000)).toBe(tx); // same reference: no re-arm
+  });
+
+  it('TX → IDLE on release; release while IDLE is a no-op', () => {
+    const idle = initialPttState();
+    expect(pttReleaseTx(idle)).toBe(idle);
+    const tx = pttRequestTx(idle, 0);
+    const back = pttReleaseTx(tx);
+    expect(back.phase).toBe('IDLE');
+    expect(back.startedAtMs).toBe(0);
+  });
+
+  it('auto-cutoff at exactly 30 s; tick before the cap is inert', () => {
+    expect(PTT_MAX_TX_MS).toBe(30_000);
+    const tx = pttRequestTx(initialPttState(), 0);
+    expect(pttTick(tx, PTT_MAX_TX_MS - 1)).toBe(tx); // still live
+    const cut = pttTick(tx, PTT_MAX_TX_MS); // boundary inclusive → cutoff
+    expect(cut.phase).toBe('IDLE');
+    expect(pttTick(tx, PTT_MAX_TX_MS + 5_000).phase).toBe('IDLE');
+  });
+
+  it('IDLE blocks the tick: no fabricated transitions', () => {
+    const idle = initialPttState();
+    expect(pttTick(idle, 999_999)).toBe(idle);
+  });
+
+  it('elapsed/progress: 0 while IDLE, half at 15 s, clamped at the cap', () => {
+    const idle = initialPttState();
+    expect(pttTxElapsedMs(idle, 5000)).toBe(0);
+    expect(pttTxProgress(idle, 5000)).toBe(0);
+    const tx = pttRequestTx(idle, 0);
+    expect(pttTxElapsedMs(tx, 15_000)).toBe(15_000);
+    expect(pttTxProgress(tx, 15_000)).toBe(0.5);
+    expect(pttTxProgress(tx, PTT_MAX_TX_MS * 2)).toBe(1);
+  });
+});
+
+describe('transcript bookkeeping', () => {
+  const entry = (id: string, tMs: number): TranscriptEntry =>
+    makeTranscriptEntry(id, 'ag-primary', 'FLIGHT', `msg ${id}`, tMs, 'OUT');
+
+  it('append keeps chronological order and never mutates the input', () => {
+    const a = entry('a', -60_000);
+    const b = entry('b', 0);
+    const base = [a];
+    const next = appendTranscript(base, b);
+    expect(next.map((e) => e.id)).toEqual(['a', 'b']);
+    expect(base).toHaveLength(1); // original untouched
+  });
+
+  it('cap evicts the OLDEST lines first', () => {
+    let list: TranscriptEntry[] = [];
+    for (let i = 0; i < TRANSCRIPT_CAP + 10; i++) list = appendTranscript(list, entry(`e${i}`, i * 1000));
+    expect(list).toHaveLength(TRANSCRIPT_CAP);
+    expect(list[0]!.id).toBe('e10'); // e0..e9 fell off the top
+    expect(list[list.length - 1]!.id).toBe(`e${TRANSCRIPT_CAP + 9}`);
+  });
+
+  it('makeTranscriptEntry carries every field through', () => {
+    const e = makeTranscriptEntry('x', 'pad-intercom', 'RANGE', 'copy', -1500, 'IN');
+    expect(e).toEqual({ id: 'x', channel: 'pad-intercom', from: 'RANGE', text: 'copy', tMs: -1500, dir: 'IN' });
+  });
+});
+
+describe('formatMissionStamp', () => {
+  it('signs around liftoff: negative is T-, zero and up is T+', () => {
+    expect(formatMissionStamp(-600_000)).toBe('T-10:00');
+    expect(formatMissionStamp(-15_000)).toBe('T-00:15');
+    expect(formatMissionStamp(0)).toBe('T+00:00');
+    expect(formatMissionStamp(90_500)).toBe('T+01:30');
+    expect(formatMissionStamp(2_700_000)).toBe('T+45:00');
+  });
+});
+
+describe('loopbackLevel', () => {
+  it('unity gain passes the level through; 0 dB is x1', () => {
+    expect(loopbackLevel(0.5, 0)).toBeCloseTo(0.5);
+  });
+  it('clamps input and output to [0, 1]', () => {
+    expect(loopbackLevel(2, 0)).toBe(1);
+    expect(loopbackLevel(-1, 0)).toBe(0);
+    expect(loopbackLevel(1, 20)).toBe(1); // boost can never exceed full scale
+    expect(loopbackLevel(1, -6)).toBeLessThan(1);
+  });
+});

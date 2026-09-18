@@ -38,6 +38,18 @@
       "name": "moc",
       "role": "Vault MOC network pass",
       "sessionId": "df8a20f8b0314cc6b123d123973c5a90"
+    },
+    {
+      "memberId": "voice@mcc-fleet",
+      "name": "voice",
+      "role": "M09 voice loop intercom",
+      "sessionId": "62f11f6c846e496abfe2363f6ed58244"
+    },
+    {
+      "memberId": "glazier@mcc-fleet",
+      "name": "glazier",
+      "role": "M10b legacy panels dark pass",
+      "sessionId": "31754b05940546ab9bfdc8c48510c9a0"
     }
   ]
 }

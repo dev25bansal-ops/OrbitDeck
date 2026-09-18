@@ -50,13 +50,16 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 | M00 | Git repair + baseline commit `1b2daaa` | orchestrator | — | DONE |
 | M01 | MCC dark theme token layer + App shell conversion | atlas | index.css, App.tsx (root classes only), theme note | DONE (4d11fd9) |
 | M02 | Mission clock: MET/TET/UTC/IST + T- countdown + hold | chrono | state/missionClock.ts, hooks/useMissionClock.ts, missionClock.test.ts | DONE (4d11fd9) |
-| M03 | Console positions + docking layout + video-wall mode | console | components/mcc/ConsoleLayout.tsx, consolePositions.ts, VideoWall.tsx, test | IN PROGRESS (wave 2) |
+| M03 | Console positions + docking layout + video-wall mode | console | components/mcc/ConsoleLayout.tsx, consolePositions.ts, VideoWall.tsx, test | DONE (798f558) |
 | M04 | Master alarm & annunciator (3-light, ACK, aural) | klaxon | components/mcc/MasterAlarmPanel.tsx, utils/mccTones.ts, tests | DONE (4d11fd9) |
 | M05a | Ground-station network data + pass LUT math | survey | data/groundStations.ts, utils/passLut.ts, tests | DONE (4d11fd9) |
-| M05b | Ground-track wall (coastlines, footprint, station cones) | radar | components/mcc/GroundTrackWall.tsx, PassLutTable.tsx, groundWallMath.ts + data, test | IN PROGRESS (wave 2) |
-| M06 | GO/NO-GO poll round (per-console, sequenced) | poll | components/mcc/GoNoGoPoll.tsx, state/pollSequencer.ts, hooks, test | IN PROGRESS (wave 2) |
-| M07 | Launch/LEOP sequencer (T- timeline, holds, GO nodes) | seq | components/mcc/LaunchSequencer.tsx, launchSequence.ts, test | IN PROGRESS (wave 2) |
+| M05b | Ground-track wall (coastlines, footprint, station cones) | radar | components/mcc/GroundTrackWall.tsx, PassLutTable.tsx, groundWallMath.ts + data, test | DONE (798f558) |
+| M06 | GO/NO-GO poll round (per-console, sequenced) | poll | components/mcc/GoNoGoPoll.tsx, state/pollSequencer.ts, hooks, test | DONE (798f558) |
+| M07 | Launch/LEOP sequencer (T- timeline, holds, GO nodes) | seq | components/mcc/LaunchSequencer.tsx, launchSequence.ts, test | DONE (798f558) |
 | M08 | ECG-style telemetry strip charts w/ limit bands | strip | components/mcc/StripChart.tsx, StackedStripPanel.tsx, stripMath.ts, test | DONE (4d11fd9) |
+| M09 | Voice loop / intercom w/ callsigns | voice | components/mcc/VoiceLoop.tsx, voiceLoopLogic.ts, test | DONE (pending commit) |
+| M10 | Integration: header, layout, video wall wiring | orchestrator | MccWorkspace.tsx (new), App.tsx, MissionHeader.tsx, VoiceIOButton.tsx, ConsoleLayout MapTile | DONE (pending commit) — deep links ?view=mcc&console=eps, ?view=wall; MET/T- chip in header; MapTile → GroundTrackWall+PassLutTable |
+| M10b | Legacy panel dark-theme pass | glazier | TelemetryDashboard, OrbitGroundTrackMap, FDIRChecklistPanel, TelemetryReplayBar | IN PROGRESS |
 | M09 | Voice loop / intercom w/ callsigns | voice | components/mcc/VoiceLoop.tsx | pending |
 | M10 | Integration: header, layout, video wall wiring | orchestrator | MissionHeader, WorkspaceGrid, ModalLayer, App.tsx | pending |
 | M11 | Review: full gates, spec-vs-build audit | reviewer | — | pending |

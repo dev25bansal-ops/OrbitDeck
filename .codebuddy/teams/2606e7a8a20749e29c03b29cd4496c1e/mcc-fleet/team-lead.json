@@ -276,6 +276,42 @@
     "type": "shutdown_response",
     "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789751504791\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"moc\",\"timestamp\":\"2026-09-18T17:11:45.328Z\"}",
     "timestamp": "2026-09-18T17:11:45.328Z",
-    "read": false
+    "read": true
+  },
+  {
+    "id": "msg-1789752191787-jnfil8",
+    "from": "voice",
+    "to": "team-lead",
+    "type": "message",
+    "content": "M09 (A/G voice loop & intercom panel) COMPLETE. All gates green.\n\nFILES (only my 3, nothing else touched; voiceIOService/audioManager NOT edited):\n1. src/web/src/components/mcc/voiceLoopLogic.ts — PURE module: LoopChannel { id; name; kind:'AG'|'INTERCOM'|'UHF'; callsigns[] }, TranscriptEntry { id; channel; from; text; tMs (signed mission ms); dir:'OUT'|'IN' }, DEFAULT_LOOP_CHANNELS (ag-primary/ag-backup/pad-intercom), DEFAULT_CALLSCRIPT — 10 scripted ISRO callouts pinned to DEFAULT_PSLV_SEQUENCE milestone IDs (T-60 \"ISRO, Flight, the vehicle is on internal power\" @ hold-s1-pressure, \"Liftoff! We have liftoff\" @ liftoff/0, SECO @ s4-burnout, sc-sep, ttc-acq, etc.), buildCalloutsFor(tSec, releasedIds, seq?, script?) → due callouts sorted chronologically (tOffsetS <= tSec, released suppressed, unknown milestone ids skipped safely), PTT state machine IDLE→TX→IDLE with PTT_MAX_TX_MS=30000 exact-boundary auto-cutoff (pure in nowMs, same-reference no-ops), loopbackLevel(tx,gainDb) clamped, appendTranscript ring cap 200, formatMissionStamp.\n2. src/web/src/components/mcc/VoiceLoop.tsx — props { className?: string; compact?: boolean }. Channel selector (3 loops), big TRANSMIT button (hold-to-talk via pointer + quick-click latches, second press releases), local speechSynthesis wrapper (mirrors voiceIO.speak pattern, own volume control; voiceIO.isTtsAvailable() used for the capability probe), live TX timer bar + 30s countdown chip + auto-cutoff toast, scrolling mono transcript (T-/T+ stamps, dir arrows, callsign chips, channel tags, auto-scroll), speaker mute + volume slider, compact mode = monitor-only video-wall variant, honest \"VOICE OUTPUT UNAVAILABLE — TRANSCRIPT MODE\" banner when speechSynthesis missing. Callout driver subscribes to useMissionClock (tSec = MET or -T-), fires due callouts once into transcript (IN) + speech.\n3. src/web/src/components/mcc/voiceLoopLogic.test.ts — 25 tests: exact-offset scheduling (nothing before -600, liftoff at 0 not -0.5, T-60 window), releasedIds suppress repeats, unknown-milestone skip, SECO/sep/TT&C late-flight, PTT (30s exact auto-cutoff, IDLE blocks tick/release, no-op same-reference, progress 0.5@15s), transcript ordering + cap eviction, stamp format, loopback clamping.\n\nGATES:\n- npx tsc -b → exit 0 (an App.tsx view-mode error seen mid-run belonged to another package and self-resolved before my final check)\n- npx vitest run voiceLoopLogic.test.ts → 25/25 green\n- npx vitest run (full) → 45 files, 530 tests, ALL PASSED (≥505 requirement met)\n- read_lints on my 3 files → 0 diagnostics\n- No git operations.\n\nExact props: VoiceLoop { className?: string; compact?: boolean } (default export + named export).",
+    "timestamp": "2026-09-18T17:23:11.787Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789752512957-q6ai4i",
+    "from": "voice",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789752511483\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"voice\",\"timestamp\":\"2026-09-18T17:28:32.957Z\"}",
+    "timestamp": "2026-09-18T17:28:32.957Z",
+    "read": true
+  },
+  {
+    "id": "msg-1789754444681-y40j56",
+    "from": "glazier",
+    "to": "team-lead",
+    "type": "message",
+    "content": "glazier DONE — class-name surgery complete on all 4 owned files. Zero logic/props/handlers/structure touched; every aria-*, role, title, data-testid and text string kept byte-identical.\n\nPer-file summary:\n1. console/TelemetryDashboard.tsx — container bg-white→bg-mcc-panel + border-mcc-line; header/tab-bar/footer bars→bg-mcc-panel2 / bg-mcc-void (tabs); content scroll area→bg-mcc-panel2/50; all stat cards→bg-mcc-panel + border-mcc-line; slate text→mcc-text/dim; sky accents→mcc-info (active tab border→mcc-info); emerald→mcc-nominal, amber→mcc-caution, rose→mcc-critical. Alarm chips + cell-critical + offline cell use the /15 bg + /50 border + 300-text (or mcc-void) pattern. Solid semantic buttons kept readable: ACK chip→bg-mcc-critical text-white, Uplink→bg-mcc-accent hover:bg-sky-700 text-white, Safe-Hold hover→bg-mcc-caution/15. Command log terminal→bg-mcc-void/border-mcc-line/text-mcc-text with nominal/critical line colors. Input→bg-mcc-panel + placeholder-mcc-dim + focus:border-mcc-accent.\n2. console/OrbitGroundTrackMap.tsx — shell/header/footer→panel + panel2 bars; map frame→bg-mcc-panel2, SVG ocean→bg-mcc-void; SVG hexes: grid #e2e8f0→#1e2a3a (mcc-line), land fill #f1f5f9→#0b1018 (mcc-panel), land stroke #94a3b8→#1e2a3a, India focus #e0f2fe→rgba(34,211,238,0.12) w/ #22d3ee stroke, ground-track polyline + in-pass GS ring/pin #0284c7→#22d3ee (mcc-info), non-pass ring #94a3b8→#64748b, GS labels #334155→#cfe3f5 (mcc-text), eclipse veil rgba(15,23,42,.15)→rgba(0,0,0,.45) for dark contrast. Rose sub-satellite marker intentionally kept (critical semantics). Floating badges→bg-mcc-panel/95 + border-mcc-line; GS table in-pass card→bg-mcc-info/15 border-mcc-info/50 text-cyan-300.\n3. fdir/FDIRChecklistPanel.tsx — shell→panel, header/footer→panel2, content→panel2/50, step rows→panel/panel/60 with mcc-line; current row border-mcc-info + ring-mcc-info/20; done row→mcc-nominal/10+/40; health bandStyles + phase badges + command-feedback banner all converted to /15+/50+300 pattern; scenario-code chip→bg-mcc-critical text-white; timer chip→bg-mcc-void text-mcc-info; restart→panel/hover:mcc-line; confirm button→bg-mcc-accent hover:bg-sky-700 text-white; criteria dots→bg-mcc-dim.\n4. replay/TelemetryReplayBar.tsx — bar→bg-mcc-panel/95 + border-mcc-line; play button playing-state→bg-mcc-caution text-black border-mcc-caution (MissionHeader instructor-button precedent), idle→panel2/info/hover:mcc-line; LIVE button→mcc-nominal/15+/50+emerald-300 + ring-mcc-nominal/20, dot→bg-mcc-nominal/bg-mcc-dim; speed selector→panel2 with active bg-mcc-accent text-white; scrubber track→bg-mcc-line, accent-mcc-info hover:accent-mcc-accent; bookmark ticks→bg-mcc-critical; timestamp→text-mcc-info; BUFFER→dim/text; Fork Counterfactual→bg-mcc-info/15 hover:/25 border-mcc-info/50 text-cyan-300; Export→panel2 hover:mcc-line text-mcc-text.\n\nTest assertions updated: NONE — no unit test asserted class strings on these components; full suite green as-is.\n\nGate results (all from D:\\OrbitDeck\\src\\web):\n- npx tsc -b → exit 0\n- npx vitest run → 45 files / 530 tests passed, exit 0\n- npx vite build → succeeded, exit 0 (pre-existing >500kB chunk-size warning only)\n\nHousekeeping: my temp log src/web/gate_glazier.txt could not be deleted (approval prompt timed out 3×) — safe to remove; not part of the deliverable. No files outside my 4 owned files were edited (verified via git status; other dirty files belong to teammates).",
+    "timestamp": "2026-09-18T18:00:44.681Z",
+    "read": true
+  },
+  {
+    "id": "resp-1789754478638-vt7jgk",
+    "from": "glazier",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1789754477977\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"glazier\",\"timestamp\":\"2026-09-18T18:01:18.638Z\"}",
+    "timestamp": "2026-09-18T18:01:18.638Z",
+    "read": true
   }
 ]

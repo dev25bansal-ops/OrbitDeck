@@ -1,0 +1,159 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - `__dirname` (vite.config.ts:14:31). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.11 [39m[90mD:/OrbitDeck/src/web[39m
+
+ [32m✓[39m tests/unit/packFlightTest.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 157[2mms[22m[39m
+ [32m✓[39m tests/unit/physicsEngine.test.ts [2m([22m[2m26 tests[22m[2m)[22m[33m 361[2mms[22m[39m
+ [32m✓[39m tests/unit/groundPassPlanner.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32m✓[39m tests/unit/determinismRun.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 555[2mms[22m[39m
+     [33m[2m✓[22m[39m three independent runs produce identical per-tick telemetry hashes [33m 512[2mms[22m[39m
+ [32m✓[39m tests/unit/proceduralTextures.test.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 215[2mms[22m[39m
+ [32m✓[39m tests/unit/rulebookCommands.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 85[2mms[22m[39m
+ [32m✓[39m tests/unit/twinTransport.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 121[2mms[22m[39m
+ [32m✓[39m tests/unit/scenarioPacksWeb.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 310[2mms[22m[39m
+stderr | tests/unit/3dScene.test.ts
+THREE.WARNING: Multiple instances of Three.js being imported.
+
+ [32m✓[39m tests/unit/scenarioLoader.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 57[2mms[22m[39m
+ [32m✓[39m src/state/pollSequencer.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m tests/unit/qualityTiers.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m tests/unit/scenarioYamlCompiler.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/unit/physicsGolden.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 938[2mms[22m[39m
+     [33m[2m✓[22m[39m 200-tick nominal run: finite telemetry, nominal RW currents, 20 s mission clock, monotonic westward ground track [33m 926[2mms[22m[39m
+ [32m✓[39m src/state/missionClock.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/components/mcc/stripMath.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/unit/faultRouting.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/unit/voiceIO.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mclearCampaignFDIRTiming cross-campaign leak guard (REVIEW-3)[2m > [22m[2ma timing reported under campaign A is not consumed after loadCampaign(B)
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mclearCampaignFDIRTiming cross-campaign leak guard (REVIEW-3)[2m > [22m[2mstart() also clears any stale bridge entry
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+[Campaign] Started
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator.loadCampaign timer cleanup (REVIEW-4)[2m > [22m[2mloadCampaign clears the previous campaign’s pending scenario and inject timers
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator AAR metrics (W24 FEAT-6)[2m > [22m[2mderives stepsCompleted/totalSteps, reaction time and integrity from real run data
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Complete — AAR briefing ready
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator AAR metrics (W24 FEAT-6)[2m > [22m[2mkeeps the documented demo-only synthetic fallback when no real data is provided
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Complete — AAR briefing ready
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mpause cancels the pending fault-injection timer; resume re-arms only the remainder
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Injected RW2_BEARING_DEGRADATION @ T+00:00 — Scenario 1
+
+ [32m✓[39m tests/unit/federatedRounds.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mresume re-arms only the remaining inter-scenario delay, not the full gap
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+
+ [32m✓[39m tests/unit/twinStoreRoom.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 78[2mms[22m[39m
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mresume after completion and double start() are no-ops
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Injected RW2_BEARING_DEGRADATION @ T+01:00 — Scenario 2
+[Campaign] Complete — AAR briefing ready
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mresume() before start() is a no-op
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mpause→resume neither drops, duplicates nor reorders the pending inject (BUG-06)
+[22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Injected RW2_BEARING_DEGRADATION @ T+00:00 — Scenario 1
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mcompleteCurrentScenario() while paused does not let the next scenario run mid-pause (BUG-06)
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Injected RW2_BEARING_DEGRADATION @ T+01:00 — Scenario 2
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mresume() after a complete-while-paused fires runScenario once (no orphaned timer) (BUG-06)
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Injected RW2_BEARING_DEGRADATION @ T+01:00 — Scenario 2
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2ma completed scenario’s orphaned inject timer cannot fire the next scenario’s fault early (BUG-06)
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Injected RW2_BEARING_DEGRADATION @ T+01:00 — Scenario 2
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2mpause() before start() no longer freezes a stale pausedAt stamp (BUG-06)
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)[2m > [22m[2ma second pause/resume cycle during a resume-started scenario does not duplicate-restart it (BUG-06)
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+[Campaign] Injected RW2_BEARING_DEGRADATION @ T+01:00 — Scenario 2
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator unknown scenario ids (W24 FEAT-8)[2m > [22m[2mskips an unknown scenario id with a warning instead of mapping it to library[0]
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+
+[90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mCampaignOrchestrator unknown scenario ids (W24 FEAT-8)[2m > [22m[2mfalls back to library[0] only when scenario_id is missing entirely, and records it
+[22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
+[Campaign] Started
+
+ [32m✓[39m tests/unit/campaignOrchestrator.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 37[2mms[22m[39m
+ [32m✓[39m tests/unit/twinStore.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/components/mcc/groundWallMath.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/utils/passLut.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > without an injected evaluator (and no Worker in jsdom), results are z-score fallback, NEVER onnx
+[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > initialize() builds honest pending statuses that never claim ONNX before sessionInfo
+[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > injected evaluator upgrades the status to onnx-isolation-forest (the test stand-in for a live worker session)
+[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > a broken model falls back to z-score for THAT subsystem only (per-item batch isolation)
+[MLAnomalyDetector] PERF-02: worker session unavailable for SENSOR_SOLAR (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+ [32m✓[39m tests/unit/scenarioLibrary.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m tests/unit/mlAnomalyDetectorService.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m tests/unit/branchSimulator.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 1710[2mms[22m[39m
+     [33m[2m✓[22m[39m a valid pinned epoch produces a real eclipse cycle in the branch (never perpetual sun) [33m 1414[2mms[22m[39m
+ [32m✓[39m tests/unit/3dScene.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 45[2mms[22m[39m
+ [32m✓[39m tests/unit/telemetryStore.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/unit/saraswatiToolUseService.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+stderr | tests/unit/federatedLearningService.test.ts > privacy documentation (WEB-B15) > rejects windows below 50 samples
+[Federated] Need 50+ samples, have 49 — skipping
+
+ [32m✓[39m tests/unit/federatedLearningService.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/unit/audioWebxrLogic.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/components/mcc/voiceLoopLogic.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/components/mcc/consolePositions.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m src/components/mcc/launchSequence.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/components/mcc/alarmLogic.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/unit/telemetryRingBuffer.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/unit/orbitPropagator.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+stderr | tests/unit/gltfPipeline.test.ts
+THREE.WARNING: Multiple instances of Three.js being imported.
+
+ [32m✓[39m tests/unit/groundTrack.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/unit/certificateHash.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/unit/liveTelemetryService.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/unit/aarObservations.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/unit/ccsdsSequence.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/unit/ccsds.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/unit/telemetryCsv.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m tests/unit/gltfPipeline.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m45 passed[39m[22m[90m (45)[39m
+[2m      Tests [22m [1m[32m530 passed[39m[22m[90m (530)[39m
+[2m   Start at [22m 22:51:46
+[2m   Duration [22m 11.45s[2m (transform 5.44s, setup 32.42s, import 13.19s, tests 5.20s, environment 176.86s)[22m
+

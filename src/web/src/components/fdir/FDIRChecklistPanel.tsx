@@ -228,31 +228,31 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
   }, [satelliteState, currentStepIndex, currentStep, currentBand, isScenarioRunning]);
 
   return (
-    <div className="flex flex-col h-full bg-white border border-slate-300 rounded-xl overflow-hidden shadow-lg">
+    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line rounded-xl overflow-hidden shadow-lg">
       {/* Header with Scenario Code & Timer */}
-      <div className="bg-slate-50 p-3.5 border-b border-slate-200 flex items-center justify-between">
+      <div className="bg-mcc-panel2 p-3.5 border-b border-mcc-line flex items-center justify-between">
         <div>
           <div className="flex items-center space-x-2">
-            <span className="bg-rose-600 text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm">
+            <span className="bg-mcc-critical text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm">
               {scenario.code}
             </span>
-            <span className="text-xs font-mono font-bold text-slate-800 truncate max-w-[200px]">
+            <span className="text-xs font-mono font-bold text-mcc-text truncate max-w-[200px]">
               {scenario.title}
             </span>
           </div>
-          <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+          <div className="text-[10px] font-mono text-mcc-dim mt-0.5">
             Analog: {scenario.historicalAnalog}
           </div>
         </div>
 
         <div className="flex items-center space-x-2">
-          <div className="flex items-center space-x-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-300 font-mono text-xs text-sky-700 font-bold shadow-sm">
+          <div className="flex items-center space-x-1.5 bg-mcc-void px-2.5 py-1 rounded-lg border border-mcc-line font-mono text-xs text-mcc-info font-bold shadow-sm">
             <Clock className="w-3.5 h-3.5" />
             <span>{Math.floor(elapsedScenarioSeconds / 60)}:{(elapsedScenarioSeconds % 60).toString().padStart(2, '0')}</span>
           </div>
           <button
             onClick={onRestartScenario}
-            className="p-1.5 bg-white hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-300 transition shadow-sm"
+            className="p-1.5 bg-mcc-panel hover:bg-mcc-line text-mcc-dim rounded-lg border border-mcc-line transition shadow-sm"
             title="Reset Scenario"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -261,7 +261,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
       </div>
 
       {/* Interactive Step Timeline */}
-      <div className="p-3.5 flex-1 overflow-y-auto space-y-3 bg-slate-50/50">
+      <div className="p-3.5 flex-1 overflow-y-auto space-y-3 bg-mcc-panel2/50">
         <div className="space-y-2.5">
           {checklistSteps.map((step, idx) => {
             const isCurrent = idx === currentStepIndex && isScenarioRunning;
@@ -271,9 +271,9 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
             // band frozen at their completion (nominal once verified).
             const rowBand = isCurrent ? currentBand : isDone ? 'nominal' : getSubsystemHealth(scenario.subsystem, satelliteState);
             const bandStyles: Record<SubsystemHealthBand, string> = {
-              nominal: 'bg-emerald-100 text-emerald-800 border border-emerald-400',
-              degraded: 'bg-amber-100 text-amber-800 border border-amber-400',
-              faulted: 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse',
+              nominal: 'bg-mcc-nominal/15 text-emerald-300 border border-mcc-nominal/50',
+              degraded: 'bg-mcc-caution/15 text-amber-300 border border-mcc-caution/50',
+              faulted: 'bg-mcc-critical/15 text-rose-300 border border-mcc-critical/50 animate-pulse',
             };
             const wasAutoVerified = autoVerifiedSteps[step.id] === true;
 
@@ -282,41 +282,41 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
                 key={step.id}
                 className={`p-3.5 rounded-xl border transition shadow-sm ${
                   isDone
-                    ? 'bg-emerald-50/70 border-emerald-300 text-slate-600'
+                    ? 'bg-mcc-nominal/10 border-mcc-nominal/40 text-mcc-dim'
                     : isCurrent
-                    ? 'bg-white border-sky-500 text-slate-900 ring-2 ring-sky-500/20'
-                    : 'bg-white/60 border-slate-200 text-slate-400'
+                    ? 'bg-mcc-panel border-mcc-info text-mcc-text ring-2 ring-mcc-info/20'
+                    : 'bg-mcc-panel/60 border-mcc-line text-mcc-dim'
                 }`}
               >
                 <div className="flex items-start justify-between">
                   <div className="flex items-start space-x-2.5">
                     {isDone ? (
-                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <CheckCircle className="w-4 h-4 text-mcc-nominal shrink-0 mt-0.5" />
                     ) : (
-                      <Circle className={`w-4 h-4 shrink-0 mt-0.5 ${isCurrent ? 'text-sky-600 animate-pulse' : 'text-slate-300'}`} />
+                      <Circle className={`w-4 h-4 shrink-0 mt-0.5 ${isCurrent ? 'text-mcc-info animate-pulse' : 'text-mcc-dim'}`} />
                     )}
                     <div>
                       <div className="text-xs font-mono font-bold flex items-center space-x-2">
-                        <span className={isCurrent ? 'text-sky-800' : isDone ? 'text-emerald-700' : 'text-slate-500'}>
+                        <span className={isCurrent ? 'text-mcc-info' : isDone ? 'text-mcc-nominal' : 'text-mcc-dim'}>
                           {step.label}
                         </span>
                         <span className={`text-[9px] uppercase px-1.5 py-0.2 rounded font-mono font-bold ${
-                          step.phase === 'detect' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
-                          step.phase === 'isolate' ? 'bg-rose-100 text-rose-800 border border-rose-300' :
-                          step.phase === 'recover' ? 'bg-sky-100 text-sky-800 border border-sky-300' :
-                          'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                          step.phase === 'detect' ? 'bg-mcc-caution/15 text-amber-300 border border-mcc-caution/50' :
+                          step.phase === 'isolate' ? 'bg-mcc-critical/15 text-rose-300 border border-mcc-critical/50' :
+                          step.phase === 'recover' ? 'bg-mcc-info/15 text-cyan-300 border border-mcc-info/50' :
+                          'bg-mcc-nominal/15 text-emerald-300 border border-mcc-nominal/50'
                         }`}>
                           {step.phase}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                      <p className="text-[11px] text-mcc-dim mt-1 leading-relaxed">
                         {step.description}
                       </p>
                     </div>
                   </div>
 
                   {step.completedAt !== undefined && (
-                    <span className="text-[10px] font-mono text-emerald-700 font-bold shrink-0">
+                    <span className="text-[10px] font-mono text-mcc-nominal font-bold shrink-0">
                       T+{step.completedAt}s
                     </span>
                   )}
@@ -324,19 +324,19 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
 
                 {/* Current Active Step Actions */}
                 {isCurrent && (
-                  <div className="mt-3 pt-2.5 border-t border-slate-200 flex flex-col space-y-2">
-                    <div className="text-[11px] font-mono text-amber-900 bg-amber-50 p-2 rounded-lg border border-amber-300 flex items-center space-x-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                  <div className="mt-3 pt-2.5 border-t border-mcc-line flex flex-col space-y-2">
+                    <div className="text-[11px] font-mono text-amber-300 bg-mcc-caution/10 p-2 rounded-lg border border-mcc-caution/50 flex items-center space-x-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-mcc-caution" />
                       <span>{step.consequencesIfSkipped}</span>
                     </div>
 
                     <div className="flex items-center justify-between pt-1">
-                      <span className="text-[10px] font-mono text-slate-500">
+                      <span className="text-[10px] font-mono text-mcc-dim">
                         Target Time: &lt; {step.timeLimitSeconds}s
                       </span>
                       <button
                         onClick={() => handleStepComplete(idx)}
-                        className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-mono text-xs font-bold rounded-lg shadow-md flex items-center space-x-1.5 transition active:scale-95"
+                        className="px-3.5 py-1.5 bg-mcc-accent hover:bg-sky-700 text-white font-mono text-xs font-bold rounded-lg shadow-md flex items-center space-x-1.5 transition active:scale-95"
                       >
                         <span>{step.commandSnippet ? 'Uplink Recovery CMD' : 'Confirm & Proceed'}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -353,25 +353,25 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
         {executionMessage && (
           <div className={`p-3 rounded-lg font-mono text-xs flex items-center space-x-2 shadow-sm border ${
             executionMessage.success
-              ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
-              : 'bg-rose-50 border-rose-400 text-rose-900'
+              ? 'bg-mcc-nominal/15 border-mcc-nominal/50 text-emerald-300'
+              : 'bg-mcc-critical/15 border-mcc-critical/50 text-rose-300'
           }`}>
-            <Zap className={`w-4 h-4 shrink-0 ${executionMessage.success ? 'text-emerald-600' : 'text-rose-600'}`} />
+            <Zap className={`w-4 h-4 shrink-0 ${executionMessage.success ? 'text-mcc-nominal' : 'text-mcc-critical'}`} />
             <span className="font-bold">{executionMessage.text}</span>
           </div>
         )}
       </div>
 
       {/* Success Metrics Footer */}
-      <div className="bg-slate-50 p-3 border-t border-slate-200">
-        <div className="text-[10px] font-mono font-bold text-slate-600 mb-1 flex items-center space-x-1">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+      <div className="bg-mcc-panel2 p-3 border-t border-mcc-line">
+        <div className="text-[10px] font-mono font-bold text-mcc-dim mb-1 flex items-center space-x-1">
+          <ShieldCheck className="w-3.5 h-3.5 text-mcc-nominal" />
           <span>FDIR RECOVERY ACCEPTANCE CRITERIA:</span>
         </div>
         <div className="space-y-0.5">
           {scenario.successCriteria.map((crit, idx) => (
-            <div key={idx} className="text-[10px] font-mono text-slate-600 flex items-center space-x-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+            <div key={idx} className="text-[10px] font-mono text-mcc-dim flex items-center space-x-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-mcc-dim" />
               <span>{crit}</span>
             </div>
           ))}

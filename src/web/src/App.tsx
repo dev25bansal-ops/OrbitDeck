@@ -11,6 +11,16 @@ import {
   TELEMETRY_POLL_MS,
 } from './state/telemetryStore';
 import { RouteErrorBoundary } from './components/ErrorBoundary/RouteErrorBoundary';
+import type { ConsolePositionId } from './components/mcc/consolePositions';
+
+// M10: MCC-mode shells lazy-loaded so the classic entry chunk keeps its
+// 700 KB budget (ConsoleLayout/VideoWall pull the strip charts + sequencer).
+const MccWorkspace = React.lazy(() =>
+  import('./components/mcc/MccWorkspace').then((m) => ({ default: m.MccWorkspace }))
+);
+const VideoWall = React.lazy(() =>
+  import('./components/mcc/VideoWall').then((m) => ({ default: m.VideoWall }))
+);
 
 // T3D-6/T3D-7 fix: the deprecated vanilla three.js viewer (Satellite3DViewer.tsx)
 // and its VITE_USE_R3F selector flag are deleted — the R3F viewer is the only
@@ -110,13 +120,27 @@ export function App() {
   // ENH-02: deep-linkable view — `?view=groundtrack` skips the WebGL canvas
   // entirely (instructor screens, e2e UI specs on software-GL runners, and
   // users who want the map first). Default remains the 3D twin.
-  const [viewMode, setViewMode] = useState<'3d' | 'groundtrack'>(() => {
+  // M10: `?view=mcc` opens the mission-control console workspace,
+  // `?view=wall` the video wall; `&console=EPS` picks the desk.
+  const [viewMode, setViewMode] = useState<'3d' | 'groundtrack' | 'mcc' | 'wall'>(() => {
     try {
-      return new URLSearchParams(window.location.search).get('view') === 'groundtrack'
-        ? 'groundtrack'
-        : '3d';
+      const v = new URLSearchParams(window.location.search).get('view');
+      if (v === 'groundtrack' || v === 'mcc' || v === 'wall') return v;
+      return '3d';
     } catch {
       return '3d';
+    }
+  });
+  const [consolePosition, setConsolePosition] = useState<ConsolePositionId>(() => {
+    try {
+      const c = (new URLSearchParams(window.location.search).get('console') || '').toUpperCase();
+      return (['FLIGHT', 'GNC', 'EPS', 'TTC', 'COMMS', 'SCIENCE'] as const).includes(
+        c as ConsolePositionId,
+      )
+        ? (c as ConsolePositionId)
+        : 'FLIGHT';
+    } catch {
+      return 'FLIGHT';
     }
   });
   // L-8 fix: subscribe to the audio manager as the single source of truth for the
@@ -255,21 +279,48 @@ export function App() {
         setShowAICoPilotModal={setShowAICoPilotModal}
         setShowCampaignModal={setShowCampaignModal}
       />
-      <RouteErrorBoundary routeName="/console">
-        <WorkspaceGrid
-          satelliteState={satelliteState}
-          alarms={alarms}
-          selectedComponent={selectedComponent}
-          setSelectedComponent={setSelectedComponent}
-          activeScenario={activeScenario}
-          scenarioRunId={scenarioRunId}
-          viewMode={viewMode}
-          onAcknowledgeAlarm={handleAcknowledgeAlarm}
-          onExecuteCommand={handleExecuteCommand}
-          onCompleteScenario={handleScenarioComplete}
-          onRestartScenario={handleRestartScenario}
-        />
-      </RouteErrorBoundary>
+      {viewMode === 'mcc' ? (
+        <RouteErrorBoundary routeName="/mcc">
+          <React.Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
+                Initializing MCC workspace…
+              </div>
+            }
+          >
+            <MccWorkspace position={consolePosition} onPosition={setConsolePosition} />
+          </React.Suspense>
+        </RouteErrorBoundary>
+      ) : viewMode === 'wall' ? (
+        <RouteErrorBoundary routeName="/wall">
+          <React.Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
+                Warming up video wall…
+              </div>
+            }
+          >
+            <VideoWall className="flex-1 min-h-0" />
+          </React.Suspense>
+        </RouteErrorBoundary>
+      ) : (
+        <RouteErrorBoundary routeName="/console">
+          <WorkspaceGrid
+            satelliteState={satelliteState}
+            alarms={alarms}
+            selectedComponent={selectedComponent}
+            setSelectedComponent={setSelectedComponent}
+            activeScenario={activeScenario}
+            scenarioRunId={scenarioRunId}
+            viewMode={viewMode === '3d' ? '3d' : 'groundtrack'}
+            onAcknowledgeAlarm={handleAcknowledgeAlarm}
+            onExecuteCommand={handleExecuteCommand}
+            onCompleteScenario={handleScenarioComplete}
+            onRestartScenario={handleRestartScenario}
+          />
+        </RouteErrorBoundary>
+      )}
+      {viewMode !== 'wall' && (
       <RouteErrorBoundary routeName="/replay">
         <TelemetryReplayBar
           history={telemetryHistory} isLive={isLive} playbackIndex={playbackIndex}
@@ -285,6 +336,7 @@ export function App() {
           }}
         />
       </RouteErrorBoundary>
+      )}
       <ModalLayer
         state={satelliteState}
         scenarioList={scenarioList}

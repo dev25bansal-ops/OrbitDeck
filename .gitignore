@@ -31,6 +31,11 @@ data/
 # audit outputs, project ids — never evidence, never product code
 .freebuff/
 
+# MCC fleet hygiene: agent team mailboxes + vitest capture logs
+.codebuddy/
+vitest-full.log
+vitest_full.log
+
 # Vite build output dirs (dist + any debug/out-of-tree build dirs, e.g. the
 # PERF-01 diagnostic vite.perf01debug.ts emitted dist-perf01debug/ which broke
 # the oxlint gate by being linted as source)

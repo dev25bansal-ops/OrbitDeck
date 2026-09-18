@@ -183,9 +183,9 @@ export const VoiceIOButton: React.FC = () => {
         onClick={toggleAnnunciation}
         aria-label={annunciation ? 'Disable spoken alarm callouts' : 'Enable spoken alarm callouts'}
         aria-pressed={annunciation}
-        className="p-1.5 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-300 transition shadow-sm"
+        className="p-1.5 bg-mcc-panel2 hover:bg-mcc-line rounded-lg border border-mcc-line transition shadow-sm"
       >
-        <Volume2 className={`w-3.5 h-3.5 ${annunciation ? 'text-emerald-600' : 'text-slate-400'}`} />
+        <Volume2 className={`w-3.5 h-3.5 ${annunciation ? 'text-mcc-nominal' : 'text-mcc-dim'}`} />
       </button>
       {recognitionAvailable ? (
         <button
@@ -197,29 +197,29 @@ export const VoiceIOButton: React.FC = () => {
           aria-pressed={listening}
           className={`ml-1 p-1.5 rounded-lg border transition shadow-sm ${
             listening
-              ? 'bg-red-100 border-red-400 animate-pulse'
-              : 'bg-slate-50 border-slate-300 hover:bg-slate-100'
+              ? 'bg-mcc-critical/20 border-mcc-critical/60 animate-pulse'
+              : 'bg-mcc-panel2 border-mcc-line hover:bg-mcc-line'
           }`}
         >
           {listening ? (
-            <Square className="w-3.5 h-3.5 text-red-600" />
+            <Square className="w-3.5 h-3.5 text-rose-300" />
           ) : (
-            <Mic className="w-3.5 h-3.5 text-sky-600" />
+            <Mic className="w-3.5 h-3.5 text-mcc-info" />
           )}
         </button>
       ) : (
         <span
           role="img"
           aria-label="Speech recognition is not available in this browser — push-to-talk disabled; spoken alarm callouts remain available"
-          className="ml-1 p-1.5 rounded-lg border border-slate-200 bg-slate-50"
+          className="ml-1 p-1.5 rounded-lg border border-mcc-line bg-mcc-panel2"
           title="Speech recognition is not available in this browser"
         >
-          <MicOff className="w-3.5 h-3.5 text-slate-300" />
+          <MicOff className="w-3.5 h-3.5 text-mcc-dim" />
         </span>
       )}
       {pendingConfirm && (
         <span
-          className="ml-2 px-2 py-0.5 text-[11px] font-bold rounded-lg border border-amber-400 bg-amber-50 text-amber-800 animate-pulse"
+          className="ml-2 px-2 py-0.5 text-[11px] font-bold rounded-lg border border-mcc-caution/60 bg-mcc-caution/15 text-amber-300 animate-pulse"
           role="status"
         >
           Say “confirm” to uplink {pendingConfirm.command.replace(/_/g, ' ')} — or say anything else to cancel

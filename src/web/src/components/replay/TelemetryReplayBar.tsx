@@ -114,7 +114,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
   const bookmarkedEvents = history.filter(h => Boolean(h.eventLabel));
 
   return (
-    <div className="bg-white/95 backdrop-blur-md border-t border-slate-300 px-4 py-2 flex items-center justify-between font-mono text-xs z-30 shrink-0 select-none shadow-md">
+    <div className="bg-mcc-panel/95 backdrop-blur-md border-t border-mcc-line px-4 py-2 flex items-center justify-between font-mono text-xs z-30 shrink-0 select-none shadow-md">
       {/* Playback Controls */}
       <div className="flex items-center space-x-2 w-64 shrink-0">
         <button
@@ -128,8 +128,8 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           }}
           className={`p-1.5 rounded-lg transition border shadow-sm ${
             !isLive && isPlaying
-              ? 'bg-amber-500 text-white border-amber-600'
-              : 'bg-slate-50 text-sky-700 border-slate-300 hover:bg-slate-100'
+              ? 'bg-mcc-caution text-black border-mcc-caution'
+              : 'bg-mcc-panel2 text-mcc-info border-mcc-line hover:bg-mcc-line'
           }`}
           title={`${isPlaying ? 'Pause Replay' : 'Play Historical Telemetry'} (Space) · ←/→ step frame · R return live`}
         >
@@ -144,22 +144,22 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           }}
           className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition flex items-center space-x-1.5 shadow-sm ${
             isLive
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-400 ring-2 ring-emerald-400/20'
-              : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+              ? 'bg-mcc-nominal/15 text-emerald-300 border-mcc-nominal/50 ring-2 ring-mcc-nominal/20'
+              : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:bg-mcc-line'
           }`}
         >
-          <div className={`w-2 h-2 rounded-full ${isLive ? 'bg-emerald-600 animate-pulse' : 'bg-slate-400'}`} />
+          <div className={`w-2 h-2 rounded-full ${isLive ? 'bg-mcc-nominal animate-pulse' : 'bg-mcc-dim'}`} />
           <span>{isLive ? 'LIVE · SNAPSHOTS 1 Hz' : 'RETURN LIVE'}</span>
         </button>
 
         {/* Speed Selector */}
         {!isLive && (
-          <div className="flex items-center bg-slate-100 rounded-lg border border-slate-300 p-0.5 text-[10px]">
+          <div className="flex items-center bg-mcc-panel2 rounded-lg border border-mcc-line p-0.5 text-[10px]">
             {([1, 2, 5] as const).map(s => (
               <button
                 key={s}
                 onClick={() => setPlaybackSpeed(s)}
-                className={`px-2 py-0.5 rounded-md font-bold ${playbackSpeed === s ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600'}`}
+                className={`px-2 py-0.5 rounded-md font-bold ${playbackSpeed === s ? 'bg-mcc-accent text-white shadow-sm' : 'text-mcc-dim'}`}
               >
                 {s}x
               </button>
@@ -170,7 +170,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
       {/* Center Timeline Scrubber */}
       <div className="flex-1 mx-6 flex items-center space-x-3">
-        <span className="text-[10px] text-slate-500 font-semibold shrink-0">
+        <span className="text-[10px] text-mcc-dim font-semibold shrink-0">
           T+{Math.max(0, maxIndex).toString().padStart(2, '0')}s
         </span>
 
@@ -185,7 +185,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
               setIsPlaying(false);
               onSeek(Number(e.target.value));
             }}
-            className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-sky-600 hover:accent-sky-700"
+            className="w-full h-2 bg-mcc-line rounded-lg appearance-none cursor-pointer accent-mcc-info hover:accent-mcc-accent"
           />
 
           {/* Bookmark Event Markers */}
@@ -195,7 +195,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
               <div
                 key={idx}
                 style={{ left: `${posPct}%` }}
-                className="absolute -top-1 w-2.5 h-4 bg-rose-500 rounded-sm cursor-pointer hover:scale-125 transition shadow-sm"
+                className="absolute -top-1 w-2.5 h-4 bg-mcc-critical rounded-sm cursor-pointer hover:scale-125 transition shadow-sm"
                 title={evt.eventLabel}
                 onClick={() => {
                   onToggleLive(false);
@@ -206,32 +206,32 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           })}
         </div>
 
-        <span className="text-[10px] text-sky-800 font-bold shrink-0">
+        <span className="text-[10px] text-mcc-info font-bold shrink-0">
           {currentSnapshot ? currentSnapshot.timestamp : '--:--:--'}
         </span>
       </div>
 
       {/* Telemetry Metrics & Export Actions */}
       <div className="flex items-center space-x-3 shrink-0 text-[10px]">
-        <div className="text-slate-500 font-semibold">
-          BUFFER: <strong className="text-slate-800">{history.length} frames</strong>
+        <div className="text-mcc-dim font-semibold">
+          BUFFER: <strong className="text-mcc-text">{history.length} frames</strong>
         </div>
         {onForkCounterfactual && (
           <button
             onClick={onForkCounterfactual}
-            className="px-3 py-1 bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-lg border border-sky-300 flex items-center space-x-1.5 transition font-bold shadow-sm"
+            className="px-3 py-1 bg-mcc-info/15 hover:bg-mcc-info/25 text-cyan-300 rounded-lg border border-mcc-info/50 flex items-center space-x-1.5 transition font-bold shadow-sm"
             title="Fork a deterministic counterfactual from the current frame (ADV-01)"
           >
-            <GitBranch className="w-3.5 h-3.5 text-sky-600" />
+            <GitBranch className="w-3.5 h-3.5 text-mcc-info" />
             <span>Fork Counterfactual</span>
           </button>
         )}
         <button
           onClick={onExportCsv}
-          className="px-3 py-1 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 flex items-center space-x-1.5 transition font-bold shadow-sm"
+          className="px-3 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line flex items-center space-x-1.5 transition font-bold shadow-sm"
           title="Export CSV Flight Telemetry"
         >
-          <Download className="w-3.5 h-3.5 text-sky-600" />
+          <Download className="w-3.5 h-3.5 text-mcc-info" />
           <span>Export CSV</span>
         </button>
       </div>

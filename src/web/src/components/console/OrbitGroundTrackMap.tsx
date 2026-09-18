@@ -78,73 +78,73 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   }, [memoKey, state.spacecraftModel.id]);
 
   return (
-    <div className="flex flex-col h-full bg-white border border-slate-300 rounded-xl overflow-hidden font-mono text-xs shadow-lg">
+    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line rounded-xl overflow-hidden font-mono text-xs shadow-lg">
       {/* Header */}
-      <div className="bg-slate-50 p-3 border-b border-slate-200 flex items-center justify-between">
+      <div className="bg-mcc-panel2 p-3 border-b border-mcc-line flex items-center justify-between">
         <div className="flex items-center space-x-2">
-          <Globe2 className="w-3.5 h-3.5 text-sky-600" />
-          <span className="font-bold text-slate-800 uppercase tracking-wider">
+          <Globe2 className="w-3.5 h-3.5 text-mcc-info" />
+          <span className="font-bold text-mcc-text uppercase tracking-wider">
             2D ORBITAL GROUND TRACK & GS PASS MATRIX
           </span>
         </div>
         <div className="flex items-center space-x-2 text-[10px]">
-          <span className="text-slate-500">ALT: <strong className="text-sky-700">{state.altitudeKm.toFixed(1)} km</strong></span>
-          <span className="text-slate-300">|</span>
-          <span className="text-slate-500">VEL: <strong className="text-emerald-700">{state.velocityKmS.toFixed(2)} km/s</strong></span>
-          <span className="text-slate-300">|</span>
-          <span className="text-slate-500">INC: <strong className="text-amber-700">{state.inclinationDeg.toFixed(1)}°</strong></span>
+          <span className="text-mcc-dim">ALT: <strong className="text-mcc-info">{state.altitudeKm.toFixed(1)} km</strong></span>
+          <span className="text-mcc-line">|</span>
+          <span className="text-mcc-dim">VEL: <strong className="text-mcc-nominal">{state.velocityKmS.toFixed(2)} km/s</strong></span>
+          <span className="text-mcc-line">|</span>
+          <span className="text-mcc-dim">INC: <strong className="text-mcc-caution">{state.inclinationDeg.toFixed(1)}°</strong></span>
         </div>
       </div>
 
       {/* SVG Map Canvas */}
-      <div className="relative flex-1 bg-slate-100 overflow-hidden flex items-center justify-center p-2.5">
-        <svg viewBox="0 0 100 60" className="w-full h-full border border-slate-300 rounded-lg bg-white shadow-inner">
+      <div className="relative flex-1 bg-mcc-panel2 overflow-hidden flex items-center justify-center p-2.5">
+        <svg viewBox="0 0 100 60" className="w-full h-full border border-mcc-line rounded-lg bg-mcc-void shadow-inner">
           {/* Latitude & Longitude Grid Lines */}
           {[10, 20, 30, 40, 50].map(y => (
-            <line key={`lat-${y}`} x1="0" y1={y} x2="100" y2={y} stroke="#e2e8f0" strokeWidth="0.3" strokeDasharray="1 1" />
+            <line key={`lat-${y}`} x1="0" y1={y} x2="100" y2={y} stroke="#1e2a3a" strokeWidth="0.3" strokeDasharray="1 1" />
           ))}
           {[16.6, 33.3, 50, 66.6, 83.3].map(x => (
-            <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="60" stroke="#e2e8f0" strokeWidth="0.3" strokeDasharray="1 1" />
+            <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="60" stroke="#1e2a3a" strokeWidth="0.3" strokeDasharray="1 1" />
           ))}
 
           {/* Continents Outline */}
           <path
             d="M 12 18 Q 18 12 25 15 Q 32 20 28 32 Q 22 42 16 30 Z"
-            fill="#f1f5f9"
-            stroke="#94a3b8"
+            fill="#0b1018"
+            stroke="#1e2a3a"
             strokeWidth="0.4"
           />
           {/* Eurasia + Africa */}
           <path
             d="M 45 10 Q 60 8 75 14 Q 85 22 75 35 Q 65 30 55 25 Q 48 38 46 22 Z"
-            fill="#f1f5f9"
-            stroke="#94a3b8"
+            fill="#0b1018"
+            stroke="#1e2a3a"
             strokeWidth="0.4"
           />
           {/* India Subcontinent Focus */}
           <path
             d="M 68 24 Q 72 26 73 32 Q 70 38 67 33 Q 66 28 68 24 Z"
-            fill="#e0f2fe"
-            stroke="#0284c7"
+            fill="rgba(34, 211, 238, 0.12)"
+            stroke="#22d3ee"
             strokeWidth="0.6"
           />
           {/* Australia */}
           <path
             d="M 78 40 Q 86 42 85 49 Q 80 52 75 46 Z"
-            fill="#f1f5f9"
-            stroke="#94a3b8"
+            fill="#0b1018"
+            stroke="#1e2a3a"
             strokeWidth="0.4"
           />
 
           {/* Eclipse Shadow Region */}
           {state.inEclipse && (
-            <rect x="0" y="0" width="100" height="60" fill="rgba(15, 23, 42, 0.15)" />
+            <rect x="0" y="0" width="100" height="60" fill="rgba(0, 0, 0, 0.45)" />
           )}
 
           {/* Orbit Ground Track Polyline */}
           <polyline
             fill="none"
-            stroke="#0284c7"
+            stroke="#22d3ee"
             strokeWidth="0.7"
             strokeDasharray="1.5 0.8"
             points={groundTrackPoints}
@@ -161,8 +161,8 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   cx={gx}
                   cy={gy}
                   r="6"
-                  fill={gs.isInPass ? 'rgba(2, 132, 199, 0.15)' : 'rgba(148, 163, 184, 0.1)'}
-                  stroke={gs.isInPass ? '#0284c7' : '#94a3b8'}
+                  fill={gs.isInPass ? 'rgba(34, 211, 238, 0.15)' : 'rgba(100, 116, 139, 0.15)'}
+                  stroke={gs.isInPass ? '#22d3ee' : '#64748b'}
                   strokeWidth="0.3"
                 />
                 {/* Center Pin */}
@@ -170,12 +170,12 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   cx={gx}
                   cy={gy}
                   r="1.0"
-                  fill={gs.isInPass ? '#0284c7' : '#64748b'}
+                  fill={gs.isInPass ? '#22d3ee' : '#64748b'}
                 />
                 <text
                   x={gx + 1.3}
                   y={gy + 0.5}
-                  fill="#334155"
+                  fill="#cfe3f5"
                   fontSize="2"
                   fontWeight="bold"
                   fontFamily="monospace"
@@ -212,22 +212,22 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
         </svg>
 
         {/* Floating Sub-Satellite Coordinates Badge */}
-        <div className="absolute bottom-4 left-4 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200 text-[10px] space-y-0.5 shadow-md">
-          <div className="text-slate-600">
-            LAT: <span className="text-slate-900 font-bold">{state.latitudeDeg >= 0 ? `${state.latitudeDeg.toFixed(2)}°N` : `${Math.abs(state.latitudeDeg).toFixed(2)}°S`}</span>
+        <div className="absolute bottom-4 left-4 bg-mcc-panel/95 backdrop-blur-md px-3 py-1.5 rounded-lg border border-mcc-line text-[10px] space-y-0.5 shadow-md">
+          <div className="text-mcc-dim">
+            LAT: <span className="text-mcc-text font-bold">{state.latitudeDeg >= 0 ? `${state.latitudeDeg.toFixed(2)}°N` : `${Math.abs(state.latitudeDeg).toFixed(2)}°S`}</span>
           </div>
-          <div className="text-slate-600">
-            LNG: <span className="text-slate-900 font-bold">{state.longitudeDeg >= 0 ? `${state.longitudeDeg.toFixed(2)}°E` : `${Math.abs(state.longitudeDeg).toFixed(2)}°W`}</span>
+          <div className="text-mcc-dim">
+            LNG: <span className="text-mcc-text font-bold">{state.longitudeDeg >= 0 ? `${state.longitudeDeg.toFixed(2)}°E` : `${Math.abs(state.longitudeDeg).toFixed(2)}°W`}</span>
           </div>
         </div>
 
         {/* Active Ground Station Pass Telemetry */}
-        <div className="absolute top-4 right-4 bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-lg border border-slate-200 text-[10px] shadow-md max-w-[220px]">
-          <div className="flex items-center space-x-1.5 text-sky-700 font-bold mb-0.5">
-            <Radio className="w-3.5 h-3.5 text-sky-600 animate-pulse" />
+        <div className="absolute top-4 right-4 bg-mcc-panel/95 backdrop-blur-md px-3.5 py-2 rounded-lg border border-mcc-line text-[10px] shadow-md max-w-[220px]">
+          <div className="flex items-center space-x-1.5 text-mcc-info font-bold mb-0.5">
+            <Radio className="w-3.5 h-3.5 text-mcc-info animate-pulse" />
             <span className="truncate">{state.activeGroundStation.name}</span>
           </div>
-          <div className="text-slate-600 text-[9px] flex justify-between">
+          <div className="text-mcc-dim text-[9px] flex justify-between">
             <span>AZ: {state.activeGroundStation.azimuthDeg.toFixed(1)}°</span>
             <span>EL: {state.activeGroundStation.elevationDeg.toFixed(1)}°</span>
             <span>RNG: {state.activeGroundStation.slantRangeKm.toFixed(0)}km</span>
@@ -236,23 +236,23 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
       </div>
 
       {/* Ground Station Network Table Footer */}
-      <div className="bg-slate-50 p-2.5 border-t border-slate-200 grid grid-cols-5 gap-2 text-[10px]">
+      <div className="bg-mcc-panel2 p-2.5 border-t border-mcc-line grid grid-cols-5 gap-2 text-[10px]">
         {state.groundStations.map(gs => (
           <div
             key={gs.id}
             className={`p-2 rounded-lg border shadow-sm ${
               gs.isInPass
-                ? 'bg-sky-50 border-sky-400 text-sky-900 font-bold'
-                : 'bg-white border-slate-200 text-slate-700'
+                ? 'bg-mcc-info/15 border-mcc-info/50 text-cyan-300 font-bold'
+                : 'bg-mcc-panel border-mcc-line text-mcc-text'
             }`}
           >
             <div className="truncate font-bold">{gs.name.split(' ')[0]}</div>
-            <div className="text-[9px] text-slate-500 truncate">{gs.country} ({gs.frequencyBand})</div>
+            <div className="text-[9px] text-mcc-dim truncate">{gs.country} ({gs.frequencyBand})</div>
             <div className="text-[9px] mt-0.5">
               {gs.isInPass ? (
-                <span className="text-emerald-700 font-bold animate-pulse">IN PASS (AOS)</span>
+                <span className="text-mcc-nominal font-bold animate-pulse">IN PASS (AOS)</span>
               ) : (
-                <span className="text-slate-400">Pass in -{Math.floor(gs.nextPassInSeconds / 60)}m</span>
+                <span className="text-mcc-dim">Pass in -{Math.floor(gs.nextPassInSeconds / 60)}m</span>
               )}
             </div>
           </div>

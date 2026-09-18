@@ -42,9 +42,13 @@ import {
 } from './consolePositions';
 
 // ── heavy tiles: lazy so a console that never docks them costs zero bytes ───
-const OrbitGroundTrackMap = React.lazy(() =>
-  import('../console/OrbitGroundTrackMap').then((m) => ({ default: m.OrbitGroundTrackMap })),
-);
+// M10: the 'map' kind now docks the MCC GroundTrackWall + PassLutTable
+// (direct imports — they are small dep-free SVG modules, no chunk needed).
+import { GroundTrackWall } from './GroundTrackWall';
+import { PassLutTable } from './PassLutTable';
+import { GROUND_STATIONS } from '../../data/groundStations';
+import { computePasses, type GroundTrackSample } from '../../utils/passLut';
+import { deriveTrackSamples } from '../../utils/mccTrack';
 const TelemetryDashboard = React.lazy(() =>
   import('../console/TelemetryDashboard').then((m) => ({ default: m.TelemetryDashboard })),
 );
@@ -291,14 +295,35 @@ const SpaceWxMount: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   return <SpaceWeatherHUDModal state={state} onClose={onClose} />;
 };
 
+/** M10: MCC map tile = GroundTrackWall (coastlines + footprint + station
+ *  visibility) over a live pass LUT. Track samples are derived from the twin
+ *  state with the same circular-orbit model the legacy 2D map falls back to
+ *  (±45 min @ 2 min); recomputed per 10 s window, never per tick. */
 const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   const state = useTwinState();
+  const memoKey = Math.floor(state.missionTimeSeconds / 10);
+  const samples = React.useMemo<GroundTrackSample[]>(
+    () => deriveTrackSamples(state),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [memoKey, state.spacecraftModel.id],
+  );
+  const passes = React.useMemo(
+    () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm || 550 }),
+    [samples, state.altitudeKm],
+  );
   return (
-    <TileFrame title={panel.title ?? 'ORBIT / GROUND TRACK'}>
-      <div className="h-72">
-        <React.Suspense fallback={<TileFallback title="ground track" />}>
-          <OrbitGroundTrackMap state={state} />
-        </React.Suspense>
+    <TileFrame title={panel.title ?? 'GROUND TRACK WALL — STATION NETWORK'}>
+      <div className="flex flex-col gap-2">
+        <div className="h-72">
+          <GroundTrackWall
+            trackSamples={samples}
+            scLat={state.latitudeDeg}
+            scLon={state.longitudeDeg}
+            altitudeKm={state.altitudeKm || 550}
+            compact
+          />
+        </div>
+        <PassLutTable passes={passes} />
       </div>
     </TileFrame>
   );
