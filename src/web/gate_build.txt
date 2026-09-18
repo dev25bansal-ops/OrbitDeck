@@ -86,11 +86,11 @@ dist/assets/createLucideIcon-rYze6XnG.js                    1.43 kB │ gzip:   
 dist/assets/toast-DpPMoWnq.js                               1.54 kB │ gzip:     0.75 kB
 dist/assets/ErrorBoundary-BojDGrWa.js                       2.10 kB │ gzip:     0.97 kB
 dist/assets/spacecraftModels-Dy-em0zf.js                    2.37 kB │ gzip:     0.89 kB
-dist/assets/launchSequence-BDm8ajhw.js                      2.57 kB │ gzip:     1.01 kB
+dist/assets/launchSequence-CCB9nyZ5.js                      2.61 kB │ gzip:     1.02 kB
 dist/assets/audioManager-C4xI3GP3.js                        2.85 kB │ gzip:     0.77 kB
 dist/assets/twinStoreHooks-CF1Gy7Oz.js                      3.06 kB │ gzip:     1.17 kB
-dist/assets/useMissionClock-Cj5A7EOm.js                     3.66 kB │ gzip:     1.29 kB
-dist/assets/VideoWall-eEojEqZL.js                           4.43 kB │ gzip:     1.67 kB
+dist/assets/useMissionClock-BOcG78Wf.js                     3.70 kB │ gzip:     1.29 kB
+dist/assets/VideoWall-CrXFj9ZB.js                           4.48 kB │ gzip:     1.70 kB
 dist/assets/voiceIOService-BnMiaT3X.js                      5.18 kB │ gzip:     2.25 kB
 dist/assets/campaignOrchestrator-D9Xd08gb.js                6.59 kB │ gzip:     2.13 kB
 dist/assets/liveTelemetryService-YA7Vb-3x.js                6.68 kB │ gzip:     2.33 kB
@@ -102,7 +102,7 @@ dist/assets/MissionTheaterModal-6TNePA40.js                 9.12 kB │ gzip:   
 dist/assets/ConstellationFleetView-DZ5ZydE7.js              9.84 kB │ gzip:     2.76 kB
 dist/assets/FlightOpsRulebookModal-CTczsN0L.js              9.92 kB │ gzip:     3.79 kB
 dist/assets/MultiplayerRoomModal-CHQtyxwm.js               10.39 kB │ gzip:     3.13 kB
-dist/assets/VoiceLoop-66NNGMKb.js                          11.01 kB │ gzip:     4.13 kB
+dist/assets/VoiceLoop-DnxWQJG8.js                          11.16 kB │ gzip:     4.19 kB
 dist/assets/SimulinkModelViewerModal-BBw4jTAr.js           12.26 kB │ gzip:     3.46 kB
 dist/assets/CCSDSPacketInspectorModal-DFrODzyl.js          12.59 kB │ gzip:     3.99 kB
 dist/assets/CampaignRunner-BSRTforX.js                     12.86 kB │ gzip:     4.34 kB
@@ -118,10 +118,10 @@ dist/assets/RealDataStreamingModal-Chw9Cts7.js             20.88 kB │ gzip:   
 dist/assets/purify.es-ChwZkWde.js                          26.81 kB │ gzip:    10.65 kB
 dist/assets/physicsEngine-CqdKkvQX.js                      27.88 kB │ gzip:     8.42 kB
 dist/assets/VaultViewerModal-CN31dM2a.js                   33.71 kB │ gzip:    12.44 kB
-dist/assets/MccWorkspace-C9K9aCEI.js                       34.52 kB │ gzip:    10.94 kB
-dist/assets/LaunchSequencer-DRYVJ8Ob.js                    34.82 kB │ gzip:    11.76 kB
+dist/assets/MccWorkspace-X60t8dbv.js                       34.31 kB │ gzip:    10.90 kB
+dist/assets/LaunchSequencer-De0SBnp2.js                    35.17 kB │ gzip:    11.91 kB
 dist/assets/socketService-BKKUQefC.js                      45.33 kB │ gzip:    14.42 kB
-dist/assets/index-BhAZsbv9.js                              58.77 kB │ gzip:    16.63 kB
+dist/assets/index-CIM3ZoDN.js                              59.05 kB │ gzip:    16.73 kB
 dist/assets/Satellite3DViewerR3F-C-9B0dxQ.js               75.39 kB │ gzip:    20.89 kB
 dist/assets/MLAnomalyMonitorModal-CgoTpwsU.js              99.67 kB │ gzip:    25.21 kB
 dist/assets/scenarioLibrary-BKV3Fmry.js                   115.29 kB │ gzip:    36.94 kB
@@ -132,7 +132,7 @@ dist/assets/LineChart-Du3HK-tv.js                         351.44 kB │ gzip:   
 dist/assets/QualificationCertificateModal-CIYSPHNS.js     407.44 kB │ gzip:   132.48 kB
 dist/assets/three-vendor-DlaHcZKJ.js                      968.94 kB │ gzip:   259.36 kB
 
-[32m✓ built in 2.41s[39m
+[32m✓ built in 2.70s[39m
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application

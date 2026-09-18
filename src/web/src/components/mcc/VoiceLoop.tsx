@@ -82,12 +82,20 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   const txActive = ptt.phase === 'TX';
   const channel = DEFAULT_LOOP_CHANNELS.find((c) => c.id === channelId) ?? DEFAULT_LOOP_CHANNELS[0]!;
 
-  /** Signed console seconds relative to liftoff (T- negative, T+ positive). */
-  const tSec = useMemo(() => {
+  /** Signed console seconds relative to liftoff (T- negative, T+ positive).
+   *  M11 MAJOR-1 fix: mirrors LaunchSequencer's signed-tSec logic — null when
+   *  the clock is COLD (no countdown armed, no liftoff reference), so the
+   *  callout driver never fabricates an early-burst at T-0 on mount. */
+  const tSec = useMemo<number | null>(() => {
     if (clock.liftoffReached) return clock.metSeconds;
     if (clock.tMinusSeconds !== null) return -clock.tMinusSeconds;
-    return 0;
+    return null;
   }, [clock.liftoffReached, clock.metSeconds, clock.tMinusSeconds]);
+
+  // M11 MINOR-2 fix: a cold snapshot (RESET) means the loop must forget the
+  // previous run — released callouts and transcript start from zero.
+  const clockCold =
+    clock.epochMs === null && !clock.running && clock.liftoffAtMs === null;
 
   // ── local TTS wrapper (mirrors voiceIO.speak's pattern; own volume) ─────
   const speakLoop = useCallback(
@@ -117,7 +125,10 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   const nextEntryId = (): string => `vo-${++entrySeqRef.current}`;
 
   // ── scripted callout driver: due callouts roll IN as the clock crosses ──
+  // Cold clock (tSec === null): nothing is due — the driver stays silent
+  // until a countdown is armed or a liftoff reference exists (M11 MAJOR-1).
   useEffect(() => {
+    if (tSec === null) return;
     const due = buildCalloutsFor(tSec, releasedRef.current, undefined, DEFAULT_CALLSCRIPT);
     if (due.length === 0) return;
     const seen = new Set(releasedRef.current);
@@ -139,6 +150,17 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     setTranscript((prev) => fresh.reduce((acc, e) => appendTranscript(acc, e), prev));
     for (const d of due) speakLoop(d.callout.text);
   }, [tSec, speakLoop]);
+
+  // ── RESET / cold-clock wipe (M11 MINOR-2) ─────────────────────────────────
+  // When the mission clock goes cold (epoch unset, not running, no liftoff
+  // reference), the previous run's released-callout bookkeeping and transcript
+  // are stale: clear them once so the next count replays the script cleanly.
+  useEffect(() => {
+    if (!clockCold) return;
+    releasedRef.current = new Set<string>();
+    entrySeqRef.current = 0;
+    setTranscript([]);
+  }, [clockCold]);
 
   // ── TX timer: progress repaint + 30 s auto-cutoff ────────────────────────
   useEffect(() => {
@@ -178,7 +200,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     setTranscript((prev) =>
       appendTranscript(
         prev,
-        makeTranscriptEntry(nextEntryId(), channelId, 'FLIGHT', msg, Math.round(tSec * 1000), 'OUT'),
+        makeTranscriptEntry(nextEntryId(), channelId, 'FLIGHT', msg, Math.round((tSec ?? 0) * 1000), 'OUT'),
       ),
     );
     speakLoop(msg);

@@ -24,7 +24,7 @@ import { LaunchSequencer } from './LaunchSequencer';
 import { PassLutTable } from './PassLutTable';
 import { computePasses } from '../../utils/passLut';
 import { deriveTrackSamples } from '../../utils/mccTrack';
-import { useTwinState } from '../../state/twinStoreHooks';
+import { useTwinSlice } from '../../state/twinStoreHooks';
 
 export interface VideoWallProps {
   className?: string;
@@ -35,7 +35,14 @@ export interface VideoWallProps {
 /** Ground-track wall tile: coastlines + footprint + station visibility with
  *  the computed pass LUT underneath. Track recomputed per 10 s window. */
 const WallGroundTrack: React.FC<{ className?: string }> = ({ className = '' }) => {
-  const state = useTwinState();
+  // M11 MINOR-3 fix: signature-cached slice throttled to ~1 Hz (one render
+  // per whole-second bucket of the physics timestamp) instead of the full
+  // 10 Hz useTwinState — the wall tile's scLat/scLon/altitudeKm readout and
+  // the 10 s track recompute never need per-tick updates.
+  const state = useTwinSlice(
+    (s) => s.state,
+    (st) => `t${Math.floor(st.timestamp / 1000)}`,
+  );
   const memoKey = Math.floor(state.missionTimeSeconds / 10);
   const samples = useMemo(
     () => deriveTrackSamples(state),

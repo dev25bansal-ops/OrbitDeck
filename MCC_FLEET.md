@@ -57,14 +57,13 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 | M06 | GO/NO-GO poll round (per-console, sequenced) | poll | components/mcc/GoNoGoPoll.tsx, state/pollSequencer.ts, hooks, test | DONE (798f558) |
 | M07 | Launch/LEOP sequencer (T- timeline, holds, GO nodes) | seq | components/mcc/LaunchSequencer.tsx, launchSequence.ts, test | DONE (798f558) |
 | M08 | ECG-style telemetry strip charts w/ limit bands | strip | components/mcc/StripChart.tsx, StackedStripPanel.tsx, stripMath.ts, test | DONE (4d11fd9) |
-| M09 | Voice loop / intercom w/ callsigns | voice | components/mcc/VoiceLoop.tsx, voiceLoopLogic.ts, test | DONE (pending commit) |
-| M10 | Integration: header, layout, video wall wiring | orchestrator | MccWorkspace.tsx (new), App.tsx, MissionHeader.tsx, VoiceIOButton.tsx, ConsoleLayout MapTile | DONE (pending commit) — deep links ?view=mcc&console=eps, ?view=wall; MET/T- chip in header; MapTile → GroundTrackWall+PassLutTable |
-| M10b | Legacy panel dark-theme pass | glazier | TelemetryDashboard, OrbitGroundTrackMap, FDIRChecklistPanel, TelemetryReplayBar | IN PROGRESS |
-| M09 | Voice loop / intercom w/ callsigns | voice | components/mcc/VoiceLoop.tsx | pending |
-| M10 | Integration: header, layout, video wall wiring | orchestrator | MissionHeader, WorkspaceGrid, ModalLayer, App.tsx | pending |
-| M11 | Review: full gates, spec-vs-build audit | reviewer | — | pending |
-| M12 | Ledger + README feature update | orchestrator | MCC_FLEET.md, README.md | pending |
-| M13 | Obsidian vault organization (OrbitDeckVault hub/index/session note) | librarian | OrbitDeckVault/*.md | IN PROGRESS |
+| M09 | Voice loop / intercom w/ callsigns | voice | components/mcc/VoiceLoop.tsx, voiceLoopLogic.ts, test | DONE (25bf810) |
+| M10 | Integration: header, layout, video wall wiring | orchestrator | MccWorkspace.tsx (new), App.tsx, MissionHeader.tsx, VoiceIOButton.tsx, ConsoleLayout MapTile, VideoWall live tiles, utils/mccTrack.ts | DONE (25bf810) — deep links ?view=mcc&console=eps, ?view=wall; MET/T- chip in header; MapTile → GroundTrackWall+PassLutTable |
+| M10b | Legacy panel dark-theme pass | glazier | TelemetryDashboard, OrbitGroundTrackMap, FDIRChecklistPanel, TelemetryReplayBar | DONE (25bf810) |
+| M11 | Review: full gates, spec-vs-build audit | marvel | — | DONE — 0 BLOCKER / 2 MAJOR / 3 MINOR / 6 NIT (all findings dispatched to sweep) |
+| M11b | Audit findings fix sweep | sweep | VoiceLoop, LaunchSequencer, missionClock, VideoWall, ConsoleLayout, MasterAlarmPanel, launchSequence, GoNoGoPoll, mccTrack.test | IN PROGRESS |
+| M12 | Ledger + README feature update | orchestrator | MCC_FLEET.md, README.md | IN PROGRESS |
+| M13 | Obsidian vault organization (OrbitDeckVault hub/index/session note) | librarian | OrbitDeckVault/*.md | DONE (798f558) — Home/Index rebuilt, 0 broken links; + moc: 5 MOCs, Archive Manifest (798f558) |
 | M14 | 24/7 continuous-build automation (hourly gate sweep + checkpoint commits) | orchestrator | docs/continuous-build/ (runtime) | DONE — automation `orbitdeck-24-7-continuous-build`, FREQ=HOURLY, ACTIVE |
 
 ## Wave plan
@@ -76,3 +75,10 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 - 2026-09-18 M00 DONE — .git object store was corrupt (all commits missing);
   repo re-initialized, fresh baseline `1b2daaa` (305 files), tree clean,
   web tsc -b: see wave log below.
+- 2026-09-18 Wave 1 committed `4d11fd9` — 441/441 tests, entry 308 KB.
+- 2026-09-18 Wave 2 committed `798f558` — 505/505 tests (+ vault M13).
+- 2026-09-18 24/7 automation first sweep ran autonomously: all gates green
+  (web 530 / server 173, entry 301.6 KB) → checkpoint `25bf810` (M09+M10+M10b),
+  health.json written. `dd61e52` cleaned gate scratch files.
+- 2026-09-18 M11 audit (marvel): 0 BLOCKER / 2 MAJOR / 3 MINOR / 6 NIT →
+  sweep dispatched (M11b).

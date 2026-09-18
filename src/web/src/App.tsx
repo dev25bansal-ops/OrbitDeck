@@ -143,6 +143,25 @@ export function App() {
       return 'FLIGHT';
     }
   });
+  // M11 NIT-5: round-trip the deep link — keep `?console=<lowercase>` in the
+  // URL bar in sync with the live desk selection (replaceState: no history
+  // entry, no navigation), so a reload re-opens the same console.
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const want = consolePosition.toLowerCase();
+      if (params.get('console') === want) return;
+      params.set('console', want);
+      const qs = params.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
+      );
+    } catch {
+      /* jsdom/private mode — URL sync is best-effort */
+    }
+  }, [consolePosition]);
   // L-8 fix: subscribe to the audio manager as the single source of truth for the
   // mute state. Both the header and the dashboard now read the same boolean.
   const [isAudioMuted, setIsAudioMuted] = useState(audioManager.getIsMuted());

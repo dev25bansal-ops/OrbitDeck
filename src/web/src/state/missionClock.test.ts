@@ -278,6 +278,27 @@ describe('missionClock store + 1 Hz driver (fake timers)', () => {
     expect(s.tMinusSeconds).toBeNull();
   });
 
+  it('M11 MAJOR-2: startCountdown on a cold clock arms the TET epoch', () => {
+    // No startMission call: the clock is cold (epochMs null, not running).
+    expect(missionClock.getSnapshot().epochMs).toBeNull();
+    missionClock.startCountdown(10, E + 10_000);
+    const s = missionClock.getSnapshot();
+    expect(s.epochMs).toBe(E); // defaulted to Date.now() == frozen fake time
+    expect(s.running).toBe(true);
+    expect(s.phase).toBe('COUNTDOWN');
+    const unsub = sub(noop); // first subscriber starts the 1 Hz driver
+    vi.advanceTimersByTime(4_000); // TET now runs off the armed epoch
+    expect(missionClock.getSnapshot().tetSeconds).toBeCloseTo(4, 5);
+    unsub();
+  });
+
+  it('M11 MAJOR-2: startCountdown never overwrites an epoch set by startMission', () => {
+    missionClock.startMission(E - 5_000); // earlier epoch
+    missionClock.startCountdown(10, E + 10_000);
+    expect(missionClock.getSnapshot().epochMs).toBe(E - 5_000);
+    expect(missionClock.getSnapshot().tetSeconds).toBeCloseTo(5, 5);
+  });
+
   it('hold/resume guards: hold is idempotent, resume outside a hold is a no-op', () => {
     missionClock.startMission(E);
     missionClock.hold();

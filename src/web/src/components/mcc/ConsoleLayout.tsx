@@ -12,9 +12,10 @@
  *
  * Render discipline (mirrors M04): this component subscribes ONLY to the
  * 1 Hz history slice and the scenario slice. The 10 Hz state subscription
- * is isolated inside the heavy lazy tiles (map / telemetry / checklist /
- * space-weather modal) that legitimately re-render per physics tick, so the
- * strip columns and identity placard stay at 1 Hz.
+ * is isolated inside the heavy lazy tiles (telemetry / checklist /
+ * space-weather modal) that legitimately re-render per physics tick; the
+ * map tile throttles its own slice to ~1 Hz (M11 MINOR-3), so the strip
+ * columns, map and identity placard all stay at 1 Hz.
  *
  * Bundle budget: map / telemetry / checklist / space-weather are React.lazy
  * (three.js-free but still heavy: recharts, SGP4, world map); strips,
@@ -300,7 +301,12 @@ const SpaceWxMount: React.FC<{ onClose: () => void }> = ({ onClose }) => {
  *  state with the same circular-orbit model the legacy 2D map falls back to
  *  (±45 min @ 2 min); recomputed per 10 s window, never per tick. */
 const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
-  const state = useTwinState();
+  // M11 MINOR-3 fix: same ~1 Hz signature throttle as the VideoWall tile —
+  // the map only needs per-second position updates, not every 10 Hz tick.
+  const state = useTwinSlice(
+    (s) => s.state,
+    (st) => `t${Math.floor(st.timestamp / 1000)}`,
+  );
   const memoKey = Math.floor(state.missionTimeSeconds / 10);
   const samples = React.useMemo<GroundTrackSample[]>(
     () => deriveTrackSamples(state),

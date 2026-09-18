@@ -222,12 +222,22 @@ class MissionClockStore {
     });
   };
 
-  /** Arm the terminal count: T- runs down to `plannedLiftoffMs`. */
+  /**
+   * Arm the terminal count: T- runs down to `plannedLiftoffMs`.
+   *
+   * M11 MAJOR-2 fix: if the mission epoch is still unset (cold clock —
+   * `startMission` was never called), arm it here to `Date.now()`. TET is
+   * "time since the mission epoch", and arming a terminal count IS a mission
+   * start event; without this the TET readout would sit at 000:00:00 for the
+   * whole run. The epoch is only defaulted when null — an epoch set by
+   * `startMission` earlier is never overwritten.
+   */
   startCountdown = (secondsBeforeLiftoff: number, plannedLiftoffMs: number): void => {
     this.commitState({
       ...this.state,
       phase: 'COUNTDOWN',
       running: true,
+      epochMs: this.state.epochMs ?? Date.now(),
       countdownFromS: Math.max(0, secondsBeforeLiftoff),
       liftoffAtMs: plannedLiftoffMs,
       holdOffsetS: 0,

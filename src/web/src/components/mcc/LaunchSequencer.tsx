@@ -45,6 +45,12 @@ export interface LaunchSequencerProps {
 
 const EMPTY_RELEASED: ReadonlySet<string> = new Set<string>();
 
+/** Milestone id → mission phase applied once the signed clock crosses it. */
+const PHASE_CROSSINGS: ReadonlyArray<{ id: string; phase: MissionPhase }> = [
+  { id: 'power-positive', phase: 'NOMINAL_OPS' },
+  { id: 'telem-nominal', phase: 'LEOP' },
+];
+
 // ── chrome maps ─────────────────────────────────────────────────────────────
 
 const PHASE_CHIP: Record<MissionPhase, { label: string; cls: string }> = {
@@ -149,6 +155,34 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
   useEffect(() => {
     if (holdTargetId !== null && clock.phase !== 'HELD') missionClock.hold();
   }, [holdTargetId, clock.phase]);
+
+  // ── M11 MINOR-1: post-liftoff phase handoffs on milestone crossings ──────
+  // The clock auto-rolls COUNTDOWN→ASCENT at liftoff; the later phases are
+  // driven from here. Chronological mapping over DEFAULT_PSLV_SEQUENCE:
+  //   power-positive (T+1800) → NOMINAL_OPS — vehicle is past the critical
+  //     ascent/stage events and flying on its own power;
+  //   telem-nominal (T+3600) → LEOP — the final GO_NODE, early-orbit ops
+  //     confirmed nominal.
+  // (SPACECRAFT SEPARATION at T+1320 was the alternative LEOP trigger, but
+  // it precedes power-positive, so using it would walk LEOP→NOMINAL_OPS
+  // backwards; telem-nominal is the chronologically sensible anchor.)
+  // Each crossing fires setPhase exactly once, tracked in a ref that is
+  // cleared when the clock goes cold (RESET) so a re-run re-applies them.
+  const phaseAppliedRef = useRef<Set<string>>(new Set<string>());
+  useEffect(() => {
+    if (tSec === null) {
+      phaseAppliedRef.current.clear();
+      return;
+    }
+    for (const { id, phase } of PHASE_CROSSINGS) {
+      if (phaseAppliedRef.current.has(id)) continue;
+      const m = seq.find((x) => x.id === id);
+      if (m !== undefined && tSec >= m.tOffsetS) {
+        phaseAppliedRef.current.add(id);
+        missionClock.setPhase(phase);
+      }
+    }
+  }, [tSec, seq]);
 
   const releaseGo = useCallback((id: string) => {
     setReleased((prev) => {

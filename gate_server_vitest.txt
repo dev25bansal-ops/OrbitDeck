@@ -1,36 +1,36 @@
 
 [1m[30m[46m RUN [49m[39m[22m [36mv4.1.11 [39m[90mD:/OrbitDeck/src/server[39m
 
- [32m✓[39m tests/missionJournal.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 8600[2mms[22m[39m
-     [33m[2m✓[22m[39m samples the mirror stream at 1 Hz with channel extraction; chain verifies [33m 1127[2mms[22m[39m
-     [33m[2m✓[22m[39m REGRESSION (audit critical): an event BETWEEN mirror samples still verifies — seal order is true append order [33m 1316[2mms[22m[39m
- [32m✓[39m tests/sec08LimiterPrune.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 611[2mms[22m[39m
-     [33m[2m✓[22m[39m disconnect resets limiter entries immediately in all socket limiters [33m 376[2mms[22m[39m
- [32m✓[39m tests/esaAdbIndex.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1662[2mms[22m[39m
-     [33m[2m✓[22m[39m the real route awaits the async build and serves the documented shape [33m 368[2mms[22m[39m
- [32m✓[39m tests/hostRelay.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1431[2mms[22m[39m
-     [33m[2m✓[22m[39m delivers host_state mirrors to other members but never echoes to the host [33m 485[2mms[22m[39m
-     [33m[2m✓[22m[39m releases the host seat on disconnect so another member can claim hosting [33m 590[2mms[22m[39m
- [32m✓[39m tests/telemetryRoutes.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 811[2mms[22m[39m
-     [33m[2m✓[22m[39m serves a real channel with the documented shape [33m 379[2mms[22m[39m
- [32m✓[39m tests/socketHandlers.test.ts [2m([22m[2m24 tests[22m[2m)[22m[33m 688[2mms[22m[39m
- [32m✓[39m tests/authNegative.test.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 738[2mms[22m[39m
- [32m✓[39m tests/federatedRounds.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 693[2mms[22m[39m
-     [33m[2m✓[22m[39m REGRESSION (audit): round state dies with the room — teardown cleans it and the receipt archives for seats [33m 328[2mms[22m[39m
+ [32m✓[39m tests/missionJournal.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 3853[2mms[22m[39m
+     [33m[2m✓[22m[39m samples the mirror stream at 1 Hz with channel extraction; chain verifies [33m 1112[2mms[22m[39m
+     [33m[2m✓[22m[39m REGRESSION (audit critical): an event BETWEEN mirror samples still verifies — seal order is true append order [33m 1318[2mms[22m[39m
+ [32m✓[39m tests/esaAdbIndex.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 867[2mms[22m[39m
+     [33m[2m✓[22m[39m the real route awaits the async build and serves the documented shape [33m 362[2mms[22m[39m
+ [32m✓[39m tests/hostRelay.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1450[2mms[22m[39m
+     [33m[2m✓[22m[39m delivers host_state mirrors to other members but never echoes to the host [33m 507[2mms[22m[39m
+     [33m[2m✓[22m[39m releases the host seat on disconnect so another member can claim hosting [33m 586[2mms[22m[39m
+ [32m✓[39m tests/telemetryRoutes.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 776[2mms[22m[39m
+     [33m[2m✓[22m[39m serves a real channel with the documented shape [33m 351[2mms[22m[39m
+ [32m✓[39m tests/authNegative.test.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 740[2mms[22m[39m
+ [32m✓[39m tests/federatedRounds.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 674[2mms[22m[39m
+     [33m[2m✓[22m[39m REGRESSION (audit): round state dies with the room — teardown cleans it and the receipt archives for seats [33m 326[2mms[22m[39m
+ [32m✓[39m tests/socketHandlers.test.ts [2m([22m[2m24 tests[22m[2m)[22m[33m 654[2mms[22m[39m
+ [32m✓[39m tests/sec08LimiterPrune.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 594[2mms[22m[39m
+     [33m[2m✓[22m[39m disconnect resets limiter entries immediately in all socket limiters [33m 368[2mms[22m[39m
  [32m✓[39m tests/jwt.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 508[2mms[22m[39m
- [32m✓[39m tests/tleRoute.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 414[2mms[22m[39m
- [32m✓[39m tests/scenarioPacks.test.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 402[2mms[22m[39m
- [32m✓[39m tests/gateCodes.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 401[2mms[22m[39m
- [32m✓[39m tests/aar.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 406[2mms[22m[39m
- [32m✓[39m tests/metrics.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 370[2mms[22m[39m
- [32m✓[39m tests/rooms.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 381[2mms[22m[39m
- [32m✓[39m tests/sec01OperatorIdSpoofing.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 382[2mms[22m[39m
- [32m✓[39m tests/redisReadThrough.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 350[2mms[22m[39m
+ [32m✓[39m tests/tleRoute.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 428[2mms[22m[39m
+ [32m✓[39m tests/aar.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 415[2mms[22m[39m
+ [32m✓[39m tests/scenarioPacks.test.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 411[2mms[22m[39m
+ [32m✓[39m tests/gateCodes.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 407[2mms[22m[39m
+ [32m✓[39m tests/sec01OperatorIdSpoofing.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 385[2mms[22m[39m
+ [32m✓[39m tests/rooms.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 395[2mms[22m[39m
+ [32m✓[39m tests/metrics.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 371[2mms[22m[39m
+ [32m✓[39m tests/redisReadThrough.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 364[2mms[22m[39m
  [32m✓[39m tests/rateLimiter.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 5[2mms[22m[39m
  [32m✓[39m tests/liveStreams.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
 
 [2m Test Files [22m [1m[32m19 passed[39m[22m[90m (19)[39m
 [2m      Tests [22m [1m[32m173 passed[39m[22m[90m (173)[39m
-[2m   Start at [22m 23:18:40
-[2m   Duration [22m 24.19s[2m (transform 502ms, setup 71ms, import 2.69s, tests 18.86s, environment 1ms)[22m
+[2m   Start at [22m 00:44:57
+[2m   Duration [22m 16.80s[2m (transform 383ms, setup 72ms, import 1.21s, tests 13.30s, environment 1ms)[22m
 

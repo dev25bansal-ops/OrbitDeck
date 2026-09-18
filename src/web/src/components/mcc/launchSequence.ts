@@ -157,10 +157,13 @@ export function countdownController(
 
 // ── display helper ──────────────────────────────────────────────────────────
 
-/** Milestone stamp in console style: "T-MM:SS" / "T+MM:SS" (total minutes). */
+/** Milestone stamp in console style: "T-MM:SS" / "T+MM:SS" (total minutes).
+ *  M11 NIT-2 fix: the liftoff node (exactly 0) is neither T- nor T+ — it
+ *  renders the classic "TLO" stamp instead of the ambiguous "T-00:00". */
 export function formatOffsetLabel(tOffsetS: number): string {
+  if (Math.floor(Math.abs(tOffsetS)) === 0) return 'TLO';
   const t = Math.floor(Math.abs(tOffsetS));
   const mm = String(Math.floor(t / 60)).padStart(2, '0');
   const ss = String(t % 60).padStart(2, '0');
-  return `${tOffsetS <= 0 ? 'T-' : 'T+'}${mm}:${ss}`;
+  return `${tOffsetS < 0 ? 'T-' : 'T+'}${mm}:${ss}`;
 }

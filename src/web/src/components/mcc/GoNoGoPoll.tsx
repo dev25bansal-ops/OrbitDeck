@@ -9,10 +9,9 @@
  * NOGO throws up a flashing red banner and holds the round; clicking a row
  * cycles its answer GO→NOGO→STANDBY so a human FLIGHT can override the sim.
  *
- * The roster is injected via the `consoles` prop (defaults to this module's
- * own DEFAULT_POLL_CONSOLES — deliberately NOT imported from
- * components/mcc/consolePositions, which another package owns and may not
- * exist yet).
+ * The roster is injected via the `consoles` prop (defaults to
+ * DEFAULT_POLL_CONSOLES, derived from the single consolePositions roster —
+ * M11 NIT-3 fix: one source of truth for the six flight consoles).
  */
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Play, Square } from 'lucide-react';
@@ -23,16 +22,16 @@ import {
   type PollConsole,
   type PollResponse,
 } from '../../state/pollSequencer';
+import { CONSOLE_POSITIONS } from './consolePositions';
 
-/** Default MCC roster used when no `consoles` prop is supplied. */
-export const DEFAULT_POLL_CONSOLES: PollConsole[] = [
-  { id: 'flight', callsign: 'FLIGHT', role: 'Flight Director' },
-  { id: 'gnc', callsign: 'GNC', role: 'Guidance & Control' },
-  { id: 'eps', callsign: 'EPS', role: 'Electrical Power' },
-  { id: 'ttc', callsign: 'TTC', role: 'Tracking & Command' },
-  { id: 'comms', callsign: 'COMMS', role: 'Communications' },
-  { id: 'science', callsign: 'SCIENCE', role: 'Payload Operations' },
-];
+/** Default MCC roster used when no `consoles` prop is supplied. Derived from
+ *  CONSOLE_POSITIONS (id lower-cased for the poll store's key space, callsign
+ *  and role = the position's full console title). Exported name kept stable. */
+export const DEFAULT_POLL_CONSOLES: PollConsole[] = CONSOLE_POSITIONS.map((p) => ({
+  id: p.id.toLowerCase(),
+  callsign: p.callsign,
+  role: p.title,
+}));
 
 /** Simulated-poll driver cadence (the per-console delays gate the answers). */
 const DRIVER_INTERVAL_MS = 200;

@@ -127,9 +127,15 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
   const visible = useMemo(() => sortForDisplay(alarms), [alarms]);
 
   // T+ epoch anchor: first (earliest) alarm of the run; sticky — never drifts
-  // forward as old alarms clear.
+  // forward as old alarms clear. M11 NIT-1 fix: the sticky-epoch fold lives
+  // in a useMemo keyed on `alarms` (recomputed only on real alarm changes)
+  // instead of mutating a ref unconditionally during every render pass.
   const epochRef = useRef<number | null>(null);
-  epochRef.current = missionEpochFor(alarms, epochRef.current);
+  const epochMs = useMemo(() => {
+    const next = missionEpochFor(alarms, epochRef.current);
+    epochRef.current = next;
+    return next;
+  }, [alarms]);
 
   // Bell mute (mirrors the mccTones singleton so header/panel stay in sync).
   const [muted, setMuted] = useState<boolean>(mccTones.isMuted());
@@ -256,7 +262,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         ) : (
           <ul className="space-y-1">
             {visible.map((a) => (
-              <AlarmRow key={a.id} alarm={a} epochMs={epochRef.current} onAck={ackId} />
+              <AlarmRow key={a.id} alarm={a} epochMs={epochMs} onAck={ackId} />
             ))}
           </ul>
         )}

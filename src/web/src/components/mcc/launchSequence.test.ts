@@ -177,7 +177,8 @@ describe('formatOffsetLabel', () => {
   it('renders T-/T+ stamps with total minutes', () => {
     expect(formatOffsetLabel(-600)).toBe('T-10:00');
     expect(formatOffsetLabel(-15)).toBe('T-00:15');
-    expect(formatOffsetLabel(0)).toBe('T-00:00');
+    // M11 NIT-2: the liftoff node is neither T- nor T+ — it stamps "TLO".
+    expect(formatOffsetLabel(0)).toBe('TLO');
     expect(formatOffsetLabel(152)).toBe('T+02:32');
     expect(formatOffsetLabel(3600)).toBe('T+60:00');
   });

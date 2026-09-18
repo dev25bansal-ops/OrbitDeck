@@ -4,35 +4,17 @@ Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
 
 [1m[30m[46m RUN [49m[39m[22m [36mv4.1.11 [39m[90mD:/OrbitDeck/src/web[39m
 
- [32m✓[39m tests/unit/determinismRun.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 158[2mms[22m[39m
- [32m✓[39m tests/unit/proceduralTextures.test.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 209[2mms[22m[39m
- [32m✓[39m tests/unit/scenarioPacksWeb.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 257[2mms[22m[39m
- [32m✓[39m src/utils/passLut.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 45[2mms[22m[39m
- [32m✓[39m tests/unit/groundPassPlanner.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 56[2mms[22m[39m
- [32m✓[39m tests/unit/physicsEngine.test.ts [2m([22m[2m26 tests[22m[2m)[22m[33m 349[2mms[22m[39m
- [32m✓[39m src/components/mcc/groundWallMath.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 34[2mms[22m[39m
- [32m✓[39m tests/unit/twinStoreRoom.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 94[2mms[22m[39m
-stderr | tests/unit/3dScene.test.ts
-THREE.WARNING: Multiple instances of Three.js being imported.
-
- [32m✓[39m tests/unit/twinTransport.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 105[2mms[22m[39m
- [32m✓[39m tests/unit/rulebookCommands.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 72[2mms[22m[39m
- [32m✓[39m tests/unit/packFlightTest.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 124[2mms[22m[39m
-stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > without an injected evaluator (and no Worker in jsdom), results are z-score fallback, NEVER onnx
-[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
-
-stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > initialize() builds honest pending statuses that never claim ONNX before sessionInfo
-[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
-
-stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > injected evaluator upgrades the status to onnx-isolation-forest (the test stand-in for a live worker session)
-[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
-
-stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > a broken model falls back to z-score for THAT subsystem only (per-item batch isolation)
-[MLAnomalyDetector] PERF-02: worker session unavailable for SENSOR_SOLAR (inference worker unavailable) — statistical z-score fallback serves this subsystem
-
- [32m✓[39m tests/unit/mlAnomalyDetectorService.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 33[2mms[22m[39m
- [32m✓[39m src/state/pollSequencer.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 26[2mms[22m[39m
- [32m✓[39m src/components/mcc/stripMath.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m tests/unit/twinTransport.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 95[2mms[22m[39m
+ [32m✓[39m tests/unit/physicsEngine.test.ts [2m([22m[2m26 tests[22m[2m)[22m[33m 411[2mms[22m[39m
+ [32m✓[39m tests/unit/scenarioPacksWeb.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 316[2mms[22m[39m
+ [32m✓[39m tests/unit/determinismRun.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 525[2mms[22m[39m
+     [33m[2m✓[22m[39m three independent runs produce identical per-tick telemetry hashes [33m 488[2mms[22m[39m
+ [32m✓[39m tests/unit/packFlightTest.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 241[2mms[22m[39m
+ [32m✓[39m tests/unit/groundPassPlanner.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 75[2mms[22m[39m
+ [32m✓[39m src/state/pollSequencer.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32m✓[39m tests/unit/proceduralTextures.test.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 192[2mms[22m[39m
+ [32m✓[39m tests/unit/physicsGolden.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 1073[2mms[22m[39m
+     [33m[2m✓[22m[39m 200-tick nominal run: finite telemetry, nominal RW currents, 20 s mission clock, monotonic westward ground track [33m 1061[2mms[22m[39m
 [90mstdout[2m | tests/unit/campaignOrchestrator.test.ts[2m > [22m[2mclearCampaignFDIRTiming cross-campaign leak guard (REVIEW-3)[2m > [22m[2ma timing reported under campaign A is not consumed after loadCampaign(B)
 [22m[39m[Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
 [Campaign] Loaded test-campaign: 1 scenarios, Test Campaign
@@ -111,48 +93,68 @@ stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only infer
 [22m[39m[Campaign] Loaded test-campaign: 2 scenarios, Test Campaign
 [Campaign] Started
 
- [32m✓[39m tests/unit/voiceIO.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 40[2mms[22m[39m
- [32m✓[39m tests/unit/campaignOrchestrator.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 33[2mms[22m[39m
- [32m✓[39m tests/unit/physicsGolden.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 1054[2mms[22m[39m
-     [33m[2m✓[22m[39m 200-tick nominal run: finite telemetry, nominal RW currents, 20 s mission clock, monotonic westward ground track [33m 1040[2mms[22m[39m
+ [32m✓[39m tests/unit/campaignOrchestrator.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 36[2mms[22m[39m
+ [32m✓[39m src/utils/passLut.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 67[2mms[22m[39m
+stderr | tests/unit/3dScene.test.ts
+THREE.WARNING: Multiple instances of Three.js being imported.
+
+ [32m✓[39m tests/unit/voiceIO.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > without an injected evaluator (and no Worker in jsdom), results are z-score fallback, NEVER onnx
+[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > initialize() builds honest pending statuses that never claim ONNX before sessionInfo
+[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > injected evaluator upgrades the status to onnx-isolation-forest (the test stand-in for a live worker session)
+[MLAnomalyDetector] PERF-02: worker session unavailable for ADCS (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+stderr | tests/unit/mlAnomalyDetectorService.test.ts > PERF-02 worker-only inference > a broken model falls back to z-score for THAT subsystem only (per-item batch isolation)
+[MLAnomalyDetector] PERF-02: worker session unavailable for SENSOR_SOLAR (inference worker unavailable) — statistical z-score fallback serves this subsystem
+
+ [32m✓[39m src/utils/mccTrack.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m tests/unit/mlAnomalyDetectorService.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m tests/unit/scenarioLibrary.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/components/mcc/stripMath.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/unit/qualityTiers.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m tests/unit/twinStoreRoom.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 130[2mms[22m[39m
+ [32m✓[39m tests/unit/telemetryStore.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/unit/saraswatiToolUseService.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/unit/scenarioYamlCompiler.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/components/mcc/groundWallMath.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m tests/unit/scenarioLoader.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m tests/unit/rulebookCommands.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32m✓[39m tests/unit/twinStore.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 53[2mms[22m[39m
+ [32m✓[39m tests/unit/branchSimulator.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 1986[2mms[22m[39m
+     [33m[2m✓[22m[39m a valid pinned epoch produces a real eclipse cycle in the branch (never perpetual sun) [33m 1704[2mms[22m[39m
+ [32m✓[39m tests/unit/3dScene.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 48[2mms[22m[39m
+ [32m✓[39m src/components/mcc/voiceLoopLogic.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/components/mcc/consolePositions.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/state/missionClock.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m src/components/mcc/launchSequence.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 12[2mms[22m[39m
 stderr | tests/unit/federatedLearningService.test.ts > privacy documentation (WEB-B15) > rejects windows below 50 samples
 [Federated] Need 50+ samples, have 49 — skipping
 
  [32m✓[39m tests/unit/federatedLearningService.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 12[2mms[22m[39m
- [32m✓[39m src/state/missionClock.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 19[2mms[22m[39m
- [32m✓[39m src/components/mcc/consolePositions.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 12[2mms[22m[39m
- [32m✓[39m tests/unit/qualityTiers.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 23[2mms[22m[39m
- [32m✓[39m tests/unit/scenarioLoader.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 32[2mms[22m[39m
- [32m✓[39m tests/unit/scenarioYamlCompiler.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 15[2mms[22m[39m
- [32m✓[39m tests/unit/scenarioLibrary.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 15[2mms[22m[39m
- [32m✓[39m tests/unit/twinStore.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 37[2mms[22m[39m
- [32m✓[39m tests/unit/branchSimulator.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 1764[2mms[22m[39m
-     [33m[2m✓[22m[39m a valid pinned epoch produces a real eclipse cycle in the branch (never perpetual sun) [33m 1507[2mms[22m[39m
- [32m✓[39m tests/unit/saraswatiToolUseService.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 8[2mms[22m[39m
- [32m✓[39m tests/unit/3dScene.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 39[2mms[22m[39m
- [32m✓[39m src/components/mcc/voiceLoopLogic.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 10[2mms[22m[39m
- [32m✓[39m src/components/mcc/launchSequence.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 5[2mms[22m[39m
- [32m✓[39m tests/unit/certificateHash.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
- [32m✓[39m tests/unit/telemetryStore.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/unit/telemetryRingBuffer.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/components/mcc/alarmLogic.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/unit/liveTelemetryService.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 6[2mms[22m[39m
  [32m✓[39m tests/unit/audioWebxrLogic.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 5[2mms[22m[39m
- [32m✓[39m src/components/mcc/alarmLogic.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 5[2mms[22m[39m
- [32m✓[39m tests/unit/faultRouting.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 5[2mms[22m[39m
- [32m✓[39m tests/unit/federatedRounds.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 4[2mms[22m[39m
- [32m✓[39m tests/unit/telemetryRingBuffer.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 9[2mms[22m[39m
- [32m✓[39m tests/unit/groundTrack.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
- [32m✓[39m tests/unit/liveTelemetryService.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 4[2mms[22m[39m
- [32m✓[39m tests/unit/ccsdsSequence.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 2[2mms[22m[39m
- [32m✓[39m tests/unit/orbitPropagator.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/unit/groundTrack.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/unit/certificateHash.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/unit/orbitPropagator.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/unit/federatedRounds.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/unit/faultRouting.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m tests/unit/ccsds.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
 stderr | tests/unit/gltfPipeline.test.ts
 THREE.WARNING: Multiple instances of Three.js being imported.
 
- [32m✓[39m tests/unit/ccsds.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
  [32m✓[39m tests/unit/aarObservations.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/unit/ccsdsSequence.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
  [32m✓[39m tests/unit/telemetryCsv.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 2[2mms[22m[39m
- [32m✓[39m tests/unit/gltfPipeline.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m tests/unit/gltfPipeline.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 6[2mms[22m[39m
 
-[2m Test Files [22m [1m[32m45 passed[39m[22m[90m (45)[39m
-[2m      Tests [22m [1m[32m530 passed[39m[22m[90m (530)[39m
-[2m   Start at [22m 23:16:12
-[2m   Duration [22m 9.85s[2m (transform 2.55s, setup 26.40s, import 8.36s, tests 4.77s, environment 157.12s)[22m
+[2m Test Files [22m [1m[32m46 passed[39m[22m[90m (46)[39m
+[2m      Tests [22m [1m[32m541 passed[39m[22m[90m (541)[39m
+[2m   Start at [22m 00:44:17
+[2m   Duration [22m 11.10s[2m (transform 2.88s, setup 29.66s, import 9.21s, tests 5.73s, environment 186.10s)[22m
 
