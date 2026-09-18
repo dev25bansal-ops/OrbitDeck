@@ -10,7 +10,7 @@
  * Pure layout: no business logic, no twinStore writes. Rendered by App when
  * viewMode === 'mcc' (deep link ?view=mcc&console=eps).
  */
-import React, { Suspense } from 'react';
+import React, { Suspense, useState } from 'react';
 import {
   CONSOLE_POSITIONS,
   getConsolePosition,
@@ -19,6 +19,12 @@ import {
 import { ConsoleLayout } from './ConsoleLayout';
 import { LaunchSequencer } from './LaunchSequencer';
 import { GoNoGoPoll } from './GoNoGoPoll';
+
+// W4B: OS-like floating-window mode (draggable/snap/z-order + taskbar).
+// Lazy so the docked default pays nothing for the window chrome.
+const WindowManagerShell = React.lazy(() =>
+  import('./WindowManagerShell').then((m) => ({ default: m.WindowManagerShell })),
+);
 
 // M09 ships alongside this integration; guard the import so the workspace
 // renders an honest OFFLINE tile if the module is absent (same pattern the
@@ -48,6 +54,26 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
   onPosition,
   className = '',
 }) => {
+  // W4 integration: DOCKED (fixed grid, default) ⇄ WINDOWS (floating OS-like
+  // manager). Choice persists across reloads; both modes share the position.
+  const [wmMode, setWmMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('orbitdeck.wmMode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleWmMode = () => {
+    setWmMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('orbitdeck.wmMode', next ? '1' : '0');
+      } catch {
+        /* jsdom/private mode — in-session only */
+      }
+      return next;
+    });
+  };
   const active = getConsolePosition(position);
   return (
     <main
@@ -81,27 +107,56 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             </button>
           );
         })}
-        <span className="ml-auto text-[10px] uppercase tracking-wider text-mcc-dim font-mono hidden xl:inline">
+        <span className="ml-auto text-[10px] uppercase tracking-wider text-mcc-dim font-mono hidden xl:inline mr-2">
           {active ? `CONSOLE ${active.callsign} — ${active.title}` : 'CONSOLE —'}
         </span>
-      </div>
-
-      <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
-        <section className="col-span-12 xl:col-span-8 min-h-0" aria-label="Console position panels">
-          <ConsoleLayout position={position} className="h-full" />
-        </section>
-
-        <aside
-          className="col-span-12 xl:col-span-4 min-h-0 flex flex-col gap-3 overflow-y-auto pr-0.5"
-          aria-label="Flight director rail"
+        {/* W4: docked grid ⇄ floating window manager */}
+        <button
+          onClick={toggleWmMode}
+          aria-pressed={wmMode}
+          aria-label={wmMode ? 'Switch to docked console layout' : 'Switch to floating window layout'}
+          data-testid="wm-mode-toggle"
+          title="Toggle between the fixed console grid and draggable, snappable MCC windows (layout saved per console position)"
+          className={`px-3 py-1 rounded-lg border text-[11px] font-mono tracking-wider transition shrink-0 ${
+            wmMode
+              ? 'bg-mcc-info text-black border-mcc-info font-bold'
+              : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2'
+          }`}
         >
-          <LaunchSequencer className="shrink-0" />
-          <GoNoGoPoll label="FLIGHT READINESS" className="shrink-0" />
-          <Suspense fallback={<VoiceLoopOffline />}>
-            <VoiceLoop compact className="shrink-0" />
-          </Suspense>
-        </aside>
+          {wmMode ? '▣ WINDOWS' : '▦ DOCKED'}
+        </button>
       </div>
+
+      {wmMode ? (
+        <div className="flex-1 min-h-0" data-testid="mcc-window-mode">
+          <React.Suspense
+            fallback={
+              <div className="h-full flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
+                Starting window manager…
+              </div>
+            }
+          >
+            <WindowManagerShell positionId={position} className="h-full" />
+          </React.Suspense>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
+          <section className="col-span-12 xl:col-span-8 min-h-0" aria-label="Console position panels">
+            <ConsoleLayout position={position} className="h-full" />
+          </section>
+
+          <aside
+            className="col-span-12 xl:col-span-4 min-h-0 flex flex-col gap-3 overflow-y-auto pr-0.5"
+            aria-label="Flight director rail"
+          >
+            <LaunchSequencer className="shrink-0" />
+            <GoNoGoPoll label="FLIGHT READINESS" className="shrink-0" />
+            <Suspense fallback={<VoiceLoopOffline />}>
+              <VoiceLoop compact className="shrink-0" />
+            </Suspense>
+          </aside>
+        </div>
+      )}
     </main>
   );
 };

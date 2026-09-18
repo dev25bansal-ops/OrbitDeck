@@ -5,6 +5,12 @@
  * longitudeDeg, latitudeDeg, inclinationDeg, orbitalPeriodMin), so the tests
  * build a minimal cast state instead of a full twin frame.
  *
+ * W4D (2026-09-19) extends the suite with the SGP4 path: a real public ISS
+ * TLE must yield ≥10 samples anchored on the frame clock with sane
+ * lat/lon bounds, a model without TLE keeps producing the legacy 46-sample
+ * circular track, and a garbage TLE must fall back to the model without
+ * throwing. sgp4TrackAvailable/getTrackSource label the source.
+ *
  * Covered: sample count for the default span/step (±45 min @ 2 min → 46) and
  * custom windows, longitude normalisation to [-180, 180], strictly monotonic
  * tMs, latitude bounded by ±inclination, and the "spacecraft now" sample
@@ -13,23 +19,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { SatelliteState } from '../types/satellite';
-import { deriveTrackSamples } from './mccTrack';
+import { deriveTrackSamples, getTrackSource, sgp4TrackAvailable } from './mccTrack';
 import { groundTrackLatitudeDeg } from './groundTrack';
 
 /** Minimal orbit-bearing state — only the fields deriveTrackSamples reads. */
-const orbitState = (
-  over: Partial<
-    Pick<
-      SatelliteState,
-      | 'timestamp'
-      | 'missionTimeSeconds'
-      | 'longitudeDeg'
-      | 'latitudeDeg'
-      | 'inclinationDeg'
-      | 'orbitalPeriodMin'
-    >
-  > = {},
-): SatelliteState =>
+const orbitState = (over: Partial<SatelliteState> = {}): SatelliteState =>
   ({
     timestamp: 1_700_000_000_000,
     missionTimeSeconds: 1_234.5,
@@ -39,6 +33,13 @@ const orbitState = (
     orbitalPeriodMin: 95.2,
     ...over,
   }) as unknown as SatelliteState;
+
+/** Spacecraft model carrying the given TLE pair (other fields irrelevant). */
+const tleModel = (
+  tleLine1: string,
+  tleLine2: string,
+): SatelliteState['spacecraftModel'] =>
+  ({ id: 'tle-test', name: 'TLE Test Sat', tleLine1, tleLine2 }) as unknown as SatelliteState['spacecraftModel'];
 
 describe('deriveTrackSamples — sampling window', () => {
   it('default span/step (±45 min @ 2 min) yields 46 samples', () => {
@@ -137,6 +138,74 @@ describe('deriveTrackSamples — spacecraft "now" sample (m = 0)', () => {
       let delta = s[i]!.lonDeg - s[i - 1]!.lonDeg;
       if (delta < -180) delta += 360;
       expect(delta).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('deriveTrackSamples — W4D SGP4 path', () => {
+  // Real public ISS TLE (the canonical satellite.js README example; epoch
+  // 2008-09-20.5178 → frame clock anchored ~12:00 UTC that day so the
+  // ±45 min sampling window sits within hours of the TLE epoch).
+  const ISS_LINE1 = '25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927';
+  const ISS_LINE2 = '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.4981554441302';
+  const ISS_FRAME_MS = 1_221_912_000_000; // 2008-09-20T12:00:00Z
+
+  const issState = () =>
+    orbitState({
+      timestamp: ISS_FRAME_MS,
+      spacecraftModel: tleModel(`1 ${ISS_LINE1}`, ISS_LINE2),
+    });
+
+  it('sgp4TrackAvailable / getTrackSource report SGP4 for a real TLE', () => {
+    expect(sgp4TrackAvailable(issState())).toBe(true);
+    expect(getTrackSource(issState())).toBe('SGP4');
+  });
+
+  it('yields ≥10 samples bounded by sane lat/lon with monotonic tMs', () => {
+    const s = deriveTrackSamples(issState());
+    expect(s.length).toBeGreaterThanOrEqual(10);
+    expect(s.length).toBe(46); // full ±45 min @ 2 min grid propagates cleanly
+    for (const x of s) {
+      expect(x.latDeg).toBeGreaterThanOrEqual(-85); // ISS incl 51.6° ⊂ ±85
+      expect(x.latDeg).toBeLessThanOrEqual(85);
+      expect(x.lonDeg).toBeGreaterThanOrEqual(-180);
+      expect(x.lonDeg).toBeLessThanOrEqual(180);
+    }
+    for (let i = 1; i < s.length; i++) {
+      expect(s[i]!.tMs).toBeGreaterThan(s[i - 1]!.tMs);
+    }
+  });
+
+  it('anchors samples on the frame clock (tMs = timestamp ± span)', () => {
+    const s = deriveTrackSamples(issState(), 10, 5);
+    expect(s.map((x) => x.tMs)).toEqual([
+      ISS_FRAME_MS - 10 * 60_000,
+      ISS_FRAME_MS - 5 * 60_000,
+      ISS_FRAME_MS,
+      ISS_FRAME_MS + 5 * 60_000,
+      ISS_FRAME_MS + 10 * 60_000,
+    ]);
+  });
+
+  it('a spacecraft model without TLE still yields the 46-sample model track', () => {
+    const s = orbitState({
+      spacecraftModel: { id: 'no-tle', name: 'No TLE Sat' } as unknown as SatelliteState['spacecraftModel'],
+    });
+    expect(sgp4TrackAvailable(s)).toBe(false);
+    expect(getTrackSource(s)).toBe('MODEL');
+    expect(deriveTrackSamples(s)).toHaveLength(46);
+  });
+
+  it('a garbage TLE falls back to the model path without throwing', () => {
+    const s = orbitState({ spacecraftModel: tleModel('1 GARBAGE', '2 GARBAGE') });
+    expect(() => deriveTrackSamples(s)).not.toThrow();
+    expect(sgp4TrackAvailable(s)).toBe(false);
+    expect(getTrackSource(s)).toBe('MODEL');
+    const track = deriveTrackSamples(s);
+    expect(track).toHaveLength(46);
+    for (const x of track) {
+      expect(Number.isFinite(x.latDeg)).toBe(true);
+      expect(Number.isFinite(x.lonDeg)).toBe(true);
     }
   });
 });

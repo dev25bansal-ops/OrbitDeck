@@ -2,22 +2,80 @@
  * M10 (2026-09-18): mccTrack — shared live ground-track derivation for the
  * MCC map tiles (ConsoleLayout 'map' kind + VideoWall ground-track slot).
  *
- * Same circular-orbit model the legacy 2D map falls back to (±span @ step
- * minutes, correct latitude via groundTrackLatitudeDeg, longitude drift from
- * the Earth-rotation difference), emitted in the GroundTrackSample shape the
- * M05a pass-LUT and M05b wall consume. Honest model track — NOT SGP4; the
- * TLE-driven polyline stays in OrbitGroundTrackMap where the propagator is
- * already memoized per 10 s window.
+ * W4D (2026-09-19): when the active spacecraft model carries a TLE
+ * (tleLine1 + tleLine2), the track is now derived with real SGP4 through
+ * OrbitPropagator — matching how OrbitGroundTrackMap propagates — and only
+ * falls back to the honest circular-orbit model (unchanged, byte-compatible)
+ * when no TLE is present or SGP4 yields fewer than SGP4_MIN_SAMPLES valid
+ * points across the window (e.g. a garbage/expired TLE that the propagator
+ * rejects).
+ *
+ * Epoch anchoring: SGP4 samples are stamped at tMs = state.timestamp +
+ * m * 60_000. state.timestamp is the epoch-ms of the newest twin frame — the
+ * twin's own clock — so the derived track stays coherent with the live
+ * marker the tiles render from that same frame. This deliberately avoids the
+ * wall-clock mixing that made the legacy OrbitGroundTrackMap polyline slide
+ * (see the missionStartMs anchor caveat there).
  */
 import type { SatelliteState } from '../types/satellite';
+import { OrbitPropagator } from '../sim/orbitPropagator';
 import type { GroundTrackSample } from './passLut';
 import { groundTrackLatitudeDeg } from './groundTrack';
 
-/** Sample the circular-orbit ground track around "now". */
-export function deriveTrackSamples(
+/** Which derivation produced the track — surfaced by tiles as "SGP4 / MODEL". */
+export type TrackSource = 'SGP4' | 'MODEL';
+
+/** Minimum valid SGP4 points across the window before we trust the track. */
+const SGP4_MIN_SAMPLES = 10;
+
+/** Non-empty TLE pair on the active spacecraft model, if any. */
+function tleLines(state: SatelliteState): [string, string] | null {
+  const m = state.spacecraftModel as { tleLine1?: string; tleLine2?: string } | undefined;
+  const line1 = m?.tleLine1?.trim();
+  const line2 = m?.tleLine2?.trim();
+  return line1 && line2 ? [line1, line2] : null;
+}
+
+/**
+ * SGP4 samples ±spanMin around the frame clock at stepMin intervals, or null
+ * when unavailable (no TLE, propagator throw, or too few finite points).
+ */
+function sgp4TrackSamples(
   state: SatelliteState,
-  spanMin = 45,
-  stepMin = 2,
+  spanMin: number,
+  stepMin: number,
+): GroundTrackSample[] | null {
+  const lines = tleLines(state);
+  if (!lines) return null;
+  try {
+    const prop = new OrbitPropagator(lines[0], lines[1]);
+    const out: GroundTrackSample[] = [];
+    for (let m = -spanMin; m <= spanMin; m += stepMin) {
+      const tMs = state.timestamp + m * 60_000;
+      const pos = prop.propagate(new Date(tMs));
+      if (!pos || !Number.isFinite(pos.latitudeDeg) || !Number.isFinite(pos.longitudeDeg)) {
+        continue;
+      }
+      // OrbitPropagator normalises longitude to [0, 360); GroundTrackSample
+      // speaks [-180, 180].
+      out.push({
+        tMs,
+        latDeg: pos.latitudeDeg,
+        lonDeg: pos.longitudeDeg > 180 ? pos.longitudeDeg - 360 : pos.longitudeDeg,
+      });
+    }
+    return out.length >= SGP4_MIN_SAMPLES ? out : null;
+  } catch {
+    // Malformed TLE rejected by the propagator — caller falls back to model.
+    return null;
+  }
+}
+
+/** Honest circular-orbit model track (legacy path, kept byte-compatible). */
+function modelTrackSamples(
+  state: SatelliteState,
+  spanMin: number,
+  stepMin: number,
 ): GroundTrackSample[] {
   const out: GroundTrackSample[] = [];
   const periodMin = state.orbitalPeriodMin || 95.2;
@@ -35,6 +93,41 @@ export function deriveTrackSamples(
     });
   }
   return out;
+}
+
+/**
+ * Sample the live ground track around "now": real SGP4 when the spacecraft
+ * model carries a usable TLE, otherwise the circular-orbit model. Signature
+ * and model-path output are unchanged from M10 for existing callers/tests.
+ */
+export function deriveTrackSamples(
+  state: SatelliteState,
+  spanMin = 45,
+  stepMin = 2,
+): GroundTrackSample[] {
+  return sgp4TrackSamples(state, spanMin, stepMin) ?? modelTrackSamples(state, spanMin, stepMin);
+}
+
+/**
+ * True when a SGP4 track is available for this state: the model carries a
+ * non-empty TLE pair AND the propagator produces a finite position at the
+ * frame clock. Cheap single-propagation probe; the UI pairs this with
+ * getTrackSource to label tiles "SGP4 / MODEL".
+ */
+export function sgp4TrackAvailable(state: SatelliteState): boolean {
+  const lines = tleLines(state);
+  if (!lines) return false;
+  try {
+    const pos = new OrbitPropagator(lines[0], lines[1]).propagate(new Date(state.timestamp));
+    return !!pos && Number.isFinite(pos.latitudeDeg) && Number.isFinite(pos.longitudeDeg);
+  } catch {
+    return false;
+  }
+}
+
+/** Companion to deriveTrackSamples: which source its output came from. */
+export function getTrackSource(state: SatelliteState): TrackSource {
+  return sgp4TrackAvailable(state) ? 'SGP4' : 'MODEL';
 }
 
 export default deriveTrackSamples;

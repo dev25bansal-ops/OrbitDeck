@@ -116,6 +116,14 @@ software, and every run is measured and reviewed.
   with scripted ISRO callouts and 30 s PTT cutoff
   (`components/mcc/VoiceLoop`), and a video-wall big-screen mode
   (`?view=wall`). Deep links: `?view=mcc&console=eps`, `?view=wall`.
+  Wave 4 adds an OS-like WINDOW MODE in the MCC workspace (▣ WINDOWS toggle):
+  draggable/resizable/snappable (left/right/maximize) floating console windows
+  with z-order focus, minimize-to-taskbar, a START panel menu, and per-seat
+  layouts persisted to localStorage (`state/windowManager.ts`,
+  `components/mcc/WindowManagerShell.tsx`) — plus a NASA-TCC-style telecommand
+  console with Tab completion over the shared flight-command vocabulary
+  (`components/mcc/CommandConsole.tsx`) and SGP4-driven ground tracks when the
+  selected bus carries a TLE (`utils/mccTrack.ts`).
   Fleet ledger: [`MCC_FLEET.md`](MCC_FLEET.md).
 - Tests: web unit suite (vitest, 36 files), server unit/integration suite (vitest,
   16 files), 2 Playwright E2E

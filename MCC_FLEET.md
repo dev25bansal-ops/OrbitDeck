@@ -65,11 +65,33 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 | M12 | Ledger + README feature update | orchestrator | MCC_FLEET.md, README.md | DONE |
 | M13 | Obsidian vault organization (OrbitDeckVault hub/index/session note) | librarian | OrbitDeckVault/*.md | DONE (798f558) — Home/Index rebuilt, 0 broken links; + moc: 5 MOCs, Archive Manifest (798f558) |
 | M14 | 24/7 continuous-build automation (hourly gate sweep + checkpoint commits) | orchestrator | docs/continuous-build/ (runtime) | DONE — automation `orbitdeck-24-7-continuous-build`, FREQ=HOURLY, ACTIVE |
+| W4A | Window-manager core (pure ops + store + persistence) | kernel | state/windowManager.ts + test (50 tests) | DONE |
+| W4B | Window chrome + shell + taskbar + panel registry | frame | windowUiMath.ts(+test 29), panelRegistry.ts, WindowFrame.tsx, WindowManagerShell.tsx | DONE |
+| W4C | TCC telecommand console (shared vocabulary, Tab completion) | cmd | commandConsoleLogic.ts(+test 28), CommandConsole.tsx | DONE |
+| W4D | SGP4 ground-track path + source label | orbit | utils/mccTrack.ts + test (14) | DONE |
+| W4E | Integration: DOCKED⇄WINDOWS toggle, live ground-wall window | orchestrator | MccWorkspace.tsx, panelRegistry.ts | DONE — gates: tsc 0, 653/653 (49 files), build 308.86 KB |
 
 ## Wave plan
 - Wave 1 (parallel): M01, M02, M04, M05a, M08 — foundations, disjoint files.
 - Wave 2 (parallel): M03, M05b, M06, M07 — build on wave-1 modules.
 - Wave 3: M09, then orchestrator integration (M10), review (M11), docs (M12).
+- Wave 4 (parallel): W4A wm-core (kernel), W4B wm-ui (frame), W4C command
+  console (cmd), W4D SGP4 track (orbit); then orchestrator integrates
+  MccWorkspace v2 = OS-like floating/snap windows + taskbar.
+
+### W4A contract — windowManager API (wm-ui MUST consume exactly this)
+```ts
+interface WinRect { x; y; w; h }                       // px within viewport
+interface WindowState { id; panel; title; rect; z; minimized; maximized; restoreRect? }
+interface WindowLayout { windows: WindowState[]; nextZ: number }
+// pure ops (all return NEW layout, no mutation):
+openWindow(l, {panel,title,rect}) · closeWindow(l,id) · focusWindow(l,id)
+moveWindow(l,id,x,y) · resizeWindow(l,id,rect) · toggleMaximize(l,id,viewport)
+toggleMinimize(l,id) · snapZoneFor(rect,viewport)→'left'|'right'|'top'|null
+applySnap(l,id,zone,viewport) · cascadeRect(existing,viewport)
+// singleton store (twinStore pattern): getSnapshot/subscribe, same actions,
+// serialize/deserialize for localStorage persistence (key per console position)
+```
 
 ## Log
 - 2026-09-18 M00 DONE — .git object store was corrupt (all commits missing);

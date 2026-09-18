@@ -1,0 +1,315 @@
+/**
+ * W4B (2026-09-19): WindowManagerShell — the OS-like desktop for one console
+ * position: a measured canvas of floating WindowFrames + a bottom taskbar.
+ *
+ * Responsibilities:
+ *  - ResizeObserver → viewport px → windowManager.setViewport (snap zones and
+ *    maximize are viewport-relative); client→canvas-local math via the
+ *    canvas getBoundingClientRect is implicit: frames read win.rect (already
+ *    canvas-local) and deltas only, so no absolute conversion is needed.
+ *  - Store snapshot → windows (minimized ones render in the taskbar only).
+ *  - Per-position DEFAULT window layouts (hardcoded below), restored from
+ *    localStorage on mount, else seeded; RESET LAYOUT clears + re-seeds.
+ *  - Debounced (500 ms) saveToStorage on every layout change.
+ *  - Taskbar: START-style pop-out panel menu (OPEN: ALARM/…/STRIPS via
+ *    cascadeRect + openWindow), one chip per window (z-ordered, click =
+ *    focus / restore-if-minimized, × = close).
+ *
+ * All state mutations go through the W4A windowManager singleton contract.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  cascadeRect,
+  windowManager,
+  type Viewport,
+} from '../../state/windowManager';
+import { PANEL_REGISTRY } from './panelRegistry';
+import { WindowFrame } from './WindowFrame';
+import { orderWindowsByZ, topmostWindowId } from './windowUiMath';
+
+export interface WindowManagerShellProps {
+  /** Console position ('FLIGHT' | 'GNC' | …, case-insensitive): picks the
+   *  default layout and the localStorage key. */
+  positionId: string;
+  className?: string;
+}
+
+// ── default layouts ──────────────────────────────────────────────────────────
+
+interface DefaultWindowSpec {
+  panel: string;
+  x: number;
+  y: number;
+  /** Override the registry default size (both or neither). */
+  w?: number;
+  h?: number;
+}
+
+const DEFAULTS: Record<string, readonly DefaultWindowSpec[]> = {
+  FLIGHT: [
+    { panel: 'ground-wall', x: 16, y: 16, w: 640, h: 400 },
+    { panel: 'master-alarm', x: 672, y: 16, w: 400, h: 320 },
+    { panel: 'telemetry-strips', x: 672, y: 352, w: 400, h: 372 },
+    { panel: 'poll', x: 16, y: 432, w: 470, h: 320 },
+  ],
+  GNC: [
+    { panel: 'master-alarm', x: 16, y: 16, w: 420, h: 320 },
+    { panel: 'sequencer', x: 452, y: 16, w: 360, h: 420 },
+    { panel: 'telemetry-strips', x: 16, y: 352, w: 420, h: 400 },
+  ],
+  EPS: [
+    { panel: 'telemetry-strips', x: 16, y: 16, w: 420, h: 470 },
+    { panel: 'master-alarm', x: 452, y: 16, w: 420, h: 320 },
+    { panel: 'voice-loop', x: 452, y: 352, w: 420, h: 300 },
+  ],
+  TTC: [
+    { panel: 'ground-wall', x: 16, y: 16, w: 620, h: 400 },
+    { panel: 'master-alarm', x: 652, y: 16, w: 420, h: 320 },
+    { panel: 'poll', x: 652, y: 352, w: 420, h: 340 },
+  ],
+  COMMS: [
+    { panel: 'voice-loop', x: 16, y: 16, w: 440, h: 320 },
+    { panel: 'master-alarm', x: 472, y: 16, w: 420, h: 320 },
+    { panel: 'sequencer', x: 16, y: 352, w: 360, h: 400 },
+    { panel: 'poll', x: 392, y: 352, w: 470, h: 340 },
+  ],
+  SCIENCE: [
+    { panel: 'ground-wall', x: 16, y: 16, w: 640, h: 400 },
+    { panel: 'telemetry-strips', x: 672, y: 16, w: 420, h: 470 },
+    { panel: 'master-alarm', x: 16, y: 432, w: 420, h: 300 },
+  ],
+};
+
+/** Taskbar panel-menu entries: label → registry panel id. */
+const OPEN_BUTTONS: ReadonlyArray<{ label: string; panel: string }> = [
+  { label: 'ALARM', panel: 'master-alarm' },
+  { label: 'SEQUENCER', panel: 'sequencer' },
+  { label: 'POLL', panel: 'poll' },
+  { label: 'VOICE', panel: 'voice-loop' },
+  { label: 'GROUND', panel: 'ground-wall' },
+  { label: 'TCC', panel: 'command-console' },
+  { label: 'STRIPS', panel: 'telemetry-strips' },
+];
+
+const SAVE_DEBOUNCE_MS = 500;
+/** Fallback cascade viewport before the first ResizeObserver measure. */
+const MEASURE_FALLBACK: Viewport = { w: 1280, h: 720 };
+
+// ── shell ────────────────────────────────────────────────────────────────────
+
+export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
+  positionId,
+  className = '',
+}) => {
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState<Viewport>({ w: 0, h: 0 });
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const snap = useSyncExternalStore(
+    windowManager.subscribe,
+    windowManager.getSnapshot,
+    windowManager.getSnapshot,
+  );
+  const windows = snap.windows;
+  const activeId = useMemo(() => topmostWindowId(windows), [windows]);
+
+  // Canvas measurement → local state (frame render truth) + store (kernel's
+  // snap/maximize ops read the viewport from here).
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const measure = (): void => {
+      const vp: Viewport = { w: el.clientWidth, h: el.clientHeight };
+      setViewport((prev) => (prev.w === vp.w && prev.h === vp.h ? prev : vp));
+      windowManager.setViewport(vp);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const seedDefaults = useCallback((): void => {
+    const specs = DEFAULTS[positionId.toUpperCase()] ?? DEFAULTS['FLIGHT'];
+    for (const spec of specs) {
+      const def = PANEL_REGISTRY[spec.panel];
+      if (!def) continue;
+      windowManager.openWindow({
+        panel: spec.panel,
+        title: def.title,
+        rect: {
+          x: spec.x,
+          y: spec.y,
+          w: spec.w ?? def.size.w,
+          h: spec.h ?? def.size.h,
+        },
+      });
+    }
+  }, [positionId]);
+
+  // Mount / position switch: restore the persisted layout when one exists;
+  // otherwise cold-seed this position's defaults (clearing any stale windows
+  // left open by a previous console position — the store is a singleton).
+  useEffect(() => {
+    const restored = windowManager.loadFromStorage(positionId);
+    if (!restored) {
+      for (const w of windowManager.getSnapshot().windows) windowManager.closeWindow(w.id);
+      seedDefaults();
+    }
+    setMenuOpen(false);
+  }, [positionId, seedDefaults]);
+
+  // Debounced persistence of every layout mutation.
+  useEffect(() => {
+    const t = window.setTimeout(() => windowManager.saveToStorage(positionId), SAVE_DEBOUNCE_MS);
+    return () => window.clearTimeout(t);
+  }, [snap, positionId]);
+
+  const openPanel = (panel: string): void => {
+    const def = PANEL_REGISTRY[panel];
+    if (!def) return;
+    const vp = viewport.w > 0 && viewport.h > 0 ? viewport : MEASURE_FALLBACK;
+    windowManager.openWindow({
+      panel,
+      title: def.title,
+      rect: cascadeRect(windows, vp),
+    });
+    setMenuOpen(false);
+  };
+
+  const resetLayout = (): void => {
+    windowManager.clearStorage(positionId);
+    for (const w of [...windows]) windowManager.closeWindow(w.id);
+    seedDefaults();
+    setMenuOpen(false);
+  };
+
+  const chips = orderWindowsByZ(windows);
+
+  return (
+    <div
+      data-testid="wm-shell"
+      data-position={positionId}
+      className={`relative flex min-h-0 flex-col bg-mcc-void ${className}`}
+    >
+      {/* ── canvas: floating windows ─────────────────────────────────────── */}
+      <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden">
+        {windows
+          .filter((w) => !w.minimized) // minimized lives in the taskbar only
+          .map((w) => (
+            <WindowFrame key={w.id} win={w} viewport={viewport} active={w.id === activeId} />
+          ))}
+        {windows.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span className="mcc-label tracking-[0.3em]">
+              NO WINDOWS — OPEN PANELS FROM THE TASKBAR
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* ── taskbar ──────────────────────────────────────────────────────── */}
+      <footer
+        data-testid="wm-taskbar"
+        className="relative z-[9999] flex h-10 shrink-0 items-stretch gap-2 border-t border-mcc-line bg-mcc-panel px-2 py-1"
+      >
+        {/* START-style panel menu */}
+        <div className="relative flex items-center">
+          <button
+            type="button"
+            data-testid="wm-start"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((o) => !o)}
+            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${
+              menuOpen
+                ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
+                : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
+            }`}
+          >
+            START
+          </button>
+          {menuOpen && (
+            <div
+              data-testid="wm-start-menu"
+              className="mcc-panel absolute bottom-full left-0 mb-1 flex w-56 flex-col gap-1 p-2"
+            >
+              <span className="mcc-label px-1">OPEN:</span>
+              {OPEN_BUTTONS.map(({ label, panel }) => (
+                <button
+                  key={panel}
+                  type="button"
+                  data-open-panel={panel}
+                  onClick={() => openPanel(panel)}
+                  className="rounded border border-mcc-line bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-info/60 hover:text-mcc-text"
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                data-testid="wm-reset-layout"
+                onClick={resetLayout}
+                className="mt-1 rounded border border-mcc-caution/50 bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-caution transition-colors hover:border-mcc-caution hover:text-mcc-text"
+              >
+                RESET LAYOUT
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
+
+        {/* window chips, z-ordered front-to-back */}
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {chips.map((w) => {
+            const focused = w.id === activeId && !w.minimized;
+            return (
+              <div
+                key={w.id}
+                data-window-chip={w.id}
+                className={`flex h-full max-w-52 shrink-0 items-center gap-1 rounded border px-2 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors ${
+                  focused
+                    ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
+                    : 'border-mcc-line bg-mcc-panel text-mcc-dim hover:text-mcc-text'
+                }`}
+              >
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 truncate text-left"
+                  title={w.title}
+                  onClick={() => {
+                    if (w.minimized) windowManager.toggleMinimize(w.id);
+                    windowManager.focusWindow(w.id);
+                  }}
+                >
+                  {w.minimized ? `[${w.title}]` : w.title}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Close ${w.title}`}
+                  className="shrink-0 text-mcc-dim transition-colors hover:text-mcc-critical"
+                  onClick={() => windowManager.closeWindow(w.id)}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
+
+        <button
+          type="button"
+          data-testid="wm-reset-inline"
+          onClick={resetLayout}
+          className="h-full shrink-0 rounded border border-mcc-line bg-mcc-panel2 px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-caution hover:text-mcc-text"
+        >
+          RESET
+        </button>
+      </footer>
+    </div>
+  );
+};
+
+export default WindowManagerShell;
