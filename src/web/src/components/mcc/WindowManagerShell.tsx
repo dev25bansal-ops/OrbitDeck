@@ -21,11 +21,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import {
   cascadeRect,
   windowManager,
+  type SnapLayoutPanelZone,
+  type TileMode,
   type Viewport,
 } from '../../state/windowManager';
 import { PANEL_REGISTRY } from './panelRegistry';
 import { WindowFrame } from './WindowFrame';
-import { orderWindowsByZ, topmostWindowId } from './windowUiMath';
+import {
+  keymapFor,
+  orderWindowsByZ,
+  topmostWindowId,
+  type WmKeyAction,
+} from './windowUiMath';
 
 export interface WindowManagerShellProps {
   /** Console position ('FLIGHT' | 'GNC' | …, case-insensitive): picks the
@@ -89,11 +96,47 @@ const OPEN_BUTTONS: ReadonlyArray<{ label: string; panel: string }> = [
   { label: 'GROUND', panel: 'ground-wall' },
   { label: 'TCC', panel: 'command-console' },
   { label: 'STRIPS', panel: 'telemetry-strips' },
+  // W5E: the two new Wave-5 panels join the START menu.
+  { label: 'TIMELINE', panel: 'mission-timeline' },
+  { label: 'TREND REC', panel: 'trend-recorder' },
 ];
 
 const SAVE_DEBOUNCE_MS = 500;
 /** Fallback cascade viewport before the first ResizeObserver measure. */
 const MEASURE_FALLBACK: Viewport = { w: 1280, h: 720 };
+
+// ── W5: tiling + keyboard WM tables ────────────────────────────────────────
+
+/** START-menu TILING entries: label → tileLayout mode. */
+const TILE_BUTTONS: ReadonlyArray<{ label: string; mode: TileMode; testid: string }> = [
+  { label: 'TILE GRID', mode: 'grid', testid: 'wm-tile-grid' },
+  { label: 'TILE COLUMNS', mode: 'columns', testid: 'wm-tile-columns' },
+  { label: 'TILE ROWS', mode: 'rows', testid: 'wm-tile-rows' },
+];
+
+/** CYCLE button rotation order. */
+const TILE_CYCLE: readonly TileMode[] = ['grid', 'columns', 'rows'];
+
+/** snap-* key actions → snapToLayout zone (undefined for non-snap actions). */
+const SNAP_ACTION_ZONE: Partial<Record<WmKeyAction, SnapLayoutPanelZone>> = {
+  'snap-left': 'left',
+  'snap-right': 'right',
+  'snap-max': 'top',
+  'snap-tl': 'tl',
+  'snap-tr': 'tr',
+  'snap-bl': 'bl',
+  'snap-br': 'br',
+};
+
+/** Keyboard shortcut cheat-sheet shown by the taskbar "?" flyout. */
+const HELP_ROWS: ReadonlyArray<{ keys: string; what: string }> = [
+  { keys: 'CTRL+ALT+← / →', what: 'SNAP LEFT / RIGHT HALF' },
+  { keys: 'CTRL+ALT+↑', what: 'MAXIMIZE (TOP ZONE)' },
+  { keys: 'CTRL+ALT+1 / 2 / 3 / 4', what: 'SNAP QUARTER TL / TR / BL / BR' },
+  { keys: 'CTRL+ALT+G / C / R', what: 'TILE GRID / COLUMNS / ROWS' },
+  { keys: 'CTRL+ALT+W', what: 'CLOSE FOCUSED WINDOW' },
+  { keys: 'CTRL+ALT+M', what: 'MINIMIZE FOCUSED WINDOW' },
+];
 
 // ── shell ────────────────────────────────────────────────────────────────────
 
@@ -104,6 +147,9 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<Viewport>({ w: 0, h: 0 });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [lastKeyAction, setLastKeyAction] = useState<WmKeyAction | null>(null);
+  const tileCycleIdx = useRef(0);
 
   const snap = useSyncExternalStore(
     windowManager.subscribe,
@@ -112,6 +158,13 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   );
   const windows = snap.windows;
   const activeId = useMemo(() => topmostWindowId(windows), [windows]);
+
+  // Latest snapshot for the once-bound global keydown listener (no stale
+  // closure over windows when resolving the focused window id).
+  const snapRef = useRef(snap);
+  useEffect(() => {
+    snapRef.current = snap;
+  }, [snap]);
 
   // Canvas measurement → local state (frame render truth) + store (kernel's
   // snap/maximize ops read the viewport from here).
@@ -157,6 +210,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
       seedDefaults();
     }
     setMenuOpen(false);
+    setHelpOpen(false);
   }, [positionId, seedDefaults]);
 
   // Debounced persistence of every layout mutation.
@@ -164,6 +218,64 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     const t = window.setTimeout(() => windowManager.saveToStorage(positionId), SAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
   }, [snap, positionId]);
+
+  // ── W5: tiling actions (START menu) ──────────────────────────────────────
+  const runTile = useCallback((mode: TileMode): void => {
+    windowManager.tileLayout(mode);
+    setMenuOpen(false);
+  }, []);
+
+  const cycleTile = useCallback((): void => {
+    tileCycleIdx.current = (tileCycleIdx.current + 1) % TILE_CYCLE.length;
+    runTile(TILE_CYCLE[tileCycleIdx.current]);
+  }, [runTile]);
+
+  // ── W5: global keyboard window-management ────────────────────────────────
+  // keymapFor (pure) resolves Ctrl+Alt bindings; typing inside inputs and
+  // contentEditable is excluded HERE (shell-side) so editors keep their keys.
+  useEffect(() => {
+    const onKeydown = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement | null;
+      if (
+        t !== null &&
+        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+      ) {
+        return;
+      }
+      const binding = keymapFor(e);
+      if (binding === null) return; // plain keys / app shortcuts untouched
+      const focused = topmostWindowId(snapRef.current.windows);
+      if (binding.needsFocused && focused === null) return; // empty desktop
+      e.preventDefault();
+      const zone = SNAP_ACTION_ZONE[binding.action];
+      if (zone !== undefined) {
+        if (focused !== null) windowManager.snapToLayout(focused, zone);
+      } else {
+        switch (binding.action) {
+          case 'tile-grid':
+            windowManager.tileLayout('grid');
+            break;
+          case 'tile-columns':
+            windowManager.tileLayout('columns');
+            break;
+          case 'tile-rows':
+            windowManager.tileLayout('rows');
+            break;
+          case 'close':
+            if (focused !== null) windowManager.closeWindow(focused);
+            break;
+          case 'minimize':
+            if (focused !== null) windowManager.toggleMinimize(focused);
+            break;
+          default:
+            break;
+        }
+      }
+      setLastKeyAction(binding.action);
+    };
+    window.addEventListener('keydown', onKeydown);
+    return () => window.removeEventListener('keydown', onKeydown);
+  }, []);
 
   const openPanel = (panel: string): void => {
     const def = PANEL_REGISTRY[panel];
@@ -245,6 +357,26 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
                   {label}
                 </button>
               ))}
+              <span className="mcc-label mt-1 px-1">TILING:</span>
+              {TILE_BUTTONS.map(({ label, mode, testid }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  data-testid={testid}
+                  onClick={() => runTile(mode)}
+                  className="rounded border border-mcc-info/40 bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-info/70 hover:text-mcc-text"
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                data-testid="wm-tile-cycle"
+                onClick={cycleTile}
+                className="rounded border border-mcc-line bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-info/60 hover:text-mcc-text"
+              >
+                CYCLE MODE
+              </button>
               <button
                 type="button"
                 data-testid="wm-reset-layout"
@@ -307,6 +439,50 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
         >
           RESET
         </button>
+
+        {/* W5: keyboard-shortcut cheat sheet */}
+        <div className="relative flex shrink-0 items-center">
+          <button
+            type="button"
+            data-testid="wm-help"
+            aria-expanded={helpOpen}
+            aria-label="Window manager keyboard shortcuts"
+            onClick={() => setHelpOpen((o) => !o)}
+            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${
+              helpOpen
+                ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
+                : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
+            }`}
+          >
+            ?
+          </button>
+          {helpOpen && (
+            <div
+              data-testid="wm-help-flyout"
+              className="mcc-panel absolute bottom-full right-0 mb-1 flex w-72 flex-col gap-0.5 p-2"
+            >
+              <span className="mcc-label px-1">KEYBOARD WM — CTRL+ALT +</span>
+              {HELP_ROWS.map((row) => (
+                <div key={row.keys} className="flex items-baseline gap-2 px-1">
+                  <span className="w-36 shrink-0 font-mono text-[9px] uppercase tracking-[0.1em] text-mcc-info">
+                    {row.keys}
+                  </span>
+                  <span className="mcc-label text-left">{row.what}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* W5: keydown dispatch marker — data-handled flips when a WM
+            binding fires (target exclusion + no-focus cases stay 0). */}
+        <span
+          data-testid="wm-keydown"
+          data-handled={lastKeyAction !== null ? '1' : '0'}
+          data-action={lastKeyAction ?? ''}
+          className="hidden"
+          aria-hidden
+        />
       </footer>
     </div>
   );

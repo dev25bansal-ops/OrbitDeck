@@ -23,7 +23,10 @@ import {
   openWindow,
   resizeWindow,
   serialize,
+  snapLayoutRect,
+  snapToLayout,
   snapZoneFor,
+  tileLayout,
   toggleMaximize,
   toggleMinimize,
   windowManager,
@@ -32,6 +35,7 @@ import {
   MIN_WIN_H,
   MIN_WIN_W,
   WM_STORAGE_PREFIX,
+  type TileMode,
   type Viewport,
   type WinRect,
   type WindowLayout,
@@ -292,6 +296,172 @@ describe('applySnap', () => {
   it('unknown id is a reference no-op', () => {
     const l = floated();
     expect(applySnap(l, 'ghost', 'left', VP)).toBe(l);
+  });
+});
+
+// ── W5: snapLayoutRect ──────────────────────────────────────────────────────
+
+describe('snapLayoutRect', () => {
+  // VP = 1200×800 → half 592 (floor/2 − 8 gutter), halfH 392.
+  it('halves match the applySnap geometry (8 px gutter, full height)', () => {
+    expect(snapLayoutRect('left', VP)).toEqual(R(0, 0, 592, 800));
+    expect(snapLayoutRect('right', VP)).toEqual(R(608, 0, 592, 800));
+  });
+
+  it('top = full viewport (maximize)', () => {
+    expect(snapLayoutRect('top', VP)).toEqual(R(0, 0, 1200, 800));
+  });
+
+  it('quarters = half × half with the same gutter, flush to their corners', () => {
+    expect(snapLayoutRect('tl', VP)).toEqual(R(0, 0, 592, 392));
+    expect(snapLayoutRect('tr', VP)).toEqual(R(608, 0, 592, 392));
+    expect(snapLayoutRect('bl', VP)).toEqual(R(0, 408, 592, 392));
+    expect(snapLayoutRect('br', VP)).toEqual(R(608, 408, 592, 392));
+    // 16 px gutter between the tl/tr pair, none at the outer edges.
+    const tl = snapLayoutRect('tl', VP);
+    const tr = snapLayoutRect('tr', VP);
+    expect(tr.x - (tl.x + tl.w)).toBe(2 * 8);
+  });
+
+  it('tiny viewports clamp to the 280×160 minimum', () => {
+    expect(snapLayoutRect('tl', { w: 400, h: 200 })).toEqual(R(0, 0, 280, 160));
+    expect(snapLayoutRect('left', { w: 400, h: 200 })).toEqual(R(0, 0, 280, 200));
+  });
+});
+
+// ── W5: snapToLayout ────────────────────────────────────────────────────────
+
+describe('snapToLayout', () => {
+  const floated = () =>
+    openWindow(emptyLayout(), { panel: 'p', title: 'P', rect: R(100, 100, 400, 300) });
+
+  it('tl commits the quarter rect and captures the floating restoreRect', () => {
+    const w = snapToLayout(floated(), 'w1', 'tl', VP).windows[0];
+    expect(w.rect).toEqual(R(0, 0, 592, 392));
+    expect(w.restoreRect).toEqual(R(100, 100, 400, 300));
+    expect(w.maximized).toBe(false);
+  });
+
+  it('top marks maximized and fills the viewport', () => {
+    const w = snapToLayout(floated(), 'w1', 'top', VP).windows[0];
+    expect(w.rect).toEqual(R(0, 0, 1200, 800));
+    expect(w.maximized).toBe(true);
+  });
+
+  it('re-snap keeps the ORIGINAL restoreRect (applySnap contract)', () => {
+    let l = snapToLayout(floated(), 'w1', 'left', VP);
+    l = snapToLayout(l, 'w1', 'br', VP);
+    expect(l.windows[0].restoreRect).toEqual(R(100, 100, 400, 300));
+  });
+
+  it('unknown id is a reference no-op', () => {
+    const l = floated();
+    expect(snapToLayout(l, 'ghost', 'tl', VP)).toBe(l);
+  });
+});
+
+// ── W5: tileLayout ──────────────────────────────────────────────────────────
+
+describe('tileLayout', () => {
+  const overlaps = (a: WinRect, b: WinRect): boolean =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  const MODES: readonly TileMode[] = ['grid', 'columns', 'rows'];
+
+  it('n < 2 returns the SAME layout reference for every mode', () => {
+    const one = openN(1);
+    const none = emptyLayout();
+    for (const mode of MODES) {
+      expect(tileLayout(one, VP, mode)).toBe(one);
+      expect(tileLayout(none, VP, mode)).toBe(none);
+    }
+  });
+
+  it('grid/columns/rows for n=1..5: inside the viewport, pairwise non-overlapping', () => {
+    for (const mode of MODES) {
+      for (let n = 1; n <= 5; n += 1) {
+        const t = tileLayout(openN(n), VP, mode);
+        const rects = t.windows.map((w) => w.rect);
+        for (const r of rects) {
+          expect(r.x).toBeGreaterThanOrEqual(0);
+          expect(r.y).toBeGreaterThanOrEqual(0);
+          expect(r.x + r.w).toBeLessThanOrEqual(VP.w);
+          expect(r.y + r.h).toBeLessThanOrEqual(VP.h);
+        }
+        for (let i = 0; i < rects.length; i += 1) {
+          for (let j = i + 1; j < rects.length; j += 1) {
+            expect(overlaps(rects[i], rects[j])).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('fills the viewport minus gutters (max extents touch both far edges)', () => {
+    for (const mode of MODES) {
+      for (let n = 2; n <= 5; n += 1) {
+        const rects = tileLayout(openN(n), VP, mode).windows.map((w) => w.rect);
+        expect(Math.max(...rects.map((r) => r.x + r.w))).toBe(VP.w);
+        expect(Math.max(...rects.map((r) => r.y + r.h))).toBe(VP.h);
+      }
+    }
+  });
+
+  it('columns n=2 reproduces the snap halves exactly', () => {
+    const t = tileLayout(openN(2), VP, 'columns');
+    expect(t.windows[0].rect).toEqual(R(0, 0, 592, 800));
+    expect(t.windows[1].rect).toEqual(R(608, 0, 592, 800));
+  });
+
+  it('rows: full-width horizontal strips, first at y=0, last flush to h', () => {
+    const t = tileLayout(openN(3), VP, 'rows');
+    for (const w of t.windows) expect(w.rect.w).toBe(VP.w);
+    expect(t.windows[0].rect.y).toBe(0);
+    const last = t.windows[2].rect;
+    expect(last.y + last.h).toBe(VP.h);
+  });
+
+  it('grid: 2 cols × ceil(n/2) rows, row-major fill', () => {
+    const t = tileLayout(openN(3), VP, 'grid');
+    const [a, b, c] = t.windows.map((w) => w.rect);
+    expect(a).toEqual(R(0, 0, 592, 392)); // row 0, col 0
+    expect(b.x).toBe(608); // row 0, col 1
+    expect(b.y).toBe(0);
+    expect(c.x).toBe(0); // row 1, col 0
+    expect(c.y).toBe(408);
+  });
+
+  it('excludes minimized windows (untouched identity) and tiles the rest', () => {
+    let l = openN(3);
+    l = toggleMinimize(l, 'w2');
+    const minBefore = l.windows.find((w) => w.id === 'w2')!;
+    const t = tileLayout(l, VP, 'grid');
+    expect(t.windows.find((w) => w.id === 'w2')).toBe(minBefore); // same object
+    // 2 visible windows → row 0 of the grid = the two half columns, full height
+    const visible = t.windows.filter((w) => !w.minimized).map((w) => w.rect);
+    expect(visible[0]).toEqual(R(0, 0, 592, 800));
+    expect(visible[1]).toEqual(R(608, 0, 592, 800));
+  });
+
+  it('clears maximized, PRESERVES restoreRect, keeps nextZ and ids', () => {
+    let l = openN(2);
+    l = toggleMaximize(l, 'w1', VP);
+    const restoreBefore = l.windows[0].restoreRect!;
+    const t = tileLayout(l, VP, 'columns');
+    const w1 = t.windows[0];
+    expect(w1.maximized).toBe(false);
+    expect(w1.restoreRect).toBe(restoreBefore); // preserved by reference
+    expect(t.nextZ).toBe(l.nextZ);
+    expect(t.windows.map((w) => w.id)).toEqual(l.windows.map((w) => w.id));
+  });
+
+  it('never mutates the input layout', () => {
+    const base = openN(4);
+    const snapshot = structuredClone(base);
+    tileLayout(base, VP, 'grid');
+    tileLayout(base, VP, 'columns');
+    tileLayout(base, VP, 'rows');
+    expect(base).toEqual(snapshot);
   });
 });
 

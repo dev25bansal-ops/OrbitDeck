@@ -155,3 +155,90 @@ export function topmostWindowId<T extends { id: string; z: number; minimized: bo
   }
   return best === null ? null : best.id;
 }
+
+// ── W5: keyboard window-manager keymap ─────────────────────────────────────
+
+/** Every WM action the global keydown handler can dispatch. */
+export type WmKeyAction =
+  | 'snap-left'
+  | 'snap-right'
+  | 'snap-max'
+  | 'snap-tl'
+  | 'snap-tr'
+  | 'snap-bl'
+  | 'snap-br'
+  | 'tile-grid'
+  | 'tile-columns'
+  | 'tile-rows'
+  | 'close'
+  | 'minimize';
+
+/** Minimal KeyboardEvent surface keymapFor reads (test-friendly). */
+export interface WmKeyInput {
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  key: string;
+}
+
+export interface WmKeyBinding {
+  action: WmKeyAction;
+  /** true → the action targets the focused window and is ignored when the
+   *  desktop has none; false → desktop-wide (tiling). */
+  needsFocused: boolean;
+}
+
+/**
+ * Pure WM keybinding resolver. EVERY shortcut requires BOTH Ctrl and Alt, so
+ * plain keys, Shift+V (push-to-talk), Space and every other app shortcut
+ * fall through with null. Shift is deliberately tolerated on top (e.g.
+ * Ctrl+Alt+Shift+Left binds like Ctrl+Alt+Left); letters match case-
+ * insensitively so caps-lock / shift variants still resolve.
+ *
+ * Bindings:
+ *  Ctrl+Alt+← / →      snap-left / snap-right (halves)
+ *  Ctrl+Alt+↑          snap-max (top zone = maximize)
+ *  Ctrl+Alt+1 / 2 / 3 / 4   snap-tl / tr / bl / br (quarters)
+ *  Ctrl+Alt+G / C / R  tile-grid / tile-columns / tile-rows
+ *  Ctrl+Alt+W          close focused window
+ *  Ctrl+Alt+M          minimize focused window
+ *
+ * INPUT/TEXTAREA/contentEditable exclusion is shell-side; this fn only
+ * parses the modifier/key combination.
+ */
+export function keymapFor(e: WmKeyInput): WmKeyBinding | null {
+  if (!e.ctrlKey || !e.altKey) return null;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const bind = (action: WmKeyAction, needsFocused: boolean): WmKeyBinding => ({
+    action,
+    needsFocused,
+  });
+  switch (k) {
+    case 'ArrowLeft':
+      return bind('snap-left', true);
+    case 'ArrowRight':
+      return bind('snap-right', true);
+    case 'ArrowUp':
+      return bind('snap-max', true);
+    case '1':
+      return bind('snap-tl', true);
+    case '2':
+      return bind('snap-tr', true);
+    case '3':
+      return bind('snap-bl', true);
+    case '4':
+      return bind('snap-br', true);
+    case 'g':
+      return bind('tile-grid', false);
+    case 'c':
+      return bind('tile-columns', false);
+    case 'r':
+      return bind('tile-rows', false);
+    case 'w':
+      return bind('close', true);
+    case 'm':
+      return bind('minimize', true);
+    default:
+      return null;
+  }
+}

@@ -53,6 +53,17 @@ export interface WindowLayout {
 /** Edge a dragged window is hovering over, or null when free-floating. */
 export type SnapZone = 'left' | 'right' | 'top' | null;
 
+/**
+ * W5 (2026-09-19): Win11-style snap-layout zones for the SPLIT flyout and
+ * the keyboard WM: the two halves + 'top' (maximize) mirror SnapZone, and
+ * tl/tr/bl/br are the four quarters (half-width × half-height, 8 px gutter
+ * per shared edge).
+ */
+export type SnapLayoutPanelZone = 'left' | 'right' | 'top' | 'tl' | 'tr' | 'bl' | 'br';
+
+/** W5: tiling arrangement modes for `tileLayout`. */
+export type TileMode = 'grid' | 'columns' | 'rows';
+
 /** Console viewport the window manager lays out against. */
 export interface Viewport {
   w: number;
@@ -303,6 +314,135 @@ export function applySnap(
   }));
 }
 
+// ── W5: snap layouts (Win11-style flyout) ──────────────────────────────────
+
+/**
+ * Geometry `snapToLayout(zone, viewport)` will commit — the pure rect math
+ * behind the SPLIT flyout thumbnails:
+ *  - 'left' / 'right': half viewport minus the 8 px gutter, full height
+ *    (identical to applySnap's halves).
+ *  - 'top': full viewport (maximize semantics).
+ *  - 'tl' / 'tr' / 'bl' / 'br': quarters = half-width × half-height, each
+ *    edge losing the same 8 px gutter, flush to its corner.
+ * Widths/heights clamp to MIN_WIN_W / MIN_WIN_H on tiny viewports.
+ */
+export function snapLayoutRect(zone: SnapLayoutPanelZone, viewport: Viewport): WinRect {
+  const halfW = Math.max(MIN_WIN_W, Math.floor(viewport.w / 2) - SNAP_GUTTER_PX);
+  const halfH = Math.max(MIN_WIN_H, Math.floor(viewport.h / 2) - SNAP_GUTTER_PX);
+  switch (zone) {
+    case 'left':
+      return { x: 0, y: 0, w: halfW, h: viewport.h };
+    case 'right':
+      return { x: viewport.w - halfW, y: 0, w: halfW, h: viewport.h };
+    case 'top':
+      return { x: 0, y: 0, w: viewport.w, h: viewport.h };
+    case 'tl':
+      return { x: 0, y: 0, w: halfW, h: halfH };
+    case 'tr':
+      return { x: viewport.w - halfW, y: 0, w: halfW, h: halfH };
+    case 'bl':
+      return { x: 0, y: viewport.h - halfH, w: halfW, h: halfH };
+    case 'br':
+      return { x: viewport.w - halfW, y: viewport.h - halfH, w: halfW, h: halfH };
+  }
+}
+
+/**
+ * Snap a window to a layout zone. Same restoreRect contract as applySnap:
+ * the floating rect is captured ONCE (a re-snap keeps the ORIGINAL
+ * restoreRect, so applySnap(null) still returns to true floating geometry),
+ * and maximized=true only for 'top'. Unknown id → SAME reference (no-op).
+ */
+export function snapToLayout(
+  l: WindowLayout,
+  id: string,
+  zone: SnapLayoutPanelZone,
+  viewport: Viewport,
+): WindowLayout {
+  if (!findWin(l, id)) return l;
+  const rect = snapLayoutRect(zone, viewport);
+  return mapWindow(l, id, (w) => ({
+    ...w,
+    restoreRect: w.restoreRect ? cloneRect(w.restoreRect) : cloneRect(w.rect),
+    rect,
+    maximized: zone === 'top',
+  }));
+}
+
+// ── W5: tiling (grid / columns / rows over all visible windows) ────────────
+
+/**
+ * Evenly divide `total` into `count` strips with SNAP_GUTTER_PX gutters:
+ * strip 0 starts flush at 0, every later strip loses the gutter on its left
+ * edge, adjacent strips keep a 2×gutter gap, and the LAST strip runs flush
+ * to `total` (absorbing any floor() remainder). Tiling is a FORCED layout:
+ * viewport containment always wins, so sizes are NOT clamped to MIN_WIN_*
+ * (those minimums govern interactive resize, not tiling — a 5-column tile of
+ * a narrow viewport legitimately yields sub-minimum strips).
+ * Mirrors the existing left/right snap geometry for count = 2.
+ */
+function strips(total: number, count: number, min: number): Array<{ pos: number; size: number }> {
+  const unit = Math.floor(total / count);
+  const out: Array<{ pos: number; size: number }> = [];
+  for (let i = 0; i < count; i += 1) {
+    const pos = i * unit + (i > 0 ? SNAP_GUTTER_PX : 0);
+    const end = i === count - 1 ? total : (i + 1) * unit - SNAP_GUTTER_PX;
+    void min; // kept in the signature for call-site intent; tiling never clamps
+    out.push({ pos, size: Math.max(0, end - pos) });
+  }
+  return out;
+}
+
+/**
+ * Arrange ALL NON-minimized windows into `mode` against the viewport:
+ *  - 'grid':    2 columns × ceil(n/2) rows, windows filled row-major;
+ *  - 'columns': n equal vertical strips (full height);
+ *  - 'rows':    n equal horizontal strips (full width).
+ * Gutters are the 8 px SNAP_GUTTER_PX (same language as the snap halves).
+ * maximized is cleared on every arranged window; restoreRect is PRESERVED
+ * untouched (a window snapped before tiling keeps its original floating
+ * rect so applySnap(null) can still un-snap it; a never-snapped tiled window
+ * simply has nothing to restore). Minimized windows keep their identity and
+ * are NOT counted. n < 2 → SAME layout reference (no-op). nextZ untouched.
+ */
+export function tileLayout(
+  l: WindowLayout,
+  viewport: Viewport,
+  mode: TileMode,
+): WindowLayout {
+  const visible = l.windows.filter((w) => !w.minimized);
+  if (visible.length < 2) return l;
+  const n = visible.length;
+  const rects: WinRect[] = [];
+  if (mode === 'columns') {
+    for (const s of strips(viewport.w, n, MIN_WIN_W)) {
+      rects.push({ x: s.pos, y: 0, w: s.size, h: viewport.h });
+    }
+  } else if (mode === 'rows') {
+    for (const s of strips(viewport.h, n, MIN_WIN_H)) {
+      rects.push({ x: 0, y: s.pos, w: viewport.w, h: s.size });
+    }
+  } else {
+    const cols = strips(viewport.w, 2, MIN_WIN_W);
+    const rows = strips(viewport.h, Math.ceil(n / 2), MIN_WIN_H);
+    for (let i = 0; i < n; i += 1) {
+      const c = cols[i % 2];
+      const r = rows[Math.floor(i / 2)];
+      rects.push({ x: c.pos, y: r.pos, w: c.size, h: r.size });
+    }
+  }
+  let k = 0;
+  return {
+    ...l,
+    windows: l.windows.map((w) => {
+      if (w.minimized) return w; // untouched identity
+      const rect = rects[k];
+      k += 1;
+      return { ...w, rect, maximized: false };
+    }),
+  };
+}
+
 /**
  * Default geometry for a newly opened window: 60 px cascade steps from the
  * base origin, wrapping after CASCADE_SLOTS windows, clamped into the
@@ -451,6 +591,14 @@ class WindowManagerStore {
 
   applySnap = (id: string, zone: SnapZone): void =>
     this.apply(applySnap(this.state, id, zone, this.viewport));
+
+  /** W5: snap a window to a flyout/keyboard layout zone (current viewport). */
+  snapToLayout = (id: string, zone: SnapLayoutPanelZone): void =>
+    this.apply(snapToLayout(this.state, id, zone, this.viewport));
+
+  /** W5: tile all non-minimized windows against the CURRENT viewport. */
+  tileLayout = (mode: TileMode): void =>
+    this.apply(tileLayout(this.state, this.viewport, mode));
 
   /** Snap-zone hint for a dragged rect against the CURRENT viewport. */
   snapZoneFor = (rect: WinRect): SnapZone => snapZoneFor(rect, this.viewport);

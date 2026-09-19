@@ -17,6 +17,7 @@ import React, { Suspense, useRef, useState } from 'react';
 import {
   snapZoneFor,
   windowManager,
+  type SnapLayoutPanelZone,
   type Viewport,
   type WindowState,
 } from '../../state/windowManager';
@@ -52,6 +53,57 @@ const RESIZE_HANDLES: ReadonlyArray<{ edge: ResizeEdge; className: string }> = [
   { edge: 'sw', className: 'absolute bottom-0 left-0 h-3 w-3 cursor-sw-resize' },
 ];
 
+// ── W5: SPLIT flyout — Win11-style snap-layout picker ──────────────────────
+
+/**
+ * Which of the 2×2 thumbnail cells each zone fills (row-major indices):
+ * halves fill a column, 'top' fills everything (maximize), quarters fill
+ * one corner. Rendered as the mini-diagrams inside the flyout.
+ */
+const SPLIT_ZONE_CELLS: Readonly<Record<SnapLayoutPanelZone, readonly number[]>> = {
+  left: [0, 2],
+  right: [1, 3],
+  top: [0, 1, 2, 3],
+  tl: [0],
+  tr: [1],
+  bl: [2],
+  br: [3],
+};
+
+const SPLIT_HALVES: readonly SnapLayoutPanelZone[] = ['left', 'right', 'top'];
+const SPLIT_QUARTERS: readonly SnapLayoutPanelZone[] = ['tl', 'tr', 'bl', 'br'];
+
+const winZoneLabel = (zone: SnapLayoutPanelZone): string =>
+  zone === 'top' ? 'maximize' : zone.toUpperCase();
+
+/** One clickable mini-diagram button in the SPLIT flyout. */
+const SplitThumb: React.FC<{
+  zone: SnapLayoutPanelZone;
+  onPick: (zone: SnapLayoutPanelZone) => void;
+}> = ({ zone, onPick }) => (
+  <button
+    type="button"
+    data-testid="wm-split-zone"
+    data-split-zone={zone}
+    aria-label={`Snap ${winZoneLabel(zone)}`}
+    title={`SPLIT → ${zone.toUpperCase()}`}
+    onClick={() => onPick(zone)}
+    className="grid h-7 w-10 shrink-0 grid-cols-2 grid-rows-2 gap-px rounded-sm border border-mcc-line bg-mcc-void p-0.5 transition-colors hover:border-mcc-info/70"
+  >
+    {[0, 1, 2, 3].map((cell) => (
+      <span
+        key={cell}
+        aria-hidden
+        className={
+          SPLIT_ZONE_CELLS[zone].includes(cell)
+            ? 'rounded-[1px] bg-mcc-info/60'
+            : 'rounded-[1px] bg-mcc-panel2/60'
+        }
+      />
+    ))}
+  </button>
+);
+
 /** One in-flight drag: pointer id, mode, rect at drag start, anchor point. */
 interface DragSession {
   pointerId: number;
@@ -70,6 +122,13 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
   const dragRef = useRef<DragSession | null>(null);
   // Translucent rect (viewport coords) showing where applySnap would land.
   const [snapPreview, setSnapPreview] = useState<UiRect | null>(null);
+  // W5: Win11-style snap-layout flyout (SPLIT button in the title bar).
+  const [splitOpen, setSplitOpen] = useState(false);
+
+  const pickSplit = (zone: SnapLayoutPanelZone): void => {
+    windowManager.snapToLayout(win.id, zone);
+    setSplitOpen(false);
+  };
 
   if (win.minimized) return null; // kept alive in the taskbar by the shell
 
@@ -184,9 +243,39 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
           {win.title}
         </span>
         <div
-          className="flex shrink-0 items-center gap-1"
+          className="relative flex shrink-0 items-center gap-1"
           onPointerDown={(e) => e.stopPropagation()}
         >
+          {/* W5: SPLIT — snap-layout picker (halves + quarters + maximize) */}
+          <button
+            type="button"
+            data-testid="wm-split"
+            data-split-window={win.id}
+            aria-label={`Split ${win.title}`}
+            aria-expanded={splitOpen}
+            className={`${TITLE_BTN} ${splitOpen ? 'border-mcc-info/70 text-mcc-text' : ''}`}
+            onClick={() => setSplitOpen((o) => !o)}
+          >
+            ⧉
+          </button>
+          {splitOpen && (
+            <div
+              data-testid="wm-split-flyout"
+              className="mcc-panel absolute right-0 top-full z-50 mt-1 flex flex-col gap-1 p-1.5"
+            >
+              <span className="mcc-label px-0.5">SPLIT:</span>
+              <div className="flex gap-1">
+                {SPLIT_HALVES.map((zone) => (
+                  <SplitThumb key={zone} zone={zone} onPick={pickSplit} />
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {SPLIT_QUARTERS.map((zone) => (
+                  <SplitThumb key={zone} zone={zone} onPick={pickSplit} />
+                ))}
+              </div>
+            </div>
+          )}
           <button
             type="button"
             aria-label={`Minimize ${win.title}`}

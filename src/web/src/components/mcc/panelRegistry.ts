@@ -215,6 +215,23 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
         },
       ),
   },
+
+  'mission-timeline': {
+    title: 'MISSION TIMELINE',
+    // W5C: whole-mission Gantt strip (LAUNCH/LEOP/OPS/GS lanes on one T axis).
+    size: { w: 720, h: 180 },
+    minSize: { w: 360, h: 120 },
+    load: () =>
+      import('./MissionTimeline').then((m) => ({ default: m.MissionTimeline })),
+  },
+
+  'trend-recorder': {
+    title: 'TREND RECORDER',
+    // W5D: 30-min long-horizon trend viewer (9 channels, 1/5/15/30 min windows).
+    size: { w: 520, h: 560 },
+    minSize: { w: 360, h: 320 },
+    load: () => import('./TrendRecorder').then((m) => ({ default: m.TrendRecorder })),
+  },
 };
 
 // ── lazy component cache ─────────────────────────────────────────────────────
