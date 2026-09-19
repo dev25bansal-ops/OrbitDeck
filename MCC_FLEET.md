@@ -75,6 +75,11 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 | W5C | Mission timeline Gantt (LAUNCH/LEOP/OPS/GS lanes, NOW line, zoom) | gantt | timelineMath.ts(+test), MissionTimeline.tsx, registry entry | DONE |
 | W5D | Trend recorder: 9 channels × 30-min 1 Hz rings + stats window | trend | trendRecorder.ts(+test 17), useTrendRecorder, TrendRecorder.tsx | DONE |
 | W5E | Integration: trend+timeline registered, START menu, docked Gantt strip | orchestrator | panelRegistry.ts, WindowManagerShell.tsx, MccWorkspace.tsx | DONE — gates: tsc 0, 730/730 (52 files), build 308.86 KB |
+| W6A | Virtual desktops (MAIN/REDUNDANT/BACKUP, v2 persistence) | desk | windowManager.ts(+test 82), WindowManagerShell.tsx | DONE (16e769f) |
+| W6B | Timeline click → replay seek (exact scrub API, OUT_OF_BUFFER honesty) | link | timelineMath.ts, MissionTimeline.tsx(+test 24) | DONE (16e769f) |
+| W6C | TCC seat permission gate (fail-closed role map, READ-ONLY banner) | gate | commandConsoleLogic.ts(+test), CommandConsole.tsx | DONE (16e769f) |
+| W6D | Teletype hardcopy log (HK + alarm deltas, 300-line paper) | typer | teletypeLog.ts(+test 24), TeletypeWindow.tsx, registry | DONE (16e769f) |
+| W6E | Integration: TTY START chip, gates (799/799, build 308.86 KB) | orchestrator | WindowManagerShell.tsx | DONE (16e769f) |
 
 ## Wave plan
 - Wave 1 (parallel): M01, M02, M04, M05a, M08 — foundations, disjoint files.
@@ -87,7 +92,9 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
   orchestrator integration. DONE ff76e8c (730 tests).
 - Wave 6 (parallel): W6A virtual desktops (desk), W6B timeline→seek (link),
   W6C TCC seat permission (gate), W6D teletype hardcopy (typer); then W6E
-  orchestrator integration + gates.
+  orchestrator integration + gates. DONE — 799/799 (54 files), build 308.86 KB.
+  Known flake: branchSimulator eclipse test fails under fleet load, green
+  isolated + on clean re-run (load-sensitive, not a regression).
 
 ### W4A contract — windowManager API (wm-ui MUST consume exactly this)
 ```ts
