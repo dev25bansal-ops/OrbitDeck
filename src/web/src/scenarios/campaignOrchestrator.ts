@@ -7,6 +7,8 @@
 import { parse as parseYamlPackage } from 'yaml'; // WEB-B13: real dependency, was only reachable via undefined globalThis.jsyaml
 import { FDIRScenario, AARRecord, SpacecraftModel } from '../types/satellite';
 import { SCENARIO_LIBRARY } from './scenarioLibrary';
+// A11 MINOR-8: the AAR score formula now lives in ONE pure scorer (scoring.ts).
+import { computeFdirScore } from './scoring';
 
 /**
  * ENH-03: the orchestrator only ever INJECTS faults into the twin — it never
@@ -379,14 +381,34 @@ export class CampaignOrchestrator {
       subsystemIntegrityPcts = { adcs: 96, eps: 94, thermal: 98, comms: 100 };
     }
 
+    // A11 MINOR-7: the "Recovered" verdict must not contradict the checklist's own
+    // budget. The campaign's time_limit_s is a shorthand (e.g. 30 s for SCN-PROP-04)
+    // while the resolved library scenario's steps can declare a much larger total
+    // (45+60+40 = 145 s). An operator who stays inside EVERY step's declared limit
+    // would still be marked "Mission Impaired" by the campaign line alone. The
+    // effective limit is therefore max(campaign time_limit_s, sum of resolved step
+    // time_limit_s + 30 s slack); when the scenario id does not resolve, only the
+    // campaign limit applies (no step budget exists to widen it).
+    const resolvedScenario = this.resolveLibraryScenario(sc);
+    const stepBudgetS = resolvedScenario
+      ? resolvedScenario.steps.reduce((sum, st) => sum + (st.timeLimitSeconds ?? 0), 0) + 30
+      : 0;
+    const effectiveTimeLimitS = Math.max(sc.time_limit_s, stepBudgetS);
+
     const aar: AARRecord = {
       scenarioId: sc.scenario_id,
       scenarioTitle: sc.title,
       startTime: this.progress.scenarioStartAt,
       endTime: Date.now(),
       durationSeconds,
-      status: durationSeconds <= sc.time_limit_s ? 'Recovered' : 'Mission Impaired',
-      score: Math.max(0, Math.min(100, 100 - (durationSeconds - baseline.expert_time_seconds) * 0.5 - (opts.hesitationCount || 0) * 5)),
+      status: durationSeconds <= effectiveTimeLimitS ? 'Recovered' : 'Mission Impaired',
+      // A11 MINOR-8: 'campaign' scoring model (time vs expert baseline + 5 pts per
+      // hesitation) — formula canonical in scenarios/scoring.ts.
+      score: computeFdirScore('campaign', {
+        elapsedSeconds: durationSeconds,
+        expertSeconds: baseline.expert_time_seconds,
+        hesitationCount: opts.hesitationCount ?? 0,
+      }),
       reactionTimeSeconds,
       stepsCompleted,
       totalSteps,

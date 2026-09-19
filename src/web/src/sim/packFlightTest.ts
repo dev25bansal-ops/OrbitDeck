@@ -162,10 +162,17 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
       injected = true;
     }
     // Sequential replay: find the first unexecuted step whose turn it is.
-    // A step's turn begins after onset (the fault must exist) and the
-    // previous step must have executed.
+    // A11 MINOR-9 — BEHAVIORAL SEMANTICS CHANGE: a step's turn begins only after the
+    // fault has MANIFESTED, i.e. the first warn/crit alarm has been observed (and the
+    // previous step executed). Pre-fix, steps fired within a tick of onset, so a
+    // slow-ramp pack (e.g. SCN-EPS-02: the cell crosses its 35 °C alarm threshold
+    // ~16.5 s after onset) had its fault cleared by the checklist's own isolate step
+    // before its telemetry ever crossed a threshold — the pack could never observe its
+    // alarm and always failed. A trainee acknowledges the alarm first, then works the
+    // procedure; the replay now models that ordering.
+    const faultManifested = alarmTimings.length > 0;
     const current = steps.find((st, i) => st.executedAt === undefined && (i === 0 || steps[i - 1].executedAt !== undefined));
-    if (current && injected) {
+    if (current && injected && faultManifested) {
       if (current.snippet) {
         const { name, params, isQueryOnly } = parseCommandSnippet(current.snippet);
         const res = isQueryOnly
@@ -313,7 +320,12 @@ export async function flightTestScenarioAsync(
         type: 'flightTest',
         id: 1,
         scenario,
-        config: { ...config, spacecraftModel: undefined },
+        // A11 MINOR-9: forward spacecraftModel through the worker path. It used to be
+        // stripped here (`spacecraftModel: undefined`), so the "model under test"
+        // config field silently flight-tested the default ship instead of the
+        // requested one. SpacecraftModel is a plain serializable record — structured
+        // clone safe — and physics.worker.ts now passes it to flightTestScenario.
+        config,
       });
     });
   } catch {

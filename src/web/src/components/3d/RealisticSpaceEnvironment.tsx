@@ -10,7 +10,7 @@ import {
   getSpaceEnvironmentMap,
   getSunGlareTexture,
 } from './proceduralTextures';
-import { useGpu } from './ViewerContext';
+import { useQualityFeature } from './ViewerContext';
 import { FrameMode } from './OrbitalMotionRig';
 import {
   EARTH_RADIUS_KM,
@@ -18,9 +18,16 @@ import {
   ORBITAL_PERIOD_FLOOR_S,
   EARTH_GROUP_POSITION,
   COLOR_SKY_BLUE,
-  COLOR_OCEAN_BLUE,
-  COLOR_DEEP_BLUE,
 } from './tuning';
+
+/**
+ * A16-L3: module-scope normalScale instances. R3F's applyProps COPIES a
+ * Vector2-typed prop into the material's own normalScale (it never keeps the
+ * reference or mutates the prop), so sharing one immutable-by-convention
+ * instance across renders is safe and removes the per-render
+ * `new THREE.Vector2(...)` allocation the JSX used to make.
+ */
+const EARTH_NORMAL_SCALE = new THREE.Vector2(0.85, 0.85);
 
 interface RealisticSpaceEnvironmentProps {
   inEclipse: boolean;
@@ -128,7 +135,9 @@ export default function RealisticSpaceEnvironment({
   nightLights = true,
   starCount = 1500,
 }: RealisticSpaceEnvironmentProps) {
-  const gpu = useGpu();
+  // A16-M1: gate IBL + normal maps on the resolved quality tier, falling
+  // back to the raw GPU probe before the tier is published.
+  const { ibl: iblEnabled, normalMaps: normalMapsEnabled } = useQualityFeature();
   const earthRef = useRef<THREE.Mesh>(null);
   const atmosphereRef = useRef<THREE.Mesh>(null);
   const cloudSphereRef = useRef<THREE.Mesh>(null);
@@ -145,71 +154,84 @@ export default function RealisticSpaceEnvironment({
   const [photoNormalMap, setPhotoNormalMap] = useState<THREE.Texture | null>(null);
   const [photoLightsMap, setPhotoLightsMap] = useState<THREE.Texture | null>(null);
 
+  // A16-H4 fix: the photo-Earth textures were loaded and then leaked — the
+  // effect only flipped a `cancelled` flag, so every quality-tier switch
+  // (cloudLayer/nightLights) and every unmount orphaned up to five 2K
+  // textures (GPU + Image memory). Each run now tracks the textures it
+  // loaded and disposes them on replacement/unmount; loads that arrive
+  // AFTER teardown are disposed in the cancelled branch instead.
   useEffect(() => {
     let cancelled = false;
+    const loaded: THREE.Texture[] = [];
     const loader = new THREE.TextureLoader();
 
-    loader.load(
+    const load = (
+      url: string,
+      configure: (tex: THREE.Texture) => void,
+      setter: (tex: THREE.Texture) => void
+    ) => {
+      loader.load(
+        url,
+        (tex) => {
+          if (cancelled) {
+            // Late arrival after cleanup — release it right here.
+            try { tex.dispose(); } catch { /* ignore */ }
+            return;
+          }
+          configure(tex);
+          loaded.push(tex);
+          setter(tex);
+        },
+        undefined,
+        () => { /* asset missing → keep the procedural fallback, by design */ }
+      );
+    };
+
+    load(
       '/textures/earth/earth_atmos_2048.jpg',
-      (tex) => {
-        if (cancelled) return;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 8;
-        setPhotoEarthMap(tex);
-      },
-      undefined,
-      () => {}
+      (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
+      setPhotoEarthMap
     );
 
     // ENH-02: skip fetching textures for layers the tier does not render.
-    if (cloudLayer) loader.load(
+    if (cloudLayer) load(
       '/textures/earth/earth_clouds_2048.png',
-      (tex) => {
-        if (cancelled) return;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 8;
-        setPhotoCloudsMap(tex);
-      },
-      undefined,
-      () => {}
+      (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
+      setPhotoCloudsMap
     );
 
-    loader.load(
+    load(
       '/textures/earth/earth_roughness_2048.jpg',
-      (tex) => {
-        if (cancelled) return;
-        tex.anisotropy = 8;
-        setPhotoRoughMap(tex);
-      },
-      undefined,
-      () => {}
+      (t) => { t.anisotropy = 8; },
+      setPhotoRoughMap
     );
 
-    loader.load(
+    load(
       '/textures/earth/earth_normal_2048.jpg',
-      (tex) => {
-        if (cancelled) return;
-        tex.anisotropy = 8;
-        setPhotoNormalMap(tex);
-      },
-      undefined,
-      () => {}
+      (t) => { t.anisotropy = 8; },
+      setPhotoNormalMap
     );
 
-    if (nightLights) loader.load(
+    if (nightLights) load(
       '/textures/earth/earth_lights_2048.png',
-      (tex) => {
-        if (cancelled) return;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 8;
-        setPhotoLightsMap(tex);
-      },
-      undefined,
-      () => {}
+      (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
+      setPhotoLightsMap
     );
 
     return () => {
       cancelled = true;
+      for (const tex of loaded) {
+        try { tex.dispose(); } catch { /* already disposed */ }
+      }
+      loaded.length = 0;
+      // Drop the disposed textures from state so no material keeps sampling
+      // a released GPU resource; the procedural fallbacks take over until
+      // the next run's loads land.
+      setPhotoEarthMap(null);
+      setPhotoCloudsMap(null);
+      setPhotoRoughMap(null);
+      setPhotoNormalMap(null);
+      setPhotoLightsMap(null);
     };
   }, [cloudLayer, nightLights]);
 
@@ -247,7 +269,7 @@ export default function RealisticSpaceEnvironment({
   // cleanup) lives in the dedicated `useSpaceEnvironmentMap` hook above, so
   // this component no longer mutates `scene.environment` from render scope.
   // The map itself is not consumed here — the hook attaches it to the scene.
-  useSpaceEnvironmentMap(gpu.supportsIbl);
+  useSpaceEnvironmentMap(iblEnabled);
 
   useFrame((_, delta) => {
     // In ECI the Earth is the fixed reference, so it must not counter-rotate.
@@ -307,8 +329,8 @@ export default function RealisticSpaceEnvironment({
           <meshStandardMaterial
             map={photoEarthMap || earthTexture}
             roughnessMap={photoRoughMap || earthRough}
-            normalMap={gpu.supportsNormalMaps ? (photoNormalMap || null) : null}
-            normalScale={new THREE.Vector2(0.85, 0.85)}
+            normalMap={normalMapsEnabled ? (photoNormalMap || null) : null}
+            normalScale={EARTH_NORMAL_SCALE}
             emissiveMap={photoLightsMap || earthNight || undefined}
             emissive={0xffd27a}
             emissiveIntensity={inEclipse ? 1.25 : 0.0}

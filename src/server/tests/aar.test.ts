@@ -138,32 +138,35 @@ describe('W47: POST /api/aar', () => {
     expect(Number.isNaN(Date.parse(post.body.storedAt))).toBe(false);
 
     // JSONL store on disk: one envelope line {storedAt, record}.
+    // S2 ownership scoping: the server stamps ownerOperatorId from the JWT
+    // (the gateway identity, not any client-supplied field).
     const raw = fs.readFileSync(AAR_FILE, 'utf8');
     const lines = raw.split('\n').filter((l) => l.trim().length > 0);
     expect(lines).toHaveLength(1);
     const envelope = JSON.parse(lines[0]) as { storedAt: string; record: Record<string, unknown> };
     expect(envelope.storedAt).toBe(post.body.storedAt);
-    expect(envelope.record).toEqual(record);
+    expect(envelope.record).toEqual({ ...record, ownerOperatorId: 'FC-AAR-TRAINEE' });
 
-    // List contains it (newest first) with an honest total.
+    // List contains it (newest first) with an honest total. S2: reads are
+    // scoped to the caller — same operator as the POST above.
     const list = await request(app)
       .get('/api/aar')
-      .set('authorization', `Bearer ${mintToken('instructor')}`);
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(list.status).toBe(200);
     expect(list.body.total).toBe(1);
     expect(list.body.aars).toHaveLength(1);
     expect(list.body.aars[0].id).toBe('AAR-TEST-001');
     expect(list.body.aars[0].storedAt).toBe(post.body.storedAt);
-    expect(list.body.aars[0].record).toEqual(record);
+    expect(list.body.aars[0].record).toEqual({ ...record, ownerOperatorId: 'FC-AAR-TRAINEE' });
 
-    // Get-by-id roundtrip: exactly what the client sent.
+    // Get-by-id roundtrip: exactly what the client sent, plus the owner stamp.
     const got = await request(app)
       .get('/api/aar/AAR-TEST-001')
-      .set('authorization', `Bearer ${mintToken('observer')}`);
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(got.status).toBe(200);
     expect(got.body.id).toBe('AAR-TEST-001');
     expect(got.body.storedAt).toBe(post.body.storedAt);
-    expect(got.body.record).toEqual(record);
+    expect(got.body.record).toEqual({ ...record, ownerOperatorId: 'FC-AAR-TRAINEE' });
   });
 
   it('lists newest first when several records exist', async () => {
@@ -174,6 +177,7 @@ describe('W47: POST /api/aar', () => {
     const list = await request(app).get('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(list.status).toBe(200);
     expect(list.body.total).toBe(2);
+    expect(list.body.returned).toBe(2);
     expect(list.body.aars.map((a: { id: string }) => a.id)).toEqual(['AAR-ORDER-2', 'AAR-ORDER-1']);
   });
 
@@ -223,9 +227,10 @@ describe('W54: GET /api/aar/:id/verify', () => {
     expect(post.status).toBe(201);
 
     const expected = clientCertificateHash(record, 'OD-CERT-000001-TN26');
+    // S2 ownership scoping: verify reads are scoped to the owner too.
     const verify = await request(app)
       .get('/api/aar/AAR-TEST-001/verify')
-      .set('authorization', `Bearer ${mintToken('observer')}`);
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(verify.status).toBe(200);
     expect(verify.body.id).toBe('AAR-TEST-001');
     expect(typeof verify.body.storedAt).toBe('string');
@@ -236,13 +241,13 @@ describe('W54: GET /api/aar/:id/verify', () => {
 
     const match = await request(app)
       .get(`/api/aar/AAR-TEST-001/verify?hash=${expected}`)
-      .set('authorization', `Bearer ${mintToken('observer')}`);
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(match.status).toBe(200);
     expect(match.body.matchesClientHash).toBe(true);
 
     const mismatch = await request(app)
       .get(`/api/aar/AAR-TEST-001/verify?hash=${'0'.repeat(64)}`)
-      .set('authorization', `Bearer ${mintToken('observer')}`);
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(mismatch.status).toBe(200);
     expect(mismatch.body.matchesClientHash).toBe(false);
   });

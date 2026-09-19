@@ -230,6 +230,10 @@ describe('socket.io handlers', () => {
     const traineeJoined = nextEvent<unknown>(sock, 'session_state_update');
     sock.emit('join_room', { roomId: 'ROOM-S6' });
     await traineeJoined;
+    // S1 M-6: telecommand_executed is gated on a LIVE host seat — the trainee
+    // hosts before uplinking (mirrors the real console flow).
+    sock.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
+    await new Promise((r) => setTimeout(r, 100));
     const executed = nextEvent<{ commandName: string }>(sock, 'telecommand_executed');
     sock.emit('telecommand_uplink', { roomId: 'ROOM-S6', commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM', parameters: {} });
     const body = await executed;

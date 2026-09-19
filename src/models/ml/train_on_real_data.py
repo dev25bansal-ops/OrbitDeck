@@ -8,6 +8,10 @@ then exports:
   3. Feature metadata for the frontend -> src/web/src/data/mlTrainedModelsMetadata.json
      (includes per-detector trainedChannel, train-time normalization constants,
      labeled-test evaluation metrics, and ONNX/sklearn parity results)
+  4. A12/H1 evidence chain: after writing the metadata, the deployed browser copies
+     (src/web/public/models/onnx/) are synced byte-identically from src/models/ml/onnx
+     and {file, bytes, sha256} digests are recorded under onnx.deployedDigests — via
+     tools/sync_onnx_to_public.py (CI gate: `python tools/sync_onnx_to_public.py --check`).
 
 Data sources (all real, downloaded):
   - NASA Telemanom: datasets/raw/telemanom_full/data/data/train/*.npy (82 channels, SMAP+MSL)
@@ -487,6 +491,21 @@ def main():
     with open(META_OUT, 'w') as f:
         json.dump(metadata, f, indent=2)
     print(f"\nMetadata written: {META_OUT}")
+
+    # A12/H1: close the evidence chain — the deployed browser copies must be the SAME
+    # bytes as the parity-verified ONNX just exported, with digests recorded in the
+    # metadata (the sync tool rewrites META_OUT to add onnx.deployedDigests).
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "sync_onnx_to_public", os.path.join(ROOT, "tools", "sync_onnx_to_public.py"))
+        sync_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sync_mod)
+        rc = sync_mod.sync(check_only=False)
+        if rc != 0:
+            print(f"WARN: deployed-ONNX sync returned {rc} — run 'python tools/sync_onnx_to_public.py' manually")
+    except Exception as e:  # never lose the training artifacts to a deploy-step failure
+        print(f"WARN: could not auto-sync deployed ONNX ({e}) — run 'python tools/sync_onnx_to_public.py' manually")
     print("Done.")
 
 if __name__ == "__main__":

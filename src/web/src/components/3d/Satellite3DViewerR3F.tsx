@@ -10,7 +10,7 @@ import {
 import { webxrManager } from '../../utils/webxrManager';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { useTwinStateRef, useTwinOrbitStatic, useTwinRw2Telemetry, useTwinViewerPins, useTwinHealth, useTwinReactionWheels, useTwinAttitude } from '../../state/twinStoreHooks';
-import { GpuContext, GpuProbe, GpuCaps } from './ViewerContext';
+import { GpuContext, QualityContext, GpuProbe, GpuCaps } from './ViewerContext';
 import { resolveQualityTier, ResolvedQuality } from './qualityTiers';
 import { FrameBudgetProbe, FrameBudgetChip, FrameBudgetStats } from './FrameBudgetOverlay';
 import { OrbitalMotionRig, FrameMode } from './OrbitalMotionRig';
@@ -220,6 +220,10 @@ const CanvasStage: React.FC<{
         <FrameBudgetProbe onStats={onFrameStats} />
 
         <GpuContext.Provider value={gpu}>
+        {/* A16-M1: publish the resolved quality tier so the mesh/environment
+            consumers can gate IBL + normal maps on the TIER, not just the
+            raw probe (tier 1 "reduced" disables IBL on real hardware). */}
+        <QualityContext.Provider value={quality}>
           <RealisticSpaceEnvironment
             inEclipse={orbitStatic.inEclipse}
             orbitalPeriodMin={orbitStatic.orbitalPeriodMin}
@@ -253,6 +257,7 @@ const CanvasStage: React.FC<{
             satellitePosRef={satelliteWorldPosRef}
             controlsRef={controlsRef}
           />
+        </QualityContext.Provider>
         </GpuContext.Provider>
 
         <OrbitControls
@@ -308,7 +313,21 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   const [timeCompression, setTimeCompression] = useState<number>(ORBIT_TIME_COMPRESSION_DEFAULT);
   const [followSatellite, setFollowSatellite] = useState(false);
   const satelliteWorldPosRef = useRef<THREE.Vector3 | null>(null);
-  const followLerpStateRef = useRef({ t: 0 });
+
+  // A16-H3: WebXR capability + live session state. `isSupported()` is probed
+  // once on mount (it is async and device-fixed); the launch button is gated
+  // on the result. `xrActive` is driven by the manager's session-change
+  // callback so the aria-label flips truthfully when a session ends —
+  // reading webxrManager.isActive() during render was stale.
+  const [xrSupported, setXrSupported] = useState<boolean | null>(null);
+  const [xrActive, setXrActive] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    webxrManager.isSupported().then((ok) => {
+      if (!cancelled) setXrSupported(ok);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   // Stable callback so <GpuProbe/> doesn't re-run its layout effect every render.
   const handleProbe = useCallback((caps: GpuCaps) => {
@@ -529,7 +548,11 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             <Layers className="w-3.5 h-3.5" />
           </button>
 
-          {/* WebXR AR Mode */}
+          {/* WebXR AR Mode — A16-H3: gated behind the mount-time
+              isSupported() probe; disabled with a reason tooltip when the
+              device/browser cannot run immersive-ar. aria-label tracks the
+              LIVE session state via the manager callback, not a
+              render-time isActive() read. */}
           <button
             onClick={async () => {
               if (webxrManager.isActive()) {
@@ -539,11 +562,23 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               await webxrManager.enterAR(
                 stateRef.current.thermalNodes.map((n) => ({ id: n.id, name: n.name, temperatureC: n.temperatureC, status: n.status })),
                 (cmd) => document.dispatchEvent(new CustomEvent('orbitdeck-voice-command', { detail: cmd })),
+                setXrActive,
               );
             }}
-            className="p-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-mono font-bold flex items-center justify-center shadow transition active:scale-95"
-            title="Launch Immersive WebXR / Meta Quest 3 Session"
-            aria-label={webxrManager.isActive() ? 'Exit WebXR' : 'Enter WebXR'}
+            disabled={xrSupported === false}
+            className={`p-1.5 text-white rounded-lg text-xs font-mono font-bold flex items-center justify-center shadow transition ${
+              xrSupported === false
+                ? 'bg-slate-600 opacity-40 cursor-not-allowed'
+                : 'bg-indigo-600 hover:bg-indigo-700 active:scale-95'
+            }`}
+            title={
+              xrSupported === false
+                ? 'WebXR immersive-AR not supported on this device/browser (needs Quest 3 / Vision Pro over HTTPS)'
+                : xrSupported === null
+                ? 'Checking WebXR support…'
+                : 'Launch Immersive WebXR / Meta Quest 3 Session'
+            }
+            aria-label={xrActive ? 'Exit WebXR' : 'Enter WebXR'}
           >
             <Eye className="w-3.5 h-3.5" />
           </button>

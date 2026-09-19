@@ -11,11 +11,10 @@ import {
   getThermalColor,
   getSolarCellAntiReflective,
 } from './proceduralTextures';
-import { useGpu } from './ViewerContext';
+import { useQualityFeature } from './ViewerContext';
 import { useTelemetryStore, selectXray } from '../../state/telemetryStore';
 import { twinStore } from '../../state/twinStore';
 import {
-  COLOR_SLATE_300,
   COLOR_SLATE_500,
   COLOR_AMBER_500,
   COLOR_AMBER_900,
@@ -40,11 +39,9 @@ import {
   COLOR_Y_AXIS_GREEN,
   COLOR_Z_AXIS_BLUE,
   // Orbital / thermal / material constants
-  ORBITAL_PERIOD_FLOOR_S,
   RW_RAMP_LOW_RPM,
   RW_RAMP_HIGH_RPM,
   RW_RAMP_PEAK_RPM,
-  EMISSIVE_BASE,
   EMISSIVE_HALF,
   RW2_PULSE_FREQ_HZ,
   RW2_PULSE_BASE,
@@ -69,6 +66,16 @@ import {
 } from './tuning';
 
 export type ViewShading = 'standard' | 'wireframe' | 'thermal';
+
+/**
+ * A16-L3: module-scope normalScale instances (see the same pattern in
+ * RealisticSpaceEnvironment.tsx). R3F copies Vector2-typed props into the
+ * material's own normalScale, so these shared instances are never mutated;
+ * the JSX no longer allocates a fresh Vector2 per render.
+ */
+const BUS_NORMAL_SCALE = new THREE.Vector2(0.7, 0.7);
+const RADIATOR_NORMAL_SCALE = new THREE.Vector2(0.55, 0.55);
+const SOLAR_PANEL_NORMAL_SCALE = new THREE.Vector2(0.5, 0.5);
 
 /** Narrow store selector for the SatelliteModel bus-geometry subscription:
  *  returns the primitive bus-type string, so `useSyncExternalStore` sees a
@@ -207,8 +214,9 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     solarCellAR: getSolarCellAntiReflective(),
   }), [goldMLI]);
 
-  // Read the shared GPU probe (measured once by <GpuProbe/> inside the Canvas).
-  const gpu = useGpu();
+  // A16-M1: normal-map gating follows the resolved quality tier first and
+  // the raw GPU probe (measured once by <GpuProbe/>) as the fallback.
+  const { normalMaps: normalMapsEnabled } = useQualityFeature();
 
   // Guidance Arrow Helpers (B-06 fix: re-oriented each frame from live attitude
   // and scaled by velocityKmS — see useFrame below; objects still created once).
@@ -235,6 +243,29 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     const z = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 0), 0.5, COLOR_Z_AXIS_BLUE, 0.12, 0.08);
     return { x, y, z };
   }, []);
+
+  // A16-M4 fix: ArrowHelpers are handed to <primitive>, which R3F never
+  // auto-disposes — every mount/unmount leaked 6 Line+cone geometries and
+  // materials. ArrowHelper.dispose() releases both children; run it when the
+  // memo sets are replaced or the component unmounts.
+  useEffect(() => {
+    return () => {
+      for (const helper of [
+        arrowHelpers.sunArrow,
+        arrowHelpers.nadirArrow,
+        arrowHelpers.velArrow,
+        bodyAxes.x,
+        bodyAxes.y,
+        bodyAxes.z,
+      ]) {
+        try {
+          helper.dispose();
+        } catch {
+          /* already disposed / older three */
+        }
+      }
+    };
+  }, [arrowHelpers, bodyAxes]);
 
   const isThermal = shadingMode === 'thermal';
   const wireframe = shadingMode === 'wireframe';
@@ -365,8 +396,10 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     // 3. RW-2 Friction Anomaly Thermal Glow & Status Shaders
     if (rw2MatRef.current && rw2 && rw2MatRef.current.color && rw2MatRef.current.emissive) {
       if (isThermal) {
-        rw2MatRef.current.color.copy(getThermalColor(rw2.temperatureC));
-        rw2MatRef.current.emissive.copy(getThermalColor(rw2.temperatureC));
+        // A16-M6: compute the ramp colour once per material, not twice.
+        const c = getThermalColor(rw2.temperatureC);
+        rw2MatRef.current.color.copy(c);
+        rw2MatRef.current.emissive.copy(c);
         rw2MatRef.current.emissiveIntensity = EMISSIVE_HALF;
       } else if (rw2.status === 'critical') {
         rw2MatRef.current.color.setHex(COLOR_RW2_HEX_RED);
@@ -431,13 +464,15 @@ export const SatelliteModel = React.memo(function SatelliteModel({
       const obcTemp = s.thermalNodes.find(n => n.id === 'OBC')?.temperatureC || THERMAL_FALLBACK_OBC_C;
       const radTemp = s.thermalNodes.find(n => n.id === 'PAYLOAD')?.temperatureC || THERMAL_FALLBACK_PAYLOAD_C;
       if (busMatRef.current && busMatRef.current.color && busMatRef.current.emissive) {
-        busMatRef.current.color.copy(getThermalColor(obcTemp));
-        busMatRef.current.emissive.copy(getThermalColor(obcTemp));
+        const c = getThermalColor(obcTemp);
+        busMatRef.current.color.copy(c);
+        busMatRef.current.emissive.copy(c);
         busMatRef.current.emissiveIntensity = 0.4;
       }
       if (radiatorMatRef.current && radiatorMatRef.current.color && radiatorMatRef.current.emissive) {
-        radiatorMatRef.current.color.copy(getThermalColor(radTemp));
-        radiatorMatRef.current.emissive.copy(getThermalColor(radTemp));
+        const c = getThermalColor(radTemp);
+        radiatorMatRef.current.color.copy(c);
+        radiatorMatRef.current.emissive.copy(c);
         radiatorMatRef.current.emissiveIntensity = 0.4;
       }
       // B-05 fix: full-spacecraft FLIR — colourise every thermal node, not just
@@ -447,19 +482,22 @@ export const SatelliteModel = React.memo(function SatelliteModel({
       const propNode = s.thermalNodes.find(n => n.id === 'PROPULSION');
       const rw2Node = s.thermalNodes.find(n => n.id === 'RW_BOX');
       if (rw2MatRef.current && rw2Node && rw2MatRef.current.color && rw2MatRef.current.emissive) {
-        rw2MatRef.current.color.copy(getThermalColor(rw2Node.temperatureC));
-        rw2MatRef.current.emissive.copy(getThermalColor(rw2Node.temperatureC));
+        const c = getThermalColor(rw2Node.temperatureC);
+        rw2MatRef.current.color.copy(c);
+        rw2MatRef.current.emissive.copy(c);
         rw2MatRef.current.emissiveIntensity = 0.4;
       }
       if (radiatorMatRef.current && batNode && radiatorMatRef.current.color) {
         // Battery node drives the radiator (both are thermally coupled plates).
-        radiatorMatRef.current.color.copy(getThermalColor(batNode.temperatureC));
-        radiatorMatRef.current.emissive.copy(getThermalColor(batNode.temperatureC));
+        const c = getThermalColor(batNode.temperatureC);
+        radiatorMatRef.current.color.copy(c);
+        radiatorMatRef.current.emissive.copy(c);
       }
       if (busMatRef.current && propNode && busMatRef.current.color) {
         // Propulsion node tints the bus (tank sits inside the bus volume).
-        busMatRef.current.color.copy(getThermalColor(propNode.temperatureC));
-        busMatRef.current.emissive.copy(getThermalColor(propNode.temperatureC));
+        const c = getThermalColor(propNode.temperatureC);
+        busMatRef.current.color.copy(c);
+        busMatRef.current.emissive.copy(c);
       }
     } else {
       if (busMatRef.current && busMatRef.current.color && busMatRef.current.emissive) {
@@ -510,8 +548,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
             color={COLOR_RW2_HOUSING_AMBER}
             emissive={COLOR_HEX_BLACK}
             map={isThermal ? null : textures.goldMLI}
-            normalMap={isThermal || !gpu.supportsNormalMaps ? null : textures.mliNormal}
-            normalScale={new THREE.Vector2(0.7, 0.7)}
+            normalMap={isThermal || !normalMapsEnabled ? null : textures.mliNormal}
+            normalScale={BUS_NORMAL_SCALE}
             roughness={0.25}
             metalness={0.88}
             envMapIntensity={1.3}
@@ -543,8 +581,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
             color={COLOR_HEX_WHITE}
             emissive={COLOR_HEX_BLACK}
             map={isThermal ? null : textures.silverMLI}
-            normalMap={isThermal || !gpu.supportsNormalMaps ? null : textures.mliNormal}
-            normalScale={new THREE.Vector2(0.55, 0.55)}
+            normalMap={isThermal || !normalMapsEnabled ? null : textures.mliNormal}
+            normalScale={RADIATOR_NORMAL_SCALE}
             roughness={0.08}
             metalness={0.98}
             envMapIntensity={1.5}
@@ -572,8 +610,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
           <meshStandardMaterial
             ref={portPanelMatRef}
             map={textures.solarCells}
-            normalMap={isThermal || !gpu.supportsNormalMaps ? null : textures.solarCellAR}
-            normalScale={new THREE.Vector2(0.5, 0.5)}
+            normalMap={isThermal || !normalMapsEnabled ? null : textures.solarCellAR}
+            normalScale={SOLAR_PANEL_NORMAL_SCALE}
             roughness={0.12}
             metalness={0.9}
             envMapIntensity={1.7}
@@ -598,8 +636,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
           <meshStandardMaterial
             ref={starboardPanelMatRef}
             map={textures.solarCells}
-            normalMap={isThermal || !gpu.supportsNormalMaps ? null : textures.solarCellAR}
-            normalScale={new THREE.Vector2(0.5, 0.5)}
+            normalMap={isThermal || !normalMapsEnabled ? null : textures.solarCellAR}
+            normalScale={SOLAR_PANEL_NORMAL_SCALE}
             roughness={0.12}
             metalness={0.9}
             envMapIntensity={1.7}

@@ -5,10 +5,20 @@
  * covers:
  *   - host_state: mirrors reach OTHER members, never echo to the host itself
  *   - host_state: first mirror claims the host seat; NOT_IN_ROOM guard
- *   - host_state: rate limit at 90 per 10s per socket
+ *   - host_state: rate limit at 130 per 10s per socket (S1 M-1: 10 Hz + headroom)
  *   - host_command: valid intent reaches the host seat with from/role stamped
  *   - host_command: rejected before a host exists (NO_HOST)
  *   - host_command: payload validation (kind, commandName charset, intensity)
+ *   - host_command: RBAC (S1 B1/B-1) — trainee inject/clear rejected
+ *     (INSTRUCTOR_REQUIRED), trainee whitelisted command passes, trainee
+ *     non-whitelisted command rejected, observer rejected on every kind
+ *   - host_command: oversized parameters object rejected at the relay (n-5)
+ *   - host_state: seat takeover rejected while the host is live (HOST_TAKEN,
+ *     S1 M-4); free again after the host disconnects
+ *   - host_release: explicit seat release frees hosting without disconnect (S1 M-3)
+ *   - telecommand_uplink: NO_HOST without a live host seat (S1 M-6)
+ *   - inject/clear/telecommand: seat-membership (NOT_IN_ROOM when seated in
+ *     another room, S1 M-2)
  *   - disconnect: host seat released (a new socket can claim hosting)
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -33,6 +43,7 @@ if (HAS_RS256) {
 
 let serverUrl = '';
 let httpServer: import('http').Server;
+let io: import('socket.io').Server;
 let activeSessions: Map<string, { hostSocketId?: string; hostedBy?: string; traineeSocketIds: string[]; instructorSocketId?: string }>;
 
 function mintToken(payload: object): string {
@@ -77,6 +88,7 @@ beforeAll(async () => {
   const mod = await import('../src/server.js');
   const t = mod.__test__;
   httpServer = t.server;
+  io = t.io;
   activeSessions = t.activeSessions;
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', () => resolve()));
   const addr = httpServer.address();
@@ -84,6 +96,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Mirror socketHandlers.test.ts teardown: io.close() disconnects lingering
+  // server-side socket.io engines; closeAllConnections() kills undici's
+  // idle keep-alive REST sockets so httpServer.close() completes promptly.
+  io.close();
+  (httpServer as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
   await new Promise<void>((resolve) => httpServer.close(() => resolve()));
 });
 
@@ -237,5 +254,305 @@ describe('ENH-07 host relays', () => {
     } finally {
       other.disconnect();
     }
+  });
+
+  // ─── S1 wave: RBAC + seat lifecycle ───────────────────────────────────────
+
+  describe('S1 B1/B-1: host_command RBAC', () => {
+    async function setupRoom(roomId: string): Promise<{ host: ClientSocket; trainee: ClientSocket; observer: ClientSocket }> {
+      const instructorToken = mintToken({ operatorId: 'S1-INSTR', role: 'instructor', callsign: 'i' });
+      const traineeToken = mintToken({ operatorId: 'S1-TRAINEE', role: 'trainee', callsign: 't' });
+      const observerToken = mintToken({ operatorId: 'S1-OBSERVER', role: 'observer', callsign: 'o' });
+      await createRoom(roomId, instructorToken);
+      const host = await connect(instructorToken);
+      const trainee = await connect(traineeToken);
+      const observer = await connect(observerToken);
+      const hostJoined = nextEvent(host, 'session_state_update', 3000);
+      host.emit('join_room', { roomId });
+      await hostJoined;
+      const traineeJoined = nextEvent(trainee, 'session_state_update', 3000);
+      trainee.emit('join_room', { roomId });
+      await traineeJoined;
+      const observerJoined = nextEvent(observer, 'session_state_update', 3000);
+      observer.emit('join_room', { roomId });
+      await observerJoined;
+      // Trainee hosts (the founding two-seat scenario).
+      trainee.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
+      return { host, trainee, observer };
+    }
+
+    it('rejects a trainee inject intent with INSTRUCTOR_REQUIRED', async () => {
+      const { host, trainee } = await setupRoom('s1-rbac-inject');
+      try {
+        const errPromise = nextEvent<{ code?: string }>(trainee, 'error', 1500);
+        trainee.emit('host_command', { kind: 'inject', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1 });
+        const err = await errPromise;
+        expect(err.code).toBe('INSTRUCTOR_REQUIRED');
+      } finally {
+        host.disconnect();
+        trainee.disconnect();
+      }
+    });
+
+    it('rejects a trainee clear intent with INSTRUCTOR_REQUIRED', async () => {
+      const { host, trainee } = await setupRoom('s1-rbac-clear');
+      try {
+        const errPromise = nextEvent<{ code?: string }>(trainee, 'error', 1500);
+        trainee.emit('host_command', { kind: 'clear' });
+        const err = await errPromise;
+        expect(err.code).toBe('INSTRUCTOR_REQUIRED');
+      } finally {
+        host.disconnect();
+        trainee.disconnect();
+      }
+    });
+
+    it('passes a trainee WHITELISTED command intent to the host seat', async () => {
+      const { host, trainee } = await setupRoom('s1-rbac-allow');
+      try {
+        const cmdPromise = nextEvent<{ kind: string; commandName?: string; role: string }>(trainee, 'host_command', 2000);
+        trainee.emit('host_command', { kind: 'command', commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM', parameters: {} });
+        const cmd = await cmdPromise;
+        expect(cmd.kind).toBe('command');
+        expect(cmd.commandName).toBe('TELEMETRY_QUERY_ADCS_SUBSYSTEM');
+        expect(cmd.role).toBe('trainee');
+      } finally {
+        host.disconnect();
+        trainee.disconnect();
+      }
+    });
+
+    it('rejects a trainee NON-whitelisted command intent with FORBIDDEN', async () => {
+      const { host, trainee } = await setupRoom('s1-rbac-deny');
+      try {
+        const errPromise = nextEvent<{ code?: string }>(trainee, 'error', 1500);
+        trainee.emit('host_command', { kind: 'command', commandName: 'ADCS_SWITCH_WHEEL_SPARE', parameters: {} });
+        const err = await errPromise;
+        expect(err.code).toBe('FORBIDDEN');
+      } finally {
+        host.disconnect();
+        trainee.disconnect();
+      }
+    });
+
+    it('rejects an observer on every kind (fully read-only)', async () => {
+      const { host, trainee, observer } = await setupRoom('s1-rbac-observer');
+      try {
+        const cases: Array<{ kind: string; commandName?: string; faultType?: string }> = [
+          { kind: 'inject', faultType: 'RW2_BEARING_DEGRADATION' },
+          { kind: 'clear' },
+          { kind: 'command', commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM' },
+        ];
+        for (const payload of cases) {
+          const errPromise = nextEvent<{ code?: string }>(observer, 'error', 1500);
+          observer.emit('host_command', payload);
+          const err = await errPromise;
+          expect(['INSTRUCTOR_REQUIRED', 'FORBIDDEN']).toContain(err.code);
+        }
+      } finally {
+        host.disconnect();
+        trainee.disconnect();
+        observer.disconnect();
+      }
+    });
+
+    it('still routes an instructor inject intent to the host seat', async () => {
+      const { host, trainee } = await setupRoom('s1-rbac-instr-ok');
+      try {
+        const cmdPromise = nextEvent<{ kind: string; faultType?: string; role: string }>(trainee, 'host_command', 2000);
+        host.emit('host_command', { kind: 'inject', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1.5 });
+        const cmd = await cmdPromise;
+        expect(cmd.kind).toBe('inject');
+        expect(cmd.role).toBe('instructor');
+      } finally {
+        host.disconnect();
+        trainee.disconnect();
+      }
+    });
+
+    it('rejects an oversized parameters blob at the relay (n-5)', async () => {
+      const { host, trainee } = await setupRoom('s1-rbac-params');
+      try {
+        const errPromise = nextEvent<{ code?: string }>(trainee, 'error', 1500);
+        trainee.emit('host_command', {
+          kind: 'command',
+          commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM',
+          parameters: { blob: 'x'.repeat(500) },
+        });
+        const err = await errPromise;
+        expect(err.code).toBe('VALIDATION_ERROR');
+      } finally {
+        host.disconnect();
+        trainee.disconnect();
+      }
+    });
+  });
+
+  it('rejects a second seat claiming hosting while the host is live (HOST_TAKEN, S1 M-4)', async () => {
+    const instructorToken = mintToken({ operatorId: 'S1-HOST-A', role: 'instructor', callsign: 'a' });
+    const traineeToken = mintToken({ operatorId: 'S1-HOST-B', role: 'trainee', callsign: 'b' });
+    await createRoom('s1-takeover-room', instructorToken);
+
+    const first = await connect(instructorToken);
+    const second = await connect(traineeToken);
+    try {
+      const firstJoined = nextEvent(first, 'session_state_update', 3000);
+      first.emit('join_room', { roomId: 's1-takeover-room' });
+      await firstJoined;
+      const secondJoined = nextEvent(second, 'session_state_update', 3000);
+      second.emit('join_room', { roomId: 's1-takeover-room' });
+      await secondJoined;
+
+      first.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(activeSessions.get('s1-takeover-room')?.hostSocketId).toBe(first.id);
+
+      const errPromise = nextEvent<{ code?: string }>(second, 'error', 1500);
+      second.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
+      const err = await errPromise;
+      expect(err.code).toBe('HOST_TAKEN');
+      // First seat keeps the seat.
+      expect(activeSessions.get('s1-takeover-room')?.hostSocketId).toBe(first.id);
+
+      // After the host disconnects the seat is free again — the second seat
+      // claims it (mirrors are broadcast to OTHERS, never echoed to the
+      // sender, so assert on the seat mapping instead of a mirror receipt).
+      first.disconnect();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(activeSessions.get('s1-takeover-room')?.hostSocketId).toBeUndefined();
+      second.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 5 });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(activeSessions.get('s1-takeover-room')?.hostSocketId).toBe(second.id);
+    } finally {
+      second.disconnect();
+    }
+  });
+
+  it('frees the host seat via host_release without a disconnect (S1 M-3)', async () => {
+    const instructorToken = mintToken({ operatorId: 'S1-REL-INSTR', role: 'instructor', callsign: 'i' });
+    const traineeToken = mintToken({ operatorId: 'S1-REL-TRAINEE', role: 'trainee', callsign: 't' });
+    await createRoom('s1-release-room', instructorToken);
+
+    const host = await connect(instructorToken);
+    const other = await connect(traineeToken);
+    try {
+      const hostJoined = nextEvent(host, 'session_state_update', 3000);
+      host.emit('join_room', { roomId: 's1-release-room' });
+      await hostJoined;
+      other.emit('join_room', { roomId: 's1-release-room' });
+      await new Promise((r) => setTimeout(r, 150));
+
+      host.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 1 });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(activeSessions.get('s1-release-room')?.hostSocketId).toBe(host.id);
+
+      const released = nextEvent<{ hostedBy?: string }>(other, 'session_state_update', 2000);
+      host.emit('host_release', { roomId: 's1-release-room' });
+      await released;
+      expect(activeSessions.get('s1-release-room')?.hostSocketId).toBeUndefined();
+
+      // Another seat can claim hosting immediately (mirrors are broadcast to
+      // OTHERS, never echoed to the sender — assert on the seat mapping).
+      other.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 2 });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(activeSessions.get('s1-release-room')?.hostSocketId).toBe(other.id);
+    } finally {
+      host.disconnect();
+      other.disconnect();
+    }
+  });
+
+  it('rejects a telecommand uplink with NO_HOST when no seat is hosting (S1 M-6)', async () => {
+    const instructorToken = mintToken({ operatorId: 'S1-TC-INSTR', role: 'instructor', callsign: 'i' });
+    await createRoom('s1-nohost-tc', instructorToken);
+    const sock = await connect(instructorToken);
+    try {
+      const joined = nextEvent(sock, 'session_state_update', 3000);
+      sock.emit('join_room', { roomId: 's1-nohost-tc' });
+      await joined;
+      const errPromise = nextEvent<{ code?: string }>(sock, 'error', 1500);
+      sock.emit('telecommand_uplink', { roomId: 's1-nohost-tc', commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM', parameters: {} });
+      const err = await errPromise;
+      expect(err.code).toBe('NO_HOST');
+    } finally {
+      sock.disconnect();
+    }
+  });
+
+  it('still broadcasts telecommand_executed when a host seat is live (S1 M-6 positive)', async () => {
+    const instructorToken = mintToken({ operatorId: 'S1-TC2-INSTR', role: 'instructor', callsign: 'i' });
+    await createRoom('s1-host-tc', instructorToken);
+    const sock = await connect(instructorToken);
+    try {
+      const joined = nextEvent(sock, 'session_state_update', 3000);
+      sock.emit('join_room', { roomId: 's1-host-tc' });
+      await joined;
+      sock.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
+      const executed = nextEvent<{ commandName: string }>(sock, 'telecommand_executed', 2000);
+      sock.emit('telecommand_uplink', { roomId: 's1-host-tc', commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM', parameters: {} });
+      const body = await executed;
+      expect(body.commandName).toBe('TELEMETRY_QUERY_ADCS_SUBSYSTEM');
+    } finally {
+      sock.disconnect();
+    }
+  });
+
+  describe('S1 M-2: seat-membership on the RBAC events', () => {
+    async function setupTwoRooms(): Promise<{ sockA: ClientSocket; sockB: ClientSocket }> {
+      const instructorTokenA = mintToken({ operatorId: 'S1-MEM-A', role: 'instructor', callsign: 'a' });
+      const instructorTokenB = mintToken({ operatorId: 'S1-MEM-B', role: 'instructor', callsign: 'b' });
+      await createRoom('s1-mem-room-a', instructorTokenA);
+      await createRoom('s1-mem-room-b', instructorTokenB);
+      const sockA = await connect(instructorTokenA);
+      const sockB = await connect(instructorTokenB);
+      const joinedA = nextEvent(sockA, 'session_state_update', 3000);
+      sockA.emit('join_room', { roomId: 's1-mem-room-a' });
+      await joinedA;
+      const joinedB = nextEvent(sockB, 'session_state_update', 3000);
+      sockB.emit('join_room', { roomId: 's1-mem-room-b' });
+      await joinedB;
+      return { sockA, sockB };
+    }
+
+    it('inject_anomaly from a socket seated in ANOTHER room → NOT_IN_ROOM', async () => {
+      const { sockA, sockB } = await setupTwoRooms();
+      try {
+        const errPromise = nextEvent<{ code?: string }>(sockB, 'error', 1500);
+        sockB.emit('inject_anomaly', { roomId: 's1-mem-room-a', faultType: 'RW2_BEARING_DEGRADATION' });
+        const err = await errPromise;
+        expect(err.code).toBe('NOT_IN_ROOM');
+      } finally {
+        sockA.disconnect();
+        sockB.disconnect();
+      }
+    });
+
+    it('clear_faults from a socket seated in ANOTHER room → NOT_IN_ROOM', async () => {
+      const { sockA, sockB } = await setupTwoRooms();
+      try {
+        const errPromise = nextEvent<{ code?: string }>(sockB, 'error', 1500);
+        sockB.emit('clear_faults', { roomId: 's1-mem-room-a' });
+        const err = await errPromise;
+        expect(err.code).toBe('NOT_IN_ROOM');
+      } finally {
+        sockA.disconnect();
+        sockB.disconnect();
+      }
+    });
+
+    it('telecommand_uplink from a socket seated in ANOTHER room → NOT_IN_ROOM', async () => {
+      const { sockA, sockB } = await setupTwoRooms();
+      try {
+        const errPromise = nextEvent<{ code?: string }>(sockB, 'error', 1500);
+        sockB.emit('telecommand_uplink', { roomId: 's1-mem-room-a', commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM', parameters: {} });
+        const err = await errPromise;
+        expect(err.code).toBe('NOT_IN_ROOM');
+      } finally {
+        sockA.disconnect();
+        sockB.disconnect();
+      }
+    });
   });
 });

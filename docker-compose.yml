@@ -13,14 +13,23 @@
 #    nginx here; a future wave could add static serving to the server and
 #    collapse this to a single service.
 # 2. Datasets (datasets/) are NOT in any image. The telemetry stream cache
-#    polls upstream sources at runtime; /api/health answers 503 while the
-#    cache is cold (~first 5-10s) or upstream feeds are unreachable, so the
-#    server healthcheck uses a generous start_period.
+#    polls upstream sources at runtime and the disk-backed endpoints degrade
+#    gracefully when files are absent. NOTE: /api/health is LIVENESS-ONLY — it
+#    answers 200 OPERATIONAL as soon as the listener is up (it does NOT 503
+#    while the cache is cold); the server healthcheck's start_period only
+#    covers a cold node boot.
 # 3. No volumes are mounted — nothing persists. redis (profile `full`) is
 #    ephemeral (restart wipes sessions).
+# 4. The API is reachable ONLY through the nginx proxy (:8080/api/*). The
+#    server is not published on the host by default (A14/M1); GET /metrics is
+#    proxied by nginx only to loopback/private subnets (see deploy/nginx.conf).
 #
 # USAGE:
 #   JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... docker compose up
+#   # RS256 instead of HS256: leave JWT_SECRET empty and pass the PEM bodies:
+#   JWT_PRIVATE_KEY="$(cat jwt_private.pem)" JWT_PUBLIC_KEY="$(cat jwt_public.pem)" \
+#     TOKEN_REGISTRATION_SECRET=... docker compose up
+#   # (the server fail-closes at boot in production if NEITHER is provided)
 #   # with optional redis-backed sessions:
 #   JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
 #     docker compose --profile full up
@@ -34,15 +43,28 @@ services:
       dockerfile: Dockerfile
       target: server
     image: orbitdeck-server:local
-    ports:
-      - "4000:4000"
+    # A14/M1: no host-published port. nginx proxies /api/, /socket.io/ and
+    # /.well-known/ to server:4000 over the compose network, so exposing
+    # 4000:4000 only widens the attack surface (bypasses the proxy's
+    # /metrics allowlist and rate-limit-by-real-IP assumptions).
+    # Opt-in override for local debugging (direct API access, no nginx):
+    #   ports:
+    #     - "4000:4000"
     environment:
       NODE_ENV: production
       PORT: "4000"
-      # Required — compose refuses to start without them (fail fast instead of
-      # letting the server boot with the insecure dev fallback or with
-      # privileged token issuance silently disabled):
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (shell env or .env)}
+      # Auth (A14/L5): provide AT LEAST ONE of
+      #   - JWT_SECRET (HS256 symmetric), or
+      #   - JWT_PRIVATE_KEY + JWT_PUBLIC_KEY (RS256, PEM bodies not files).
+      # Compose no longer hard-requires JWT_SECRET (it would block RS256
+      # deployments); the server itself fail-closes — it aborts at boot in
+      # production when neither is set (server.ts JWT check), so an empty
+      # pass-through here is safe.
+      JWT_SECRET: ${JWT_SECRET:-}
+      # JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+      # JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
+      # Required — compose refuses to start without it (fail fast instead of
+      # letting privileged token issuance be silently disabled):
       TOKEN_REGISTRATION_SECRET: ${TOKEN_REGISTRATION_SECRET:?set TOKEN_REGISTRATION_SECRET (shell env or .env)}
       # Browser origin is nginx on :8080; the server's CORS + Socket.IO
       # origin allowlist must include it (production forbids '*').
@@ -56,9 +78,6 @@ services:
       # Empty -> in-memory sessions. With --profile full set e.g.
       # REDIS_URL=redis://redis:6379 so sessions survive server restarts.
       REDIS_URL: ${REDIS_URL:-}
-      # Optional RS256 alternative to JWT_SECRET (PEM bodies, not files):
-      # JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
-      # JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
     restart: unless-stopped
 
   web:
@@ -69,8 +88,11 @@ services:
     image: orbitdeck-web:local
     ports:
       - "8080:80"
+    # A14/L10: wait for the server's HEALTHCHECK (/api/health) to pass before
+    # starting nginx, so the first proxied request never hits a dead upstream.
     depends_on:
-      - server
+      server:
+        condition: service_healthy
     restart: unless-stopped
 
   # Optional: shared session store / Socket.IO adapter backend.

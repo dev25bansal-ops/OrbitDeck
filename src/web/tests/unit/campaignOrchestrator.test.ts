@@ -502,6 +502,76 @@ describe('CampaignOrchestrator pause/resume timers (W24 FEAT-7 / WEB-B12)', () =
   });
 });
 
+describe('CampaignOrchestrator effective time limit + canonical score (A11 MINOR-7 / MINOR-8)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function makeBudgetedScenario(id: string, stepLimits: number[]): FDIRScenario {
+    return {
+      ...makeScenario(id, stepLimits.length),
+      steps: stepLimits.map((limit, i) => ({ ...makeStep(i), timeLimitSeconds: limit })),
+    };
+  }
+
+  it('MINOR-7: Recovered verdict uses max(campaign limit, step budget + 30 s slack)', () => {
+    // Campaign line says 30 s, but the resolved checklist budgets 45+60+40 = 145 s
+    // → effective limit 175 s. A ~100 s run is inside the step budget → Recovered.
+    const orch = new CampaignOrchestrator(makeTwin(), [makeBudgetedScenario('SCN-A', [45, 60, 40])]);
+    const campaign = makeCampaign(['SCN-A']);
+    campaign.scenarios[0].time_limit_s = 30;
+    orch.loadCampaign(campaign);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario begins
+    vi.advanceTimersByTime(100_000); // durationSeconds ≈ 100 s > the 30 s campaign line
+    const aar = orch.completeCurrentScenario();
+    expect(aar).not.toBeNull();
+    expect(aar!.durationSeconds).toBeCloseTo(100, 0);
+    expect(aar!.status).toBe('Recovered');
+  });
+
+  it('MINOR-7: a run beyond the widened effective limit is still Mission Impaired', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeBudgetedScenario('SCN-A', [45, 60, 40])]);
+    const campaign = makeCampaign(['SCN-A']);
+    campaign.scenarios[0].time_limit_s = 30;
+    orch.loadCampaign(campaign);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    vi.advanceTimersByTime(176_000); // ≈179 s > 175 s effective limit
+    const aar = orch.completeCurrentScenario();
+    expect(aar!.status).toBe('Mission Impaired');
+  });
+
+  it('MINOR-7: an unresolved scenario_id (library[0] fallback) keeps the campaign limit alone', () => {
+    // Missing scenario_id → beginScenario uses library[0] but there is no id to
+    // resolve a step budget against → the campaign's 10 s limit governs.
+    const orch = new CampaignOrchestrator(makeTwin(), [makeBudgetedScenario('SCN-A', [45, 60, 40])]);
+    const campaign = makeCampaign(['', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] });
+    campaign.scenarios[0].time_limit_s = 10;
+    orch.loadCampaign(campaign);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    vi.advanceTimersByTime(20_000); // ≈23 s > 10 s campaign limit, < the unused step budget
+    const aar = orch.completeCurrentScenario();
+    expect(aar!.status).toBe('Mission Impaired');
+  });
+
+  it('MINOR-8: the AAR score matches the canonical campaign scoring model', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    vi.advanceTimersByTime(100_000); // durationSeconds ≈ 100 s, expert baseline 95 s
+    const aar = orch.completeCurrentScenario({ hesitationCount: 2 });
+    // 100 − 0.5×(100−95) − 5×2 = 87.5 — identical to computeFdirScore('campaign', …)
+    expect(aar!.score).toBeCloseTo(87.5, 5);
+  });
+});
+
 describe('CampaignOrchestrator unknown scenario ids (W24 FEAT-8)', () => {
   beforeEach(() => {
     vi.useFakeTimers();

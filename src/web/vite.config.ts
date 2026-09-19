@@ -20,6 +20,9 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
+    // A15/D01: fail fast when 5173 is taken instead of silently drifting to
+    // 5174 — the Playwright webServer (reuseExistingServer) and baseURL pin 5173.
+    strictPort: true,
     host: true,
     fs: {
       // M-11 fix: allow importing vault markdowns via ?raw from outside web root (OrbitDeckVault)

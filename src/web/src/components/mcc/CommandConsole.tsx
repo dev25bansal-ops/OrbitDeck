@@ -46,10 +46,17 @@
  *    aria-activedescendant/expanded/controls; options act on Enter/Space.
  *  - MINOR-5: the status line stamps the LAST command with its own T+
  *    capture, not the live clock.
+ *
+ * B06 (2026-09-19, A07 MAJOR-1): the console's grammar is now the SEAT'S
+ * allowed set from consoleAccess — a trainee seat parses/completes/renders
+ * chips against the single-sourced TRAINEE_ALLOWED_COMMANDS (exactly what
+ * the server RBAC gate permits), instructor and SOLO keep the full
+ * FLIGHT_COMMANDS vocabulary, and a genuine flight command outside the
+ * seat's authority is rejected with an honest NOT AUTHORIZED message rather
+ * than a misleading "Unknown command".
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Lock, Terminal } from 'lucide-react';
-import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
 import { twinStore } from '../../state/twinStore';
 import {
   getJoinedRoomId,
@@ -73,6 +80,7 @@ import {
   historyNav,
   isCommandEffect,
   moveCompletionIndex,
+  notAuthorizedForSeat,
   parseCommand,
   type CommandLogEntry,
   type CommandOutcome,
@@ -134,6 +142,10 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
   }, []);
   const access = consoleAccess(roomRole, roomConnected);
   const readOnly = !access.canUplink;
+  // B06 (A07 MAJOR-1): the seat's ACTUAL authority — a trainee seat parses,
+  // completes and renders chips against TRAINEE_ALLOWED_COMMANDS (the exact
+  // list the server gate enforces); instructor/SOLO keep the full vocabulary.
+  const vocabulary = access.allowedCommands;
 
   // Scrollback follows the newest line.
   useEffect(() => {
@@ -172,12 +184,24 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
     setCompletions([]);
     setCompletionIndex(-1);
 
-    const parsed = parseCommand(raw, FLIGHT_COMMANDS);
+    const parsed = parseCommand(raw, vocabulary);
     if (!parsed.ok || !parsed.command) {
+      // B06 (A07 MAJOR-1): a real flight command outside THIS seat's
+      // authority must be rejected HONESTLY as NOT AUTHORIZED — calling it
+      // "unknown" would lie about the grammar to an operator who typed a
+      // genuine telecommand the gateway simply will not accept from them.
+      const forbidden = notAuthorizedForSeat(raw.trim().split(/\s+/)[0] ?? '', vocabulary);
       const sugg = parsed.suggestions?.length
         ? ` Closest: ${parsed.suggestions.join(', ')}.`
         : '';
-      pushEntry({ tMs, raw, outcome: 'REJECT', message: `${parsed.error ?? 'Rejected.'}${sugg}` });
+      pushEntry({
+        tMs,
+        raw,
+        outcome: 'REJECT',
+        message: forbidden
+          ? `NOT AUTHORIZED for this seat — ${forbidden} is instructor-only (server RBAC is authoritative).`
+          : `${parsed.error ?? 'Rejected.'}${sugg}`,
+      });
       return;
     }
     if (!uplinkAvailable) {
@@ -332,7 +356,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         return;
       }
       const token = draft.trim().split(/\s+/)[0]?.toUpperCase() ?? '';
-      const matches = filterCompletions(token, FLIGHT_COMMANDS);
+      const matches = filterCompletions(token, vocabulary);
       if (matches.length === 0) return; // nothing to complete — Tab escapes
       e.preventDefault();
       if (matches.length === 1) {
@@ -344,7 +368,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
       completeTo(matches[0]!);
       inputRef.current?.focus();
     },
-    [draft, completions, completionIndex, completeTo, applyCompletion],
+    [draft, completions, completionIndex, completeTo, applyCompletion, vocabulary],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -477,14 +501,16 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
       </div>
 
       {/* Vocabulary chips — the closed grammar, visible so the terminal
-          never looks like free text (hidden in compact tiles) */}
+          never looks like free text (hidden in compact tiles). B06 (A07
+          MAJOR-1): the deck renders the SEAT'S allowed set — a trainee
+          sees only the two commands the server gate actually permits. */}
       {!compact && (
         <div
           data-testid="cmd-vocab"
           aria-label="Flight command vocabulary"
           className={`flex gap-1 overflow-x-auto pb-0.5 transition-opacity ${readOnly ? 'opacity-40' : ''}`}
         >
-          {FLIGHT_COMMANDS.map((c) => (
+          {vocabulary.map((c) => (
             <button
               key={c}
               type="button"

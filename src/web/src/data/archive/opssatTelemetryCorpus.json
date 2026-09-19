@@ -1,0 +1,1064 @@
+{
+  "metadata": {
+    "source": "ESA OPS-SAT (Zenodo DOI: 10.5281/zenodo.15108715)",
+    "benchmark": "OPSSAT-AD (arXiv:2407.04730)",
+    "license": "Creative Commons Attribution 4.0 International (CC-BY-4.0)",
+    "totalFramesSampled": 150,
+    "subsystemsCovered": [
+      "ADCS"
+    ],
+    "sampleNote": "Sample is anomaly-only: all 150 frames are channel CADC0872 with anomalyLabel=1 over a ~4h span. Not a nominal baseline. Full mixed-label corpus: ESA OPS-SAT segments.csv (datasets/raw, Zenodo 10.5281/zenodo.15108715)."
+  },
+  "telemetryFrames": [
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:42:54.000Z",
+      "rawTelemetryValue": -2.1487e-05,
+      "anomalyLabel": 1,
+      "segmentId": "1"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:44:34.000Z",
+      "rawTelemetryValue": 1.37279e-05,
+      "anomalyLabel": 1,
+      "segmentId": "1"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:46:14.000Z",
+      "rawTelemetryValue": 3.51423e-06,
+      "anomalyLabel": 1,
+      "segmentId": "1"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:47:54.000Z",
+      "rawTelemetryValue": -2.54347e-05,
+      "anomalyLabel": 1,
+      "segmentId": "2"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:49:34.000Z",
+      "rawTelemetryValue": 3.12414e-05,
+      "anomalyLabel": 1,
+      "segmentId": "2"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:51:14.000Z",
+      "rawTelemetryValue": 2.43018e-05,
+      "anomalyLabel": 1,
+      "segmentId": "2"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:52:54.000Z",
+      "rawTelemetryValue": -1.83306e-05,
+      "anomalyLabel": 1,
+      "segmentId": "2"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:54:34.000Z",
+      "rawTelemetryValue": -3.08002e-05,
+      "anomalyLabel": 1,
+      "segmentId": "2"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:56:14.000Z",
+      "rawTelemetryValue": 0.0,
+      "anomalyLabel": 1,
+      "segmentId": "3"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:57:54.000Z",
+      "rawTelemetryValue": 1.24978e-05,
+      "anomalyLabel": 1,
+      "segmentId": "3"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-01T23:59:34.000Z",
+      "rawTelemetryValue": 2.56226e-05,
+      "anomalyLabel": 1,
+      "segmentId": "3"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:01:14.000Z",
+      "rawTelemetryValue": 2.19994e-05,
+      "anomalyLabel": 1,
+      "segmentId": "3"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:02:54.000Z",
+      "rawTelemetryValue": 4.23545e-05,
+      "anomalyLabel": 1,
+      "segmentId": "3"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:04:34.000Z",
+      "rawTelemetryValue": -1.79316e-05,
+      "anomalyLabel": 1,
+      "segmentId": "3"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:06:14.000Z",
+      "rawTelemetryValue": 0.0,
+      "anomalyLabel": 1,
+      "segmentId": "4"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:07:54.000Z",
+      "rawTelemetryValue": 3.58029e-05,
+      "anomalyLabel": 1,
+      "segmentId": "4"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:09:34.000Z",
+      "rawTelemetryValue": -1.8496e-05,
+      "anomalyLabel": 1,
+      "segmentId": "4"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:11:14.000Z",
+      "rawTelemetryValue": 1.96286e-05,
+      "anomalyLabel": 1,
+      "segmentId": "5"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:12:54.000Z",
+      "rawTelemetryValue": 2.50817e-05,
+      "anomalyLabel": 1,
+      "segmentId": "5"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:14:34.000Z",
+      "rawTelemetryValue": -1.58402e-05,
+      "anomalyLabel": 1,
+      "segmentId": "6"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:16:14.000Z",
+      "rawTelemetryValue": 4.06321e-05,
+      "anomalyLabel": 1,
+      "segmentId": "6"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:17:54.000Z",
+      "rawTelemetryValue": -2.56606e-05,
+      "anomalyLabel": 1,
+      "segmentId": "6"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:19:34.000Z",
+      "rawTelemetryValue": 4.11196e-07,
+      "anomalyLabel": 1,
+      "segmentId": "7"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:21:14.000Z",
+      "rawTelemetryValue": 3.04515e-05,
+      "anomalyLabel": 1,
+      "segmentId": "7"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:22:54.000Z",
+      "rawTelemetryValue": -4.04041e-06,
+      "anomalyLabel": 1,
+      "segmentId": "7"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:24:34.000Z",
+      "rawTelemetryValue": -8.91043e-06,
+      "anomalyLabel": 1,
+      "segmentId": "7"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:26:14.000Z",
+      "rawTelemetryValue": -8.9016e-06,
+      "anomalyLabel": 1,
+      "segmentId": "8"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:27:54.000Z",
+      "rawTelemetryValue": 3.09285e-06,
+      "anomalyLabel": 1,
+      "segmentId": "8"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:29:34.000Z",
+      "rawTelemetryValue": 2.03442e-05,
+      "anomalyLabel": 1,
+      "segmentId": "8"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:31:14.000Z",
+      "rawTelemetryValue": -1.74857e-05,
+      "anomalyLabel": 1,
+      "segmentId": "8"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:32:54.000Z",
+      "rawTelemetryValue": 8.60899e-06,
+      "anomalyLabel": 1,
+      "segmentId": "9"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:34:34.000Z",
+      "rawTelemetryValue": 1.96314e-05,
+      "anomalyLabel": 1,
+      "segmentId": "9"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:36:14.000Z",
+      "rawTelemetryValue": -1.78532e-06,
+      "anomalyLabel": 1,
+      "segmentId": "9"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:37:54.000Z",
+      "rawTelemetryValue": -3.29774e-06,
+      "anomalyLabel": 1,
+      "segmentId": "9"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:39:34.000Z",
+      "rawTelemetryValue": -1.9711e-05,
+      "anomalyLabel": 1,
+      "segmentId": "9"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:41:14.000Z",
+      "rawTelemetryValue": -1.25141e-06,
+      "anomalyLabel": 1,
+      "segmentId": "10"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:42:54.000Z",
+      "rawTelemetryValue": 3.9517e-05,
+      "anomalyLabel": 1,
+      "segmentId": "10"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:44:34.000Z",
+      "rawTelemetryValue": -2.22377e-05,
+      "anomalyLabel": 1,
+      "segmentId": "10"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:46:14.000Z",
+      "rawTelemetryValue": -1.17738e-05,
+      "anomalyLabel": 1,
+      "segmentId": "11"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:47:54.000Z",
+      "rawTelemetryValue": 1.43117e-05,
+      "anomalyLabel": 1,
+      "segmentId": "11"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:49:34.000Z",
+      "rawTelemetryValue": -1.75423e-05,
+      "anomalyLabel": 1,
+      "segmentId": "12"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:51:14.000Z",
+      "rawTelemetryValue": 4.42323e-05,
+      "anomalyLabel": 1,
+      "segmentId": "12"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:52:54.000Z",
+      "rawTelemetryValue": -3.03356e-05,
+      "anomalyLabel": 1,
+      "segmentId": "12"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:54:34.000Z",
+      "rawTelemetryValue": 3.23791e-05,
+      "anomalyLabel": 1,
+      "segmentId": "13"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:56:14.000Z",
+      "rawTelemetryValue": -1.0296e-05,
+      "anomalyLabel": 1,
+      "segmentId": "13"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:57:54.000Z",
+      "rawTelemetryValue": 5.37683e-06,
+      "anomalyLabel": 1,
+      "segmentId": "14"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T00:59:34.000Z",
+      "rawTelemetryValue": 2.06326e-05,
+      "anomalyLabel": 1,
+      "segmentId": "14"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:01:14.000Z",
+      "rawTelemetryValue": 0.0,
+      "anomalyLabel": 1,
+      "segmentId": "15"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:02:54.000Z",
+      "rawTelemetryValue": 9.2815e-07,
+      "anomalyLabel": 1,
+      "segmentId": "15"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:04:34.000Z",
+      "rawTelemetryValue": -1.34684e-05,
+      "anomalyLabel": 1,
+      "segmentId": "16"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:06:14.000Z",
+      "rawTelemetryValue": 3.50114e-05,
+      "anomalyLabel": 1,
+      "segmentId": "16"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:07:54.000Z",
+      "rawTelemetryValue": -3.16208e-05,
+      "anomalyLabel": 1,
+      "segmentId": "16"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:09:34.000Z",
+      "rawTelemetryValue": 1.18499e-05,
+      "anomalyLabel": 1,
+      "segmentId": "17"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:11:14.000Z",
+      "rawTelemetryValue": 6.41315e-06,
+      "anomalyLabel": 1,
+      "segmentId": "17"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:12:54.000Z",
+      "rawTelemetryValue": 3.57569e-06,
+      "anomalyLabel": 1,
+      "segmentId": "18"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:14:34.000Z",
+      "rawTelemetryValue": 1.0837e-06,
+      "anomalyLabel": 1,
+      "segmentId": "18"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:16:14.000Z",
+      "rawTelemetryValue": -1.80591e-05,
+      "anomalyLabel": 1,
+      "segmentId": "19"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:17:54.000Z",
+      "rawTelemetryValue": 8.77621e-06,
+      "anomalyLabel": 1,
+      "segmentId": "19"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:19:34.000Z",
+      "rawTelemetryValue": -1.11901e-05,
+      "anomalyLabel": 1,
+      "segmentId": "20"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:21:14.000Z",
+      "rawTelemetryValue": 3.45634e-05,
+      "anomalyLabel": 1,
+      "segmentId": "20"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:22:54.000Z",
+      "rawTelemetryValue": -2.77384e-05,
+      "anomalyLabel": 1,
+      "segmentId": "20"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:24:34.000Z",
+      "rawTelemetryValue": -1.30593e-05,
+      "anomalyLabel": 1,
+      "segmentId": "21"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:26:14.000Z",
+      "rawTelemetryValue": 2.90269e-05,
+      "anomalyLabel": 1,
+      "segmentId": "21"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:27:54.000Z",
+      "rawTelemetryValue": 5.68782e-06,
+      "anomalyLabel": 1,
+      "segmentId": "21"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:29:34.000Z",
+      "rawTelemetryValue": 4.56558e-06,
+      "anomalyLabel": 1,
+      "segmentId": "22"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:31:14.000Z",
+      "rawTelemetryValue": -3.91099e-05,
+      "anomalyLabel": 1,
+      "segmentId": "22"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:32:54.000Z",
+      "rawTelemetryValue": 2.88186e-05,
+      "anomalyLabel": 1,
+      "segmentId": "23"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:34:34.000Z",
+      "rawTelemetryValue": -6.12098e-06,
+      "anomalyLabel": 1,
+      "segmentId": "23"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:36:14.000Z",
+      "rawTelemetryValue": 0.0,
+      "anomalyLabel": 1,
+      "segmentId": "24"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:37:54.000Z",
+      "rawTelemetryValue": -6.11839e-06,
+      "anomalyLabel": 1,
+      "segmentId": "24"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:39:34.000Z",
+      "rawTelemetryValue": -6.85185e-06,
+      "anomalyLabel": 1,
+      "segmentId": "25"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:41:14.000Z",
+      "rawTelemetryValue": 1.39722e-05,
+      "anomalyLabel": 1,
+      "segmentId": "25"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:42:54.000Z",
+      "rawTelemetryValue": -1.18036e-05,
+      "anomalyLabel": 1,
+      "segmentId": "26"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:44:34.000Z",
+      "rawTelemetryValue": 2.69372e-05,
+      "anomalyLabel": 1,
+      "segmentId": "26"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:46:14.000Z",
+      "rawTelemetryValue": -2.34013e-05,
+      "anomalyLabel": 1,
+      "segmentId": "27"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:47:54.000Z",
+      "rawTelemetryValue": 3.05402e-05,
+      "anomalyLabel": 1,
+      "segmentId": "27"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:49:34.000Z",
+      "rawTelemetryValue": 1.53543e-06,
+      "anomalyLabel": 1,
+      "segmentId": "28"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:51:14.000Z",
+      "rawTelemetryValue": -9.19407e-07,
+      "anomalyLabel": 1,
+      "segmentId": "28"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:52:54.000Z",
+      "rawTelemetryValue": -1.12823e-05,
+      "anomalyLabel": 1,
+      "segmentId": "29"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:54:34.000Z",
+      "rawTelemetryValue": 2.35232e-05,
+      "anomalyLabel": 1,
+      "segmentId": "29"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:56:14.000Z",
+      "rawTelemetryValue": -2.20009e-05,
+      "anomalyLabel": 1,
+      "segmentId": "30"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:57:54.000Z",
+      "rawTelemetryValue": 1.05609e-05,
+      "anomalyLabel": 1,
+      "segmentId": "30"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T01:59:34.000Z",
+      "rawTelemetryValue": 0.0,
+      "anomalyLabel": 1,
+      "segmentId": "31"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:01:14.000Z",
+      "rawTelemetryValue": 1.85495e-05,
+      "anomalyLabel": 1,
+      "segmentId": "31"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:02:54.000Z",
+      "rawTelemetryValue": -1.0499e-05,
+      "anomalyLabel": 1,
+      "segmentId": "32"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:04:34.000Z",
+      "rawTelemetryValue": 1.64075e-05,
+      "anomalyLabel": 1,
+      "segmentId": "32"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:06:14.000Z",
+      "rawTelemetryValue": -2.10991e-05,
+      "anomalyLabel": 1,
+      "segmentId": "33"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:07:54.000Z",
+      "rawTelemetryValue": 2.80649e-05,
+      "anomalyLabel": 1,
+      "segmentId": "33"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:09:34.000Z",
+      "rawTelemetryValue": -2.77429e-05,
+      "anomalyLabel": 1,
+      "segmentId": "33"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:11:14.000Z",
+      "rawTelemetryValue": 4.61062e-06,
+      "anomalyLabel": 1,
+      "segmentId": "34"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:12:54.000Z",
+      "rawTelemetryValue": -1.58286e-05,
+      "anomalyLabel": 1,
+      "segmentId": "35"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:14:34.000Z",
+      "rawTelemetryValue": 3.81199e-05,
+      "anomalyLabel": 1,
+      "segmentId": "35"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:16:14.000Z",
+      "rawTelemetryValue": -3.28927e-05,
+      "anomalyLabel": 1,
+      "segmentId": "35"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:17:54.000Z",
+      "rawTelemetryValue": 1.9079e-05,
+      "anomalyLabel": 1,
+      "segmentId": "36"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:19:34.000Z",
+      "rawTelemetryValue": -1.26535e-06,
+      "anomalyLabel": 1,
+      "segmentId": "36"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:21:14.000Z",
+      "rawTelemetryValue": 3.09633e-05,
+      "anomalyLabel": 1,
+      "segmentId": "37"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:22:54.000Z",
+      "rawTelemetryValue": -2.63482e-05,
+      "anomalyLabel": 1,
+      "segmentId": "37"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:24:34.000Z",
+      "rawTelemetryValue": 2.12866e-05,
+      "anomalyLabel": 1,
+      "segmentId": "38"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:26:14.000Z",
+      "rawTelemetryValue": -2.35083e-05,
+      "anomalyLabel": 1,
+      "segmentId": "38"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:27:54.000Z",
+      "rawTelemetryValue": 1.93562e-05,
+      "anomalyLabel": 1,
+      "segmentId": "39"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:29:34.000Z",
+      "rawTelemetryValue": -2.526e-05,
+      "anomalyLabel": 1,
+      "segmentId": "39"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:31:14.000Z",
+      "rawTelemetryValue": 9.78054e-06,
+      "anomalyLabel": 1,
+      "segmentId": "40"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:32:54.000Z",
+      "rawTelemetryValue": -1.96311e-05,
+      "anomalyLabel": 1,
+      "segmentId": "40"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:34:34.000Z",
+      "rawTelemetryValue": 3.22035e-05,
+      "anomalyLabel": 1,
+      "segmentId": "41"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:36:14.000Z",
+      "rawTelemetryValue": -3.07171e-05,
+      "anomalyLabel": 1,
+      "segmentId": "41"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:37:54.000Z",
+      "rawTelemetryValue": 2.42243e-05,
+      "anomalyLabel": 1,
+      "segmentId": "42"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:39:34.000Z",
+      "rawTelemetryValue": -3.78069e-06,
+      "anomalyLabel": 1,
+      "segmentId": "42"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:41:14.000Z",
+      "rawTelemetryValue": 6.83548e-06,
+      "anomalyLabel": 1,
+      "segmentId": "43"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:42:54.000Z",
+      "rawTelemetryValue": -2.04441e-05,
+      "anomalyLabel": 1,
+      "segmentId": "44"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:44:34.000Z",
+      "rawTelemetryValue": 1.99562e-05,
+      "anomalyLabel": 1,
+      "segmentId": "44"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:46:14.000Z",
+      "rawTelemetryValue": -2.48366e-05,
+      "anomalyLabel": 1,
+      "segmentId": "45"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:47:54.000Z",
+      "rawTelemetryValue": 1.79637e-05,
+      "anomalyLabel": 1,
+      "segmentId": "45"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:49:34.000Z",
+      "rawTelemetryValue": -1.27501e-05,
+      "anomalyLabel": 1,
+      "segmentId": "46"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:51:14.000Z",
+      "rawTelemetryValue": 2.16636e-05,
+      "anomalyLabel": 1,
+      "segmentId": "46"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:52:54.000Z",
+      "rawTelemetryValue": -6.66499e-06,
+      "anomalyLabel": 1,
+      "segmentId": "47"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:54:34.000Z",
+      "rawTelemetryValue": -3.20518e-06,
+      "anomalyLabel": 1,
+      "segmentId": "47"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:56:14.000Z",
+      "rawTelemetryValue": -8.86174e-06,
+      "anomalyLabel": 1,
+      "segmentId": "48"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:57:54.000Z",
+      "rawTelemetryValue": 1.64676e-05,
+      "anomalyLabel": 1,
+      "segmentId": "48"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T02:59:34.000Z",
+      "rawTelemetryValue": -3.85575e-05,
+      "anomalyLabel": 1,
+      "segmentId": "49"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:01:14.000Z",
+      "rawTelemetryValue": 1.11824e-05,
+      "anomalyLabel": 1,
+      "segmentId": "49"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:02:54.000Z",
+      "rawTelemetryValue": 3.77351e-06,
+      "anomalyLabel": 1,
+      "segmentId": "50"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:04:34.000Z",
+      "rawTelemetryValue": 1.7229e-05,
+      "anomalyLabel": 1,
+      "segmentId": "50"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:06:14.000Z",
+      "rawTelemetryValue": -3.13293e-05,
+      "anomalyLabel": 1,
+      "segmentId": "51"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:07:54.000Z",
+      "rawTelemetryValue": 3.72854e-05,
+      "anomalyLabel": 1,
+      "segmentId": "51"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:09:34.000Z",
+      "rawTelemetryValue": -4.92355e-06,
+      "anomalyLabel": 1,
+      "segmentId": "52"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:11:14.000Z",
+      "rawTelemetryValue": -1.20982e-05,
+      "anomalyLabel": 1,
+      "segmentId": "52"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:12:54.000Z",
+      "rawTelemetryValue": 5.89432e-06,
+      "anomalyLabel": 1,
+      "segmentId": "53"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:14:34.000Z",
+      "rawTelemetryValue": -1.86914e-05,
+      "anomalyLabel": 1,
+      "segmentId": "53"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:16:14.000Z",
+      "rawTelemetryValue": 2.56889e-05,
+      "anomalyLabel": 1,
+      "segmentId": "54"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:17:54.000Z",
+      "rawTelemetryValue": -3.23807e-05,
+      "anomalyLabel": 1,
+      "segmentId": "54"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:19:34.000Z",
+      "rawTelemetryValue": 3.05265e-05,
+      "anomalyLabel": 1,
+      "segmentId": "55"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:21:14.000Z",
+      "rawTelemetryValue": -1.23334e-05,
+      "anomalyLabel": 1,
+      "segmentId": "56"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:22:54.000Z",
+      "rawTelemetryValue": 3.08591e-05,
+      "anomalyLabel": 1,
+      "segmentId": "56"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:24:34.000Z",
+      "rawTelemetryValue": -2.6308e-05,
+      "anomalyLabel": 1,
+      "segmentId": "57"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:26:14.000Z",
+      "rawTelemetryValue": 2.41764e-05,
+      "anomalyLabel": 1,
+      "segmentId": "57"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:27:54.000Z",
+      "rawTelemetryValue": -1.47366e-05,
+      "anomalyLabel": 1,
+      "segmentId": "58"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:29:34.000Z",
+      "rawTelemetryValue": -6.79156e-06,
+      "anomalyLabel": 1,
+      "segmentId": "58"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:31:14.000Z",
+      "rawTelemetryValue": 1.14967e-05,
+      "anomalyLabel": 1,
+      "segmentId": "59"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:32:54.000Z",
+      "rawTelemetryValue": -9.27492e-06,
+      "anomalyLabel": 1,
+      "segmentId": "59"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:34:34.000Z",
+      "rawTelemetryValue": 1.8939e-05,
+      "anomalyLabel": 1,
+      "segmentId": "60"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:36:14.000Z",
+      "rawTelemetryValue": -1.50422e-05,
+      "anomalyLabel": 1,
+      "segmentId": "60"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:37:54.000Z",
+      "rawTelemetryValue": 2.42433e-05,
+      "anomalyLabel": 1,
+      "segmentId": "61"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:39:34.000Z",
+      "rawTelemetryValue": -2.21785e-05,
+      "anomalyLabel": 1,
+      "segmentId": "61"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:41:14.000Z",
+      "rawTelemetryValue": 1.50224e-05,
+      "anomalyLabel": 1,
+      "segmentId": "62"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:42:54.000Z",
+      "rawTelemetryValue": -2.2085e-05,
+      "anomalyLabel": 1,
+      "segmentId": "63"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:44:34.000Z",
+      "rawTelemetryValue": 3.16389e-05,
+      "anomalyLabel": 1,
+      "segmentId": "63"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:46:14.000Z",
+      "rawTelemetryValue": -3.67905e-05,
+      "anomalyLabel": 1,
+      "segmentId": "64"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:47:54.000Z",
+      "rawTelemetryValue": 2.86483e-05,
+      "anomalyLabel": 1,
+      "segmentId": "64"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:49:34.000Z",
+      "rawTelemetryValue": -1.89986e-06,
+      "anomalyLabel": 1,
+      "segmentId": "65"
+    },
+    {
+      "channel": "CADC0872",
+      "timestamp": "2022-06-02T03:51:14.000Z",
+      "rawTelemetryValue": 1.89908e-05,
+      "anomalyLabel": 1,
+      "segmentId": "65"
+    }
+  ]
+}

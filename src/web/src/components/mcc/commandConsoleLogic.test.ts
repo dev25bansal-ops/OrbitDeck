@@ -5,7 +5,7 @@
  * React, the twin, or a clock.
  */
 import { describe, it, expect } from 'vitest';
-import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
+import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 import {
   appendLog,
   consoleAccess,
@@ -17,6 +17,7 @@ import {
   historyNav,
   isCommandEffect,
   moveCompletionIndex,
+  notAuthorizedForSeat,
   parseCommand,
   parseCommandSnippet,
   suggestCommands,
@@ -222,52 +223,121 @@ describe('formatEcho / formatTplus', () => {
 // console chrome reads; the server's RBAC stays authoritative — this is UX
 // honesty, and the fail-closed rule for unknown roles is the documented
 // decision (SOLO is ONLY for "no room" (null), never for an unrecognised
-// room role).
+// room role). B06 (A07 MAJOR-1): every mapping now also carries the seat's
+// allowedCommands — the trainee seat gets EXACTLY the server whitelist
+// (TRAINEE_ALLOWED_COMMANDS), locked seats get the empty set.
 describe('consoleAccess — seat → uplink permission', () => {
-  it('instructor seat may uplink as FLIGHT OPS', () => {
-    expect(consoleAccess('instructor')).toEqual({ canUplink: true, label: 'FLIGHT OPS' });
+  it('instructor seat may uplink as FLIGHT OPS with the full vocabulary', () => {
+    expect(consoleAccess('instructor')).toEqual({ canUplink: true, label: 'FLIGHT OPS', allowedCommands: FLIGHT_COMMANDS });
   });
 
-  it('trainee seat may uplink as FLIGHT OPS', () => {
-    expect(consoleAccess('trainee')).toEqual({ canUplink: true, label: 'FLIGHT OPS' });
+  it('trainee seat may uplink as FLIGHT OPS with the trainee whitelist only', () => {
+    expect(consoleAccess('trainee')).toEqual({ canUplink: true, label: 'FLIGHT OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS });
   });
 
   it('observer seat is READ-ONLY with uplink locked', () => {
-    expect(consoleAccess('observer')).toEqual({ canUplink: false, label: 'READ-ONLY' });
+    expect(consoleAccess('observer')).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
   });
 
   it('null role (no room) is SOLO and keeps W4C uplink behavior', () => {
-    expect(consoleAccess(null)).toEqual({ canUplink: true, label: 'SOLO' });
+    expect(consoleAccess(null)).toEqual({ canUplink: true, label: 'SOLO', allowedCommands: FLIGHT_COMMANDS });
   });
 
   it('unknown role string FAILS CLOSED to READ-ONLY (no uplink)', () => {
-    expect(consoleAccess('fleet-captain')).toEqual({ canUplink: false, label: 'READ-ONLY' });
-    expect(consoleAccess('')).toEqual({ canUplink: false, label: 'READ-ONLY' });
+    expect(consoleAccess('fleet-captain')).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
+    expect(consoleAccess('')).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
     // Case-sensitive gateway ids: a mis-cased 'Observer' is unrecognized
     // and also fails closed — same locked outcome, no accidental uplink.
-    expect(consoleAccess('Observer')).toEqual({ canUplink: false, label: 'READ-ONLY' });
+    expect(consoleAccess('Observer')).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
   });
 
   it('never grants uplink to anything but instructor/trainee/null', () => {
     for (const role of ['observer', 'guest', 'ADMIN', 'instructor ', ' tra inee']) {
       expect(consoleAccess(role).canUplink).toBe(false);
+      expect(consoleAccess(role).allowedCommands).toEqual([]);
     }
   });
 
   // A07 MINOR-1: the connect race — "room connected but role not yet
   // asserted" must fail CLOSED as SEAT PENDING, never grant a SOLO uplink.
   it('connected + null role is SEAT PENDING and cannot uplink', () => {
-    expect(consoleAccess(null, true)).toEqual({ canUplink: false, label: 'SEAT PENDING' });
+    expect(consoleAccess(null, true)).toEqual({ canUplink: false, label: 'SEAT PENDING', allowedCommands: [] });
   });
 
   it('SOLO requires NOT connected: null role + connected=false stays SOLO', () => {
-    expect(consoleAccess(null, false)).toEqual({ canUplink: true, label: 'SOLO' });
+    expect(consoleAccess(null, false)).toEqual({ canUplink: true, label: 'SOLO', allowedCommands: FLIGHT_COMMANDS });
   });
 
   it('an asserted role outranks the connection flag', () => {
-    expect(consoleAccess('trainee', true)).toEqual({ canUplink: true, label: 'FLIGHT OPS' });
-    expect(consoleAccess('observer', true)).toEqual({ canUplink: false, label: 'READ-ONLY' });
-    expect(consoleAccess('fleet-captain', true)).toEqual({ canUplink: false, label: 'READ-ONLY' });
+    expect(consoleAccess('trainee', true)).toEqual({ canUplink: true, label: 'FLIGHT OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS });
+    expect(consoleAccess('observer', true)).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
+    expect(consoleAccess('fleet-captain', true)).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
+  });
+});
+
+// ── B06 (A07 MAJOR-1): allowedCommands matrix — seat authority is the
+// server's whitelist, single-sourced, never a client-side invention ────────
+describe('consoleAccess — allowedCommands matrix (B06)', () => {
+  const MATRIX: Array<[string | null, boolean, readonly string[]]> = [
+    ['instructor', false, FLIGHT_COMMANDS],
+    ['instructor', true, FLIGHT_COMMANDS],
+    ['trainee', false, TRAINEE_ALLOWED_COMMANDS],
+    ['trainee', true, TRAINEE_ALLOWED_COMMANDS],
+    ['observer', false, []],
+    ['observer', true, []],
+    [null, false, FLIGHT_COMMANDS], // SOLO: full authority, unchanged W4C
+    [null, true, []], // SEAT PENDING: fail closed, no affordance
+    ['captain', true, []], // unknown role: fail closed
+  ];
+  for (const [role, connected, expected] of MATRIX) {
+    it(`${role ?? 'null'}${connected ? ' +connected' : ''} → [${expected.join(', ') || '∅'}]`, () => {
+      expect(consoleAccess(role, connected).allowedCommands).toEqual(expected);
+    });
+  }
+
+  it('the trainee set is exactly the two commands the server gate permits', () => {
+    expect([...TRAINEE_ALLOWED_COMMANDS].sort()).toEqual(
+      ['ADCS_SWITCH_SECONDARY_STAR_TRACKER', 'TELEMETRY_QUERY_ADCS_SUBSYSTEM'].sort(),
+    );
+  });
+
+  it('a trainee seat can never reach an instructor-only command', () => {
+    const trainee = consoleAccess('trainee', true).allowedCommands;
+    expect(trainee).not.toContain('ADCS_SWITCH_WHEEL_SPARE');
+    expect(trainee).not.toContain('ADCS_ENTER_SAFE_HOLD');
+    expect(trainee).not.toContain('PROPULSION_PURGE_VALVE');
+  });
+
+  it('parseCommand against the trainee set accepts only permitted commands', () => {
+    const trainee = consoleAccess('trainee', true).allowedCommands;
+    expect(parseCommand('telemetry_query_adcs_subsystem', trainee).ok).toBe(true);
+    expect(parseCommand('ADCS_SWITCH_SECONDARY_STAR_TRACKER', trainee).ok).toBe(true);
+    expect(parseCommand('ADCS_SWITCH_WHEEL_SPARE', trainee).ok).toBe(false);
+  });
+});
+
+// ── B06 (A07 MAJOR-1): honest NOT AUTHORIZED rejection (known-but-forbidden
+// must never be reported as "Unknown command") ──────────────────────────────
+describe('notAuthorizedForSeat — authority vs grammar honesty', () => {
+  it('flags a real flight command outside the seat set (case-insensitive)', () => {
+    expect(notAuthorizedForSeat('adcs_switch_wheel_spare', TRAINEE_ALLOWED_COMMANDS)).toBe('ADCS_SWITCH_WHEEL_SPARE');
+    expect(notAuthorizedForSeat('  ADCS_ENTER_SAFE_HOLD  ', TRAINEE_ALLOWED_COMMANDS)).toBe('ADCS_ENTER_SAFE_HOLD');
+  });
+
+  it('returns null for a command the seat MAY uplink', () => {
+    expect(notAuthorizedForSeat('TELEMETRY_QUERY_ADCS_SUBSYSTEM', TRAINEE_ALLOWED_COMMANDS)).toBeNull();
+    expect(notAuthorizedForSeat('adcs_switch_secondary_star_tracker', TRAINEE_ALLOWED_COMMANDS)).toBeNull();
+  });
+
+  it('returns null for a token that is not in the full vocabulary (truly unknown)', () => {
+    expect(notAuthorizedForSeat('LAUNCH_THE_ROCKET', TRAINEE_ALLOWED_COMMANDS)).toBeNull();
+    expect(notAuthorizedForSeat('', TRAINEE_ALLOWED_COMMANDS)).toBeNull();
+  });
+
+  it('full instructor vocabulary leaves nothing flagged', () => {
+    for (const cmd of FLIGHT_COMMANDS) {
+      expect(notAuthorizedForSeat(cmd, FLIGHT_COMMANDS)).toBeNull();
+    }
   });
 });
 

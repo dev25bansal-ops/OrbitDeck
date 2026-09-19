@@ -37,9 +37,23 @@ interface RoomErrorPayload {
   details?: unknown;
 }
 
-/** Events the gateway emits (client listens). Shape mirrors server.ts. */
+/** Events the gateway emits (client listens). Shape mirrors server.ts.
+ *  S1 m-1 (audit A10 m-1): the session broadcast is typed honestly — the
+ *  gateway sends its raw RoomSession projection (hostSocketId/traineeSocketIds
+ *  present, NO hostMode boolean); instructorPresent/traineeCount are derived
+ *  client-side in the session_state_update handler below. */
 interface ServerToClientEvents {
-  session_state_update: (session: RoomSessionView & { instructorSocketId?: string; traineeSocketIds?: string[] }) => void;
+  session_state_update: (session: {
+    roomId: string;
+    scenarioId: string;
+    spacecraftId: string;
+    hostSocketId?: string;
+    hostedBy?: string;
+    instructorSocketId?: string;
+    traineeSocketIds?: string[];
+    activeFaults?: string[];
+    sessionStartTime: number;
+  }) => void;
   mirror_state: (payload: MirrorStatePayload) => void;
   host_command: (payload: HostCommandPayload) => void;
   anomaly_triggered: (p: { faultType: string; intensity: number; timestamp: number; injectedBy: string }) => void;
@@ -56,6 +70,8 @@ interface ClientToServerEvents {
   telecommand_uplink: (p: { roomId: string; commandName: string; parameters?: Record<string, unknown> }) => void;
   host_state: (p: MirrorStatePayload) => void;
   host_command: (p: HostCommandIntent) => void;
+  /** S1 M-3: explicit host-seat release (host toggles HOST PHYSICS off). */
+  host_release: (p: { roomId: string }) => void;
 }
 
 /** What a seat sends; the gateway stamps from/role/ts from the JWT. */
@@ -90,6 +106,10 @@ let roomTokenCache: string | null = null;
 /** ADV-02: the room this seat last joined (from the gateway's session
  *  confirmations) — surfaces the Theater modal's default journal. */
 let joinedRoomId: string | null = null;
+/** S1 M-5: the exact join_room payload of the last successful join — replayed
+ *  on transport reconnect so the seat re-establishes membership before the
+ *  upper layers restore hosting/following flags. */
+let lastJoinParams: { roomId: string; spacecraftId?: string; scenarioId?: string } | null = null;
 /**
  * Role requested for the room token. Privileged roles (instructor/observer)
  * are minted against the TOKEN_REGISTRATION_SECRET entered in the room modal
@@ -161,6 +181,15 @@ function notify<T>(set: Set<Listener<T>>, payload: T): void {
 function bindCoreHandlers(s: RoomSocket): void {
   s.on('connect', () => {
     authRetryUsed = false;
+    // S1 M-5 fix (audit A10 M-5): reconnect amputation. After a transport
+    // reconnect the socket keeps a NEW server-side id — the old room seat,
+    // host seat and RBAC membership are GONE. Re-join the remembered room
+    // FIRST (before any hosting/following flags are restored by the upper
+    // layers), so mirror streams and host_command relays have a live seat
+    // again instead of erroring with NOT_IN_ROOM.
+    if (lastJoinParams) {
+      s.emit('join_room', lastJoinParams);
+    }
     notify(connectionListeners, true);
   });
   s.on('disconnect', (reason) => {
@@ -189,11 +218,13 @@ function bindCoreHandlers(s: RoomSocket): void {
 
   s.on('session_state_update', (session) => {
     if (session?.roomId) joinedRoomId = session.roomId;
+    // S1 m-1: instructorPresent/traineeCount derived client-side from the
+    // raw broadcast (the gateway never sends a hostMode boolean — hosting
+    // is derived from hostSocketId presence by any consumer that needs it).
     notify(sessionStateListeners, {
       roomId: session.roomId,
       scenarioId: session.scenarioId,
       spacecraftId: session.spacecraftId,
-      hostMode: session.hostMode,
       hostedBy: session.hostedBy,
       instructorPresent: Boolean(session.instructorSocketId),
       traineeCount: session.traineeSocketIds?.length ?? 0,
@@ -205,6 +236,15 @@ function bindCoreHandlers(s: RoomSocket): void {
   s.on('host_command', (payload) => notify(hostCommandListeners, payload));
   s.on('anomaly_triggered', (p) =>
     notify(remoteEffectListeners, { type: 'anomaly', faultType: p.faultType, intensity: p.intensity, by: p.injectedBy })
+  );
+  // S1 m-2 fix (audit A10 m-2): anomaly_broadcast was a DEAD event — the
+  // server emitted it after every RBAC inject but no client bound it, so
+  // follower seats whose anomaly_triggered was missed (join timing, recovery)
+  // never saw the fault. Bind it to the SAME remote-effect path so the fault
+  // reaches followers (twinStore applies it idempotently — re-injecting an
+  // active fault does not grow the fault list, per the gateway's own rule).
+  s.on('anomaly_broadcast', (p) =>
+    notify(remoteEffectListeners, { type: 'anomaly', faultType: p.faultType, intensity: 1, by: 'room' })
   );
   s.on('telecommand_executed', (p) =>
     notify(remoteEffectListeners, { type: 'command', commandName: p.commandName, parameters: p.parameters ?? {}, by: p.executedBy, role: p.role })
@@ -337,14 +377,29 @@ export async function joinRoom(roomId: string, spacecraftId?: string, scenarioId
       cleanup();
       reject(new Error('Join timed out (gateway did not confirm membership)'));
     }, 8000);
-    const onSession = (session: RoomSessionView) => {
+    // S1 m-5 fix (audit A10 m-5): the ack must carry THIS seat's confirmation
+    // (the gateway broadcasts session_state_update to the whole room on every
+    // membership change — a broadcast triggered by ANOTHER seat joining the
+    // same room used to resolve our join falsely). The gateway echoes the
+    // joiner's own id in instructorSocketId/traineeSocketIds; our socket.id
+    // appearing there proves OUR seat was processed.
+    const onSession = (session: Parameters<ServerToClientEvents['session_state_update']>[0]) => {
       if (session.roomId !== roomId) return;
+      const myId: string = s.id ?? '';
+      const mine = session.instructorSocketId === myId || (session.traineeSocketIds ?? []).includes(myId);
+      if (!mine) return;
+      lastJoinParams = { roomId, spacecraftId, scenarioId };
       cleanup();
       resolve();
     };
+    // S1 m-5: scoped to join-related failures only — an unrelated error (a
+    // rate-limit warning from another surface) must not fail this join.
     const onError = (err: RoomErrorPayload) => {
-      cleanup();
-      reject(new Error(err.message ?? err.code ?? 'Join rejected'));
+      const msg = err.message ?? err.code ?? '';
+      if (typeof msg === 'string' && /room|join|instructor|capacity|seat|valid/i.test(msg)) {
+        cleanup();
+        reject(new Error(msg));
+      }
     };
     const cleanup = () => {
       clearTimeout(timer);
@@ -352,7 +407,7 @@ export async function joinRoom(roomId: string, spacecraftId?: string, scenarioId
       s.off('error', onError);
     };
     s.on('session_state_update', onSession);
-    s.once('error', onError);
+    s.on('error', onError);
     s.emit('join_room', { roomId, spacecraftId, scenarioId });
   });
 }
@@ -365,6 +420,12 @@ export function sendHostState(payload: MirrorStatePayload): void {
 /** Seat relay: propose a twin command to the room's hosting console. */
 export function sendHostCommand(cmd: HostCommandIntent): void {
   socket?.emit('host_command', cmd);
+}
+
+/** S1 M-3: explicit host-seat release (host toggles HOST PHYSICS off) —
+ *  frees the seat for another claimant without waiting for a disconnect. */
+export function sendHostRelease(roomId: string): void {
+  socket?.emit('host_release', { roomId });
 }
 
 /** RBAC path (instructor seat): server-gated anomaly injection. */
@@ -388,5 +449,6 @@ export function disconnectFromRoom(): void {
   socket = null;
   myRole = null;
   joinedRoomId = null;
+  lastJoinParams = null;
   roomTokenCache = null;
 }

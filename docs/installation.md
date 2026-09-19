@@ -18,7 +18,7 @@
 cd src/server
 cp .env.example .env
 npm install
-npm run dev          # tsx watch — Express + Socket.IO on http://localhost:4000
+npm run dev          # tsx — Express + Socket.IO on http://localhost:4000
 ```
 
 Edit `src/server/.env` before running. The variables and what they do:
@@ -27,14 +27,20 @@ Edit `src/server/.env` before running. The variables and what they do:
 |---|---|
 | `PORT` | Server port (default `4000`). The web dev proxy and tests expect this. |
 | `JWT_SECRET` | Secret for HS256 session tokens. Set a long random string (256-bit) for anything beyond a throwaway run. If `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY` (PEM) are set instead, RS256 is used automatically and takes precedence. Production refuses the known insecure fallback. |
+| `NODE_ENV` | Standard Node environment. `production` activates the fail-fast refusals (insecure JWT fallback, `ALLOWED_ORIGINS=*`, `ALLOW_GUEST=true` all abort boot); `test` (or `ORBITDECK_TEST=1`) silences logs. |
+| `LOG_LEVEL` | pino log level for the structured stdout logs (`fatal\|error\|warn\|info\|debug\|trace`, default `info`). Forced to `silent` under vitest. |
 | `TOKEN_REGISTRATION_SECRET` | Shared secret required to mint **privileged** (instructor/observer) tokens. Unset or empty = privileged issuance is disabled and the server fail-closes with 403; trainee tokens still work. |
 | `ALLOW_GUEST` | When `true`, socket logins may proceed without a JWT. Never ship `true` in production — it disables socket auth for unauthenticated trainees. Default `false`. |
 | `ALLOWED_ORIGINS` | Comma-separated browser origins allowed by CORS and Socket.IO (dev: `http://localhost:5173,http://localhost:3000`). Production forbids `*`. |
 | `TRUST_PROXY_HOPS` | Number of reverse-proxy hops in front of the server, used by express-rate-limit to resolve the real client IP. Too high lets clients spoof their IP. |
+| `ORBITDECK_BEHIND_PROXY` | Set `true` when deployed behind the shipped nginx/compose topology. With `TRUST_PROXY_HOPS > 0` and this unset, the server logs a loud X-Forwarded-For spoofing warning; a directly exposed process must set `TRUST_PROXY_HOPS=0`. |
 | `REDIS_URL` | Optional. Enables the Redis session store and Socket.IO adapter; empty = in-memory (sessions lost on restart). |
 | `PG_URL` | Optional Postgres connection for session persistence. |
-| `TWIN_RUNTIME` | Twin selection (`js-fallback` today; `mps`/`compiled` per the build plan roadmap). |
+| `ORBITDECK_DATA_DIR` | Directory for server-persisted runtime data — AARs POSTed to `/api/aar` append as JSON lines to `<dir>/aar.jsonl`. Default `<repo-root>/data/` (created lazily, gitignored). |
+| `DISABLE_STREAMS` | Set `1` to skip the live-telemetry dataset stream warm-up at boot. |
+| `ORBITDECK_TEST` | Set `1` to force test mode (silent logs) outside `NODE_ENV=test`. |
 | `ORBITDECK_REPO_ROOT` | Optional absolute path to the directory containing `datasets/`. The server auto-detects it by walking up from its own location; set it when running a copied `dist/`. |
+| `TWIN_RUNTIME` | **Dead variable — not read by any code.** Listed in `.env.example` from the build-plan roadmap (`js-fallback`/`mps`/`compiled`); setting it has no effect. Flagged for removal in a cleanup wave. |
 
 ### 1.2 Minting an instructor token
 
@@ -62,9 +68,8 @@ npm install
 npm run dev          # Vite dev server on http://localhost:5173
 ```
 
-Open http://localhost:5173. Optional Vite flags: `VITE_CAMPAIGN_REALTIME=true`
-runs the campaign timeline in real time instead of compressed (12 h → ~120 s),
-and `VITE_ENABLE_WEBGPU=false` disables the WebGPU physics path.
+Open http://localhost:5173. Optional Vite flag: `VITE_CAMPAIGN_REALTIME=true`
+runs the campaign timeline in real time instead of compressed (12 h → ~120 s).
 
 ### 1.4 Datasets (optional)
 
@@ -93,11 +98,11 @@ already covered by `.gitignore`.
 
 | Suite | Command | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 261 passed (27 files) |
-| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 122 passed (12 files) |
+| Web unit (vitest) | `cd src/web && npx vitest run` | 990 passed (58 files) |
+| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) |
 | Typecheck web | `cd src/web && npx tsc -b` | exit 0 |
 | Typecheck server | `cd src/server && npx tsc --noEmit` | exit 0 |
-| E2E (Playwright) | `cd src/web && npx playwright test` | 3 specs, chromium |
+| E2E (Playwright) | `cd src/web && npx playwright test` | 2 specs, chromium |
 | C++ twin harness | `cd src/models/twin && cmake -S . -B build && cmake --build build --config Release && ctest --test-dir build` | 33 assertions pass |
 
 Notes:

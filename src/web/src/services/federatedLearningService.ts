@@ -5,12 +5,17 @@ import { getApiToken, clearApiToken } from './apiAuth';
  * 4.3 Federated Learning Anomaly Detection — demo-grade, privacy-noised weight deltas.
  *
  * WEB-B15 (honesty fix): the noise added here is PRIVACY-NOISE, NOT formal differential
- * privacy — there is no sensitivity analysis, no per-update budget accounting, and the
- * delta is an unauthenticated, client-computed aggregate. Do not present it as DP.
+ * privacy — there is no sensitivity analysis and no per-update budget accounting, and the
+ * delta is a client-computed aggregate. Do not present it as DP.
  * What IS done: the delta vector is L2-clipped to unit norm (bounding any single channel's
  * influence) BEFORE Gaussian noise is added, so the noise magnitude σ is meaningful
- * relative to a bounded signal. Updates are unauthenticated aggregates for demo purposes
- * only.
+ * relative to a bounded signal.
+ * A12/M4 (honesty refresh): "unauthenticated" was STALE — since REVIEW-1/SRV-M6 every
+ * path authenticates its sender: the demo global-model path (POST weightUpdate) carries a
+ * JWT Bearer token (apiAuth), and room-scoped rounds carry a room-scoped seat token whose
+ * operatorId the gateway stamps into round accounting (see FEDERATED_ROUND_DISCLAIMER).
+ * The two aggregation paths are labelled separately: the demo global model is a
+ * seeded-prior aggregate for demonstration, not a production fleet model.
  *
  * WEB-B14 (baseline fix): the "global means" baseline used to be hardcoded literals that
  * did not match the actual ring channels (SOC off ~6, pressure off ~13 → 2/6 deltas were
@@ -25,7 +30,9 @@ import { getApiToken, clearApiToken } from './apiAuth';
 
 export const FEDERATED_PRIVACY_DISCLAIMER =
   'privacy-noise (NOT formal differential privacy — no sensitivity clipping or budget accounting); ' +
-  'updates are unauthenticated aggregates for demo purposes only';
+  'contributions are JWT-authenticated client-computed deltas — room-scoped rounds identify ' +
+  'operators in accounting, and the demo global-model path is a separately-labelled ' +
+  'seeded-prior aggregate';
 
 /**
  * ADV-05: room-scoped rounds upgrade the honesty label — contributions are

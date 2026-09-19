@@ -202,7 +202,6 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
           m.color = new THREE.Color(COLOR_HEX_WHITE);
           m.needsUpdate = true;
         }
-        m.wireframe = wireframe;
         return m;
       };
 
@@ -230,9 +229,56 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     });
 
     return parts;
-  }, [scene, wireframe]);
+    // A16-H2 fix: the memo must NOT depend on `wireframe`. Re-cloning the
+    // whole GLTF scene (materials + node discovery) on every wireframe
+    // toggle leaked every previous clone's materials — the old clones were
+    // never disposed. Wireframe is now applied imperatively over the stable
+    // clone set in the effect below.
+  }, [scene]);
 
-  useFrameIfPresent((_, delta) => {
+  // A16-H2: wireframe is a per-material flag — toggle it on the stable clone
+  // set instead of rebuilding the set.
+  useEffect(() => {
+    prepared.root.traverse((obj: THREE.Object3D) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        // m01 (A12 gate unblock, type-only): base THREE.Material has no `wireframe` —
+        // GLTF meshes carry MeshStandardMaterial which does. No runtime change.
+        if (m) (m as THREE.MeshStandardMaterial).wireframe = wireframe;
+      }
+    });
+  }, [prepared, wireframe]);
+
+  // A16-H2: release the cloned materials (and the clone-shared geometries)
+  // once per unique resource when the clone set is replaced or unmounted.
+  // R3F does NOT auto-dispose objects handed to <primitive>, so without this
+  // every remount leaked a full set of MeshStandardMaterials.
+  useEffect(() => {
+    return () => {
+      const seenMaterials = new Set<THREE.Material>();
+      const seenGeometries = new Set<THREE.BufferGeometry>();
+      prepared.root.traverse((obj: THREE.Object3D) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (m && !seenMaterials.has(m)) {
+            seenMaterials.add(m);
+            m.dispose();
+          }
+        }
+        const geo = mesh.geometry;
+        if (geo && !seenGeometries.has(geo)) {
+          seenGeometries.add(geo);
+          geo.dispose();
+        }
+      });
+    };
+  }, [prepared]);
+
+  useFrame((_state, delta) => {
     // BUG-01 fix: read the live store ref directly. The per-frame sync line
     // (`if (liveStateRef) stateRef.current = ...`) wrote a ref outside an
     // event/effect — that write is now a READ of the single source of truth.
@@ -392,10 +438,31 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   );
 };
 
-function useFrameIfPresent(
-  cb: (state: unknown, delta: number) => void
-): void {
-  useFrame((s, delta) => cb(s, delta));
+/**
+ * A16-L6 fix: GLB-load failures used to bubble all the way to the
+ * viewer-wide ErrorBoundary (killing the whole 3D twin) whenever
+ * `checkGlbAvailable`'s HEAD probe lied about — or raced — the actual
+ * parse. This narrow boundary sits ABOVE the Suspense so it also catches
+ * `useGLTF` promise rejections, logs at info level, and falls back to the
+ * procedural model instead of the blank-canvas boundary state.
+ */
+class GltfLoadBoundary extends React.Component<
+  { fallback: React.ReactNode; children: React.ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.info('[OrbitDeck] GLB model failed to load — using procedural model:', error);
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
 }
 
 export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (props) => {
@@ -414,9 +481,11 @@ export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (pr
     return <SatelliteModel {...props} />;
   }
   return (
-    <Suspense fallback={<SatelliteModel {...props} />}>
-      <GltfSatellite {...props} />
-    </Suspense>
+    <GltfLoadBoundary fallback={<SatelliteModel {...props} />}>
+      <Suspense fallback={<SatelliteModel {...props} />}>
+        <GltfSatellite {...props} />
+      </Suspense>
+    </GltfLoadBoundary>
   );
 };
 

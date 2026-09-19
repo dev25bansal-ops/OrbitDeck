@@ -91,8 +91,8 @@ export const THERMAL_FALLBACK_PAYLOAD_C = 18;
 // ---------------------------------------------------------------------------
 
 /** "Baseline" emissive half-intensity (0.5). Used as the standard on-state
- *  glow for reaction wheels, optical payload lens, antenna LED, etc. */
-export const EMISSIVE_BASE = 0.5;
+ *  glow for reaction wheels, optical payload lens, antenna LED, etc.
+ *  (A16-L1: unreferenced EMISSIVE_BASE removed.) */
 export const EMISSIVE_HALF = 0.5;
 export const EMISSIVE_NONE = 0;
 
@@ -133,15 +133,10 @@ export const DISH_SWAY_DEG = 3;
  *  Lissajous figure does not repeat visibly. */
 export const DISH_SWAY_FREQ2_RATIO = 1.618;
 
-/** W102d safe-mode attitude behaviour: while the ADCS state reports
- *  Detumbling / SafeHold the body picks up a slow bounded tumble (sinusoidal
- *  drift, accumulated phase). NadirPointing stays rock-steady. */
-export const TUMBLE_FREQ_HZ = 0.11;
-export const TUMBLE_AMP_X_RAD = 0.38;
-export const TUMBLE_AMP_Z_RAD = 0.3;
-export const TUMBLE_FREQ2_RATIO = 0.73;
-/** How fast the tumble blend eases in/out on mode changes (per second). */
-export const TUMBLE_BLEND_RATE = 0.8;
+// A16-L1: the W102d safe-mode TUMBLE_* constants were removed — the tumble
+// behaviour they documented never shipped in OrbitalMotionRig and no module
+// referenced them (grep-verified). Re-introduce them together with the
+// feature, not before it.
 
 /** Solar panel emissive — maps powerWatts in [5 W, 50 W] to [0, 1] glow. */
 export const SOLAR_POWER_LOW_W = 5;
@@ -152,9 +147,9 @@ export const SOLAR_POWER_BASE_INTENSITY = 0.2;
  *  X-class flare is reported by NOAA SWPC. */
 export const SOLAR_XRAY_BOOST = 1.5;
 
-/** X-ray class poll cadence (ms). Matches the Kp aurora cadence so the two
- *  effects stay phase-coherent. */
-export const XRAY_POLL_INTERVAL_MS = 5000;
+// A16-L1: XRAY_POLL_INTERVAL_MS removed — the poll cadence lives in the
+// telemetry service (the only consumer); nothing in src/ referenced this
+// duplicate.
 
 // ---------------------------------------------------------------------------
 // COLOR PALETTE — semantic palette for the 3D viewer
@@ -164,7 +159,8 @@ export const XRAY_POLL_INTERVAL_MS = 5000;
 // the design system if you change one of them.
 
 // Slate ramp (greys used for chassis, frame rails, structural MLI)
-export const COLOR_SLATE_300 = 0x94a3b8; // chassis housing, RW stator housing
+// A16-L1: COLOR_SLATE_300 removed — unreferenced (the RW stator housing uses
+// COLOR_RW2_HEX_SLATE, which carries the same 0x94a3b8 value).
 export const COLOR_SLATE_500 = 0x64748b; // frame rails, rotor de-energized
 export const COLOR_SLATE_HOUSING = 0x475569; // RW-4 spare housing, gimbal box
 

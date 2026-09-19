@@ -50,7 +50,9 @@ export type PhysicsWorkerRequest =
   // main thread.
   | { type: 'branch'; id: number; request: CounterfactualRequest }
   // ADV-06: physics-grounded pack validation — a one-off worker run.
-  | { type: 'flightTest'; id: number; scenario: FlightTestScenario; config: Omit<FlightTestConfig, 'spacecraftModel'> };
+  // A11 MINOR-9: the FULL FlightTestConfig (incl. spacecraftModel) now crosses the
+  // worker boundary — the model under test must be the model that was requested.
+  | { type: 'flightTest'; id: number; scenario: FlightTestScenario; config: FlightTestConfig };
 
 export type PhysicsWorkerResponse =
   | { type: 'snapshot'; state: SatelliteState; alarms: AlarmItem[]; missionStartMs: number; wallMs: number }
@@ -178,6 +180,8 @@ ctx.onmessage = (ev: MessageEvent<PhysicsWorkerRequest>) => {
         missionStartMs: msg.config.missionStartMs,
         tickSeconds: msg.config.tickSeconds,
         maxSimSeconds: msg.config.maxSimSeconds,
+        // A11 MINOR-9: honor the requested model under test (plain serializable record).
+        spacecraftModel: msg.config.spacecraftModel,
       });
       ctx.postMessage({ type: 'result', id: msg.id, ok: true, result } satisfies PhysicsWorkerResponse);
     } catch (e) {

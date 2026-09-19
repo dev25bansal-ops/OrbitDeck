@@ -7,8 +7,6 @@
 
 import { showToast } from './toast';
 
-export type WebXRSupport = 'supported' | 'unsupported' | 'checking';
-
 export interface ThermalOverlayData {
   id: string;
   name: string;
@@ -21,6 +19,10 @@ class WebXRManager {
   private hitTestSource: XRHitTestSource | null = null;
   private refSpace: XRReferenceSpace | null = null;
   private speechRecognition: unknown = null;
+  /** A16-H3: session-state notifier so the React call site can keep the XR
+   *  button's aria-label / active state truthful (the singleton has no
+   *  render cycle of its own). */
+  private onSessionChange: ((active: boolean) => void) | null = null;
 
   async isSupported(): Promise<boolean> {
     if (typeof navigator === 'undefined' || !(navigator as unknown as { xr?: { isSessionSupported?: (m: string) => Promise<boolean> } }).xr) {
@@ -34,7 +36,12 @@ class WebXRManager {
     }
   }
 
-  async enterAR(thermalNodes: ThermalOverlayData[], onCommand?: (cmd: string) => void): Promise<void> {
+  async enterAR(
+    thermalNodes: ThermalOverlayData[],
+    onCommand?: (cmd: string) => void,
+    onSessionChange?: (active: boolean) => void
+  ): Promise<void> {
+    this.onSessionChange = onSessionChange ?? null;
     if (typeof navigator === 'undefined' || !(navigator as unknown as { xr?: unknown }).xr) {
       showToast('WebXR not supported — use Quest 3 / Vision Pro with HTTPS', 'warning');
       return;
@@ -52,6 +59,7 @@ class WebXRManager {
         optionalFeatures: ['dom-overlay', 'hand-tracking'],
         domOverlay: { root: document.body } as unknown as Record<string, unknown>,
       } as unknown as Record<string, unknown>);
+      this.onSessionChange?.(true);
 
       // Create overlay for CubeSat + thermal
       this.createThermalOverlay(thermalNodes);
@@ -90,7 +98,16 @@ class WebXRManager {
       };
       (this.session as unknown as XRSession).requestAnimationFrame(onFrame as unknown as XRFrameRequestCallback);
 
-      showToast('WebXR AR active — point at CubeSat model, thermal overlay OBC 28.5°C anchored via hit-test', 'success');
+      // A16-H3 fix (honest downgrade): the previous toast claimed a 3D
+      // "CubeSat model" was anchored via hit-test with a hardcoded
+      // "OBC 28.5°C". Neither was true — we show a DOM overlay (no 3D
+      // placement) and the temperatures are the live values the viewer
+      // passed in. State exactly what the user is getting.
+      const obc = thermalNodes.find((n) => n.id === 'OBC');
+      const thermalSummary = obc
+        ? `OBC ${obc.temperatureC.toFixed(1)}°C`
+        : `${thermalNodes.length} thermal node${thermalNodes.length === 1 ? '' : 's'}`;
+      showToast(`AR telemetry overlay shown (hit-test anchored DOM) — ${thermalSummary} live`, 'success');
     } catch (e) {
       console.warn('[WebXR] enterAR failed', e);
       showToast(`WebXR failed: ${String(e).slice(0, 80)} — fallback to 3D twin`, 'error');
@@ -178,14 +195,24 @@ class WebXRManager {
   }
 
   private cleanup() {
+    // A16-H3 fix: the hit-test source was previously just dropped, leaking
+    // the native XR handle for the session's lifetime. cancel() is the spec
+    // release path (guarded: not every polyfill implements it).
+    try {
+      (this.hitTestSource as unknown as { cancel?: () => void } | null)?.cancel?.();
+    } catch {
+      /* session already gone / unsupported */
+    }
     this.hitTestSource = null;
     this.refSpace = null;
+    if (this.session) this.onSessionChange?.(false);
     this.session = null;
     const rec = this.speechRecognition as { stop?: () => void } | null;
     try { rec?.stop?.(); } catch { /* ignore */ }
     this.speechRecognition = null;
     const overlay = document.getElementById('orbitdeck-xr-overlay');
     if (overlay) overlay.remove();
+    this.onSessionChange = null;
   }
 
   isActive(): boolean {

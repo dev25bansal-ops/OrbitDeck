@@ -42,6 +42,10 @@ import {
   type RoundReceipt,
   type RoundResult,
 } from '../../shared/federatedRounds.js';
+// B06 (A07 MAJOR-1): the trainee telecommand whitelist is single-sourced
+// from src/shared/commandVocabulary — the SAME list the client seats filter
+// to, so the RBAC gate and the console/quick-button surfaces cannot drift.
+import { TRAINEE_ALLOWED_COMMANDS } from '../../shared/commandVocabulary.js';
 import { parse as csvParse } from 'csv-parse';
 import { startStreamPolling, getStreamData, getStreamHealth } from './streams/liveStreams.js';
 import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js';
@@ -311,9 +315,11 @@ const injectRateLimiter = new RateLimiter({ cap: 5, windowMs: 10_000, maxKeys: 5
 const clearRateLimiter = new RateLimiter({ cap: 5, windowMs: 10_000, maxKeys: 5000 });
 const telecommandRateLimiter = new RateLimiter({ cap: 5, windowMs: 10_000, maxKeys: 5000 });
 // ENH-07: host-authoritative multiplayer relays. Mirrors stream at ~10 Hz
-// (host only) — budget generously; host commands are rare but bursty during
-// scenario resets (clear + inject + several uplinks within one second).
-const hostStateRateLimiter = new RateLimiter({ cap: 90, windowMs: 10_000, maxKeys: 2000 });
+// (host only) — cap 130/10 s = the 10 Hz mirror budget (100) plus reconnect
+// burst + mutation headroom (S1 wave, audit A10 M-1); host commands are rare
+// but bursty during scenario resets (clear + inject + several uplinks within
+// one second).
+const hostStateRateLimiter = new RateLimiter({ cap: 130, windowMs: 10_000, maxKeys: 2000 });
 const hostCommandRateLimiter = new RateLimiter({ cap: 20, windowMs: 10_000, maxKeys: 5000 });
 // SRV-M6 fix: per-operator budget for POST /api/ml/federated/weightUpdate —
 // bounds slow-poisoning of the global means to 12 authenticated updates/min.
@@ -488,9 +494,13 @@ interface IoRedisClient {
 }
 // W44: minimal async Redis surface the read-through cache needs. The
 // RedisSessionStore constructor accepts an injected implementation so tests
-// can exercise the read-through path without a real Redis. RoomSession values
-// are plain JSON (strings, numbers, string[] — no Maps, Sets or functions),
-// so a plain JSON.stringify/parse round-trip needs no replacer/reviver.
+// can exercise the read-through path without a real Redis.
+// S2 serialization note: RoomSession is ALMOST plain JSON, but journalReaders
+// is a Set<string> — JSON.stringify(Set) silently yields `{}`, so a naive
+// round-trip dropped every journal reader and hydrate() handed back a session
+// whose journalReaders.has(...) crashed the membership-gated routes. set() and
+// hydrate() therefore go through serializeSession/deserializeSession below,
+// which map the Set to/from a string[] explicitly.
 export interface ReadThroughRedisClient {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string, mode: string, ttl: number) => Promise<unknown>;
@@ -528,6 +538,55 @@ interface SocketIoRedisAdapterModule {
 // on another instance converge instead of being shadowed forever. Concurrent
 // misses share one in-flight promise (`pending` map) so a join storm costs one
 // Redis GET, not N.
+// S2 (Redis Set serialization): RoomSession.journalReaders is a Set<string>.
+// JSON.stringify(Set) silently produces `{}` and JSON.parse cannot restore a
+// Set, so a naive round-trip through Redis dropped every journal reader and
+// hydrate() returned a session whose journalReaders.has(...) crashed the
+// membership-gated routes (journal GET, federated rounds). These two helpers
+// are the ONLY serialization path for session payloads: the Set is stored as
+// a plain string[] under the same key and rebuilt on read. Unknown shapes
+// degrade to null (treated as a cache miss by hydrate()).
+function serializeSession(s: RoomSession): string {
+  return JSON.stringify({ ...s, journalReaders: Array.from(s.journalReaders ?? []) });
+}
+function deserializeSession(raw: string): RoomSession | null {
+  try {
+    const parsed = JSON.parse(raw) as RoomSession & { journalReaders?: unknown };
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.roomId !== 'string') return null;
+    parsed.journalReaders = new Set<string>(
+      Array.isArray(parsed.journalReaders) ? parsed.journalReaders.filter((x): x is string => typeof x === 'string') : []
+    );
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// SRV-H3 fix: module-level lazy pg Pool singleton. Previously every
+// RedisSessionStore.set() with PG_URL set constructed a fresh Pool (dynamic
+// import + `new Pool(...)`), leaking one pool per session write — each pool
+// keeps idle clients and timers alive. One process-wide pool is created on
+// first use and reused for every subsequent write.
+let pgPoolPromise: Promise<PgPool> | null = null;
+function getPgPool(): PgPool {
+  if (!pgPoolPromise) {
+    const pgUrl = process.env.PG_URL as string;
+    const created: Promise<PgPool> = import('pg').then((mod: unknown) => {
+      const Pool = (mod as PgModule).Pool;
+      return new Pool({ connectionString: pgUrl });
+    });
+    created.catch(() => { pgPoolPromise = null; }); // allow retry after a failed import
+    pgPoolPromise = created;
+  }
+  const poolPromise = pgPoolPromise;
+  return {
+    // PgPool is the sync-query interface the store uses; the singleton wraps
+    // the async pool creation so the first write races are absorbed by the
+    // shared promise (later writes reuse the resolved pool).
+    query: (sql: string, params: unknown[]) => poolPromise.then((p) => p.query(sql, params)),
+  };
+}
+
 class RedisSessionStore implements SessionStore {
   private mem = new Map<string, RoomSession>(); // local shadow + TTL
   private expiry = new Map<string, number>(); // W44: freshness window for hydrated entries
@@ -584,14 +643,19 @@ class RedisSessionStore implements SessionStore {
           this.expiry.delete(id);
           return undefined;
         }
-        const s = JSON.parse(raw) as RoomSession;
+        const s = deserializeSession(raw);
+        if (!s) {
+          // Malformed payload — treat as a miss and drop any stale shadow.
+          this.mem.delete(id);
+          this.expiry.delete(id);
+          return undefined;
+        }
         this.mem.set(id, s);
         this.expiry.set(id, Date.now() + this.readTtlMs);
         return s;
       } catch {
-        // Malformed payload or Redis down — treat as a miss; the 15s TTL
-        // bounds any stale shadow a concurrent delete could theoretically
-        // race back into the map.
+        // Redis down — treat as a miss; the 15s TTL bounds any stale shadow a
+        // concurrent delete could theoretically race back into the map.
         return undefined;
       } finally {
         this.pending.delete(id);
@@ -613,20 +677,16 @@ class RedisSessionStore implements SessionStore {
     this.mem.set(id, s);
     // W44: locally written — authoritative, no read-through TTL needed.
     this.expiry.delete(id);
-    // Async persist (fire-and-forget) with 24h TTL. W44: this.redis is now a
-    // typed client (constructor import or test injection) so the call is
-    // direct — the old re-import of ioredis here was a no-op round-trip.
-    this.redis?.set(`orbitdeck:session:${id}`, JSON.stringify(s), 'EX', 86400).catch(()=>{});
+    // Async persist (fire-and-forget) with 24h TTL. S2: serializeSession maps
+    // the journalReaders Set to a string[] (JSON.stringify(Set) yields `{}`).
+    this.redis?.set(`orbitdeck:session:${id}`, serializeSession(s), 'EX', 86400).catch(()=>{});
     // PG hook (if PG_URL set) — INSERT INTO sessions (room_id, scenario_id, spacecraft_id, created_by, payload) ...
+    // SRV-H3 fix: the pg Pool is a module-level lazy singleton (getPgPool
+    // below). The old code constructed a fresh Pool per set() call, leaking
+    // one pool (and its idle-client timers) per session write.
     if (process.env.PG_URL) {
-      const pgUrl = process.env.PG_URL as string;
-      // Lazy import pg Pool — not awaited; failure is non-fatal for demo.
-      // Q-03: typed shape for `pg` so the `.Pool` access is checked at compile time.
-      import('pg').then((mod: unknown) => {
-        const Pool = (mod as PgModule).Pool;
-        const pool = new Pool({ connectionString: pgUrl });
-        pool.query('INSERT INTO sessions (room_id, payload) VALUES ($1,$2) ON CONFLICT (room_id) DO UPDATE SET payload=$2', [id, JSON.stringify(s)]).catch(()=>{});
-      }).catch(()=>{});
+      const pool = getPgPool();
+      pool.query('INSERT INTO sessions (room_id, payload) VALUES ($1,$2) ON CONFLICT (room_id) DO UPDATE SET payload=$2', [id, serializeSession(s)]).catch(()=>{});
     }
   }
   delete(id: string) {
@@ -878,15 +938,58 @@ const ClearFaultsSchema = z.object({
   roomId: z.string().min(1).max(64).regex(/^[a-zA-Z0-9-_]+$/),
 });
 const TelecommandSchema = z.object({
-  roomId: z.string().min(1).max(64),
+  // S1 m-4 fix: add the SAME character allowlist every other room schema uses
+  // (JoinRoomSchema / InjectAnomalySchema / ClearFaultsSchema) so a hostile
+  // uplink can't smuggle control characters or separators into roomId.
+  roomId: z.string().min(1).max(64).regex(/^[a-zA-Z0-9-_]+$/),
   commandName: z.string().min(1).max(64).regex(/^[A-Z0-9_]+$/),
   parameters: z.record(z.string(), z.unknown()).optional().default({}),
 });
 // SRV-L10 fix: the trainee telecommand whitelist was re-allocated as an array
 // literal on every telecommand_uplink event; hoist it to module scope.
+// B06 (A07 MAJOR-1): the list itself now lives in src/shared/commandVocabulary
+// (TRAINEE_ALLOWED_COMMANDS) — this module-scope alias keeps the gate's
+// `readonly string[]` shape (a raw commandName probe is a plain string).
 // Note: ADCS_SWITCH_WHEEL_SPARE is critical — instructor only, deliberately
-// absent from this list.
-const TRAINEE_ALLOWED_CMDS: readonly string[] = ['TELEMETRY_QUERY_ADCS_SUBSYSTEM', 'ADCS_SWITCH_SECONDARY_STAR_TRACKER'];
+// absent from the shared list.
+const TRAINEE_ALLOWED_CMDS: readonly string[] = TRAINEE_ALLOWED_COMMANDS;
+
+// ─── S1 wave (A10 m-7): zod schemas for the host relays ─────────────────────
+// The hand-rolled checks in host_state / host_command are replaced by zod
+// schemas so the relay surface validates exactly like every other socket
+// event. host_state keeps its structural shape (state is a plain object —
+// the twin's SatelliteState — and alarms an array); host_command gets full
+// per-kind validation with a bounded parameters object (mirrors
+// journalSafeParameters: scalars only, per-value byte cap) so a hostile
+// member cannot relay a pathological blob to the host seat.
+const HOST_PARAM_VALUE_MAX_CHARS = 256;
+const HostStateSchema = z.object({
+  state: z.record(z.string(), z.unknown()),
+  alarms: z.array(z.unknown()),
+  missionTimeSeconds: z.number().finite().optional(),
+});
+const HostCommandSchema = z
+  .object({
+    kind: z.enum(['inject', 'clear', 'command']),
+    faultType: z.string().regex(/^[A-Z0-9_]{1,64}$/).optional(),
+    intensity: z.number().min(0).max(2).optional(),
+    commandName: z.string().regex(/^[A-Z0-9_]{1,64}$/).optional(),
+    parameters: z
+      .record(
+        z.string().max(64),
+        z.union([z.number().finite(), z.string().max(HOST_PARAM_VALUE_MAX_CHARS), z.boolean()])
+      )
+      .optional(),
+  })
+  .superRefine((val, ctx) => {
+    // Per-kind required fields (the old hand-rolled checks).
+    if (val.kind === 'command' && !val.commandName) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['commandName'], message: 'commandName is required for kind=command' });
+    }
+    if (val.kind === 'inject' && !val.faultType) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['faultType'], message: 'faultType is required for kind=inject' });
+    }
+  });
 
 const AuthBodySchema = z.object({
   operatorId: z.string().min(1).max(32).regex(/^[A-Z0-9-_]+$/).optional(),
@@ -1270,6 +1373,11 @@ const federatedGlobalStore: Record<string, { featureMeans: number[]; featureScal
   adcs: { featureMeans: [0.42, 0.38, 24.1, 28.0, 85, 5.0], featureScales: [0.08, 0.08, 2.0, 1.0, 10, 1.5], samples: 10000 },
   eps: { featureMeans: [28.0, 85, 24.1, 0.42, 0.38, 5.0], featureScales: [1.0, 10, 2.0, 0.08, 0.08, 1.5], samples: 8000 },
   thermal: { featureMeans: [24.1, 28.0, 0.42, 0.38, 85, 5.0], featureScales: [2.0, 1.0, 0.08, 0.08, 10, 1.5], samples: 6000 },
+  // S2 (sensor_solar 500): the allowlist below accepts 'sensor_solar' but the
+  // store had no entry, so `global.featureMeans.map` threw inside the handler
+  // and every valid sensor_solar weightUpdate 500'd. Seed the same priors the
+  // client's z-score baseline uses (see mlTrainedModelsMetadata.json).
+  sensor_solar: { featureMeans: [0.42, 0.38, 24.1, 28.0, 85, 5.0], featureScales: [0.08, 0.08, 2.0, 1.0, 10, 1.5], samples: 59232 },
 };
 app.post('/api/ml/federated/weightUpdate', (req, res) => {
   // SRV-M6 fix: this endpoint was unauthenticated — anonymous clients could
@@ -1299,8 +1407,14 @@ app.post('/api/ml/federated/weightUpdate', (req, res) => {
       return res.status(400).json({ error: `weightDelta[${i}] magnitude exceeds ±10 (got ${v})` });
     }
   }
+  // S2 (samples NaN guard): NaN/Infinity fail every comparison below, so
+  // `samples: Infinity` (e.g. via 1e999) slipped through the range check and
+  // poisoned the global sample count (Infinity + n = Infinity) and the lr
+  // computation. Reject non-finite scalars BEFORE the range check. (A literal
+  // NaN token is impossible in valid JSON, but Infinity is reachable.)
+  if (typeof samples !== 'number' || !Number.isFinite(samples)) return res.status(400).json({ error: 'samples must be a finite number' });
   if (samples < 1 || samples > 10000) return res.status(400).json({ error: 'samples out of range (1-10000)' });
-  if (dpSigma !== undefined && (dpSigma < 0 || dpSigma > 1)) return res.status(400).json({ error: 'dpSigma out of range' });
+  if (dpSigma !== undefined && (!Number.isFinite(dpSigma) || dpSigma < 0 || dpSigma > 1)) return res.status(400).json({ error: 'dpSigma out of range' });
   // SRV-M6 fix: unknown subsystem values must be rejected, not silently
   // remapped to 'adcs' — a typo'd subsystem previously poisoned the ADCS
   // global means instead of surfacing as a client error. Explicit allowlist
@@ -1413,6 +1527,15 @@ app.post('/api/ml/federated/roundContribution', (req, res) => {
     dpSigma?: number;
   };
   if (!body.roomId) return res.status(400).json({ error: 'roomId required' });
+  // S2 (samples NaN guard): boundary-first validation — reject non-finite
+  // scalars BEFORE the room lookup so a malformed payload can't probe room
+  // existence (404/403 oracle) and can't poison the FedAvg aggregate.
+  if (body.samples !== undefined && !Number.isFinite(body.samples)) {
+    return res.status(400).json({ error: 'samples must be a finite number' });
+  }
+  if (body.dpSigma !== undefined && !Number.isFinite(body.dpSigma)) {
+    return res.status(400).json({ error: 'dpSigma must be a finite number' });
+  }
   const session = activeSessions.get(body.roomId);
   if (!session) return res.status(404).json({ error: `Room ${body.roomId} not found` });
   if (!session.journalReaders.has(claims.operatorId)) {
@@ -1431,8 +1554,19 @@ app.post('/api/ml/federated/roundContribution', (req, res) => {
       return res.status(400).json({ error: `weightDelta[${i}] magnitude exceeds ±10 (got ${v})` });
     }
   }
-  if (typeof body.samples !== 'number' || body.samples < 1 || body.samples > 10000) {
+  // S2 (samples NaN guard): NaN/Infinity fail every comparison below, so
+  // `samples: Infinity` slipped through the range check and poisoned the
+  // global sample count (Infinity + n = Infinity) and the lr computation.
+  // Reject non-finite scalars BEFORE the range check. (Note: a literal NaN
+  // token is impossible in valid JSON, but Infinity arrives via e.g. 1e999.)
+  if (typeof body.samples !== 'number' || !Number.isFinite(body.samples)) {
+    return res.status(400).json({ error: 'samples must be a finite number' });
+  }
+  if (body.samples < 1 || body.samples > 10000) {
     return res.status(400).json({ error: 'samples out of range (1-10000)' });
+  }
+  if (body.dpSigma !== undefined && (!Number.isFinite(body.dpSigma) || body.dpSigma < 0 || body.dpSigma > 1)) {
+    return res.status(400).json({ error: 'dpSigma out of range' });
   }
   if (!['adcs', 'eps', 'thermal', 'sensor_solar'].includes(body.subsystem ?? '')) {
     return res.status(400).json({ error: 'subsystem must be one of adcs, eps, thermal, sensor_solar' });
@@ -1776,10 +1910,16 @@ app.post('/api/aar', (req, res) => {
   if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
   const parsed = AarRecordSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid AAR record', details: parsed.error.flatten() });
+  // S2 (AAR ownership scoping): the record is stamped with the minter's
+  // operatorId server-side (a client-supplied field is NOT trusted — the
+  // gateway identity is the JWT claim, same discipline as session.createdBy).
+  // GET /api/aar and /api/aar/:id below scope reads to this field, so one
+  // operator cannot list or fetch another's after-action records.
+  const record = { ...parsed.data, ownerOperatorId: claims.operatorId } as Record<string, unknown>;
   // looseObject keeps the whole client payload (mistakes[], integrity pcts, …)
   // — the store persists exactly what was sent, plus the server-assigned
   // storedAt envelope.
-  appendAar(parsed.data as Record<string, unknown>)
+  appendAar(record)
     .then((entry) => {
       res.status(201).json({ id: entry.record.id, storedAt: entry.storedAt });
     })
@@ -1797,9 +1937,14 @@ app.get('/api/aar', (req, res) => {
   const offset = Math.max(0, parseInt(qStr(req.query.offset) ?? '') || 0);
   listAars(limit, offset)
     .then(({ aars, total }) => {
+      // S2 (AAR ownership scoping): only records minted by THIS operator are
+      // returned. `total` stays the store-wide count (honest pagination of the
+      // backing file); the response reports the visible count separately.
+      const mine = aars.filter((e) => e.record.ownerOperatorId === claims.operatorId);
       res.json({
-        aars: aars.map((e) => ({ id: e.record.id, storedAt: e.storedAt, record: e.record })),
+        aars: mine.map((e) => ({ id: e.record.id, storedAt: e.storedAt, record: e.record })),
         total,
+        returned: mine.length,
         limit,
         offset,
       });
@@ -1815,7 +1960,11 @@ app.get('/api/aar/:id', (req, res) => {
   if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
   getAar(req.params.id)
     .then((entry) => {
-      if (!entry) return res.status(404).json({ error: `AAR record ${req.params.id} not found` });
+      // S2 (AAR ownership scoping): a record owned by another operator is
+      // reported as 404 (existence is not disclosed across owners).
+      if (!entry || entry.record.ownerOperatorId !== claims.operatorId) {
+        return res.status(404).json({ error: `AAR record ${req.params.id} not found` });
+      }
       res.json({ id: entry.record.id, storedAt: entry.storedAt, record: entry.record });
     })
     .catch((err: unknown) => {
@@ -1987,7 +2136,11 @@ app.get('/api/aar/:id/verify', (req, res) => {
   const certNumberOverride = qStr(req.query.certNumber);
   getAar(req.params.id)
     .then((entry) => {
-      if (!entry) return res.status(404).json({ error: `AAR record ${req.params.id} not found` });
+      // S2 (AAR ownership scoping): same owner gate as GET /api/aar/:id —
+      // another operator's record is 404 (existence not disclosed).
+      if (!entry || entry.record.ownerOperatorId !== claims.operatorId) {
+        return res.status(404).json({ error: `AAR record ${req.params.id} not found` });
+      }
       const recordHash = computeCertificateHash(entry.record, certNumberOverride);
       const body: { id: unknown; storedAt: string; recordHash: string; matchesClientHash?: boolean } = {
         id: entry.record.id,
@@ -2189,6 +2342,14 @@ io.on('connection', (socket) => {
       socket.emit('error', { code: 'NOT_FOUND', message: `Room ${roomId} not found` });
       return;
     }
+    // S1 M-2 fix (audit A09 M1): the payload roomId must match the room this
+    // socket is actually seated in. Previously the handler resolved the room
+    // from the payload alone, so an instructor seated in room A could inject
+    // into room B (cross-room mutation with no seat there).
+    if (socketRoomMap.get(socket.id) !== roomId) {
+      socket.emit('error', { code: 'NOT_IN_ROOM', message: `Not seated in room ${roomId} — join it before injecting` });
+      return;
+    }
     // SRV-M9 fix: refuse the inject when the fault list is at its cap.
     // Re-triggering an already-active fault type is still allowed (it does not
     // grow the array); the instructor frees slots via clear_faults below.
@@ -2234,6 +2395,12 @@ io.on('connection', (socket) => {
       socket.emit('error', { code: 'NOT_FOUND', message: `Room ${roomId} not found` });
       return;
     }
+    // S1 M-2 fix (audit A09 M1): seat-membership check — same rationale as
+    // inject_anomaly above (cross-room clear denial).
+    if (socketRoomMap.get(socket.id) !== roomId) {
+      socket.emit('error', { code: 'NOT_IN_ROOM', message: `Not seated in room ${roomId} — join it before clearing faults` });
+      return;
+    }
     session.activeFaults = [];
     io.to(roomId).emit('session_state_update', roomSessionBroadcast(session));
     // ADV-02: journal the clear (evidence chain).
@@ -2267,7 +2434,22 @@ io.on('connection', (socket) => {
       socket.emit('error', { code: 'NOT_FOUND', message: `Room ${roomId} not found` });
       return;
     }
-    // I7: interlock — verify commanding spacecraft not in critical safe hold without instructor override
+    // S1 M-2 fix (audit A09 M1): seat-membership check — same rationale as
+    // inject_anomaly above (cross-room uplink denial).
+    if (socketRoomMap.get(socket.id) !== roomId) {
+      socket.emit('error', { code: 'NOT_IN_ROOM', message: `Not seated in room ${roomId} — join it before uplinking` });
+      return;
+    }
+    // S1 M-6 fix (audit A10 M-6): telecommand honesty. The old code broadcast
+    // telecommand_executed unconditionally with a stale I7 "interlock"
+    // comment that described an interlock that did not exist. The broadcast
+    // is now gated on a LIVE host seat: with no hosting console there is no
+    // twin to execute the command, so the sender gets NO_HOST instead of a
+    // phantom "executed" event.
+    if (!session.hostSocketId || !io.sockets.sockets.has(session.hostSocketId)) {
+      socket.emit('error', { code: 'NO_HOST', message: 'No hosting console in this room — the command has nowhere to execute' });
+      return;
+    }
     io.to(roomId).emit('telecommand_executed', {
       commandName,
       parameters,
@@ -2291,14 +2473,16 @@ io.on('connection', (socket) => {
   // surface for an instructor seated at a second console.
   socket.on('host_state', (raw: unknown) => {
     if (isHostStateRateLimited(socket.id)) {
-      socket.emit('error', { code: 'RATE_LIMITED', message: 'Mirror rate limited: max 90 per 10s' });
+      socket.emit('error', { code: 'RATE_LIMITED', message: 'Mirror rate limited: max 130 per 10s' });
       return;
     }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      socket.emit('error', { code: 'VALIDATION_ERROR', message: 'host_state requires an object payload' });
+    // S1 m-7 (audit A10 m-7): zod replaces the hand-rolled shape checks.
+    const parsed = HostStateSchema.safeParse(raw);
+    if (!parsed.success) {
+      socket.emit('error', { code: 'VALIDATION_ERROR', details: parsed.error.flatten() });
       return;
     }
-    const payload = raw as Record<string, unknown>;
+    const payload = parsed.data;
     const roomId = socketRoomMap.get(socket.id);
     if (!roomId) {
       socket.emit('error', { code: 'NOT_IN_ROOM', message: 'Join a room before streaming mirrors' });
@@ -2309,17 +2493,19 @@ io.on('connection', (socket) => {
       socket.emit('error', { code: 'NOT_FOUND', message: `Room ${roomId} not found` });
       return;
     }
-    const state = payload.state;
-    const alarms = payload.alarms;
-    if (!state || typeof state !== 'object' || Array.isArray(state) || !alarms || !Array.isArray(alarms)) {
-      socket.emit('error', { code: 'VALIDATION_ERROR', message: 'host_state requires { state: object, alarms: array }' });
+    // S1 M-4 fix (audit A10 M-4): claim-on-first-mirror with a live-host
+    // guard. The old code let ANY second mirror re-claim the seat, so two
+    // hosting consoles ping-ponged the seat (and flooded the journal with
+    // claim entries — two physics twins, single-writer violated). Now: if a
+    // host seat exists AND that socket is still connected, any OTHER socket's
+    // mirror is rejected with HOST_TAKEN (no steal, no journal flood). A
+    // disconnected/absent host seat is free for re-claim; the claim is
+    // journaled only on the actual first claim (seat change), never on
+    // idempotent re-claims by the same seat.
+    if (session.hostSocketId && session.hostSocketId !== socket.id && io.sockets.sockets.has(session.hostSocketId)) {
+      socket.emit('error', { code: 'HOST_TAKEN', message: 'Another seat is already hosting physics in this room' });
       return;
     }
-    // First mirror claims the host seat (idempotent re-claim on every mirror
-    // keeps the mapping fresh after reconnects); disconnect releases it.
-    // ADV-02: a NEW claimant (seat change, not the same seat re-claiming) is
-    // journaled — the debrief audience must see host migrations in the
-    // timeline, because mission time can regress or jump across them.
     if (session.hostSocketId !== socket.id) {
       session.hostSocketId = socket.id;
       session.hostedBy = user.operatorId;
@@ -2327,15 +2513,15 @@ io.on('connection', (socket) => {
         kind: 'session',
         actor: user.operatorId,
         role: user.role,
-        label: `Host seat claimed by ${user.operatorId} — mission time T+${Math.max(0, typeof payload.missionTimeSeconds === 'number' && Number.isFinite(payload.missionTimeSeconds) ? payload.missionTimeSeconds : 0).toFixed(0)} s`,
+        label: `Host seat claimed by ${user.operatorId} — mission time T+${Math.max(0, typeof payload.missionTimeSeconds === 'number' ? payload.missionTimeSeconds : 0).toFixed(0)} s`,
       });
     } else {
       session.hostSocketId = socket.id;
       session.hostedBy = user.operatorId;
     }
-    const missionTime = typeof payload.missionTimeSeconds === 'number' && Number.isFinite(payload.missionTimeSeconds)
-      ? payload.missionTimeSeconds
-      : 0;
+    const missionTime = typeof payload.missionTimeSeconds === 'number' ? payload.missionTimeSeconds : 0;
+    const state = payload.state;
+    const alarms = payload.alarms;
     // socket.to(): every member in the room EXCEPT the host itself.
     socket.to(roomId).emit('mirror_state', { state, alarms, missionTimeSeconds: missionTime, from: user.operatorId, ts: Date.now() });
     // ADV-02: 1 Hz journal sample of the 10 Hz mirror stream. Sampling is
@@ -2371,31 +2557,34 @@ io.on('connection', (socket) => {
       socket.emit('error', { code: 'RATE_LIMITED', message: 'Host command rate limited: max 20 per 10s' });
       return;
     }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      socket.emit('error', { code: 'VALIDATION_ERROR', message: 'host_command requires an object payload' });
+    // S1 m-7 (audit A10 m-7): zod replaces the hand-rolled per-kind checks;
+    // parameters are bounded at the relay (n-5) — scalars only, per-value
+    // byte cap — so a hostile member cannot relay a pathological blob to the
+    // host seat.
+    const parsed = HostCommandSchema.safeParse(raw);
+    if (!parsed.success) {
+      socket.emit('error', { code: 'VALIDATION_ERROR', details: parsed.error.flatten() });
       return;
     }
-    const payload = raw as Record<string, unknown>;
+    const payload = parsed.data;
     const kind = payload.kind;
-    if (kind !== 'inject' && kind !== 'clear' && kind !== 'command') {
-      socket.emit('error', { code: 'VALIDATION_ERROR', message: 'kind must be inject | clear | command' });
-      return;
-    }
-    if (kind === 'command') {
-      const cmd = payload.commandName;
-      if (typeof cmd !== 'string' || !/^[A-Z0-9_]{1,64}$/.test(cmd)) {
-        socket.emit('error', { code: 'VALIDATION_ERROR', message: 'commandName must match ^[A-Z0-9_]{1,64}$' });
+    // S1 B1/B-1 fix (audit A09 B1 + A10 B-1): the relay previously stamped
+    // the JWT role onto the intent but never ENFORCED it — any trainee could
+    // relay inject/clear intents straight to the host seat, and the host
+    // client (pre-guard) applied them. Server-side RBAC now mirrors the
+    // telecommand_uplink gate exactly:
+    //   inject/clear → instructor only (INSTRUCTOR_REQUIRED)
+    //   command      → instructor OR trainee-whitelisted command name
+    //   observer     → fully read-only (m-3: the whitelist is TRAINEE-scoped)
+    if (kind === 'inject' || kind === 'clear') {
+      if (user.role !== 'instructor') {
+        socket.emit('error', { code: 'INSTRUCTOR_REQUIRED', message: `Role ${user.role} may not propose ${kind} intents — instructor only` });
         return;
       }
-    } else if (kind === 'inject') {
-      const fault = payload.faultType;
-      if (typeof fault !== 'string' || !/^[A-Z0-9_]{1,64}$/.test(fault)) {
-        socket.emit('error', { code: 'VALIDATION_ERROR', message: 'faultType must match ^[A-Z0-9_]{1,64}$' });
-        return;
-      }
-      const intensity = payload.intensity;
-      if (intensity !== undefined && (typeof intensity !== 'number' || intensity < 0 || intensity > 2)) {
-        socket.emit('error', { code: 'VALIDATION_ERROR', message: 'intensity must be within 0..2' });
+    } else if (user.role !== 'instructor') {
+      const cmdName = payload.commandName ?? '';
+      if (user.role !== 'trainee' || !TRAINEE_ALLOWED_CMDS.includes(cmdName)) {
+        socket.emit('error', { code: 'FORBIDDEN', message: `Role ${user.role} may not propose ${cmdName || 'this command'} — instructor only` });
         return;
       }
     }
@@ -2415,10 +2604,10 @@ io.on('connection', (socket) => {
     }
     io.to(session.hostSocketId).emit('host_command', {
       kind,
-      faultType: typeof payload.faultType === 'string' ? payload.faultType : undefined,
-      intensity: typeof payload.intensity === 'number' ? payload.intensity : undefined,
-      commandName: typeof payload.commandName === 'string' ? payload.commandName : undefined,
-      parameters: payload.parameters && typeof payload.parameters === 'object' && !Array.isArray(payload.parameters) ? payload.parameters : undefined,
+      faultType: payload.faultType,
+      intensity: payload.intensity,
+      commandName: payload.commandName,
+      parameters: payload.parameters,
       from: user.operatorId,
       role: user.role,
       ts: Date.now(),
@@ -2429,12 +2618,47 @@ io.on('connection', (socket) => {
       kind,
       actor: user.operatorId,
       role: user.role,
-      faultType: typeof payload.faultType === 'string' ? payload.faultType : undefined,
-      intensity: typeof payload.intensity === 'number' ? payload.intensity : undefined,
-      commandName: typeof payload.commandName === 'string' ? payload.commandName : undefined,
-      parameters: payload.parameters && typeof payload.parameters === 'object' && !Array.isArray(payload.parameters) ? (payload.parameters as Record<string, unknown>) : undefined,
-      label: kind === 'command' ? `Host command ${String(payload.commandName ?? '')}` : kind === 'inject' ? `Host inject ${String(payload.faultType ?? '')}` : 'Host clear',
+      faultType: payload.faultType,
+      intensity: payload.intensity,
+      commandName: payload.commandName,
+      parameters: payload.parameters,
+      label: kind === 'command' ? `Host command ${payload.commandName ?? ''}` : kind === 'inject' ? `Host inject ${payload.faultType ?? ''}` : 'Host clear',
     });
+  });
+
+  // S1 M-3 fix (audit A10 M-3): explicit host-seat release. The seat used to
+  // be released ONLY by disconnect, so a host that toggled HOST PHYSICS off
+  // (or navigated away without closing the socket) left a stale seat that
+  // blocked every other seat from claiming hosting (HOST_TAKEN forever).
+  // zod-validated + membership-checked; journals the release once.
+  socket.on('host_release', (raw: unknown) => {
+    const parsed = z.object({ roomId: z.string().min(1).max(64).regex(/^[a-zA-Z0-9-_]+$/) }).safeParse(raw);
+    if (!parsed.success) {
+      socket.emit('error', { code: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+      return;
+    }
+    const { roomId } = parsed.data;
+    if (socketRoomMap.get(socket.id) !== roomId) {
+      socket.emit('error', { code: 'NOT_IN_ROOM', message: `Not seated in room ${roomId}` });
+      return;
+    }
+    const session = activeSessions.get(roomId);
+    if (!session) {
+      socket.emit('error', { code: 'NOT_FOUND', message: `Room ${roomId} not found` });
+      return;
+    }
+    if (session.hostSocketId === socket.id) {
+      session.hostSocketId = undefined;
+      session.hostedBy = undefined;
+      journalRoomEvent(session, {
+        kind: 'session',
+        actor: user.operatorId,
+        role: user.role,
+        label: `Host seat released by ${user.operatorId} (host_release)`,
+      });
+      io.to(roomId).emit('session_state_update', roomSessionBroadcast(session));
+      log.info({ roomId, operatorId: user.operatorId }, `[Host Released] ${roomId} by ${user.operatorId}`);
+    }
   });
 
   // A-04 fix: wrap in try/finally so rate-limit map and room-map cleanup run

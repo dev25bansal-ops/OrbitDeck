@@ -1,0 +1,199 @@
+{
+  "campaign_id": "pslv-c59-proba3-2026",
+  "title": "PSLV-C59 Proba-3 Formation Flying \u2014 12-Hour LEOP Rehearsal",
+  "description": "Rehearses PSLV-C59 Proba-3 dual-satellite LEOP from T+00:00 spacecraft separation through T+12:00 formation acquisition. Each scenario injects a flight-qualified fault; AAR briefing compares operator time vs senior baseline (expert 95s vs avg 165s).",
+  "spacecraft": "isro-ims1-01",
+  "ground_stations": [
+    "istrac-blr",
+    "svalbard-norway",
+    "kiruna-sweden"
+  ],
+  "aar_baseline": {
+    "expert_time_seconds": 95,
+    "average_operator_time_seconds": 165
+  },
+  "scenarios": [
+    {
+      "at": "T+00:00",
+      "scenario_id": "SCN-ADCS-01",
+      "title": "RW-2 Bearing Friction \u2014 Separation Tip-Off",
+      "inject": {
+        "fault": "RW2_BEARING_DEGRADATION",
+        "intensity": 1.0,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "istrac-blr",
+        "aos": "T+00:02:30",
+        "los": "T+00:12:10",
+        "max_elevation_deg": 68.2
+      },
+      "fdir_phase": "detect",
+      "time_limit_s": 60,
+      "success_criteria": ["RW-2 current <0.50A after spare switch", "Pitch rate <0.005\u00b0/s"]
+    },
+    {
+      "at": "T+01:15",
+      "scenario_id": "SCN-EPS-02",
+      "title": "Battery Cell #2 Thermal Runaway \u2014 Eclipse Exit",
+      "inject": {
+        "fault": "BATTERY_CELL2_THERMAL_RUNAWAY",
+        "intensity": 1.0,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "svalbard-norway",
+        "aos": "T+01:18:00",
+        "los": "T+01:27:30",
+        "max_elevation_deg": 42.1
+      },
+      "fdir_phase": "isolate",
+      "time_limit_s": 45
+    },
+    {
+      "at": "T+02:30",
+      "scenario_id": "SCN-ADCS-03",
+      "title": "Star Tracker Lock Loss \u2014 Sun Blinding",
+      "inject": {
+        "fault": "STAR_TRACKER_LOCK_LOSS",
+        "intensity": 1.0,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "kiruna-sweden",
+        "aos": "T+02:33:00",
+        "los": "T+02:42:00",
+        "max_elevation_deg": 38.5
+      },
+      "fdir_phase": "recover",
+      "time_limit_s": 90
+    },
+    {
+      "at": "T+03:45",
+      "scenario_id": "SCN-PROP-04",
+      "title": "Propulsion Overpressure \u2014 Cold-Gas Manifold Leak",
+      "inject": {
+        "fault": "PROPULSION_OVERPRESSURE",
+        "intensity": 1.0,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "istrac-blr",
+        "aos": "T+03:48:00",
+        "los": "T+03:57:00",
+        "max_elevation_deg": 71.4
+      },
+      "fdir_phase": "isolate",
+      "time_limit_s": 30
+    },
+    {
+      "at": "T+05:00",
+      "scenario_id": "SCN-ADCS-01",
+      "title": "RW-2 Repeat \u2014 Momentum Saturation Drill",
+      "inject": {
+        "fault": "RW2_BEARING_DEGRADATION",
+        "intensity": 1.2,
+        "onset_s": 8
+      },
+      "pass": {
+        "station": "svalbard-norway",
+        "aos": "T+05:05:00",
+        "los": "T+05:14:00",
+        "max_elevation_deg": 55.0
+      },
+      "fdir_phase": "verify",
+      "time_limit_s": 60
+    },
+    {
+      "at": "T+06:30",
+      "scenario_id": "SCN-EPS-02",
+      "title": "EPS Bus Undervoltage \u2014 Solar Array Off-Pointing",
+      "inject": {
+        "fault": "BATTERY_CELL2_THERMAL_RUNAWAY",
+        "intensity": 0.8,
+        "onset_s": 10
+      },
+      "pass": {
+        "station": "kiruna-sweden",
+        "aos": "T+06:32:00",
+        "los": "T+06:41:00",
+        "max_elevation_deg": 40.2
+      },
+      "fdir_phase": "detect",
+      "time_limit_s": 45
+    },
+    {
+      "at": "T+07:45",
+      "scenario_id": "SCN-ADCS-03",
+      "title": "Star Tracker Recurrence \u2014 SAA Passage",
+      "inject": {
+        "fault": "STAR_TRACKER_LOCK_LOSS",
+        "intensity": 1.0,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "istrac-blr",
+        "aos": "T+07:47:00",
+        "los": "T+07:56:00",
+        "max_elevation_deg": 69.8
+      },
+      "fdir_phase": "recover",
+      "time_limit_s": 90
+    },
+    {
+      "at": "T+09:00",
+      "scenario_id": "SCN-PROP-04",
+      "title": "Propulsion Valve Stiction \u2014 Formation Hold",
+      "inject": {
+        "fault": "PROPULSION_OVERPRESSURE",
+        "intensity": 1.0,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "svalbard-norway",
+        "aos": "T+09:03:00",
+        "los": "T+09:12:00",
+        "max_elevation_deg": 48.7
+      },
+      "fdir_phase": "isolate",
+      "time_limit_s": 30
+    },
+    {
+      "at": "T+10:30",
+      "scenario_id": "SCN-ADCS-01",
+      "title": "Final RW-2 \u2014 End-to-End AAR Stress Test",
+      "inject": {
+        "fault": "RW2_BEARING_DEGRADATION",
+        "intensity": 1.5,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "kiruna-sweden",
+        "aos": "T+10:33:00",
+        "los": "T+10:42:00",
+        "max_elevation_deg": 36.9
+      },
+      "fdir_phase": "verify",
+      "time_limit_s": 60
+    },
+    {
+      "at": "T+12:00",
+      "scenario_id": "SCN-EPS-02",
+      "title": "Campaign Closeout \u2014 Battery Safe Mode",
+      "inject": {
+        "fault": "BATTERY_CELL2_THERMAL_RUNAWAY",
+        "intensity": 0.6,
+        "onset_s": 5
+      },
+      "pass": {
+        "station": "istrac-blr",
+        "aos": "T+12:02:00",
+        "los": "T+12:11:00",
+        "max_elevation_deg": 70.1
+      },
+      "fdir_phase": "verify",
+      "time_limit_s": 45,
+      "aar_briefing": true
+    }
+  ]
+}

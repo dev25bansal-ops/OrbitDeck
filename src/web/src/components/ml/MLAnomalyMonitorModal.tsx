@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { SatelliteState } from '../../types/satellite';
-import { mlAnomalyDetectorService, MLInferenceResult } from '../../services/mlAnomalyDetectorService';
-import { federatedLearningService, FederatedAuthError, FEDERATED_ROUND_DISCLAIMER, RoundError } from '../../services/federatedLearningService';
+import { mlAnomalyDetectorService, getTrainedChannelId, MLInferenceResult } from '../../services/mlAnomalyDetectorService';
+import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAIMER, FEDERATED_ROUND_DISCLAIMER, RoundError } from '../../services/federatedLearningService';
 import { getJoinedRoomId } from '../../services/socketService';
 import { TelemetryRingBuffer } from '../../utils/telemetryRingBuffer';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -29,7 +29,12 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   // mlAnomalyDetectorService.setFallbackThreshold (was: display-only comparison
   // while isAnomaly came from the model). ONNX mode keeps its train-time
   // threshold — the evaluated operating point is displayed next to the control.
-  const [anomalyThreshold, setAnomalyThreshold] = useState(0.55);
+  // L7 (A12): the initial slider value is the metadata-derived EFFECTIVE fallback
+  // threshold (ADCS — the first monitored subsystem's evaluated train-time point),
+  // not the old hardcoded 0.55 which matched no subsystem's evaluated operating point.
+  // The per-subsystem evaluated points are listed under the slider.
+  const [anomalyThreshold, setAnomalyThreshold] = useState(() =>
+    mlAnomalyDetectorService.getEffectiveFallbackThreshold('ADCS'));
   const [activeTab, setActiveTab] = useState<'monitor' | 'evaluation'>('monitor');
   const handleThresholdChange = (value: number) => {
     setAnomalyThreshold(value);
@@ -37,6 +42,16 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   };
   // The evaluated ONNX operating point (per-subsystem train-time thresholds).
   const modelCatalog = mlAnomalyDetectorService.getModelCatalog();
+  // H2 (A12): metadata-derived training-sample total (sum of the four detectors'
+  // trainingSamples) — replaces the stale hardcoded '19,663' header figure.
+  const totalTrainingSamples = Object.values(modelCatalog).reduce(
+    (s: number, m: any) => s + (typeof m?.trainingSamples === 'number' ? m.trainingSamples : 0), 0);
+  // L1 (A12): card baseline labels derived from metadata trainedChannel[0] (e.g. A-1 / E-1 / F-1)
+  // instead of hardcoded strings that did not match the actual training channels.
+  const baselineLabelFor = (sub: string): string => {
+    const ch = getTrainedChannelId(modelCatalog, sub);
+    return ch ? `NASA ${ch} Baseline` : 'NASA Telemanom Baseline';
+  };
   const onnxOperatingPoints = Object.entries(modelCatalog)
     .map(([sub, meta]: [string, any]) => ({ sub, threshold: meta.threshold as number | undefined }))
     .filter(p => typeof p.threshold === 'number');
@@ -112,7 +127,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
       setFederatedBusy(false);
       return;
     }
-    // Cap the window at 200 of the most recent real frames from the on-disk 600-frame ring.
+    // Cap the window at 200 of the most recent real frames from the in-memory 600-frame ring.
     // The underlying service still uses ring.getCount()/getFrame() to compute the weight delta,
     // so a thin view that exposes only the last N frames is sufficient.
     const cap = Math.min(200, collected);
@@ -134,7 +149,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
       setFederatedStatus(`Local weight delta computed on ${update.samples} real ring frames (privacy noise σ=${update.dpSigma}, not formal differential privacy) → sending to aggregator…`);
       const global = await federatedLearningService.sendUpdate(update);
       if (global) {
-        setFederatedStatus(`Global model updated to v${global.version} — ${Object.keys(global.subsystems).length} subsystems aggregated`);
+        // M3 (A12): the demo global model is seeded with priors and aggregated by the
+        // demo endpoint — disclose that in the version line instead of implying a
+        // production-grade global model update.
+        setFederatedStatus(`global model v${global.version} (seeded priors, demo aggregate) updated — ${Object.keys(global.subsystems).length} subsystems aggregated`);
       } else {
         // Audit fix (H-7/H-8 honest no-op): no live aggregator attached (or server
         // unreachable / token unavailable) — keep the local delta locally and tell the
@@ -276,7 +294,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Trained on 19,663 NASA SMAP & MSL On-Orbit Telemetry Samples · Real-Time Multivariate Inference
+                Trained on {totalTrainingSamples.toLocaleString()} samples · NASA Telemanom + ESA OPSSAT-AD channels · Real-Time Multivariate Inference
               </p>
             </div>
           </div>
@@ -387,7 +405,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   />
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Confidence: <strong className="text-slate-800">{adcsResult?.confidencePct}%</strong> (NASA A-1/A-2/A-4 Baseline)
+                  Display confidence (uncalibrated): <strong className="text-slate-800">{adcsResult?.confidencePct}%</strong> ({baselineLabelFor('ADCS')})
                 </div>
               </div>
             </div>
@@ -426,7 +444,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   />
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Confidence: <strong className="text-slate-800">{epsResult?.confidencePct}%</strong> (NASA P-1/E-1 Baseline)
+                  Display confidence (uncalibrated): <strong className="text-slate-800">{epsResult?.confidencePct}%</strong> ({baselineLabelFor('POWER_EPS')})
                 </div>
               </div>
             </div>
@@ -465,7 +483,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   />
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Confidence: <strong className="text-slate-800">{thermalResult?.confidencePct}%</strong> (NASA T-1 Baseline)
+                  Display confidence (uncalibrated): <strong className="text-slate-800">{thermalResult?.confidencePct}%</strong> ({baselineLabelFor('THERMAL')})
                 </div>
               </div>
             </div>
@@ -522,12 +540,16 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
             <div className="flex items-center justify-between">
               <span className="font-bold text-indigo-900 flex items-center space-x-1.5">
                 <BrainCircuit className="w-4 h-4 text-indigo-700" />
-                <span>FEDERATED LEARNING (GDPR-COMPLIANT) — 4.3</span>
+                <span>FEDERATED LEARNING (ROOM-SCOPED ROUNDS) — 4.3</span>
               </span>
               <span className="text-[10px] px-2 py-0.5 bg-white border border-indigo-200 text-indigo-700 rounded-full font-bold">privacy noise (σ=1e-4, not formal differential privacy) • real ring window (≤200 frames)</span>
             </div>
             <p className="text-[11px] text-slate-600">
-              Browser trains local IsolationForest (z-score fallback) on the most recent ≤200 real telemetry frames from the shared 600-frame on-disk ring, sends <code className="bg-white px-1 rounded border">weightDelta[6]</code> + privacy noise (σ=1e-4, not formal differential privacy), not raw Pixxel telemetry. Global model improves via <code className="bg-white px-1 rounded border">POST /api/ml/federated/weightUpdate</code> without exposing proprietary data. Moat via Chronos/TimesFM/MOMENT synthesis (Global Landscape Report.md:195).
+              Browser computes a mean-delta contribution (lightweight local update) on the most recent ≤200 real telemetry frames from the shared 600-frame in-memory ring, sends <code className="bg-white px-1 rounded border">weightDelta[6]</code> + privacy noise (σ=1e-4, not formal differential privacy), not raw Pixxel telemetry. Global model improves via <code className="bg-white px-1 rounded border">POST /api/ml/federated/weightUpdate</code> without exposing proprietary data. Moat via Chronos/TimesFM/MOMENT synthesis (Global Landscape Report.md:195).
+            </p>
+            {/* M3 (A12): the honest privacy label is rendered visibly in the panel. */}
+            <p className="text-[10px] text-indigo-800 bg-white/70 border border-indigo-200 rounded-lg px-2 py-1">
+              Privacy label: {FEDERATED_PRIVACY_DISCLAIMER}.
             </p>
             <div className="flex items-center space-x-2">
               <button
@@ -535,7 +557,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                 disabled={federatedBusy}
                 className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border shadow-sm transition ${federatedBusy ? 'bg-slate-200 text-slate-500 border-slate-300' : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600'}`}
               >
-                {federatedBusy ? 'Training…' : 'Train Local & Send DP Delta'}
+                {federatedBusy ? 'Training…' : 'Train Local Delta & Contribute'}
               </button>
               <span className="text-[10px] text-slate-500">Client: {(typeof localStorage !== 'undefined' && localStorage.getItem('orbitdeck_federated_client_id')) || 'ephemeral'} • 5-min window</span>
             </div>

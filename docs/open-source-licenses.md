@@ -21,7 +21,7 @@ lockfiles at the time of writing.
 | yaml | 2.9.0 | ISC | https://github.com/eemeli/yaml |
 | socket.io-client | 4.8.3 | MIT | https://github.com/socketio/socket.io |
 | socket.io (server) | 4.8.3 | MIT | https://github.com/socketio/socket.io |
-| express | 4.22.2 | MIT | https://github.com/expressjs/express |
+| express | 4.22.3 | MIT | https://github.com/expressjs/express |
 | zod | 4.4.3 | MIT | https://github.com/colinhacks/zod |
 | jsonwebtoken | 9.0.3 | MIT | https://github.com/auth0/node-jsonwebtoken |
 | cors | 2.8.6 | MIT | https://github.com/expressjs/cors |
@@ -30,6 +30,7 @@ lockfiles at the time of writing.
 | ioredis | 5.11.1 | MIT | https://github.com/redis/ioredis |
 | pg | 8.23.0 | MIT | https://github.com/brianc/node-postgres |
 | csv-parse | 7.0.2 | MIT | https://github.com/adaltas/node-csv |
+| pino | 10.3.1 | MIT | https://github.com/pinojs/pino |
 | dotenv | 16.6.1 | BSD-2-Clause | https://github.com/motdotla/dotenv |
 | lucide-react | 1.34.0 | ISC | https://github.com/lucide-icons/lucide |
 | tailwindcss | 4.3.3 | MIT | https://github.com/tailwindlabs/tailwindcss |

@@ -134,7 +134,16 @@ describe('privacy documentation (WEB-B15)', () => {
   it('states that the noise is NOT formal differential privacy', () => {
     expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/NOT formal differential privacy/);
     expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/no sensitivity clipping or budget accounting/);
-    expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/unauthenticated aggregates for demo purposes only/);
+  });
+
+  // A12/M4: the old "unauthenticated aggregates for demo purposes only" label was STALE —
+  // both send paths authenticate (JWT Bearer on the demo global path, room-scoped seat
+  // token on rounds). The lock now pins the ACCURATE wording and forbids the stale claim.
+  it('labels contributions as JWT-authenticated and separates the demo global path (A12/M4)', () => {
+    expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/JWT-authenticated/);
+    expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/room-scoped/);
+    expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/demo global-model path is a separately-labelled/);
+    expect(FEDERATED_PRIVACY_DISCLAIMER).not.toMatch(/unauthenticated/);
   });
 
   it('rejects windows below 50 samples', async () => {

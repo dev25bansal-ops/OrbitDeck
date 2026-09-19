@@ -8,7 +8,7 @@
  *   - concurrent misses share ONE Redis GET (in-flight dedup),
  *   - has() serves from the local cache and warms it on a miss,
  *   - delete() invalidates the local cache AND writes the delete through,
- *   - values are plain JSON (RoomSession has no Maps/functions),
+ *   - values go through serializeSession (journalReaders Set → string[]),
  *   - a stale hydrated entry (past its TTL) re-reads Redis,
  *   - a failing Redis client degrades to a miss instead of throwing.
  */
@@ -127,8 +127,18 @@ describe('RedisSessionStore read-through (W44)', () => {
     const s = session('W44-E');
 
     store.set('W44-E', s);
-    // 24h TTL write-through of the plain-JSON payload (no Maps/functions).
-    expect(stub.setMock).toHaveBeenCalledWith('orbitdeck:session:W44-E', JSON.stringify(s), 'EX', 86400);
+    // 24h TTL write-through. S2: the payload goes through serializeSession —
+    // journalReaders (a Set) is stored as a string[]; a session without one
+    // serializes to an empty array, so the exact string differs from a bare
+    // JSON.stringify(s). Assert on the parsed shape instead of the raw string.
+    expect(stub.setMock).toHaveBeenCalledWith(
+      'orbitdeck:session:W44-E',
+      expect.stringContaining('"roomId":"W44-E"'),
+      'EX',
+      86400,
+    );
+    const written = JSON.parse(stub.setMock.mock.calls[0][1] as string) as { journalReaders: unknown };
+    expect(Array.isArray(written.journalReaders)).toBe(true);
     expect(store.has('W44-E')).toBe(true);
 
     store.delete('W44-E');

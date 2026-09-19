@@ -23,6 +23,51 @@ let workerInstance: Worker | null = null;
 let nextRequestId = 1;
 const pending: Map<number, PendingRequest> = new Map();
 let cachedBitmapPromise: Promise<ImageBitmap> | null = null;
+/** The ImageBitmap the cached promise resolved to (null until it resolves).
+ *  Tracked so it can be `.close()`d — ImageBitmaps hold GPU-backed memory
+ *  that GC does not reclaim promptly (A16-H1). */
+let resolvedBitmap: ImageBitmap | null = null;
+
+/**
+ * Replace the tracked bitmap, releasing the previous one. `ImageBitmap.close()`
+ * is only safe while no live THREE texture still samples the bitmap; we only
+ * replace after `__resetKaptonWorkerCache()` (tests / teardown), so the old
+ * wrapper texture is already dropped by the caller.
+ */
+function setResolvedBitmap(next: ImageBitmap): void {
+  if (resolvedBitmap && resolvedBitmap !== next) {
+    try {
+      resolvedBitmap.close();
+    } catch {
+      /* already closed / not closeable in this environment */
+    }
+  }
+  resolvedBitmap = next;
+}
+
+/** Test/dev helper: forget the cached bitmap (closing it), tear down the
+ *  worker and forget the shared promise so the next call starts from a clean
+ *  slate. Mirrors `__resetGpuCapabilities()`. */
+export function __resetKaptonWorkerCache(): void {
+  cachedBitmapPromise = null;
+  if (resolvedBitmap) {
+    try {
+      resolvedBitmap.close();
+    } catch {
+      /* ignore */
+    }
+    resolvedBitmap = null;
+  }
+  if (workerInstance) {
+    try {
+      workerInstance.terminate();
+    } catch {
+      /* ignore */
+    }
+    workerInstance = null;
+  }
+  pending.clear();
+}
 
 /**
  * Spawn the worker once. Vite resolves
@@ -38,7 +83,7 @@ function ensureWorker(): Worker {
   );
   worker.addEventListener('message', (event: MessageEvent<unknown>) => {
     const data = event.data as
-      | { id: number; ok: true; bitmap: ImageBitmap }
+      | { id: number; ok: true; bitmap: ImageBitmap; width?: number; height?: number }
       | { id: number; ok: false; error: string };
     const req = pending.get(data.id);
     if (!req) return;
@@ -84,12 +129,17 @@ export function getKaptonBrushedAnisotropicInWorker(
   if (cachedBitmapPromise) {
     return cachedBitmapPromise.then((bitmap) => wrapBitmap(bitmap, width, height));
   }
-  cachedBitmapPromise = requestBitmap(width, height).catch((err) => {
-    // Reset so a later caller can retry (e.g. after the worker module loads
-    // lazily on a slow first navigation).
-    cachedBitmapPromise = null;
-    throw err;
-  });
+  cachedBitmapPromise = requestBitmap(width, height)
+    .then((bitmap) => {
+      setResolvedBitmap(bitmap);
+      return bitmap;
+    })
+    .catch((err) => {
+      // Reset so a later caller can retry (e.g. after the worker module loads
+      // lazily on a slow first navigation).
+      cachedBitmapPromise = null;
+      throw err;
+    });
   return cachedBitmapPromise.then((bitmap) => wrapBitmap(bitmap, width, height));
 }
 
@@ -108,10 +158,18 @@ function wrapBitmap(bitmap: ImageBitmap, width: number, height: number): THREE.C
   // Stash the bitmap so the consumer can read its dimensions if needed.
   (tex as unknown as { __bitmapWidth: number; __bitmapHeight: number }).__bitmapWidth = bitmap.width;
   (tex as unknown as { __bitmapWidth: number; __bitmapHeight: number }).__bitmapHeight = bitmap.height;
-  // Force width/height in case the canvas source reports differently.
-  if (tex.image) {
-    (tex.image as { width: number; height: number }).width = width;
-    (tex.image as { height: number }).height = height;
+  // A16-H1 fix: DO NOT assign tex.image.width/height. ImageBitmap exposes
+  // `width`/`height` as read-only getters, so the assignment threw a
+  // strict-mode TypeError here — every worker resolution rejected, the
+  // caller fell into the sync fallback, and the ~1M-iteration loop kept
+  // running on the main thread (defeating B-09 entirely). The bitmap the
+  // worker returns is built from an OffscreenCanvas sized to (width ×
+  // height), so it already carries the correct dimensions; we only verify
+  // and warn on mismatch.
+  if (bitmap.width !== width || bitmap.height !== height) {
+    console.warn(
+      `[proceduralTexturesWorker] Kapton bitmap is ${bitmap.width}×${bitmap.height}, requested ${width}×${height}`
+    );
   }
   return tex;
 }

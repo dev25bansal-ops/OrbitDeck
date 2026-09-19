@@ -1,7 +1,7 @@
 {
   "campaign_id": "pslv-c59-proba3-2026",
   "title": "PSLV-C59 Proba-3 Formation Flying \u2014 12-Hour LEOP Rehearsal",
-  "description": "Rehearses PSLV-C59 Proba-3 dual-satellite LEOP from T+00:00 through T+12:00 with 10 FDIR scenarios and AAR seniorBaselineComparison.",
+  "description": "Rehearses PSLV-C59 Proba-3 dual-satellite LEOP from T+00:00 spacecraft separation through T+12:00 formation acquisition. Each scenario injects a flight-qualified fault; AAR briefing compares operator time vs senior baseline (expert 95s vs avg 165s).",
   "spacecraft": "isro-ims1-01",
   "ground_stations": [
     "istrac-blr",
@@ -29,7 +29,8 @@
         "max_elevation_deg": 68.2
       },
       "fdir_phase": "detect",
-      "time_limit_s": 60
+      "time_limit_s": 60,
+      "success_criteria": ["RW-2 current <0.50A after spare switch", "Pitch rate <0.005\u00b0/s"]
     },
     {
       "at": "T+01:15",

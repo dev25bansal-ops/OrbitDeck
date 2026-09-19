@@ -23,9 +23,12 @@ test-results/
 src/web/coverage/
 coverage/
 
-# W61/W47: orchestrator artifacts
+# W61/W47: orchestrator artifacts (root-level /data/ ONLY — an unanchored
+# "data/" pattern silently swallowed src/web/src/data (pslv-c59.json,
+# mlTrainedModelsMetadata.json, groundStations.ts, mccCoastlines.ts,
+# vault-snapshot/) so fresh checkouts could not build. A14/D02 escalation.
+/data/
 _archive/
-data/
 
 # ADV-01/02 session-scratch: agent/live-verification logs, repro scripts,
 # audit outputs, project ids — never evidence, never product code

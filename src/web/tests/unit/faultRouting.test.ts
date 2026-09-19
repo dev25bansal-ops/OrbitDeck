@@ -143,15 +143,23 @@ describe('compileInjectBlock (ScenarioAuthoringModal compile path)', () => {
       intensity: 1.0,
       numericParams: {},
     });
-    expect(compileInjectBlock({ onset_time_s: 0 }).onsetTimeS).toBe(5);
+    // A11 MINOR-5: onset 0 is a legitimate "inject at mission start" — the old
+    // `Number(x) || 5` coercion silently moved it to T+5 s. Only non-finite or
+    // negative values fall back to the 5 s default now.
+    expect(compileInjectBlock({ onset_time_s: 0 }).onsetTimeS).toBe(0);
+    expect(compileInjectBlock({ onset_time_s: -2 }).onsetTimeS).toBe(5);
+    expect(compileInjectBlock({ onset_time_s: 'soon' }).onsetTimeS).toBe(5);
   });
 
   it('reads intensity from inject.intensity, falling back to inject.parameters.intensity', () => {
     expect(compileInjectBlock({ intensity: 0.4 }).intensity).toBe(0.4);
     expect(compileInjectBlock({ parameters: { intensity: 1.25 } }).intensity).toBe(1.25);
     expect(compileInjectBlock({ intensity: '2.0' }).intensity).toBe(2);
-    expect(compileInjectBlock({ intensity: 9 }).intensity).toBe(2); // clamped
-    expect(compileInjectBlock({ intensity: -3 }).intensity).toBe(1.0);
+    expect(compileInjectBlock({ intensity: 9 }).intensity).toBe(2); // clamped to MAX
+    // A11 MINOR-6: positive intensities are clamped to the [0.1, 2] band — a 0.01
+    // declaration can never drive a fault ramp across an alarm threshold.
+    expect(compileInjectBlock({ intensity: 0.01 }).intensity).toBe(0.1); // clamped to MIN
+    expect(compileInjectBlock({ intensity: -3 }).intensity).toBe(1.0); // non-positive → default
     expect(compileInjectBlock({}).intensity).toBe(1.0);
   });
 

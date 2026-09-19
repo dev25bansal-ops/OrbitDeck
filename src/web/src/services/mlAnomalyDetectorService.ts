@@ -2,6 +2,7 @@ import mlMetadata from '../data/mlTrainedModelsMetadata.json';
 import {
   MAX_FEATURES,
   WorkerCallBookkeeper,
+  WorkerCallTimeoutError,
   isAnomalyFromLabel,
   type LabelDomain,
   type WorkerBatchItem,
@@ -96,6 +97,12 @@ const SCORE_SQUASH_K = 20;
 
 /** W59-derived: steady-state run/batch guard before the call is abandoned. */
 const WORKER_CALL_TIMEOUT_MS = 10_000;
+/**
+ * M5 (A12): consecutive steady-state worker timeouts tolerated before the worker path
+ * is PERMANENTLY disabled (sticky), matching the class docstring's promise. A single
+ * answered call resets the counter.
+ */
+const WORKER_CONSECUTIVE_TIMEOUT_LIMIT = 3;
 /**
  * PERF-02: 'init' pre-fetches the ~26.5 MB WASM runtime + one 0.6–0.8 MB model —
  * over a slow network that legitimately takes tens of seconds and must NOT kill
@@ -210,12 +217,20 @@ export class MLAnomalyDetectorService {
   // PERF-02: single lazily-spawned inference worker + its promise bookkeeping. Null
   // when Worker is unavailable (jsdom tests / legacy browsers) → statistical z-score
   // fallback, NEVER main-thread WASM. workerDisabled is sticky: once the worker
-  // times out or crashes it is destroyed and the z-score fallback serves the rest
-  // of the session.
+  // crashes or times out WORKER_CONSECUTIVE_TIMEOUT_LIMIT times in a row (M5/A12 —
+  // any answered call resets the count) it is destroyed and the z-score fallback
+  // serves the rest of the session.
   private worker: Worker | null = null;
   private bookkeeper: WorkerCallBookkeeper | null = null;
   private workerDisabled = false;
   private fallbackLogged = false;
+  /**
+   * M5 (A12): consecutive worker-call timeouts. A successful worker response resets it;
+   * hitting WORKER_CONSECUTIVE_TIMEOUT_LIMIT disables the path (sticky) — until now a
+   * timing-out worker was only ever abandoned per-tick, contradicting the stickiness
+   * promised in the field comment above.
+   */
+  private consecutiveWorkerTimeouts = 0;
   /** PERF-02: model URL per subsystem the worker (or a test evaluator) serves. */
   private modelUrls: Map<SubsystemName, string> = new Map();
   /** Test-only per-subsystem evaluators standing in for the worker round-trip. */
@@ -402,7 +417,24 @@ export class MLAnomalyDetectorService {
     if (!bookkeeper || !this.worker) throw new Error('inference worker unavailable');
     const { request, promise } = bookkeeper.begin(req, timeoutMs);
     this.worker.postMessage(request);
-    return promise;
+    // M5 (A12): timeout stickiness. The class comment promises the worker is destroyed
+    // after timeouts — previously a timeout only fell back for THAT tick and the same
+    // (possibly wedged) worker was re-posted forever. Now WORKER_CONSECUTIVE_TIMEOUT_LIMIT
+    // consecutive timeouts (any answered call resets the count) permanently disable the
+    // path and the z-score fallback serves the rest of the session.
+    try {
+      const resp = await promise;
+      this.consecutiveWorkerTimeouts = 0;
+      return resp;
+    } catch (e) {
+      if (e instanceof WorkerCallTimeoutError) {
+        this.consecutiveWorkerTimeouts++;
+        if (this.consecutiveWorkerTimeouts >= WORKER_CONSECUTIVE_TIMEOUT_LIMIT) {
+          this.disableWorker(`${this.consecutiveWorkerTimeouts} consecutive worker call timeouts`);
+        }
+      }
+      throw e;
+    }
   }
 
   // --- test injection ----------------------------------------------------------------------

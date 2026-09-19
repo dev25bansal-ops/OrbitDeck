@@ -230,7 +230,10 @@ describe('ADV-01 regression: epoch sourcing (audit critical)', () => {
       // series implies the power topology integrated real solar/eclipse math.
       expect(Number.isFinite(p.batterySocPct)).toBe(true);
     }
-  });
+    // A15/D01: this case replays a full ~95-min SSO orbit (5700 s horizon)
+    // through the counterfactual engine — legitimately needs ~2× the 10 s
+    // vitest default on loaded runners. Targeted override, suite-wide stays.
+  }, 30_000);
 
   it('restoreCheckpoint re-initializes the propagator for the checkpointed model', () => {
     if (SPACECRAFT_MODELS.length < 2) return; // single-model env: nothing to prove

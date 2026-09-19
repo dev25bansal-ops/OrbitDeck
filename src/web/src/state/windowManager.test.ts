@@ -24,6 +24,7 @@ import {
   deserializeV2,
   emptyLayout,
   focusWindow,
+  moveToDesk,
   moveWindow,
   openWindow,
   refitViewport,
@@ -1067,5 +1068,219 @@ describe('A04 dedup: one window per panel', () => {
     windowManager.openWindow({ panel: 'a', title: 'A' });
     expect(windowManager.getSnapshot().windows).toHaveLength(2);
     windowManager.reset();
+  });
+});
+
+// ── W7 (C04, 2026-09-19): cross-desk move ──────────────────────────────────
+
+describe('W7 moveToDesk (pure)', () => {
+  const win = (
+    id: string,
+    panel: string,
+    z: number,
+    rect = R(100, 100, 400, 300),
+    extra: Partial<{ minimized: boolean; maximized: boolean; restoreRect: WinRect }> = {},
+  ) => ({ id, panel, title: panel.toUpperCase(), rect, z, minimized: false, maximized: false, ...extra });
+
+  it('moving to an unseen desk (undefined target) seeds an empty layout and lands with z = target nextZ', () => {
+    const active: WindowLayout = {
+      windows: [win('w1', 'a', 1), win('w2', 'b', 2)],
+      nextZ: 3,
+    };
+    const res = moveToDesk(active, undefined, 'w2');
+    expect(res).not.toBeNull();
+    expect(res!.active.windows.map((w) => w.id)).toEqual(['w1']);
+    expect(res!.active.nextZ).toBe(3); // source counter untouched
+    expect(res!.target.windows).toHaveLength(1);
+    expect(res!.target.windows[0].id).toBe('w2');
+    expect(res!.target.windows[0].z).toBe(1); // empty desk nextZ = 1
+    expect(res!.target.nextZ).toBe(2);
+  });
+
+  it('never mutates its inputs (frozen layouts survive the op)', () => {
+    const active: WindowLayout = Object.freeze({
+      windows: Object.freeze([win('w1', 'a', 1), win('w2', 'b', 2)]),
+      nextZ: 3,
+    }) as WindowLayout;
+    const target: WindowLayout = Object.freeze({
+      windows: Object.freeze([win('w9', 'z', 1)]),
+      nextZ: 2,
+    }) as WindowLayout;
+    const res = moveToDesk(active, target, 'w2')!;
+    expect(active.windows).toHaveLength(2);
+    expect(target.windows).toHaveLength(1);
+    expect(res.active).not.toBe(active);
+    expect(res.target).not.toBe(target);
+  });
+
+  it('dedup-FOCUS collapse: an older same-panel window on the target is dropped, the MOVED one survives', () => {
+    const active: WindowLayout = { windows: [win('w1', 'dup', 5, R(40, 40, 300, 200))], nextZ: 6 };
+    const target: WindowLayout = { windows: [win('w7', 'dup', 1, R(600, 600, 300, 200))], nextZ: 2 };
+    const res = moveToDesk(active, target, 'w1')!;
+    expect(res.target.windows).toHaveLength(1);
+    expect(res.target.windows[0].id).toBe('w1'); // moved window kept
+    expect(res.target.windows[0].rect).toEqual(R(40, 40, 300, 200)); // its geometry, not the old one's
+    expect(res.target.windows[0].z).toBe(2); // target nextZ
+    expect(res.target.nextZ).toBe(3);
+  });
+
+  it('id collision across desks: the moved window is re-issued a fresh unique id', () => {
+    const active: WindowLayout = { windows: [win('w2', 'b', 2)], nextZ: 3 };
+    const target: WindowLayout = { windows: [win('w1', 'x', 1), win('w2', 'y', 2)], nextZ: 3 };
+    const res = moveToDesk(active, target, 'w2')!;
+    const ids = res.target.windows.map((w) => w.id);
+    expect(new Set(ids).size).toBe(ids.length); // no duplicate ids
+    const moved = res.target.windows.find((w) => w.panel === 'b')!;
+    expect(moved.id).toBe('w3'); // nextWindowId(target)
+    expect(moved.z).toBe(3);
+  });
+
+  it('keeps rect / minimized / maximized / restoreRect exactly as they were', () => {
+    const active: WindowLayout = {
+      windows: [win('w1', 'a', 1, R(10, 20, 30, 40), { minimized: true, maximized: true, restoreRect: R(1, 2, 3, 4) })],
+      nextZ: 2,
+    };
+    const res = moveToDesk(active, undefined, 'w1')!;
+    const moved = res.target.windows[0];
+    expect(moved.rect).toEqual(R(10, 20, 30, 40));
+    expect(moved.restoreRect).toEqual(R(1, 2, 3, 4));
+    expect(moved.minimized).toBe(true);
+    expect(moved.maximized).toBe(true);
+  });
+
+  it('unknown id → null (no-op contract)', () => {
+    const active: WindowLayout = { windows: [win('w1', 'a', 1)], nextZ: 2 };
+    expect(moveToDesk(active, undefined, 'nope')).toBeNull();
+  });
+});
+
+describe('W7 store moveWindowToDesk', () => {
+  beforeEach(() => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    windowManager.reset();
+  });
+
+  it('move to an unseen desk: window leaves MAIN, appears in the REDUNDANT stash, notifies once', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(10, 10, 400, 300) });
+    windowManager.openWindow({ panel: 'b', title: 'B', rect: R(20, 20, 400, 300) });
+    const v0 = windowManager.getSnapshot().version;
+    const seen: WindowSnapshot[] = [];
+    const un = windowManager.subscribe((s) => seen.push(s));
+    expect(windowManager.moveWindowToDesk('w2', 'REDUNDANT')).toBe(true);
+    un();
+    const snap = windowManager.getSnapshot();
+    expect(snap.windows.map((w) => w.panel)).toEqual(['a']); // active desk lost it
+    expect(snap.byDesk.REDUNDANT?.windows.map((w) => w.panel)).toEqual(['b']); // seeded + landed
+    expect(snap.byDesk.REDUNDANT?.windows[0].z).toBe(1); // target's own nextZ
+    expect(snap.desk).toBe('MAIN'); // move does NOT switch desks
+    expect(seen).toHaveLength(1);
+    expect(snap.version).toBe(v0 + 1);
+  });
+
+  it('duplicate-panel collapse keeps the moved window (older target copy dropped)', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(10, 10, 400, 300) });
+    windowManager.switchDesk('REDUNDANT');
+    windowManager.openWindow({ panel: 'a', title: 'A(old)', rect: R(900, 900, 400, 300) });
+    windowManager.switchDesk('MAIN');
+    expect(windowManager.moveWindowToDesk('w1', 'REDUNDANT')).toBe(true);
+    const stash = windowManager.getSnapshot().byDesk.REDUNDANT!;
+    expect(stash.windows).toHaveLength(1);
+    expect(stash.windows[0].id).toBe('w1'); // the MOVED one survived
+    expect(stash.windows[0].rect).toEqual(R(10, 10, 400, 300)); // with its own geometry
+  });
+
+  it('move back restores the window on the original desk (undo path)', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(10, 10, 400, 300) });
+    windowManager.moveWindowToDesk('w1', 'BACKUP');
+    expect(windowManager.getSnapshot().windows).toHaveLength(0);
+    expect(windowManager.moveWindowToDesk('w1', 'MAIN')).toBe(true);
+    const snap = windowManager.getSnapshot();
+    expect(snap.windows.map((w) => w.id)).toEqual(['w1']);
+    expect(snap.windows[0].rect).toEqual(R(10, 10, 400, 300)); // geometry round-trips intact
+  });
+
+  it('a minimized window can move and stays minimized on arrival', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.toggleMinimize('w1');
+    expect(windowManager.moveWindowToDesk('w1', 'REDUNDANT')).toBe(true);
+    const stash = windowManager.getSnapshot().byDesk.REDUNDANT!;
+    expect(stash.windows[0].minimized).toBe(true);
+    // restoring on the target desk works after switching there
+    windowManager.switchDesk('REDUNDANT');
+    windowManager.toggleMinimize('w1');
+    expect(windowManager.getSnapshot().windows[0].minimized).toBe(false);
+  });
+
+  it('desk switch after a move shows the window on the target desk', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    windowManager.moveWindowToDesk('w1', 'REDUNDANT');
+    windowManager.switchDesk('REDUNDANT');
+    const snap = windowManager.getSnapshot();
+    // REDUNDANT was unseen → seeded empty → only the moved window is there.
+    expect(snap.windows.map((w) => w.panel)).toEqual(['a']);
+    expect(snap.windows[0].id).toBe('w1');
+    windowManager.switchDesk('MAIN');
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['b']);
+  });
+
+  it('unknown id, unknown desk and the active desk are all silent no-ops', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    const v0 = windowManager.getSnapshot().version;
+    const seen: WindowSnapshot[] = [];
+    const un = windowManager.subscribe((s) => seen.push(s));
+    expect(windowManager.moveWindowToDesk('nope', 'REDUNDANT')).toBe(false);
+    expect(windowManager.moveWindowToDesk('w1', 'HOMEPAGE' as DeskName)).toBe(false);
+    expect(windowManager.moveWindowToDesk('w1', 'MAIN')).toBe(false); // already here
+    un();
+    expect(seen).toHaveLength(0);
+    expect(windowManager.getSnapshot().version).toBe(v0);
+    expect(windowManager.getSnapshot().windows).toHaveLength(1);
+  });
+
+  it('per-desk isolation: other windows are untouched and the move never re-flows the source desk', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(0, 0, 300, 200) });
+    windowManager.openWindow({ panel: 'b', title: 'B', rect: R(10, 10, 300, 200) });
+    windowManager.openWindow({ panel: 'c', title: 'C', rect: R(20, 20, 300, 200) });
+    windowManager.switchDesk('REDUNDANT');
+    windowManager.openWindow({ panel: 'x', title: 'X', rect: R(500, 500, 300, 200) });
+    windowManager.switchDesk('MAIN');
+    expect(windowManager.moveWindowToDesk('w2', 'REDUNDANT')).toBe(true);
+    const snap = windowManager.getSnapshot();
+    // MAIN: only w2 removed, w1/w3 keep ids, z and rects
+    expect(snap.windows.map((w) => [w.id, w.z, w.rect.x])).toEqual([
+      ['w1', 1, 0],
+      ['w3', 3, 20],
+    ]);
+    // REDUNDANT: x untouched (its own z/rect), moved b appended with target nextZ
+    const red = snap.byDesk.REDUNDANT!;
+    expect(red.windows[0].id).toBe('w1');
+    expect(red.windows[0].panel).toBe('x');
+    expect(red.windows[0].rect).toEqual(R(500, 500, 300, 200));
+    expect(red.windows[1].id).toBe('w2'); // MAIN's id survives (no collision on REDUNDANT)
+    expect(red.windows[1].z).toBe(2); // REDUNDANT nextZ was 2
+    expect(red.nextZ).toBe(3);
+  });
+
+  it('serialize round-trip: save after a move restores every desk with the moved window', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(10, 10, 400, 300) });
+    windowManager.openWindow({ panel: 'b', title: 'B', rect: R(20, 20, 400, 300) });
+    windowManager.moveWindowToDesk('w1', 'BACKUP');
+    windowManager.saveToStorage('c04');
+    windowManager.reset();
+    expect(windowManager.loadFromStorage('c04')).toBe(true);
+    const snap = windowManager.getSnapshot();
+    expect(snap.desk).toBe('MAIN');
+    expect(snap.windows.map((w) => w.panel)).toEqual(['b']);
+    const backup = snap.byDesk.BACKUP!;
+    expect(backup.windows.map((w) => [w.id, w.panel, w.z])).toEqual([['w1', 'a', 1]]);
+    expect(backup.windows[0].rect).toEqual(R(10, 10, 400, 300));
+    windowManager.switchDesk('BACKUP');
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['a']);
   });
 });

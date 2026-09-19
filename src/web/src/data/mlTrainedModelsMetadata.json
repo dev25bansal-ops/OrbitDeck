@@ -1,0 +1,3092 @@
+{
+  "metadata": {
+    "trainingSource": "NASA JPL SMAP & MSL Telemanom train/*.npy (82 channels) + ESA OPS-SAT-AD segments.csv",
+    "algorithm": "Scikit-Learn IsolationForest Ensemble (100 trees, contamination=0.03)",
+    "retrainedOn": "2026-09-05 \u2014 real downloaded agency datasets",
+    "validationStandard": "Hundman et al. (KDD 2018) channels; ESA OPSSAT-AD (arXiv:2407.04730)",
+    "featureVector": "value, 5 lags (1,2,3,5,10), 4 diffs (1,2,3,5), rolling stats (mean/std/min/max/range @20, mean/std @60, median)",
+    "labeledChannelsUnmappedToDetectors": [
+      "B-1"
+    ]
+  },
+  "subsystems": {
+    "ADCS": {
+      "scaler_mean": [
+        2.273656911379933e-06,
+        -0.00028663133536752355,
+        -0.0006454580565376015,
+        -0.0009730377018340995,
+        -0.0014091081343205931,
+        -0.0017950850181299657,
+        0.0002889049922789502,
+        0.0006477317134489774,
+        0.0009753113587453393,
+        0.0014113817912316698,
+        -0.0016669968067590806,
+        0.33050604894310637,
+        -0.4610224980633811,
+        0.5537235906934318,
+        1.0147460887568847,
+        -0.0026254397298121025,
+        0.47216479867087136,
+        -0.05101116968185947,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scaler_scale": [
+        0.9356063616626507,
+        0.9349493397502241,
+        0.9341249327883787,
+        0.9333286283281883,
+        0.9319728483983486,
+        0.9300988729737785,
+        0.5049045893169124,
+        0.694146188357201,
+        0.7782561785723787,
+        0.890888827027584,
+        0.6985323569831772,
+        0.5186675468417817,
+        1.0668609639005349,
+        1.289889916439913,
+        1.5848942502131667,
+        0.5555192568641331,
+        0.574173747575822,
+        0.7144484938973613,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "featureMeans": [
+        2.273656911379933e-06,
+        -0.00028663133536752355,
+        -0.0006454580565376015,
+        -0.0009730377018340995,
+        -0.0014091081343205931,
+        -0.0017950850181299657,
+        0.0002889049922789502,
+        0.0006477317134489774,
+        0.0009753113587453393,
+        0.0014113817912316698,
+        -0.0016669968067590806,
+        0.33050604894310637,
+        -0.4610224980633811,
+        0.5537235906934318,
+        1.0147460887568847,
+        -0.0026254397298121025,
+        0.47216479867087136,
+        -0.05101116968185947,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "featureScales": [
+        0.9356063616626507,
+        0.9349493397502241,
+        0.9341249327883787,
+        0.9333286283281883,
+        0.9319728483983486,
+        0.9300988729737785,
+        0.5049045893169124,
+        0.694146188357201,
+        0.7782561785723787,
+        0.890888827027584,
+        0.6985323569831772,
+        0.5186675468417817,
+        1.0668609639005349,
+        1.289889916439913,
+        1.5848942502131667,
+        0.5555192568641331,
+        0.574173747575822,
+        0.7144484938973613,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "onnxPath": "/models/onnx/detector_adcs.onnx",
+      "trainingSamples": 51512,
+      "featuresCount": 26,
+      "threshold": 0.5854179672160508,
+      "modelType": "IsolationForest(100 Trees) + StandardScaler \u2014 retrained on real agency data",
+      "trainedChannel": [
+        {
+          "channelId": "A-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-1.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "A-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-2.npy",
+          "rows": 2648,
+          "sourceRows": 2648
+        },
+        {
+          "channelId": "A-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-3.npy",
+          "rows": 2736,
+          "sourceRows": 2736
+        },
+        {
+          "channelId": "A-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-4.npy",
+          "rows": 2690,
+          "sourceRows": 2690
+        },
+        {
+          "channelId": "A-5",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-5.npy",
+          "rows": 705,
+          "sourceRows": 705
+        },
+        {
+          "channelId": "A-6",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-6.npy",
+          "rows": 682,
+          "sourceRows": 682
+        },
+        {
+          "channelId": "A-7",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-7.npy",
+          "rows": 2879,
+          "sourceRows": 2879
+        },
+        {
+          "channelId": "A-8",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-8.npy",
+          "rows": 762,
+          "sourceRows": 762
+        },
+        {
+          "channelId": "A-9",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\A-9.npy",
+          "rows": 762,
+          "sourceRows": 762
+        },
+        {
+          "channelId": "G-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\G-1.npy",
+          "rows": 2820,
+          "sourceRows": 2820
+        },
+        {
+          "channelId": "G-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\G-2.npy",
+          "rows": 2478,
+          "sourceRows": 2478
+        },
+        {
+          "channelId": "G-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\G-3.npy",
+          "rows": 2624,
+          "sourceRows": 2624
+        },
+        {
+          "channelId": "G-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\G-4.npy",
+          "rows": 2551,
+          "sourceRows": 2551
+        },
+        {
+          "channelId": "G-6",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\G-6.npy",
+          "rows": 2881,
+          "sourceRows": 2881
+        },
+        {
+          "channelId": "G-7",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\G-7.npy",
+          "rows": 2446,
+          "sourceRows": 2446
+        },
+        {
+          "channelId": "opssat_segments",
+          "file": "datasets\\raw\\opssat_ad_full\\segments.csv",
+          "rows": 18968,
+          "sourceRows": 303493
+        }
+      ],
+      "normalization": {
+        "scheme": "per-channel z-score (x - mean) / (std + 1e-9) applied to the raw channel value BEFORE featurization; constants are train-split statistics",
+        "channels": {
+          "A-1": {
+            "mean": 0.9990000000000001,
+            "std": 1.1102230246251565e-16
+          },
+          "A-2": {
+            "mean": 0.015880759228717303,
+            "std": 0.5628087473899643
+          },
+          "A-3": {
+            "mean": 0.04103326951585082,
+            "std": 0.47031752250198183
+          },
+          "A-4": {
+            "mean": 0.0790675805471302,
+            "std": 0.3534340433354049
+          },
+          "A-5": {
+            "mean": -0.9997098604438344,
+            "std": 7.441728973505282e-05
+          },
+          "A-6": {
+            "mean": -0.8219768845954724,
+            "std": 0.22652188445055585
+          },
+          "A-7": {
+            "mean": -0.3143711830160995,
+            "std": 0.3884348442295867
+          },
+          "A-8": {
+            "mean": -0.24666460299358714,
+            "std": 0.9690446150925986
+          },
+          "A-9": {
+            "mean": 0.24096180458273875,
+            "std": 0.9646194035275464
+          },
+          "G-1": {
+            "mean": 0.07994722491332774,
+            "std": 0.49811725693404574
+          },
+          "G-2": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "G-3": {
+            "mean": 0.9878048780487805,
+            "std": 0.15569689432687442
+          },
+          "G-4": {
+            "mean": 0.9946373970991769,
+            "std": 0.008859714901990176
+          },
+          "G-6": {
+            "mean": 0.00034265084192452435,
+            "std": 0.5777554437197693
+          },
+          "G-7": {
+            "mean": 0.9841918778958845,
+            "std": 0.17607652421015912
+          },
+          "opssat_segments": {
+            "mean": 0.08420921146807508,
+            "std": 0.22414940970715333
+          }
+        }
+      },
+      "thresholdDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); threshold = percentile(100*(1-contamination)) of train scores. NOTE: the ONNX 'scores' output is decision_function (= score_samples - offset_), a different scale \u2014 see onnx.parityScoreTransform.",
+      "evaluation": {
+        "dataset": "NASA Telemanom labeled test split (datasets/raw/telemanom_full/data/data/test/*.npy)",
+        "groundTruth": "datasets/raw/nasa_telemanom_labeled_anomalies.csv (anomaly_sequences are test-split row indices)",
+        "split": "test",
+        "computedAt": "2026-09-05T07:51:32Z",
+        "thresholdUsed": 0.5854179672160508,
+        "scoreDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); a point is flagged when anomalyScore >= thresholdUsed",
+        "pointLevel": {
+          "precision": 0.024910809288352005,
+          "recall": 0.035314995563442766,
+          "f1": 0.029214225419312217,
+          "prAuc": 0.09622415548920292,
+          "truePositives": 398,
+          "falsePositives": 15579,
+          "falseNegatives": 10872,
+          "totalPoints": 115463,
+          "anomalousPoints": 11270,
+          "scoredChannels": 15
+        },
+        "eventLevel": {
+          "precision": 0.07534246575342465,
+          "recall": 0.6470588235294118,
+          "f1": 0.13496932515337423,
+          "labeledEvents": 17,
+          "labeledEventsDetected": 11,
+          "predictedEvents": 146,
+          "predictedEventsTruePositives": 11,
+          "tolerancePoints": 0,
+          "predictionGapMergePoints": 3
+        },
+        "perChannel": {
+          "A-1": {
+            "numValues": 8640,
+            "labeledEvents": [
+              [
+                4690,
+                4774
+              ]
+            ],
+            "precision": 0.009837962962962963,
+            "recall": 1.0,
+            "f1": 0.019484240687679084,
+            "prAuc": 0.2667483660130719,
+            "truePositives": 85,
+            "falsePositives": 8555,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "A-2": {
+            "numValues": 7914,
+            "labeledEvents": [
+              [
+                4450,
+                4560
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.03391786924544537,
+            "truePositives": 0,
+            "falsePositives": 0,
+            "falseNegatives": 111,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "A-3": {
+            "numValues": 8205,
+            "labeledEvents": [
+              [
+                4575,
+                4760
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.005376344086021506,
+            "f1": 0.0106951871657754,
+            "prAuc": 0.04133668421311385,
+            "truePositives": 1,
+            "falsePositives": 0,
+            "falseNegatives": 185,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "A-4": {
+            "numValues": 8080,
+            "labeledEvents": [
+              [
+                4550,
+                4660
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.05388616464335137,
+            "truePositives": 0,
+            "falsePositives": 0,
+            "falseNegatives": 111,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "G-1": {
+            "numValues": 8469,
+            "labeledEvents": [
+              [
+                4770,
+                4890
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.007921957483265721,
+            "truePositives": 0,
+            "falsePositives": 185,
+            "falseNegatives": 121,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "G-2": {
+            "numValues": 7361,
+            "labeledEvents": [
+              [
+                4030,
+                4070
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.4878048780487805,
+            "f1": 0.6557377049180327,
+            "prAuc": 0.6112504597400273,
+            "truePositives": 20,
+            "falsePositives": 0,
+            "falseNegatives": 21,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "G-3": {
+            "numValues": 7907,
+            "labeledEvents": [
+              [
+                4200,
+                4250
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.09803921568627451,
+            "f1": 0.17857142857142858,
+            "prAuc": 0.5752921523990905,
+            "truePositives": 5,
+            "falsePositives": 0,
+            "falseNegatives": 46,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "G-4": {
+            "numValues": 7632,
+            "labeledEvents": [
+              [
+                4690,
+                4720
+              ]
+            ],
+            "precision": 0.09740259740259741,
+            "recall": 0.4838709677419355,
+            "f1": 0.16216216216216217,
+            "prAuc": 0.4237015880684159,
+            "truePositives": 15,
+            "falsePositives": 139,
+            "falseNegatives": 16,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "G-6": {
+            "numValues": 8640,
+            "labeledEvents": [
+              [
+                5600,
+                5700
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.019801980198019802,
+            "f1": 0.038834951456310676,
+            "prAuc": 0.04931329615352791,
+            "truePositives": 2,
+            "falsePositives": 0,
+            "falseNegatives": 99,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "G-7": {
+            "numValues": 8029,
+            "labeledEvents": [
+              [
+                3650,
+                3750
+              ],
+              [
+                5050,
+                5100
+              ],
+              [
+                7560,
+                7675
+              ]
+            ],
+            "precision": 0.6846153846153846,
+            "recall": 0.664179104477612,
+            "f1": 0.6742424242424242,
+            "prAuc": 0.6939846785748969,
+            "truePositives": 178,
+            "falsePositives": 82,
+            "falseNegatives": 90,
+            "labeledEventsDetected": 3,
+            "normalizationSource": "train-split constants"
+          },
+          "A-5": {
+            "numValues": 4693,
+            "labeledEvents": [
+              [
+                2750,
+                2800
+              ]
+            ],
+            "precision": 0.010867249094395908,
+            "recall": 1.0,
+            "f1": 0.021500843170320406,
+            "prAuc": 0.1770398924148691,
+            "truePositives": 51,
+            "falsePositives": 4642,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "A-6": {
+            "numValues": 4453,
+            "labeledEvents": [
+              [
+                1890,
+                1930
+              ]
+            ],
+            "precision": 0.02070707070707071,
+            "recall": 1.0,
+            "f1": 0.04057397328055418,
+            "prAuc": 0.7738314656449232,
+            "truePositives": 41,
+            "falsePositives": 1939,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "A-7": {
+            "numValues": 8631,
+            "labeledEvents": [
+              [
+                6200,
+                8600
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.17544963075992592,
+            "truePositives": 0,
+            "falsePositives": 37,
+            "falseNegatives": 2401,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "A-8": {
+            "numValues": 8375,
+            "labeledEvents": [
+              [
+                4569,
+                8374
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.7667425101760758,
+            "truePositives": 0,
+            "falsePositives": 0,
+            "falseNegatives": 3806,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "A-9": {
+            "numValues": 8434,
+            "labeledEvents": [
+              [
+                4569,
+                8433
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.9926576983963199,
+            "truePositives": 0,
+            "falsePositives": 0,
+            "falseNegatives": 3865,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          }
+        }
+      }
+    },
+    "POWER_EPS": {
+      "scaler_mean": [
+        1.99472971773472e-14,
+        -5.046670851552597e-05,
+        -0.0001297479854280777,
+        -0.0004034474430065497,
+        -0.001035722481943126,
+        -0.0028003081807098317,
+        5.04667085354711e-05,
+        0.00012974798544800368,
+        0.000403447443026495,
+        0.0010357224819631708,
+        -0.002266008367530777,
+        0.4939894859546885,
+        -0.6603224846519292,
+        0.7843727662514306,
+        1.4446952509033393,
+        -0.002773690430125145,
+        0.7596689438055222,
+        -0.03784980005614995,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scaler_scale": [
+        0.9712747619099517,
+        0.9713661283988256,
+        0.9715047465574981,
+        0.9714000825741699,
+        0.971199456056038,
+        0.9705582011773838,
+        0.5533486896427872,
+        0.6339587019857285,
+        0.7130931697271122,
+        0.8560105042211368,
+        0.7120288937369534,
+        0.4377164587218486,
+        0.7085280205272828,
+        1.1363321279674532,
+        1.2184174412520048,
+        0.48421298460490325,
+        0.36475622902274796,
+        0.847267478621061,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "featureMeans": [
+        1.99472971773472e-14,
+        -5.046670851552597e-05,
+        -0.0001297479854280777,
+        -0.0004034474430065497,
+        -0.001035722481943126,
+        -0.0028003081807098317,
+        5.04667085354711e-05,
+        0.00012974798544800368,
+        0.000403447443026495,
+        0.0010357224819631708,
+        -0.002266008367530777,
+        0.4939894859546885,
+        -0.6603224846519292,
+        0.7843727662514306,
+        1.4446952509033393,
+        -0.002773690430125145,
+        0.7596689438055222,
+        -0.03784980005614995,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "featureScales": [
+        0.9712747619099517,
+        0.9713661283988256,
+        0.9715047465574981,
+        0.9714000825741699,
+        0.971199456056038,
+        0.9705582011773838,
+        0.5533486896427872,
+        0.6339587019857285,
+        0.7130931697271122,
+        0.8560105042211368,
+        0.7120288937369534,
+        0.4377164587218486,
+        0.7085280205272828,
+        1.1363321279674532,
+        1.2184174412520048,
+        0.48421298460490325,
+        0.36475622902274796,
+        0.847267478621061,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "onnxPath": "/models/onnx/detector_power_eps.onnx",
+      "trainingSamples": 64024,
+      "featuresCount": 26,
+      "threshold": 0.5552856904415425,
+      "modelType": "IsolationForest(100 Trees) + StandardScaler \u2014 retrained on real agency data",
+      "trainedChannel": [
+        {
+          "channelId": "E-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-1.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-10",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-10.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-11",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-11.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-12",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-12.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-13",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-13.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-2.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-3.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-4.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-5",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-5.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-6",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-6.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-7",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-7.npy",
+          "rows": 2769,
+          "sourceRows": 2769
+        },
+        {
+          "channelId": "E-8",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-8.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "E-9",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\E-9.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "P-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-1.npy",
+          "rows": 2872,
+          "sourceRows": 2872
+        },
+        {
+          "channelId": "P-10",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-10.npy",
+          "rows": 2154,
+          "sourceRows": 4308
+        },
+        {
+          "channelId": "P-11",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-11.npy",
+          "rows": 3969,
+          "sourceRows": 3969
+        },
+        {
+          "channelId": "P-14",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-14.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "P-15",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-15.npy",
+          "rows": 3682,
+          "sourceRows": 3682
+        },
+        {
+          "channelId": "P-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-2.npy",
+          "rows": 2821,
+          "sourceRows": 2821
+        },
+        {
+          "channelId": "P-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-3.npy",
+          "rows": 2855,
+          "sourceRows": 2855
+        },
+        {
+          "channelId": "P-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-4.npy",
+          "rows": 2609,
+          "sourceRows": 2609
+        },
+        {
+          "channelId": "P-7",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\P-7.npy",
+          "rows": 2853,
+          "sourceRows": 2853
+        }
+      ],
+      "normalization": {
+        "scheme": "per-channel z-score (x - mean) / (std + 1e-9) applied to the raw channel value BEFORE featurization; constants are train-split statistics",
+        "channels": {
+          "E-1": {
+            "mean": -0.5868055555555556,
+            "std": 0.8097278801974992
+          },
+          "E-10": {
+            "mean": -0.5875240468742737,
+            "std": 0.8083221711569138
+          },
+          "E-11": {
+            "mean": -0.5873111307910931,
+            "std": 0.8087424433349932
+          },
+          "E-12": {
+            "mean": -0.5868055555555556,
+            "std": 0.8097278801974994
+          },
+          "E-13": {
+            "mean": -0.6016398712828454,
+            "std": 0.5457678424622868
+          },
+          "E-2": {
+            "mean": -0.4068951856239578,
+            "std": 0.5517526627778341
+          },
+          "E-3": {
+            "mean": 0.13369273264645465,
+            "std": 0.41697237532667714
+          },
+          "E-4": {
+            "mean": -0.42310933205763945,
+            "std": 0.4444323447436583
+          },
+          "E-5": {
+            "mean": -0.5868055555555556,
+            "std": 0.8097278801974994
+          },
+          "E-6": {
+            "mean": 0.9912777777777778,
+            "std": 0.0033384220416830287
+          },
+          "E-7": {
+            "mean": -0.9701384289848881,
+            "std": 0.043427127757822974
+          },
+          "E-8": {
+            "mean": -0.26352603830220817,
+            "std": 0.5039301106762435
+          },
+          "E-9": {
+            "mean": -0.10506802119233913,
+            "std": 0.521807869327441
+          },
+          "P-1": {
+            "mean": -0.42717446702097644,
+            "std": 0.40276585941865495
+          },
+          "P-10": {
+            "mean": 0.9933667532248935,
+            "std": 0.0012414265009786348
+          },
+          "P-11": {
+            "mean": 0.8475414416922297,
+            "std": 0.11173827097671962
+          },
+          "P-14": {
+            "mean": 0.9994896797839506,
+            "std": 8.192435037266218e-05
+          },
+          "P-15": {
+            "mean": 0.9449544579167801,
+            "std": 0.036063863808221096
+          },
+          "P-2": {
+            "mean": -0.943301772460543,
+            "std": 0.028372272928963736
+          },
+          "P-3": {
+            "mean": -0.14002681452335086,
+            "std": 0.29494683036497293
+          },
+          "P-4": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "P-7": {
+            "mean": 0.005532412492022857,
+            "std": 0.24098512768283042
+          }
+        }
+      },
+      "thresholdDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); threshold = percentile(100*(1-contamination)) of train scores. NOTE: the ONNX 'scores' output is decision_function (= score_samples - offset_), a different scale \u2014 see onnx.parityScoreTransform.",
+      "evaluation": {
+        "dataset": "NASA Telemanom labeled test split (datasets/raw/telemanom_full/data/data/test/*.npy)",
+        "groundTruth": "datasets/raw/nasa_telemanom_labeled_anomalies.csv (anomaly_sequences are test-split row indices)",
+        "split": "test",
+        "computedAt": "2026-09-05T07:53:29Z",
+        "thresholdUsed": 0.5552856904415425,
+        "scoreDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); a point is flagged when anomalyScore >= thresholdUsed",
+        "pointLevel": {
+          "precision": 0.24488937494742155,
+          "recall": 0.3211960719408584,
+          "f1": 0.2778997613365155,
+          "prAuc": 0.1751537726883335,
+          "truePositives": 5822,
+          "falsePositives": 17952,
+          "falseNegatives": 12304,
+          "totalPoints": 177479,
+          "anomalousPoints": 18126,
+          "scoredChannels": 22
+        },
+        "eventLevel": {
+          "precision": 0.11254019292604502,
+          "recall": 0.8823529411764706,
+          "f1": 0.19961977186311786,
+          "labeledEvents": 34,
+          "labeledEventsDetected": 30,
+          "predictedEvents": 1244,
+          "predictedEventsTruePositives": 140,
+          "tolerancePoints": 0,
+          "predictionGapMergePoints": 3
+        },
+        "perChannel": {
+          "P-1": {
+            "numValues": 8505,
+            "labeledEvents": [
+              [
+                2149,
+                2349
+              ],
+              [
+                4536,
+                4844
+              ],
+              [
+                3539,
+                3779
+              ]
+            ],
+            "precision": 0.07425742574257425,
+            "recall": 0.03994673768308921,
+            "f1": 0.05194805194805195,
+            "prAuc": 0.08341437138778787,
+            "truePositives": 30,
+            "falsePositives": 374,
+            "falseNegatives": 721,
+            "labeledEventsDetected": 3,
+            "normalizationSource": "train-split constants"
+          },
+          "E-1": {
+            "numValues": 8516,
+            "labeledEvents": [
+              [
+                5000,
+                5030
+              ],
+              [
+                5610,
+                6086
+              ]
+            ],
+            "precision": 0.02564102564102564,
+            "recall": 0.005905511811023622,
+            "f1": 0.0096,
+            "prAuc": 0.16220099503579583,
+            "truePositives": 3,
+            "falsePositives": 114,
+            "falseNegatives": 505,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "E-2": {
+            "numValues": 8532,
+            "labeledEvents": [
+              [
+                5598,
+                6995
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.1301859799713877,
+            "f1": 0.23037974683544304,
+            "prAuc": 0.36567633319956827,
+            "truePositives": 182,
+            "falsePositives": 0,
+            "falseNegatives": 1216,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "E-3": {
+            "numValues": 8307,
+            "labeledEvents": [
+              [
+                5094,
+                8306
+              ]
+            ],
+            "precision": 0.33090092618579847,
+            "recall": 0.36694677871148457,
+            "f1": 0.3479929161747344,
+            "prAuc": 0.522246918040622,
+            "truePositives": 1179,
+            "falsePositives": 2384,
+            "falseNegatives": 2034,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "E-4": {
+            "numValues": 8354,
+            "labeledEvents": [
+              [
+                5450,
+                8261
+              ]
+            ],
+            "precision": 0.024390243902439025,
+            "recall": 0.00035561877667140827,
+            "f1": 0.0007010164738871364,
+            "prAuc": 0.23014383528342966,
+            "truePositives": 1,
+            "falsePositives": 40,
+            "falseNegatives": 2811,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "E-5": {
+            "numValues": 8294,
+            "labeledEvents": [
+              [
+                5600,
+                5920
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.04869214699644884,
+            "truePositives": 0,
+            "falsePositives": 0,
+            "falseNegatives": 321,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "E-6": {
+            "numValues": 8300,
+            "labeledEvents": [
+              [
+                5610,
+                5675
+              ]
+            ],
+            "precision": 0.10231023102310231,
+            "recall": 0.4696969696969697,
+            "f1": 0.16802168021680217,
+            "prAuc": 0.4816547788670931,
+            "truePositives": 31,
+            "falsePositives": 272,
+            "falseNegatives": 35,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "E-7": {
+            "numValues": 8310,
+            "labeledEvents": [
+              [
+                5394,
+                5674
+              ]
+            ],
+            "precision": 0.6268656716417911,
+            "recall": 0.4483985765124555,
+            "f1": 0.5228215767634855,
+            "prAuc": 0.523892073053189,
+            "truePositives": 126,
+            "falsePositives": 75,
+            "falseNegatives": 155,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "E-8": {
+            "numValues": 8532,
+            "labeledEvents": [
+              [
+                5400,
+                6022
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.27447833065810595,
+            "f1": 0.43073047858942065,
+            "prAuc": 0.48687289032774916,
+            "truePositives": 171,
+            "falsePositives": 0,
+            "falseNegatives": 452,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "E-9": {
+            "numValues": 8302,
+            "labeledEvents": [
+              [
+                5550,
+                5900
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.1290559503551301,
+            "truePositives": 0,
+            "falsePositives": 94,
+            "falseNegatives": 351,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "E-10": {
+            "numValues": 8505,
+            "labeledEvents": [
+              [
+                5000,
+                5050
+              ],
+              [
+                5601,
+                5871
+              ]
+            ],
+            "precision": 0.6286644951140065,
+            "recall": 0.5993788819875776,
+            "f1": 0.6136724960254372,
+            "prAuc": 0.4887205987296684,
+            "truePositives": 193,
+            "falsePositives": 114,
+            "falseNegatives": 129,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "E-11": {
+            "numValues": 8514,
+            "labeledEvents": [
+              [
+                5000,
+                5050
+              ],
+              [
+                5614,
+                5857
+              ]
+            ],
+            "precision": 0.6158940397350994,
+            "recall": 0.6305084745762712,
+            "f1": 0.6231155778894473,
+            "prAuc": 0.4919009740816302,
+            "truePositives": 186,
+            "falsePositives": 116,
+            "falseNegatives": 109,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "E-12": {
+            "numValues": 8512,
+            "labeledEvents": [
+              [
+                5610,
+                6141
+              ],
+              [
+                5000,
+                5050
+              ]
+            ],
+            "precision": 0.04310344827586207,
+            "recall": 0.008576329331046312,
+            "f1": 0.01430615164520744,
+            "prAuc": 0.0855082282885765,
+            "truePositives": 5,
+            "falsePositives": 111,
+            "falseNegatives": 578,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "E-13": {
+            "numValues": 8640,
+            "labeledEvents": [
+              [
+                5309,
+                5410
+              ],
+              [
+                5600,
+                5640
+              ],
+              [
+                6449,
+                6569
+              ]
+            ],
+            "precision": 0.04038461538461539,
+            "recall": 0.07954545454545454,
+            "f1": 0.05357142857142857,
+            "prAuc": 0.035160995648584464,
+            "truePositives": 21,
+            "falsePositives": 499,
+            "falseNegatives": 243,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "P-2": {
+            "numValues": 8209,
+            "labeledEvents": [
+              [
+                5300,
+                6420
+              ]
+            ],
+            "precision": 0.35947930574098796,
+            "recall": 0.9607493309545049,
+            "f1": 0.5231965023075055,
+            "prAuc": 0.9588408415438915,
+            "truePositives": 1077,
+            "falsePositives": 1919,
+            "falseNegatives": 44,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "P-3": {
+            "numValues": 8493,
+            "labeledEvents": [
+              [
+                5401,
+                6736
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.405688622754491,
+            "f1": 0.577209797657082,
+            "prAuc": 0.8218127474095298,
+            "truePositives": 542,
+            "falsePositives": 0,
+            "falseNegatives": 794,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "P-4": {
+            "numValues": 7783,
+            "labeledEvents": [
+              [
+                950,
+                1080
+              ],
+              [
+                2150,
+                2350
+              ],
+              [
+                4770,
+                4880
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.12866817155756208,
+            "f1": 0.228,
+            "prAuc": 0.5687253661907249,
+            "truePositives": 57,
+            "falsePositives": 0,
+            "falseNegatives": 386,
+            "labeledEventsDetected": 3,
+            "normalizationSource": "train-split constants"
+          },
+          "P-7": {
+            "numValues": 8071,
+            "labeledEvents": [
+              [
+                4950,
+                6600
+              ]
+            ],
+            "precision": 0.9235474006116208,
+            "recall": 0.18291944276196245,
+            "f1": 0.30535894843276035,
+            "prAuc": 0.6260033953036847,
+            "truePositives": 302,
+            "falsePositives": 25,
+            "falseNegatives": 1349,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "P-10": {
+            "numValues": 6100,
+            "labeledEvents": [
+              [
+                4590,
+                4720
+              ]
+            ],
+            "precision": 0.06878306878306878,
+            "recall": 0.7938931297709924,
+            "f1": 0.12659768715763847,
+            "prAuc": 0.11917109095324838,
+            "truePositives": 104,
+            "falsePositives": 1408,
+            "falseNegatives": 27,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "P-15": {
+            "numValues": 2856,
+            "labeledEvents": [
+              [
+                1390,
+                1410
+              ]
+            ],
+            "precision": 0.0061755624172915745,
+            "recall": 0.6666666666666666,
+            "f1": 0.012237762237762238,
+            "prAuc": 0.08522170202042798,
+            "truePositives": 14,
+            "falsePositives": 2253,
+            "falseNegatives": 7,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "P-14": {
+            "numValues": 6100,
+            "labeledEvents": [
+              [
+                4575,
+                4755
+              ]
+            ],
+            "precision": 0.029672131147540984,
+            "recall": 1.0,
+            "f1": 0.05763413469192804,
+            "prAuc": 0.03404908167189198,
+            "truePositives": 181,
+            "falsePositives": 5919,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "P-11": {
+            "numValues": 3535,
+            "labeledEvents": [
+              [
+                1778,
+                1898
+              ],
+              [
+                1238,
+                1344
+              ]
+            ],
+            "precision": 0.29115853658536583,
+            "recall": 0.8377192982456141,
+            "f1": 0.4321266968325792,
+            "prAuc": 0.5790241741396962,
+            "truePositives": 191,
+            "falsePositives": 465,
+            "falseNegatives": 37,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          }
+        }
+      }
+    },
+    "THERMAL": {
+      "scaler_mean": [
+        4.796705798281475e-17,
+        -0.00033600411155712204,
+        -0.0006491236477979171,
+        -0.000979132082866157,
+        -0.001849799314915946,
+        -0.003766203141997402,
+        0.00033600411155718167,
+        0.0006491236477979797,
+        0.0009791320828662292,
+        0.0018497993149160232,
+        -0.003225109691146813,
+        0.4264607290654346,
+        -0.40007713625917346,
+        0.9623641972784044,
+        1.362441333537534,
+        -0.00823143585104826,
+        0.6405199497087535,
+        -0.11717551351237646,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scaler_scale": [
+        0.9682502676190343,
+        0.9683274969300949,
+        0.9684647750441372,
+        0.968548914613015,
+        0.969068062197652,
+        0.9687973833679646,
+        0.6941851190808618,
+        0.7330001565110446,
+        0.8023263486412326,
+        0.9070487736217686,
+        0.7226348315005496,
+        0.4846036726504285,
+        0.8488344564319422,
+        1.4858768282856814,
+        1.558542843610162,
+        0.5461810237538963,
+        0.48404065026683923,
+        0.777607727317223,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "featureMeans": [
+        4.796705798281475e-17,
+        -0.00033600411155712204,
+        -0.0006491236477979171,
+        -0.000979132082866157,
+        -0.001849799314915946,
+        -0.003766203141997402,
+        0.00033600411155718167,
+        0.0006491236477979797,
+        0.0009791320828662292,
+        0.0018497993149160232,
+        -0.003225109691146813,
+        0.4264607290654346,
+        -0.40007713625917346,
+        0.9623641972784044,
+        1.362441333537534,
+        -0.00823143585104826,
+        0.6405199497087535,
+        -0.11717551351237646,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "featureScales": [
+        0.9682502676190343,
+        0.9683274969300949,
+        0.9684647750441372,
+        0.968548914613015,
+        0.969068062197652,
+        0.9687973833679646,
+        0.6941851190808618,
+        0.7330001565110446,
+        0.8023263486412326,
+        0.9070487736217686,
+        0.7226348315005496,
+        0.4846036726504285,
+        0.8488344564319422,
+        1.4858768282856814,
+        1.558542843610162,
+        0.5461810237538963,
+        0.48404065026683923,
+        0.777607727317223,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "onnxPath": "/models/onnx/detector_thermal.onnx",
+      "trainingSamples": 36357,
+      "featuresCount": 26,
+      "threshold": 0.5662293236948093,
+      "modelType": "IsolationForest(100 Trees) + StandardScaler \u2014 retrained on real agency data",
+      "trainedChannel": [
+        {
+          "channelId": "F-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\F-1.npy",
+          "rows": 2869,
+          "sourceRows": 2869
+        },
+        {
+          "channelId": "F-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\F-2.npy",
+          "rows": 2861,
+          "sourceRows": 2861
+        },
+        {
+          "channelId": "F-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\F-3.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "F-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\F-4.npy",
+          "rows": 2244,
+          "sourceRows": 2244
+        },
+        {
+          "channelId": "F-5",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\F-5.npy",
+          "rows": 2598,
+          "sourceRows": 2598
+        },
+        {
+          "channelId": "F-7",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\F-7.npy",
+          "rows": 2511,
+          "sourceRows": 2511
+        },
+        {
+          "channelId": "F-8",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\F-8.npy",
+          "rows": 3342,
+          "sourceRows": 3342
+        },
+        {
+          "channelId": "T-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-1.npy",
+          "rows": 2875,
+          "sourceRows": 2875
+        },
+        {
+          "channelId": "T-10",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-10.npy",
+          "rows": 425,
+          "sourceRows": 425
+        },
+        {
+          "channelId": "T-12",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-12.npy",
+          "rows": 1145,
+          "sourceRows": 1145
+        },
+        {
+          "channelId": "T-13",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-13.npy",
+          "rows": 1145,
+          "sourceRows": 1145
+        },
+        {
+          "channelId": "T-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-2.npy",
+          "rows": 2855,
+          "sourceRows": 2855
+        },
+        {
+          "channelId": "T-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-3.npy",
+          "rows": 2876,
+          "sourceRows": 2876
+        },
+        {
+          "channelId": "T-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-4.npy",
+          "rows": 2272,
+          "sourceRows": 2272
+        },
+        {
+          "channelId": "T-5",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-5.npy",
+          "rows": 2272,
+          "sourceRows": 2272
+        },
+        {
+          "channelId": "T-8",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-8.npy",
+          "rows": 748,
+          "sourceRows": 748
+        },
+        {
+          "channelId": "T-9",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\T-9.npy",
+          "rows": 439,
+          "sourceRows": 439
+        }
+      ],
+      "normalization": {
+        "scheme": "per-channel z-score (x - mean) / (std + 1e-9) applied to the raw channel value BEFORE featurization; constants are train-split statistics",
+        "channels": {
+          "F-1": {
+            "mean": -0.2186997680321116,
+            "std": 0.21939420805928317
+          },
+          "F-2": {
+            "mean": -0.45439985402290195,
+            "std": 0.17170582850569333
+          },
+          "F-3": {
+            "mean": -2.8289947818570404e-05,
+            "std": 0.5775759686318187
+          },
+          "F-4": {
+            "mean": -0.5981473414952873,
+            "std": 0.38725070643973436
+          },
+          "F-5": {
+            "mean": -0.3674714574349985,
+            "std": 0.9000656268949284
+          },
+          "F-7": {
+            "mean": -0.6086789554531489,
+            "std": 0.6105378621304084
+          },
+          "F-8": {
+            "mean": -0.7913121536179846,
+            "std": 0.4932697671601877
+          },
+          "T-1": {
+            "mean": 0.5766928266336943,
+            "std": 0.6074592239396851
+          },
+          "T-10": {
+            "mean": -0.07226741760534003,
+            "std": 0.5220640506118994
+          },
+          "T-12": {
+            "mean": -0.14507141772016643,
+            "std": 0.47720701065782173
+          },
+          "T-13": {
+            "mean": 0.05297958578305448,
+            "std": 0.5286049660951541
+          },
+          "T-2": {
+            "mean": 0.5795300799922432,
+            "std": 0.6083231101819357
+          },
+          "T-3": {
+            "mean": 0.9768586867581994,
+            "std": 0.01553626209343579
+          },
+          "T-4": {
+            "mean": -0.5215669014084507,
+            "std": 0.49953465221507715
+          },
+          "T-5": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "T-8": {
+            "mean": -0.9818994442696866,
+            "std": 0.18695321501432743
+          },
+          "T-9": {
+            "mean": 0.2725937085682113,
+            "std": 0.20212829659418824
+          }
+        }
+      },
+      "thresholdDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); threshold = percentile(100*(1-contamination)) of train scores. NOTE: the ONNX 'scores' output is decision_function (= score_samples - offset_), a different scale \u2014 see onnx.parityScoreTransform.",
+      "evaluation": {
+        "dataset": "NASA Telemanom labeled test split (datasets/raw/telemanom_full/data/data/test/*.npy)",
+        "groundTruth": "datasets/raw/nasa_telemanom_labeled_anomalies.csv (anomaly_sequences are test-split row indices)",
+        "split": "test",
+        "computedAt": "2026-09-05T07:54:46Z",
+        "thresholdUsed": 0.5662293236948093,
+        "scoreDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); a point is flagged when anomalyScore >= thresholdUsed",
+        "pointLevel": {
+          "precision": 0.267897635244574,
+          "recall": 0.09766178554558337,
+          "f1": 0.14314149718736477,
+          "prAuc": 0.16168861852075053,
+          "truePositives": 827,
+          "falsePositives": 2260,
+          "falseNegatives": 7641,
+          "totalPoints": 78197,
+          "anomalousPoints": 8468,
+          "scoredChannels": 16
+        },
+        "eventLevel": {
+          "precision": 0.16596638655462184,
+          "recall": 0.8695652173913043,
+          "f1": 0.27873335097468466,
+          "labeledEvents": 23,
+          "labeledEventsDetected": 20,
+          "predictedEvents": 476,
+          "predictedEventsTruePositives": 79,
+          "tolerancePoints": 0,
+          "predictionGapMergePoints": 3
+        },
+        "perChannel": {
+          "F-1": {
+            "numValues": 8584,
+            "labeledEvents": [
+              [
+                5392,
+                5492
+              ]
+            ],
+            "precision": 0.03398058252427184,
+            "recall": 0.06930693069306931,
+            "f1": 0.04560260586319218,
+            "prAuc": 0.0213584538658155,
+            "truePositives": 7,
+            "falsePositives": 199,
+            "falseNegatives": 94,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "T-1": {
+            "numValues": 8612,
+            "labeledEvents": [
+              [
+                2399,
+                3898
+              ],
+              [
+                6550,
+                6585
+              ]
+            ],
+            "precision": 0.158311345646438,
+            "recall": 0.0390625,
+            "f1": 0.06266318537859007,
+            "prAuc": 0.1805951101987623,
+            "truePositives": 60,
+            "falsePositives": 319,
+            "falseNegatives": 1476,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "T-2": {
+            "numValues": 8625,
+            "labeledEvents": [
+              [
+                6840,
+                8624
+              ]
+            ],
+            "precision": 0.18706697459584296,
+            "recall": 0.0453781512605042,
+            "f1": 0.07303877366997295,
+            "prAuc": 0.2089518796170669,
+            "truePositives": 81,
+            "falsePositives": 352,
+            "falseNegatives": 1704,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "F-2": {
+            "numValues": 8626,
+            "labeledEvents": [
+              [
+                5669,
+                8625
+              ]
+            ],
+            "precision": 0.8024691358024691,
+            "recall": 0.021981738248224553,
+            "f1": 0.042791310072416065,
+            "prAuc": 0.4893618466542819,
+            "truePositives": 65,
+            "falsePositives": 16,
+            "falseNegatives": 2892,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "T-3": {
+            "numValues": 8579,
+            "labeledEvents": [
+              [
+                2098,
+                2180
+              ],
+              [
+                5200,
+                5300
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.21739130434782608,
+            "f1": 0.35714285714285715,
+            "prAuc": 0.27464304543425505,
+            "truePositives": 40,
+            "falsePositives": 0,
+            "falseNegatives": 144,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "F-3": {
+            "numValues": 8376,
+            "labeledEvents": [
+              [
+                5600,
+                5640
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.003915833750841693,
+            "truePositives": 0,
+            "falsePositives": 0,
+            "falseNegatives": 41,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "T-4": {
+            "numValues": 2217,
+            "labeledEvents": [
+              [
+                1172,
+                1240
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.043478260869565216,
+            "f1": 0.08333333333333333,
+            "prAuc": 0.17507877499760507,
+            "truePositives": 3,
+            "falsePositives": 0,
+            "falseNegatives": 66,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "T-5": {
+            "numValues": 2218,
+            "labeledEvents": [
+              [
+                1200,
+                1225
+              ]
+            ],
+            "precision": 0.5833333333333334,
+            "recall": 0.5384615384615384,
+            "f1": 0.56,
+            "prAuc": 0.5336154077362372,
+            "truePositives": 14,
+            "falsePositives": 10,
+            "falseNegatives": 12,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "F-7": {
+            "numValues": 5054,
+            "labeledEvents": [
+              [
+                1250,
+                1450
+              ],
+              [
+                2670,
+                2790
+              ],
+              [
+                3325,
+                3425
+              ]
+            ],
+            "precision": 0.6264591439688716,
+            "recall": 0.3806146572104019,
+            "f1": 0.47352941176470587,
+            "prAuc": 0.45136843824119854,
+            "truePositives": 161,
+            "falsePositives": 96,
+            "falseNegatives": 262,
+            "labeledEventsDetected": 3,
+            "normalizationSource": "train-split constants"
+          },
+          "T-12": {
+            "numValues": 2430,
+            "labeledEvents": [
+              [
+                630,
+                750
+              ]
+            ],
+            "precision": 0.019230769230769232,
+            "recall": 0.008264462809917356,
+            "f1": 0.011560693641618497,
+            "prAuc": 0.06172818798196541,
+            "truePositives": 1,
+            "falsePositives": 51,
+            "falseNegatives": 120,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "T-13": {
+            "numValues": 2430,
+            "labeledEvents": [
+              [
+                690,
+                790
+              ],
+              [
+                1900,
+                2050
+              ]
+            ],
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "prAuc": 0.08989249883709868,
+            "truePositives": 0,
+            "falsePositives": 96,
+            "falseNegatives": 252,
+            "labeledEventsDetected": 0,
+            "normalizationSource": "train-split constants"
+          },
+          "F-4": {
+            "numValues": 3422,
+            "labeledEvents": [
+              [
+                2700,
+                2770
+              ]
+            ],
+            "precision": 0.08539944903581267,
+            "recall": 0.8732394366197183,
+            "f1": 0.15558343789209536,
+            "prAuc": 0.09467022088212027,
+            "truePositives": 62,
+            "falsePositives": 664,
+            "falseNegatives": 9,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "F-5": {
+            "numValues": 3922,
+            "labeledEvents": [
+              [
+                3550,
+                3700
+              ]
+            ],
+            "precision": 0.7071428571428572,
+            "recall": 0.6556291390728477,
+            "f1": 0.6804123711340206,
+            "prAuc": 0.7011229076731594,
+            "truePositives": 99,
+            "falsePositives": 41,
+            "falseNegatives": 52,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "T-9": {
+            "numValues": 1096,
+            "labeledEvents": [
+              [
+                780,
+                810
+              ],
+              [
+                890,
+                970
+              ]
+            ],
+            "precision": 0.30547550432276654,
+            "recall": 0.9464285714285714,
+            "f1": 0.46187363834422657,
+            "prAuc": 0.4579861147610658,
+            "truePositives": 106,
+            "falsePositives": 241,
+            "falseNegatives": 6,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "T-8": {
+            "numValues": 1519,
+            "labeledEvents": [
+              [
+                870,
+                930
+              ],
+              [
+                1330,
+                1370
+              ]
+            ],
+            "precision": 0.29743589743589743,
+            "recall": 0.5686274509803921,
+            "f1": 0.39057239057239057,
+            "prAuc": 0.2925372658735098,
+            "truePositives": 58,
+            "falsePositives": 137,
+            "falseNegatives": 44,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "F-8": {
+            "numValues": 2487,
+            "labeledEvents": [
+              [
+                1950,
+                2486
+              ]
+            ],
+            "precision": 0.6481481481481481,
+            "recall": 0.1303538175046555,
+            "f1": 0.21705426356589147,
+            "prAuc": 0.3572644975675887,
+            "truePositives": 70,
+            "falsePositives": 38,
+            "falseNegatives": 467,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          }
+        }
+      }
+    },
+    "SENSOR_SOLAR": {
+      "scaler_mean": [
+        -5.386913486017979e-09,
+        -9.80631064630409e-05,
+        -0.0001658794261099957,
+        -0.000150176025623539,
+        -0.00021260288560890267,
+        6.348213199697313e-06,
+        9.805771954950948e-05,
+        0.00016587403919638037,
+        0.00015017063870982627,
+        0.00021259749869494097,
+        -0.00034592069000395577,
+        0.19698023225535094,
+        -0.2730437423097061,
+        0.2934161759234921,
+        0.5664599182332208,
+        -0.002218672274108383,
+        0.29086922131170023,
+        -0.00857588422704739,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scaler_scale": [
+        0.7901205721228239,
+        0.7905796666434949,
+        0.7910712512935894,
+        0.7915286508977778,
+        0.7923418790307206,
+        0.7949725685043323,
+        0.4674130864801247,
+        0.534148392707104,
+        0.5492900746651634,
+        0.5914502051489796,
+        0.6610676750328898,
+        0.3938743443581017,
+        0.8498718931784716,
+        0.9799077395880043,
+        1.1302906317749764,
+        0.5858566587149631,
+        0.4541431704086704,
+        0.7178569667996666,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "featureMeans": [
+        -5.386913486017979e-09,
+        -9.80631064630409e-05,
+        -0.0001658794261099957,
+        -0.000150176025623539,
+        -0.00021260288560890267,
+        6.348213199697313e-06,
+        9.805771954950948e-05,
+        0.00016587403919638037,
+        0.00015017063870982627,
+        0.00021259749869494097,
+        -0.00034592069000395577,
+        0.19698023225535094,
+        -0.2730437423097061,
+        0.2934161759234921,
+        0.5664599182332208,
+        -0.002218672274108383,
+        0.29086922131170023,
+        -0.00857588422704739,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "featureScales": [
+        0.7901205721228239,
+        0.7905796666434949,
+        0.7910712512935894,
+        0.7915286508977778,
+        0.7923418790307206,
+        0.7949725685043323,
+        0.4674130864801247,
+        0.534148392707104,
+        0.5492900746651634,
+        0.5914502051489796,
+        0.6610676750328898,
+        0.3938743443581017,
+        0.8498718931784716,
+        0.9799077395880043,
+        1.1302906317749764,
+        0.5858566587149631,
+        0.4541431704086704,
+        0.7178569667996666,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "onnxPath": "/models/onnx/detector_sensor_solar.onnx",
+      "trainingSamples": 59232,
+      "featuresCount": 26,
+      "threshold": 0.5887187760327354,
+      "modelType": "IsolationForest(100 Trees) + StandardScaler \u2014 retrained on real agency data",
+      "trainedChannel": [
+        {
+          "channelId": "C-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\C-1.npy",
+          "rows": 2158,
+          "sourceRows": 2158
+        },
+        {
+          "channelId": "C-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\C-2.npy",
+          "rows": 764,
+          "sourceRows": 764
+        },
+        {
+          "channelId": "D-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-1.npy",
+          "rows": 2849,
+          "sourceRows": 2849
+        },
+        {
+          "channelId": "D-11",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-11.npy",
+          "rows": 2611,
+          "sourceRows": 2611
+        },
+        {
+          "channelId": "D-12",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-12.npy",
+          "rows": 312,
+          "sourceRows": 312
+        },
+        {
+          "channelId": "D-13",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-13.npy",
+          "rows": 1490,
+          "sourceRows": 1490
+        },
+        {
+          "channelId": "D-14",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-14.npy",
+          "rows": 3675,
+          "sourceRows": 3675
+        },
+        {
+          "channelId": "D-15",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-15.npy",
+          "rows": 2074,
+          "sourceRows": 2074
+        },
+        {
+          "channelId": "D-16",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-16.npy",
+          "rows": 1451,
+          "sourceRows": 1451
+        },
+        {
+          "channelId": "D-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-2.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "D-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-3.npy",
+          "rows": 2880,
+          "sourceRows": 2880
+        },
+        {
+          "channelId": "D-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-4.npy",
+          "rows": 2833,
+          "sourceRows": 2833
+        },
+        {
+          "channelId": "D-5",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-5.npy",
+          "rows": 2561,
+          "sourceRows": 2561
+        },
+        {
+          "channelId": "D-6",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-6.npy",
+          "rows": 2594,
+          "sourceRows": 2594
+        },
+        {
+          "channelId": "D-7",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-7.npy",
+          "rows": 2583,
+          "sourceRows": 2583
+        },
+        {
+          "channelId": "D-8",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-8.npy",
+          "rows": 2602,
+          "sourceRows": 2602
+        },
+        {
+          "channelId": "D-9",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\D-9.npy",
+          "rows": 2583,
+          "sourceRows": 2583
+        },
+        {
+          "channelId": "M-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\M-1.npy",
+          "rows": 2209,
+          "sourceRows": 2209
+        },
+        {
+          "channelId": "M-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\M-2.npy",
+          "rows": 2208,
+          "sourceRows": 2208
+        },
+        {
+          "channelId": "M-3",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\M-3.npy",
+          "rows": 2037,
+          "sourceRows": 2037
+        },
+        {
+          "channelId": "M-4",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\M-4.npy",
+          "rows": 2076,
+          "sourceRows": 2076
+        },
+        {
+          "channelId": "M-5",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\M-5.npy",
+          "rows": 2032,
+          "sourceRows": 2032
+        },
+        {
+          "channelId": "M-6",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\M-6.npy",
+          "rows": 1565,
+          "sourceRows": 1565
+        },
+        {
+          "channelId": "M-7",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\M-7.npy",
+          "rows": 1587,
+          "sourceRows": 1587
+        },
+        {
+          "channelId": "R-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\R-1.npy",
+          "rows": 2874,
+          "sourceRows": 2874
+        },
+        {
+          "channelId": "S-1",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\S-1.npy",
+          "rows": 2818,
+          "sourceRows": 2818
+        },
+        {
+          "channelId": "S-2",
+          "file": "datasets\\raw\\telemanom_full\\data\\data\\train\\S-2.npy",
+          "rows": 926,
+          "sourceRows": 926
+        }
+      ],
+      "normalization": {
+        "scheme": "per-channel z-score (x - mean) / (std + 1e-9) applied to the raw channel value BEFORE featurization; constants are train-split statistics",
+        "channels": {
+          "C-1": {
+            "mean": -0.6697851046571983,
+            "std": 0.4318251383189757
+          },
+          "C-2": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "D-1": {
+            "mean": -0.775221612846613,
+            "std": 0.06352376399760404
+          },
+          "D-11": {
+            "mean": -0.2413294182731186,
+            "std": 0.552939873369299
+          },
+          "D-12": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "D-13": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "D-14": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "D-15": {
+            "mean": 0.778428590999292,
+            "std": 0.6553955120230839
+          },
+          "D-16": {
+            "mean": -0.5354425929644514,
+            "std": 0.829073663968121
+          },
+          "D-2": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "D-3": {
+            "mean": -0.9847976115965988,
+            "std": 0.008720074257324286
+          },
+          "D-4": {
+            "mean": -0.9873697745953303,
+            "std": 0.009390792336272361
+          },
+          "D-5": {
+            "mean": 0.9993957660921614,
+            "std": 0.0002272645209620448
+          },
+          "D-6": {
+            "mean": -0.09644592247169076,
+            "std": 0.44630233519822404
+          },
+          "D-7": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "D-8": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "D-9": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "M-1": {
+            "mean": 0.41603124700593647,
+            "std": 0.6924396522909034
+          },
+          "M-2": {
+            "mean": -0.8468589466809938,
+            "std": 0.3396859500694241
+          },
+          "M-3": {
+            "mean": 0.5801467632094458,
+            "std": 0.727059201809877
+          },
+          "M-4": {
+            "mean": 0.6364353950034422,
+            "std": 0.6520076537707444
+          },
+          "M-5": {
+            "mean": -0.4868114401958829,
+            "std": 0.7006601370130817
+          },
+          "M-6": {
+            "mean": -1.0,
+            "std": 0.0
+          },
+          "M-7": {
+            "mean": -0.9856139384354822,
+            "std": 0.11717017047063638
+          },
+          "R-1": {
+            "mean": 0.9990000000000001,
+            "std": 1.1102230246251565e-16
+          },
+          "S-1": {
+            "mean": -0.11536472536776562,
+            "std": 0.45075720965031135
+          },
+          "S-2": {
+            "mean": -1.0,
+            "std": 0.0
+          }
+        }
+      },
+      "thresholdDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); threshold = percentile(100*(1-contamination)) of train scores. NOTE: the ONNX 'scores' output is decision_function (= score_samples - offset_), a different scale \u2014 see onnx.parityScoreTransform.",
+      "evaluation": {
+        "dataset": "NASA Telemanom labeled test split (datasets/raw/telemanom_full/data/data/test/*.npy)",
+        "groundTruth": "datasets/raw/nasa_telemanom_labeled_anomalies.csv (anomaly_sequences are test-split row indices)",
+        "split": "test",
+        "computedAt": "2026-09-05T07:56:29Z",
+        "thresholdUsed": 0.5887187760327354,
+        "scoreDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); a point is flagged when anomalyScore >= thresholdUsed",
+        "pointLevel": {
+          "precision": 0.4176030321012232,
+          "recall": 0.8117883456128601,
+          "f1": 0.5515009795866777,
+          "prAuc": 0.5749147706790669,
+          "truePositives": 21816,
+          "falsePositives": 30425,
+          "falseNegatives": 5058,
+          "totalPoints": 138581,
+          "anomalousPoints": 26874,
+          "scoredChannels": 27
+        },
+        "eventLevel": {
+          "precision": 0.1636904761904762,
+          "recall": 0.9666666666666667,
+          "f1": 0.27997191504300506,
+          "labeledEvents": 30,
+          "labeledEventsDetected": 29,
+          "predictedEvents": 672,
+          "predictedEventsTruePositives": 110,
+          "tolerancePoints": 0,
+          "predictionGapMergePoints": 3
+        },
+        "perChannel": {
+          "S-1": {
+            "numValues": 7331,
+            "labeledEvents": [
+              [
+                5300,
+                5747
+              ]
+            ],
+            "precision": 0.2410358565737052,
+            "recall": 0.2700892857142857,
+            "f1": 0.25473684210526315,
+            "prAuc": 0.35950693593139504,
+            "truePositives": 121,
+            "falsePositives": 381,
+            "falseNegatives": 327,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-1": {
+            "numValues": 8509,
+            "labeledEvents": [
+              [
+                5250,
+                8508
+              ]
+            ],
+            "precision": 0.8895966029723992,
+            "recall": 0.8999693157410249,
+            "f1": 0.8947528981086028,
+            "prAuc": 0.9544443190652117,
+            "truePositives": 2933,
+            "falsePositives": 364,
+            "falseNegatives": 326,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-2": {
+            "numValues": 8595,
+            "labeledEvents": [
+              [
+                4319,
+                8536
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.9065908013276435,
+            "f1": 0.9510072121362845,
+            "prAuc": 0.9551842630135547,
+            "truePositives": 3824,
+            "falsePositives": 0,
+            "falseNegatives": 394,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-3": {
+            "numValues": 8640,
+            "labeledEvents": [
+              [
+                5225,
+                8500
+              ]
+            ],
+            "precision": 0.9583582983822648,
+            "recall": 0.9764957264957265,
+            "f1": 0.9673420018143333,
+            "prAuc": 0.9718950053508639,
+            "truePositives": 3199,
+            "falsePositives": 139,
+            "falseNegatives": 77,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-4": {
+            "numValues": 8473,
+            "labeledEvents": [
+              [
+                5225,
+                8472
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.999384236453202,
+            "f1": 0.9996920234062211,
+            "prAuc": 0.999999526364837,
+            "truePositives": 3246,
+            "falsePositives": 0,
+            "falseNegatives": 2,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-5": {
+            "numValues": 7628,
+            "labeledEvents": [
+              [
+                4800,
+                4850
+              ]
+            ],
+            "precision": 0.006685894074462507,
+            "recall": 1.0,
+            "f1": 0.01328297955462951,
+            "prAuc": 0.09934357243144709,
+            "truePositives": 51,
+            "falsePositives": 7577,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-6": {
+            "numValues": 7884,
+            "labeledEvents": [
+              [
+                4870,
+                4950
+              ]
+            ],
+            "precision": 0.010273972602739725,
+            "recall": 1.0,
+            "f1": 0.020338983050847456,
+            "prAuc": 0.2766582988970374,
+            "truePositives": 81,
+            "falsePositives": 7803,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-7": {
+            "numValues": 7642,
+            "labeledEvents": [
+              [
+                4940,
+                7641
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.9637305699481865,
+            "f1": 0.9815303430079155,
+            "prAuc": 0.9765544380455432,
+            "truePositives": 2604,
+            "falsePositives": 0,
+            "falseNegatives": 98,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-8": {
+            "numValues": 7874,
+            "labeledEvents": [
+              [
+                4370,
+                4420
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.39215686274509803,
+            "f1": 0.5633802816901409,
+            "prAuc": 0.5657574942600866,
+            "truePositives": 20,
+            "falsePositives": 0,
+            "falseNegatives": 31,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-9": {
+            "numValues": 7406,
+            "labeledEvents": [
+              [
+                6250,
+                7405
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.8070934256055363,
+            "f1": 0.8932503590234562,
+            "prAuc": 0.8372041466425333,
+            "truePositives": 933,
+            "falsePositives": 0,
+            "falseNegatives": 223,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-11": {
+            "numValues": 7431,
+            "labeledEvents": [
+              [
+                4270,
+                4330
+              ]
+            ],
+            "precision": 0.0018604651162790699,
+            "recall": 0.03278688524590164,
+            "f1": 0.0035211267605633804,
+            "prAuc": 0.02307392653199275,
+            "truePositives": 2,
+            "falsePositives": 1073,
+            "falseNegatives": 59,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-12": {
+            "numValues": 7918,
+            "labeledEvents": [
+              [
+                5178,
+                7917
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.9408759124087591,
+            "f1": 0.9695374200827379,
+            "prAuc": 0.9613356244572562,
+            "truePositives": 2578,
+            "falsePositives": 0,
+            "falseNegatives": 162,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "R-1": {
+            "numValues": 7244,
+            "labeledEvents": [
+              [
+                4510,
+                4590
+              ]
+            ],
+            "precision": 0.011181667586968525,
+            "recall": 1.0,
+            "f1": 0.0221160409556314,
+            "prAuc": 0.33269014458964763,
+            "truePositives": 81,
+            "falsePositives": 7163,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-13": {
+            "numValues": 7663,
+            "labeledEvents": [
+              [
+                5070,
+                5230
+              ]
+            ],
+            "precision": 0.054064566316608324,
+            "recall": 0.8633540372670807,
+            "f1": 0.10175695461200586,
+            "prAuc": 0.6834915102379066,
+            "truePositives": 139,
+            "falsePositives": 2432,
+            "falseNegatives": 22,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "M-6": {
+            "numValues": 2049,
+            "labeledEvents": [
+              [
+                1850,
+                2030
+              ]
+            ],
+            "precision": 0.17420596727622714,
+            "recall": 1.0,
+            "f1": 0.2967213114754098,
+            "prAuc": 0.22286366558041465,
+            "truePositives": 181,
+            "falsePositives": 858,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "M-1": {
+            "numValues": 2277,
+            "labeledEvents": [
+              [
+                1110,
+                2250
+              ]
+            ],
+            "precision": 0.0625,
+            "recall": 0.012269938650306749,
+            "f1": 0.020512820512820513,
+            "prAuc": 0.32410731733379317,
+            "truePositives": 14,
+            "falsePositives": 210,
+            "falseNegatives": 1127,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "M-2": {
+            "numValues": 2277,
+            "labeledEvents": [
+              [
+                1110,
+                2250
+              ]
+            ],
+            "precision": 0.7691699604743083,
+            "recall": 0.852760736196319,
+            "f1": 0.8088113050706567,
+            "prAuc": 0.8733297083427527,
+            "truePositives": 973,
+            "falsePositives": 292,
+            "falseNegatives": 168,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "S-2": {
+            "numValues": 1827,
+            "labeledEvents": [
+              [
+                900,
+                910
+              ]
+            ],
+            "precision": 0.2727272727272727,
+            "recall": 0.5454545454545454,
+            "f1": 0.36363636363636365,
+            "prAuc": 0.5481912723292034,
+            "truePositives": 6,
+            "falsePositives": 16,
+            "falseNegatives": 5,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "M-3": {
+            "numValues": 2127,
+            "labeledEvents": [
+              [
+                1250,
+                1500
+              ]
+            ],
+            "precision": 0.30837004405286345,
+            "recall": 0.2788844621513944,
+            "f1": 0.2928870292887029,
+            "prAuc": 0.17699901667404602,
+            "truePositives": 70,
+            "falsePositives": 157,
+            "falseNegatives": 181,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "M-4": {
+            "numValues": 2038,
+            "labeledEvents": [
+              [
+                1250,
+                1500
+              ]
+            ],
+            "precision": 0.5867346938775511,
+            "recall": 0.4581673306772908,
+            "f1": 0.5145413870246085,
+            "prAuc": 0.35014444206221623,
+            "truePositives": 115,
+            "falsePositives": 81,
+            "falseNegatives": 136,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "M-5": {
+            "numValues": 2303,
+            "labeledEvents": [
+              [
+                1250,
+                1550
+              ]
+            ],
+            "precision": 0.11764705882352941,
+            "recall": 0.006644518272425249,
+            "f1": 0.012578616352201259,
+            "prAuc": 0.10040621610498225,
+            "truePositives": 2,
+            "falsePositives": 15,
+            "falseNegatives": 299,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "C-1": {
+            "numValues": 2264,
+            "labeledEvents": [
+              [
+                550,
+                750
+              ],
+              [
+                2100,
+                2210
+              ]
+            ],
+            "precision": 0.42,
+            "recall": 0.1346153846153846,
+            "f1": 0.20388349514563106,
+            "prAuc": 0.2835929738536406,
+            "truePositives": 42,
+            "falsePositives": 58,
+            "falseNegatives": 270,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "C-2": {
+            "numValues": 2051,
+            "labeledEvents": [
+              [
+                290,
+                390
+              ],
+              [
+                1540,
+                1575
+              ]
+            ],
+            "precision": 0.07860011474469306,
+            "recall": 1.0,
+            "f1": 0.14574468085106382,
+            "prAuc": 0.059600534484965606,
+            "truePositives": 137,
+            "falsePositives": 1606,
+            "falseNegatives": 0,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "D-14": {
+            "numValues": 2625,
+            "labeledEvents": [
+              [
+                1630,
+                1650
+              ],
+              [
+                1800,
+                2000
+              ]
+            ],
+            "precision": 0.90625,
+            "recall": 0.9144144144144144,
+            "f1": 0.9103139013452914,
+            "prAuc": 0.9207054157139108,
+            "truePositives": 203,
+            "falsePositives": 21,
+            "falseNegatives": 19,
+            "labeledEventsDetected": 2,
+            "normalizationSource": "train-split constants"
+          },
+          "D-15": {
+            "numValues": 2158,
+            "labeledEvents": [
+              [
+                1500,
+                2140
+              ]
+            ],
+            "precision": 0.5202492211838006,
+            "recall": 0.26053042121684866,
+            "f1": 0.3471933471933472,
+            "prAuc": 0.47526421139923336,
+            "truePositives": 167,
+            "falsePositives": 154,
+            "falseNegatives": 474,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "D-16": {
+            "numValues": 2191,
+            "labeledEvents": [
+              [
+                600,
+                1250
+              ]
+            ],
+            "precision": 1.0,
+            "recall": 0.03840245775729647,
+            "f1": 0.07396449704142012,
+            "prAuc": 0.4205042705657006,
+            "truePositives": 25,
+            "falsePositives": 0,
+            "falseNegatives": 626,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          },
+          "M-7": {
+            "numValues": 2156,
+            "labeledEvents": [
+              [
+                940,
+                1040
+              ]
+            ],
+            "precision": 0.7340425531914894,
+            "recall": 0.6831683168316832,
+            "f1": 0.7076923076923077,
+            "prAuc": 0.7934733086921506,
+            "truePositives": 69,
+            "falsePositives": 25,
+            "falseNegatives": 32,
+            "labeledEventsDetected": 1,
+            "normalizationSource": "train-split constants"
+          }
+        }
+      }
+    }
+  },
+  "onnx": {
+    "ADCS": {
+      "path": "src\\models\\ml\\onnx\\detector_adcs.onnx",
+      "sizeKb": 627,
+      "outputs": [
+        "label",
+        "scores",
+        "score_samples"
+      ],
+      "parityMaxAbsDiff": 1.5380487272675936e-08,
+      "parityPass": true,
+      "paritySamples": 100,
+      "parityTolerance": 1e-05,
+      "parityScoreTransform": "onnx 'score_samples' == sklearn score_samples(Xs); onnx 'scores' == sklearn decision_function(Xs) = score_samples - offset_; app anomaly score = -score_samples = -(onnx scores + offset_). Compared on 100 real featurized rows."
+    },
+    "POWER_EPS": {
+      "path": "src\\models\\ml\\onnx\\detector_power_eps.onnx",
+      "sizeKb": 713,
+      "outputs": [
+        "label",
+        "scores",
+        "score_samples"
+      ],
+      "parityMaxAbsDiff": 1.394035435420271e-07,
+      "parityPass": true,
+      "paritySamples": 100,
+      "parityTolerance": 1e-05,
+      "parityScoreTransform": "onnx 'score_samples' == sklearn score_samples(Xs); onnx 'scores' == sklearn decision_function(Xs) = score_samples - offset_; app anomaly score = -score_samples = -(onnx scores + offset_). Compared on 100 real featurized rows."
+    },
+    "THERMAL": {
+      "path": "src\\models\\ml\\onnx\\detector_thermal.onnx",
+      "sizeKb": 661,
+      "outputs": [
+        "label",
+        "scores",
+        "score_samples"
+      ],
+      "parityMaxAbsDiff": 1.900762433559855e-07,
+      "parityPass": true,
+      "paritySamples": 100,
+      "parityTolerance": 1e-05,
+      "parityScoreTransform": "onnx 'score_samples' == sklearn score_samples(Xs); onnx 'scores' == sklearn decision_function(Xs) = score_samples - offset_; app anomaly score = -score_samples = -(onnx scores + offset_). Compared on 100 real featurized rows."
+    },
+    "SENSOR_SOLAR": {
+      "path": "src\\models\\ml\\onnx\\detector_sensor_solar.onnx",
+      "sizeKb": 600,
+      "outputs": [
+        "label",
+        "scores",
+        "score_samples"
+      ],
+      "parityMaxAbsDiff": 9.068665196565462e-08,
+      "parityPass": true,
+      "paritySamples": 100,
+      "parityTolerance": 1e-05,
+      "parityScoreTransform": "onnx 'score_samples' == sklearn score_samples(Xs); onnx 'scores' == sklearn decision_function(Xs) = score_samples - offset_; app anomaly score = -score_samples = -(onnx scores + offset_). Compared on 100 real featurized rows."
+    },
+    "deployedDigests": {
+      "computedAtSync": "2026-09-19T08:31:24Z",
+      "source": "src/models/ml/onnx",
+      "target": "src/web/public/models/onnx",
+      "note": "Deployed browser copies are byte-identical to the parity-verified training exports in src/models/ml/onnx (A12/H1 evidence chain). Regenerate with: python tools/sync_onnx_to_public.py; CI gate: --check.",
+      "files": {
+        "ADCS": {
+          "file": "detector_adcs.onnx",
+          "bytes": 642322,
+          "sha256": "93b8ef801037524376b36def04b24be705bcfda5eff2d500f7bff1c81e10785b"
+        },
+        "POWER_EPS": {
+          "file": "detector_power_eps.onnx",
+          "bytes": 730199,
+          "sha256": "c6a72081fa980214f8c2fe59b574445dd98e716d172eecd5f8bcbdaed80b9a8c"
+        },
+        "SENSOR_SOLAR": {
+          "file": "detector_sensor_solar.onnx",
+          "bytes": 614773,
+          "sha256": "fbac050432aacc256cdd4e32c55e197c05ff7ac24f9b91b4e82d6c66c9109854"
+        },
+        "THERMAL": {
+          "file": "detector_thermal.onnx",
+          "bytes": 676600,
+          "sha256": "cc497c630a528b4230d8f36a159386a7067922f8a6920dd13028cad6decf02d0"
+        }
+      }
+    }
+  }
+}

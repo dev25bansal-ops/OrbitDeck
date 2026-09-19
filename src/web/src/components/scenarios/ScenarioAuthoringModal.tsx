@@ -1,12 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { parseDocument } from 'yaml';
-import { FDIRScenario, FDIRStep, SubsystemType } from '../../types/satellite';
+import { FDIRScenario } from '../../types/satellite';
 import {
   FileCode, CheckCircle2,
   Code, Sparkles, Copy, X, AlertTriangle, UploadCloud
 } from 'lucide-react';
 import { showToast } from '../../utils/toast';
-import { compileInjectBlock, DEFAULT_FALLBACK_FAULT } from '../../scenarios/faultRouting';
+// A11 MAJOR-2: the modal no longer hand-validates its own legacy DSL dialect. It
+// compiles through the SAME canonical pipeline the scenario library uses:
+//   validateScenarioAgainstSchema (loader.ts, composed from @shared/scenarioSchema)
+//   + compileScenario (loader.ts, fault support checked against @shared/faultNames).
+// One DSL, one validator, one compiler — no split-brain, no false PASS.
+import { compileScenario, validateScenarioAgainstSchema } from '../../scenarios/loader';
+import { normalizeFaultType, SUPPORTED_FAULT_TYPES } from '../../scenarios/faultRouting';
 import { publishScenarioPack } from '../../services/scenarioPackService';
 import { twinStore } from '../../state/twinStore';
 // ADV-06: flight-test the pack against the headless twin before publish.
@@ -17,193 +23,177 @@ interface ScenarioAuthoringModalProps {
   onClose: () => void;
 }
 
-export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
-  onAddCustomScenario,
-  onClose,
-}) => {
-  const [scenarioCode, setScenarioCode] = useState('ADCS-RW-005');
-  const [title, setTitle] = useState('Reaction Wheel #3 Tachometer Jitter & Hall Sensor Noise');
-  const [subsystem, setSubsystem] = useState<SubsystemType>('adcs');
-  const [difficulty, setDifficulty] = useState<'Standard' | 'Elevated' | 'Critical'>('Elevated');
-  const [historicalAnalog, setHistoricalAnalog] = useState('ESA OPS-SAT experiment anomaly log (2022-04-18) & Kepler RW failure');
-  const [summary, setSummary] = useState('High-frequency noise in the Hall effect speed sensor induces spurious speed feedback oscillations, causing attitude jitter and motor current ripple.');
-  const [isPublishing, setIsPublishing] = useState(false);
-  const [serverErrors, setServerErrors] = useState<string[]>([]);
-  // ── ADV-06: physics-grounded pack validation ("flight-tested packs") ─────
-  const [flightTest, setFlightTest] = useState<{ status: string; report?: FlightTestReport; running: boolean }>({ status: '', running: false });
-  const [yamlCode, setYamlCode] = useState(`scenario_id: adcs-rw3-tach-noise-005
+/**
+ * A11 MAJOR-2: the default template is written in the CANONICAL DSL — SCN- id
+ * pattern, code/summary/trigger_time_s, `steps` with action_required +
+ * consequences_if_skipped, and success_criteria (see scenarios/scenario.schema.json
+ * and src/shared/scenarioSchema.ts). SCN-ADCS-05 does not collide with the four
+ * bundled library ids (SCN-ADCS-01/03, SCN-EPS-02, SCN-PROP-04).
+ */
+const DEFAULT_CANONICAL_YAML = `scenario_id: SCN-ADCS-05
+code: ADCS-RW-005
 title: "Reaction Wheel #3 Tachometer Jitter & Hall Sensor Noise"
 subsystem: adcs
 difficulty: Elevated
-historical_analog: "ESA OPS-SAT experiment anomaly log (2022) & Kepler RW failure"
+summary: >-
+  High-frequency noise in the Hall effect speed sensor induces spurious speed feedback
+  oscillations, causing attitude jitter and motor current ripple.
+historical_analog: "ESA OPS-SAT experiment anomaly log (2022-04-18) & Kepler RW failure"
+trigger_time_s: 5
+recommended_telemetry_lookups: [ADCS_RW3_SPEED_RPM, ADCS_RW3_CURRENT_AMPS, ADCS_PITCH_RATE_DEGS]
 
 inject:
-  target_component: reaction_wheel[3]
-  fault_type: RW2_BEARING_DEGRADATION   # supported: RW2_BEARING_DEGRADATION | BATTERY_CELL2_THERMAL_RUNAWAY | STAR_TRACKER_LOCK_LOSS | PROPULSION_OVERPRESSURE
+  target_component: "reaction_wheel[3]"
+  fault_type: RW2_BEARING_DEGRADATION
+  onset_time_s: 5.0
   intensity: 1.0
-  onset_time_s: 5
   parameters:
     noise_variance_rpm: 85.0
     current_ripple_amps: 0.22
-    thermal_rate_c_per_sec: 0.04
 
-telemetry_signatures:
-  - parameter: ADCS_RW3_SPEED_RPM
-    nominal_envelope: [2000, 2200]
-    expected_anomaly: high_variance_jitter
-  - parameter: ADCS_RW3_CURRENT_AMPS
-    threshold: 0.55
-  - parameter: ADCS_PITCH_RATE_DEGS
-    threshold: 0.03
-
-fdir_checklist:
+steps:
   - id: step_detect_jitter
     phase: detect
     label: "1. Acknowledge RW-3 Speed Tachometer Noise Alarm"
     description: "Inspect ADCS high-rate telemetry strip chart. Identify oscillatory current ripple on RW-3 motor driver."
+    action_required: "Acknowledge the ADCS tachometer-noise alarm on the annunciator."
+    consequences_if_skipped: "Attitude deadband violation will abort the optical payload imaging pass."
     time_limit_s: 40
-    consequence_if_delayed: "Attitude deadband violation will abort optical payload imaging pass."
 
   - id: step_switch_filtering
     phase: isolate
-    label: "2. Deselect RW-2 and Engage Redundant RW-4"
-    description: "Command ADCS onboard computer to deselect the degraded wheel and spin up the cold spare."
+    label: "2. Deselect the Degraded Wheel and Engage Redundant RW-4"
+    description: "Command the ADCS onboard computer to deselect the degraded wheel and spin up the cold spare."
     command_snippet: "ADCS_SWITCH_WHEEL_SPARE()"
+    action_required: "Execute ADCS_SWITCH_WHEEL_SPARE()."
+    consequences_if_skipped: "Motor driver overheating."
     time_limit_s: 60
-    consequence_if_delayed: "Motor driver overheating."
 
   - id: step_verify_stability
     phase: verify
     label: "3. Verify Attitude Rate Damping < 0.005 deg/s"
     description: "Confirm satellite body rates damp back to nominal pointing accuracy."
+    action_required: "Observe attitude-rate telemetry stabilization."
+    consequences_if_skipped: "Persistent attitude drift."
     time_limit_s: 45
-    consequence_if_delayed: "Persistent attitude drift."
 
-acceptance_criteria:
+success_criteria:
   - "RW-3 speed variance bounded < 15 RPM"
   - "Body rates dampened < 0.005 deg/s"
   - "Zero uncommanded thruster firings"
-`);
+`;
 
-  const yamlValidation = useMemo(() => {
+interface YamlValidationResult {
+  valid: boolean;
+  error: string | null;
+  /** Parsed YAML mapping (metadata mirror for the form), null when unparseable. */
+  data: Record<string, unknown> | null;
+  /** Compiled canonical scenario — present exactly when `valid` is true. */
+  compiled: FDIRScenario | null;
+}
+
+export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
+  onAddCustomScenario,
+  onClose,
+}) => {
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [serverErrors, setServerErrors] = useState<string[]>([]);
+  // ── ADV-06: physics-grounded pack validation ("flight-tested packs") ─────
+  const [flightTest, setFlightTest] = useState<{ status: string; report?: FlightTestReport; running: boolean }>({ status: '', running: false });
+  const [yamlCode, setYamlCode] = useState(DEFAULT_CANONICAL_YAML);
+
+  /**
+   * A11 MAJOR-2: single validation/compile path.
+   *  1. YAML must parse and be a mapping.
+   *  2. Legacy DSL (fdir_checklist / acceptance_criteria, no `steps`) is REJECTED
+   *     with an honest migration error — it can never reach a false PASS.
+   *  3. The canonical schema validator (shared vocabulary from @shared/scenarioSchema)
+   *     produces path-qualified errors.
+   *  4. fault_type must resolve through the shared fault-name table (pre-checked so an
+   *     unsupported fault surfaces as a clean error, not loader diagnostics spam).
+   *  5. compileScenario (the library's own compiler) yields the FDIRScenario that the
+   *     simulator, the flight test and the publish round-trip all consume.
+   */
+  const yamlValidation = useMemo<YamlValidationResult>(() => {
+    const invalid = (error: string): YamlValidationResult => ({ valid: false, error, data: null, compiled: null });
     try {
       const doc = parseDocument(yamlCode);
-      if (doc.errors.length) return { valid: false, error: doc.errors[0].message, data: null as Record<string, unknown> | null };
+      if (doc.errors.length) return invalid(doc.errors[0].message);
       const data = doc.toJSON() as Record<string, unknown> | null;
-      if (!data || typeof data !== 'object') return { valid: false, error: 'Scenario must be a YAML mapping.', data: null };
-      const missing = ['scenario_id', 'title', 'subsystem', 'difficulty', 'fdir_checklist', 'acceptance_criteria']
-        .filter((key) => !(key in data));
-      if (missing.length) return { valid: false, error: `Missing required key${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`, data: null };
-      if (!Array.isArray(data.fdir_checklist) || data.fdir_checklist.length === 0) {
-        return { valid: false, error: 'fdir_checklist must contain at least one step.', data: null };
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return invalid('Scenario must be a YAML mapping.');
       }
-      return { valid: true, error: null, data };
+      const inject = (data.inject && typeof data.inject === 'object' && !Array.isArray(data.inject)
+        ? data.inject
+        : {}) as Record<string, unknown>;
+      if (!('steps' in data) && ('fdir_checklist' in data || 'acceptance_criteria' in data)) {
+        return invalid('Legacy DSL — migrate to steps: the canonical schema requires steps/success_criteria (fdir_checklist/acceptance_criteria are no longer accepted).');
+      }
+      const schemaErrors = validateScenarioAgainstSchema(data);
+      if (schemaErrors.length) return invalid(schemaErrors[0]);
+      if (!normalizeFaultType(inject.fault_type)) {
+        return invalid(`/inject/fault_type: "${String(inject.fault_type)}" is not a supported fault (supported: ${SUPPORTED_FAULT_TYPES.join(', ')} and the alias names in shared/faultNames.ts).`);
+      }
+      const compiled = compileScenario(yamlCode, 'authoring://modal');
+      if (!compiled) {
+        // Unreachable in practice (schema + fault checks passed); never a silent PASS.
+        return invalid('Scenario failed canonical compilation — see loader diagnostics.');
+      }
+      return { valid: true, error: null, data, compiled };
     } catch (error) {
-      return { valid: false, error: error instanceof Error ? error.message : 'Invalid YAML.', data: null };
+      return invalid(error instanceof Error ? error.message : 'Invalid YAML.');
     }
   }, [yamlCode]);
 
+  /** Metadata form mirrors the YAML — the document is the single source of truth. */
+  const metaField = (key: string): string => {
+    const value = yamlValidation.data?.[key];
+    return value === undefined || value === null ? '—' : String(value);
+  };
+
   const handleSaveScenario = () => {
-    if (!yamlValidation.valid || !yamlValidation.data) {
+    const compiled = yamlValidation.compiled;
+    if (!yamlValidation.valid || !compiled) {
       showToast(`Cannot compile scenario: ${yamlValidation.error}`, 'error');
       return;
     }
-
-    const compiled = yamlValidation.data;
-    const rawSteps = compiled.fdir_checklist as Record<string, unknown>[];
-    const phase = (value: unknown): FDIRStep['phase'] => {
-      return ['detect', 'isolate', 'recover', 'verify'].includes(String(value))
-        ? String(value) as FDIRStep['phase']
-        : 'detect';
-    };
-    const steps: FDIRStep[] = rawSteps.map((raw, index) => ({
-      id: String(raw.id || `step_custom_${index + 1}`),
-      phase: phase(raw.phase),
-      label: String(raw.label || `${index + 1}. Procedure Step`),
-      description: String(raw.description || 'No description supplied.'),
-      commandSnippet: raw.command_snippet ? String(raw.command_snippet) : undefined,
-      actionRequired: raw.command_snippet ? `Execute ${String(raw.command_snippet)}` : 'Confirm the required telemetry condition.',
-      consequencesIfSkipped: String(raw.consequence_if_delayed || 'Procedure outcome cannot be verified.'),
-      completed: false,
-      timeLimitSeconds: Number(raw.time_limit_s) || 60,
-    }));
-
-    const declaredSubsystem = String(compiled.subsystem).toLowerCase() as SubsystemType;
-    const supportedSubsystems: SubsystemType[] = ['adcs', 'eps', 'thermal', 'comms', 'payload', 'obc', 'propulsion'];
-    if (!supportedSubsystems.includes(declaredSubsystem)) {
-      showToast(`Cannot compile scenario: unsupported subsystem '${compiled.subsystem}'.`, 'error');
-      return;
-    }
-
-    // C2/FEAT-2 fix: the YAML `inject` block used to be dropped here (only onset_time_s
-    // survived), so every authored scenario fell back to the hook's hardcoded
-    // RW2_BEARING_DEGRADATION default. Compile the block — fault_type is validated against
-    // the twin's supported set (see scenarios/faultRouting.ts) — and carry it on the scenario.
-    const injectBlock = compileInjectBlock(compiled.inject);
-    if (injectBlock.declaredFaultType) {
-      showToast(
-        `inject.fault_type '${injectBlock.declaredFaultType}' is not supported by the digital twin — ` +
-        `the scenario will run with the default ${DEFAULT_FALLBACK_FAULT} fault.`,
-        'warning'
-      );
-    }
-
+    // Runtime id is timestamped so an authored pack can never shadow a bundled
+    // library id (campaign resolution matches on FDIRScenario.id); the authored
+    // scenario_id/code remain visible via code + customYamlSource.
     const newScenario: FDIRScenario = {
+      ...compiled,
       id: `SCN-${Date.now()}`,
-      code: scenarioCode,
-      title: String(compiled.title),
-      subsystem: declaredSubsystem,
-      difficulty: ['Standard', 'Elevated', 'Critical'].includes(String(compiled.difficulty))
-        ? compiled.difficulty as FDIRScenario['difficulty']
-        : difficulty,
-      summary,
-      historicalAnalog: String(compiled.historical_analog || historicalAnalog),
-      triggerTimeSeconds: injectBlock.onsetTimeS,
-      steps,
-      successCriteria: (compiled.acceptance_criteria as unknown[]).map(String),
-      recommendedTelemetryLookups: ((compiled.telemetry_signatures as Record<string, unknown>[] | undefined) || [])
-        .map((signature) => String(signature.parameter || ''))
-        .filter(Boolean),
       customYamlSource: yamlCode,
     };
-
-    // C2/FEAT-2: attach the authored inject (fault + numeric parameters incl. intensity) so
-    // handleSelectScenario injects the authored fault instead of the library-id fallback.
-    if (injectBlock.faultType) {
-      newScenario.faultType = injectBlock.faultType;
-      newScenario.injectParams = { ...injectBlock.numericParams, intensity: injectBlock.intensity };
-    }
-
     onAddCustomScenario(newScenario);
-    showToast(`Scenario [${newScenario.code}] parsed from YAML and loaded with ${steps.length} procedure steps.`, 'success');
+    showToast(`Scenario [${newScenario.code}] compiled against the canonical schema and loaded with ${newScenario.steps.length} procedure steps.`, 'success');
     onClose();
   };
 
   /**
-   * ADV-06: flight-test the pack against the headless twin. Runs the declared
-   * fault at its declared onset/intensity and replays the procedure's command
-   * snippets sequentially — the same physics the live console runs.
+   * ADV-06: flight-test the pack against the headless twin. A11 MAJOR-2: the replay
+   * reads the COMPILED canonical steps (never a legacy fdir_checklist), so what is
+   * tested is exactly what the simulator will run.
    */
   const runFlightTest = async (): Promise<FlightTestReport | null> => {
-    const compiled = yamlValidation.data;
-    if (!compiled) return null;
-    const inject = compileInjectBlock(compiled.inject);
-    const faultType = inject.faultType ?? DEFAULT_FALLBACK_FAULT;
-    const rawSteps = (compiled.fdir_checklist as Record<string, unknown>[]) ?? [];
-    const steps = rawSteps.map((raw, index) => ({
-      id: String(raw.id || `step_${index + 1}`),
-      phase: (['detect', 'isolate', 'recover', 'verify'].includes(String(raw.phase))
-        ? String(raw.phase)
-        : 'detect') as 'detect' | 'isolate' | 'recover' | 'verify',
-      commandSnippet: raw.command_snippet ? String(raw.command_snippet) : undefined,
-      timeLimitS: Number(raw.time_limit_s) || 60,
+    const compiled = yamlValidation.compiled;
+    if (!compiled || !compiled.steps.length) return null;
+    const steps = compiled.steps.map((step) => ({
+      id: step.id,
+      phase: step.phase,
+      commandSnippet: step.commandSnippet,
+      timeLimitS: step.timeLimitSeconds,
     }));
-    if (!steps.length) return null;
     setFlightTest({ status: 'Flight-testing on the headless twin (fault ramp + step replay, deterministic)…', running: true });
     try {
       const report = await flightTestScenarioAsync(
-        { faultType, intensity: inject.intensity, onsetTimeS: inject.onsetTimeS, steps },
-        { missionStartMs: Date.UTC(2026, 0, 1, 0, 0, 0), maxSimSeconds: 180 }
+        {
+          faultType: compiled.faultType ?? SUPPORTED_FAULT_TYPES[0],
+          intensity: compiled.injectParams?.intensity ?? 1.0,
+          onsetTimeS: compiled.triggerTimeSeconds,
+          steps,
+        },
+        { missionStartMs: Date.UTC(2026, 0, 1, 0, 0, 0), maxSimSeconds: 240 }
       );
       setFlightTest({ status: '', running: false, report });
       return report;
@@ -217,7 +207,8 @@ acceptance_criteria:
    * ENH-04: "Save to server" round-trip. Publishes the raw YAML to
    * POST /api/scenarios/packs (instructor JWT), then hot-reloads the pack
    * library through the twin store so the new scenario appears in the console
-   * without a rebuild. Server-side 422 errors render inline.
+   * without a rebuild. The server validates against the SAME shared schema
+   * constants (@shared/scenarioSchema), so a modal-PASS is a server-PASS.
    */
   const handlePublishToServer = async () => {
     if (!yamlValidation.valid || !yamlValidation.data) {
@@ -230,8 +221,8 @@ acceptance_criteria:
       showToast(`Pack flight test failed: ${report.verdict}`, 'error');
       return;
     }
-    // Derive a filesystem-safe pack id from the YAML's scenario_id.
-    const rawId = String((yamlValidation.data as Record<string, unknown>).scenario_id || scenarioCode);
+    // Derive a filesystem-safe pack id from the YAML's scenario_id (schema-required).
+    const rawId = String((yamlValidation.data as Record<string, unknown>).scenario_id);
     const packId = rawId.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
     if (!packId) {
       showToast('Cannot derive a pack id from scenario_id — set a valid scenario_id first.', 'error');
@@ -274,11 +265,11 @@ acceptance_criteria:
                   FDIR SCENARIO AUTHORING STUDIO & YAML COMPILER
                 </h2>
                 <span className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
-                  YAML DSL v2.4
+                  Canonical DSL
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Author Custom Failure Modes · Stochastic Physics Curves · OPSSAT-AD Schema Validation
+                Author Custom Failure Modes · Stochastic Physics Curves · scenario.schema.json Validation (shared vocabulary)
               </p>
             </div>
           </div>
@@ -293,19 +284,24 @@ acceptance_criteria:
 
         {/* Studio Content Grid */}
         <div className="flex-1 flex overflow-hidden">
-          {/* Left Column: Metadata & Form Configuration */}
+          {/* Left Column: Metadata mirrored from the YAML (single source of truth) */}
           <div className="w-5/12 border-r border-slate-200 p-5 space-y-3.5 overflow-y-auto bg-slate-50/50">
             <span className="text-[11px] font-bold text-sky-800 uppercase block">
-              Scenario Metadata Configuration
+              Scenario Metadata (mirrored from YAML)
             </span>
+            <p className="text-[10px] text-slate-500">
+              The YAML document is the single source of truth — edit it in the editor on the
+              right. These fields reflect the parsed document and are validated against the
+              canonical scenario schema shared with the server.
+            </p>
 
             <div className="space-y-1">
-              <label className="text-[10px] text-slate-600 font-bold">Scenario Code / Identifier</label>
+              <label className="text-[10px] text-slate-600 font-bold">Scenario ID / Code</label>
               <input
                 type="text"
-                value={scenarioCode}
-                onChange={(e) => setScenarioCode(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:border-sky-500 shadow-sm"
+                readOnly
+                value={`${metaField('scenario_id')} / ${metaField('code')}`}
+                className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 cursor-default"
               />
             </div>
 
@@ -313,39 +309,31 @@ acceptance_criteria:
               <label className="text-[10px] text-slate-600 font-bold">Scenario Title</label>
               <input
                 type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:border-sky-500 shadow-sm"
+                readOnly
+                value={metaField('title')}
+                className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 cursor-default"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
                 <label className="text-[10px] text-slate-600 font-bold">Subsystem Target</label>
-                <select
-                  value={subsystem}
-                  onChange={(e) => setSubsystem(e.target.value as SubsystemType)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 focus:outline-none shadow-sm"
-                >
-                  <option value="adcs">ADCS Attitude</option>
-                  <option value="eps">EPS Power</option>
-                  <option value="thermal">Thermal</option>
-                  <option value="comms">RF Comms</option>
-                  <option value="propulsion">Propulsion RCS</option>
-                </select>
+                <input
+                  type="text"
+                  readOnly
+                  value={metaField('subsystem')}
+                  className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 cursor-default"
+                />
               </div>
 
               <div className="space-y-1">
                 <label className="text-[10px] text-slate-600 font-bold">Difficulty Grade</label>
-                <select
-                  value={difficulty}
-                  onChange={(e) => setDifficulty(e.target.value as any)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 focus:outline-none shadow-sm"
-                >
-                  <option value="Standard">Standard</option>
-                  <option value="Elevated">Elevated</option>
-                  <option value="Critical">Critical</option>
-                </select>
+                <input
+                  type="text"
+                  readOnly
+                  value={metaField('difficulty')}
+                  className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 cursor-default"
+                />
               </div>
             </div>
 
@@ -353,9 +341,9 @@ acceptance_criteria:
               <label className="text-[10px] text-slate-600 font-bold">Historical Space Mission Analog</label>
               <input
                 type="text"
-                value={historicalAnalog}
-                onChange={(e) => setHistoricalAnalog(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:border-sky-500 shadow-sm"
+                readOnly
+                value={metaField('historical_analog')}
+                className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 cursor-default"
               />
             </div>
 
@@ -363,9 +351,9 @@ acceptance_criteria:
               <label className="text-[10px] text-slate-600 font-bold">Anomaly Physical Summary</label>
               <textarea
                 rows={3}
-                value={summary}
-                onChange={(e) => setSummary(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg p-2.5 text-slate-800 focus:outline-none focus:border-sky-500 text-[11px] shadow-sm"
+                readOnly
+                value={metaField('summary')}
+                className="w-full bg-slate-100 border border-slate-200 rounded-lg p-2.5 text-slate-700 text-[11px] resize-none cursor-default"
               />
             </div>
 
@@ -383,7 +371,7 @@ acceptance_criteria:
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold text-amber-800 uppercase flex items-center space-x-1.5">
                 <Code className="w-3.5 h-3.5" />
-                <span>YAML Scenario Definition DSL</span>
+                <span>YAML Scenario Definition DSL (canonical)</span>
               </span>
               <button
                 onClick={() => {
@@ -410,7 +398,7 @@ acceptance_criteria:
         <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex items-center justify-between text-[11px]">
           <div className={`text-[11px] flex items-center space-x-1.5 ${yamlValidation.valid ? 'text-emerald-700' : 'text-rose-700'}`}>
             {yamlValidation.valid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
-            <span>Syntax Check: <strong className="font-bold">{yamlValidation.valid ? 'PASS (YAML + required schema fields)' : yamlValidation.error}</strong></span>
+            <span>Schema Check: <strong className="font-bold">{yamlValidation.valid ? 'PASS (YAML + canonical scenario schema + supported fault)' : yamlValidation.error}</strong></span>
           </div>
 
           <div className="flex items-center space-x-2">

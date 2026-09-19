@@ -45,9 +45,20 @@ import {
   onHostCommand,
   onRemoteEffect,
   onRoomError,
+  onRoomConnectionChange,
   sendHostState,
+  sendHostRelease,
+  getJoinedRoomId,
 } from '../services/socketService';
 import { normalizeFaultType } from '@shared/faultNames';
+// S1 B-1: the client-side mirror of the server's trainee whitelist (the
+// single source of truth lives in the shared vocabulary — server and client
+// gate against the SAME list so they cannot drift).
+import { TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
+// S1 M-5: the room modal needs the disconnect signal to mark this seat stale
+// (stopHosting/stopFollowing) — route it through the connection change event
+// bound below rather than a direct socketService dependency beyond the
+// existing surface.
 // ADV-03: spoken alarm callouts — the watcher diffs fresh alarm lists; the
 // service owns capability/mute/once-only semantics.
 import { voiceIO } from '../services/voiceIOService';
@@ -193,7 +204,31 @@ class TwinStore {
       // the shared fault table (unknown names fall back — the twin no-ops
       // unsupported strings); commands go through the same async execute path
       // as the local terminal.
+      //
+      // S1 B-1 fix (audit A09 B1 + A10 B-1): DEFENSE-IN-DEPTH RBAC. The
+      // server now enforces the same matrix (inject/clear → instructor;
+      // command → instructor or trainee-whitelisted), but a compromised or
+      // stale relay must never mutate the twin either — this client-side
+      // gate fail-closes: 'instructor' passes all, 'trainee' passes only
+      // whitelisted commands, ANY other role (observer, forged, missing) is
+      // rejected outright.
+      // S1 M-3 (audit A10 M-3): `if (!this.hosting) return` — a seat that is
+      // no longer hosting (seat released, race with stopHosting) must never
+      // apply intents.
       onHostCommand(async (cmd) => {
+        if (!this.hosting) return;
+        if (cmd.role === 'instructor') {
+          // full authority
+        } else if (cmd.role === 'trainee') {
+          if (cmd.kind !== 'command' || !TRAINEE_ALLOWED_COMMANDS.includes(cmd.commandName as never)) {
+            showToast(`[Room] Rejected ${cmd.kind} intent from trainee seat (RBAC)`, 'warning');
+            return;
+          }
+        } else {
+          // observer / unknown / missing role → fail closed
+          showToast(`[Room] Rejected ${cmd.kind} intent from ${cmd.role || 'unknown'} seat (read-only)`, 'warning');
+          return;
+        }
         if (cmd.kind === 'inject') {
           const fault = normalizeFaultType(cmd.faultType) ?? 'RW2_BEARING_DEGRADATION';
           this.injectFault(fault, cmd.intensity ?? 1);
@@ -242,6 +277,17 @@ class TwinStore {
         if (err.code === 'RATE_LIMITED' || err.code === 'VALIDATION_ERROR') return; // noisy; logged by the service
         showToast(`[Room] ${err.message ?? err.code ?? 'room error'}`, 'warning');
       }),
+      // S1 M-5 (audit A10 M-5): a transport disconnect amputates this seat's
+      // room authority — the socket's server-side id is gone, so hosting and
+      // following flags are stale. Mark the seat stale immediately; the
+      // socketService 'connect' handler re-joins the room, and the room modal
+      // re-arms hosting/following from its own state afterwards.
+      onRoomConnectionChange((connected) => {
+        if (!connected && (this.hosting || this.following)) {
+          this.stopHosting();
+          this.stopFollowing();
+        }
+      }),
     ];
     return () => unsubs.forEach((u) => u());
   }
@@ -267,13 +313,19 @@ class TwinStore {
   };
   private _mirrorPush: Listener | null = null;
 
-  /** Disable HOST mode (seat released on the gateway by disconnect, or by
-   *  another seat claiming hosting — first mirror wins). */
+  /** Disable HOST mode. S1 M-3: emits host_release so the gateway frees the
+   *  seat immediately (the old disconnect-only release left a stale seat
+   *  blocking every other claimant with HOST_TAKEN). */
   stopHosting = (): void => {
+    const wasHosting = this.hosting;
     this.hosting = false;
     if (this._mirrorPush) {
       this.listeners.delete(this._mirrorPush);
       this._mirrorPush = null;
+    }
+    if (wasHosting) {
+      const roomId = getJoinedRoomId();
+      if (roomId) sendHostRelease(roomId);
     }
   };
   isHosting = (): boolean => this.hosting;

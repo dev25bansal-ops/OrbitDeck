@@ -297,6 +297,9 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
               <span>spacecraft: {session.spacecraftId}</span>
               <span>trainees: {session.traineeCount}</span>
               <span>instructor: {session.instructorPresent ? 'present' : 'absent'}</span>
+              {/* S1 m-1: the gateway derives hosting from the host seat's
+                  presence in the broadcast — surfaced here honestly. */}
+              <span className="col-span-2">host: {session.hostedBy ? `hosted by ${session.hostedBy}` : 'unclaimed'}</span>
               <span className="col-span-2">active faults: {session.activeFaults.length ? session.activeFaults.join(', ') : 'none'}</span>
             </div>
           </div>

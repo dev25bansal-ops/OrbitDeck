@@ -1,6 +1,9 @@
 import { parse } from 'yaml';
 import type { FDIRScenario } from '../types/satellite';
 import { compileInjectBlock, normalizeFaultType, type SupportedFaultType } from './faultRouting';
+// A11 MINOR-4: the supported-fault error string is derived from the shared fault-name
+// table (read-only import) instead of a hand-maintained literal that could drift.
+import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 // ENH-10: schema vocabulary single-sourced from src/shared — the server's
 // scenario-pack validator composes from the SAME constants.
 import {
@@ -138,8 +141,10 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
   const inject = doc['inject'] as Record<string, unknown>;
   const compiledInject = compileInjectBlock(inject);
   if (!compiledInject.faultType) {
+    // A11 MINOR-4: supported list single-sourced from src/shared/faultNames.ts —
+    // alias names normalize through the same table (normalizeFaultType).
     return fail([
-      `/inject/fault_type: "${String(inject['fault_type'])}" is not a supported fault (supported: friction_ramp, exothermic_thermal_runaway, seu_radiation_bit_flip, thermal_overpressure_ramp + twin enum names)`,
+      `/inject/fault_type: "${String(inject['fault_type'])}" is not a supported fault (supported: ${SUPPORTED_FAULT_TYPES.join(', ')} and the alias names in shared/faultNames.ts)`,
     ]);
   }
 

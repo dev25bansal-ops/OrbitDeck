@@ -23,6 +23,14 @@
  * All window ops act on the ACTIVE desk only. Persistence upgraded to a v2
  * envelope `{v:2, desk, byDesk}` (each desk still a serialize()d layout);
  * loadFromStorage also accepts legacy v1 (bare serialized layout → MAIN).
+ *
+ * W7 / mission C04 (2026-09-19): CROSS-DESK MOVE — `moveToDesk` (pure) plus
+ * the store action `moveWindowToDesk(id, targetDesk)` transfer one window
+ * from the active desk into another desk's stashed layout (seeded empty when
+ * unseen). Arrival applies dedup-FOCUS semantics: an older same-panel window
+ * on the target desk is dropped so the moved one survives; z is reassigned to
+ * the target desk's nextZ. Undo = move back. The v2 envelope already covers
+ * byDesk, so moves persist automatically.
  */
 
 // ── types ───────────────────────────────────────────────────────────────────
@@ -561,6 +569,60 @@ export function bringToFrontOrder(l: WindowLayout): string[] {
   return [...l.windows].sort((a, b) => b.z - a.z).map((w) => w.id);
 }
 
+// ── W7 (C04): cross-desk move ──────────────────────────────────────────────
+
+/** Result of {@link moveToDesk}: the NEW active-desk layout plus the NEW
+ *  target-desk layout (the caller — the store — writes the target back into
+ *  its byDesk stash). */
+export interface MoveToDeskResult {
+  active: WindowLayout;
+  target: WindowLayout;
+}
+
+/**
+ * W7: pure cross-desk move. Takes the ACTIVE desk layout and the target
+ * desk's stashed layout (`undefined` = desk never visited → seeded empty)
+ * and returns the two updated layouts, or null when `id` is unknown to the
+ * active layout (no-op contract; inputs are never mutated).
+ *
+ * The moved window:
+ *  - keeps its rect / minimized / maximized / restoreRect — both desks share
+ *    the same console viewport, and geometry stays per-desk isolated;
+ *  - is assigned z = the TARGET desk's nextZ (the target counter bumps; the
+ *    source desk's nextZ is untouched);
+ *  - dedup-FOCUS semantics apply on arrival: if the target desk already has
+ *    a window for the SAME panel, the older duplicate is dropped so exactly
+ *    the moved window survives (one window per panel per desk);
+ *  - if the target desk already holds a window with the same id (ids are
+ *    unique per desk, not across desks), the moved window is re-issued a
+ *    fresh nextWindowId(target) — duplicate ids would break lookups and are
+ *    rejected outright by deserialize().
+ */
+export function moveToDesk(
+  active: WindowLayout,
+  target: WindowLayout | undefined,
+  id: string,
+): MoveToDeskResult | null {
+  const moved = findWin(active, id);
+  if (!moved) return null;
+  const nextActive: WindowLayout = {
+    ...active,
+    windows: active.windows.filter((w) => w.id !== id),
+  };
+  let tgt = target ?? emptyLayout();
+  const dup = tgt.windows.find((w) => w.panel === moved.panel);
+  if (dup) tgt = { ...tgt, windows: tgt.windows.filter((w) => w.id !== dup.id) };
+  let carried: WindowState = { ...moved, z: tgt.nextZ };
+  if (tgt.windows.some((w) => w.id === carried.id)) {
+    carried = { ...carried, id: nextWindowId(tgt) };
+  }
+  const nextTarget: WindowLayout = {
+    windows: [...tgt.windows, carried],
+    nextZ: tgt.nextZ + 1,
+  };
+  return { active: nextActive, target: nextTarget };
+}
+
 // ── serialisation (strict validation; garbage → null, never throws) ────────
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -808,6 +870,59 @@ class WindowManagerStore {
     }
     this.desk = desk;
     this.apply(target);
+  };
+
+  /**
+   * W7 (C04): move window `id` to `targetDesk` via the pure moveToDesk op
+   * (see its docs for the arrival rules: dedup-FOCUS collapse of an older
+   * same-panel window, z = target nextZ, rect kept). Returns true when a
+   * transition happened.
+   *
+   * Source resolution: the window is looked for on the ACTIVE desk first
+   * (the taskbar-chip path); when it is not there it is pulled from another
+   * desk's stash — this is what makes "undo = moveWindowToDesk back" work
+   * without switching desks first. No-op (false, NO notification) for an
+   * unknown window id, an unknown desk name, or when the window already
+   * lives on the target desk. Persistence is automatic: the v2 envelope
+   * already serialises every desk stash.
+   */
+  moveWindowToDesk = (id: string, targetDesk: DeskName): boolean => {
+    if (!isDesk(targetDesk)) return false;
+    // Locate the source desk: active desk wins over any stash (window ids
+    // are unique per desk, so the same id could exist on several desks).
+    let source: DeskName | null = findWin(this.state, id) ? this.desk : null;
+    if (source === null) {
+      for (const d of DESKS) {
+        const stash = this.byDesk[d];
+        if (d !== this.desk && stash !== undefined && findWin(stash, id)) {
+          source = d;
+          break;
+        }
+      }
+    }
+    if (source === null || source === targetDesk) return false;
+    const srcLayout = source === this.desk ? this.state : this.byDesk[source]!;
+    const tgtLayout = targetDesk === this.desk ? this.state : this.byDesk[targetDesk];
+    const res = moveToDesk(srcLayout, tgtLayout, id);
+    if (res === null) return false;
+    if (source === this.desk) {
+      // active → stash: publish the trimmed active layout (apply() mirrors
+      // it into the snapshot together with the freshly-stashed target).
+      this.byDesk[targetDesk] = res.target;
+      this.apply(res.active);
+    } else if (targetDesk === this.desk) {
+      // stash → active (undo path): stash the trimmed source, arrive on top.
+      this.byDesk[source] = res.active;
+      this.apply(res.target);
+    } else {
+      // stash → stash (not reachable from the taskbar UI, but a legal call):
+      // both stashes update and a fresh snapshot publishes the change; the
+      // active layout is spread-copied so apply() sees a real transition.
+      this.byDesk[source] = res.active;
+      this.byDesk[targetDesk] = res.target;
+      this.apply({ ...this.state });
+    }
+    return true;
   };
 
   // ── persistence (per console position; jsdom-safe) ────────────────────────

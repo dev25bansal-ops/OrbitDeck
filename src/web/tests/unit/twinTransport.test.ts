@@ -19,6 +19,13 @@ import {
   __resetTwinTransport,
 } from '../../src/sim/twinTransport';
 
+// A15/D01: file-level timer hygiene — several cases below arm vi.useFakeTimers()
+// and restore inline (some only in finally paths). This afterEach guarantees no
+// fake-timer leak can bleed into the next test/file regardless of failure path.
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('MainThreadTwinTransport', () => {
   it('pushes snapshots on ticks and refreshes after mutations', async () => {
     vi.useFakeTimers();

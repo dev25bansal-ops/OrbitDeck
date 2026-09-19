@@ -554,3 +554,128 @@ describe('WorkerCallBookkeeper message protocol (PERF-02)', () => {
     expect(bk.pendingCount).toBe(0);
   });
 });
+
+// --- A12/M5: consecutive-timeout sticky worker disable ------------------------
+//
+// The service comment promised "once the worker times out … it is destroyed and the
+// z-score fallback serves the rest of the session", but a single timeout only fell
+// back for THAT tick and a wedged worker was re-posted forever. M5 makes the promise
+// real: 3 CONSECUTIVE call timeouts (any answered call resets the counter) disable
+// the worker path stickily. These tests stub a fake Worker (jsdom has none) that
+// answers 'init' (so sessions go live) and can be switched silent for 'batch'.
+
+class FakeInferenceWorker {
+  static instances: FakeInferenceWorker[] = [];
+  terminated = false;
+  posted = 0;
+  respondToBatch = true;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  constructor(_url: URL | string, _opts?: { type?: string }) {
+    FakeInferenceWorker.instances.push(this);
+  }
+  postMessage(msg: { type: string; id: number; modelUrl?: string; requests?: unknown[] }) {
+    this.posted++;
+    if (msg.type === 'init') {
+      this.onmessage?.({
+        data: {
+          type: 'sessionInfo', id: msg.id,
+          info: { modelUrl: msg.modelUrl ?? '', labelDomain: 'minus-one-plus-one', hasScoreSamples: true },
+        },
+      } as MessageEvent);
+    } else if (msg.type === 'batch' && this.respondToBatch) {
+      const results = (msg.requests ?? []).map(() => ({
+        ok: true,
+        outputs: {
+          label: { data: [1] }, // -1/+1 domain → inlier
+          scores: { data: [0.1] },
+          score_samples: { data: [-0.4] },
+        },
+      }));
+      this.onmessage?.({ data: { type: 'batchResult', id: msg.id, results } } as MessageEvent);
+    }
+    // 'run', or 'batch' while respondToBatch=false → silence → the timeout guard fires.
+  }
+  terminate() {
+    this.terminated = true;
+  }
+}
+
+describe('M5 consecutive-timeout sticky worker disable (A12)', () => {
+  const CALL_TIMEOUT_MS = 10_000; // WORKER_CALL_TIMEOUT_MS in the service
+  const LIMIT = 3; // WORKER_CONSECUTIVE_TIMEOUT_LIMIT in the service
+
+  /** One detection tick for ADCS; resolves after the timeout guard (if silent). */
+  const tick = async (svc: MLAnomalyDetectorService) => {
+    const p = svc.evaluateTelemetryVectorsBatch([{ subsystem: 'ADCS', telemetryValues: [15, 0, 0, 0, 0, 0] }]);
+    await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS + 10);
+    const res = (await p).get('ADCS')!;
+    return res;
+  };
+
+  /** Boot a service on the fake worker and warm ADCS history past the 20-sample gate. */
+  const boot = async () => {
+    FakeInferenceWorker.instances = [];
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    await svc.initialize();
+    await vi.advanceTimersByTimeAsync(0); // flush the synchronous init/sessionInfo chain
+    const worker = FakeInferenceWorker.instances[0];
+    expect(worker, 'fake Worker was not constructed').toBeTruthy();
+    expect(svc.isReady('ADCS')).toBe(true);
+    // Warm-up ticks ANSWER (no timeouts accrue); history must pass the 20-sample gate.
+    let last;
+    for (let i = 0; i < 24; i++) last = await tick(svc);
+    expect(last!.inferenceMode).toBe('onnx-isolation-forest'); // worker path active, warmed
+    return { svc, worker };
+  };
+
+  it('disables the worker path stickily after 3 consecutive timeouts (z-score for the rest of the session)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', FakeInferenceWorker);
+    try {
+      const { svc, worker } = await boot();
+      worker.respondToBatch = false; // wedge: batches never answered
+      for (let i = 1; i < LIMIT; i++) {
+        const r = await tick(svc);
+        expect(r.inferenceMode).toBe('z-score'); // per-tick fallback while under the limit
+        expect(worker.terminated).toBe(false);
+      }
+      const third = await tick(svc); // 3rd consecutive timeout → sticky disable
+      expect(third.inferenceMode).toBe('z-score');
+      expect(worker.terminated).toBe(true);
+      // After disable: no further posts, and results keep coming from the fallback.
+      const postedAfterDisable = worker.posted;
+      const after = await tick(svc);
+      expect(after.inferenceMode).toBe('z-score');
+      expect(worker.posted).toBe(postedAfterDisable); // worker path is gone for good
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('an answered call resets the consecutive-timeout counter (2+reset+2 must not disable)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', FakeInferenceWorker);
+    try {
+      const { svc, worker } = await boot();
+      worker.respondToBatch = false;
+      await tick(svc);
+      await tick(svc); // 2 consecutive timeouts
+      expect(worker.terminated).toBe(false);
+      worker.respondToBatch = true;
+      const ok = await tick(svc); // answered → counter resets to 0
+      expect(ok.inferenceMode).toBe('onnx-isolation-forest');
+      worker.respondToBatch = false;
+      await tick(svc);
+      await tick(svc); // 2 more consecutive timeouts — still under the limit
+      expect(worker.terminated).toBe(false);
+      await tick(svc); // 3rd in a row → disable
+      expect(worker.terminated).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});

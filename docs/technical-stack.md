@@ -25,8 +25,8 @@ the installed lockfiles are given where they differ from the declared range).
 | clsx + tailwind-merge | ^2.1.1 / ^3.6.0 | Conditional class composition for the component library. |
 | vite | ^8.2.2 | Dev server and bundler; native ESM keeps HMR fast on the large 3D dependency tree. |
 | typescript | ~6.0.2 | Type safety across scenario DSL, telemetry schemas and the physics layer. |
-| vitest | ^4.1.11 | Unit runner sharing the Vite pipeline; 261 tests across 27 files. |
-| @playwright/test | ^1.62.1 | Real-browser E2E for the FDIR loop (3 specs). |
+| vitest | ^4.1.11 | Unit runner sharing the Vite pipeline; 990 tests across 58 files. |
+| @playwright/test | ^1.62.1 | Real-browser E2E for the FDIR loop (2 specs). |
 | oxlint | ^1.79.0 | Fast lint feedback in development. |
 | @testing-library/react + jsdom | ^16.3.2 / ^30.0.1 | DOM-level component tests for console behaviour. |
 
@@ -34,26 +34,27 @@ the installed lockfiles are given where they differ from the declared range).
 
 | Package | Version | Why |
 |---|---|---|
-| express | ^4.19.2 (4.22.2 installed) | REST surface for auth, rooms, health and telemetry endpoints; smallest framework that does the job. |
+| express | ^4.19.2 (4.22.3 installed) | REST surface for auth, rooms, health and telemetry endpoints; smallest framework that does the job. |
 | socket.io | ^4.7.5 (4.8.3 installed) | Instructor/trainee rooms with per-socket auth and reconnection semantics built in. |
 | zod | ^4.4.3 | Runtime validation of every socket payload and REST body — untrusted client input never reaches the engine. |
-| jsonwebtoken | ^9.0.3 | JWT issuance/verification; RS256 when PEM keys are configured, HS256 otherwise. |
+| jsonwebtoken | ^9.0.2 (9.0.3 installed) | JWT issuance/verification; RS256 when PEM keys are configured, HS256 otherwise. |
 | helmet | ^8.3.0 | Sensible secure-header defaults for the API. |
 | cors | ^2.8.5 | Origin allowlist for the browser client. |
 | express-rate-limit | ^8.6.2 | Per-route rate limits, including auth and room-creation quotas. |
 | ioredis + @socket.io/redis-adapter | ^5.3.2 / ^8.3.0 | Optional shared session store and Socket.IO adapter when scaling past one node. |
 | pg | ^8.12.0 (8.23.0 installed) | Optional Postgres persistence for sessions, users and scores. |
 | csv-parse | ^7.0.2 | Streams large public telemetry CSVs (OPSSAT-AD) with pagination instead of loading them whole. |
+| pino | ^10.3.1 | Structured JSON logging with request IDs and `LOG_LEVEL` control (W45). |
 | dotenv | ^16.4.5 | Environment configuration for secrets and topology. |
 | tsx | ^4.15.0 | TypeScript execution for `npm run dev` without a separate watch-compile loop. |
-| vitest | ^4.1.11 | 80 unit/integration tests; run with `--no-file-parallelism` (port 4000 collision). |
+| vitest | ^4.1.11 | 173 unit/integration tests (19 files); run with `--no-file-parallelism` (port 4000 collision). |
 | supertest + msw | ^7.2.2 / ^2.15.0 | HTTP integration tests and mocked upstream feeds for deterministic CI. |
 
 ## L3 — Digital twin engine
 
 | Component | Stack | Why |
 |---|---|---|
-| JS physics engine | TypeScript, `src/web/src/sim/physicsEngine.ts` (WebGPU path in `webgpuPhysics.ts` with JS fallback) | Authoritative in-browser twin for training runs; zero-install for trainees and lets faults/recovery tails be scripted against scenario events. |
+| JS physics engine | TypeScript, `src/web/src/sim/physicsEngine.ts` (sole authoritative engine; the former WebGPU stub path was deleted as dead code — W58/ARCH-07) | Authoritative in-browser twin for training runs; zero-install for trainees and lets faults/recovery tails be scripted against scenario events. |
 | C++ twin | C++ with `extern "C"` facade, `src/models/twin/`, built with CMake | Fixed-step (100 Hz) deterministic engine for production deployment behind a service; the C ABI makes it consumable from Node, Python or any FFI. |
 | Verify harness | `verify_twin.cpp`, 33 `CHECK` assertions, registered with CTest | Gates physics behaviour (nominal currents, fault ramp, ground-track bounds, determinism via FNV-1a hash, facade contracts) with a non-zero exit on violation. |
 | MATLAB/Simulink path | Planned (Phase 2 per build plan): Production Server vs Simulink Coder compiled library | The build plan keeps the MathWorks relationship as a strategic option; the C++ twin is the already-working compiled-twin path. The in-app Simulink model viewer is currently a static preview stub. |
@@ -74,8 +75,13 @@ the installed lockfiles are given where they differ from the declared range).
 1. Server: `tsc --noEmit` → vitest suite → `tsc` build → dist-parity grep
    (the `TOKEN_REGISTRATION_SECRET` privileged-issuance fix must exist in the
    built `dist/server.js`, not just the source).
-2. Web: `tsc -b` → vitest suite → `vite build` → bundle-budget gate
-   (largest `dist/assets/index-*.js` ≤ 700 KB) → asset-budget gate (largest
-   `public/models/**` file ≤ 800 KB).
+2. Web: `tsc -b` → vitest suite → `vite build` → preload-set gate (no
+   heavy lazy-only vendor chunk — three-vendor, recharts, jspdf/html2canvas,
+   ORT — may sit in the entry's static-import closure or modulepreload set) →
+   bundle-budget gate (largest `dist/assets/index-*.js` ≤ 700 KB; ~309 KB
+   today) → asset-budget gate (largest `public/models/**` file ≤ 800 KB).
 3. ML: the training script must take the graceful dataset-absent path
    (`SKIP <name>: no training data`) and exit 0 on a fresh clone.
+4. Docker-smoke job (build the compose stack and probe `/api/health`):
+   landed in `ci.yml` (A14/M2), alongside an ONNX deployed-vs-parity
+   digest check (A12/H1).

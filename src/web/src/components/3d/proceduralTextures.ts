@@ -1250,24 +1250,35 @@ export function getEarthClouds(): THREE.CanvasTexture {
  * Inputs are clamped, so out-of-range values saturate to the ends of the
  * ramp (no NaN colours).
  */
+/**
+ * A16-M6: the 6-stop FLIR ramp (black, purple, red, orange, yellow,
+ * white-hot) is constant data — hoisted to module scope so the per-call
+ * allocation (6 tuples + 6 nested arrays) that this every-frame helper
+ * used to make on each invocation is gone.
+ *
+ * Note on the "reuse a scratch THREE.Color" half of the finding: NOT done.
+ * Callers legitimately hold more than one returned colour at a time
+ * (proceduralTextures.test.ts pins nominal/warning/critical/emergency
+ * simultaneously, and getThermalColorFromString hands its result to
+ * external consumers), so a shared scratch instance would alias them.
+ * The remaining per-call cost is a single small Color allocation.
+ */
+const THERMAL_STOPS: ReadonlyArray<readonly [number, readonly [number, number, number]]> = [
+  [0.00, [0.00, 0.00, 0.00]], // black
+  [0.25, [0.30, 0.00, 0.45]], // deep purple
+  [0.45, [0.85, 0.10, 0.10]], // red
+  [0.60, [1.00, 0.45, 0.05]], // orange
+  [0.80, [1.00, 0.95, 0.20]], // yellow
+  [1.00, [1.00, 1.00, 1.00]], // white-hot
+];
+
 export function getThermalColor(tempC: number): THREE.Color {
   const norm = Math.max(0, Math.min(1, (tempC - (-20)) / 120));
 
-  // 6-stop FLIR ramp sampled at the normalised temperature.
-  // Stops: black, purple, red, orange, yellow, white-hot.
-  const STOPS: Array<[number, [number, number, number]]> = [
-    [0.00, [0.00, 0.00, 0.00]], // black
-    [0.25, [0.30, 0.00, 0.45]], // deep purple
-    [0.45, [0.85, 0.10, 0.10]], // red
-    [0.60, [1.00, 0.45, 0.05]], // orange
-    [0.80, [1.00, 0.95, 0.20]], // yellow
-    [1.00, [1.00, 1.00, 1.00]], // white-hot
-  ];
-
   // Locate the segment containing `norm` and linearly interpolate.
-  for (let i = 0; i < STOPS.length - 1; i++) {
-    const [t0, c0] = STOPS[i];
-    const [t1, c1] = STOPS[i + 1];
+  for (let i = 0; i < THERMAL_STOPS.length - 1; i++) {
+    const [t0, c0] = THERMAL_STOPS[i];
+    const [t1, c1] = THERMAL_STOPS[i + 1];
     if (norm >= t0 && norm <= t1) {
       const span = t1 - t0 || 1;
       const t = (norm - t0) / span;

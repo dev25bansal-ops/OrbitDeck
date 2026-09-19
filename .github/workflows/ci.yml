@@ -53,14 +53,17 @@ jobs:
       # SRV-C1 regression guard: the SRV-C1 security fix wires privileged token
       # issuance behind TOKEN_REGISTRATION_SECRET. If a future refactor drops the
       # fix from source, the tests above may still pass while the built artifact
-      # silently regresses. grep the BUILT dist/server.js, not the source.
+      # silently regresses. grep the BUILT entry, not the source.
+      # A14/H3: tsconfig rootDir ".." emits dist/server/src/server.js (NOT a
+      # flat dist/server.js) — same path as package.json "main"/start and the
+      # Dockerfile CMD. The old flat path made this gate always-red.
       - name: Dist-parity gate — SRV-C1 fix present in build output
         run: |
-          if ! grep -q "TOKEN_REGISTRATION_SECRET" dist/server.js; then
-            echo "::error::dist/server.js does not contain TOKEN_REGISTRATION_SECRET — the SRV-C1 privileged-issuance fix regressed in the build output"
+          if ! grep -q "TOKEN_REGISTRATION_SECRET" dist/server/src/server.js; then
+            echo "::error::dist/server/src/server.js does not contain TOKEN_REGISTRATION_SECRET — the SRV-C1 privileged-issuance fix regressed in the build output"
             exit 1
           fi
-          echo "dist-parity OK: TOKEN_REGISTRATION_SECRET present in dist/server.js"
+          echo "dist-parity OK: TOKEN_REGISTRATION_SECRET present in dist/server/src/server.js"
 
   # ---------------------------------------------------------------------------
   # (b) Web: typecheck -> vitest -> campaign parity -> vite build -> bundle + asset budget gates
@@ -93,14 +96,18 @@ jobs:
         run: npx vitest run
 
       # ARCH-06 (2026-09-09): the runtime campaign JSON (src/web/src/data/) is a
-      # checked-in artifact compiled from the canonical YAML in src/campaigns/.
-      # Nothing regenerated it on change, so a YAML edit could silently diverge
-      # from the copy the browser actually loads (same duplication class as the
+      # compiled copy of the canonical YAML in src/campaigns/. Nothing
+      # regenerated it on change, so a YAML edit could silently diverge from
+      # the copy the browser actually loads (same duplication class as the
       # v1 BUG-06 corpus contradiction).
+      # A14/H4: this job runs with working-directory src/web, so the old
+      # repo-root-relative paths (src/campaigns/... and src/web/src/data/...)
+      # resolved to nonexistent files and cmp -s failed EVERY run (always-red
+      # gate). Paths below are relative to src/web.
       - name: Campaign parity — runtime JSON matches canonical compiled copy
         run: |
-          if ! cmp -s src/campaigns/pslv-c59.json src/web/src/data/pslv-c59.json; then
-            echo "::error::src/web/src/data/pslv-c59.json has drifted from src/campaigns/pslv-c59.json — recompile the runtime copy from the canonical YAML (src/campaigns/pslv-c59.yaml)"
+          if ! cmp -s ../campaigns/pslv-c59.json src/data/pslv-c59.json; then
+            echo "::error::src/data/pslv-c59.json has drifted from (or is missing next to) src/campaigns/pslv-c59.json — recompile the runtime copy from the canonical YAML (src/campaigns/pslv-c59.yaml)"
             exit 1
           fi
           echo "Campaign parity OK: runtime JSON byte-identical to canonical compiled copy"
@@ -192,25 +199,78 @@ jobs:
       # PERF-03 (2026-09-09): public/ binary assets ship on every console load
       # but were invisible to the JS bundle budget — satellite.glb regressed
       # 552 KB -> 1.24 MB unnoticed. Gate the largest public model asset.
-      - name: Asset budget gate — public/models/** <= 800 KB
+      # A14/L9: split the single 800 KB gate by file class — the 3D twin GLB
+      # (fetched on every 3D-viewer open; currently ~283 KiB) gets the tight
+      # 300 KiB budget, while the ONNX anomaly detectors (lazy worker-fetched;
+      # currently ~600-743 KiB each) keep the 800 KiB budget. One blended cap
+      # could never flag GLB bloat while ONNX sat near the limit.
+      - name: Asset budget gate — public/models GLB <= 300 KiB, ONNX <= 800 KiB
         run: |
-          LIMIT=$((800 * 1024))
-          MAX=0
-          MAX_FILE=""
-          while IFS= read -r -d '' f; do
-            SIZE=$(wc -c < "$f")
-            echo "$f: $SIZE bytes"
-            if [ "$SIZE" -gt "$MAX" ]; then MAX=$SIZE; MAX_FILE="$f"; fi
-          done < <(find public/models -type f -print0)
-          if [ -z "$MAX_FILE" ]; then
-            echo "::error::No files found under public/models — expected the satellite GLB asset"
+          check_budget() {
+            pattern="$1"; limit="$2"; label="$3"
+            MAX=0
+            MAX_FILE=""
+            while IFS= read -r -d '' f; do
+              SIZE=$(wc -c < "$f")
+              echo "$f: $SIZE bytes"
+              if [ "$SIZE" -gt "$MAX" ]; then MAX=$SIZE; MAX_FILE="$f"; fi
+            done < <(find public/models -type f -name "$pattern" -print0)
+            if [ -z "$MAX_FILE" ]; then
+              echo "::error::No $pattern files found under public/models — expected the $label asset(s)"
+              exit 1
+            fi
+            if [ "$MAX" -gt "$limit" ]; then
+              echo "::error::$label budget exceeded: $MAX_FILE is $MAX bytes; budget is $limit bytes"
+              exit 1
+            fi
+            echo "$label budget OK: largest = $MAX bytes <= $limit bytes"
+          }
+          check_budget "*.glb" $((300 * 1024)) "GLB model"
+          check_budget "*.onnx" $((800 * 1024)) "ONNX model"
+
+  # ---------------------------------------------------------------------------
+  # (b2) A14/M2: docker-smoke — both image targets must actually BUILD, and the
+  #      server image must BOOT and answer /api/health. This is the only gate
+  #      that catches Dockerfile layout regressions (the A14 class of bugs:
+  #      wrong COPY trees / wrong CMD emit path are invisible to the npm jobs).
+  #      GitHub-hosted ubuntu runners ship docker preinstalled; we build with
+  #      the classic builder (no push, no registry login needed).
+  # ---------------------------------------------------------------------------
+  docker-smoke:
+    name: Docker — build both targets + server boot smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build server target
+        run: docker build --target server -t orbitdeck-server:smoke .
+
+      - name: Build web target
+        run: docker build --target web -t orbitdeck-web:smoke .
+
+      # Boots the real CMD (node dist/server/src/server.js) with the minimum
+      # env the fail-closed checks demand, then polls the liveness endpoint
+      # from inside the container. A wrong emit path / missing dist/shared
+      # crashes the process and fails this step.
+      - name: Server image boots and /api/health answers 200
+        run: |
+          docker run -d --name srv \
+            -e NODE_ENV=production \
+            -e JWT_SECRET=ci-docker-smoke-not-a-real-secret \
+            orbitdeck-server:smoke
+          ok=""
+          for i in $(seq 1 15); do
+            if docker exec srv wget -q -O /dev/null http://127.0.0.1:4000/api/health; then ok=1; break; fi
+            sleep 2
+          done
+          docker logs srv
+          if [ -z "$ok" ]; then
+            echo "::error::server container never answered /api/health — CMD/emit-path regression?"
             exit 1
           fi
-          if [ "$MAX" -gt "$LIMIT" ]; then
-            echo "::error::Asset budget exceeded: $MAX_FILE is $MAX bytes; budget is $LIMIT bytes (800 KB)"
-            exit 1
-          fi
-          echo "Asset budget OK: largest public model asset = $MAX bytes <= $LIMIT bytes"
+          echo "docker-smoke OK: server image boots and serves /api/health"
+          docker rm -f srv
 
   # ---------------------------------------------------------------------------
   # (c) ML parity: train_on_real_data.py must run from the post-restructure
@@ -223,6 +283,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      # A12/H1: the browser fetches /models/onnx/* from src/web/public —
+      # verify those deployed copies still byte-match the parity-checked
+      # src/models/ml/onnx artifacts (digests recorded in metadata).
+      - name: Verify deployed ONNX matches parity ONNX (A12/H1)
+        run: python tools/sync_onnx_to_public.py --check
 
       - uses: actions/setup-python@v5
         with:

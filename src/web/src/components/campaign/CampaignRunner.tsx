@@ -194,7 +194,10 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
         </div>
 
         <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
-          <span>Campaign YAML: <code className="bg-white px-1.5 py-0.5 rounded border">campaigns/pslv-c59.yaml</code> (10 scenarios) + JSON fallback • Compressed 12h→120s</span>
+          {/* A11 MINOR-3: honest provenance — this runner never reads the YAML at runtime;
+              it executes the bundled JSON whose parity with the YAML is pinned by
+              tests/unit/campaignYamlParity.test.ts. */}
+          <span>Campaign source of truth: <code className="bg-white px-1.5 py-0.5 rounded border">campaigns/pslv-c59.yaml</code> • this runner executes the bundled JSON, compiled from campaigns/pslv-c59.yaml (parity pinned in CI) • Compressed 12h→120s</span>
           <span className="flex items-center space-x-1">
             <Clock className="w-3 h-3" />
             <span>{progress?.completed.length ?? 0}/{campaign.scenarios.length} completed</span>

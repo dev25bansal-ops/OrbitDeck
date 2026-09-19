@@ -4,10 +4,13 @@
 # inside the image, so shipping them from the host would only bloat the
 # context and risk stale layers.
 #
-# NOTE on OrbitDeckVault: the whole vault is excluded EXCEPT the five markdown
-# files that src/web/src/components/vault/VaultViewerModal.tsx imports via
-# Vite `?raw` — those resolve at BUILD time (vite build fails without them)
-# and are already inlined into the JS bundle the repo ships today. Use
+# NOTE on OrbitDeckVault (A14/M3 — verified against the real tree): the W68
+# vault snapshot under src/web/src/data/vault-snapshot/ is NOT committed —
+# the root .gitignore "data/" rule generates-and-ignores it — so a Docker
+# build CANNOT rely on the host snapshot being present or fresh. The
+# web-build stage regenerates it from the canonical vault markdowns via
+# src/web/scripts/copy-vault-docs.mjs, which needs exactly the five files
+# whitelisted below (the rest of the vault stays out of the context). Use
 # `dir/**` (not the bare dir) so the per-file negations below are always
 # evaluated rather than the directory being pruned outright.
 # =============================================================================
@@ -20,8 +23,9 @@
 
 # --- heavy data: never in an image (see compose header note) ---
 datasets/
+data/
 
-# --- vault: excluded except the ?raw-imported build inputs ---
+# --- vault: excluded except the five docs copy-vault-docs.mjs snapshots ---
 OrbitDeckVault/**
 !OrbitDeckVault/10 Research/Corrected Claims v2.md
 !OrbitDeckVault/10 Research/Constellation Fleet Specifications.md
@@ -39,10 +43,21 @@ src/server/keys/
 .git
 .github
 
+# --- docs / research / agent scratch: not build inputs, context bloat ---
+# (root *.md design docs are tiny; not worth an allowlist dance that could
+# accidentally re-include src/**/node_modules — last-match-wins here.)
+_archive/
+.claude/
+.freebuff/
+.remember/
+.vitest/
+.workbuddy-ai/
+outputs/
+research/
+tools/
+*.pdf
+
 # --- test & tooling artifacts ---
 playwright-report/
 test-results/
 *.log
-
-# --- local tooling state ---
-.workbuddy-ai/

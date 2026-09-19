@@ -18,6 +18,11 @@
  *    chip per window (z-ordered, click = focus / restore-if-minimized,
  *    × = close).
  *
+ * W7 (mission C04, 2026-09-19): each taskbar chip grows a ▸ MOVE button
+ * opening a keyboard-accessible popover (role=menu, Escape/outside-click
+ * close, active desk disabled) that moves the window to another virtual
+ * desk via windowManager.moveWindowToDesk + a showToast confirmation.
+ *
  * All state mutations go through the W4A windowManager singleton contract.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -30,7 +35,9 @@ import {
   type SnapLayoutPanelZone,
   type TileMode,
   type Viewport,
+  type WindowState,
 } from '../../state/windowManager';
+import { showToast } from '../../utils/toast';
 import { PANEL_REGISTRY, setActiveConsolePosition } from './panelRegistry';
 import { WindowFrame } from './WindowFrame';
 import {
@@ -166,12 +173,25 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   );
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  // W7 (C04): which chip's MOVE popover is open + where to anchor it. The
+  // popover renders at FOOTER level (absolute bottom-full) because the chip
+  // strip is horizontally scrollable (overflow-x-auto) and would clip an
+  // in-chip flyout; `left` is chip-relative px measured at open time.
+  const [moveMenu, setMoveMenu] = useState<{
+    winId: string;
+    title: string;
+    left: number;
+  } | null>(null);
   const [lastKeyAction, setLastKeyAction] = useState<WmKeyAction | null>(null);
   // n6 (A01 audit): press counter — press 0 lands on TILE_CYCLE[0] = grid.
   const tilePresses = useRef(0);
   // m7 (A01 audit): START-menu / HELP flyout containers for outside-click.
   const startRef = useRef<HTMLDivElement | null>(null);
   const helpRef = useRef<HTMLDivElement | null>(null);
+  // W7 (C04): footer anchor rect for move-popover placement + the open
+  // popover container for outside-click detection.
+  const footerRef = useRef<HTMLElement | null>(null);
+  const moveRef = useRef<HTMLDivElement | null>(null);
   // m5 (A01 audit): positionId as seen by the LATEST render, so the save
   // effect's cleanup can tell "snap changed" from "console switched".
   const renderPosRef = useRef(positionId);
@@ -277,21 +297,33 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     };
   }, [snap, positionId]);
 
-  // m7 (A01 audit): START menu + HELP flyout — Escape closes both (focus
-  // stays where the browser put it), pointerdown outside closes both.
+  // m7 (A01 audit): START menu + HELP flyout — Escape closes them (focus
+  // stays where the browser put it), pointerdown outside closes them.
+  // W7 (C04): the MOVE popover joins this contract — Escape closes all
+  // flyouts; a pointerdown outside the open chip's anchor AND outside the
+  // popover itself closes the move menu (the ▸ toggle button lives inside
+  // its chip anchor, so its own click still reaches the toggle handler).
   useEffect(() => {
-    if (!menuOpen && !helpOpen) return;
+    if (!menuOpen && !helpOpen && moveMenu === null) return;
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return;
       setMenuOpen(false);
       setHelpOpen(false);
+      setMoveMenu(null);
     };
     const onDown = (e: PointerEvent): void => {
       const t = e.target as Node | null;
       if (t === null) return;
-      if (startRef.current?.contains(t) || helpRef.current?.contains(t)) return;
-      setMenuOpen(false);
-      setHelpOpen(false);
+      if (!startRef.current?.contains(t) && !helpRef.current?.contains(t)) {
+        setMenuOpen(false);
+        setHelpOpen(false);
+      }
+      if (moveMenu !== null) {
+        const inAnchor =
+          t instanceof Element &&
+          t.closest(`[data-move-chip="${moveMenu.winId}"]`) !== null;
+        if (!inAnchor && !moveRef.current?.contains(t)) setMoveMenu(null);
+      }
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onDown, true);
@@ -299,7 +331,15 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onDown, true);
     };
-  }, [menuOpen, helpOpen]);
+  }, [menuOpen, helpOpen, moveMenu]);
+
+  // W7 (C04): if the chip backing the open MOVE popover disappears (window
+  // closed from the frame header, desk switched away, …), close the popover.
+  useEffect(() => {
+    if (moveMenu !== null && !windows.some((w) => w.id === moveMenu.winId)) {
+      setMoveMenu(null);
+    }
+  }, [windows, moveMenu]);
 
   // ── W5: tiling actions (START menu) ──────────────────────────────────────
   const runTile = useCallback((mode: TileMode): void => {
@@ -373,6 +413,39 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     [positionId],
   );
 
+  // ── W7 (C04): move a window to another virtual desk ──────────────────────
+  /** Open (or toggle-close) the MOVE popover anchored above `w`'s chip. */
+  const toggleMoveMenu = useCallback(
+    (w: WindowState, btn: HTMLButtonElement): void => {
+      setMoveMenu((prev) => {
+        if (prev !== null && prev.winId === w.id) return null;
+        const footer = footerRef.current;
+        const left = footer
+          ? Math.max(0, btn.getBoundingClientRect().left - footer.getBoundingClientRect().left)
+          : 0;
+        return { winId: w.id, title: w.title, left };
+      });
+      setMenuOpen(false);
+      setHelpOpen(false);
+    },
+    [],
+  );
+
+  /** Commit the move: store action + toast + immediate persist (mirrors the
+   *  desk-switcher's write-through; the debounced save also covers it). */
+  const moveWinToDesk = useCallback(
+    (winId: string, d: DeskName): void => {
+      const title =
+        windowManager.getSnapshot().windows.find((w) => w.id === winId)?.title ?? winId;
+      if (windowManager.moveWindowToDesk(winId, d)) {
+        showToast(`Moved ${title} to ${d}`, 'info');
+        windowManager.saveToStorage(positionId);
+      }
+      setMoveMenu(null);
+    },
+    [positionId],
+  );
+
   const openPanel = (panel: string): void => {
     const def = PANEL_REGISTRY[panel];
     if (!def) return;
@@ -428,6 +501,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
 
       {/* ── taskbar ──────────────────────────────────────────────────────── */}
       <footer
+        ref={footerRef}
         data-testid="wm-taskbar"
         className="relative z-[9999] flex h-10 shrink-0 items-stretch gap-2 border-t border-mcc-line bg-mcc-panel px-2 py-1"
       >
@@ -526,10 +600,12 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {chips.map((w) => {
             const focused = w.id === activeId && !w.minimized;
+            const moveOpen = moveMenu !== null && moveMenu.winId === w.id;
             return (
               <div
                 key={w.id}
                 data-window-chip={w.id}
+                data-move-chip={w.id}
                 className={`flex h-full max-w-52 shrink-0 items-center gap-1 rounded border px-2 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors ${
                   focused
                     ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
@@ -547,6 +623,24 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
                 >
                   {w.minimized ? `[${w.title}]` : w.title}
                 </button>
+                {/* W7 (C04): ▸ opens the move-to-desk popover (keyboard +
+                    screen-reader accessible — no right-click/long-press). */}
+                <button
+                  type="button"
+                  data-testid={`wm-move-toggle-${w.id}`}
+                  aria-haspopup="menu"
+                  aria-expanded={moveOpen}
+                  aria-label={`Move ${w.title} to another desk`}
+                  title={`Move ${w.title} to another desk`}
+                  onClick={(e) => toggleMoveMenu(w, e.currentTarget)}
+                  className={`shrink-0 px-1 font-bold transition-colors ${FOCUS_RING} ${
+                    moveOpen
+                      ? 'text-mcc-info'
+                      : 'text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
+                  }`}
+                >
+                  ▸
+                </button>
                 <button
                   type="button"
                   aria-label={`Close ${w.title}`}
@@ -559,6 +653,40 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
             );
           })}
         </div>
+
+        {/* W7 (C04): move-to-desk popover — rendered at footer level so the
+            scrollable chip strip cannot clip it. Escape / outside-click
+            close it (shared flyout effect above). */}
+        {moveMenu !== null && (
+          <div
+            ref={moveRef}
+            role="menu"
+            aria-label={`Move ${moveMenu.title} to a desk`}
+            data-testid="wm-move-menu"
+            className="mcc-panel absolute bottom-full left-0 mb-1 flex w-48 flex-col gap-1 p-2"
+            style={{ left: moveMenu.left }}
+          >
+            <span className="mcc-label px-1">MOVE TO DESK:</span>
+            {DESKS.map((d) => (
+              <button
+                key={d}
+                type="button"
+                role="menuitem"
+                data-testid={`wm-move-${d}`}
+                disabled={d === desk}
+                aria-disabled={d === desk}
+                onClick={() => moveWinToDesk(moveMenu.winId, d)}
+                className={`rounded border px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] transition-colors ${
+                  d === desk
+                    ? 'cursor-not-allowed border-mcc-line bg-mcc-panel text-mcc-dim opacity-40'
+                    : 'border-mcc-info/40 bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/70 hover:text-mcc-text'
+                }`}
+              >
+                {d === desk ? `${d} (current)` : d}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
 

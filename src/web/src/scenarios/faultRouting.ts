@@ -33,9 +33,20 @@ import {
 /** Fault intensity above this is clamped — the twin multiplies effects by intensity. */
 export const MAX_INJECT_INTENSITY = 2;
 
+/**
+ * A11 MINOR-6: floor for a declared intensity. Positive intensities are clamped to
+ * [MIN_INJECT_INTENSITY, MAX_INJECT_INTENSITY]: an intensity below the floor (e.g. 0.01)
+ * can never drive the twin's fault ramps across an alarm threshold, so accepting it
+ * verbatim would compile a pack that trains nothing — clamping keeps the pack runnable
+ * and honest. Non-finite or non-positive declarations fall back to the neutral default
+ * 1.0 (documented legacy behavior, pinned by faultRouting.test.ts).
+ */
+export const MIN_INJECT_INTENSITY = 0.1;
+
 function sanitizeIntensity(raw: unknown): number {
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
-  return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_INJECT_INTENSITY) : 1.0;
+  if (!Number.isFinite(n) || n <= 0) return 1.0;
+  return Math.min(Math.max(n, MIN_INJECT_INTENSITY), MAX_INJECT_INTENSITY);
 }
 
 /** Intensity for an injection, taken from compiled injectParams (default 1.0, clamped). */
@@ -80,10 +91,15 @@ export function compileInjectBlock(raw: unknown): CompiledInject {
       ? inject.fault_type
       : undefined;
 
+  // A11 MINOR-5: onset_time_s: 0 is a legitimate "inject at mission start". The old
+  // `Number(x) || 5` coerced 0 → 5; accept any finite non-negative number instead.
+  const onset = Number(inject.onset_time_s);
+  const onsetTimeS = Number.isFinite(onset) && onset >= 0 ? onset : 5;
+
   return {
     ...(faultType ? { faultType } : {}),
     ...(declaredFaultType ? { declaredFaultType } : {}),
-    onsetTimeS: Number(inject.onset_time_s) || 5,
+    onsetTimeS,
     intensity: sanitizeIntensity(inject.intensity ?? parameters.intensity),
     numericParams,
   };

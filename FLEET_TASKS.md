@@ -1,8 +1,13 @@
 # OrbitDeck Agent Fleet — Work Package Ledger
 
+> **HISTORICAL — sessions 1–2 (W01–W100).** Superseded by
+> [`GRAND_FLEET.md`](GRAND_FLEET.md) for current work; kept as the archive of
+> the 2026-09-05 fleet ledger.
+>
 > 100 discrete work packages derived from `OrbitDeckVault/50 Analysis/Issue Catalog 2026-09-05.md`.
 > Session 1 (2026-09-05): W01–W38 by a ~17-agent fleet in 10 waves. Session 2 (2026-09-05,
-> "do the remaining + run the website"): W39–W48, W51–W42, W54–W59, W61–W62, W65, W68 via
+> "do the remaining + run the website"): W39–W40, W42, W44–W48, W51, W54–W56,
+> W58–W59, W61–W62, W65, W68 via
 > continued waves + orchestrator-direct (agent dispatch hit the account quota mid-session).
 > Every wave committed to git. DONE = implemented + verified this session.
 
@@ -17,7 +22,7 @@ server 117/117, twin 33 assertions, determinism certificate green, live site hea
 | W46 | /metrics (dep-free Prometheus text): sessions, sockets, http classes, limiter rejections, event-loop lag, caches | live on :4000 |
 | W55 | ESA-ADB index build async + in-flight dedup (no event-loop stalls) | 0.6 s build |
 | W56 | UTF-8 byte-safe reader/index + fixed pre-existing stride-offset corruption bug (offsets wrong up to 1 MiB past first newline) | caught by test design |
-| W58 | webgpuPhysics.ts deleted (dead stub — ARCH-07 decision executed) | |
+| W58 | WebGPU dead stub file deleted (ARCH-07 decision executed) | |
 | W59 | ONNX inference in module worker (10 s timeout → sticky main-thread fallback); worker chunk emitted | probe stays main-thread |
 | W47 | AAR persistence: JSONL store (ORBITDECK_DATA_DIR, default data/), POST/GET /api/aar (JWT) | stores client-sent records |
 | W54 | GET /api/aar/:id/verify — server recomputes certificate SHA-256 mirroring client canonicalization | verification live |
@@ -124,7 +129,7 @@ server 117/117, twin 33 assertions, determinism certificate green, live site hea
 
 ## W39–W100 — Work Package Status & Roadmap Breakdown
 
-### Completed in Session 2 (2026-09-05) — DONE (20 packages)
+### Completed in Session 2 (2026-09-05) — DONE (18 packages)
 - **W39**: Scenario DSL runtime (loader.ts) · **W40**: Scenario schema validation · **W42**: Rulebook command lint & contract test
 - **W44**: Redis read-through session store & sync · **W45**: Pino structured logging & request IDs · **W46**: Prometheus /metrics endpoint
 - **W47**: AAR JSONL disk persistence · **W48**: Live CelesTrak TLE ingest route · **W51**: 1000-tick determinism certificate & hash runner

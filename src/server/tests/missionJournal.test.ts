@@ -322,6 +322,10 @@ describe('ADV-02 room session journal', () => {
       const joined = nextEvent(sock, 'session_state_update', 3000);
       sock.emit('join_room', { roomId: 'journal-room-8' });
       await joined;
+      // S1 M-6: telecommand_executed is gated on a LIVE host seat — the
+      // journal test must host before uplinking (mirrors the real console).
+      sock.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
       const broadcast = nextEvent(sock, 'telecommand_executed', 2500);
       sock.emit('telecommand_uplink', {
         roomId: 'journal-room-8',

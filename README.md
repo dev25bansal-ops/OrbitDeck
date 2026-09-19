@@ -13,8 +13,9 @@ DPIIT registration in process), Tamil Nadu, India.
 Small-satellite operators must staff mission control around the clock, but there is
 no cheap, safe way to rehearse failure response: flying hardware cannot be faulted on
 demand, and classical flight-controller training is a long classroom process. Human
-error accounted for 38% of the 1,580 in-flight anomalies reported across JPL's Voyager
-and Magellan missions (Bruno et al. 1993, NTRS 19940007062). OrbitDeck addresses the
+error accounted for 38% of the 1,580 Incident Surprise Anomaly (ISA) reports
+across JPL's Voyager and Magellan missions, 1977–1991 (Bruno et al. 1993,
+NTRS 19940007062). OrbitDeck addresses the
 rehearsal gap: scenario drills run in a browser, faults are injected safely in
 software, and every run is measured and reviewed.
 
@@ -124,11 +125,19 @@ software, and every run is measured and reviewed.
   console with Tab completion over the shared flight-command vocabulary
   (`components/mcc/CommandConsole.tsx`) and SGP4-driven ground tracks when the
   selected bus carries a TLE (`utils/mccTrack.ts`).
-  Fleet ledger: [`MCC_FLEET.md`](MCC_FLEET.md).
-- Tests: web unit suite (vitest, 36 files), server unit/integration suite (vitest,
-  16 files), 2 Playwright E2E
+  Waves 5–7 extend the window mode with snap layouts, tiling and keyboard
+  window management, virtual desks with cross-desk window moves, seat
+  occupancy badges, a mission-timeline Gantt with REV lanes and click-to-seek,
+  a telemetry trend recorder, teletype hardcopy with PDF export, and a
+  seat-aware TCC console with gateway-routed uplinks.
+  Fleet ledger: [`GRAND_FLEET.md`](GRAND_FLEET.md) (active) ·
+  [`MCC_FLEET.md`](MCC_FLEET.md) (waves 1–6 archive).
+- Tests: web unit suite (vitest, 58 files), server unit/integration suite (vitest,
+  19 files), 2 Playwright E2E
   specs. CI workflow included (`.github/workflows/ci.yml`): typecheck, tests, build,
-  dist-parity and bundle-budget gates, plus a dataset-absent ML parity check.
+  dist-parity, bundle-budget and preload-set gates, a dataset-absent ML parity
+  check, an ONNX deployed-vs-parity digest check, and a docker-smoke job
+  (builds both image targets and probes `/api/health`).
 - Docker Compose deployment (nginx-served web + Node server, optional Redis).
 
 ## Architecture
@@ -216,7 +225,7 @@ Both secrets are mandatory; compose refuses to start without them.
 | `src/models/ml/` | Python training pipeline (`train_on_real_data.py`), joblib models, ONNX exports |
 | `src/models/twin/` | C++ twin library, `extern "C"` header, `verify_twin.cpp` harness, CMakeLists |
 | `datasets/` | Downloaded public datasets (OPSSAT-AD, Telemanom, ESA-ADB) — not committed; see `datasets/LICENSE_NOTE.md` |
-| `.github/workflows/ci.yml` | CI: typecheck, both unit suites, campaign-parity, builds, dist-parity, bundle + asset budgets, ML parity |
+| `.github/workflows/ci.yml` | CI: typecheck, both unit suites, campaign-parity, builds, dist-parity, bundle + asset budgets, preload-set gate, ML parity, ONNX digest check, docker-smoke |
 | `Dockerfile`, `docker-compose.yml` | Production-shaped two-service deployment (+ optional Redis profile) |
 | `OrbitDeckVault/` | Design and research vault (concept note, build plan, claims register, analyses) |
 | `docs/` | Submission documentation: stack, licences, installation, salient features |
@@ -225,8 +234,8 @@ Both secrets are mandatory; compose refuses to start without them.
 
 | Suite | Command (from package root) | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 346 passed (36 files) |
-| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 163 passed (16 files) |
+| Web unit (vitest) | `cd src/web && npx vitest run` | 990 passed (58 files) |
+| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) |
 | Browser E2E (Playwright) | `cd src/web && npx playwright test` | 2 specs (FDIR flow + perf gate) |
 | C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | 33 assertions, non-zero exit on any violation |
 
@@ -234,9 +243,13 @@ Server tests must run with `--no-file-parallelism` because parallel workers coll
 on port 4000. The CI workflow runs both typechecks, both unit suites, both builds,
 a campaign-parity check (the runtime pslv-c59.json must match the canonical
 compiled copy), a dist-parity grep (the privileged-token fix must be present in
-the built output), a 700 KB bundle-budget gate on the largest web entry chunk,
-an 800 KB asset-budget gate on the largest public model file, and an ML parity job
-that verifies the training script exits cleanly when datasets are absent.
+the built output), a 700 KB bundle-budget gate on the largest web JS chunk
+(~309 KB today), an 800 KB asset-budget gate on the largest public model file,
+a preload-set gate (no heavy lazy-only vendor chunk may sit in the entry's
+static-import closure), an ML parity job
+that verifies the training script exits cleanly when datasets are absent, an
+ONNX deployed-vs-parity digest check, and a docker-smoke job that builds both
+image targets and probes `/api/health`.
 
 ## Scenario and ML evidence
 

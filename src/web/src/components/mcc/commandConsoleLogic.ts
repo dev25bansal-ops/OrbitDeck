@@ -196,7 +196,9 @@ export function formatEcho(entry: CommandLogEntry): string {
   return `[${formatTplus(entry.tMs)}] > ${entry.raw} | ${entry.outcome} | ${entry.message}`;
 }
 
-// ── seat-aware console access (W6C, A07 MINOR-1) ───────────────────────────
+// ── seat-aware console access (W6C, A07 MINOR-1; B06 A07 MAJOR-1) ─────────
+
+import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 
 export type ConsoleAccessLabel = 'FLIGHT OPS' | 'READ-ONLY' | 'SOLO' | 'SEAT PENDING';
 
@@ -205,6 +207,14 @@ export interface ConsoleAccess {
   canUplink: boolean;
   /** Seat label rendered in the console chrome. */
   label: ConsoleAccessLabel;
+  /**
+   * B06 (A07 MAJOR-1): the commands THIS seat may actually uplink — the
+   * same TRAINEE_ALLOWED_COMMANDS the server gate enforces, so the console
+   * can never offer a command the gateway would reject. Locked seats
+   * (READ-ONLY / SEAT PENDING) get the empty set: no authority, no
+   * affordance.
+   */
+  allowedCommands: readonly string[];
 }
 
 /**
@@ -218,35 +228,60 @@ export interface ConsoleAccess {
  * race).
  *
  * Decisions (documented, mirrored by the test suite):
- *  - instructor / trainee → FLIGHT OPS, uplink allowed.
- *  - observer             → READ-ONLY, uplink locked (mirrors the gateway's
- *    RBAC, which rejects observer telecommands server-side).
+ *  - instructor → FLIGHT OPS, uplink allowed, FULL flight vocabulary.
+ *  - trainee    → FLIGHT OPS, uplink allowed, TRAINEE vocabulary only
+ *    (B06/A07 MAJOR-1: the server permits exactly TRAINEE_ALLOWED_COMMANDS
+ *    from this seat — chips, completions and parse must match that truth).
+ *  - observer   → READ-ONLY, uplink locked, empty set (mirrors the
+ *    gateway's RBAC, which rejects observer telecommands server-side).
  *  - null role + connected → SEAT PENDING, FAIL CLOSED: the room socket is
  *    up but this seat's role has not been asserted yet (connect race). The
  *    console must not render SOLO (or any uplink affordance) for a seat it
  *    cannot yet identify.
- *  - null role + NOT connected → SOLO, uplink allowed — the single-operator
- *    console keeps its W4C behavior untouched.
- *  - UNKNOWN role string  → READ-ONLY, FAIL CLOSED: a seat the client can
- *    not interpret gets the most restrictive known treatment. SOLO is
- *    reserved strictly for "not in a room at all", never for "in a room with
- *    a role we don't recognize" or "connected but role pending".
+ *  - null role + NOT connected → SOLO, uplink allowed with the FULL
+ *    vocabulary — the single-operator console keeps its W4C behavior
+ *    untouched.
+ *  - UNKNOWN role string → READ-ONLY, FAIL CLOSED, empty set: a seat the
+ *    client can not interpret gets the most restrictive known treatment.
+ *    SOLO is reserved strictly for "not in a room at all", never for "in a
+ *    room with a role we don't recognize" or "connected but role pending".
  *
  * This is UX honesty, NOT security: the server's RBAC is authoritative and
- * will refuse an observer uplink regardless of what this console renders.
- * The lock exists so the operator is never shown a live input that the
- * gateway would silently reject.
+ * will refuse an out-of-authority uplink regardless of what this console
+ * renders. The filter exists so the operator is never shown a live affordance
+ * the gateway would silently reject.
  */
 export function consoleAccess(role: string | null, roomConnected = false): ConsoleAccess {
   if (role === null) {
     // A07 MINOR-1: connected-but-role-unasserted is a PENDING seat, not SOLO.
     return roomConnected
-      ? { canUplink: false, label: 'SEAT PENDING' }
-      : { canUplink: true, label: 'SOLO' };
+      ? { canUplink: false, label: 'SEAT PENDING', allowedCommands: [] }
+      : { canUplink: true, label: 'SOLO', allowedCommands: FLIGHT_COMMANDS };
   }
-  if (role === 'instructor' || role === 'trainee') return { canUplink: true, label: 'FLIGHT OPS' };
+  if (role === 'instructor') return { canUplink: true, label: 'FLIGHT OPS', allowedCommands: FLIGHT_COMMANDS };
+  if (role === 'trainee') return { canUplink: true, label: 'FLIGHT OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS };
   // 'observer' and any unrecognized role string land here: fail closed.
-  return { canUplink: false, label: 'READ-ONLY' };
+  return { canUplink: false, label: 'READ-ONLY', allowedCommands: [] };
+}
+
+/**
+ * B06 (A07 MAJOR-1): honesty probe for a parse rejection on a seat-filtered
+ * vocabulary. When a line's command token IS a real flight command but is
+ * outside this seat's allowed set, the console must say "NOT AUTHORIZED for
+ * this seat" — not "Unknown command", which would lie about the grammar to
+ * an operator who typed a genuine telecommand. Returns the canonical name
+ * when the token is known-but-forbidden, null otherwise.
+ */
+export function notAuthorizedForSeat(
+  token: string,
+  allowed: readonly string[],
+  full: readonly string[] = FLIGHT_COMMANDS,
+): string | null {
+  const upper = token.trim().toUpperCase();
+  if (!upper) return null;
+  const known = full.find((c) => c.toUpperCase() === upper);
+  if (!known) return null;
+  return allowed.some((c) => c.toUpperCase() === upper) ? null : known;
 }
 
 // ── uplink routing: host/follower truth (A07 BLOCKER-1) ────────────────────

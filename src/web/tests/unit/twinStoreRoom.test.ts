@@ -22,6 +22,7 @@ const captured = vi.hoisted(() => ({
   hostCommand: [] as Array<Handler<unknown>>,
   remoteEffect: [] as Array<Handler<unknown>>,
   roomError: [] as Array<Handler<unknown>>,
+  connectionChange: [] as Array<Handler<boolean>>,
 }));
 
 vi.mock('../../src/services/socketService', () => ({
@@ -29,7 +30,11 @@ vi.mock('../../src/services/socketService', () => ({
   onHostCommand: vi.fn((cb: Handler<unknown>) => { captured.hostCommand.push(cb); return () => {}; }),
   onRemoteEffect: vi.fn((cb: Handler<unknown>) => { captured.remoteEffect.push(cb); return () => {}; }),
   onRoomError: vi.fn((cb: Handler<unknown>) => { captured.roomError.push(cb); return () => {}; }),
+  // S1 M-5: the twinStore marks the seat stale on transport disconnects.
+  onRoomConnectionChange: vi.fn((cb: Handler<boolean>) => { captured.connectionChange.push(cb); return () => {}; }),
   sendHostState: vi.fn(),
+  sendHostRelease: vi.fn(),
+  getJoinedRoomId: vi.fn(() => 'ROOM-1'),
 }));
 
 import { twinStore } from '../../src/state/twinStore';

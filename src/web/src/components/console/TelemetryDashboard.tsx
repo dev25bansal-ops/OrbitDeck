@@ -8,10 +8,22 @@ import { audioManager } from '../../utils/audioManager';
 // A07 MAJOR-2 (client half): the quick-uplink buttons and the free-text
 // terminal are bound to the SINGLE-SOURCED flight vocabulary — the button
 // literals are typed against it (a rename in @shared breaks the build), and
-// every free-text line is parse-checked against FLIGHT_COMMANDS through the
-// same commandConsoleLogic grammar the TCC console uses before any RPC.
-import { FLIGHT_COMMANDS, type FlightCommand } from '@shared/commandVocabulary';
-import { parseCommand } from '../mcc/commandConsoleLogic';
+// every free-text line is parse-checked through the same commandConsoleLogic
+// grammar the TCC console uses before any RPC.
+// B06 (A07 MAJOR-1): the parse gate and the quick buttons are now SEAT-
+// AWARE — a trainee seat is filtered to the single-sourced
+// TRAINEE_ALLOWED_COMMANDS (exactly what the server RBAC gate permits),
+// instructor/SOLO keep the full FLIGHT_COMMANDS vocabulary, and an
+// out-of-authority command is rejected client-side with an honest
+// NOT AUTHORIZED message instead of a doomed RPC.
+import { type FlightCommand } from '@shared/commandVocabulary';
+import { consoleAccess, notAuthorizedForSeat, parseCommand } from '../mcc/commandConsoleLogic';
+import {
+  getRoomRole,
+  isRoomConnected,
+  onRoomConnectionChange,
+  onSessionState,
+} from '../../services/socketService';
 import { ReactionWheelSparkline } from './ReactionWheelSparkline';
 import type { ChartPoint } from './ReactionWheelChart';
 
@@ -64,6 +76,32 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
     { time: 'T-00:02:15', text: 'CCSDS TM/TC SYNC OK — 100 Hz PHYSICS / 10 Hz TELEMETRY', success: true },
     { time: 'T-00:01:40', text: 'DOWNLINK CARRIER LOCKED (2.048 Mbps) — ISTRAC GS-1', success: true },
   ]);
+
+  // B06 (A07 MAJOR-1): seat truth from the room socket (same minimal pattern
+  // the TCC console uses). No room → null role → SOLO → full vocabulary, so
+  // the single-operator dashboard behaves exactly as before. In a room, the
+  // quick buttons and the free-text gate filter to consoleAccess's allowed
+  // set — the trainee seat gets precisely TRAINEE_ALLOWED_COMMANDS.
+  const [roomRole, setRoomRole] = useState<string | null>(() =>
+    isRoomConnected() ? getRoomRole() : null,
+  );
+  const [roomConnected, setRoomConnected] = useState<boolean>(() => isRoomConnected());
+  useEffect(() => {
+    const read = () => {
+      const connected = isRoomConnected();
+      setRoomConnected(connected);
+      setRoomRole(connected ? getRoomRole() : null);
+    };
+    const offConnection = onRoomConnectionChange(read);
+    const offSession = onSessionState(read);
+    read(); // mount-time truth (covers a room joined before this panel mounted)
+    return () => {
+      offConnection();
+      offSession();
+    };
+  }, []);
+  const allowedCommands = consoleAccess(roomRole, roomConnected).allowedCommands;
+  const canUplink = (cmd: FlightCommand) => allowedCommands.includes(cmd);
 
   // Telemetry History Accumulator for Real-Time Charts — M-3 fix: throttle 10Hz → 1Hz
   // Before: useEffect([state]) pushed on every 10Hz state update → child double-renders 10×/s (300 allocs/min)
@@ -123,15 +161,23 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
     if (!raw || cmdBusyRef.current) return;
 
     // A07 MAJOR-2: grammar gate BEFORE the RPC — the terminal cannot invent
-    // a command the engine would not take. Unknown names are rejected with
-    // the same closest-vocabulary suggestions the TCC console prints;
-    // k=v params ride through to onExecuteCommand like the real console.
-    const parsed = parseCommand(raw, FLIGHT_COMMANDS);
+    // a command the engine would not take. B06 (A07 MAJOR-1): the gate is
+    // the SEAT'S allowed set — unknown names are rejected with the same
+    // closest-vocabulary suggestions the TCC console prints, and a genuine
+    // flight command outside this seat's authority is rejected honestly as
+    // NOT AUTHORIZED (client-side mirror of the server RBAC gate) instead
+    // of firing a doomed RPC. k=v params ride through to onExecuteCommand
+    // like the real console.
+    const parsed = parseCommand(raw, allowedCommands);
     if (!parsed.ok || !parsed.command) {
+      const forbidden = notAuthorizedForSeat(raw.trim().split(/\s+/)[0] ?? '', allowedCommands);
       const sugg = parsed.suggestions?.length
         ? ` Closest: ${parsed.suggestions.join(', ')}.`
         : '';
-      pushLog(`> ${raw} -> REJECT: ${parsed.error ?? 'Rejected.'}${sugg}`, false);
+      pushLog(
+        `> ${raw} -> REJECT: ${forbidden ? `${forbidden} NOT AUTHORIZED for this seat (instructor only)` : `${parsed.error ?? 'Rejected.'}${sugg}`}`,
+        false,
+      );
       if (!cmdToRun) setCommandInput('');
       return;
     }
@@ -399,9 +445,13 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
             <div className="flex items-center justify-between pt-2 border-t border-mcc-line">
               <span className="text-[10px] text-mcc-dim">Valve State: <strong className="text-mcc-text">{state.propulsion.valveState}</strong></span>
+              {/* B06 (A07 MAJOR-1): quick buttons honor the seat's actual
+                  authority — a trainee seat cannot uplink this one. */}
               <button
                 onClick={() => handleSendCommand(CMD_PURGE_VALVE)}
-                className="px-2.5 py-1 bg-mcc-void hover:bg-mcc-line text-mcc-info rounded-lg border border-mcc-line transition text-xs font-bold"
+                disabled={!canUplink(CMD_PURGE_VALVE)}
+                title={canUplink(CMD_PURGE_VALVE) ? undefined : `${CMD_PURGE_VALVE} — NOT AUTHORIZED for this seat (instructor only)`}
+                className="px-2.5 py-1 bg-mcc-void hover:bg-mcc-line text-mcc-info rounded-lg border border-mcc-line transition text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-mcc-void"
               >
                 Purge RCS Manifold
               </button>
@@ -418,15 +468,21 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             <span>COMMAND UPLINK TERMINAL</span>
           </span>
           <div className="flex items-center space-x-1.5 text-[10px] font-mono">
+            {/* B06 (A07 MAJOR-1): both shortcuts are instructor-only —
+                disabled on a trainee seat (server RBAC is authoritative). */}
             <button
               onClick={() => handleSendCommand(CMD_SWITCH_WHEEL_SPARE)}
-              className="bg-mcc-panel hover:bg-mcc-line text-mcc-info px-2 py-0.5 rounded-md border border-mcc-line transition font-bold shadow-sm"
+              disabled={!canUplink(CMD_SWITCH_WHEEL_SPARE)}
+              title={canUplink(CMD_SWITCH_WHEEL_SPARE) ? undefined : `${CMD_SWITCH_WHEEL_SPARE} — NOT AUTHORIZED for this seat (instructor only)`}
+              className="bg-mcc-panel hover:bg-mcc-line text-mcc-info px-2 py-0.5 rounded-md border border-mcc-line transition font-bold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-mcc-panel"
             >
               Uplink: RW-2 -&gt; RW-4 Spare
             </button>
             <button
               onClick={() => handleSendCommand(CMD_ENTER_SAFE_HOLD)}
-              className="bg-mcc-panel hover:bg-mcc-caution/15 text-mcc-caution px-2 py-0.5 rounded-md border border-mcc-line transition font-bold shadow-sm"
+              disabled={!canUplink(CMD_ENTER_SAFE_HOLD)}
+              title={canUplink(CMD_ENTER_SAFE_HOLD) ? undefined : `${CMD_ENTER_SAFE_HOLD} — NOT AUTHORIZED for this seat (instructor only)`}
+              className="bg-mcc-panel hover:bg-mcc-caution/15 text-mcc-caution px-2 py-0.5 rounded-md border border-mcc-line transition font-bold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-mcc-panel"
             >
               Uplink: Safe-Hold
             </button>

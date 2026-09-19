@@ -40,11 +40,20 @@ import {
   type SeatMember,
 } from '../components/mcc/seatOccupancy';
 
-/** Full wire payload of session_state_update (socketService's listener type). */
-type RawSessionPayload = Parameters<Parameters<typeof onSessionState>[0]>[0] & {
+/** Full wire payload of session_state_update (socketService's raw listener
+ *  type — S1 m-1: typed honestly, the wire carries socket ids, no derived
+ *  counts). */
+interface RawSessionPayload {
+  roomId: string;
+  scenarioId: string;
+  spacecraftId: string;
+  hostSocketId?: string;
+  hostedBy?: string;
   instructorSocketId?: string;
   traineeSocketIds?: string[];
-};
+  activeFaults?: string[];
+  sessionStartTime: number;
+}
 
 /** Short, stable suffix for a socket id used in display labels. */
 function shortId(socketId: string): string {

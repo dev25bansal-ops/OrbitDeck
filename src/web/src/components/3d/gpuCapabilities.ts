@@ -25,6 +25,31 @@ export interface GpuCapabilities {
 }
 
 let cached: GpuCapabilities | null = null;
+let warnedContextlessProbe = false;
+
+/**
+ * A16-M2: the conservative default returned when a probe is attempted
+ * WITHOUT a live WebGL context. It is deliberately NEVER cached — a stray
+ * context-less call (e.g. `useGpu()` outside the Canvas provider) must not
+ * poison the cache for the real in-canvas probe from `GpuProbe`.
+ */
+function contextlessProbe(): GpuCapabilities {
+  if (!warnedContextlessProbe) {
+    warnedContextlessProbe = true;
+    console.warn(
+      '[OrbitDeck] getGpuCapabilities() called without a WebGL context — returning an UNCACHED default probe. ' +
+        'Call it from inside the Canvas (see GpuProbe) to measure and cache the real renderer.'
+    );
+  }
+  return {
+    vendor: '',
+    renderer: '',
+    isSoftware: false,
+    supportsIbl: true,
+    supportsNormalMaps: true,
+    maxTextureSize: 2048,
+  };
+}
 
 const SOFTWARE_MARKERS = [
   'swiftshader',
@@ -62,26 +87,31 @@ function readDebugInfo(gl: WebGLRenderingContext | WebGL2RenderingContext) {
 /**
  * Probe the active WebGL renderer once and cache the result.
  * Safe to call from React render/effects.
+ *
+ * A16-M2: caching only happens for probes backed by a real GL context.
+ * Without `gl` there is no renderer string to read, so the old code cached
+ * a fabricated "hardware-capable" result on the first context-less call —
+ * permanently masking SwiftShader for any later in-canvas probe.
  */
 export function getGpuCapabilities(gl?: THREE.WebGLRenderer): GpuCapabilities {
   if (cached) return cached;
+
+  const ctx: WebGLRenderingContext | WebGL2RenderingContext | undefined =
+    gl?.getContext?.() ?? undefined;
+
+  if (!ctx) return contextlessProbe();
 
   let vendor = '';
   let renderer = '';
   let maxTextureSize = 2048;
 
-  const ctx: WebGLRenderingContext | WebGL2RenderingContext | undefined =
-    gl?.getContext?.() ?? undefined;
-
-  if (ctx) {
-    const info = readDebugInfo(ctx);
-    vendor = info.vendor;
-    renderer = info.renderer;
-    try {
-      maxTextureSize = Number(ctx.getParameter(ctx.MAX_TEXTURE_SIZE)) || 2048;
-    } catch {
-      /* keep default */
-    }
+  const info = readDebugInfo(ctx);
+  vendor = info.vendor;
+  renderer = info.renderer;
+  try {
+    maxTextureSize = Number(ctx.getParameter(ctx.MAX_TEXTURE_SIZE)) || 2048;
+  } catch {
+    /* keep default */
   }
 
   const haystack = `${vendor} ${renderer}`.toLowerCase();
@@ -106,7 +136,8 @@ export function getGpuCapabilities(gl?: THREE.WebGLRenderer): GpuCapabilities {
   return cached;
 }
 
-/** Test-only helper: forget the cached probe. */
+/** Test-only helper: forget the cached probe (and the context-less warn flag). */
 export function __resetGpuCapabilities() {
   cached = null;
+  warnedContextlessProbe = false;
 }

@@ -1,10 +1,15 @@
+---
+tags: [meta, home]
+updated: 2026-09-19
+---
+
 # 🛰️ OrbitDeck Vault
 
 **OrbitDeck — the flight simulator for satellite operators, built in your browser.**
 
-A browser-native 3D-interactive **satellite FDIR (fault detection, isolation & recovery) mission-control rehearsal platform**. OrbitDeck Aerospace Technologies Pvt. Ltd. (pre-incorporation, DPIIT in process) · StartupTN XR Innovation Challenge '26 · Tamil Nadu. This vault holds the research evidence base, concept-note grounding, competitive intelligence, build engineering docs, and full-codebase analyses; the live build ledger lives in the repo at [`MCC_FLEET.md`](../MCC_FLEET.md).
+A browser-native 3D-interactive **satellite FDIR (fault detection, isolation & recovery) mission-control rehearsal platform**. OrbitDeck Aerospace Technologies Pvt. Ltd. (pre-incorporation, DPIIT in process) · StartupTN XR Innovation Challenge '26 · Tamil Nadu. This vault holds the research evidence base, concept-note grounding, competitive intelligence, build engineering docs, and full-codebase analyses; the live build board is the repo's [`GRAND_FLEET.md`](../GRAND_FLEET.md) (200-mission fleet board), with the completed MCC transformation ledger archived at [`MCC_FLEET.md`](../MCC_FLEET.md).
 
-> **Start here:** [[Comprehensive Analysis 2026-09-05]] (codebase audit) · [[MCC Transformation 2026-09-18]] (current mission-control build) · [[Global Landscape Report]] (market evidence) · [[Index]] (full note list)
+> **Start here:** [[Comprehensive Analysis 2026-09-05]] (codebase audit) · [[MCC Transformation 2026-09-18]] (mission-control build — waves 1–7 complete, grand fleet wave 8 in flight) · [[Global Landscape Report]] (market evidence) · [[Index]] (full note list)
 
 ---
 
@@ -52,7 +57,7 @@ Engineering execution and architecture documentation.
 - [[FOD Malfunction Rulebook]] — official subsystem malfunction decision trees, telemetry thresholds, and mandatory FDIR procedures.
 - [[CCSDS Telemetry Architecture]] — CCSDS 133.0-B-2 Space Packet Protocol framing, APID allocation, and de-commutation.
 - [[OrbitDeck — Comprehensive System Analysis, Technical Remediation & Strategic Roadmap]] — the v2.0-Enterprise audit (Aug 2026): architecture evaluation, remediation catalog, GTM roadmap.
-- [[MCC Transformation 2026-09-18]] — session note for the current mission-control transformation (dark MCC theme, MET/TET clocks, master alarm, ground-station wall, strip charts, console positions, GO/NO-GO poll, launch sequencer, video wall, voice loop).
+- [[MCC Transformation 2026-09-18]] — session note for the mission-control transformation (complete, waves 1–7): dark MCC theme, MET/TET clocks, master alarm, ground-station wall, strip charts, console positions, GO/NO-GO poll, launch sequencer, video wall, voice loop — then window manager (float/snap/tiling/keyboard/virtual desks), TCC telecommand console, SGP4 ground tracks, mission timeline Gantt with REV lanes, trend recorder, teletype hardcopy + PDF, seat occupancy.
 
 ## 50 Analysis
 

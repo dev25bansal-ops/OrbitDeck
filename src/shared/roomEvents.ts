@@ -33,7 +33,9 @@ export type ClientToServerEvent =
   /** ENH-07 host relay: 10 Hz physics snapshot from the hosting console. */
   | 'host_state'
   /** ENH-07 host relay: a seat-proposed twin command (membership-gated). */
-  | 'host_command';
+  | 'host_command'
+  /** S1 M-3: explicit host-seat release (host toggles HOST PHYSICS off). */
+  | 'host_release';
 
 /** Event names the gateway pushes TO clients. */
 export type ServerToClientEvent =
@@ -92,6 +94,15 @@ export interface RoomSessionView {
   roomId: string;
   scenarioId: string;
   spacecraftId: string;
+  /**
+   * S1 m-1 (audit A10 m-1): honest contract. The gateway's broadcast carries
+   * NO hostMode boolean — the server derives hosting from `hostSocketId`
+   * presence. The client derives "this seat is hosting" from its own
+   * twinStore, and "someone else hosts" from `hostedBy`. This field is
+   * kept OPTIONAL purely as a pass-through of the raw broadcast (never
+   * populated by the gateway); new code must NOT read it.
+   * @deprecated use hostedBy / local twinStore.isHosting() instead
+   */
   hostMode?: boolean;
   hostedBy?: string;
   instructorPresent: boolean;
