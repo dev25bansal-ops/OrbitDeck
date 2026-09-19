@@ -323,4 +323,103 @@ describe('missionClock store + 1 Hz driver (fake timers)', () => {
     expect(versions).toEqual([...versions].sort((a, b) => a - b)); // monotonic
     unsub();
   });
+
+  // ── A05 (2026-09-19): sequencer-race fixes ───────────────────────────────
+
+  it('A05 MAJOR-3: setPhase during HELD defers; resume applies the pending phase', () => {
+    missionClock.startMission(E);
+    missionClock.markLiftoff(E); // ASCENT
+    missionClock.hold(); // HELD, phaseBeforeHold = ASCENT
+    missionClock.setPhase('NOMINAL_OPS'); // must NOT break the hold
+    let s = missionClock.getSnapshot();
+    expect(s.phase).toBe('HELD'); // still frozen
+    expect(s.pendingPhase).toBe('NOMINAL_OPS'); // parked
+    missionClock.setPhase('LEOP'); // latest request wins
+    expect(missionClock.getSnapshot().pendingPhase).toBe('LEOP');
+    missionClock.resume();
+    s = missionClock.getSnapshot();
+    expect(s.phase).toBe('LEOP'); // handoff applied, not clobbered
+    expect(s.pendingPhase).toBeNull();
+  });
+
+  it('A05 NIT-13: setPhase("HELD") is a dev-warned no-op (use hold())', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    missionClock.startMission(E);
+    const v = missionClock.getSnapshot().version;
+    missionClock.setPhase('HELD');
+    const s = missionClock.getSnapshot();
+    expect(s.phase).toBe('PRELAUNCH'); // untouched — no hold bookkeeping
+    expect(s.version).toBe(v); // nothing published
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('A05 NIT-14: markLiftoff after liftoff is a dev-warned no-op (MET reference protected)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    missionClock.startMission(E);
+    missionClock.markLiftoff(E + 1_000); // legit: PRELAUNCH → ASCENT
+    const unsub = sub(noop); // driver on so the ticks below publish
+    vi.advanceTimersByTime(5_000); // now E+5000 → MET 4
+    missionClock.markLiftoff(E + 6_000); // misuse: already post-liftoff
+    const s = missionClock.getSnapshot();
+    expect(s.liftoffAtMs).toBe(E + 1_000); // reference NOT re-pinned
+    expect(s.metSeconds).toBeCloseTo(4, 5); // MET did not rewind
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    unsub();
+  });
+
+  it('markLiftoff from HELD remains the manual-abort path and discards a pending phase', () => {
+    missionClock.startMission(E);
+    missionClock.markLiftoff(E);
+    missionClock.hold();
+    missionClock.setPhase('NOMINAL_OPS'); // parked
+    missionClock.markLiftoff(E + 2_000); // allowed from HELD: clears hold + pending
+    const s = missionClock.getSnapshot();
+    expect(s.phase).toBe('ASCENT');
+    expect(s.pendingPhase).toBeNull();
+    expect(s.liftoffAtMs).toBe(E + 2_000);
+  });
+
+  it('A05 MINOR-5: a hold spanning the planned rollover instant never fires it', () => {
+    // Semantics pinned here: while HELD the auto-rollover is SUPPRESSED
+    // (T- stays frozen at the hold-start value even after wall time passes
+    // the planned T-0); resume() folds the whole hold into holdOffsetS, so
+    // the ACTUAL liftoff = planned + completed hold time and MET restarts
+    // from 0 at that actual instant.
+    missionClock.startMission(E);
+    missionClock.startCountdown(10, E + 10_000);
+    const unsub = sub(noop); // driver on: rollover is driven by the ticks
+    vi.advanceTimersByTime(4_000); // now E+4000 → T-6
+    missionClock.hold(); // frozen at T-6
+    vi.advanceTimersByTime(20_000); // wall time sails past the PLANNED T-0
+    let s = missionClock.getSnapshot();
+    expect(s.phase).toBe('HELD'); // rollover suppressed while held
+    expect(s.tMinusSeconds).toBeCloseTo(6, 5); // still frozen at T-6
+    missionClock.resume(); // 20 s folded → actual T-0 = E+30000
+    s = missionClock.getSnapshot();
+    expect(s.phase).toBe('COUNTDOWN');
+    expect(s.tMinusSeconds).toBeCloseTo(6, 5); // continues from the frozen value
+    vi.advanceTimersByTime(6_000); // now E+30000 → auto-roll at the ACTUAL T-0
+    s = missionClock.getSnapshot();
+    expect(s.phase).toBe('ASCENT');
+    expect(s.liftoffAtMs).toBe(E + 30_000);
+    expect(s.metSeconds).toBeCloseTo(0, 5);
+    unsub();
+  });
+
+  it('A05 MINOR-6: the same listener identity can subscribe twice independently', () => {
+    const shared = vi.fn();
+    const unsubA = sub(shared);
+    const unsubB = sub(shared);
+    missionClock.startMission(E); // one publish → BOTH subscriptions notified
+    expect(shared).toHaveBeenCalledTimes(2);
+    unsubA(); // A's teardown must NOT kill B's feed
+    missionClock.startCountdown(10, E + 10_000);
+    expect(shared).toHaveBeenCalledTimes(3);
+    unsubA(); // idempotent repeat changes nothing
+    unsubB();
+    missionClock.reset(); // nobody left: silent, no error
+    expect(shared).toHaveBeenCalledTimes(3);
+  });
 });

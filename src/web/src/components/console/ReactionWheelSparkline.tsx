@@ -24,18 +24,21 @@ export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ hi
 
   const rw2Latest = history.length ? history[history.length - 1].rw2_amps : null;
 
+  // A07 MAJOR-6: dark MCC conversion mirroring ReactionWheelChart (same
+  // panel surface, same header labels — the Suspense fallback must be
+  // visually identical to the chunk it stands in for).
   return (
-    <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+    <div className="bg-mcc-panel p-3 rounded-xl border border-mcc-line shadow-sm">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-mono font-bold text-slate-800 flex items-center space-x-1.5">
-          <Activity className="w-3.5 h-3.5 text-sky-600" />
+        <span className="text-xs font-mono font-bold text-mcc-text flex items-center space-x-1.5">
+          <Activity className="w-3.5 h-3.5 text-mcc-info" />
           <span>REACTION WHEEL MOTOR CURRENT STRIP CHART (AMPS)</span>
         </span>
-        <span className="text-[10px] font-mono text-slate-400">10 Hz Telemetry Streaming</span>
+        <span className="text-[10px] font-mono text-mcc-dim">10 Hz Telemetry Streaming</span>
       </div>
       <div className="h-44 w-full flex items-center justify-center">
         {n === 0 ? (
-          <span className="text-[10px] font-mono text-slate-400 animate-pulse">ACQUIRING TELEMETRY…</span>
+          <span className="text-[10px] font-mono text-mcc-dim animate-pulse">ACQUIRING TELEMETRY…</span>
         ) : (
           <svg
             viewBox={`0 0 ${w} ${h}`}

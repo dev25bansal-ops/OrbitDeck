@@ -1,7 +1,9 @@
 /**
  * M04 (2026-09-18): unit suite for the pure master-alarm logic.
  * Covers: empty list, single critical, mixed severities, the FLASH → STEADY →
- * OFF ack/clear transition chain, and timestamp/ack ordering.
+ * OFF ack/clear transition chain, timestamp/ack ordering, and the T+ epoch
+ * fold — sticky within a run, released on an empty list so the next run
+ * re-anchors (A04 MINOR-m3).
  */
 import { describe, expect, it } from 'vitest';
 import type { AlarmItem } from '../../types/satellite';
@@ -186,9 +188,18 @@ describe('display ordering + T+ clock', () => {
     const a1 = makeAlarm({ timestamp: BASE + 5000 });
     const a2 = makeAlarm({ timestamp: BASE + 1000 });
     expect(missionEpochFor([a1, a2], null)).toBe(BASE + 1000);
-    // old alarm clears away — epoch must NOT drift forward
+    // old alarm clears away — epoch must NOT drift forward while alarms remain
     expect(missionEpochFor([a1], BASE + 1000)).toBe(BASE + 1000);
-    expect(missionEpochFor([], BASE + 1000)).toBe(BASE + 1000);
     expect(missionEpochFor([], null)).toBeNull();
+  });
+
+  it('an emptied alarm list RELEASES the epoch (A04 m3 re-anchor)', () => {
+    // Stale stickiness across runs made a fresh mission inherit T+ from the
+    // previous one; once the list drains, the next first alarm re-anchors.
+    expect(missionEpochFor([], BASE + 1000)).toBeNull();
+    const fresh = makeAlarm({ timestamp: BASE + 90_000 });
+    expect(missionEpochFor([fresh], null)).toBe(BASE + 90_000);
+    // …and within a live run the sticky fold still holds:
+    expect(missionEpochFor([fresh], BASE + 90_000)).toBe(BASE + 90_000);
   });
 });

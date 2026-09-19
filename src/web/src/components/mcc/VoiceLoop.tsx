@@ -17,8 +17,24 @@
  * and PTT bookkeeping still work and a "VOICE OUTPUT UNAVAILABLE" banner
  * states it. Compact mode drops the transmit deck and mixer for the video
  * wall — monitor-only.
+ *
+ * A04 audit fixes (2026-09-19):
+ *  - MAJOR-M3: transcript / released-callouts / entry ids live in the
+ *    `voiceSession` module singleton (read via useSyncExternalStore), so
+ *    duplicate windows share one truth and one can't re-fire what the other
+ *    already released.
+ *  - MAJOR-M1: unmounting this panel cancels the speech IT queued.
+ *  - MAJOR-M2: speechSynthesis.cancel() is global — it is only called when
+ *    THIS instance has live utterances (speakingRef lifecycle tracking),
+ *    so closing one window never mutes another window's callouts.
+ *  - MINOR-m1: the first non-null clock silently adopts stale callouts
+ *    (voiceSession.boot) — no replay storm on a mid-mission remount.
+ *  - MINOR-m7: keyboard activation of TRANSMIT latches TX (pointer keeps
+ *    hold-to-talk); aria-keyshortcuts documents it.
+ *  - MINOR-m6/n1/n6: progressbar semantics on the TX bar, mixer refs
+ *    written from an effect, channel selector as a radiogroup.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Radio, Volume2, VolumeX } from 'lucide-react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import { voiceIO } from '../../services/voiceIOService';
@@ -27,7 +43,6 @@ import {
   DEFAULT_CALLSCRIPT,
   DEFAULT_LOOP_CHANNELS,
   PTT_MAX_TX_MS,
-  appendTranscript,
   buildCalloutsFor,
   formatMissionStamp,
   initialPttState,
@@ -36,15 +51,24 @@ import {
   pttRequestTx,
   pttTick,
   pttTxProgress,
+  voiceSession,
   type LoopChannelKind,
   type PttState,
-  type TranscriptEntry,
 } from './voiceLoopLogic';
 
 /** TX timer refresh cadence while keyed (progress bar + auto-cutoff check). */
 const TX_TICK_MS = 100;
 /** Pointer press shorter than this latches TX on (click); longer is hold. */
 const LATCH_PRESS_MS = 250;
+
+/**
+ * A04 n4: monotonic clock for ALL PTT timing. Wall-clock steps (NTP
+ * corrections, sleep/resume) must never fake a 30 s cutoff, freeze the
+ * timer bar, or flip the hold-vs-latch decision. Every ptt* call site below
+ * uses this single source so startedAtMs arithmetic stays self-consistent.
+ */
+const pttNowMs = (): number =>
+  typeof performance !== 'undefined' ? performance.now() : Date.now();
 
 const KIND_TAG: Record<LoopChannelKind, string> = {
   AG: 'text-mcc-info border-mcc-info/40',
@@ -66,17 +90,28 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   const [ptt, setPtt] = useState<PttState>(initialPttState);
   const [volume, setVolume] = useState(0.9);
   const [muted, setMuted] = useState(false);
-  const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  // A04 M3: the loop's shared truth — module singleton, not local state.
+  const session = useSyncExternalStore(
+    voiceSession.subscribe,
+    voiceSession.getSnapshot,
+    voiceSession.getSnapshot,
+  );
+  const transcript = session.transcript;
 
   const pttRef = useRef<PttState>(ptt);
   const latchedRef = useRef(false);
-  const releasedRef = useRef<ReadonlySet<string>>(new Set<string>());
-  const entrySeqRef = useRef(0);
   const logRef = useRef<HTMLDivElement | null>(null);
+  // A04 M2: utterances THIS instance queued and has not finished. cancel()
+  // is global, so it may only fire when this counter is non-zero — one
+  // window's teardown must not silence another window's callouts.
+  const speakingRef = useRef(0);
   // Mixer values for the callout driver (kept in refs so the 1 Hz effect
   // reads the live setting without re-subscribing on every slider move).
+  // A04 n1: written from an effect, never during render.
   const mixerRef = useRef({ muted, volume });
-  mixerRef.current = { muted, volume };
+  useEffect(() => {
+    mixerRef.current = { muted, volume };
+  }, [muted, volume]);
 
   const ttsAvailable = voiceIO.isTtsAvailable();
   const txActive = ptt.phase === 'TX';
@@ -106,6 +141,14 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         utter.rate = 1.02;
         utter.volume = mixerRef.current.volume;
         utter.lang = 'en-US';
+        // A04 M2: track the utterance lifecycle so cancel() knows this
+        // instance still has skin in the global speech queue.
+        const done = () => {
+          speakingRef.current = Math.max(0, speakingRef.current - 1);
+        };
+        utter.onend = done;
+        utter.onerror = done;
+        speakingRef.current += 1;
         window.speechSynthesis.speak(utter);
       } catch {
         // Speech must never break the console.
@@ -115,6 +158,10 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   );
 
   const cancelLoopSpeech = useCallback(() => {
+    // A04 M2: speechSynthesis.cancel() flushes EVERY window's queue — only
+    // pull that trigger when THIS instance actually has live utterances.
+    if (speakingRef.current === 0) return;
+    speakingRef.current = 0;
     try {
       window.speechSynthesis?.cancel();
     } catch {
@@ -122,32 +169,34 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     }
   }, []);
 
-  const nextEntryId = (): string => `vo-${++entrySeqRef.current}`;
+  // A04 M1: unmounting must not leave our queued speech talking into the
+  // void (the shared transcript survives in the store for other windows).
+  useEffect(() => () => cancelLoopSpeech(), [cancelLoopSpeech]);
 
   // ── scripted callout driver: due callouts roll IN as the clock crosses ──
   // Cold clock (tSec === null): nothing is due — the driver stays silent
   // until a countdown is armed or a liftoff reference exists (M11 MAJOR-1).
   useEffect(() => {
     if (tSec === null) return;
-    const due = buildCalloutsFor(tSec, releasedRef.current, undefined, DEFAULT_CALLSCRIPT);
+    // A04 m1: first non-null tick of the run silently adopts stale callouts
+    // (older than the grace window) — no replay storm on a mid-mission
+    // remount; the boot flag lives in the singleton so it is once-per-run.
+    voiceSession.boot(tSec);
+    const due = buildCalloutsFor(tSec, voiceSession.getSnapshot().releasedIds, undefined, DEFAULT_CALLSCRIPT);
     if (due.length === 0) return;
-    const seen = new Set(releasedRef.current);
-    const fresh: TranscriptEntry[] = [];
-    for (const d of due) {
-      seen.add(d.callout.id);
-      fresh.push(
+    voiceSession.markReleased(due.map((d) => d.callout.id));
+    voiceSession.appendMany(
+      due.map((d) =>
         makeTranscriptEntry(
-          nextEntryId(),
+          voiceSession.nextEntryId(),
           d.callout.channel,
           d.callout.from,
           d.callout.text,
           Math.round(d.tOffsetS * 1000),
           'IN',
         ),
-      );
-    }
-    releasedRef.current = seen;
-    setTranscript((prev) => fresh.reduce((acc, e) => appendTranscript(acc, e), prev));
+      ),
+    );
     for (const d of due) speakLoop(d.callout.text);
   }, [tSec, speakLoop]);
 
@@ -157,16 +206,14 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   // are stale: clear them once so the next count replays the script cleanly.
   useEffect(() => {
     if (!clockCold) return;
-    releasedRef.current = new Set<string>();
-    entrySeqRef.current = 0;
-    setTranscript([]);
+    voiceSession.reset();
   }, [clockCold]);
 
   // ── TX timer: progress repaint + 30 s auto-cutoff ────────────────────────
   useEffect(() => {
     if (!txActive) return;
     const id = window.setInterval(() => {
-      const next = pttTick(pttRef.current, Date.now());
+      const next = pttTick(pttRef.current, pttNowMs());
       if (next.phase === 'IDLE' && pttRef.current.phase === 'TX') {
         pttRef.current = next;
         setPtt(next);
@@ -188,22 +235,21 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   }, [transcript]);
 
   // ── transmit deck ────────────────────────────────────────────────────────
-  const startTx = useCallback(() => {
+  /** Key the mic. Returns true when a real IDLE→TX transition happened. */
+  const startTx = useCallback((): boolean => {
     const msg = draft.trim();
-    if (!msg) return;
-    const now = Date.now();
+    if (!msg) return false;
+    const now = pttNowMs();
     const next = pttRequestTx(pttRef.current, now);
-    if (next === pttRef.current) return; // already keyed
+    if (next === pttRef.current) return false; // already keyed
     pttRef.current = next;
     latchedRef.current = false;
     setPtt(next);
-    setTranscript((prev) =>
-      appendTranscript(
-        prev,
-        makeTranscriptEntry(nextEntryId(), channelId, 'FLIGHT', msg, Math.round((tSec ?? 0) * 1000), 'OUT'),
-      ),
+    voiceSession.append(
+      makeTranscriptEntry(voiceSession.nextEntryId(), channelId, 'FLIGHT', msg, Math.round((tSec ?? 0) * 1000), 'OUT'),
     );
     speakLoop(msg);
+    return true;
   }, [draft, channelId, tSec, speakLoop]);
 
   const releaseTx = useCallback(() => {
@@ -226,8 +272,22 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   };
   const handlePointerUp = () => {
     if (pttRef.current.phase !== 'TX') return;
-    if (Date.now() - pttRef.current.startedAtMs < LATCH_PRESS_MS) latchedRef.current = true;
+    if (pttNowMs() - pttRef.current.startedAtMs < LATCH_PRESS_MS) latchedRef.current = true;
     else releaseTx();
+  };
+  // A04 m7: keyboard activation (Enter/Space) fires `click` with detail 0
+  // — pointer-driven clicks (detail ≥ 1) are already handled by the
+  // pointerdown/up hold-vs-latch path, so only keyboard presses land here,
+  // and they always LATCH (no key-hold semantics on a button).
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (e.detail !== 0) return;
+    if (pttRef.current.phase === 'TX') {
+      releaseTx();
+      return;
+    }
+    // startTx reports the real transition — no post-call ref re-read to
+    // fight TS narrowing (or miss a no-op draft).
+    if (startTx()) latchedRef.current = true;
   };
 
   const toggleMute = () => {
@@ -238,8 +298,9 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     });
   };
 
-  const txProgress = pttTxProgress(ptt, Date.now());
-  const remainingS = Math.max(0, Math.ceil((PTT_MAX_TX_MS - (Date.now() - ptt.startedAtMs)) / 1000));
+  const txProgress = pttTxProgress(ptt, pttNowMs());
+  const remainingS = Math.max(0, Math.ceil((PTT_MAX_TX_MS - (pttNowMs() - ptt.startedAtMs)) / 1000));
+  const txPct = Math.round(txProgress * 100);
 
   return (
     <section
@@ -276,17 +337,17 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         </div>
       )}
 
-      {/* Channel selector */}
+      {/* Channel selector (A04 n6: radiogroup — one selected loop at a time) */}
       {!compact && (
-        <div className="flex items-stretch gap-1" role="tablist" aria-label="Loop channels">
+        <div className="flex items-stretch gap-1" role="radiogroup" aria-label="Loop channels">
           {DEFAULT_LOOP_CHANNELS.map((c) => {
             const active = c.id === channelId;
             return (
               <button
                 key={c.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
+                role="radio"
+                aria-checked={active}
                 data-testid={`vo-channel-${c.id}`}
                 disabled={txActive}
                 onClick={() => setChannelId(c.id)}
@@ -347,9 +408,14 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         ))}
       </div>
 
-      {/* TX timer bar (30 s PTT cutoff) */}
+      {/* TX timer bar (30 s PTT cutoff) — A04 m6: real progressbar semantics */}
       <div
         data-testid="vo-tx-bar"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={txPct}
+        aria-valuetext={txActive ? `${remainingS} seconds to auto-cutoff` : 'Transmit idle'}
         aria-label={txActive ? `Transmitting, ${remainingS} seconds to auto-cutoff` : 'Transmit idle'}
         className="h-1 rounded-full bg-mcc-void border border-mcc-line overflow-hidden"
       >
@@ -384,6 +450,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
               type="button"
               data-testid="vo-transmit"
               aria-pressed={txActive}
+              aria-keyshortcuts="Enter Space"
               aria-label={txActive ? 'Release transmit' : 'Hold or click to transmit on the loop'}
               onPointerDown={(e) => {
                 e.preventDefault();
@@ -394,6 +461,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
                 if (txActive && !latchedRef.current) releaseTx();
               }}
               onPointerCancel={releaseTx}
+              onClick={handleClick}
               disabled={!txActive && draft.trim().length === 0}
               className={`px-3 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors select-none ${
                 txActive

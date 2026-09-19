@@ -72,6 +72,9 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     handleKeydownRef.current = (e: KeyboardEvent) => {
     // Never hijack modified keystrokes (Ctrl/Cmd+R = reload, etc.).
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // A07 MINOR-2: ignore auto-repeat — holding a key must not machine-gun
+    // play/pause toggles or seek steps at the OS repeat cadence.
+    if (e.repeat) return;
     // Skip while an operator is focused on a form field — typing must not
     // drive playback (command console, scrub slider, text areas).
     const el = (document.activeElement ?? e.target) as HTMLElement | null;
@@ -111,7 +114,11 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
   const maxIndex = Math.max(0, history.length - 1);
   const currentSnapshot = history[playbackIndex] || history[history.length - 1];
-  const bookmarkedEvents = history.filter(h => Boolean(h.eventLabel));
+  // A07 NIT-2: keep the frame index while scanning — the old code re-ran
+  // history.indexOf(evt) (O(n)) per bookmark per render; this is O(n) once.
+  const bookmarkedEvents = history.flatMap((h, i) => (h.eventLabel ? [{ frame: i, evt: h }] : []));
+  // A07 MINOR-2: the scrubber's visible position (live rides the newest frame).
+  const playheadIndex = isLive ? maxIndex : playbackIndex;
 
   return (
     <div className="bg-mcc-panel/95 backdrop-blur-md border-t border-mcc-line px-4 py-2 flex items-center justify-between font-mono text-xs z-30 shrink-0 select-none shadow-md">
@@ -170,8 +177,11 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
       {/* Center Timeline Scrubber */}
       <div className="flex-1 mx-6 flex items-center space-x-3">
-        <span className="text-[10px] text-mcc-dim font-semibold shrink-0">
-          T+{Math.max(0, maxIndex).toString().padStart(2, '0')}s
+        {/* A07 MINOR-2: the T+ label shows the PLAYHEAD position (what the
+            operator is looking at), not the buffer length; MINOR-3:
+            slate-400 for the 10px label contrast. */}
+        <span className="text-[10px] text-slate-400 font-semibold shrink-0">
+          T+{Math.max(0, playheadIndex).toString().padStart(2, '0')}s
         </span>
 
         <div className="relative flex-1 flex items-center">
@@ -179,27 +189,44 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             type="range"
             min={0}
             max={maxIndex}
-            value={isLive ? maxIndex : playbackIndex}
+            value={playheadIndex}
             onChange={(e) => {
               onToggleLive(false);
               setIsPlaying(false);
               onSeek(Number(e.target.value));
             }}
+            /* A07 MINOR-2: a bare slider announced only its numeric value to
+               screen readers; label + valuetext say what it IS and where the
+               playhead sits. */
+            aria-label="Telemetry replay position"
+            aria-valuetext={`${isLive ? 'LIVE' : 'REPLAY'} frame ${playheadIndex} of ${maxIndex}`}
             className="w-full h-2 bg-mcc-line rounded-lg appearance-none cursor-pointer accent-mcc-info hover:accent-mcc-accent"
           />
 
           {/* Bookmark Event Markers */}
-          {bookmarkedEvents.map((evt, idx) => {
-            const posPct = maxIndex > 0 ? (history.indexOf(evt) / maxIndex) * 100 : 0;
+          {bookmarkedEvents.map(({ frame, evt }) => {
+            const posPct = maxIndex > 0 ? (frame / maxIndex) * 100 : 0;
+            const seekToBookmark = () => {
+              onToggleLive(false);
+              onSeek(frame);
+            };
             return (
               <div
-                key={idx}
+                key={frame}
                 style={{ left: `${posPct}%` }}
                 className="absolute -top-1 w-2.5 h-4 bg-mcc-critical rounded-sm cursor-pointer hover:scale-125 transition shadow-sm"
                 title={evt.eventLabel}
-                onClick={() => {
-                  onToggleLive(false);
-                  onSeek(history.indexOf(evt));
+                /* A07 MINOR-2: clickable divs must be keyboard-reachable
+                   buttons, not mouse-only decoration. */
+                role="button"
+                tabIndex={0}
+                aria-label={`Jump to event: ${evt.eventLabel}`}
+                onClick={seekToBookmark}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    seekToBookmark();
+                  }
                 }}
               />
             );
@@ -213,7 +240,8 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
       {/* Telemetry Metrics & Export Actions */}
       <div className="flex items-center space-x-3 shrink-0 text-[10px]">
-        <div className="text-mcc-dim font-semibold">
+        {/* A07 MINOR-4: slate-400 for the 10px metric label contrast. */}
+        <div className="text-slate-400 font-semibold">
           BUFFER: <strong className="text-mcc-text">{history.length} frames</strong>
         </div>
         {onForkCounterfactual && (

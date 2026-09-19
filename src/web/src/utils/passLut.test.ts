@@ -204,4 +204,29 @@ describe('computePasses on synthetic 97.4° SSO track', () => {
     expect(computePasses([], [blr])).toEqual([]);
     expect(computePasses([{ tMs: 0, latDeg: 12.9716, lonDeg: 77.5946 }], [blr])).toHaveLength(1);
   });
+
+  it('A06 T2: keeps the degenerate single-sample pass with the losMs >= aosMs invariant', () => {
+    // One visible sample: the pass opens at that sample and the track ends,
+    // so LOS collapses onto AOS. Kept on purpose (documented invariant),
+    // with durationS exactly 0 — never negative.
+    const rows = computePasses([{ tMs: 123_456, latDeg: 12.9716, lonDeg: 77.5946 }], [blr]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].aosMs).toBe(123_456);
+    expect(rows[0].losMs).toBeGreaterThanOrEqual(rows[0].aosMs);
+    expect(rows[0].losMs).toBe(rows[0].aosMs);
+    expect(rows[0].durationS).toBe(0);
+    // And across the full SSO sweep the invariant holds for every row.
+    for (const r of computePasses(ssoTrack, [...GROUND_STATIONS])) {
+      expect(r.losMs).toBeGreaterThanOrEqual(r.aosMs);
+      expect(r.durationS).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
+
+describe('groundStations DSN antenna inventory (A06 N4)', () => {
+  it('names the real Deep Space Network dishes', () => {
+    expect(getStation('goldstone')!.antennas).toEqual(['70m DSS-14', '34m HEF DSS-25']);
+    expect(getStation('madrid')!.antennas).toEqual(['70m DSS-63', '34m BWG DSS-65']);
+    expect(getStation('canberra')!.antennas).toEqual(['70m DSS-43', '34m BWG DSS-35/36']);
+  });
 });

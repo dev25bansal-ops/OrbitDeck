@@ -11,12 +11,25 @@
  *    ~10 Hz) and DEDUPES on the newest history-frame timestamp, so exactly
  *    one sample lands per 1 Hz frame regardless of notification rate.
  *  - Deterministic + jsdom-safe: nothing touches twinStore at import time.
- *    `startTrendRecorder()` (called by the hook, not the module) wires the
- *    feed via a DYNAMIC import so pure-logic tests never instantiate the
- *    store; tests can also drive `ingestSnapshot()` directly with fake
- *    snapshots, or inject a subscribe override.
- *  - The pure core (`ingest`, `stats`) is exported for unit testing and is
- *    used verbatim by the live recorder — one code path, no drift.
+ *    `startTrendRecorder()` (called by the hook's EFFECT, not the module and
+ *    not render — MINOR-8) wires the feed via a DYNAMIC import so pure-logic
+ *    tests never instantiate the store; tests can also drive
+ *    `ingestSnapshot()` directly with fake snapshots, or inject a subscribe
+ *    override.
+ *  - MINOR-4 (A03 audit): the rings are REAL ring buffers — per channel two
+ *    pre-allocated Float64Arrays (tMs + value) with a write head and a count.
+ *    Append is O(1) and allocation-free; the old copy-on-append fold churned
+ *    ~7.8 MB/min of fresh 1800-element object arrays through the GC.
+ *    Materialization into `{tMs,value}[]` happens only at the read boundary
+ *    (`getSeries`), so chart consumers keep the exact same API.
+ *  - MINOR-7 / A08-M3: mission-restart detection canNOT rely on timestamps
+ *    rewinding (state.timestamp is wall-clock and never goes back). The live
+ *    rule is the history-length-drop heuristic below (twinStore commits a
+ *    fresh, SHORTER — usually empty — history array on spacecraft/scenario
+ *    restart, while normal 120-cap sliding keeps the length constant). The
+ *    timestamp-rewind rule is kept only as a cheap safety net for pinned
+ *    deterministic clocks. `noteMissionReset()` is exported for explicit
+ *    store-side wiring later.
  */
 import type { SatelliteState } from '../types/satellite';
 import type { StripSample } from '../components/mcc/stripMath';
@@ -56,38 +69,101 @@ const EXTRACTORS: Readonly<Record<string, (s: SatelliteState) => number | null>>
   'flt-kp': (s) => s.spaceWeather.kpIndex,
 };
 
-// ── pure core ────────────────────────────────────────────────────────────────
-
-export type TrendRings = Readonly<Record<string, StripSample[]>>;
-
-const emptyRings = (): Record<string, StripSample[]> => {
-  const rings: Record<string, StripSample[]> = {};
-  for (const id of TREND_CHANNEL_IDS) rings[id] = [];
-  return rings;
-};
+// ── pure core: ring buffer ───────────────────────────────────────────────────
 
 /**
- * Pure: fold one 1 Hz history frame into the rings. Every recorded channel
- * with a finite extractable value appends `{tMs: state.timestamp, value}` to
- * a COPY of its ring (oldest evicted past TREND_RING_CAP); channels with a
- * null/NaN value keep their previous ring array untouched. Returns a new
- * rings map; the input is never mutated.
+ * Fixed-capacity append-only ring for ONE trend channel (MINOR-4).
+ *
+ * Storage is two pre-allocated Float64Arrays (timestamps + values) so a 1 Hz
+ * append never allocates; `head` is the next write slot and `count` the
+ * number of retained samples (0..cap). Once full, `push` overwrites the
+ * oldest slot — the classic eviction the previous slice-based fold did by
+ * copying. Logical order 0..count-1 is oldest→newest; `indexAt` maps a
+ * logical slot to its physical one.
+ */
+export class TrendRing {
+  readonly cap: number;
+  /** Timestamps (epoch ms) per physical slot. */
+  readonly tArr: Float64Array;
+  /** Engineering values per physical slot. */
+  readonly vArr: Float64Array;
+  /** Next write slot (0..cap-1). */
+  head = 0;
+  /** Retained sample count (0..cap). */
+  count = 0;
+
+  constructor(cap: number = TREND_RING_CAP) {
+    this.cap = cap;
+    this.tArr = new Float64Array(cap);
+    this.vArr = new Float64Array(cap);
+  }
+
+  /** Physical index of logical slot `i` (0 = oldest retained sample). */
+  indexAt = (i: number): number => (this.head - this.count + i + this.cap) % this.cap;
+
+  /** O(1) append; silently evicts the oldest sample once the ring is full. */
+  push = (tMs: number, value: number): void => {
+    this.tArr[this.head] = tMs;
+    this.vArr[this.head] = value;
+    this.head = (this.head + 1) % this.cap;
+    if (this.count < this.cap) this.count += 1;
+  };
+
+  /** Logical sample at index `i` (0 = oldest), fresh object. */
+  at = (i: number): StripSample => {
+    const idx = this.indexAt(i);
+    return { tMs: this.tArr[idx], value: this.vArr[idx] };
+  };
+
+  /** Chronological materialized copy — mutation-safe for chart consumers. */
+  toArray = (): StripSample[] => {
+    const out: StripSample[] = new Array(this.count);
+    for (let i = 0; i < this.count; i++) out[i] = this.at(i);
+    return out;
+  };
+
+  /** Drop all samples (rings themselves are kept for reuse — zero churn). */
+  clear = (): void => {
+    this.head = 0;
+    this.count = 0;
+  };
+}
+
+/** Per-channel ring set, keyed by recorded channel id. */
+export type TrendRings = Readonly<Record<string, TrendRing>>;
+
+/** Fresh empty ring set (one ring per recorded channel). */
+export function createTrendRings(): TrendRings {
+  const rings: Record<string, TrendRing> = {};
+  for (const id of TREND_CHANNEL_IDS) rings[id] = new TrendRing();
+  return rings;
+}
+
+/**
+ * Fold one 1 Hz history frame into the rings: every recorded channel with a
+ * finite extractable value pushes `{tMs: state.timestamp, value}` in O(1);
+ * channels with a null/NaN value are left untouched. Eviction past
+ * TREND_RING_CAP is automatic (ring overwrite).
+ *
+ * Purity contract (MINOR-4, documented deliberately): `state` is treated as
+ * an IMMUTABLE snapshot and never mutated — the fold is a pure function of
+ * (rings, state). The rings themselves are append-only mutable buffers and
+ * are folded into IN PLACE; the same map is returned (identity-stable). The
+ * old contract ("returns a fresh map of fresh arrays") existed only to dodge
+ * mutation and is exactly what caused the 7.8 MB/min GC churn; the live
+ * recorder and its tests now rely on append semantics instead.
  */
 export function ingest(rings: TrendRings, state: SatelliteState): TrendRings {
   const tMs = state.timestamp;
-  const next: Record<string, StripSample[]> = {};
   for (const id of TREND_CHANNEL_IDS) {
-    const prev = rings[id] ?? [];
+    const ring = rings[id];
+    if (!ring) continue;
     const extract = EXTRACTORS[id];
     const value = extract ? extract(state) : null;
-    if (value === null || !Number.isFinite(value)) {
-      next[id] = prev as StripSample[];
-      continue;
-    }
-    const ring = [...prev, { tMs, value }];
-    next[id] = ring.length > TREND_RING_CAP ? ring.slice(ring.length - TREND_RING_CAP) : ring;
+    if (value === null || !Number.isFinite(value)) continue;
+    ring.push(tMs, value);
   }
-  return next;
+  return rings;
 }
 
 export interface TrendStats {
@@ -99,14 +175,19 @@ export interface TrendStats {
 }
 
 /**
- * Pure: min/max/avg over the trailing `windowS` seconds, anchored at the
- * NEWEST sample (same inclusive-right / exclusive-left edge semantics as
- * stripMath.selectWindowSamples so stats and the sweep agree).
+ * Pure: min/max/avg over the trailing `windowS` seconds of a materialized
+ * sample array, anchored at the NEWEST sample (same inclusive-right /
+ * exclusive-left edge semantics as stripMath.selectWindowSamples so stats
+ * and the sweep agree).
+ *
+ * NIT-9: `windowS <= 0` is clamped to the samples' FULL span — every
+ * retained sample counts (equivalent to "the whole ring"), not an empty or
+ * negative window.
  */
 export function stats(samples: readonly StripSample[], windowS: number): TrendStats {
   if (samples.length === 0) return { min: 0, max: 0, avg: 0, n: 0 };
   const rightEdge = samples[samples.length - 1].tMs;
-  const start = windowS > 0 ? rightEdge - windowS * 1000 : -Infinity;
+  const start = windowS > 0 ? rightEdge - windowS * 1000 : samples[0].tMs - 1;
   let min = Infinity;
   let max = -Infinity;
   let sum = 0;
@@ -143,8 +224,10 @@ type TrendListener = () => void;
  * tracks the twin's live/paused mode for the REC indicator.
  */
 export class TrendRecorder {
-  private rings: Record<string, StripSample[]> = emptyRings();
+  private rings: TrendRings = createTrendRings();
   private lastFrameTs: number | null = null;
+  /** Last-seen history array reference (MINOR-7 new-run detection). */
+  private lastHistory: readonly { state: SatelliteState }[] | null = null;
   private recording = false;
   private version = 0;
   private listeners = new Set<TrendListener>();
@@ -158,16 +241,27 @@ export class TrendRecorder {
       changed = true;
     }
     const h = snap.history;
+    const prevH = this.lastHistory;
+    this.lastHistory = h;
+    // MINOR-7 / A08-M3: new-run heuristic. state.timestamp is wall-clock and
+    // never rewinds, so the RELIABLE restart signal is the store replacing
+    // the history array with a SHORTER one (twinStore commits `history: []`
+    // on spacecraft/scenario restart; normal 1 Hz sliding at the 120-cap
+    // keeps the length constant, so this cannot false-positive on slides).
+    if (prevH !== null && h !== prevH && h.length < prevH.length) {
+      if (this.clearRings()) changed = true;
+    }
     if (h.length > 0) {
       const frame = h[h.length - 1];
       const ts = frame.state.timestamp;
       if (ts !== this.lastFrameTs) {
         if (this.lastFrameTs !== null && ts < this.lastFrameTs) {
-          // Mission restart: timestamps went backwards → fresh history.
-          this.rings = emptyRings();
+          // Safety net for pinned/deterministic clocks: timestamps went
+          // backwards → fresh history (wall-clock runs use the rule above).
+          this.clearRings();
         }
         this.lastFrameTs = ts;
-        this.rings = ingest(this.rings, frame.state);
+        ingest(this.rings, frame.state);
         changed = true;
       }
     }
@@ -175,6 +269,20 @@ export class TrendRecorder {
       this.version += 1;
       for (const l of [...this.listeners]) l();
     }
+  };
+
+  /** Clear every ring (+ re-arm the dedupe anchor). True if data was lost. */
+  private clearRings = (): boolean => {
+    let had = false;
+    for (const id of TREND_CHANNEL_IDS) {
+      const ring = this.rings[id];
+      if (ring && ring.count > 0) {
+        ring.clear();
+        had = true;
+      }
+    }
+    if (had) this.lastFrameTs = null;
+    return had;
   };
 
   /** Wire the twin feed exactly once (lazy-start guard for StrictMode). */
@@ -191,15 +299,45 @@ export class TrendRecorder {
     this.unsubscribeFeed = null;
   };
 
-  /** Copy of the channel's ring (mutation-safe: fresh array AND fresh
-   *  sample objects, so a chart consumer poking at a point can never
-   *  corrupt the recorded history). */
+  /**
+   * Materialized chronological copy of the channel's ring (mutation-safe:
+   * fresh array AND fresh sample objects, so a chart consumer poking at a
+   * point can never corrupt the recorded history). O(n) by design — the
+   * sweep needs a plain array; internal storage stays a ring.
+   */
   getSeries = (channelId: string): StripSample[] =>
-    (this.rings[channelId] ?? []).map((s) => ({ tMs: s.tMs, value: s.value }));
+    this.rings[channelId]?.toArray() ?? [];
 
-  /** Trailing-window stats for one channel. */
-  stats = (channelId: string, windowS: number): TrendStats =>
-    stats(this.rings[channelId] ?? [], windowS);
+  /**
+   * Trailing-window stats computed DIRECTLY over the ring (MINOR-4: no
+   * materialized copy). Walks newest→oldest and stops at the first sample
+   * outside the window — the ring is chronological.
+   *
+   * NIT-9: `windowS <= 0` clamps to the ring's full retained span (every
+   * sample counts).
+   */
+  stats = (channelId: string, windowS: number): TrendStats => {
+    const ring = this.rings[channelId];
+    if (!ring || ring.count === 0) return { min: 0, max: 0, avg: 0, n: 0 };
+    const rightEdge = ring.tArr[ring.indexAt(ring.count - 1)];
+    const start = windowS > 0 ? rightEdge - windowS * 1000 : Number.NEGATIVE_INFINITY;
+    let min = Infinity;
+    let max = -Infinity;
+    let sum = 0;
+    let n = 0;
+    for (let i = ring.count - 1; i >= 0; i--) {
+      const idx = ring.indexAt(i);
+      const t = ring.tArr[idx];
+      if (t <= start) break; // older samples are all outside the window too
+      const v = ring.vArr[idx];
+      if (v < min) min = v;
+      if (v > max) max = v;
+      sum += v;
+      n += 1;
+    }
+    if (n === 0) return { min: 0, max: 0, avg: 0, n: 0 };
+    return { min, max, avg: sum / n, n };
+  };
 
   /** True while the twin is live (drives the pulsing REC dot). */
   isRecording = (): boolean => this.recording;
@@ -214,10 +352,11 @@ export class TrendRecorder {
     };
   };
 
-  /** Clear all rings + dedupe state (mission restart / manual re-arm). */
+  /** Clear all rings + dedupe/run-detect state (mission restart / manual re-arm). */
   reset = (): void => {
-    this.rings = emptyRings();
+    for (const id of TREND_CHANNEL_IDS) this.rings[id]?.clear();
     this.lastFrameTs = null;
+    this.lastHistory = null;
     this.version += 1;
     for (const l of [...this.listeners]) l();
   };
@@ -232,10 +371,23 @@ export function getTrendRecorder(): TrendRecorder {
 }
 
 /**
- * Lazy arm + attach, called by `useTrendRecorder` (never at module import —
- * jsdom safety). twinStore is pulled in with a DYNAMIC import so pure tests
- * of this module never construct the store. Pass `subscribeToTwin` to inject
- * a fake feed (tests); production omits it.
+ * A08-M3 wiring point: explicit mission-reset signal for the store (spacecraft
+ * / scenario restart). Safe to call at any time, including before the
+ * recorder exists (a never-created recorder has no data to lose). Today the
+ * length-drop heuristic inside `ingestSnapshot` already catches twinStore
+ * restarts; this exists so the store can be wired directly without relying
+ * on snapshot shape details.
+ */
+export function noteMissionReset(): void {
+  singleton?.reset();
+}
+
+/**
+ * Lazy arm + attach, called by `useTrendRecorder`'s effect (never at module
+ * import — jsdom safety; never during render — MINOR-8). twinStore is pulled
+ * in with a DYNAMIC import so pure tests of this module never construct the
+ * store. Pass `subscribeToTwin` to inject a fake feed (tests); production
+ * omits it.
  */
 export function startTrendRecorder(subscribeToTwin?: TrendFeedSubscribe): TrendRecorder {
   const recorder = getTrendRecorder();

@@ -24,15 +24,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import {
   cascadeRect,
   windowManager,
+  DEFAULT_VIEWPORT,
   DESKS,
   type DeskName,
   type SnapLayoutPanelZone,
   type TileMode,
   type Viewport,
 } from '../../state/windowManager';
-import { PANEL_REGISTRY } from './panelRegistry';
+import { PANEL_REGISTRY, setActiveConsolePosition } from './panelRegistry';
 import { WindowFrame } from './WindowFrame';
 import {
+  cycleTileIndex,
   keymapFor,
   orderWindowsByZ,
   topmostWindowId,
@@ -109,8 +111,12 @@ const OPEN_BUTTONS: ReadonlyArray<{ label: string; panel: string }> = [
 ];
 
 const SAVE_DEBOUNCE_MS = 500;
-/** Fallback cascade viewport before the first ResizeObserver measure. */
-const MEASURE_FALLBACK: Viewport = { w: 1280, h: 720 };
+// n3 (A01 audit): the pre-measure fallback is the store's own
+// DEFAULT_VIEWPORT — one source of truth (was a divergent 1280×720 copy).
+
+/** m7 (A01 audit): keyboard-focus ring on the taskbar chrome buttons. */
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info';
 
 // ── W5: tiling + keyboard WM tables ────────────────────────────────────────
 
@@ -152,11 +158,24 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   className = '',
 }) => {
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  const [viewport, setViewport] = useState<Viewport>({ w: 0, h: 0 });
+  // m10 (A01 audit): seed the local viewport from the store (it already
+  // carries the last measured console size or DEFAULT_VIEWPORT) instead of
+  // 0×0, so first-paint frames snap against sane geometry.
+  const [viewport, setViewport] = useState<Viewport>(() =>
+    windowManager.getViewport(),
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [lastKeyAction, setLastKeyAction] = useState<WmKeyAction | null>(null);
-  const tileCycleIdx = useRef(0);
+  // n6 (A01 audit): press counter — press 0 lands on TILE_CYCLE[0] = grid.
+  const tilePresses = useRef(0);
+  // m7 (A01 audit): START-menu / HELP flyout containers for outside-click.
+  const startRef = useRef<HTMLDivElement | null>(null);
+  const helpRef = useRef<HTMLDivElement | null>(null);
+  // m5 (A01 audit): positionId as seen by the LATEST render, so the save
+  // effect's cleanup can tell "snap changed" from "console switched".
+  const renderPosRef = useRef(positionId);
+  renderPosRef.current = positionId;
 
   const snap = useSyncExternalStore(
     windowManager.subscribe,
@@ -181,6 +200,10 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     if (!el) return;
     const measure = (): void => {
       const vp: Viewport = { w: el.clientWidth, h: el.clientHeight };
+      // Ignore degenerate measurements (jsdom / collapsed canvas): the
+      // m10-seeded store viewport stays authoritative until a real size
+      // arrives, instead of being clobbered with 0×0.
+      if (vp.w <= 0 || vp.h <= 0) return;
       setViewport((prev) => (prev.w === vp.w && prev.h === vp.h ? prev : vp));
       windowManager.setViewport(vp);
     };
@@ -192,18 +215,24 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
 
   const seedDefaults = useCallback((): void => {
     const specs = DEFAULTS[positionId.toUpperCase()] ?? DEFAULTS['FLIGHT'];
+    // m4 (A01 audit): the hardcoded DEFAULTS rects assume a ≥1100×750
+    // canvas; on a measured (smaller) viewport they used to seed windows
+    // hanging off-screen. Clamp every rect into vp − 40 px of breathing
+    // room (never below a usable floor) before opening.
+    const vp = windowManager.getViewport();
+    const clampSize = (v: number, avail: number): number =>
+      Math.max(120, Math.min(v, avail));
     for (const spec of specs) {
       const def = PANEL_REGISTRY[spec.panel];
       if (!def) continue;
+      const w = clampSize(spec.w ?? def.size.w, vp.w - 40);
+      const h = clampSize(spec.h ?? def.size.h, vp.h - 40);
+      const x = Math.max(0, Math.min(spec.x, vp.w - w));
+      const y = Math.max(0, Math.min(spec.y, vp.h - h));
       windowManager.openWindow({
         panel: spec.panel,
         title: def.title,
-        rect: {
-          x: spec.x,
-          y: spec.y,
-          w: spec.w ?? def.size.w,
-          h: spec.h ?? def.size.h,
-        },
+        rect: { x, y, w, h },
       });
     }
   }, [positionId]);
@@ -213,6 +242,11 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   // MAIN desk — resetting first clears any stale windows AND desk stashes
   // left open by a previous console position (the store is a singleton).
   useEffect(() => {
+    // m9 (A01 audit): tell the panel registry which console is live so the
+    // telemetry-strips window resolves THIS position's roster. (MccWorkspace
+    // should call setActiveConsolePosition too on docked-mode switches —
+    // owned by another builder, wired by the orchestrator.)
+    setActiveConsolePosition(positionId);
     const restored = windowManager.loadFromStorage(positionId);
     if (!restored) {
       const vp = windowManager.getViewport();
@@ -226,9 +260,46 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
 
   // Debounced persistence of every layout mutation.
   useEffect(() => {
-    const t = window.setTimeout(() => windowManager.saveToStorage(positionId), SAVE_DEBOUNCE_MS);
-    return () => window.clearTimeout(t);
+    const captured = positionId;
+    const t = window.setTimeout(
+      () => windowManager.saveToStorage(captured),
+      SAVE_DEBOUNCE_MS,
+    );
+    return () => {
+      window.clearTimeout(t);
+      // m5 (A01 audit): if the CONSOLE POSITION changed before the debounce
+      // fired, the pending save would be silently dropped — flush it under
+      // the captured (old) key while the store still holds that console's
+      // layout (React runs every cleanup before the next commit's setups).
+      if (renderPosRef.current !== captured) {
+        windowManager.saveToStorage(captured);
+      }
+    };
   }, [snap, positionId]);
+
+  // m7 (A01 audit): START menu + HELP flyout — Escape closes both (focus
+  // stays where the browser put it), pointerdown outside closes both.
+  useEffect(() => {
+    if (!menuOpen && !helpOpen) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      setMenuOpen(false);
+      setHelpOpen(false);
+    };
+    const onDown = (e: PointerEvent): void => {
+      const t = e.target as Node | null;
+      if (t === null) return;
+      if (startRef.current?.contains(t) || helpRef.current?.contains(t)) return;
+      setMenuOpen(false);
+      setHelpOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [menuOpen, helpOpen]);
 
   // ── W5: tiling actions (START menu) ──────────────────────────────────────
   const runTile = useCallback((mode: TileMode): void => {
@@ -236,9 +307,12 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     setMenuOpen(false);
   }, []);
 
+  // n6 (A01 audit): the FIRST press now lands on TILE_CYCLE[0] = grid (the
+  // old pre-increment started on columns); index math is the tested pure
+  // cycleTileIndex helper.
   const cycleTile = useCallback((): void => {
-    tileCycleIdx.current = (tileCycleIdx.current + 1) % TILE_CYCLE.length;
-    runTile(TILE_CYCLE[tileCycleIdx.current]);
+    runTile(TILE_CYCLE[cycleTileIndex(tilePresses.current, TILE_CYCLE.length)]);
+    tilePresses.current += 1;
   }, [runTile]);
 
   // ── W5: global keyboard window-management ────────────────────────────────
@@ -302,12 +376,18 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   const openPanel = (panel: string): void => {
     const def = PANEL_REGISTRY[panel];
     if (!def) return;
-    const vp = viewport.w > 0 && viewport.h > 0 ? viewport : MEASURE_FALLBACK;
-    windowManager.openWindow({
+    const vp = viewport.w > 0 && viewport.h > 0 ? viewport : DEFAULT_VIEWPORT;
+    // A04 (M3/M4/m5): dedup — an already-open panel is focused/restored
+    // instead of duplicated (no double-speak tones / competing transcripts).
+    // `alreadyOpen` is the toast hook-up point for a future "already open"
+    // notice; the focus/raise is the immediate feedback.
+    const { alreadyOpen } = windowManager.openWindow({
       panel,
       title: def.title,
       rect: cascadeRect(windows, vp),
+      dedup: true,
     });
+    void alreadyOpen; // reserved: "already open" toast when the shell grows one
     setMenuOpen(false);
   };
 
@@ -361,7 +441,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
               aria-pressed={d === desk}
               title={`Switch to the ${d} desk`}
               onClick={() => switchToDesk(d)}
-              className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.15em] transition-colors ${
+              className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.15em] transition-colors ${FOCUS_RING} ${
                 d === desk
                   ? 'border-mcc-info bg-mcc-info text-mcc-void'
                   : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
@@ -375,13 +455,14 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
         <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
 
         {/* START-style panel menu */}
-        <div className="relative flex items-center">
+        <div ref={startRef} className="relative flex items-center">
           <button
             type="button"
             data-testid="wm-start"
             aria-expanded={menuOpen}
+            aria-controls="wm-start-menu"
             onClick={() => setMenuOpen((o) => !o)}
-            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${
+            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${FOCUS_RING} ${
               menuOpen
                 ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
                 : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
@@ -391,6 +472,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
           </button>
           {menuOpen && (
             <div
+              id="wm-start-menu"
               data-testid="wm-start-menu"
               className="mcc-panel absolute bottom-full left-0 mb-1 flex w-56 flex-col gap-1 p-2"
             >
@@ -484,20 +566,21 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
           type="button"
           data-testid="wm-reset-inline"
           onClick={resetLayout}
-          className="h-full shrink-0 rounded border border-mcc-line bg-mcc-panel2 px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-caution hover:text-mcc-text"
+          className={`h-full shrink-0 rounded border border-mcc-line bg-mcc-panel2 px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-caution hover:text-mcc-text ${FOCUS_RING}`}
         >
           RESET
         </button>
 
         {/* W5: keyboard-shortcut cheat sheet */}
-        <div className="relative flex shrink-0 items-center">
+        <div ref={helpRef} className="relative flex shrink-0 items-center">
           <button
             type="button"
             data-testid="wm-help"
             aria-expanded={helpOpen}
+            aria-controls="wm-help-flyout"
             aria-label="Window manager keyboard shortcuts"
             onClick={() => setHelpOpen((o) => !o)}
-            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${
+            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${FOCUS_RING} ${
               helpOpen
                 ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
                 : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
@@ -507,6 +590,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
           </button>
           {helpOpen && (
             <div
+              id="wm-help-flyout"
               data-testid="wm-help-flyout"
               className="mcc-panel absolute bottom-full right-0 mb-1 flex w-72 flex-col gap-0.5 p-2"
             >

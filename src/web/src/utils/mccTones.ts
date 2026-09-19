@@ -10,17 +10,35 @@
  *  - Module singleton with a LAZY AudioContext: browsers forbid audio until
  *    a user gesture, and jsdom (vitest) has no AudioContext at all. Both
  *    cases degrade to a safe no-op — every public method is total.
- *  - start/stop are idempotent per severity, so the React effect that drives
- *    this from alarm state can re-run freely at 10 Hz snapshot cadence.
- *  - Global mute short-circuits start() and kills any running pattern; the
- *    mute flag survives context failures (it is plain state).
+ *  - Consumers are REF-COUNTED per severity (A04 MAJOR-M4): a pattern stops
+ *    only when its LAST owner releases it, so one panel unmounting can never
+ *    silence another panel's live bells. The plain start/stop/stopAll API is
+ *    kept as a compat wrapper over a shared internal "legacy" owner.
+ *  - Global mute short-circuits scheduling and kills any running pattern;
+ *    the consumer bookkeeping survives the mute so unmuting re-arms exactly
+ *    the tones that still have live owners. The mute flag survives context
+ *    failures (it is plain state).
  *  - Subscribers get mute changes (bell-icon sync), same contract shape as
  *    utils/audioManager so panels can mirror it.
+ *
+ * A04 audit fixes (2026-09-19):
+ *  - BLOCKER-B1: fire() used to schedule oscillators on a possibly-SUSPENDED
+ *    AudioContext. A suspended context freezes currentTime, so every beat
+ *    stacked silent nodes at the same timestamp (unbounded graph growth) and
+ *    they all blasted at once on eventual resume. Now: beats are gated on
+ *    shouldSchedule(ctx.state); a non-running context gets a resume() poke
+ *    and the beat is SKIPPED (the interval retries next tick). A one-time
+ *    document pointerdown/keydown nudge (installed with the first pattern,
+ *    removed when the last one stops) satisfies the autoplay gesture
+ *    requirement. Oscillators disconnect themselves on `ended` (no leak).
  */
 
 export type AnnunciatorTone = 'critical' | 'caution';
 
 type MuteListener = (muted: boolean) => void;
+
+/** Opaque tone-consumer identity (a mounted panel instance passes a ref). */
+export type ToneOwner = object;
 
 interface TonePattern {
   /** Oscillator frequencies cycled per beat (Hz). */
@@ -38,12 +56,29 @@ const PATTERNS: Record<AnnunciatorTone, TonePattern> = {
   caution: { freqs: [520], beatMs: 260, gapMs: 740, gain: 0.05 },
 };
 
+/**
+ * A04 BLOCKER-B1 pure scheduling gate: a beat may only be scheduled when the
+ * AudioContext clock is actually advancing. 'suspended' (autoplay policy) and
+ * 'closed' (torn-down tab) both freeze/lose currentTime — scheduling against
+ * them stacks silent nodes that all fire at once later. Extracted so the
+ * decision is unit-testable without WebAudio (jsdom has none).
+ */
+export function shouldSchedule(ctxState: AudioContextState): boolean {
+  return ctxState === 'running';
+}
+
 class MccTones {
   /** undefined = never attempted; null = attempted and unavailable. */
   private ctx: AudioContext | null | undefined = undefined;
   private timers = new Map<AnnunciatorTone, ReturnType<typeof setInterval>>();
+  /** A04 M4: tone → live consumers. A pattern runs iff its set is non-empty. */
+  private consumers = new Map<AnnunciatorTone, Set<ToneOwner>>();
   private muted = false;
   private listeners = new Set<MuteListener>();
+  /** A04 B1: gesture nudge installed while at least one pattern is live. */
+  private unlockHandler: (() => void) | null = null;
+  /** Shared owner behind the legacy start/stop/stopAll compat wrappers. */
+  private static readonly LEGACY: ToneOwner = { legacyAnnunciator: true };
 
   // ── context lifecycle ─────────────────────────────────────────────────────
   /** Lazily create (and best-effort resume) the shared AudioContext.
@@ -74,6 +109,29 @@ class MccTones {
     }
   }
 
+  // ── A04 B1: autoplay gesture nudge ───────────────────────────────────────
+  /** Register the one-time pointerdown/keydown resume nudge (idempotent). */
+  private ensureUnlockNudge(): void {
+    if (this.unlockHandler !== null || typeof document === 'undefined') return;
+    const handler = (): void => {
+      const c = this.ctx;
+      if (c && c.state !== 'running') void c.resume().catch(() => undefined);
+    };
+    this.unlockHandler = handler;
+    document.addEventListener('pointerdown', handler, { passive: true });
+    document.addEventListener('keydown', handler, { passive: true });
+  }
+
+  /** Drop the nudge once no pattern needs audio any more. */
+  private removeUnlockNudge(): void {
+    if (this.unlockHandler === null) return;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('pointerdown', this.unlockHandler);
+      document.removeEventListener('keydown', this.unlockHandler);
+    }
+    this.unlockHandler = null;
+  }
+
   // ── pattern engine ────────────────────────────────────────────────────────
   /** Schedule one oscillator burst at ctx.currentTime. Fire-and-forget. */
   private burst(ctx: AudioContext, p: TonePattern, freq: number): void {
@@ -88,6 +146,12 @@ class MccTones {
       env.gain.exponentialRampToValueAtTime(p.gain, t0 + 0.012);
       env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       osc.connect(env).connect(ctx.destination);
+      // A04 B1: self-dispose the beat's nodes once the stop is processed —
+      // without this every burst leaked an oscillator+gain pair on the graph.
+      osc.onended = () => {
+        osc.disconnect();
+        env.disconnect();
+      };
       osc.start(t0);
       osc.stop(t0 + dur + 0.02);
     } catch {
@@ -95,8 +159,8 @@ class MccTones {
     }
   }
 
-  /** Start (or keep) the looping pattern for a severity. Idempotent. */
-  start(tone: AnnunciatorTone): void {
+  /** Real engine: start (or keep) the looping pattern for a severity. */
+  private startTone(tone: AnnunciatorTone): void {
     if (this.muted) return;
     if (this.timers.has(tone)) return;
     const ctx = this.ensureCtx();
@@ -106,26 +170,76 @@ class MccTones {
     const fire = () => {
       const c = this.ctx;
       if (!c) return;
+      if (!shouldSchedule(c.state)) {
+        // A04 B1: frozen/closed clock — poke resume and SKIP this beat (no
+        // node stacking). The interval retries on the next tick, and the
+        // document gesture nudge covers the autoplay-policy case.
+        void c.resume().catch(() => undefined);
+        return;
+      }
       this.burst(c, p, p.freqs[beat % p.freqs.length]);
       beat += 1;
     };
     fire(); // immediate first chirp — no dead beat at pattern start
     this.timers.set(tone, setInterval(fire, p.beatMs + p.gapMs));
+    this.ensureUnlockNudge();
   }
 
-  /** Stop the pattern for a severity. Idempotent. */
-  stop(tone: AnnunciatorTone): void {
+  /** Real engine: clear the pattern timer for a severity (idempotent). */
+  private stopTone(tone: AnnunciatorTone): void {
     const timer = this.timers.get(tone);
     if (timer !== undefined) {
       clearInterval(timer);
       this.timers.delete(tone);
     }
+    if (this.timers.size === 0) this.removeUnlockNudge();
   }
 
-  /** Silence everything (ACK press, unmount, mute). */
+  // ── ref-counted consumer API (A04 M4; the panel-facing shape) ────────────
+  /** Register `owner` as wanting `tone` audible. Starts the pattern when it
+   *  is the owner that needs it (idempotent per owner). */
+  acquire(owner: ToneOwner, tone: AnnunciatorTone): void {
+    let set = this.consumers.get(tone);
+    if (!set) {
+      set = new Set();
+      this.consumers.set(tone, set);
+    }
+    const firstConsumer = set.size === 0 && !set.has(owner);
+    set.add(owner);
+    if (firstConsumer) this.startTone(tone);
+  }
+
+  /** Retire `owner`'s interest in `tone` (all tones when `tone` omitted).
+   *  The pattern only stops when the LAST consumer releases. */
+  release(owner: ToneOwner, tone?: AnnunciatorTone): void {
+    const tones: AnnunciatorTone[] = tone ? [tone] : ['critical', 'caution'];
+    for (const t of tones) {
+      const set = this.consumers.get(t);
+      if (!set || !set.has(owner)) continue;
+      set.delete(owner);
+      if (set.size === 0) this.stopTone(t);
+    }
+  }
+
+  /** Live consumer count for a tone (diagnostics/tests). */
+  consumerCount(tone: AnnunciatorTone): number {
+    return this.consumers.get(tone)?.size ?? 0;
+  }
+
+  // ── legacy compat wrappers (pre-M4 call sites) ───────────────────────────
+  /** Start (or keep) the looping pattern for a severity. Idempotent. */
+  start(tone: AnnunciatorTone): void {
+    this.acquire(MccTones.LEGACY, tone);
+  }
+
+  /** Stop the legacy interest in a severity. Idempotent. */
+  stop(tone: AnnunciatorTone): void {
+    this.release(MccTones.LEGACY, tone);
+  }
+
+  /** Silence the legacy interest everywhere (ACK press, mute). */
   stopAll(): void {
-    this.stop('critical');
-    this.stop('caution');
+    this.release(MccTones.LEGACY);
   }
 
   /** True while a pattern is audibly looping (tests/diagnostics). */
@@ -141,7 +255,16 @@ class MccTones {
   setMuted(next: boolean): void {
     if (this.muted === next) return;
     this.muted = next;
-    if (next) this.stopAll();
+    if (next) {
+      // Silence every live pattern regardless of consumers; the consumer
+      // sets survive so unmute below re-arms exactly the live tones.
+      this.stopTone('critical');
+      this.stopTone('caution');
+    } else {
+      for (const [tone, set] of this.consumers) {
+        if (set.size > 0) this.startTone(tone);
+      }
+    }
     for (const l of this.listeners) l(next);
   }
 

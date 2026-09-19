@@ -193,11 +193,31 @@ export function formatAlarmTPlus(alarm: AlarmItem, epochMs: number): string {
  * Mission epoch for the T+ clock: earliest active-or-not alarm timestamp seen,
  * i.e. the first alarm of the current run anchors T+00:00:00. Returns the
  * smaller of the two candidates so a caller-held previous value stays sticky
- * (the epoch must not drift forward as old alarms clear).
+ * while alarms remain (the epoch must not drift forward as old alarms clear).
+ *
+ * A04 MINOR-m3: once the list EMPTIES the epoch is RELEASED (null), so the
+ * next run's first alarm re-anchors at its own timestamp instead of inheriting
+ * a stale T+ from a mission that is over.
  */
 export function missionEpochFor(alarms: AlarmItem[], previousEpochMs: number | null): number | null {
-  if (alarms.length === 0) return previousEpochMs;
+  if (alarms.length === 0) return null;
   let min = previousEpochMs ?? Number.POSITIVE_INFINITY;
   for (const a of alarms) if (a.timestamp < min) min = a.timestamp;
   return Number.isFinite(min) ? min : null;
 }
+
+/*
+ * ── DOCUMENTED DEBT (A04 MAJOR-M6, 2026-09-19) ──────────────────────────────
+ * Alarms never reach `cleared` after the underlying fault recovers: the
+ * engine gap is in sim/physicsEngine.ts, which is FROZEN for this fleet round
+ * (owned by another builder), so its FDIR latch has no recovery path — once
+ * raised, an alarm stays active until the run resets. Consequences:
+ *   - the STEADY → OFF (fault recovered) leg of the lamp state machine is
+ *     only reachable via scenario reset today, not via live recovery;
+ *   - the T+ epoch re-anchor above therefore fires on run reset, not on
+ *     natural alarm-list drain.
+ * This module is CORRECT AS WRITTEN (the `cleared` flag is honoured
+ * everywhere); the fix belongs in the engine: clear an alarm once its fault
+ * condition stays below threshold for N consecutive ticks. Deliberately NOT
+ * worked around here — no behavior change; tracked for the next fleet round.
+ */

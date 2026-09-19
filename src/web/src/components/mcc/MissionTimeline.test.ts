@@ -8,14 +8,34 @@
  *   - seekTargetFromClick   (clicked MET time → SEEK frame index or honest
  *                            OUT_OF_BUFFER — the never-fake-seek contract)
  * plus the x→t inverse used by the axis handler.
+ *
+ * W6C (2026-09-19): extended with the pure REV-lane math behind the fifth
+ * lane — buildRevSegments() revolution-boundary detection on synthetic
+ * sinusoidal ground tracks (same repo convention: logic tests, no render).
+ *
+ * A03 audit (2026-09-19, b04): extended with the MAJOR-3 axis-unification
+ * helpers (resolveLiftoffEpochMs / twinAxisOffsetSec / axisToTwinSec /
+ * twinSecToAxis — the clock-MET ↔ twin-seconds click conversion), the
+ * NIT-10 laneY unknown-lane failure mode and the NIT-11 padded tick labels.
  */
 import { describe, it, expect } from 'vitest';
+import type { GroundTrackSample } from '../../utils/passLut';
 import {
+  axisToTwinSec,
+  buildRevSegments,
+  laneY,
   nearestHistoryIndex,
+  resolveLiftoffEpochMs,
   seekTargetFromClick,
+  twinAxisOffsetSec,
+  twinSecToAxis,
   xToTime,
   timeToX,
   formatMetClock,
+  formatTickLabel,
+  LANE_ORDER,
+  LANE_ORDER_WITH_REV,
+  type TimelineLane,
 } from './timelineMath';
 
 // ── fixtures ────────────────────────────────────────────────────────────────
@@ -193,5 +213,274 @@ describe('xToTime / formatMetClock (axis handler support)', () => {
     expect(formatMetClock(150)).toBe('T+00:02:30');
     expect(formatMetClock(3_723)).toBe('T+01:02:03');
     expect(formatMetClock(-900)).toBe('T-00:15:00');
+  });
+});
+
+// ── W6C: buildRevSegments (REV lane — one bar per orbital revolution) ───────
+
+const MET0_MS = 1_758_000_000_000; // arbitrary fixed liftoff epoch ms
+const ORBIT_S = 5_700; // 95-min LEO period
+const SPR = 120; // samples per revolution (1 Hz-ish dense sampling)
+
+/**
+ * Synthetic sinusoidal sub-satellite track: lat = 53°·sin(2π·t/T), i.e. an
+ * inclined LEO ground track with EXACTLY one ascending equator crossing per
+ * period. Samples land on multiples of T/SPR; lat is clamped to exact 0 at
+ * the nodes so floating-point sin() noise can't fake or hide a boundary.
+ */
+function sinusTrack(
+  revs: number,
+  opts: { startMs?: number; lonWrapNoise?: boolean } = {},
+): GroundTrackSample[] {
+  const startMs = opts.startMs ?? MET0_MS;
+  const dtMs = (ORBIT_S * 1000) / SPR;
+  const n = Math.round(revs * SPR) + 1;
+  return Array.from({ length: n }, (_, i) => {
+    let lat = 53 * Math.sin((2 * Math.PI * i) / SPR);
+    if (Math.abs(lat) < 1e-9) lat = 0;
+    const lonDeg = opts.lonWrapNoise
+      ? i % 2 === 0
+        ? 179.9
+        : -179.9 // ±359.8° sample-to-sample jumps: antimeridian/polar chaos
+      : ((i * 7.3) % 360) - 180;
+    return { tMs: startMs + i * dtMs, latDeg: lat, lonDeg };
+  });
+}
+
+const revs = (track: GroundTrackSample[]) => buildRevSegments(track, MET0_MS);
+
+describe('buildRevSegments (W6C REV lane)', () => {
+  it('splits a 3-revolution sinusoidal track into exactly 3 segments', () => {
+    const segs = revs(sinusTrack(3));
+    expect(segs).toHaveLength(3);
+    expect(segs.map((s) => s.label)).toEqual(['REV 1', 'REV 2', 'REV 3']);
+    expect(segs.map((s) => s.id)).toEqual(['rev-1', 'rev-2', 'rev-3']);
+    for (const s of segs) {
+      expect(s.lane).toBe('REV');
+      expect(s.kind).toBe('rev');
+      expect(s.endS).not.toBeNull();
+    }
+  });
+
+  it('maps tMs onto signed MET seconds relative to met0Ms (like other lanes)', () => {
+    const segs = revs(sinusTrack(3));
+    expect(segs[0]?.startS).toBe(0);
+    expect(segs[0]?.endS).toBe(5_700);
+    expect(segs[1]?.startS).toBe(5_700);
+    expect(segs[1]?.endS).toBe(11_400);
+    expect(segs[2]?.startS).toBe(11_400);
+    expect(segs[2]?.endS).toBe(17_100);
+  });
+
+  it('interpolates the boundary between the bracketing samples (lat = 0)', () => {
+    const track: GroundTrackSample[] = [
+      { tMs: 0, latDeg: -30, lonDeg: 10 },
+      { tMs: 1_000, latDeg: 30, lonDeg: 9 },
+    ];
+    const segs = buildRevSegments(track, 0);
+    // Crossing lands at t=500 ms; the 500 ms tail is a partial REV 2.
+    expect(segs).toHaveLength(2);
+    expect(segs[0]).toMatchObject({ startS: 0, endS: 0.5, label: 'REV 1' });
+    expect(segs[1]).toMatchObject({ startS: 0.5, endS: 1, label: 'REV 2' });
+  });
+
+  it('is ordered, contiguous and never overlapping across 5 revolutions', () => {
+    const segs = revs(sinusTrack(5));
+    expect(segs.length).toBeGreaterThanOrEqual(5);
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i]!;
+      expect((s.endS ?? s.startS)).toBeGreaterThan(s.startS);
+      if (i > 0) {
+        const prev = segs[i - 1]!;
+        expect(s.startS).toBeGreaterThanOrEqual(prev.startS);
+        expect(s.startS).toBe(prev.endS); // contiguous: next rev starts where this ends
+      }
+    }
+  });
+
+  it('keeps a trailing partial revolution as its own segment', () => {
+    const segs = revs(sinusTrack(2.5));
+    expect(segs).toHaveLength(3);
+    expect(segs[2]?.label).toBe('REV 3');
+    expect(segs[2]?.startS).toBe(11_400);
+    expect(segs[2]?.endS).toBe(14_250); // half a period of real, unfinished coverage
+  });
+
+  it('ignores antimeridian/polar longitude wrap noise (lat-only detection)', () => {
+    // Same 3-rev track, but lonDeg flips ±179.9° every sample: a wrap-jump
+    // detector would explode into dozens of false "revolutions".
+    const segs = revs(sinusTrack(3, { lonWrapNoise: true }));
+    expect(segs).toHaveLength(3);
+    expect(segs.map((s) => s.endS)).toEqual([5_700, 11_400, 17_100]);
+  });
+
+  it('returns [] for empty or single-sample input', () => {
+    expect(revs([])).toEqual([]);
+    expect(revs([{ tMs: MET0_MS, latDeg: 0, lonDeg: 0 }])).toEqual([]);
+  });
+
+  it('returns [] when met0Ms is non-finite (no honest placement exists)', () => {
+    const track = sinusTrack(2);
+    expect(buildRevSegments(track, Number.NaN)).toEqual([]);
+    expect(buildRevSegments(track, Number.POSITIVE_INFINITY)).toEqual([]);
+  });
+
+  it('drops non-finite samples and sorts unsorted input', () => {
+    const track = sinusTrack(3);
+    const dirty: GroundTrackSample[] = [
+      { tMs: MET0_MS + 123_456, latDeg: Number.NaN, lonDeg: 0 },
+      { tMs: Number.NaN, latDeg: 12, lonDeg: 0 },
+      ...track.slice().reverse(), // descending order
+    ];
+    expect(buildRevSegments(dirty, MET0_MS)).toEqual(revs(track));
+  });
+
+  it('treats a never-crossing (all-northern) track as one open revolution', () => {
+    const track = sinusTrack(2).map((s) => ({ ...s, latDeg: Math.abs(s.latDeg) + 5 }));
+    const segs = revs(track);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]).toMatchObject({ startS: 0, endS: 2 * ORBIT_S, label: 'REV 1' });
+  });
+
+  it('supports pre-liftoff tracks (negative MET seconds)', () => {
+    const track = sinusTrack(2, { startMs: MET0_MS - 2 * ORBIT_S * 1000 });
+    const segs = revs(track);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]?.startS).toBe(-11_400);
+    expect(segs[1]?.endS).toBe(0);
+  });
+
+  it('keeps the base LANE_ORDER 4-lane and appends REV only in the WITH_REV order', () => {
+    expect(LANE_ORDER).toEqual(['LAUNCH', 'LEOP', 'OPS', 'GS']);
+    expect(LANE_ORDER_WITH_REV).toEqual(['LAUNCH', 'LEOP', 'OPS', 'GS', 'REV']);
+  });
+});
+
+// ── A03 MAJOR-3: axis unification — clock-MET ↔ twin-seconds ────────────────
+
+const TWIN_START = 1_000_000; // twin boot epoch ms
+const LIFTOFF = 1_600_000; // clock liftoff epoch ms (600 s after twin start)
+
+describe('resolveLiftoffEpochMs (single axis anchor)', () => {
+  it('cold clock (no liftoff armed) falls back to the twin-start epoch', () => {
+    expect(
+      resolveLiftoffEpochMs(
+        { liftoffAtMs: null, liftoffReached: false, holdOffsetS: 0 },
+        TWIN_START,
+      ),
+    ).toBe(TWIN_START);
+    expect(
+      resolveLiftoffEpochMs(
+        { liftoffAtMs: Number.NaN, liftoffReached: false, holdOffsetS: 30 },
+        TWIN_START,
+      ),
+    ).toBe(TWIN_START);
+  });
+
+  it('pre-rollover: planned liftoff shifted by COMPLETED holds', () => {
+    expect(
+      resolveLiftoffEpochMs(
+        { liftoffAtMs: LIFTOFF, liftoffReached: false, holdOffsetS: 45 },
+        TWIN_START,
+      ),
+    ).toBe(LIFTOFF + 45_000);
+  });
+
+  it('post-rollover: actual liftoff used RAW — post-liftoff holdOffsetS must NOT shift it', () => {
+    // The rollover/markLiftoff pins liftoffAtMs to the actual instant; any
+    // holdOffsetS visible afterwards is POST-liftoff hold time.
+    expect(
+      resolveLiftoffEpochMs(
+        { liftoffAtMs: LIFTOFF, liftoffReached: true, holdOffsetS: 120 },
+        TWIN_START,
+      ),
+    ).toBe(LIFTOFF);
+  });
+});
+
+describe('twinAxisOffsetSec / axisToTwinSec / twinSecToAxis (click conversion)', () => {
+  it('offset is the wall gap between axis anchor and twin start', () => {
+    expect(twinAxisOffsetSec(LIFTOFF, TWIN_START)).toBe(600);
+  });
+
+  it('non-finite epochs degrade to identity (axis already twin time)', () => {
+    expect(twinAxisOffsetSec(Number.NaN, TWIN_START)).toBe(0);
+    expect(twinAxisOffsetSec(LIFTOFF, Number.POSITIVE_INFINITY)).toBe(0);
+    expect(axisToTwinSec(42, Number.NaN, TWIN_START)).toBe(42);
+  });
+
+  it('axis click → twin seconds → seekTargetFromClick lands the right frame', () => {
+    // History is twin-time frames T+100s…T+219s; the axis is anchored at
+    // liftoff = twin start + 600 s. Clicking axis T-450 (= twin 150 s)
+    // must land on the twin-150 frame, index 50.
+    const h = frames(100, 120);
+    const twinS = axisToTwinSec(-450, LIFTOFF, TWIN_START);
+    expect(twinS).toBe(150);
+    expect(seekTargetFromClick(twinS, h)).toMatchObject({
+      outcome: 'SEEK',
+      index: 50,
+      snappedMs: 150_000,
+    });
+    // …and the landed frame reads back as axis T-450 for the flash chip.
+    expect(twinSecToAxis(150, LIFTOFF, TWIN_START)).toBe(-450);
+  });
+
+  it('a pre-liftoff click beyond the live edge is OUT_OF_BUFFER, not a clamp-seek', () => {
+    // Buffer ends at twin T+219s; axis 0 (liftoff, 600 s of twin time away
+    // from start) converts to twin 600 — strictly past the newest frame.
+    const h = frames(100, 120);
+    const r = seekTargetFromClick(axisToTwinSec(0, LIFTOFF, TWIN_START), h);
+    expect(r).toMatchObject({ outcome: 'OUT_OF_BUFFER', index: -1 });
+  });
+
+  it('cold-clock identity: axis time IS twin time (offset 0)', () => {
+    const h = frames(10, 120);
+    const twinS = axisToTwinSec(64, TWIN_START, TWIN_START);
+    expect(twinS).toBe(64);
+    expect(seekTargetFromClick(twinS, h)).toMatchObject({ outcome: 'SEEK', index: 54 });
+  });
+
+  it('non-finite click time stays NaN (seekTargetFromClick guards it)', () => {
+    expect(axisToTwinSec(Number.NaN, LIFTOFF, TWIN_START)).toBeNaN();
+    expect(seekTargetFromClick(axisToTwinSec(Number.NaN, LIFTOFF, TWIN_START), frames(0, 5)).outcome).toBe(
+      'OUT_OF_BUFFER',
+    );
+  });
+
+  it('round-trips axis → twin → axis across the buffer', () => {
+    for (const t of [-600, -300.5, 0, 137.25, 4300]) {
+      expect(twinSecToAxis(axisToTwinSec(t, LIFTOFF, TWIN_START), LIFTOFF, TWIN_START)).toBeCloseTo(
+        t,
+        9,
+      );
+    }
+  });
+});
+
+// ── A03 NIT-10: laneY failure mode ──────────────────────────────────────────
+
+describe('laneY (NIT-10: unknown lanes fail loudly)', () => {
+  it('centres the four base lanes (unchanged geometry)', () => {
+    expect(laneY('LAUNCH', 120)).toBe(15);
+    expect(laneY('LEOP', 120)).toBe(45);
+    expect(laneY('OPS', 120)).toBe(75);
+    expect(laneY('GS', 120)).toBe(105);
+  });
+
+  it('returns -1 (not the LAUNCH row) for lanes outside the base stack', () => {
+    expect(laneY('REV', 120)).toBe(-1); // opt-in lane is NOT in the 4-stack
+    expect(laneY('NOPE' as TimelineLane, 120)).toBe(-1); // future junk
+  });
+});
+
+// ── A03 NIT-11: padded tick labels ──────────────────────────────────────────
+
+describe('formatTickLabel (NIT-11: 2-digit hours)', () => {
+  it('pads the hour to match the formatMetClock style', () => {
+    expect(formatTickLabel(-900)).toBe('T-00:15');
+    expect(formatTickLabel(-60)).toBe('T-00:01');
+    expect(formatTickLabel(0)).toBe('TLO');
+    expect(formatTickLabel(3600)).toBe('T+01:00');
+    expect(formatTickLabel(43200)).toBe('T+12:00'); // wide hours unchanged
   });
 });

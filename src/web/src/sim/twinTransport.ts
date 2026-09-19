@@ -333,8 +333,24 @@ export class MainThreadTwinTransport implements TwinTransport {
         const now = Date.now();
         const dt = Math.min(1, Math.max(0, (now - this.lastTickWallMs) / 1000));
         this.lastTickWallMs = now;
-        const state = this.twin.update(dt);
-        this.emit(state, now);
+        // M1 (audit A08): update() RETURNS the engine's live mutable state
+        // (physicsEngine.ts:1028 `return this.state`). Emitting that reference
+        // aliased every snapshot to one object — twinStore history frames all
+        // mutated together and the useSyncExternalStore identity contract
+        // (twinStore.ts:66 "fresh identity per tick") was broken. Advance the
+        // twin, then emit getStateForRender() (physicsEngine.ts:1130): the
+        // sanctioned 10 Hz render clone — fresh top-level object plus fresh
+        // copies of every nested object/array the engine mutates in place
+        // (attitude + ratesDegS/targetQuat/estimatedQuat, battery + cells[],
+        // reactionWheels[], magnetorquers[], starTrackers[] + quaternion,
+        // thermalNodes[], solarArrays[], groundStations[],
+        // activeGroundStation, spaceWeather, propulsion, rf). spacecraftModel
+        // is only ever REPLACED (setSpacecraftModel builds a new state),
+        // never mutated, so sharing its reference is safe. Much cheaper than
+        // the worker path's structuredClone and mutation-proof for every
+        // render-relevant field.
+        this.twin.update(dt);
+        this.emit(this.twin.getStateForRender(), now);
       }, 100);
     }
   }
@@ -429,6 +445,21 @@ export class AutoTwinTransport implements TwinTransport {
   private impl: TwinTransport;
   private implMode: 'worker' | 'main';
   private mutations: Mutation[] = [];
+  /** N3 (audit A08): count of mutations replayed at the last failover; -1
+   *  while still on the worker (the live list length is reported instead). */
+  private mutationsReplayed = -1;
+  /** N3 (audit A08): bound the worker-window mutation log. A long-lived
+   *  worker session under heavy fault drilling would otherwise grow it
+   *  without limit; oldest entries fall off (same policy as the store's
+   *  mission journal), so a late failover degrades to replaying the most
+   *  recent MUTATIONS_CAP mutations instead of leaking unboundedly. */
+  private static readonly MUTATIONS_CAP = 500;
+  private recordMutation = (m: Mutation): void => {
+    this.mutations.push(m);
+    if (this.mutations.length > AutoTwinTransport.MUTATIONS_CAP) {
+      this.mutations = this.mutations.slice(this.mutations.length - AutoTwinTransport.MUTATIONS_CAP);
+    }
+  };
   private listeners = new Set<SnapshotListener>();
   private tickerWanted = false;
 
@@ -438,7 +469,7 @@ export class AutoTwinTransport implements TwinTransport {
       // Construction can throw (CSP blocking workers, exotic embedders) — that
       // is a spawn failure and must degrade, not crash the console.
       try {
-        client = new WorkerClient((reason) => this.failover(reason), (m) => this.mutations.push(m));
+        client = new WorkerClient((reason) => this.failover(reason), (m) => this.recordMutation(m));
       } catch (e) {
         console.warn(
           `[OrbitDeck] physics worker spawn failed (${e instanceof Error ? e.message : String(e)}) — using the main-thread twin.`
@@ -476,9 +507,10 @@ export class AutoTwinTransport implements TwinTransport {
     return this.impl;
   }
 
-  /** Failover bookkeeping for tests: mutations recorded while on the worker. */
+  /** Failover bookkeeping for tests: mutations recorded while on the worker;
+   *  after a failover the replayed count (N3 clears the live list post-replay). */
   get replayedMutationCount(): number {
-    return this.mutations.length;
+    return this.mutationsReplayed >= 0 ? this.mutationsReplayed : this.mutations.length;
   }
 
   onSnapshot(listener: SnapshotListener): () => void {
@@ -497,18 +529,28 @@ export class AutoTwinTransport implements TwinTransport {
     const fallback = new MainThreadTwinTransport();
     this.impl = fallback;
     this.implMode = 'main';
+    // N1 (audit A08): register the snapshot forwarder BEFORE the replay
+    // loops. MainThreadTwinTransport.executeCommand emits its post-mutation
+    // snapshot synchronously inside its async body, so with the old ordering
+    // (register after the loops) every replayed command's snapshot was
+    // dropped — the replay window's state changes never reached consumers.
+    // Registering first keeps them in the stream.
+    fallback.onSnapshot((snap) => {
+      for (const l of this.listeners) l(snap);
+    });
     // Replay the mutation history recorded by the dead worker's client, then
     // re-run commands that were awaiting a result (best effort).
     for (const m of this.mutations) fallback.applyMutation(m);
+    // N3 (audit A08): the replay list is single-use — record the replayed
+    // count for introspection, then release the array (bounded memory; the
+    // fallback twin is the live source from here on).
+    this.mutationsReplayed = this.mutations.length;
+    this.mutations = [];
     for (const cmd of pending) {
       void fallback.executeCommand(
         cmd.args[0] as string, cmd.args[1] as Record<string, unknown>
       ).then(cmd.resolve, cmd.reject);
     }
-    // Forward future snapshots from the fallback.
-    fallback.onSnapshot((snap) => {
-      for (const l of this.listeners) l(snap);
-    });
     if (this.tickerWanted) fallback.startTicker();
     // One immediate snapshot so consumers re-sync from the fallback twin now.
     fallback.requestSnapshot();

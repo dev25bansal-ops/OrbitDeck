@@ -143,15 +143,27 @@ export function App() {
       return 'FLIGHT';
     }
   });
-  // M11 NIT-5: round-trip the deep link — keep `?console=<lowercase>` in the
-  // URL bar in sync with the live desk selection (replaceState: no history
-  // entry, no navigation), so a reload re-opens the same console.
+  // M11 NIT-5 / A02 MAJOR-1: round-trip the deep link — keep BOTH `?view=` and
+  // `?console=` in the URL bar in sync with the live selection (replaceState:
+  // no history entry, no navigation), so a reload re-opens the same screen.
+  // A02 MINOR-2: the console param only means anything in MCC mode, so it is
+  // written solely while viewMode === 'mcc' (and dropped otherwise); `view`
+  // is omitted for the default 3D twin to keep the plain URL clean.
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const want = consolePosition.toLowerCase();
-      if (params.get('console') === want) return;
-      params.set('console', want);
+      const wantView = viewMode === '3d' ? '' : viewMode;
+      const wantConsole = viewMode === 'mcc' ? consolePosition.toLowerCase() : '';
+      if (
+        (params.get('view') ?? '') === wantView &&
+        (params.get('console') ?? '') === wantConsole
+      ) {
+        return;
+      }
+      if (wantView) params.set('view', wantView);
+      else params.delete('view');
+      if (wantConsole) params.set('console', wantConsole);
+      else params.delete('console');
       const qs = params.toString();
       window.history.replaceState(
         null,
@@ -161,7 +173,7 @@ export function App() {
     } catch {
       /* jsdom/private mode — URL sync is best-effort */
     }
-  }, [consolePosition]);
+  }, [viewMode, consolePosition]);
   // L-8 fix: subscribe to the audio manager as the single source of truth for the
   // mute state. Both the header and the dashboard now read the same boolean.
   const [isAudioMuted, setIsAudioMuted] = useState(audioManager.getIsMuted());
@@ -186,8 +198,9 @@ export function App() {
   const [showAICoPilotModal, setShowAICoPilotModal] = useState(false);
   const [showCertModal, setShowCertModal] = useState(false);
   const [showCampaignModal, setShowCampaignModal] = useState(false);
-  const [missionClockUtc, setMissionClockUtc] = useState('');
-  const [missionClockIst, setMissionClockIst] = useState('');
+  // A02 MINOR-6: the 1 Hz UTC/IST wall clock moved INTO MissionHeader (its
+  // only consumer) — App no longer re-renders once per second just to repaint
+  // two header spans.
 
   // ENH-02: publish the resolved quality override for the perf gate when the
   // user explicitly forced a tier (?quality= / localStorage). The 3D viewer
@@ -208,15 +221,6 @@ export function App() {
     } catch {
       /* jsdom/private-mode — no override */
     }
-  }, []);
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      const now = new Date();
-      setMissionClockUtc(now.toUTCString().slice(17, 25) + ' UTC');
-      setMissionClockIst(now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST');
-    }, 1000);
-    return () => clearInterval(id);
   }, []);
 
   // A-01: telemetry store polling lifecycle. The 3D viewer used to setInterval
@@ -275,8 +279,6 @@ export function App() {
     <div className="flex flex-col h-screen w-screen bg-mcc-void text-mcc-text font-sans overflow-hidden">
       <MissionHeader
         satelliteState={satelliteState}
-        missionClockUtc={missionClockUtc}
-        missionClockIst={missionClockIst}
         viewMode={viewMode}
         setViewMode={setViewMode}
         isAudioMuted={isAudioMuted}

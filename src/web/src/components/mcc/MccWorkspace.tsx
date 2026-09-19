@@ -18,7 +18,8 @@
  * room's session_state_update events (useSeatOccupancy.ts); no room → every
  * seat honestly FREE, never a fabricated crew.
  */
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useRef, useState } from 'react';
+import { RouteErrorBoundary } from '../ErrorBoundary/RouteErrorBoundary';
 import {
   CONSOLE_POSITIONS,
   getConsolePosition,
@@ -30,6 +31,9 @@ import { ConsoleLayout } from './ConsoleLayout';
 import { LaunchSequencer } from './LaunchSequencer';
 import { GoNoGoPoll } from './GoNoGoPoll';
 import { MissionTimeline } from './MissionTimeline';
+import { useTwinSlice } from '../../state/twinStoreHooks';
+import { deriveTrackSamples } from '../../utils/mccTrack';
+import { setActiveConsolePosition } from './panelRegistry';
 
 // W4B: OS-like floating-window mode (draggable/snap/z-order + taskbar).
 // Lazy so the docked default pays nothing for the window chrome.
@@ -88,17 +92,58 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
   const active = getConsolePosition(position);
   // W5B: live crew roster — which console seats the multiplayer room occupies.
   const { seats, overflow, overflowCount } = useSeatOccupancy();
+  // B08 m9 handoff: DOCKED mode also drives the telemetry-strips roster so a
+  // seat switch updates windowed STRIPS panels without re-entering WINDOWS.
+  React.useEffect(() => {
+    setActiveConsolePosition(position);
+  }, [position]);
+  // W7 integration: feed the docked MissionTimeline a live ground track so the
+  // C03 REV lane lights up. ~1 Hz slice + 10 s memo (same discipline as the
+  // map tiles); SGP4 when the bus carries a TLE (mccTrack decides).
+  const trackState = useTwinSlice(
+    (s) => s.state,
+    (st) => `t${Math.floor(st.timestamp / 1000)}`,
+  );
+  const trackMemoKey = Math.floor(trackState.missionTimeSeconds / 10);
+  const trackSamples = React.useMemo(
+    () => deriveTrackSamples(trackState),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [trackMemoKey, trackState.spacecraftModel.id],
+  );
+  // A02 MINOR-5: proper tablist keyboard contract — ArrowLeft/ArrowRight move
+  // selection + focus with wrap-around (automatic activation: every tab switch
+  // dispatches onPosition, matching the click path).
+  const tablistRef = useRef<HTMLDivElement>(null);
+  const onTablistKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const ids = CONSOLE_POSITIONS.map((p) => p.id);
+    const current = Math.max(0, ids.indexOf(position));
+    const step = event.key === 'ArrowRight' ? 1 : ids.length - 1;
+    const next = ids[(current + step) % ids.length];
+    onPosition(next);
+    tablistRef.current
+      ?.querySelector<HTMLElement>(`[data-testid="console-tab-${next}"]`)
+      ?.focus();
+  };
   return (
     <main
       className={`flex-1 min-h-0 flex flex-col gap-2 p-3 ${className}`}
       data-testid="mcc-workspace"
     >
-      {/* Console position tab bar — real MCC desks, one click to switch seats */}
-      <div
-        role="tablist"
-        aria-label="Console position"
-        className="flex items-center gap-1 shrink-0 overflow-x-auto"
-      >
+      {/* Console position tab bar — real MCC desks, one click to switch seats.
+          A02 MINOR-5: the role="tablist" now contains ONLY the six tabs; the
+          crew overflow chip, the console status label and the WM-mode toggle
+          are siblings in the same bar (non-tab children inside a tablist
+          break the AT contract). */}
+      <div className="flex items-center gap-1 shrink-0">
+        <div
+          ref={tablistRef}
+          role="tablist"
+          aria-label="Console position"
+          onKeyDown={onTablistKeyDown}
+          className="flex items-center gap-1 min-w-0 overflow-x-auto"
+        >
         {CONSOLE_POSITIONS.map((p) => {
           const selected = p.id === position;
           const occ = seats[p.id];
@@ -117,6 +162,10 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
               key={p.id}
               role="tab"
               aria-selected={selected}
+              // A02 MINOR-5: point each tab at its ConsoleLayout panel id;
+              // in WINDOWS mode the docked panel is not mounted, so the
+              // relation is honestly withheld.
+              aria-controls={wmMode ? undefined : `mcc-console-${p.id}`}
               onClick={() => onPosition(p.id)}
               title={`${p.blurb} — ${seatTip}`}
               data-testid={`console-tab-${p.id}`}
@@ -146,11 +195,14 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             </button>
           );
         })}
+        </div>
         {/* W5B: crew members beyond the six consoles — "standing by" */}
         {overflowCount > 0 && (
           <span
             data-testid="seat-overflow-chip"
             title={`Standing by (no console): ${overflow.map(occupantLabel).join(', ')}`}
+            // A02 NIT: the bare "+n" glyph needs a spoken name.
+            aria-label={`${overflowCount} crew standing by without a console`}
             className="px-1.5 py-0.5 rounded-md border border-mcc-line bg-mcc-panel2 text-[10px] font-mono text-mcc-dim shrink-0"
           >
             +{overflowCount}
@@ -165,7 +217,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
           aria-pressed={wmMode}
           aria-label={wmMode ? 'Switch to docked console layout' : 'Switch to floating window layout'}
           data-testid="wm-mode-toggle"
-          title="Toggle between the fixed console grid and draggable, snappable MCC windows (layout saved per console position)"
+          title="Toggle between the fixed console grid and draggable, snappable MCC windows — layout saved per console position; mode is global"
           className={`px-3 py-1 rounded-lg border text-[11px] font-mono tracking-wider transition shrink-0 ${
             wmMode
               ? 'bg-mcc-info text-black border-mcc-info font-bold'
@@ -178,15 +230,27 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
 
       {wmMode ? (
         <div className="flex-1 min-h-0" data-testid="mcc-window-mode">
-          <React.Suspense
+          {/* A02 MAJOR-2 (MINOR-4): a rejected lazy import throws PAST the
+              Suspense fallback up to the route boundary and blanks the whole
+              workspace — catch it here with an honest offline panel instead. */}
+          <RouteErrorBoundary
+            routeName="/mcc:window-manager"
             fallback={
-              <div className="h-full flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
-                Starting window manager…
+              <div className="h-full mcc-panel p-3 text-[11px] text-mcc-dim font-mono flex items-center justify-center">
+                WINDOW MANAGER — MODULE OFFLINE (switch back to DOCKED above)
               </div>
             }
           >
-            <WindowManagerShell positionId={position} className="h-full" />
-          </React.Suspense>
+            <React.Suspense
+              fallback={
+                <div className="h-full flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
+                  Starting window manager…
+                </div>
+              }
+            >
+              <WindowManagerShell positionId={position} className="h-full" />
+            </React.Suspense>
+          </RouteErrorBoundary>
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col gap-3">
@@ -201,14 +265,19 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             >
               <LaunchSequencer className="shrink-0" />
               <GoNoGoPoll label="FLIGHT READINESS" className="shrink-0" />
-              <Suspense fallback={<VoiceLoopOffline />}>
-                <VoiceLoop compact className="shrink-0" />
-              </Suspense>
+              {/* A02 MAJOR-2: a rejected lazy import escapes the Suspense
+                  fallback to the route boundary — isolate it so the rail
+                  degrades to the honest OFFLINE tile instead. */}
+              <RouteErrorBoundary routeName="/mcc:voice-loop" fallback={<VoiceLoopOffline />}>
+                <Suspense fallback={<VoiceLoopOffline />}>
+                  <VoiceLoop compact className="shrink-0" />
+                </Suspense>
+              </RouteErrorBoundary>
             </aside>
           </div>
           {/* W5E: whole-mission Gantt docked along the bottom (windows mode
               opens it via the START menu instead) */}
-          <MissionTimeline className="h-40 shrink-0" />
+          <MissionTimeline className="h-40 shrink-0" trackSamples={trackSamples} />
         </div>
       )}
     </main>

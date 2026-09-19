@@ -156,6 +156,42 @@ export function topmostWindowId<T extends { id: string; z: number; minimized: bo
   return best === null ? null : best.id;
 }
 
+// ── A01 audit: pure decision helpers (B1 / n5 / n6) ───────────────────────
+
+/**
+ * B1 (BLOCKER): a title-bar press whose pointer never (meaningfully) moved
+ * is a CLICK, not a drag — it must not commit a snap. The frame tracks the
+ * flag once this predicate flips true.
+ */
+export const DRAG_MOVED_THRESHOLD_PX = 2;
+
+export function dragMoved(dx: number, dy: number): boolean {
+  return Math.abs(dx) + Math.abs(dy) > DRAG_MOVED_THRESHOLD_PX;
+}
+
+/** n5: what a title-bar double-click should do, as a pure decision:
+ *  - snapped-not-maximized (restoreRect present, maximized false) → 'un-snap'
+ *    (applySnap(null) back to the floating rect);
+ *  - maximized or plain float → 'toggle-maximize'. */
+export type TitleBarDblClickAction = 'toggle-maximize' | 'un-snap';
+
+export function titleBarDblClickAction(win: {
+  maximized: boolean;
+  restoreRect?: unknown;
+}): TitleBarDblClickAction {
+  if (!win.maximized && win.restoreRect !== undefined && win.restoreRect !== null) {
+    return 'un-snap';
+  }
+  return 'toggle-maximize';
+}
+
+/** n6: CYCLE MODE rotation — the FIRST press (presses = 0) must land on
+ *  modes[0] (grid), then wrap. Safe for any integer press count. */
+export function cycleTileIndex(presses: number, count: number): number {
+  if (count <= 0) return 0;
+  return ((presses % count) + count) % count;
+}
+
 // ── W5: keyboard window-manager keymap ─────────────────────────────────────
 
 /** Every WM action the global keydown handler can dispatch. */

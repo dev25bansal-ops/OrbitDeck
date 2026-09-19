@@ -14,7 +14,33 @@
  * (which leaves AUTO), AUTO resumes following. Hover tooltips are native
  * SVG <title> children.
  *
- * compact = video-wall tile: LAUNCH + GS lanes only, no header/controls.
+ * W6C: a fifth REV lane (mcc-dim strips, one bar per orbital revolution,
+ * "REVS n" badge) renders only when the caller wires `trackSamples`.
+ *
+ * compact = video-wall tile: LAUNCH + GS lanes only, no header/controls
+ * (REV never appears in compact mode). A03 MINOR-6: compact tiles are
+ * display-only — click-to-seek is DISABLED there unless the caller opts in
+ * via `seekEnabled` (default: !compact).
+ *
+ * A03 audit fixes (2026-09-19, b04):
+ *  - MAJOR-2: seekTo reads `twinStore.getSnapshot().history` AT CLICK TIME
+ *    (the render-time slice was stale by up to a frame and empty after a
+ *    mission reset, which made a "SEEK" chip lie about a no-op).
+ *  - MAJOR-3: ONE axis anchor. Live GS passes + REV bars place through
+ *    resolveLiftoffEpochMs() (the mission clock's liftoff epoch — actual
+ *    post-rollover, planned+completed-holds pre-rollover, twin-start only
+ *    while the clock is cold), and clicks map onto the twin's history
+ *    (which counts from the TWIN start) via axisToTwinSec(). Residual
+ *    caveat, honestly stated: while a hold is OPEN the clock snapshot is
+ *    frozen, so the anchor trails a pre-liftoff hold's slipping liftoff by
+ *    the open duration until resume() (post-liftoff holds do not drift —
+ *    the rollover pins liftoffAtMs to the actual instant). The seek flash
+ *    and OUT-OF-BUFFER span print axis (clock-MET) times — the language of
+ *    the strip the user clicked.
+ *  - NIT-14: the OUT-OF-BUFFER message no longer hardcodes the store's
+ *    120-frame cap (HISTORY_CAP is module-private in twinStore, which is
+ *    frozen for this builder); it prints the ACTUAL retained buffer span
+ *    instead, which is strictly more honest and survives a cap change.
  *
  * Docking: the integrator owns placement (bottom dock / window manager);
  * this component only fills its box.
@@ -24,20 +50,25 @@ import { useMissionClock } from '../../hooks/useMissionClock';
 import { useTwinSlice } from '../../state/twinStoreHooks';
 import { twinStore } from '../../state/twinStore';
 import { deriveTrackSamples } from '../../utils/mccTrack';
-import { computePasses } from '../../utils/passLut';
+import { computePasses, type GroundTrackSample } from '../../utils/passLut';
 import { GROUND_STATIONS } from '../../data/groundStations';
 import { DEFAULT_PSLV_SEQUENCE, formatOffsetLabel } from './launchSequence';
 import campaignJson from '../../data/pslv-c59.json';
 import {
+  axisToTwinSec,
+  buildRevSegments,
   buildTimeline,
   formatMetClock,
   formatTickLabel,
-  laneY,
+  resolveLiftoffEpochMs,
   seekTargetFromClick,
   tickMarks,
   timeToX,
+  twinSecToAxis,
   xToTime,
   LANE_ORDER,
+  LANE_ORDER_WITH_REV,
+  type Timeline,
   type TimelineLane,
   type TimelineSegment,
 } from './timelineMath';
@@ -48,12 +79,29 @@ export interface MissionTimelineProps {
   /** Video-wall tile: LAUNCH + GS lanes, no controls. */
   compact?: boolean;
   /**
+   * A03 MINOR-6: click-to-seek master switch. Default `!compact` — video
+   * wall tiles are display-only and must not scrub the shared replay when
+   * clicked. When false, glyphs/axis drop their click handlers, pointer
+   * affordances and "click to seek" tooltip hints entirely.
+   */
+  seekEnabled?: boolean;
+  /**
    * W6B: testability seam for click-to-seek. When omitted, a click wires
    * straight to the twin store (`setIsLive(false)` + `handleSeek(index)`,
    * exactly how the replay bar scrubs). When provided, it REPLACES the store
    * wiring (the flash chip still shows) so tests can observe the outcome.
+   * A03 MAJOR-3: `tMs` is the seek TARGET in twin-history frame ms (the
+   * clicked axis time after the clock-MET → twin-seconds conversion).
    */
   onSeek?: (tMs: number, outcome: 'SEEK' | 'OUT_OF_BUFFER') => void;
+  /**
+   * W6C: REV lane seam. When provided, a fifth 'REV' lane renders one
+   * mcc-dim strip per orbital revolution (buildRevSegments on the shared
+   * MET axis) plus a "REVS n" count badge. Omitted = no REV lane —
+   * MccWorkspace passes none today; the orchestrator wires the twin's
+   * ground track here. Ignored in compact mode (video wall stays 2 lanes).
+   */
+  trackSamples?: GroundTrackSample[];
 }
 
 // ── layout constants ────────────────────────────────────────────────────────
@@ -68,6 +116,7 @@ const LANE_COLOR: Record<TimelineLane, string> = {
   LEOP: 'var(--color-mcc-accent)',
   OPS: 'var(--color-mcc-nominal)',
   GS: 'var(--color-mcc-caution)',
+  REV: 'var(--color-mcc-dim)', // W6C: quiet structural strip, not an alert
 };
 
 const LANE_EMPTY: Record<TimelineLane, string> = {
@@ -75,6 +124,7 @@ const LANE_EMPTY: Record<TimelineLane, string> = {
   LEOP: 'NO LEOP NODES',
   OPS: 'NO CAMPAIGN SCENARIOS',
   GS: 'NO PASSES COMPUTED',
+  REV: 'NO ORBIT REVOLUTIONS',
 };
 
 interface Win {
@@ -91,15 +141,18 @@ const SegmentGlyph: React.FC<{
   y: number;
   /** W6B: click the glyph → seek the replay to this segment's start moment. */
   onPick: (seg: TimelineSegment) => void;
-}> = ({ seg, win, plotW, y, onPick }) => {
+  /** A03 MINOR-6: false = display-only tile (no seek, no pointer hints). */
+  seekEnabled: boolean;
+}> = ({ seg, win, plotW, y, onPick, seekEnabled }) => {
   const color = LANE_COLOR[seg.lane];
   const x1 = GUTTER + timeToX(seg.startS, win.min, win.max, plotW);
   const tooltip =
     (seg.endS === null
       ? `${seg.label} @ ${formatOffsetLabel(seg.startS)}`
       : `${seg.label} ${formatOffsetLabel(seg.startS)} → ${formatOffsetLabel(seg.endS)}`) +
-    ' · click to seek replay';
+    (seekEnabled ? ' · click to seek replay' : '');
   const pick = (e: React.MouseEvent): void => {
+    if (!seekEnabled) return; // MINOR-6: compact tiles never capture clicks.
     // Own the click — the svg-level axis handler must not double-seek.
     e.stopPropagation();
     onPick(seg);
@@ -117,7 +170,7 @@ const SegmentGlyph: React.FC<{
         fill="var(--color-mcc-caution)"
         stroke="var(--color-mcc-void)"
         strokeWidth={1}
-        className="cursor-help"
+        className={seekEnabled ? 'cursor-help' : undefined}
         onClick={pick}
       >
         <title>{tooltip}</title>
@@ -130,7 +183,7 @@ const SegmentGlyph: React.FC<{
         fill={color}
         stroke="var(--color-mcc-void)"
         strokeWidth={1}
-        className="cursor-help"
+        className={seekEnabled ? 'cursor-help' : undefined}
         onClick={pick}
       >
         <title>{tooltip}</title>
@@ -142,7 +195,7 @@ const SegmentGlyph: React.FC<{
   const w = Math.max(2, x2 - x1);
   const h = seg.kind === 'scenario' ? 14 : 10;
   return (
-    <g className="cursor-help" onClick={pick}>
+    <g className={seekEnabled ? 'cursor-help' : undefined} onClick={pick}>
       <rect
         x={x1}
         y={y - h / 2}
@@ -179,8 +232,13 @@ const SegmentGlyph: React.FC<{
 export const MissionTimeline: React.FC<MissionTimelineProps> = ({
   className = '',
   compact = false,
+  seekEnabled,
   onSeek,
+  trackSamples,
 }) => {
+  // A03 MINOR-6: display-only tiles (compact) never capture clicks unless
+  // the caller explicitly opts in.
+  const seekOn = seekEnabled ?? !compact;
   const clock = useMissionClock();
 
   // Live pass LUT: the same ~1 Hz slice + 10 s track memo pattern as the
@@ -202,18 +260,47 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
       }),
     [samples, state.altitudeKm],
   );
-  const metEpochMs = state.timestamp - state.missionTimeSeconds * 1000;
+  // A03 MAJOR-3: the twin's OWN start epoch (history `timeSec` counts from
+  // here) — deliberately NOT the strip's axis anchor anymore.
+  const twinStartEpochMs = state.timestamp - state.missionTimeSeconds * 1000;
+  // The single axis anchor: the mission clock's liftoff epoch (planned
+  // pre-rollover, actual post-rollover, twin-start only while the clock is
+  // cold). Live GS passes AND REV bars place through it, and clicks map
+  // onto the twin history through the same pair (axisToTwinSec) — one
+  // anchor, three clocks, zero silent skew. Residual open-hold caveat is
+  // documented in the module header + resolveLiftoffEpochMs().
+  const axisEpochMs = resolveLiftoffEpochMs(clock, twinStartEpochMs);
 
-  const tl = useMemo(
-    () =>
-      buildTimeline({
-        campaignJson,
-        milestones: DEFAULT_PSLV_SEQUENCE,
-        passes,
-        metEpochMs,
-      }),
-    [passes, metEpochMs],
+  // W6C: REV lane segments — only when the caller wires a ground track
+  // (compact mode drops the lane below, so the math simply goes unused).
+  const revActive = !compact && trackSamples != null;
+  const revSegs = useMemo(
+    () => (revActive ? buildRevSegments(trackSamples ?? [], axisEpochMs) : []),
+    [revActive, trackSamples, axisEpochMs],
   );
+
+  const tl = useMemo<Timeline>(() => {
+    const base = buildTimeline({
+      campaignJson,
+      milestones: DEFAULT_PSLV_SEQUENCE,
+      passes,
+      metEpochMs: axisEpochMs,
+    });
+    if (revSegs.length === 0) return base;
+    // Merge REV bars onto the shared MET axis and re-derive the extent so
+    // FIT sees the whole orbit picture.
+    const segments = [...base.segments, ...revSegs].sort((a, b) => a.startS - b.startS);
+    let tMin = Number.POSITIVE_INFINITY;
+    let tMax = Number.NEGATIVE_INFINITY;
+    for (const s of segments) {
+      if (s.startS < tMin) tMin = s.startS;
+      const end = s.endS ?? s.startS;
+      if (end > tMax) tMax = end;
+    }
+    if (!Number.isFinite(tMin) || !Number.isFinite(tMax)) return base;
+    if (tMax - tMin < 1) tMax = tMin + 1;
+    return { segments, tMin, tMax };
+  }, [passes, axisEpochMs, revSegs]);
 
   // Signed console time driving the NOW line (null = cold clock).
   const nowS = clock.liftoffReached
@@ -247,20 +334,28 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  const lanes: TimelineLane[] = compact ? ['LAUNCH', 'GS'] : [...LANE_ORDER];
+  // REV is opt-in: the fifth lane only joins the stack when trackSamples are
+  // wired (and never in compact mode). laneY() stays pinned to the base
+  // 4-lane stack, so lane centres are computed from the RENDERED lane list —
+  // numerically identical to the old laneY(lane, 4·laneH) for the base 4.
+  const lanes: TimelineLane[] = compact
+    ? ['LAUNCH', 'GS']
+    : revActive
+      ? [...LANE_ORDER_WITH_REV]
+      : [...LANE_ORDER];
   const laneH = compact ? LANE_H_COMPACT : LANE_H;
   const svgH = AXIS_H + lanes.length * laneH;
   const plotW = Math.max(1, widthPx - GUTTER);
   const clipId = useId();
 
   const laneCenterY = (lane: TimelineLane): number =>
-    AXIS_H +
-    (compact
-      ? (lanes.indexOf(lane) + 0.5) * laneH
-      : laneY(lane, lanes.length * laneH));
+    AXIS_H + (Math.max(0, lanes.indexOf(lane)) + 0.5) * laneH;
 
   const visible = tl.segments.filter(
-    (s) => (s.endS ?? s.startS) >= eff.min && s.startS <= eff.max,
+    (s) =>
+      lanes.includes(s.lane) &&
+      (s.endS ?? s.startS) >= eff.min &&
+      s.startS <= eff.max,
   );
   const nowX =
     nowS !== null && nowS >= eff.min && nowS <= eff.max
@@ -271,13 +366,6 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     setWin({ min: eff.min + d * 3600, max: eff.max + d * 3600 });
 
   // ── W6B: click-to-seek — scrub the replay from the timeline ──────────────
-  // The 1 Hz bounded history (≤120 frames) the replay bar also scrubs.
-  // Signature = length + newest frame time: refreshes at presentation rate.
-  const history = useTwinSlice(
-    (s) => s.history,
-    (h) => `h${h.length}:${h.length > 0 ? (h[h.length - 1]?.timeSec ?? -1) : -1}`,
-  );
-
   // Brief flash chip: "SEEK → T+HH:MM:SS" or the honest OUT-OF-BUFFER no-op.
   const [seekFlash, setSeekFlash] = useState<{ text: string; seq: number } | null>(null);
   const seekSeq = useRef(0);
@@ -287,9 +375,27 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     return () => clearTimeout(t);
   }, [seekFlash]);
 
-  /** One click target (signed MET s) → nearest buffered frame or OUT_OF_BUFFER. */
+  /**
+   * One click target (signed MET s on the strip's axis) → nearest buffered
+   * frame or OUT_OF_BUFFER.
+   *
+   * A03 MAJOR-2: the 1 Hz replay buffer is read LIVE from the store AT
+   * CLICK TIME (`twinStore.getSnapshot().history`), never from a
+   * render-time slice — the render snapshot can lag the buffer by up to a
+   * frame (off-by-1 s seeks, and the returned index could even point past
+   * the live array after eviction), and a mission reset empties it, which
+   * used to make handleSeek a silent no-op under a triumphant SEEK chip.
+   * `seekTargetFromClick` maps empty/out-of-range to OUT_OF_BUFFER honestly.
+   *
+   * A03 MAJOR-3: the axis speaks clock-MET, the history speaks twin-seconds
+   * (frames count from the twin's start). The click is converted through
+   * the SAME anchor pair the passes/REV bars were placed with, so holds and
+   * twin/clock start skew cannot misalign the landing frame.
+   */
   const seekTo = (tS: number): void => {
-    const res = seekTargetFromClick(tS, history);
+    if (!seekOn) return; // MINOR-6 belt-and-braces (handlers are gone anyway).
+    const live = twinStore.getSnapshot().history;
+    const res = seekTargetFromClick(axisToTwinSec(tS, axisEpochMs, twinStartEpochMs), live);
     if (res.outcome === 'SEEK') {
       if (onSeek) {
         onSeek(res.targetMs, res.outcome);
@@ -302,18 +408,25 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     } else if (onSeek) {
       onSeek(res.targetMs, res.outcome);
     }
+    // Flash speaks the axis (clock-MET) — the time language of the strip
+    // the user clicked. NIT-14: the OUT-OF-BUFFER message shows the ACTUAL
+    // retained span (in axis time) instead of hardcoding the store's
+    // private 120-frame cap.
+    const toAxis = (twinS: number): string =>
+      formatMetClock(twinSecToAxis(twinS, axisEpochMs, twinStartEpochMs));
+    const flashText =
+      res.outcome === 'SEEK'
+        ? `SEEK → ${toAxis(res.snappedMs / 1000)}`
+        : live.length === 0
+          ? 'OUT OF BUFFER (no frames)'
+          : `OUT OF BUFFER (${toAxis(live[0]?.timeSec ?? 0)}…${toAxis(live[live.length - 1]?.timeSec ?? 0)})`;
     seekSeq.current += 1;
-    setSeekFlash({
-      text:
-        res.outcome === 'SEEK'
-          ? `SEEK → ${formatMetClock(res.snappedMs / 1000)}`
-          : 'OUT OF BUFFER (keep ≤120 s)',
-      seq: seekSeq.current,
-    });
+    setSeekFlash({ text: flashText, seq: seekSeq.current });
   };
 
   /** Axis / empty-plot click: pixel x → signed MET time → seek. */
   const onSvgClick = (e: React.MouseEvent<SVGSVGElement>): void => {
+    if (!seekOn) return; // MINOR-6: display-only tiles capture nothing.
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left - GUTTER;
     if (x < 0 || x > plotW) return; // gutter label column: not a time
@@ -353,6 +466,15 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
             {formatTickLabel(eff.min)} … {formatTickLabel(eff.max)}
             {win === null ? ' (AUTO)' : ''}
           </span>
+          {revActive && (
+            <span
+              data-testid="timeline-revs-badge"
+              title="Orbital revolutions covered by the wired ground track"
+              className="px-1.5 py-0.5 rounded border border-mcc-line text-[9px] font-bold tracking-widest text-mcc-dim tabular-nums"
+            >
+              REVS {revSegs.length}
+            </span>
+          )}
           <span className="ml-auto flex items-center gap-1">
             <button
               type="button"
@@ -402,7 +524,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
           viewBox={`0 0 ${widthPx} ${svgH}`}
           role="img"
           aria-label="Mission Gantt on one shared T axis"
-          className="cursor-help"
+          className={seekOn ? 'cursor-help' : undefined}
           onClick={onSvgClick}
         >
           <defs>
@@ -493,6 +615,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
                 plotW={plotW}
                 y={laneCenterY(s.lane)}
                 onPick={(seg) => seekTo(seg.startS)}
+                seekEnabled={seekOn}
               />
             ))}
           </g>

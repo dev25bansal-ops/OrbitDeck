@@ -19,8 +19,12 @@ import type { TelemetrySnapshot } from '../components/replay/TelemetryReplayBar'
 const n = (v: number | undefined, k = 3): string =>
   v === undefined || !Number.isFinite(v) ? '·' : v.toFixed(k);
 
+// M5 (audit A04): `cleared` must be part of the fingerprint — the twin
+// soft-clears alarms in place, so an id/severity/ack-only signature renders
+// cleared alarms as still-active in every consumer until an unrelated change
+// happens to bump it.
 const alarmsSignature = (alarms: AlarmItem[]): string =>
-  alarms.map((a) => `${a.id}:${a.severity}:${a.acknowledged ? 1 : 0}`).join('|');
+  alarms.map((a) => `${a.id}:${a.severity}:${a.acknowledged ? 1 : 0}:${a.cleared ? 1 : 0}`).join('|');
 
 /**
  * Core slice hook. `getSlice` extracts the rendered value from the snapshot;
@@ -34,17 +38,27 @@ export function useTwinSlice<T>(
   signature: (slice: T, snap: TwinSnapshot) => string,
 ): T {
   const cacheRef = useRef<{ value: T; sig: string } | null>(null);
+  // N4 (audit A08): keep the LATEST caller closures in refs. getSnapshot
+  // below must be identity-stable (useSyncExternalStore requirement), and
+  // the old empty-dep useCallback froze the FIRST render's getSlice/
+  // signature — a footgun the moment a caller passes a closure reading
+  // props/state. Re-renders are still driven solely by signature changes
+  // via the store subscription; refs are refreshed every render before any
+  // later getSnapshot call can run, so reading through them is safe and the
+  // exhaustive-deps suppression is no longer needed ([] is genuinely
+  // complete: the refs never change identity).
+  const getSliceRef = useRef(getSlice);
+  const signatureRef = useRef(signature);
+  getSliceRef.current = getSlice;
+  signatureRef.current = signature;
   const getSnapshot = useCallback((): T => {
     const snap = twinStore.getSnapshot();
-    const next = getSlice(snap);
-    const sig = signature(next, snap);
+    const next = getSliceRef.current(snap);
+    const sig = signatureRef.current(next, snap);
     const cache = cacheRef.current;
     if (cache && cache.sig === sig) return cache.value;
     cacheRef.current = { value: next, sig };
     return next;
-    // getSlice/signature are recreated per render by callers; they close over
-    // nothing that changes subscription identity, so they are safe to omit:
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return useSyncExternalStore(twinStore.subscribe, getSnapshot, getSnapshot);
 }
@@ -182,9 +196,14 @@ export function useTwinViewerPins(): { rw1Rpm: number; batTempC: number; socPct:
 }
 
 /** 1 Hz replay history + playback controls (replay bar). Signature covers the
- *  bar's visible data only — a 1 Hz history sample bumps `history.length`; the
- *  store version is deliberately excluded so the bar does not re-render at
- *  10 Hz alongside the physics. */
+ *  bar's visible data only — the store version is deliberately excluded so the
+ *  bar does not re-render at 10 Hz alongside the physics. M2 (audit A08): a
+ *  length-only history key goes stale once the store caps history
+ *  (HISTORY_CAP = 120): every new 1 Hz frame evicts one old frame, the length
+ *  pins at 120 and the slice (classic-mode telemetryHistory via
+ *  useSatelliteState, and anything else on this hook) froze on a stale array.
+ *  Keying additionally on the NEWEST frame's timestamp (mirrors
+ *  ConsoleLayout's useTwinHistory) keeps the slice live at exactly 1 Hz. */
 export function useTwinReplay(): {
   history: TelemetrySnapshot[];
   isLive: boolean;
@@ -192,7 +211,11 @@ export function useTwinReplay(): {
 } {
   return useTwinSlice(
     (s) => ({ history: s.history, isLive: s.isLive, playbackIndex: s.playbackIndex }),
-    (slice) => `${slice.history.length}|${slice.isLive ? 1 : 0}|${slice.playbackIndex}`,
+    (slice) => {
+      const h = slice.history;
+      const newest = h.length > 0 ? h[h.length - 1].state.timestamp : 0;
+      return `${h.length}|${newest}|${slice.isLive ? 1 : 0}|${slice.playbackIndex}`;
+    },
   );
 }
 

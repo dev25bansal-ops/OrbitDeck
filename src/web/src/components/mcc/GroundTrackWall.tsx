@@ -24,6 +24,7 @@ import {
   greatCircleFootprintPoints,
   isWithinFootprint,
   lonLatToXY,
+  normalizeLonDeg,
   splitPolylineAtAntimeridian,
   WALL_DEFAULT_ALTITUDE_KM,
   type LatLon,
@@ -62,13 +63,33 @@ function projectPoints(pts: readonly LatLon[]): string {
     .join(' ');
 }
 
-function isValidSample(s: GroundTrackSample): boolean {
-  return (
-    Number.isFinite(s.latDeg) &&
-    Number.isFinite(s.lonDeg) &&
-    Math.abs(s.latDeg) <= 90 &&
-    Math.abs(s.lonDeg) <= 180
-  );
+/**
+ * A06 MAJOR-1 fix: the live sub-satellite point, normalised once.
+ * Longitudes arrive in either convention — ±180 (model path) or 0..360
+ * (OrbitPropagator/SGP4 path, e.g. 200°E). lonLatToXY does NOT clamp, so an
+ * un-normalised 200°E projected off-canvas (x > width). Wrapping through
+ * normalizeLonDeg here keeps the crosshair, footprint ring and station
+ * lighting all on-canvas and consistent. Exported pure for unit testing.
+ */
+export function subSatPoint(
+  scLat: number | undefined,
+  scLon: number | undefined,
+): LatLon | null {
+  return scLat !== undefined && scLon !== undefined && Number.isFinite(scLat) && Number.isFinite(scLon)
+    ? { latDeg: scLat, lonDeg: normalizeLonDeg(scLon) }
+    : null;
+}
+
+/**
+ * A06 T7 fix: validate a raw track sample by normalising its longitude
+ * BEFORE the bounds filter, so the 0..360 convention is accepted (previously
+ * lon ∈ (180, 360) samples were silently dropped, punching holes in the
+ * polyline). Returns the sanitised vertex or null for non-finite / |lat| > 90.
+ */
+function sanitizeSample(s: GroundTrackSample): LatLon | null {
+  if (!Number.isFinite(s.latDeg) || !Number.isFinite(s.lonDeg)) return null;
+  if (Math.abs(s.latDeg) > 90) return null;
+  return { latDeg: s.latDeg, lonDeg: normalizeLonDeg(s.lonDeg) };
 }
 
 export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
@@ -86,25 +107,27 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
       : WALL_DEFAULT_ALTITUDE_KM;
   const stationSet = stations ?? [...GROUND_STATIONS];
 
-  const subSat: LatLon | null =
-    scLat !== undefined && scLon !== undefined && Number.isFinite(scLat) && Number.isFinite(scLon)
-      ? { latDeg: scLat, lonDeg: scLon }
-      : null;
+  const subSat = subSatPoint(scLat, scLon);
 
   const trackSegments = useMemo(() => {
     if (!trackSamples || trackSamples.length === 0) return [];
-    const pts = trackSamples.filter(isValidSample).map(
-      (s): LatLon => ({ latDeg: s.latDeg, lonDeg: s.lonDeg }),
-    );
+    const pts: LatLon[] = [];
+    for (const s of trackSamples) {
+      const p = sanitizeSample(s);
+      if (p) pts.push(p);
+    }
     return splitPolylineAtAntimeridian(pts);
   }, [trackSamples]);
 
+  // A06 T6 fix: depend on the primitive props, not the per-render subSat
+  // object literal, so the ring only recomputes when the point actually moves.
   const footprintSegments = useMemo(() => {
-    if (!subSat) return null;
-    const ring = greatCircleFootprintPoints(subSat.latDeg, subSat.lonDeg, altitude, compact ? 48 : 72);
+    const ss = subSatPoint(scLat, scLon);
+    if (!ss) return null;
+    const ring = greatCircleFootprintPoints(ss.latDeg, ss.lonDeg, altitude, compact ? 48 : 72);
     ring.push(ring[0] as LatLon);
     return splitPolylineAtAntimeridian(ring);
-  }, [subSat, altitude, compact]);
+  }, [scLat, scLon, altitude, compact]);
 
   const footprintRadiusDeg = subSat ? footprintCentralAngleDeg(altitude) : 0;
 

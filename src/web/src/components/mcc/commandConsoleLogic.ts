@@ -196,9 +196,9 @@ export function formatEcho(entry: CommandLogEntry): string {
   return `[${formatTplus(entry.tMs)}] > ${entry.raw} | ${entry.outcome} | ${entry.message}`;
 }
 
-// ── seat-aware console access (W6C) ─────────────────────────────────────────
+// ── seat-aware console access (W6C, A07 MINOR-1) ───────────────────────────
 
-export type ConsoleAccessLabel = 'FLIGHT OPS' | 'READ-ONLY' | 'SOLO';
+export type ConsoleAccessLabel = 'FLIGHT OPS' | 'READ-ONLY' | 'SOLO' | 'SEAT PENDING';
 
 export interface ConsoleAccess {
   /** Whether the console may uplink commands to the twin at all. */
@@ -212,27 +212,188 @@ export interface ConsoleAccess {
  *
  * `role` is the multiplayer room role of the local seat ('instructor' |
  * 'trainee' | 'observer', anything else treated as unknown), or null when
- * this console is not in a room at all.
+ * the socket has not asserted a role yet. `roomConnected` is the socket's
+ * connection truth (A07 MINOR-1: the two inputs are independent because
+ * the 'connect' event lands BEFORE the role is assigned — the connect
+ * race).
  *
  * Decisions (documented, mirrored by the test suite):
  *  - instructor / trainee → FLIGHT OPS, uplink allowed.
  *  - observer             → READ-ONLY, uplink locked (mirrors the gateway's
  *    RBAC, which rejects observer telecommands server-side).
- *  - null (no room)       → SOLO, uplink allowed — the single-operator
+ *  - null role + connected → SEAT PENDING, FAIL CLOSED: the room socket is
+ *    up but this seat's role has not been asserted yet (connect race). The
+ *    console must not render SOLO (or any uplink affordance) for a seat it
+ *    cannot yet identify.
+ *  - null role + NOT connected → SOLO, uplink allowed — the single-operator
  *    console keeps its W4C behavior untouched.
  *  - UNKNOWN role string  → READ-ONLY, FAIL CLOSED: a seat the client can
  *    not interpret gets the most restrictive known treatment. SOLO is
- *    reserved strictly for "no room" (null), never for "in a room with a
- *    role we don't recognize".
+ *    reserved strictly for "not in a room at all", never for "in a room with
+ *    a role we don't recognize" or "connected but role pending".
  *
  * This is UX honesty, NOT security: the server's RBAC is authoritative and
  * will refuse an observer uplink regardless of what this console renders.
  * The lock exists so the operator is never shown a live input that the
  * gateway would silently reject.
  */
-export function consoleAccess(role: string | null): ConsoleAccess {
-  if (role === null) return { canUplink: true, label: 'SOLO' };
+export function consoleAccess(role: string | null, roomConnected = false): ConsoleAccess {
+  if (role === null) {
+    // A07 MINOR-1: connected-but-role-unasserted is a PENDING seat, not SOLO.
+    return roomConnected
+      ? { canUplink: false, label: 'SEAT PENDING' }
+      : { canUplink: true, label: 'SOLO' };
+  }
   if (role === 'instructor' || role === 'trainee') return { canUplink: true, label: 'FLIGHT OPS' };
   // 'observer' and any unrecognized role string land here: fail closed.
   return { canUplink: false, label: 'READ-ONLY' };
+}
+
+// ── uplink routing: host/follower truth (A07 BLOCKER-1) ────────────────────
+
+/**
+ * Where a parsed command must physically go for its ACK to be HONEST.
+ *
+ * The bug this fixes: on a FOLLOWER seat (room connected, this console is
+ * NOT the physics host) `twinStore.executeCommand` mutates the private
+ * bystander twin while the room's real mission — the host's twin — never
+ * sees the command. Printing "OK | ACK" there is a lie: the operator
+ * believes the uplink flew when nothing on the mission moved.
+ *
+ * Host/follower detection (documented for the audit): twinStore exposes
+ * public `isHosting()` / `isFollowing()` flags (twinStore.ts, ENH-07 room
+ * block) maintained by the room modal's start/stop calls. `isHosting()` is
+ * the single gate we need: a seat that is NOT hosting while connected is
+ * either following a mirror or has no local physics authority over the
+ * room mission — in both cases the local twin is a bystander and the only
+ * honest path is the gateway's RBAC telecommand uplink
+ * (socketService.sendTelecommand → host applies it → telecommand_executed
+ * broadcast). SOLO (not connected) keeps the direct local path.
+ */
+export type UplinkRoute = 'local' | 'gateway' | 'no-route';
+
+export interface UplinkRouteInputs {
+  /** socketService.isRoomConnected() at submit time. */
+  roomConnected: boolean;
+  /** twinStore.isHosting(): true only when THIS seat streams the room's physics. */
+  isHost: boolean;
+  /** socketService.getJoinedRoomId(): the room to address, or null. */
+  roomId: string | null;
+  /** socketService.sendTelecommand is callable (defensive: mocked/absent surfaces). */
+  gatewayAvailable: boolean;
+}
+
+/**
+ * Pure routing decision. 'gateway' = uplink via the room gateway;
+ * 'no-route' = follower seat without a usable gateway path → the console
+ * must REJECT honestly, never fake a local ACK.
+ */
+export function decideUplinkRoute(inputs: UplinkRouteInputs): UplinkRoute {
+  if (!inputs.roomConnected || inputs.isHost) return 'local';
+  return inputs.roomId && inputs.gatewayAvailable ? 'gateway' : 'no-route';
+}
+
+/**
+ * Correlation window for the gateway's execution report (A07 BLOCKER-1).
+ * The gateway's telecommand_executed frame carries NO nonce (see
+ * src/shared/roomEvents.ts RemoteEffect — commandName/parameters/by/role
+ * only), so command+nonce matching is impossible without a server change
+ * (out of scope: shared is read-only here). Documented choice: accept the
+ * FIRST telecommand_executed whose commandName matches, within this window
+ * of our uplink; any gateway error frame inside the window is attributed
+ * to our uplink (fail-closed). Cross-talk caveat: a concurrent identical
+ * command from another seat can satisfy the match — the ACK is then
+ * "a copy of this command executed", not provably "mine". This is still
+ * strictly honest compared to the old bystander ACK, and the window caps
+ * the ambiguity horizon.
+ */
+export const GATEWAY_ACK_WINDOW_MS = 5_000;
+
+/** Structural match against socketService's RemoteEffect union (kept import-free). */
+export function isCommandEffect(
+  effect: { type: string; commandName?: string },
+  commandName: string,
+): boolean {
+  return effect.type === 'command' && effect.commandName === commandName;
+}
+
+// ── Tab-completion helpers (A07 MAJOR-5 / NIT-1) ───────────────────────────
+
+/** Prefix-filter the vocabulary for the current token (case-insensitive input). */
+export function filterCompletions(token: string, vocabulary: readonly string[]): string[] {
+  const t = token.toUpperCase();
+  return vocabulary.filter((c) => c.startsWith(t));
+}
+
+/**
+ * NIT-1: Tab rotates through the completion list instead of always picking
+ * the first entry. -1 (or out of range) starts at 0; otherwise advance
+ * modulo count so Tab cycles. Returns -1 for an empty list (Tab escapes).
+ */
+export function cycleCompletionIndex(count: number, current: number): number {
+  if (count <= 0) return -1;
+  return current < 0 || current >= count ? 0 : (current + 1) % count;
+}
+
+/** Arrow-key listbox navigation with wrap-around. Returns -1 for an empty list. */
+export function moveCompletionIndex(count: number, current: number, dir: 'up' | 'down'): number {
+  if (count <= 0) return -1;
+  const c = current < 0 || current >= count ? 0 : current;
+  return dir === 'up' ? (c - 1 + count) % count : (c + 1) % count;
+}
+
+// ── FDIR checklist snippet parsing (A07 NIT-4, moved from FDIRChecklistPanel) ─
+
+export interface ParsedSnippet {
+  name: string;
+  params: Record<string, unknown>;
+  isQueryOnly: boolean;
+  /** Set when the snippet grammar is violated — the caller MUST abort the uplink. */
+  error?: string;
+}
+
+/**
+ * Parse a decorated checklist snippet "NAME(key=val,...)" into the bare
+ * command name + params the twin's executeCommand accepts.
+ *
+ * A07 NIT-4 hardening over the old inline copy:
+ *  - Malformed k=v tokens (no '=', empty key, empty value) now REJECT the
+ *    whole snippet via `error` instead of being silently dropped — half a
+ *    flight command executing is exactly what a TCC must never do.
+ *  - Hex literals ("0x1F") are rejected: Number() would silently coerce
+ *    them to 31, which is not what the procedure author wrote.
+ *  - Values containing '=' keep their remainder ("sig=a=b" → "a=b") via a
+ *    first-'=' split, instead of the old `split('=')` length===2 filter
+ *    that dropped such pairs entirely.
+ */
+export function parseCommandSnippet(snippet: string): ParsedSnippet {
+  const match = snippet.match(/^([A-Z0-9_]+)\s*(?:\((.*)\))?$/);
+  if (!match) return { name: snippet.trim(), params: {}, isQueryOnly: false };
+  const name = match[1]!;
+  const isQueryOnly = name.startsWith('TELEMETRY_QUERY_');
+  const params: Record<string, unknown> = {};
+  if (match[2]) {
+    for (const pair of match[2].split(',')) {
+      const eq = pair.indexOf('=');
+      if (eq <= 0) {
+        return { name, params: {}, isQueryOnly, error: `Malformed parameter "${pair.trim()}" — expected name=value.` };
+      }
+      const key = pair.slice(0, eq).trim();
+      // First '=' splits key/value; the remainder (which may itself contain
+      // '=') is the value verbatim — mirrors "split('=', 2) + join" intent.
+      const raw = pair.slice(eq + 1).trim();
+      if (key === '') {
+        return { name, params: {}, isQueryOnly, error: 'Parameter name is empty.' };
+      }
+      if (raw === '') {
+        return { name, params: {}, isQueryOnly, error: `Parameter "${key}" has no value.` };
+      }
+      if (/^0x[0-9a-f]+$/i.test(raw)) {
+        return { name, params: {}, isQueryOnly, error: `Parameter "${key}" has a hex value ("${raw}") — decimal or text only.` };
+      }
+      const num = Number(raw);
+      params[key] = Number.isFinite(num) ? num : raw;
+    }
+  }
+  return { name, params, isQueryOnly };
 }

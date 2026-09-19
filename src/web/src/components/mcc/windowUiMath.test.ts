@@ -4,11 +4,14 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  cycleTileIndex,
+  dragMoved,
   dragRect,
   resizeRect,
   snapOverlayRect,
   clampDragRect,
   orderWindowsByZ,
+  titleBarDblClickAction,
   topmostWindowId,
   type UiRect,
   type UiSize,
@@ -141,5 +144,49 @@ describe('z-order helpers', () => {
   it('topmostWindowId is null for empty / all-minimized desktops', () => {
     expect(topmostWindowId([])).toBeNull();
     expect(topmostWindowId(wins.map((w) => ({ ...w, minimized: true })))).toBeNull();
+  });
+});
+
+// ══ A01 audit pure helpers (b08, 2026-09-19) ══════════════════════════════
+
+describe('dragMoved (B1: zero-movement click must not snap)', () => {
+  it('zero travel and sub-threshold jitter are NOT a move', () => {
+    expect(dragMoved(0, 0)).toBe(false); // the exact BLOCKER case
+    expect(dragMoved(1, 1)).toBe(false); // |1|+|1| = 2, boundary not exceeded
+    expect(dragMoved(-2, 0)).toBe(false);
+  });
+  it('Manhattan travel past 2 px IS a move', () => {
+    expect(dragMoved(3, 0)).toBe(true);
+    expect(dragMoved(0, -3)).toBe(true);
+    expect(dragMoved(2, 1)).toBe(true);
+  });
+});
+
+describe('titleBarDblClickAction (n5)', () => {
+  it('plain float → toggle-maximize', () => {
+    expect(titleBarDblClickAction({ maximized: false })).toBe('toggle-maximize');
+  });
+  it('snapped-not-maximized (restoreRect present) → un-snap', () => {
+    expect(
+      titleBarDblClickAction({ maximized: false, restoreRect: { x: 1, y: 2, w: 3, h: 4 } }),
+    ).toBe('un-snap');
+  });
+  it('maximized wins (un-maximize), even with a restoreRect', () => {
+    expect(
+      titleBarDblClickAction({ maximized: true, restoreRect: { x: 1, y: 2, w: 3, h: 4 } }),
+    ).toBe('toggle-maximize');
+  });
+});
+
+describe('cycleTileIndex (n6: first press lands on grid)', () => {
+  it('press 0 → 0 (grid), then 1, 2, wrapping back to 0', () => {
+    expect(cycleTileIndex(0, 3)).toBe(0);
+    expect(cycleTileIndex(1, 3)).toBe(1);
+    expect(cycleTileIndex(2, 3)).toBe(2);
+    expect(cycleTileIndex(3, 3)).toBe(0);
+    expect(cycleTileIndex(7, 3)).toBe(1);
+  });
+  it('degenerate inputs are safe', () => {
+    expect(cycleTileIndex(5, 0)).toBe(0);
   });
 });

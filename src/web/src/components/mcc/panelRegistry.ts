@@ -8,10 +8,14 @@
  * created INSIDE the lazy boundary so StackedStripPanel/VoiceLoop/etc. never
  * enter the main chunk.
  *
- * 'command-console' is the concurrent W4C build: its specifier is a widened
- * `string`, so TS never statically resolves the (not-yet-existing) module and
- * the rejected runtime import falls back to a "TCC OFFLINE" face — the exact
- * guarded-import pattern VideoWall retired in M10, kept here for W4C.
+ * A01 MAJOR-3: 'command-console' shipped with W4C — the widened
+ * `@vite-ignore` specifier could NOT resolve in a production build (TCC was
+ * permanently OFFLINE there), so it is now a plain static `import()` like
+ * every other panel: Vite code-splits it, TS checks the contract.
+ *
+ * A01 m9: 'telemetry-strips' resolves its roster against the ACTIVE console
+ * position (setActiveConsolePosition) at RENDER time instead of hardcoding
+ * FLIGHT; the shell (and MccWorkspace) feed the position on mount/switch.
  */
 import React, { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 
@@ -30,30 +34,26 @@ export interface PanelDef {
   load: () => Promise<{ default: ComponentType<PanelBodyProps> }>;
 }
 
-// ── fallbacks ────────────────────────────────────────────────────────────────
+// ── active console position (m9) ───────────────────────────────────────────
 
-/** Honest offline face while W4C's CommandConsole is unresolvable. */
-const TccOffline: ComponentType<PanelBodyProps> = ({ className = '' }) =>
-  React.createElement(
-    'div',
-    {
-      className: `h-full w-full flex flex-col items-center justify-center gap-1 ${className}`,
-      'data-testid': 'tcc-offline',
-    },
-    React.createElement(
-      'span',
-      { className: 'mcc-label text-mcc-caution tracking-[0.35em] text-[12px]' },
-      'TCC OFFLINE',
-    ),
-    React.createElement(
-      'span',
-      { className: 'mcc-label' },
-      'COMMAND CONSOLE MODULE NOT LINKED',
-    ),
-  );
+/**
+ * A01 m9: the console position the WINDOW MANAGER is currently showing.
+ * WindowManagerShell sets it on mount/positionId change (MccWorkspace should
+ * too, so the docked↔windows switch keeps it fresh); the telemetry-strips
+ * wrapper reads it at render time. Default FLIGHT keeps every existing
+ * consumer's behavior when nobody has called the setter.
+ */
+let activeConsolePosition = 'FLIGHT';
 
-/** Widened on purpose: TS must NOT resolve './CommandConsole' at build time. */
-const COMMAND_CONSOLE_MODULE: string = './CommandConsole';
+export function setActiveConsolePosition(pos: string): void {
+  if (typeof pos === 'string' && pos.trim() !== '') {
+    activeConsolePosition = pos.toUpperCase();
+  }
+}
+
+export function getActiveConsolePosition(): string {
+  return activeConsolePosition;
+}
 
 // ── registry ─────────────────────────────────────────────────────────────────
 
@@ -160,19 +160,10 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
     title: 'TCC COMMAND CONSOLE',
     size: { w: 560, h: 470 },
     minSize: { w: 380, h: 300 },
+    // MAJOR-3 (A01 audit): plain static specifier — resolvable by Vite in
+    // the production build (the widened @vite-ignore string never was).
     load: () =>
-      import(/* @vite-ignore */ COMMAND_CONSOLE_MODULE)
-        .then(
-          (
-            mod: {
-              CommandConsole?: ComponentType<PanelBodyProps>;
-              default?: ComponentType<PanelBodyProps>;
-            },
-          ) => ({
-            default: mod.CommandConsole ?? mod.default ?? TccOffline,
-          }),
-        )
-        .catch(() => ({ default: TccOffline })),
+      import('./CommandConsole').then((m) => ({ default: m.CommandConsole })),
   },
 
   'telemetry-strips': {
@@ -182,36 +173,45 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
     load: () =>
       Promise.all([import('./StackedStripPanel'), import('./consolePositions')]).then(
         ([strips, roster]) => {
-          // FLIGHT console's docked strip channels resolved against
-          // CHANNEL_CATALOG; empty samples → per-strip honest NO DATA until
-          // the twin wiring lands.
-          const flight = roster.CONSOLE_POSITIONS.find((p) => p.id === 'FLIGHT');
-          const channels = (flight?.panels ?? [])
-            .flatMap((p) => p.channelIds ?? [])
-            .flatMap((id) => {
-              const ch = roster.getChannel(id);
-              return ch
-                ? [
-                    {
-                      id: ch.id,
-                      title: ch.title,
-                      unit: ch.unit,
-                      samples: [] as { tMs: number; value: number }[],
-                      range: ch.range,
-                      limits: ch.limits,
-                      nominalValue: ch.nominalValue,
-                    },
-                  ]
-                : [];
-            });
-          return {
-            default: (props: PanelBodyProps) =>
-              React.createElement(strips.StackedStripPanel, {
-                subsystem: 'FLIGHT',
-                channels,
-                ...props,
-              }),
+          // m9 (A01 audit): resolve the ACTIVE console position's docked
+          // strip channels against CHANNEL_CATALOG AT RENDER TIME (was
+          // hardcoded FLIGHT, captured once at load). Unknown ids fall back
+          // to FLIGHT. Empty samples → per-strip honest NO DATA until the
+          // twin wiring lands.
+          const buildChannels = (posId: string) => {
+            const pos =
+              roster.getConsolePosition(posId) ??
+              roster.CONSOLE_POSITIONS.find((p) => p.id === 'FLIGHT');
+            return (pos?.panels ?? [])
+              .flatMap((p) => p.channelIds ?? [])
+              .flatMap((id) => {
+                const ch = roster.getChannel(id);
+                return ch
+                  ? [
+                      {
+                        id: ch.id,
+                        title: ch.title,
+                        unit: ch.unit,
+                        samples: [] as { tMs: number; value: number }[],
+                        range: ch.range,
+                        limits: ch.limits,
+                        nominalValue: ch.nominalValue,
+                      },
+                    ]
+                  : [];
+              });
           };
+          const LiveStrips: ComponentType<PanelBodyProps> = (props) => {
+            const posId = getActiveConsolePosition();
+            // memo per position: re-resolves only when the console switches.
+            const channels = React.useMemo(() => buildChannels(posId), [posId]);
+            return React.createElement(strips.StackedStripPanel, {
+              subsystem: posId,
+              channels,
+              ...props,
+            });
+          };
+          return { default: LiveStrips };
         },
       ),
   },
@@ -255,8 +255,13 @@ const lazyCache = new Map<string, LazyExoticComponent<ComponentType<PanelBodyPro
 export function getPanelComponent(
   panel: string,
 ): LazyExoticComponent<ComponentType<PanelBodyProps>> | null {
+  // m2 (A01 audit): own-property check — a persisted window whose panel id
+  // collides with an Object.prototype member ('constructor', 'toString', …)
+  // would otherwise read a truthy non-PanelDef off the prototype chain and
+  // crash inside lazy(). The typeof-load guard covers malformed entries.
+  if (!Object.prototype.hasOwnProperty.call(PANEL_REGISTRY, panel)) return null;
   const def = PANEL_REGISTRY[panel];
-  if (!def) return null;
+  if (!def || typeof def.load !== 'function') return null;
   let comp = lazyCache.get(panel);
   if (!comp) {
     comp = lazy(def.load);

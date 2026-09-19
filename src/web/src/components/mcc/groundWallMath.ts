@@ -6,9 +6,10 @@
  *  - greatCircleFootprintPoints(): instantaneous visibility footprint polygon
  *    from the sub-satellite point (central-angle circle r = acos(R / (R+h)),
  *    spherical Earth R = 6378.137 km — same constant as utils/passLut).
- *  - splitPolylineAtAntimeridian(): break a polyline wherever consecutive
- *    vertices jump more than 180° of longitude, inserting interpolated
- *    ±180 endpoints so the SVG never draws a wrap-around streak.
+ *  - splitPolylineAtAntimeridian(): normalise vertices to (-180, 180] and
+ *    break a polyline wherever consecutive vertices jump 180° or more of
+ *    longitude, inserting interpolated ±180 endpoints so the SVG never
+ *    draws a wrap-around streak.
  *  - passRowToLutRows() + formatters: display formatting for the pass
  *    look-up-table strip (T+ MET / HH:MM:SS UTC).
  */
@@ -44,6 +45,11 @@ export function normalizeLonDeg(lonDeg: number): number {
 /**
  * Equirectangular projection into a width x height SVG canvas:
  * lon -180..180 -> x 0..width, lat +90..-90 -> y 0..height.
+ *
+ * A06 T3: this is a pure linear map with NO clamping — inputs outside the
+ * domain project OUTSIDE the canvas (the coordinate space widens), e.g.
+ * lon 200°E yields x > width. Callers must normalise longitudes with
+ * normalizeLonDeg() first if they can arrive in the 0..360 convention.
  */
 export function lonLatToXY(lonDeg: number, latDeg: number, width: number, height: number): XY {
   return {
@@ -128,22 +134,29 @@ export function isWithinFootprint(
 
 /**
  * Split a polyline wherever consecutive vertices cross the antimeridian
- * (|Δlon| > 180°). Each crossing becomes a clean break: the outgoing segment
- * ends at ±180 and the incoming segment starts at ∓180 with the latitude
- * linearly interpolated between the bracketing vertices. Returns one or more
- * segments; a track that never crosses yields exactly one segment.
+ * (|Δlon| >= 180° after normalisation). Each crossing becomes a clean break:
+ * the outgoing segment ends at ±180 and the incoming segment starts at ∓180
+ * with the latitude linearly interpolated between the bracketing vertices.
+ * Returns one or more segments; a track that never crosses yields exactly
+ * one segment.
+ *
+ * A06 T5: every vertex is first wrapped with normalizeLonDeg(), so callers
+ * may mix the ±180 and 0..360 conventions (a vertex at exactly -180 becomes
+ * +180 and does NOT spuriously split its neighbours), and an exact ±180°
+ * jump — ambiguous under `> 180` — is treated as a crossing under `>= 180`.
  */
 export function splitPolylineAtAntimeridian(points: readonly LatLon[]): LatLon[][] {
   if (points.length === 0) return [];
+  const pts: LatLon[] = points.map((p) => ({ latDeg: p.latDeg, lonDeg: normalizeLonDeg(p.lonDeg) }));
   const segments: LatLon[][] = [];
-  let current: LatLon[] = [points[0]];
+  let current: LatLon[] = [pts[0] as LatLon];
 
-  for (let i = 1; i < points.length; i++) {
-    const prev = points[i - 1];
-    const cur = points[i];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1] as LatLon;
+    const cur = pts[i] as LatLon;
     const dLon = cur.lonDeg - prev.lonDeg;
 
-    if (Math.abs(dLon) > 180) {
+    if (Math.abs(dLon) >= 180) {
       // Crossing detected. Unwrap `cur` relative to `prev` and interpolate
       // the crossing latitude at the boundary longitude (±180).
       const boundary = prev.lonDeg >= 0 ? 180 : -180;

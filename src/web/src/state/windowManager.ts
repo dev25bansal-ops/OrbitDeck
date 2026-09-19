@@ -159,11 +159,23 @@ function nextWindowId(l: WindowLayout): string {
 /**
  * Open a window: unique `w${n}` id, z = nextZ (nextZ bumps). The caller
  * supplies the rect (wm-ui passes cascadeRect(...) or a restored one).
+ *
+ * A04 (M3/M4/m5 root-cause fix): `dedup: true` enforces one window per panel
+ * id — when a window for the same panel already exists it is restored (if
+ * minimized) and raised to the front INSTEAD of opening a duplicate (which
+ * used to double-speak tones/transcripts and stopAll() each other).
  */
 export function openWindow(
   l: WindowLayout,
-  opts: { panel: string; title: string; rect: WinRect },
+  opts: { panel: string; title: string; rect: WinRect; dedup?: boolean },
 ): WindowLayout {
+  if (opts.dedup) {
+    const existing = l.windows.find((w) => w.panel === opts.panel);
+    if (existing) {
+      const restored = existing.minimized ? toggleMinimize(l, existing.id) : l;
+      return focusWindow(restored, existing.id);
+    }
+  }
   const win: WindowState = {
     id: nextWindowId(l),
     panel: opts.panel,
@@ -186,10 +198,16 @@ export function closeWindow(l: WindowLayout, id: string): WindowLayout {
 export function focusWindow(l: WindowLayout, id: string): WindowLayout {
   const target = findWin(l, id);
   if (!target) return l;
-  if (target.z === l.nextZ - 1) return l; // already frontmost → no-op
+  // m1 (A01 audit): "already frontmost" must compare against the HIGHEST z
+  // actually present in the layout, not nextZ-1 — a deserialised/tiled
+  // layout can carry a stale nextZ where the two disagree.
+  let maxOtherZ = Number.NEGATIVE_INFINITY;
+  for (const w of l.windows) if (w !== target && w.z > maxOtherZ) maxOtherZ = w.z;
+  if (target.z > maxOtherZ) return l; // already frontmost → no-op
+  const z = Math.max(l.nextZ, maxOtherZ + 1); // defensive: always land on top
   return {
-    windows: l.windows.map((w) => (w.id === id ? { ...w, z: l.nextZ } : w)),
-    nextZ: l.nextZ + 1,
+    windows: l.windows.map((w) => (w.id === id ? { ...w, z } : w)),
+    nextZ: z + 1,
   };
 }
 
@@ -255,9 +273,13 @@ export function toggleMaximize(
       const { restoreRect: _drop, ...rest } = w;
       return { ...rest, rect: restore, maximized: false };
     }
+    // MAJOR-1 (A01 audit): a SNAPPED window already holds its true floating
+    // rect in restoreRect — re-capturing the snapped rect here would clobber
+    // it, so un-maximize returned the half-screen instead of the original
+    // float. Keep the FIRST captured (floating) rect.
     return {
       ...w,
-      restoreRect: cloneRect(w.rect),
+      restoreRect: w.restoreRect ? cloneRect(w.restoreRect) : cloneRect(w.rect),
       rect: { x: 0, y: 0, w: viewport.w, h: viewport.h },
       maximized: true,
     };
@@ -291,18 +313,8 @@ export function snapZoneFor(rect: WinRect, viewport: Viewport): SnapZone {
  * The floating rect is captured once (a re-snap while already snapped keeps
  * the ORIGINAL restoreRect so un-snap returns to the true floating geometry).
  */
-export function applySnap(
-  l: WindowLayout,
-  id: string,
-  zone: Exclude<SnapZone, null>,
-  viewport: Viewport,
-): WindowLayout;
-export function applySnap(
-  l: WindowLayout,
-  id: string,
-  zone: SnapZone,
-  viewport: Viewport,
-): WindowLayout;
+// n1 (A01 audit): the former Exclude<SnapZone, null> overload was redundant —
+// the single SnapZone signature below already accepts every legal call.
 export function applySnap(
   l: WindowLayout,
   id: string,
@@ -401,13 +413,14 @@ export function snapToLayout(
  * a narrow viewport legitimately yields sub-minimum strips).
  * Mirrors the existing left/right snap geometry for count = 2.
  */
-function strips(total: number, count: number, min: number): Array<{ pos: number; size: number }> {
+// n2 (A01 audit): the old `min` parameter was dead — tiling is a FORCED
+// layout that never clamps to the interactive resize minimums (see above).
+function strips(total: number, count: number): Array<{ pos: number; size: number }> {
   const unit = Math.floor(total / count);
   const out: Array<{ pos: number; size: number }> = [];
   for (let i = 0; i < count; i += 1) {
     const pos = i * unit + (i > 0 ? SNAP_GUTTER_PX : 0);
     const end = i === count - 1 ? total : (i + 1) * unit - SNAP_GUTTER_PX;
-    void min; // kept in the signature for call-site intent; tiling never clamps
     out.push({ pos, size: Math.max(0, end - pos) });
   }
   return out;
@@ -435,16 +448,16 @@ export function tileLayout(
   const n = visible.length;
   const rects: WinRect[] = [];
   if (mode === 'columns') {
-    for (const s of strips(viewport.w, n, MIN_WIN_W)) {
+    for (const s of strips(viewport.w, n)) {
       rects.push({ x: s.pos, y: 0, w: s.size, h: viewport.h });
     }
   } else if (mode === 'rows') {
-    for (const s of strips(viewport.h, n, MIN_WIN_H)) {
+    for (const s of strips(viewport.h, n)) {
       rects.push({ x: 0, y: s.pos, w: viewport.w, h: s.size });
     }
   } else {
-    const cols = strips(viewport.w, 2, MIN_WIN_W);
-    const rows = strips(viewport.h, Math.ceil(n / 2), MIN_WIN_H);
+    const cols = strips(viewport.w, 2);
+    const rows = strips(viewport.h, Math.ceil(n / 2));
     for (let i = 0; i < n; i += 1) {
       const c = cols[i % 2];
       const r = rows[Math.floor(i / 2)];
@@ -461,6 +474,61 @@ export function tileLayout(
       return { ...w, rect, maximized: false };
     }),
   };
+}
+
+// ── MAJOR-2: viewport re-fit for maximized/snapped windows ────────────────
+
+const rectsEqual = (a: WinRect, b: WinRect): boolean =>
+  a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+/** Zones whose committed geometry is viewport-relative and therefore worth
+ *  re-fitting on a viewport change ('top' needs no entry — its geometry IS
+ *  the maximized flag, handled by the maximized branch below). */
+const REFIT_ZONES: readonly SnapLayoutPanelZone[] = [
+  'left',
+  'right',
+  'tl',
+  'tr',
+  'bl',
+  'br',
+];
+
+/**
+ * MAJOR-2 (A01 audit): when the console viewport changes, windows pinned to
+ * viewport-relative geometry must follow it or a resize strands them
+ * off-screen. Re-fit policy (documented choice):
+ *  - maximized === true → the FULL new viewport (that is its definition);
+ *  - a window whose rect EXACTLY equals one of the OLD viewport's snap-zone
+ *    rects AND that carries a restoreRect (proof it went through a snap —
+ *    a free-floating window that merely happens to sit on a half-rect is
+ *    left alone) → the SAME zone's rect computed against the NEW viewport;
+ *  - everything else (free-floating, tiled) keeps its rect: tiling is an
+ *    explicit one-shot arrangement, not a live snap state, and floating
+ *    windows must never jump when the console resizes.
+ * Returns the SAME layout reference when nothing changes (no-op contract).
+ */
+export function refitViewport(
+  l: WindowLayout,
+  oldVp: Viewport,
+  newVp: Viewport,
+): WindowLayout {
+  if (oldVp.w === newVp.w && oldVp.h === newVp.h) return l;
+  let changed = false;
+  const windows = l.windows.map((w) => {
+    if (w.maximized) {
+      changed = true;
+      return { ...w, rect: { x: 0, y: 0, w: newVp.w, h: newVp.h } };
+    }
+    if (!w.restoreRect) return w; // never snapped → free-floating, leave alone
+    for (const zone of REFIT_ZONES) {
+      if (rectsEqual(w.rect, snapLayoutRect(zone, oldVp))) {
+        changed = true;
+        return { ...w, rect: snapLayoutRect(zone, newVp) };
+      }
+    }
+    return w;
+  });
+  return changed ? { ...l, windows } : l;
 }
 
 /**
@@ -535,14 +603,17 @@ export function deserialize(raw: string): WindowLayout | null {
       if (ids.has(w.id)) return null; // duplicate ids would break lookups
       ids.add(w.id);
     }
-    return {
-      windows: (l.windows as WindowState[]).map((w) => ({
-        ...w,
-        rect: cloneRect(w.rect),
-        restoreRect: w.restoreRect ? cloneRect(w.restoreRect) : undefined,
-      })),
-      nextZ: l.nextZ,
-    };
+    const windows = (l.windows as WindowState[]).map((w) => ({
+      ...w,
+      rect: cloneRect(w.rect),
+      restoreRect: w.restoreRect ? cloneRect(w.restoreRect) : undefined,
+    }));
+    // m3 (A01 audit): enforce the nextZ > max(z) invariant on untrusted
+    // payloads — a stale/hand-edited nextZ would otherwise let new windows
+    // open UNDER existing ones and break the focus no-op comparison.
+    let maxZ = 0;
+    for (const w of windows) maxZ = Math.max(maxZ, w.z);
+    return { windows, nextZ: Math.max(l.nextZ, maxZ + 1) };
   } catch {
     return null;
   }
@@ -602,7 +673,9 @@ export interface WindowSnapshot extends WindowLayout {
 
 type Listener = (snap: WindowSnapshot) => void;
 
-const DEFAULT_VIEWPORT: Viewport = { w: 1280, h: 800 };
+/** n3 (A01 audit): exported so the shell's pre-measure fallback and the
+ *  store's cold default are ONE source of truth (was a duplicated 1280×720). */
+export const DEFAULT_VIEWPORT: Viewport = { w: 1280, h: 800 };
 
 const emptyDeskMap = (): Record<DeskName, WindowLayout | undefined> => ({
   MAIN: undefined,
@@ -633,23 +706,51 @@ class WindowManagerStore {
   getSnapshot = (): WindowSnapshot => this.snap;
 
   // ── viewport ──────────────────────────────────────────────────────────────
-  /** Update the console viewport used by move/maximize/snap/cascade. */
+  /**
+   * Update the console viewport used by move/maximize/snap/cascade.
+   * MAJOR-2 (A01 audit): a viewport change re-applies viewport-relative
+   * geometry — maximized windows refill, snap-zone windows re-fit — via the
+   * pure refitViewport op (no-op reference → no notification).
+   */
   setViewport = (v: Viewport): void => {
     if (!isNum(v.w) || !isNum(v.h) || v.w <= 0 || v.h <= 0) return;
+    const prev = this.viewport;
+    if (prev.w === v.w && prev.h === v.h) return;
     this.viewport = { w: v.w, h: v.h };
+    this.apply(refitViewport(this.state, prev, this.viewport));
   };
 
   getViewport = (): Viewport => ({ ...this.viewport });
 
   // ── actions (delegate to the pure core; notify only on real changes) ─────
-  /** Open a window; rect defaults to the next cascade slot. */
+  /**
+   * Open a window; rect defaults to the next cascade slot.
+   * A04 (M3/M4/m5): `dedup: true` re-focuses/restores an existing window for
+   * the same panel instead of opening a duplicate; the return value flags it
+   * (`alreadyOpen`) so callers can toast "already open" + surface the id.
+   */
   openWindow = (opts: {
     panel: string;
     title: string;
     rect?: WinRect;
-  }): void => {
+    dedup?: boolean;
+  }): { windowId: string; alreadyOpen: boolean } => {
+    const existing =
+      opts.dedup === true
+        ? this.state.windows.find((w) => w.panel === opts.panel)
+        : undefined;
     const rect = opts.rect ?? cascadeRect(this.state.windows, this.viewport);
-    this.apply(openWindow(this.state, { panel: opts.panel, title: opts.title, rect }));
+    this.apply(
+      openWindow(this.state, {
+        panel: opts.panel,
+        title: opts.title,
+        rect,
+        dedup: opts.dedup,
+      }),
+    );
+    if (existing) return { windowId: existing.id, alreadyOpen: true };
+    const opened = this.state.windows[this.state.windows.length - 1]!;
+    return { windowId: opened.id, alreadyOpen: false };
   };
 
   closeWindow = (id: string): void => this.apply(closeWindow(this.state, id));

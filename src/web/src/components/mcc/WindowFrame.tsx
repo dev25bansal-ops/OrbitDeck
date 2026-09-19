@@ -13,7 +13,7 @@
  * bar when active, 1px cyan (mcc-info) accent ring when focused, dimmed title
  * when not.
  */
-import React, { Suspense, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   snapZoneFor,
   windowManager,
@@ -24,9 +24,11 @@ import {
 import { getPanelComponent, PANEL_REGISTRY } from './panelRegistry';
 import {
   clampDragRect,
+  dragMoved,
   dragRect,
   resizeRect,
   snapOverlayRect,
+  titleBarDblClickAction,
   type ResizeEdge,
   type UiRect,
 } from './windowUiMath';
@@ -112,11 +114,21 @@ interface DragSession {
   origin: UiRect;
   startX: number;
   startY: number;
+  /** B1 (A01 BLOCKER): true once the pointer has actually travelled
+   *  dragMoved() past the start point. A zero-movement title-bar click must
+   *  NOT commit a snap (a window parked near an edge used to snap itself the
+   *  moment the user merely clicked its title bar). */
+  moved: boolean;
 }
+
+/** m7 (A01 audit): keyboard-focus ring on the chrome buttons. */
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info';
 
 const TITLE_BTN =
   'h-4 w-4 shrink-0 rounded-sm border font-mono text-[10px] leading-none transition-colors ' +
-  'border-mcc-line text-mcc-dim hover:border-mcc-info/70 hover:text-mcc-text';
+  'border-mcc-line text-mcc-dim hover:border-mcc-info/70 hover:text-mcc-text ' +
+  FOCUS_RING;
 
 export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active }) => {
   const dragRef = useRef<DragSession | null>(null);
@@ -124,11 +136,45 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
   const [snapPreview, setSnapPreview] = useState<UiRect | null>(null);
   // W5: Win11-style snap-layout flyout (SPLIT button in the title bar).
   const [splitOpen, setSplitOpen] = useState(false);
+  // m7 (A01 audit): refs for Escape/outside-click dismissal of the flyout.
+  const splitBtnRef = useRef<HTMLButtonElement | null>(null);
+  const splitFlyoutRef = useRef<HTMLDivElement | null>(null);
+  const flyoutId = `wm-split-flyout-${win.id}`;
 
   const pickSplit = (zone: SnapLayoutPanelZone): void => {
     windowManager.snapToLayout(win.id, zone);
     setSplitOpen(false);
+    splitBtnRef.current?.focus(); // return focus to the trigger, Win-style
   };
+
+  // m7: while the SPLIT flyout is open, Escape closes it (focus back to the
+  // trigger) and any pointerdown outside it closes it.
+  useEffect(() => {
+    if (!splitOpen) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setSplitOpen(false);
+      splitBtnRef.current?.focus();
+    };
+    const onDown = (e: PointerEvent): void => {
+      const t = e.target as Node | null;
+      if (t === null) return;
+      if (
+        splitFlyoutRef.current?.contains(t) ||
+        splitBtnRef.current?.contains(t)
+      ) {
+        return;
+      }
+      setSplitOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [splitOpen]);
 
   if (win.minimized) return null; // kept alive in the taskbar by the shell
 
@@ -149,6 +195,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         origin: { x: win.rect.x, y: win.rect.y, w: win.rect.w, h: win.rect.h },
         startX: e.clientX,
         startY: e.clientY,
+        moved: false,
       };
     };
 
@@ -157,6 +204,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
     if (s === null || s.pointerId !== e.pointerId) return;
     const dx = e.clientX - s.startX;
     const dy = e.clientY - s.startY;
+    if (!s.moved && dragMoved(dx, dy)) s.moved = true; // B1 latch
     if (s.mode === 'move') {
       // Clamp with the SAME title-bar-reachability rule W4A's moveWindow
       // applies, then commit + zone-check the committed rect (so the preview
@@ -172,7 +220,10 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
   const endDrag = (e: React.PointerEvent): void => {
     const s = dragRef.current;
     if (s === null || s.pointerId !== e.pointerId) return;
-    if (s.mode === 'move') {
+    // B1 (A01 BLOCKER): only a drag that actually MOVED past the threshold
+    // may commit a snap — a plain zero-movement title-bar click on a window
+    // parked near an edge must leave it exactly where it was.
+    if (s.mode === 'move' && s.moved) {
       // Commit: snap zone wins over the free-floating live rect.
       const final = clampDragRect(
         dragRect(s.origin, e.clientX - s.startX, e.clientY - s.startY),
@@ -232,8 +283,20 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
           active ? 'bg-mcc-panel2' : 'bg-mcc-panel'
         }`}
         onPointerDown={beginDrag('move', null)}
-        onDoubleClick={() => windowManager.toggleMaximize(win.id)}
-        title="DRAG MOVE · DBLCLICK MAXIMIZE"
+        onDoubleClick={(e) => {
+          // m6 (A01 audit): a double-click that lands on a chrome button is
+          // the BUTTON's gesture (e.g. fast SPLIT/MINIMIZE mashing) — it must
+          // not also toggle maximize through the header handler.
+          if ((e.target as HTMLElement).closest('button') !== null) return;
+          // n5 (A01 audit): double-click on a SNAPPED (not maximized) title
+          // bar un-snaps back to the floating rect; otherwise maximize.
+          if (titleBarDblClickAction(win) === 'un-snap') {
+            windowManager.applySnap(win.id, null);
+          } else {
+            windowManager.toggleMaximize(win.id);
+          }
+        }}
+        title="DRAG MOVE · DBLCLICK MAXIMIZE / UNSNAP"
       >
         <span
           className={`min-w-0 flex-1 truncate font-mono text-[10px] font-bold uppercase tracking-[0.18em] ${
@@ -248,11 +311,13 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         >
           {/* W5: SPLIT — snap-layout picker (halves + quarters + maximize) */}
           <button
+            ref={splitBtnRef}
             type="button"
             data-testid="wm-split"
             data-split-window={win.id}
             aria-label={`Split ${win.title}`}
             aria-expanded={splitOpen}
+            aria-controls={flyoutId}
             className={`${TITLE_BTN} ${splitOpen ? 'border-mcc-info/70 text-mcc-text' : ''}`}
             onClick={() => setSplitOpen((o) => !o)}
           >
@@ -260,6 +325,8 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
           </button>
           {splitOpen && (
             <div
+              ref={splitFlyoutRef}
+              id={flyoutId}
               data-testid="wm-split-flyout"
               className="mcc-panel absolute right-0 top-full z-50 mt-1 flex flex-col gap-1 p-1.5"
             >

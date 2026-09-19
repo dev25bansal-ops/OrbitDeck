@@ -12,6 +12,15 @@
  * raised/acked/cleared, never on the 10 Hz telemetry tick. All derivation
  * lives in the pure alarmLogic module (unit-tested); this file is markup +
  * effects only.
+ *
+ * A04 audit fixes (2026-09-19):
+ *  - MAJOR-M4: tones are consumed via ref-counted acquire/release with a
+ *    per-mount owner token, so unmounting one panel (or one of two duplicate
+ *    windows) never silences another panel's live bells.
+ *  - MINOR-m2: twinStore acks are async (worker RPC), so a fast double-click
+ *    used to re-target the SAME alarm. A local pendingAck set holds ids
+ *    until the snapshot reflects them.
+ *  - MINOR-m6: lamps read as role="img", the alarm list as a polite log.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
@@ -51,6 +60,7 @@ const Lamp: React.FC<LampProps> = ({ label, state, litClass, textClass, testId }
     <div
       data-testid={testId}
       data-lamp-state={state}
+      role="img"
       className="flex flex-col items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-mcc-line bg-mcc-void select-none"
       aria-label={`${label} lamp ${state.toLowerCase()}`}
     >
@@ -126,10 +136,13 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
   const panel = useMemo(() => computePanelState(alarms), [alarms]);
   const visible = useMemo(() => sortForDisplay(alarms), [alarms]);
 
-  // T+ epoch anchor: first (earliest) alarm of the run; sticky — never drifts
-  // forward as old alarms clear. M11 NIT-1 fix: the sticky-epoch fold lives
-  // in a useMemo keyed on `alarms` (recomputed only on real alarm changes)
-  // instead of mutating a ref unconditionally during every render pass.
+  // T+ epoch anchor: first (earliest) alarm of the run; sticky while alarms
+  // remain — never drifts forward as old alarms clear — and released back to
+  // null once the list empties so a fresh run re-anchors at its own first
+  // alarm (A04 MINOR-m3; the rule lives in missionEpochFor, unit-tested).
+  // M11 NIT-1 fix: the sticky-epoch fold lives in a useMemo keyed on
+  // `alarms` (recomputed only on real alarm changes) instead of mutating a
+  // ref unconditionally during every render pass.
   const epochRef = useRef<number | null>(null);
   const epochMs = useMemo(() => {
     const next = missionEpochFor(alarms, epochRef.current);
@@ -141,32 +154,64 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
   const [muted, setMuted] = useState<boolean>(mccTones.isMuted());
   useEffect(() => mccTones.subscribe(setMuted), []);
 
+  // A04 M4: per-mount owner token — the annunciator ref-counts consumers,
+  // so this instance's acquire/release can never silence a sibling window.
+  const toneOwner = useRef<object>({}).current;
+
   // Aural annunciator: loop follows unacked counts; ACK/mute stops it. Re-runs
   // on mute flips so unmuting re-arms still-unacked tones.
   const { unackedCritical, unackedCaution } = panel;
   useEffect(() => {
-    if (unackedCritical > 0) mccTones.start('critical');
-    else mccTones.stop('critical');
-    if (unackedCaution > 0) mccTones.start('caution');
-    else mccTones.stop('caution');
-  }, [unackedCritical, unackedCaution, muted]);
+    if (unackedCritical > 0) mccTones.acquire(toneOwner, 'critical');
+    else mccTones.release(toneOwner, 'critical');
+    if (unackedCaution > 0) mccTones.acquire(toneOwner, 'caution');
+    else mccTones.release(toneOwner, 'caution');
+  }, [unackedCritical, unackedCaution, muted, toneOwner]);
 
-  // Stop tones when the panel unmounts (the singleton owns nothing otherwise).
-  useEffect(() => () => mccTones.stopAll(), []);
+  // Retire THIS instance's tone interest on unmount (other panels' live
+  // consumers keep ringing — A04 MAJOR-M4; the old stopAll() killed them).
+  useEffect(() => () => mccTones.release(toneOwner), [toneOwner]);
+
+  // A04 m2: acknowledgeAlarm is an async worker RPC — until the snapshot
+  // reflects an ack, the alarms list still reads it unacked. Hold the ids
+  // this panel has fired acks for so a double-click can't re-target the
+  // same alarm; the effect below drops them once the store catches up (or
+  // once they leave the list entirely).
+  const pendingAckRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const pending = pendingAckRef.current;
+    if (pending.size === 0) return;
+    const live = new Map(alarms.map((a) => [a.id, a.acknowledged] as const));
+    for (const id of [...pending]) {
+      const acked = live.get(id);
+      if (acked === true || acked === undefined) pending.delete(id);
+    }
+  }, [alarms]);
+
+  /** Alarms minus the ones this panel has already fired acks for. */
+  const ackCandidates = useCallback(
+    () => twinStore.getSnapshot().alarms.filter((a) => !pendingAckRef.current.has(a.id)),
+    [],
+  );
 
   const ackOne = useCallback(() => {
-    const target = nextAckTarget(twinStore.getSnapshot().alarms);
-    if (target) twinStore.acknowledgeAlarm(target.id);
-  }, []);
+    const target = nextAckTarget(ackCandidates());
+    if (!target) return;
+    pendingAckRef.current.add(target.id);
+    twinStore.acknowledgeAlarm(target.id);
+  }, [ackCandidates]);
 
   const ackId = useCallback((id: string) => {
+    if (pendingAckRef.current.has(id)) return; // double-click guard
+    pendingAckRef.current.add(id);
     twinStore.acknowledgeAlarm(id);
   }, []);
 
   const ackAll = useCallback(() => {
-    const ids = allAckTargets(twinStore.getSnapshot().alarms);
+    const ids = allAckTargets(ackCandidates());
+    for (const id of ids) pendingAckRef.current.add(id);
     for (const id of ids) twinStore.acknowledgeAlarm(id);
-  }, []);
+  }, [ackCandidates]);
 
   const hasUnacked = panel.masterLampState === 'FLASH';
 
@@ -249,9 +294,11 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         </button>
       </div>
 
-      {/* Scrolling alarm list — newest on top */}
+      {/* Scrolling alarm list — newest on top (A04 m6: a polite live log) */}
       <div
         data-testid="alarm-list"
+        role="log"
+        aria-live="polite"
         className="max-h-44 overflow-y-auto rounded border border-mcc-line bg-mcc-void p-1"
         aria-label="Active alarm list"
       >

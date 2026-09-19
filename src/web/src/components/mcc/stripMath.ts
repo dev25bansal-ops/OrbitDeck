@@ -159,6 +159,10 @@ export interface GapSegment {
  * The erase gap AHEAD of the write head — [headX, headX + gapPx) — split into
  * at most two segments when it wraps past the right edge. This is what gives
  * the sweep its "eraser travels ahead of the pen" look.
+ *
+ * NIT-13: the gap is clamped to the plot width, so on very narrow plots a
+ * large GAP_PX can never emit segments whose total width exceeds the paper
+ * (which would paint over the just-drawn trace behind the head).
  */
 export function sweepGapSegments(
   headX: number,
@@ -166,10 +170,51 @@ export function sweepGapSegments(
   widthPx: number,
 ): GapSegment[] {
   if (!(gapPx > 0) || !(widthPx > 0)) return [];
+  const gap = Math.min(gapPx, widthPx); // never erase more than the whole lap
   const head = (((headX % widthPx) + widthPx) % widthPx);
   const rest = widthPx - head;
-  if (gapPx <= rest) return [{ x: head, w: gapPx }];
-  return [{ x: head, w: rest }, { x: 0, w: gapPx - rest }];
+  if (gap <= rest) return [{ x: head, w: gap }];
+  return [{ x: head, w: rest }, { x: 0, w: gap - rest }];
+}
+
+/** Backward newest-timestamp jump that counts as a mission restart for the
+ *  sweep clock (MAJOR-1). Smaller rewinds are treated as feed jitter. */
+export const SWEEP_RESTART_BACK_MS = 5_000;
+
+/** Sweep-clock state: the pinned paper origin + the last-seen newest time. */
+export interface SweepClock {
+  epochMs: number;
+  latestMs: number;
+}
+
+/**
+ * Pure sweep-epoch state machine for the StripChart write head (MAJOR-1).
+ *
+ * The classic bug this fixes: deriving the epoch from `samples[0].tMs` per
+ * frame. The twin's history is a SLIDING 120-frame window, so once the run
+ * passes one window the head pins to the left edge and the sweep freezes.
+ * Instead the epoch is pinned once (first non-empty frame) and then only
+ * re-pinned when:
+ *  - `samples` becomes empty (paper reset / unmount-equivalent), or
+ *  - the newest timestamp jumps backward by MORE than `restartBackMs`
+ *    (mission restart — a fresh run's clock starts over).
+ * Small backward steps (≤ restartBackMs) are jitter: epoch stays, head follows
+ * the newest sample. Repeated calls with the same array are idempotent, so
+ * the rAF loop can fold every frame without drift.
+ */
+export function advanceSweepClock(
+  prev: SweepClock | null,
+  samples: readonly StripSample[],
+  restartBackMs: number = SWEEP_RESTART_BACK_MS,
+): SweepClock | null {
+  if (samples.length === 0) return null; // empty paper → clock cleared
+  const oldest = samples[0].tMs;
+  const latest = samples[samples.length - 1].tMs;
+  if (!Number.isFinite(latest)) return prev; // garbage frame → hold position
+  if (prev === null || latest < prev.latestMs - restartBackMs) {
+    return { epochMs: oldest, latestMs: latest }; // pin / re-pin on restart
+  }
+  return { epochMs: prev.epochMs, latestMs: latest };
 }
 
 /**

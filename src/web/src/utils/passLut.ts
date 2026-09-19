@@ -49,7 +49,8 @@ export interface PassLutOptions {
   includeAzimuth?: boolean;
 }
 
-/** Mean WGS84 equatorial radius, km — same constant as groundPassPlanner. */
+/** WGS84 equatorial radius, km — same constant as groundPassPlanner. (A06 T4:
+ *  6378.137 is the EQUATORIAL radius; the mean radius is 6371.0 km.) */
 export const EARTH_RADIUS_KM = 6378.137;
 
 /** Default LEO altitude used by the mission-control twin (km). */
@@ -117,6 +118,13 @@ function isValidSample(s: GroundTrackSample): boolean {
  *   and closes at the first subsequent sample back below threshold; a pass
  *   still open when the track ends is closed at the final sample time.
  * - Result rows are sorted by aosMs ascending (station-interleaved).
+ *
+ * Invariant (A06 T2): every row satisfies `losMs >= aosMs` (equivalently
+ * `durationS >= 0`). A degenerate pass — a single visible sample, or a pass
+ * still open when the track's last sample IS the AOS sample — yields
+ * `losMs === aosMs` and `durationS === 0`. Such rows are KEPT on purpose:
+ * they are honest zero-length observations of the threshold crossing, and
+ * dropping them would hide real (if brief) visibility at coarse sampling.
  */
 export function computePasses(
   track: readonly GroundTrackSample[],

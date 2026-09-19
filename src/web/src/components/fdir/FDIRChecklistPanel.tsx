@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FDIRScenario, SatelliteState, SubsystemType, ComponentStatus } from '../../types/satellite';
+import { FDIRScenario, FDIRStep, SatelliteState, SubsystemType, ComponentStatus } from '../../types/satellite';
 import { reportCampaignFDIRTiming } from '../../scenarios/campaignOrchestrator';
+// A07 NIT-4: snippet parsing moved to the pure, unit-tested terminal-grammar
+// core (commandConsoleLogic) — malformed k=v now REJECTS instead of being
+// silently dropped, hex values are refused, and a value containing '='
+// keeps its remainder instead of losing the pair.
+import { parseCommandSnippet } from '../mcc/commandConsoleLogic';
 import {
   CheckCircle, Circle, AlertTriangle, Clock, ArrowRight,
   ShieldCheck, RotateCcw, Zap, Radio
@@ -17,30 +22,23 @@ interface FDIRChecklistPanelProps {
 
 /**
  * C-3 fix: scenario command snippets are decorated ("CMD(param=val)") while the twin's
- * executeCommand only accepts bare names. Parse "NAME(key=val,...)" → name + params so
- * EPS_ISOLATE_BATTERY_CELL(cellId=2) actually executes. TELEMETRY_QUERY_* is a read-only
+ * executeCommand only accepts bare names. Parsing lives in commandConsoleLogic
+ * (parseCommandSnippet) so "NAME(key=val,...)" → name + params is pure and
+ * unit-tested; a malformed snippet yields `error` and the step ABORTS (A07
+ * NIT-4 — no silent param drops). TELEMETRY_QUERY_* is a read-only
  * diagnostic (not an uplink) — treat it as auto-completed with an informative message.
  * M-9 fix: execution result drives banner color — CMD REJ shows red, not fake green.
  */
-function parseCommandSnippet(snippet: string): { name: string; params: Record<string, unknown>; isQueryOnly: boolean } {
-  const match = snippet.match(/^([A-Z0-9_]+)\s*(?:\((.*)\))?$/);
-  if (!match) return { name: snippet.trim(), params: {}, isQueryOnly: false };
-  const name = match[1];
-  const params: Record<string, unknown> = {};
-  if (match[2]) {
-    for (const pair of match[2].split(',')) {
-      const kv = pair.split('=');
-      if (kv.length === 2) {
-        const raw = kv[1].trim();
-        const num = Number(raw);
-        params[kv[0].trim()] = Number.isFinite(num) && raw !== '' ? num : raw;
-      }
-    }
-  }
-  return { name, params, isQueryOnly: name.startsWith('TELEMETRY_QUERY_') };
-}
 
 export type SubsystemHealthBand = 'nominal' | 'degraded' | 'faulted';
+
+/**
+ * A07 NIT-5: a completed row's health badge shows the band FROZEN AT
+ * COMPLETION (healthAtCompletion), not a hardcoded 'nominal'. The field is
+ * panel-local (the shared FDIRStep type is untouched); legacy rows that
+ * completed before this field existed fall back to 'nominal'.
+ */
+type ChecklistStep = FDIRStep & { healthAtCompletion?: SubsystemHealthBand };
 
 /**
  * §3.A — FDIR checklist auto-binding: derive a per-subsystem health band from the live
@@ -99,11 +97,19 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   const [elapsedScenarioSeconds, setElapsedScenarioSeconds] = useState(0);
   const [isScenarioRunning, setIsScenarioRunning] = useState(true);
-  const [checklistSteps, setChecklistSteps] = useState(scenario.steps);
+  const [checklistSteps, setChecklistSteps] = useState<ChecklistStep[]>(scenario.steps);
   const [executionMessage, setExecutionMessage] = useState<{ text: string; success: boolean } | null>(null);
   // C-4 fix: track real per-step timing + rejected uplinks, handed to App's AAR on completion
   const stepTimingsRef = useRef<{ completions: number[]; rejectedCommands: number }>({ completions: [], rejectedCommands: 0 });
   const elapsedRef = useRef(0);
+  // A07 MAJOR-4: handleStepComplete is async (it awaits the uplink RPC), so
+  // a double-click — or the §3.A auto-verify effect racing an operator click
+  // on the same step — used to fire the RPC twice and, on the final step,
+  // call onCompleteScenario/reportCampaignFDIRTiming twice. busyStepsRef
+  // keys the in-flight guard by step index; completedScenarioRef latches the
+  // one-shot scenario-completion side effects.
+  const busyStepsRef = useRef<Set<number>>(new Set());
+  const completedScenarioRef = useRef(false);
 
   // Scenario Timer — H-3 fix: keep elapsed seconds in a ref too so completion handler
   // reads the true value without waiting for a re-render race.
@@ -128,57 +134,95 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
     setIsScenarioRunning(true);
     setExecutionMessage(null);
     stepTimingsRef.current = { completions: [], rejectedCommands: 0 };
+    // A07 MAJOR-4: a new run clears the in-flight/completion latches.
+    busyStepsRef.current = new Set();
+    completedScenarioRef.current = false;
   }, [scenario]);
 
   const handleStepComplete = async (stepIndex: number) => {
     const step = checklistSteps[stepIndex];
     if (!step) return;
-
-    // C-3 / P0-05 fix: parse decorated snippet → bare name + params; query-only snippets are diagnostics
-    if (step.commandSnippet) {
-      const { name, params, isQueryOnly } = parseCommandSnippet(step.commandSnippet);
-      if (isQueryOnly) {
-        setExecutionMessage({ text: `${name} — diagnostic snapshot captured (read-only telemetry query, no uplink).`, success: true });
-      } else {
-        const res = await onExecuteCommand(name, params);
-        setExecutionMessage({ text: res.message, success: res.success });
-        if (!res.success) {
+    // A07 MAJOR-4: one in-flight attempt per step; a finished scenario never
+    // re-fires its completion side effects.
+    if (completedScenarioRef.current || busyStepsRef.current.has(stepIndex)) return;
+    busyStepsRef.current.add(stepIndex);
+    try {
+      // C-3 / P0-05 fix: parse decorated snippet → bare name + params; query-only snippets are diagnostics.
+      // A07 NIT-4: a malformed snippet is now an ABORT (error from the parser), not a silent param drop.
+      if (step.commandSnippet) {
+        const parsed = parseCommandSnippet(step.commandSnippet);
+        if (parsed.error) {
+          setExecutionMessage({ text: `CMD REJ — ${parsed.error}`, success: false });
           stepTimingsRef.current.rejectedCommands += 1;
-          // P0-05: Abort step completion and advancement if telecommand was rejected
           return;
         }
+        if (parsed.isQueryOnly) {
+          setExecutionMessage({ text: `${parsed.name} — diagnostic snapshot captured (read-only telemetry query, no uplink).`, success: true });
+        } else {
+          try {
+            const res = await onExecuteCommand(parsed.name, parsed.params);
+            setExecutionMessage({ text: res.message, success: res.success });
+            if (!res.success) {
+              stepTimingsRef.current.rejectedCommands += 1;
+              // P0-05: Abort step completion and advancement if telecommand was rejected
+              return;
+            }
+          } catch (e) {
+            // A07 MAJOR-4: an RPC fault must surface honestly (banner + counted
+            // as a failed uplink attempt) instead of rejecting the promise
+            // unhandled and leaving the step stuck.
+            setExecutionMessage({
+              text: `CMD FAULT — ${e instanceof Error ? e.message : 'execution fault, no ACK received.'}`,
+              success: false,
+            });
+            stepTimingsRef.current.rejectedCommands += 1;
+            return;
+          }
+        }
       }
-    }
 
-    const updated = [...checklistSteps];
-    updated[stepIndex].completed = true;
-    updated[stepIndex].completedAt = elapsedScenarioSeconds;
-    setChecklistSteps(updated);
-    stepTimingsRef.current.completions.push(elapsedRef.current);
+      const updated = [...checklistSteps];
+      // A07 NIT-5: freeze the subsystem health band AT COMPLETION so the
+      // done-row badge shows what the operator actually verified, not a
+      // hardcoded 'nominal'.
+      updated[stepIndex] = {
+        ...step,
+        completed: true,
+        completedAt: elapsedScenarioSeconds,
+        healthAtCompletion: getSubsystemHealth(scenario.subsystem, satelliteState),
+      };
+      setChecklistSteps(updated);
+      stepTimingsRef.current.completions.push(elapsedRef.current);
 
-    if (stepIndex + 1 < checklistSteps.length) {
-      setCurrentStepIndex(stepIndex + 1);
-    } else {
-      // Scenario Completed! — C-4 fix: hand real timing + rejection count to the AAR
-      setIsScenarioRunning(false);
-      onCompleteScenario({
-        elapsedSeconds: elapsedRef.current,
-        stepCompletions: [...stepTimingsRef.current.completions],
-        rejectedCommands: stepTimingsRef.current.rejectedCommands,
-      });
-      // W24 FEAT-6: publish the same real metrics to the campaign bridge so CampaignRunner
-      // can pass them to CampaignOrchestrator.completeCurrentScenario — campaign AARs must
-      // reflect the actual run, not the demo-only synthetic fallback. Steps complete in
-      // checklist order, so completions[i] maps onto checklistSteps[i].
-      reportCampaignFDIRTiming({
-        elapsedSeconds: elapsedRef.current,
-        stepCompletions: stepTimingsRef.current.completions.map((seconds, i) => ({
-          id: checklistSteps[i]?.id ?? `step-${i + 1}`,
-          ok: true,
-          seconds,
-        })),
-        rejectedCommands: stepTimingsRef.current.rejectedCommands,
-      });
+      if (stepIndex + 1 < checklistSteps.length) {
+        setCurrentStepIndex(stepIndex + 1);
+      } else {
+        // Scenario Completed! — C-4 fix: hand real timing + rejection count to the AAR.
+        // A07 MAJOR-4: latch first — onCompleteScenario / reportCampaignFDIRTiming
+        // fire exactly once per run even if this handler is re-entered.
+        completedScenarioRef.current = true;
+        setIsScenarioRunning(false);
+        onCompleteScenario({
+          elapsedSeconds: elapsedRef.current,
+          stepCompletions: [...stepTimingsRef.current.completions],
+          rejectedCommands: stepTimingsRef.current.rejectedCommands,
+        });
+        // W24 FEAT-6: publish the same real metrics to the campaign bridge so CampaignRunner
+        // can pass them to CampaignOrchestrator.completeCurrentScenario — campaign AARs must
+        // reflect the actual run, not the demo-only synthetic fallback. Steps complete in
+        // checklist order, so completions[i] maps onto checklistSteps[i].
+        reportCampaignFDIRTiming({
+          elapsedSeconds: elapsedRef.current,
+          stepCompletions: stepTimingsRef.current.completions.map((seconds, i) => ({
+            id: updated[i]?.id ?? `step-${i + 1}`,
+            ok: true,
+            seconds,
+          })),
+          rejectedCommands: stepTimingsRef.current.rejectedCommands,
+        });
+      }
+    } finally {
+      busyStepsRef.current.delete(stepIndex);
     }
   };
 
@@ -268,8 +312,14 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
             const isDone = step.completed;
             // §3.A: live cross-reference of this row's subsystem to twin health.
             // The current row shows the real-time band; completed rows show the
-            // band frozen at their completion (nominal once verified).
-            const rowBand = isCurrent ? currentBand : isDone ? 'nominal' : getSubsystemHealth(scenario.subsystem, satelliteState);
+            // band FROZEN at their completion (A07 NIT-5 — healthAtCompletion
+            // recorded by handleStepComplete; legacy rows without the field
+            // fall back to 'nominal').
+            const rowBand = isCurrent
+              ? currentBand
+              : isDone
+                ? step.healthAtCompletion ?? 'nominal'
+                : getSubsystemHealth(scenario.subsystem, satelliteState);
             const bandStyles: Record<SubsystemHealthBand, string> = {
               nominal: 'bg-mcc-nominal/15 text-emerald-300 border border-mcc-nominal/50',
               degraded: 'bg-mcc-caution/15 text-amber-300 border border-mcc-caution/50',

@@ -5,8 +5,20 @@ import {
   AlertOctagon, Volume2, VolumeX, Send, Rocket
 } from 'lucide-react';
 import { audioManager } from '../../utils/audioManager';
+// A07 MAJOR-2 (client half): the quick-uplink buttons and the free-text
+// terminal are bound to the SINGLE-SOURCED flight vocabulary — the button
+// literals are typed against it (a rename in @shared breaks the build), and
+// every free-text line is parse-checked against FLIGHT_COMMANDS through the
+// same commandConsoleLogic grammar the TCC console uses before any RPC.
+import { FLIGHT_COMMANDS, type FlightCommand } from '@shared/commandVocabulary';
+import { parseCommand } from '../mcc/commandConsoleLogic';
 import { ReactionWheelSparkline } from './ReactionWheelSparkline';
 import type { ChartPoint } from './ReactionWheelChart';
+
+/** Quick-uplink literals typed against the shared vocabulary (compile-time membership). */
+const CMD_PURGE_VALVE: FlightCommand = 'PROPULSION_PURGE_VALVE';
+const CMD_SWITCH_WHEEL_SPARE: FlightCommand = 'ADCS_SWITCH_WHEEL_SPARE';
+const CMD_ENTER_SAFE_HOLD: FlightCommand = 'ADCS_ENTER_SAFE_HOLD';
 
 // PERF-01 (2026-09-13): recharts used to be imported statically here, dragging
 // the whole charts-* vendor chunk (~400 KB min) onto the critical path via
@@ -96,17 +108,46 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
     audioManager.toggle();
   };
 
-  const handleSendCommand = async (cmdToRun?: string) => {
-    const cmd = (cmdToRun || commandInput).trim();
-    if (!cmd) return;
+  // A07 MAJOR-3: in-flight guard mirroring CommandConsole's busyRef — a
+  // double-click (or button-mash while an RPC is pending) must not fire two
+  // uplinks of the same command.
+  const cmdBusyRef = useRef(false);
 
-    const res = await onExecuteCommand(cmd);
+  const pushLog = (text: string, success: boolean) => {
     const nowStr = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setCommandLogs(prev => [
-      { time: nowStr, text: `> ${cmd} -> ${res.message}`, success: res.success },
-      ...prev.slice(0, 15)
-    ]);
+    setCommandLogs(prev => [{ time: nowStr, text, success }, ...prev.slice(0, 15)]);
+  };
+
+  const handleSendCommand = async (cmdToRun?: string) => {
+    const raw = (cmdToRun || commandInput).trim();
+    if (!raw || cmdBusyRef.current) return;
+
+    // A07 MAJOR-2: grammar gate BEFORE the RPC — the terminal cannot invent
+    // a command the engine would not take. Unknown names are rejected with
+    // the same closest-vocabulary suggestions the TCC console prints;
+    // k=v params ride through to onExecuteCommand like the real console.
+    const parsed = parseCommand(raw, FLIGHT_COMMANDS);
+    if (!parsed.ok || !parsed.command) {
+      const sugg = parsed.suggestions?.length
+        ? ` Closest: ${parsed.suggestions.join(', ')}.`
+        : '';
+      pushLog(`> ${raw} -> REJECT: ${parsed.error ?? 'Rejected.'}${sugg}`, false);
+      if (!cmdToRun) setCommandInput('');
+      return;
+    }
+
+    cmdBusyRef.current = true;
     if (!cmdToRun) setCommandInput('');
+    try {
+      const res = await onExecuteCommand(parsed.command, parsed.params ?? {});
+      pushLog(`> ${raw} -> ${res.message || (res.success ? 'ACK' : 'CMD REJ')}`, res.success);
+    } catch (e) {
+      // A07 MAJOR-3: an RPC fault must surface as an honest ERR line, not a
+      // swallowed rejection that leaves the terminal looking idle-and-clean.
+      pushLog(`> ${raw} -> ERR: ${e instanceof Error ? e.message : 'Execution fault — no ACK received.'}`, false);
+    } finally {
+      cmdBusyRef.current = false;
+    }
   };
 
   return (
@@ -359,7 +400,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             <div className="flex items-center justify-between pt-2 border-t border-mcc-line">
               <span className="text-[10px] text-mcc-dim">Valve State: <strong className="text-mcc-text">{state.propulsion.valveState}</strong></span>
               <button
-                onClick={() => handleSendCommand('PROPULSION_PURGE_VALVE')}
+                onClick={() => handleSendCommand(CMD_PURGE_VALVE)}
                 className="px-2.5 py-1 bg-mcc-void hover:bg-mcc-line text-mcc-info rounded-lg border border-mcc-line transition text-xs font-bold"
               >
                 Purge RCS Manifold
@@ -378,13 +419,13 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
           </span>
           <div className="flex items-center space-x-1.5 text-[10px] font-mono">
             <button
-              onClick={() => handleSendCommand('ADCS_SWITCH_WHEEL_SPARE')}
+              onClick={() => handleSendCommand(CMD_SWITCH_WHEEL_SPARE)}
               className="bg-mcc-panel hover:bg-mcc-line text-mcc-info px-2 py-0.5 rounded-md border border-mcc-line transition font-bold shadow-sm"
             >
               Uplink: RW-2 -&gt; RW-4 Spare
             </button>
             <button
-              onClick={() => handleSendCommand('ADCS_ENTER_SAFE_HOLD')}
+              onClick={() => handleSendCommand(CMD_ENTER_SAFE_HOLD)}
               className="bg-mcc-panel hover:bg-mcc-caution/15 text-mcc-caution px-2 py-0.5 rounded-md border border-mcc-line transition font-bold shadow-sm"
             >
               Uplink: Safe-Hold

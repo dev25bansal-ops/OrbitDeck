@@ -4,14 +4,41 @@
  */
 
 import { OrbitPropagator } from '../sim/orbitPropagator';
+import type { GroundStation as RegistryGroundStation } from '../data/groundStations';
 
+/**
+ * A06 N3: this planner-local shape (flat latitude/longitude/elevationM field
+ * names, as consumed by CampaignRunner) is NOT the station registry. The
+ * source of truth for real stations is `src/data/groundStations.ts` (M05a) —
+ * adapt entries with {@link toPlannerStation} instead of duplicating data.
+ */
 export interface GroundStation {
   id: string;
   name: string;
+  /** Geodetic latitude, degrees north (= registry `latDeg`). */
   latitude: number;
+  /** Geodetic longitude, degrees east (= registry `lonDeg`). */
   longitude: number;
+  /** Site altitude, metres (= registry `altM`). */
   elevationM: number;
   minElevationDeg: number;
+}
+
+/** The M05a registry station type, re-exported so callers can type the
+ *  adapter without a second import path. */
+export type { RegistryGroundStation };
+
+/** Adapter: M05a registry entry → planner-local shape. Pure data mapping,
+ *  no behaviour change to pass prediction. */
+export function toPlannerStation(s: RegistryGroundStation): GroundStation {
+  return {
+    id: s.id,
+    name: s.name,
+    latitude: s.latDeg,
+    longitude: s.lonDeg,
+    elevationM: s.altM,
+    minElevationDeg: s.minElevationDeg,
+  };
 }
 
 export interface GroundPass {
@@ -64,6 +91,10 @@ export function predictPasses(
   windowEnd: Date,
   stepSeconds = 10,
 ): GroundPass[] {
+  // A06 T1: a non-positive step would never advance the scan loop — fail fast.
+  if (!(stepSeconds > 0)) {
+    throw new TypeError(`predictPasses: stepSeconds must be > 0, got ${stepSeconds}`);
+  }
   const prop = new OrbitPropagator(tleLine1, tleLine2);
   const passes: GroundPass[] = [];
   let inPass = false;

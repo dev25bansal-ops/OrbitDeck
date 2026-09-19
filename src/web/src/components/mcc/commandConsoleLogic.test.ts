@@ -9,11 +9,18 @@ import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
 import {
   appendLog,
   consoleAccess,
+  cycleCompletionIndex,
+  decideUplinkRoute,
+  filterCompletions,
   formatEcho,
   formatTplus,
   historyNav,
+  isCommandEffect,
+  moveCompletionIndex,
   parseCommand,
+  parseCommandSnippet,
   suggestCommands,
+  GATEWAY_ACK_WINDOW_MS,
   LOG_CAP,
   type CommandLogEntry,
 } from './commandConsoleLogic';
@@ -245,5 +252,189 @@ describe('consoleAccess — seat → uplink permission', () => {
     for (const role of ['observer', 'guest', 'ADMIN', 'instructor ', ' tra inee']) {
       expect(consoleAccess(role).canUplink).toBe(false);
     }
+  });
+
+  // A07 MINOR-1: the connect race — "room connected but role not yet
+  // asserted" must fail CLOSED as SEAT PENDING, never grant a SOLO uplink.
+  it('connected + null role is SEAT PENDING and cannot uplink', () => {
+    expect(consoleAccess(null, true)).toEqual({ canUplink: false, label: 'SEAT PENDING' });
+  });
+
+  it('SOLO requires NOT connected: null role + connected=false stays SOLO', () => {
+    expect(consoleAccess(null, false)).toEqual({ canUplink: true, label: 'SOLO' });
+  });
+
+  it('an asserted role outranks the connection flag', () => {
+    expect(consoleAccess('trainee', true)).toEqual({ canUplink: true, label: 'FLIGHT OPS' });
+    expect(consoleAccess('observer', true)).toEqual({ canUplink: false, label: 'READ-ONLY' });
+    expect(consoleAccess('fleet-captain', true)).toEqual({ canUplink: false, label: 'READ-ONLY' });
+  });
+});
+
+// ── A07 BLOCKER-1: honest uplink routing on non-host seats ─────────────────
+describe('decideUplinkRoute — host/follower truth gate', () => {
+  it('SOLO (not connected) keeps the direct local path', () => {
+    expect(
+      decideUplinkRoute({ roomConnected: false, isHost: false, roomId: null, gatewayAvailable: true }),
+    ).toBe('local');
+    // Even a stale room id does not pull a disconnected seat onto the gateway.
+    expect(
+      decideUplinkRoute({ roomConnected: false, isHost: false, roomId: 'R-1', gatewayAvailable: true }),
+    ).toBe('local');
+  });
+
+  it('the physics host applies commands locally (its twin IS the room mission)', () => {
+    expect(
+      decideUplinkRoute({ roomConnected: true, isHost: true, roomId: 'R-1', gatewayAvailable: true }),
+    ).toBe('local');
+  });
+
+  it('connected non-host routes through the gateway', () => {
+    expect(
+      decideUplinkRoute({ roomConnected: true, isHost: false, roomId: 'R-1', gatewayAvailable: true }),
+    ).toBe('gateway');
+  });
+
+  it('connected non-host WITHOUT a usable gateway path is no-route (never a fake local ACK)', () => {
+    expect(
+      decideUplinkRoute({ roomConnected: true, isHost: false, roomId: null, gatewayAvailable: true }),
+    ).toBe('no-route');
+    expect(
+      decideUplinkRoute({ roomConnected: true, isHost: false, roomId: 'R-1', gatewayAvailable: false }),
+    ).toBe('no-route');
+  });
+});
+
+describe('isCommandEffect — gateway telecommand_executed correlation', () => {
+  it('matches a command effect by name', () => {
+    expect(
+      isCommandEffect({ type: 'command', commandName: 'ADCS_ENTER_SAFE_HOLD' }, 'ADCS_ENTER_SAFE_HOLD'),
+    ).toBe(true);
+  });
+
+  it('does not match a different command or an anomaly effect', () => {
+    expect(isCommandEffect({ type: 'command', commandName: 'EPS_ISOLATE_BATTERY_CELL' }, 'ADCS_ENTER_SAFE_HOLD')).toBe(false);
+    expect(isCommandEffect({ type: 'anomaly' }, 'ADCS_ENTER_SAFE_HOLD')).toBe(false);
+  });
+
+  it('the documented ACK correlation window is 5 s', () => {
+    expect(GATEWAY_ACK_WINDOW_MS).toBe(5_000);
+  });
+});
+
+// ── A07 MAJOR-5 / NIT-1: combobox completion helpers ───────────────────────
+describe('filterCompletions', () => {
+  it('prefix-filters the vocabulary case-insensitively', () => {
+    expect(filterCompletions('adcs', VOCAB)).toEqual([
+      'ADCS_ENTER_SAFE_HOLD',
+      'ADCS_RESET_STAR_TRACKER',
+      'ADCS_SWITCH_WHEEL_SPARE',
+    ]);
+  });
+
+  it('an empty token lists the whole vocabulary', () => {
+    expect(filterCompletions('', VOCAB)).toEqual(VOCAB);
+  });
+
+  it('a non-matching token yields zero completions (Tab escapes)', () => {
+    expect(filterCompletions('ZZZ', VOCAB)).toEqual([]);
+  });
+});
+
+describe('cycleCompletionIndex — Tab rotation (NIT-1)', () => {
+  it('starts at 0 from a closed/untrusted index', () => {
+    expect(cycleCompletionIndex(3, -1)).toBe(0);
+    expect(cycleCompletionIndex(3, 9)).toBe(0);
+  });
+
+  it('rotates and wraps around the list', () => {
+    expect(cycleCompletionIndex(3, 0)).toBe(1);
+    expect(cycleCompletionIndex(3, 1)).toBe(2);
+    expect(cycleCompletionIndex(3, 2)).toBe(0);
+  });
+
+  it('an empty list has no index', () => {
+    expect(cycleCompletionIndex(0, 0)).toBe(-1);
+  });
+});
+
+describe('moveCompletionIndex — arrow-key listbox navigation', () => {
+  it('wraps in both directions', () => {
+    expect(moveCompletionIndex(3, 0, 'up')).toBe(2);
+    expect(moveCompletionIndex(3, 2, 'down')).toBe(0);
+    expect(moveCompletionIndex(3, 1, 'up')).toBe(0);
+    expect(moveCompletionIndex(3, 1, 'down')).toBe(2);
+  });
+
+  it('an untrusted index enters at 0', () => {
+    expect(moveCompletionIndex(3, -1, 'down')).toBe(1);
+    expect(moveCompletionIndex(3, -1, 'up')).toBe(2);
+  });
+
+  it('an empty list has no index', () => {
+    expect(moveCompletionIndex(0, 0, 'down')).toBe(-1);
+  });
+});
+
+// ── A07 NIT-4: checklist snippet parsing (moved from FDIRChecklistPanel) ───
+describe('parseCommandSnippet — hardened grammar (no silent drops)', () => {
+  it('passes a bare name through', () => {
+    expect(parseCommandSnippet('ADCS_SWITCH_WHEEL_SPARE')).toEqual({
+      name: 'ADCS_SWITCH_WHEEL_SPARE',
+      params: {},
+      isQueryOnly: false,
+    });
+  });
+
+  it('accepts an empty parameter list', () => {
+    const r = parseCommandSnippet('ADCS_SWITCH_WHEEL_SPARE()');
+    expect(r.name).toBe('ADCS_SWITCH_WHEEL_SPARE');
+    expect(r.params).toEqual({});
+    expect(r.error).toBeUndefined();
+  });
+
+  it('coerces numeric values and keeps strings', () => {
+    const r = parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(cellId=2, force=yes)');
+    expect(r.params).toEqual({ cellId: 2, force: 'yes' });
+    expect(r.error).toBeUndefined();
+  });
+
+  it('flags TELEMETRY_QUERY_* as read-only', () => {
+    expect(parseCommandSnippet('TELEMETRY_QUERY_ADCS_SUBSYSTEM(subsystem=ADCS)').isQueryOnly).toBe(true);
+  });
+
+  it('REJECTS a token without = (old behavior: silently dropped)', () => {
+    const r = parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(cellId2)');
+    expect(r.error).toMatch(/malformed/i);
+    expect(r.params).toEqual({});
+  });
+
+  it('REJECTS an empty key', () => {
+    expect(parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(=5)').error).toMatch(/malformed/i);
+  });
+
+  it('REJECTS an empty value', () => {
+    expect(parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(cellId=)').error).toMatch(/no value/i);
+  });
+
+  it('REJECTS an empty pair from a stray comma', () => {
+    expect(parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(a=1,,b=2)').error).toMatch(/malformed/i);
+  });
+
+  it('REJECTS hex values Number() would silently coerce', () => {
+    const r = parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(mask=0x1F)');
+    expect(r.error).toMatch(/hex/i);
+  });
+
+  it('keeps a value containing = (old behavior: pair dropped)', () => {
+    const r = parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(sig=a=b)');
+    expect(r.error).toBeUndefined();
+    expect(r.params).toEqual({ sig: 'a=b' });
+  });
+
+  it('accepts floats and negative numbers', () => {
+    const r = parseCommandSnippet('PROPULSION_PURGE_VALVE(delta=-2.5)');
+    expect(r.params).toEqual({ delta: -2.5 });
+    expect(r.error).toBeUndefined();
   });
 });

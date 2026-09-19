@@ -1,9 +1,11 @@
 /**
  * M08 stripMath unit tests — scaling edges, limit-band geometry, sweep-cursor
- * wrap, erase-gap segmentation, downsample guard, window selection, redline.
+ * wrap, erase-gap segmentation, stable sweep clock (MAJOR-1), downsample
+ * guard, window selection, redline.
  */
 import { describe, it, expect } from 'vitest';
 import {
+  advanceSweepClock,
   downsampleSamples,
   isRedlineExceeded,
   limitBandRects,
@@ -15,6 +17,7 @@ import {
   wrapTimeToX,
   type StripRange,
   type StripSample,
+  type SweepClock,
 } from './stripMath';
 
 const RANGE: StripRange = { min: 0, max: 100 };
@@ -145,6 +148,97 @@ describe('sweepGapSegments (eraser ahead of the pen)', () => {
     expect(sweepGapSegments(-10, 5, 100)).toEqual([{ x: 90, w: 5 }]);
     expect(sweepGapSegments(50, 0, 100)).toEqual([]);
     expect(sweepGapSegments(50, 20, 0)).toEqual([]);
+  });
+  it('clamps a gap wider than the paper — narrow plots never erase >1 lap (NIT-13)', () => {
+    // gapPx 500 on a 100 px plot: total erased width must cap at the width.
+    expect(sweepGapSegments(50, 500, 100)).toEqual([
+      { x: 50, w: 50 },
+      { x: 0, w: 50 },
+    ]);
+    // The real-world case: GAP_PX=26 on a plot narrower than the gap.
+    expect(sweepGapSegments(5, 26, 10)).toEqual([
+      { x: 5, w: 5 },
+      { x: 0, w: 5 },
+    ]);
+    for (const headX of [0, 3, 7, 9]) {
+      const total = sweepGapSegments(headX, 26, 8).reduce((a, s) => a + s.w, 0);
+      expect(total, `headX ${headX}`).toBeLessThanOrEqual(8);
+    }
+  });
+});
+
+describe('advanceSweepClock (MAJOR-1 stable sweep epoch)', () => {
+  /** Sliding 120-frame source window, 1 s steps, starting at t0. */
+  const slide = (t0: number, n = 120): StripSample[] =>
+    Array.from({ length: n }, (_, i) => ({ tMs: t0 + i * 1000, value: i }));
+
+  it('pins the epoch at the first sample and never drifts with the slide', () => {
+    let clock: SweepClock | null = advanceSweepClock(null, slide(0));
+    expect(clock!.epochMs).toBe(0);
+    // 300 frames through a 120-cap sliding array: raw[0] marches forward but
+    // the epoch must stay pinned (this is the frozen-sweep regression).
+    for (let f = 1; f <= 300; f++) {
+      clock = advanceSweepClock(clock, slide(f * 1000));
+      expect(clock!.epochMs, `frame ${f}`).toBe(0);
+      expect(clock!.latestMs).toBe(f * 1000 + 119_000);
+    }
+  });
+
+  it('write head keeps advancing (with lap wraps) past the 120-frame slide', () => {
+    let clock = advanceSweepClock(null, slide(1_000))!;
+    const WINDOW_MS = 60_000;
+    const PX = 300;
+    let prevX = -1;
+    let lapWraps = 0;
+    for (let f = 1; f <= 400; f++) {
+      const s = slide(1_000 + f * 1000);
+      clock = advanceSweepClock(clock, s)!;
+      const x = wrapTimeToX(s[s.length - 1].tMs, clock.epochMs, WINDOW_MS, PX);
+      if (x < prevX) lapWraps += 1; // pen re-entered at the left edge
+      prevX = x;
+    }
+    // 400 s at 1 Hz over a 60 s lap ⇒ 6 lap wraps: the sweep is alive.
+    expect(lapWraps).toBe(6);
+  });
+
+  it('resets to null on empty samples and re-pins on the next frame', () => {
+    const a = advanceSweepClock(null, slide(0))!;
+    expect(advanceSweepClock(a, [])).toBeNull();
+    const c = advanceSweepClock(null, slide(500_000))!;
+    expect(c.epochMs).toBe(500_000);
+  });
+
+  it('re-pins on a mission restart (newest ts jumps back >5 s)', () => {
+    const a = advanceSweepClock(null, [
+      { tMs: 100_000, value: 1 },
+      { tMs: 101_000, value: 1 },
+    ])!;
+    const b = advanceSweepClock(a, [
+      { tMs: 5_000, value: 1 },
+      { tMs: 6_000, value: 1 },
+    ])!;
+    expect(b.epochMs).toBe(5_000); // fresh paper origin for the new run
+    expect(b.latestMs).toBe(6_000);
+  });
+
+  it('tolerates backward jitter (≤5 s) without re-pinning', () => {
+    const a = advanceSweepClock(null, [
+      { tMs: 100_000, value: 1 },
+      { tMs: 110_000, value: 1 },
+    ])!;
+    const b = advanceSweepClock(a, [
+      { tMs: 100_000, value: 1 },
+      { tMs: 106_000, value: 1 },
+    ])!; // 4 s back — jitter, not a restart
+    expect(b.epochMs).toBe(100_000);
+    expect(b.latestMs).toBe(106_000);
+  });
+
+  it('is idempotent for repeated draws of the same array (rAF re-entry)', () => {
+    const s = slide(2_000);
+    const a = advanceSweepClock(null, s)!;
+    const b = advanceSweepClock(a, s)!;
+    expect(b).toEqual(a);
   });
 });
 

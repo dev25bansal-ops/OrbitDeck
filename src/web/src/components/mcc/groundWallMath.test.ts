@@ -141,6 +141,39 @@ describe('splitPolylineAtAntimeridian', () => {
     expect(splitPolylineAtAntimeridian(pts)).toHaveLength(3);
     expect(splitPolylineAtAntimeridian([])).toEqual([]);
   });
+
+  it('A06 T5: normalises vertices first, so a -180 vertex is +180 and does not split', () => {
+    const pts: LatLon[] = [
+      { latDeg: 0, lonDeg: -180 }, // ≡ +180 after normalisation
+      { latDeg: 1, lonDeg: 179 },
+    ];
+    const segs = splitPolylineAtAntimeridian(pts);
+    expect(segs).toHaveLength(1); // old code saw Δlon = 359 and split
+    expect(segs[0][0].lonDeg).toBe(180); // vertex rewritten to the +180 convention
+  });
+
+  it('A06 T5: an exact 180-degree jump is treated as a crossing (>= 180)', () => {
+    const pts: LatLon[] = [
+      { latDeg: 0, lonDeg: 0 },
+      { latDeg: 0, lonDeg: 180 },
+    ];
+    const segs = splitPolylineAtAntimeridian(pts);
+    expect(segs).toHaveLength(2);
+    expect(segs[0][segs[0].length - 1].lonDeg).toBe(180);
+    expect(segs[1][0].lonDeg).toBe(-180);
+  });
+
+  it('A06 T5: accepts 0..360-convention inputs by wrapping them first', () => {
+    // 200E ≡ -160; neighbours at -170 and 179 stay within one segment.
+    const pts: LatLon[] = [
+      { latDeg: 0, lonDeg: 190 }, // → -170
+      { latDeg: 0, lonDeg: 200 }, // → -160
+      { latDeg: 0, lonDeg: -161 },
+    ];
+    const segs = splitPolylineAtAntimeridian(pts);
+    expect(segs).toHaveLength(1);
+    expect(segs[0].map((p) => p.lonDeg)).toEqual([-170, -160, -161]);
+  });
 });
 
 describe('LUT formatting', () => {

@@ -14,18 +14,42 @@
  * :SS group the pass stamps carry. The orchestrator's own 2-group regex
  * silently DROPS the SS of "T+00:02:30" (→120 s); this parser keeps it (→150 s).
  *
+ * W6C (2026-09-19): fifth lane 'REV' — buildRevSegments() turns the
+ * GroundTrackSample stream (utils/passLut shape) into one bar per orbital
+ * revolution via ascending-equator-crossing detection (see its doc for why
+ * that beats the antimeridian wrap-jump signal).
+ *
+ * A03 MAJOR-3 (2026-09-19, b04): axis unification. The strip speaks ONE
+ * signed-MET axis, anchored at the mission clock's LIFTOFF epoch —
+ * resolveLiftoffEpochMs() picks that anchor (actual liftoff post-rollover,
+ * planned+completed-hold liftoff pre-rollover, twin-start fallback while the
+ * clock is cold). Live GS passes and REV bars are placed through it, and
+ * clicks are mapped onto the twin's 1 Hz history (which counts from the
+ * TWIN start, a different origin) through axisToTwinSec()/twinSecToAxis()
+ * using the same anchor pair — so the two clocks can never misalign.
+ * Residual caveat (documented, not silently wrong): during an OPEN hold the
+ * clock's snapshot is frozen while the twin keeps ticking, so the anchor
+ * misses the open hold's elapsed seconds until the next clock publish
+ * (≤1 s of drift on a 1 Hz buffer; post-liftoff holds do NOT drift because
+ * the rollover pins liftoffAtMs to the actual instant).
+ *
  * No React, no timers, no clock imports — same discipline as
  * launchSequence.ts / groundWallMath.ts: the component feeds values in,
  * this module hands back render-ready geometry.
  */
 import type { Milestone } from './launchSequence';
-import type { PassRow } from '../../utils/passLut';
+import type { GroundTrackSample, PassRow } from '../../utils/passLut';
 
 // ── types ───────────────────────────────────────────────────────────────────
 
-export type TimelineLane = 'LAUNCH' | 'LEOP' | 'OPS' | 'GS';
+/**
+ * W6C: 'REV' is the fifth (opt-in) lane — multi-orbit revolution strips built
+ * by buildRevSegments(). It is deliberately NOT part of LANE_ORDER (the base
+ * 4-lane stack every consumer renders by default); see LANE_ORDER_WITH_REV.
+ */
+export type TimelineLane = 'LAUNCH' | 'LEOP' | 'OPS' | 'GS' | 'REV';
 
-export type TimelineSegmentKind = 'milestone' | 'scenario' | 'pass' | 'hold';
+export type TimelineSegmentKind = 'milestone' | 'scenario' | 'pass' | 'hold' | 'rev';
 
 /** One bar (endS set) or point event (endS null) on the shared MET axis. */
 export interface TimelineSegment {
@@ -74,8 +98,16 @@ export interface Timeline {
 
 // ── constants ───────────────────────────────────────────────────────────────
 
-/** Lane draw order, top → bottom. */
+/**
+ * Base lane draw order, top → bottom. Pinned to the 4-lane stack (laneY()
+ * geometry and timelineMath.test.ts depend on it). The W6C 'REV' lane is
+ * opt-in — renderers append it only when ground-track samples are wired,
+ * via LANE_ORDER_WITH_REV below.
+ */
 export const LANE_ORDER: readonly TimelineLane[] = ['LAUNCH', 'LEOP', 'OPS', 'GS'];
+
+/** Full lane order when the REV lane is active (bottom lane, after GS). */
+export const LANE_ORDER_WITH_REV: readonly TimelineLane[] = [...LANE_ORDER, 'REV'];
 
 /**
  * LAUNCH/LEOP lane split: everything up to and including SPACECRAFT
@@ -200,6 +232,80 @@ export function buildTimeline(input: BuildTimelineInput = {}): Timeline {
   return { segments, tMin, tMax };
 }
 
+// ── W6C: REV lane — one segment per orbital revolution ──────────────────────
+
+/**
+ * Ground-track samples → 'REV' lane segments, one per orbital revolution,
+ * on the same signed-MET axis as buildTimeline (startS/endS = (tMs − met0Ms)/1000).
+ *
+ * Boundary signal: the ASCENDING equator crossing — consecutive samples where
+ * latDeg goes from < 0 to >= 0. Chosen over the west→east longitude wrap
+ * (antimeridian jump > 180°) because it is the robust one:
+ *   1. An inclined LEO ground track crosses 180° longitude TWICE per
+ *      revolution (northbound and southbound legs), so wrap-jump would split
+ *      every revolution in half; the ascending node occurs exactly ONCE.
+ *   2. Near the poles lonDeg is wildly discontinuous (a few km of motion can
+ *      flip ±180°), producing false boundaries; latDeg has no such singularity.
+ * The crossing time is linearly interpolated between the bracketing samples
+ * (lat = 0), so boundaries land between 1 Hz samples, not a full step late.
+ *
+ * Contract:
+ * - Non-finite samples are dropped, input is sorted ascending by tMs (same
+ *   hygiene as computePasses); < 2 usable samples → [].
+ * - Non-finite met0Ms → [] (no honest placement, mirrors the live-pass rule).
+ * - The first segment opens at the first sample (even mid-revolution) and a
+ *   trailing PARTIAL revolution is kept as its own segment — it is real
+ *   coverage, just unfinished. Segments are contiguous, ordered, never overlap.
+ * - Labels are "REV 1", "REV 2", … in time order; ids are "rev-<n>".
+ */
+export function buildRevSegments(
+  trackSamples: readonly GroundTrackSample[],
+  met0Ms: number,
+): TimelineSegment[] {
+  if (!Number.isFinite(met0Ms)) return [];
+  const samples = trackSamples
+    .filter(
+      (s) =>
+        Number.isFinite(s.tMs) && Number.isFinite(s.latDeg) && Number.isFinite(s.lonDeg),
+    )
+    .slice()
+    .sort((a, b) => a.tMs - b.tMs);
+  if (samples.length < 2) return [];
+
+  const toMetS = (ms: number): number => (ms - met0Ms) / 1000;
+  const segments: TimelineSegment[] = [];
+  let revStartMs = samples[0]?.tMs ?? 0;
+  let rev = 0;
+
+  const closeRev = (endMs: number): void => {
+    if (endMs <= revStartMs) return; // degenerate (boundary == current start)
+    rev += 1;
+    segments.push({
+      id: `rev-${rev}`,
+      lane: 'REV',
+      label: `REV ${rev}`,
+      startS: toMetS(revStartMs),
+      endS: toMetS(endMs),
+      kind: 'rev',
+    });
+    revStartMs = endMs;
+  };
+
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1]!;
+    const cur = samples[i]!;
+    if (prev.latDeg < 0 && cur.latDeg >= 0) {
+      const dLat = cur.latDeg - prev.latDeg; // > 0 whenever the test passed
+      const tCrossMs =
+        dLat > 0 ? prev.tMs + ((cur.tMs - prev.tMs) * -prev.latDeg) / dLat : cur.tMs;
+      closeRev(tCrossMs);
+    }
+  }
+  closeRev(samples[samples.length - 1]?.tMs ?? revStartMs); // trailing partial
+
+  return segments;
+}
+
 // ── geometry ────────────────────────────────────────────────────────────────
 
 /** Signed-MET t → pixel x in [0, width]; clamps outside the window. */
@@ -212,9 +318,15 @@ export function timeToX(tS: number, tMin: number, tMax: number, width: number): 
   return Math.min(width, Math.max(0, x));
 }
 
-/** Lane center-y for the 4-lane stack of total `height` (top lane at 1/8). */
+/**
+ * Lane center-y for the 4-lane stack of total `height` (top lane at 1/8).
+ * A03 NIT-10: lanes outside the base stack (the opt-in 'REV', or any future
+ * lane) return -1 — fail loudly for the caller to filter, instead of
+ * silently collapsing onto the LAUNCH row via Math.max(0, -1).
+ */
 export function laneY(lane: TimelineLane, height: number): number {
-  const idx = Math.max(0, LANE_ORDER.indexOf(lane));
+  const idx = LANE_ORDER.indexOf(lane);
+  if (idx < 0) return -1;
   const laneH = height / LANE_ORDER.length;
   return (idx + 0.5) * laneH;
 }
@@ -243,17 +355,93 @@ export function tickMarks(tMin: number, tMax: number): number[] {
   return ticks;
 }
 
-/** Tick stamp: "T-H:MM" / "T+H:MM" (total hours), liftoff reads "TLO". */
+/**
+ * Tick stamp: "T-HH:MM" / "T+HH:MM" (total hours), liftoff reads "TLO".
+ * A03 NIT-11: the hour is zero-padded to 2 digits so ticks line up with the
+ * formatMetClock seek-flash style (T-00:15, not T-0:15).
+ */
 export function formatTickLabel(tS: number): string {
   if (Math.abs(tS) < 1) return 'TLO';
   const sign = tS < 0 ? 'T-' : 'T+';
   const totalMin = Math.floor(Math.abs(tS) / 60);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  return `${sign}${h}:${String(m).padStart(2, '0')}`;
+  return `${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
 // ── W6B: click-to-seek (replay scrub from the timeline) ─────────────────────
+
+/**
+ * A03 MAJOR-3: the clock fields resolveLiftoffEpochMs() reads — a structural
+ * subset of the missionClock snapshot (never import the clock here; the
+ * component feeds the values in).
+ */
+export interface LiftoffEpochInput {
+  /** Planned liftoff (pre-rollover) or ACTUAL liftoff (post-rollover), epoch ms. */
+  liftoffAtMs: number | null;
+  /** True once the MET reference has passed (T+ territory). */
+  liftoffReached: boolean;
+  /** Accumulated COMPLETED hold seconds (folded into the anchor pre-liftoff). */
+  holdOffsetS: number;
+}
+
+/**
+ * A03 MAJOR-3: the strip's single axis anchor — the wall-clock epoch of
+ * liftoff (axis T = 0) — derived from the mission clock, NOT from the twin:
+ *  - post-rollover: `liftoffAtMs` is the ACTUAL liftoff instant (the clock's
+ *    rollover/markLiftoff pin it there and zero holdOffsetS), used raw;
+ *  - pre-rollover with a countdown armed: planned liftoff shifted by the
+ *    COMPLETED pre-liftoff holds (actual T-0 = planned + holdOffsetS), which
+ *    keeps the anchor consistent with the NOW line's −T- readout;
+ *  - cold clock (liftoffAtMs null/non-finite): fall back to the twin-start
+ *    epoch so passes/REV still place honestly and clicks map 1:1 (the axis
+ *    then simply IS twin time).
+ * Residual caveat: an OPEN hold's elapsed seconds are not in holdOffsetS
+ * until resume(), so the anchor trails the slipping liftoff while a hold is
+ * open (≤1 s of visible drift; the clock snapshot is frozen then anyway).
+ */
+export function resolveLiftoffEpochMs(
+  clock: LiftoffEpochInput,
+  twinStartEpochMs: number,
+): number {
+  if (clock.liftoffAtMs === null || !Number.isFinite(clock.liftoffAtMs)) {
+    return twinStartEpochMs;
+  }
+  if (clock.liftoffReached) return clock.liftoffAtMs;
+  const offset = Number.isFinite(clock.holdOffsetS) ? clock.holdOffsetS * 1000 : 0;
+  return clock.liftoffAtMs + offset;
+}
+
+/**
+ * A03 MAJOR-3: seconds to ADD to an axis (signed-MET) time to reach the
+ * twin-history frame time: the wall gap between the axis anchor and the
+ * twin's own start (history `timeSec` counts from twin start). Non-finite
+ * inputs → 0 (identity: axis already speaks twin time).
+ */
+export function twinAxisOffsetSec(axisEpochMs: number, twinStartEpochMs: number): number {
+  if (!Number.isFinite(axisEpochMs) || !Number.isFinite(twinStartEpochMs)) return 0;
+  return (axisEpochMs - twinStartEpochMs) / 1000;
+}
+
+/** A03 MAJOR-3: axis click (signed MET s) → twin-history seconds. */
+export function axisToTwinSec(
+  axisS: number,
+  axisEpochMs: number,
+  twinStartEpochMs: number,
+): number {
+  if (!Number.isFinite(axisS)) return Number.NaN;
+  return axisS + twinAxisOffsetSec(axisEpochMs, twinStartEpochMs);
+}
+
+/** A03 MAJOR-3: twin-history seconds → axis (signed MET) time (flash chip). */
+export function twinSecToAxis(
+  twinS: number,
+  axisEpochMs: number,
+  twinStartEpochMs: number,
+): number {
+  if (!Number.isFinite(twinS)) return Number.NaN;
+  return twinS - twinAxisOffsetSec(axisEpochMs, twinStartEpochMs);
+}
 
 /** Minimal shape of a 1 Hz history frame the seek math needs (mission-clock s). */
 export interface HistoryFrameLike {
@@ -305,10 +493,12 @@ export function nearestHistoryIndex(
 }
 
 /**
- * Map a clicked signed-MET time `tS` (seconds) onto the bounded 1 Hz replay
- * history. A target strictly outside `[firstFrame, lastFrame]` is reported as
- * OUT_OF_BUFFER with index -1 — the caller must NOT fake-seek. When inside,
- * the nearest available frame wins (SEEK). Empty history is always OUT_OF_BUFFER.
+ * Map a clicked time `tS` (seconds, in the SAME frame as the history's
+ * `timeSec` — A03 MAJOR-3: callers whose axis is clock-MET must convert via
+ * axisToTwinSec() first) onto the bounded 1 Hz replay history. A target
+ * strictly outside `[firstFrame, lastFrame]` is reported as OUT_OF_BUFFER
+ * with index -1 — the caller must NOT fake-seek. When inside, the nearest
+ * available frame wins (SEEK). Empty history is always OUT_OF_BUFFER.
  */
 export function seekTargetFromClick(
   tS: number,

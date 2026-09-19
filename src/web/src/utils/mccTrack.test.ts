@@ -208,4 +208,37 @@ describe('deriveTrackSamples — W4D SGP4 path', () => {
       expect(Number.isFinite(x.lonDeg)).toBe(true);
     }
   });
+
+  // A06 N5: sgp4TrackAvailable is no longer a single-point probe — it runs
+  // the same ≥10-valid-sample gate deriveTrackSamples applies on a cheap
+  // 12-point @15-min window, so the "SGP4 / MODEL" label cannot lie about a
+  // TLE the track derivation would actually reject.
+  it('label and track agree: SGP4 label ⟺ deriveTrackSamples kept the SGP4 grid', () => {
+    const good = orbitState({
+      timestamp: 1_221_912_000_000, // 2008-09-20T12:00:00Z, near the ISS fixture epoch
+      spacecraftModel: tleModel(
+        '1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927',
+        '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.4981554441302',
+      ),
+    });
+    expect(sgp4TrackAvailable(good)).toBe(true);
+    expect(getTrackSource(good)).toBe('SGP4');
+    expect(deriveTrackSamples(good).length).toBeGreaterThanOrEqual(10);
+    // The probe window (±82.5 min) is wider than the default derivation span
+    // (±45 min): a TLE that passes the probe also yields the full 46-point
+    // SGP4 grid here — the two views of the same TLE never disagree.
+    expect(deriveTrackSamples(good)).toHaveLength(46);
+  });
+});
+
+// A06 T1: non-positive steps used to hang (stepMin = 0) or run away
+// (stepMin < 0) the sampling loop — they must fail fast with a TypeError.
+describe('deriveTrackSamples — step guard (A06 T1)', () => {
+  it('throws TypeError for stepMin <= 0 (and NaN)', () => {
+    expect(() => deriveTrackSamples(orbitState(), 45, 0)).toThrow(TypeError);
+    expect(() => deriveTrackSamples(orbitState(), 45, -2)).toThrow(TypeError);
+    expect(() => deriveTrackSamples(orbitState(), 45, Number.NaN)).toThrow(TypeError);
+    // Positive steps still fine.
+    expect(() => deriveTrackSamples(orbitState(), 10, 5)).not.toThrow();
+  });
 });

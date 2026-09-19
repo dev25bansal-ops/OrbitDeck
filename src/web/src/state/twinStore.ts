@@ -381,10 +381,19 @@ class TwinStore {
 
   getSnapshot = (): TwinSnapshot => this.snap;
 
-  /** Immutably replace the snapshot and notify every subscriber. */
+  /** Immutably replace the snapshot and notify every subscriber.
+   *  N2 (audit A08): per-listener error isolation — one throwing subscriber
+   *  (e.g. a host mirror-push over a half-open socket) must not abort the
+   *  fan-out and silently freeze every downstream slice hook. */
   private commit(patch: Partial<TwinSnapshot>): void {
     this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 };
-    for (const l of this.listeners) l(this.snap);
+    for (const l of this.listeners) {
+      try {
+        l(this.snap);
+      } catch (e) {
+        console.error('[twinStore] snapshot listener failed', e);
+      }
+    }
   }
 
   // ── ticker lifecycle (ref-counted; StrictMode-safe) ───────────────────────

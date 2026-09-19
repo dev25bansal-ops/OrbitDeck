@@ -26,6 +26,7 @@ import {
   focusWindow,
   moveWindow,
   openWindow,
+  refitViewport,
   resizeWindow,
   serialize,
   snapLayoutRect,
@@ -891,5 +892,180 @@ describe('W6 persistence (v2 envelope + legacy v1)', () => {
     expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['a']);
     expect(windowManager.loadFromStorage('right')).toBe(true);
     expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['b']);
+  });
+});
+
+// ══ A01 audit fixes (b08, 2026-09-19) ═════════════════════════════════════
+
+const floated = () =>
+  openWindow(emptyLayout(), { panel: 'p', title: 'P', rect: R(100, 100, 400, 300) });
+
+// ── MAJOR-1: toggleMaximize preserves the snap-captured restoreRect ───────
+
+describe('A01 MAJOR-1: maximize keeps the snap restoreRect', () => {
+  it('snap → maximize → un-maximize returns the FLOATING rect', () => {
+    let l = applySnap(floated(), 'w1', 'left', VP);
+    l = toggleMaximize(l, 'w1', VP);
+    expect(l.windows[0].maximized).toBe(true);
+    expect(l.windows[0].restoreRect).toEqual(R(100, 100, 400, 300)); // NOT the half
+    l = toggleMaximize(l, 'w1', VP);
+    expect(l.windows[0].rect).toEqual(R(100, 100, 400, 300));
+    expect(l.windows[0].maximized).toBe(false);
+    expect(l.windows[0].restoreRect).toBeUndefined();
+  });
+
+  it('layout-snap (quarter) → maximize → un-maximize likewise returns the float', () => {
+    let l = snapToLayout(floated(), 'w1', 'tl', VP);
+    l = toggleMaximize(l, 'w1', VP);
+    expect(l.windows[0].restoreRect).toEqual(R(100, 100, 400, 300));
+    l = toggleMaximize(l, 'w1', VP);
+    expect(l.windows[0].rect).toEqual(R(100, 100, 400, 300));
+  });
+});
+
+// ── MAJOR-2: viewport change re-fits maximized/snapped windows ────────────
+
+describe('A01 MAJOR-2: refitViewport', () => {
+  const VP2: Viewport = { w: 800, h: 600 };
+
+  it('maximized window refills the NEW viewport', () => {
+    const l = toggleMaximize(floated(), 'w1', VP);
+    expect(refitViewport(l, VP, VP2).windows[0].rect).toEqual(R(0, 0, 800, 600));
+  });
+
+  it('left-snapped window re-fits to the new left half; restoreRect survives', () => {
+    const l = applySnap(floated(), 'w1', 'left', VP);
+    const w = refitViewport(l, VP, VP2).windows[0];
+    expect(w.rect).toEqual(R(0, 0, 392, 600)); // floor(800/2) − 8
+    expect(w.restoreRect).toEqual(R(100, 100, 400, 300));
+  });
+
+  it('quarter-snapped window re-fits to the new bottom-right quarter', () => {
+    const l = snapToLayout(floated(), 'w1', 'br', VP);
+    expect(refitViewport(l, VP, VP2).windows[0].rect).toEqual(R(408, 308, 392, 292));
+  });
+
+  it('free-floating window keeps its rect; identical viewport → SAME reference', () => {
+    const l = floated();
+    expect(refitViewport(l, VP, VP2)).toBe(l); // float never jumps
+    const snapped = applySnap(floated(), 'w1', 'left', VP);
+    expect(refitViewport(snapped, VP, VP)).toBe(snapped);
+  });
+
+  it('documented choice: a merely RESIZED window on a half-rect (no restoreRect) is left alone', () => {
+    const l = resizeWindow(floated(), 'w1', R(0, 0, 592, 800)); // = old left half
+    expect(refitViewport(l, VP, VP2)).toBe(l); // snap provenance required
+  });
+
+  it('tiled windows are NOT re-fit (tiling is a one-shot arrangement)', () => {
+    const l = tileLayout(openN(2), VP, 'columns');
+    expect(refitViewport(l, VP, VP2)).toBe(l);
+  });
+
+  it('store: setViewport re-fits maximized + snapped windows and notifies once', () => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(100, 100, 400, 300) });
+    windowManager.openWindow({ panel: 'b', title: 'B', rect: R(200, 200, 500, 300) });
+    windowManager.applySnap('w1', 'left');
+    windowManager.toggleMaximize('w2');
+    const seen: WindowSnapshot[] = [];
+    const un = windowManager.subscribe((s) => seen.push(s));
+    windowManager.setViewport(VP2);
+    un();
+    const wins = windowManager.getSnapshot().windows;
+    expect(wins[0].rect).toEqual(R(0, 0, 392, 600)); // snapped half re-fit
+    expect(wins[1].rect).toEqual(R(0, 0, 800, 600)); // maximized refilled
+    expect(wins[1].maximized).toBe(true);
+    expect(seen).toHaveLength(1); // refit notified exactly once
+    windowManager.reset();
+  });
+});
+
+// ── m1: focusWindow frontmost check against the layout's max z ────────────
+
+describe('A01 m1: focusWindow frontmost check', () => {
+  const stale: WindowLayout = {
+    windows: [
+      { id: 'w1', panel: 'p', title: 'P', rect: R(0, 0, 300, 200), z: 5, minimized: false, maximized: false },
+      { id: 'w2', panel: 'q', title: 'Q', rect: R(10, 10, 300, 200), z: 2, minimized: false, maximized: false },
+    ],
+    nextZ: 3, // STALE: nextZ − 1 = 2 disagrees with the real front (w1, z 5)
+  };
+
+  it('the true frontmost window is a reference no-op despite a stale nextZ', () => {
+    expect(focusWindow(stale, 'w1')).toBe(stale);
+  });
+
+  it('raising a lower window lands ABOVE the max z and lifts nextZ with it', () => {
+    const raised = focusWindow(stale, 'w2');
+    expect(raised.windows.find((w) => w.id === 'w2')!.z).toBe(6); // max(nextZ, 5+1)
+    expect(raised.nextZ).toBe(7);
+    expect(bringToFrontOrder(raised)[0]).toBe('w2');
+  });
+});
+
+// ── m3: deserialize enforces nextZ > max(z) ───────────────────────────────
+
+describe('A01 m3: deserialize lifts a stale nextZ', () => {
+  it('payload with nextZ ≤ max(z) comes back with nextZ = max(z) + 1', () => {
+    const raw = JSON.stringify({
+      windows: [
+        { id: 'w1', panel: 'p', title: 't', rect: R(0, 0, 300, 200), z: 5, minimized: false, maximized: false },
+      ],
+      nextZ: 3,
+    });
+    const back = deserialize(raw);
+    expect(back).not.toBeNull();
+    expect(back!.nextZ).toBe(6);
+  });
+
+  it('a healthy payload round-trips untouched', () => {
+    const l = openN(2); // nextZ 3 > max z 2
+    expect(deserialize(serialize(l))!.nextZ).toBe(3);
+  });
+});
+
+// ── n5 pure part: un-snap a layout-snapped window via applySnap(null) ─────
+
+describe('A01 n5: double-click un-snap path', () => {
+  it('applySnap(null) restores the float of a quarter-snapped window', () => {
+    let l = snapToLayout(floated(), 'w1', 'tl', VP);
+    l = applySnap(l, 'w1', null, VP);
+    expect(l.windows[0].rect).toEqual(R(100, 100, 400, 300));
+    expect(l.windows[0].restoreRect).toBeUndefined();
+    expect(l.windows[0].maximized).toBe(false);
+  });
+});
+
+// ── A04 (M3/M4/m5): per-panel openWindow dedup ────────────────────────────
+
+describe('A04 dedup: one window per panel', () => {
+  it('pure: dedup restores + re-focuses the existing window instead of duplicating', () => {
+    let l = openN(2); // w1=p0, w2=p1
+    l = toggleMinimize(l, 'w1');
+    const next = openWindow(l, { panel: 'p0', title: 'P0', rect: R(0, 0, 300, 200), dedup: true });
+    expect(next.windows).toHaveLength(2); // NO third window
+    const w1 = next.windows.find((w) => w.id === 'w1')!;
+    expect(w1.minimized).toBe(false); // restored
+    expect(w1.z).toBe(next.nextZ - 1); // raised to front
+    // a panel with no window yet still opens normally
+    const opened = openWindow(next, { panel: 'zz', title: 'Z', rect: R(0, 0, 300, 200), dedup: true });
+    expect(opened.windows).toHaveLength(3);
+  });
+
+  it('store: openWindow returns { windowId, alreadyOpen } and never duplicates', () => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+    const first = windowManager.openWindow({ panel: 'a', title: 'A', dedup: true });
+    expect(first.alreadyOpen).toBe(false);
+    const again = windowManager.openWindow({ panel: 'a', title: 'A', dedup: true });
+    expect(again.alreadyOpen).toBe(true);
+    expect(again.windowId).toBe(first.windowId);
+    expect(windowManager.getSnapshot().windows).toHaveLength(1);
+    // non-dedup calls keep the old multi-window behavior
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    expect(windowManager.getSnapshot().windows).toHaveLength(2);
+    windowManager.reset();
   });
 });

@@ -3,8 +3,10 @@ import { OrbitPropagator } from '../../src/sim/orbitPropagator';
 import {
   predictPasses,
   planCampaignPasses,
+  toPlannerStation,
   type GroundStation,
 } from '../../src/utils/groundPassPlanner';
+import { getStation } from '../../src/data/groundStations';
 
 // W31: pass-window math for groundPassPlanner (pure SGP4 sampling — fixed TLE,
 // fixed window dates, no wall clock, fully deterministic).
@@ -107,6 +109,35 @@ describe('groundPassPlanner.predictPasses (W31)', () => {
     const a = predictPasses(TLE1, TLE2, OVERHEAD, new Date(T0.getTime() - 30 * MIN), new Date(T0.getTime() + 30 * MIN));
     const b = predictPasses(TLE1, TLE2, OVERHEAD, new Date(T0.getTime() - 30 * MIN), new Date(T0.getTime() + 30 * MIN));
     expect(b).toEqual(a);
+  });
+
+  it('A06 T1: throws TypeError for a non-positive stepSeconds', () => {
+    const wStart = new Date(T0.getTime() - MIN);
+    const wEnd = new Date(T0.getTime() + MIN);
+    expect(() => predictPasses(TLE1, TLE2, OVERHEAD, wStart, wEnd, 0)).toThrow(TypeError);
+    expect(() => predictPasses(TLE1, TLE2, OVERHEAD, wStart, wEnd, -10)).toThrow(TypeError);
+    expect(() => predictPasses(TLE1, TLE2, OVERHEAD, wStart, wEnd, Number.NaN)).toThrow(TypeError);
+    // Positive steps still work.
+    expect(() => predictPasses(TLE1, TLE2, OVERHEAD, wStart, wEnd, 5)).not.toThrow();
+  });
+});
+
+// A06 N3: data/groundStations.ts is the registry of truth; toPlannerStation
+// adapts its entries to the planner-local flat shape (pure field rename).
+describe('groundPassPlanner.toPlannerStation adapter (A06 N3)', () => {
+  it('maps an M05a registry station to the planner shape without data drift', () => {
+    const reg = getStation('istrac-blr')!;
+    const p = toPlannerStation(reg);
+    expect(p).toEqual({
+      id: reg.id,
+      name: reg.name,
+      latitude: reg.latDeg,
+      longitude: reg.lonDeg,
+      elevationM: reg.altM,
+      minElevationDeg: reg.minElevationDeg,
+    });
+    expect(p.latitude).toBe(12.9716);
+    expect(p.longitude).toBe(77.5946);
   });
 });
 

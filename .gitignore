@@ -35,6 +35,11 @@ data/
 .codebuddy/
 vitest-full.log
 vitest_full.log
+vitest*.log
+tsc*.log
+my4.log
+g7.txt
+b7.txt
 
 # Vite build output dirs (dist + any debug/out-of-tree build dirs, e.g. the
 # PERF-01 diagnostic vite.perf01debug.ts emitted dist-perf01debug/ which broke

@@ -9,10 +9,13 @@
  * makes the pump idempotent (StrictMode double-invoke safe). PAUSE PRINTOUT
  * freezes the paper (the machine goes offline; alarm deltas are NOT lost —
  * the prev-id baseline doesn't advance, so a resume prints what happened);
- * CLEAR rolls in fresh paper.
+ * CLEAR rolls in fresh paper; PRINT PDF tears the current roll off as a
+ * jsPDF hardcopy via the lazy `ttyExport` module (W6D-PRINT).
  */
 import { useEffect, useRef, useState } from 'react';
 import { useTwinSlice } from '../../state/twinStoreHooks';
+import { showToast } from '../../utils/toast';
+import { buildPdf } from './ttyExport';
 import {
   activeAlarmIds,
   buildFeed,
@@ -22,6 +25,8 @@ import {
 
 export interface TeletypeWindowProps {
   className?: string;
+  /** Console callsign stamped on the PRINT PDF header (MCC roster id). */
+  position?: string;
 }
 
 const btnBase =
@@ -29,7 +34,7 @@ const btnBase =
 const btnIdle = 'border-mcc-line text-mcc-dim bg-mcc-void hover:text-mcc-text';
 const btnOn = 'border-mcc-caution text-mcc-caution bg-mcc-caution/10';
 
-export function TeletypeWindow({ className = '' }: TeletypeWindowProps) {
+export function TeletypeWindow({ className = '', position = 'FLIGHT' }: TeletypeWindowProps) {
   // 1 Hz frame signature — the dedupe that keeps the printout off the 10 Hz path.
   const feed = useTwinSlice(
     (s) => ({ history: s.history, alarms: s.alarms }),
@@ -68,6 +73,26 @@ export function TeletypeWindow({ className = '' }: TeletypeWindowProps) {
 
   const lines = ringRef.current.lines();
 
+  // W6D-PRINT: tear the roll off as a PDF hardcopy. jsPDF is lazy-imported
+  // inside buildPdf, so this button costs nothing until it is pressed.
+  const [exporting, setExporting] = useState(false);
+  const printHardcopy = async () => {
+    if (!lines.length || exporting) return;
+    setExporting(true);
+    try {
+      const frame = feed.history[feed.history.length - 1];
+      await buildPdf(Array.from(lines), {
+        position,
+        tMs: (frame?.timeSec ?? 0) * 1000,
+      });
+      showToast(`TTY hardcopy PDF saved (${lines.length} lines).`, 'success');
+    } catch (e) {
+      showToast(`TTY PDF export failed: ${String(e).slice(0, 80)}`, 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <section
       data-testid="tty-window"
@@ -100,6 +125,16 @@ export function TeletypeWindow({ className = '' }: TeletypeWindowProps) {
             title="Tear off the roll (clear printed lines)"
           >
             CLEAR
+          </button>
+          <button
+            type="button"
+            data-testid="tty-print"
+            onClick={() => void printHardcopy()}
+            disabled={lines.length === 0 || exporting}
+            className={`${btnBase} ${btnIdle} disabled:opacity-40 disabled:cursor-not-allowed`}
+            title="Print the roll as a PDF hardcopy"
+          >
+            {exporting ? 'PRINTING…' : 'PRINT PDF'}
           </button>
         </span>
       </header>

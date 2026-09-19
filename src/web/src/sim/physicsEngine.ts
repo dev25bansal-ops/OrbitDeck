@@ -10,6 +10,8 @@ import { OrbitPropagator } from './orbitPropagator';
 // paid a navigator.gpu init attempt (and its console noise) for nothing. JS propagation
 // below is the only physics path.
 import { predictPasses, type GroundStation as PlannerStation } from '../utils/groundPassPlanner';
+// A06 MAJOR-2: shared circular-orbit lat model (utils/groundTrack imports nothing from sim/ — no cycle).
+import { groundTrackLatitudeDeg } from '../utils/groundTrack';
 
 // WEB-B23: canonical FDIR warn/crit thresholds — single source of truth for the physics
 // engine, the FOD rulebook and the saraswati telemetry tool output (which previously
@@ -726,13 +728,14 @@ export class SatelliteDigitalTwin {
         const earthRotDegPerSec = 360 / 86400;
         const satOrbitalSpeedDegPerSec = 360 / (this.state.orbitalPeriodMin * 60);
         this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * dtSeconds) % 360 + 360) % 360;
-        this.state.latitudeDeg = Math.sin(this.state.missionTimeSeconds * 0.0011) * this.state.inclinationDeg;
+        // A06 MAJOR-2: old sin(t*0.0011)*inc model exceeded ±90° for inc > 90° (97.4° SSO).
+        this.state.latitudeDeg = groundTrackLatitudeDeg(this.state.missionTimeSeconds, this.state.inclinationDeg, this.state.orbitalPeriodMin);
       }
     } else {
       const earthRotDegPerSec = 360 / 86400;
       const satOrbitalSpeedDegPerSec = 360 / (this.state.orbitalPeriodMin * 60);
       this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * dtSeconds) % 360 + 360) % 360;
-      this.state.latitudeDeg = Math.sin(this.state.missionTimeSeconds * 0.0011) * this.state.inclinationDeg;
+      this.state.latitudeDeg = groundTrackLatitudeDeg(this.state.missionTimeSeconds, this.state.inclinationDeg, this.state.orbitalPeriodMin);
     }
 
     // Check SAA Region — I2: include altitude 200-500km per Space Weather & SAA Environment.md:25

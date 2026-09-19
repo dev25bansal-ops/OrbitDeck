@@ -1,6 +1,7 @@
 /**
  * M07 (2026-09-18): launch/LEOP sequencer — PURE timeline module behind the
- * LaunchSequencer panel. No React, no timers, no missionClock imports: the
+ * LaunchSequencer panel. No React, no timers, no runtime missionClock import
+ * (only a type-only `MissionPhase` import, erased at compile time): the
  * component feeds this module the signed console time (T- as negative, T+ as
  * positive seconds through liftoff at exactly 0) and gets back render-ready
  * milestone statuses plus the auto-hold verdict, so every sequencing rule is
@@ -23,6 +24,8 @@
  */
 
 // ── types ───────────────────────────────────────────────────────────────────
+
+import type { MissionPhase } from '../../state/missionClock';
 
 export type MilestoneKind = 'GO_NODE' | 'EVENT' | 'HOLD_POINT' | 'RECOGNITION';
 
@@ -154,6 +157,86 @@ export function countdownController(
   }
   return { shouldHold: null };
 }
+
+// ── phase-handoff map (M11 MINOR-1; A05 MINOR-9: exported for assertions) ──
+
+/**
+ * Milestone id → mission phase applied once the signed clock crosses it
+ * (the LaunchSequencer actuates these via missionClock.setPhase). Exported
+ * so the suite can pin that every id exists in DEFAULT_PSLV_SEQUENCE.
+ */
+export const PHASE_CROSSINGS: ReadonlyArray<{ id: string; phase: MissionPhase }> = [
+  { id: 'power-positive', phase: 'NOMINAL_OPS' },
+  { id: 'telem-nominal', phase: 'LEOP' },
+];
+
+// ── hold coordinator (A05 BLOCKER-1b) ──────────────────────────────────────
+
+/** Immutable snapshot of the released/acked hold bookkeeping. */
+export interface HoldStateSnapshot {
+  /** HOLD_POINT ids the crew has RELEASE GO'd (never re-hold these). */
+  released: ReadonlySet<string>;
+  /** HOLD_POINT id whose KEEP HOLD acknowledgement is latched (null = none). */
+  ackId: string | null;
+}
+
+export interface HoldCoordinator {
+  isReleased(id: string): boolean;
+  /** Record a RELEASE GO (also clears any latched ack). Idempotent. */
+  release(id: string): void;
+  isAcked(id: string): boolean;
+  /** Latch a KEEP HOLD acknowledgement for `id`. Idempotent. */
+  ack(id: string): void;
+  /** Current immutable snapshot (stable identity between mutations). */
+  getSnapshot(): HoldStateSnapshot;
+  /** Notified on every mutation; returns the unsubscribe. */
+  subscribe(listener: () => void): () => void;
+  /** Cold bookkeeping (BEGIN COUNTDOWN / RESET). Idempotent. */
+  reset(): void;
+}
+
+/**
+ * Module-singleton hold bookkeeping (A05 BLOCKER-1b). The released set and
+ * the crew's KEEP HOLD latch used to live in per-component state, so with
+ * the sequencer mounted twice (console panel + video-wall compact tile)
+ * RELEASE GO in one instance left the other's unreleased copy silently
+ * re-holding the clock. Lifting the truth here means EVERY mounted instance
+ * shares one released/ack set; React components bind via useSyncExternalStore
+ * on `subscribe`/`getSnapshot`.
+ */
+export const holdCoordinator: HoldCoordinator = (() => {
+  let snap: HoldStateSnapshot = { released: new Set<string>(), ackId: null };
+  const listeners = new Set<() => void>();
+  const publish = (next: HoldStateSnapshot): void => {
+    snap = next;
+    for (const l of listeners) l();
+  };
+  return {
+    isReleased: (id) => snap.released.has(id),
+    release: (id) => {
+      if (snap.released.has(id)) return; // idempotent: no re-notify churn
+      const released = new Set(snap.released);
+      released.add(id);
+      publish({ released, ackId: null });
+    },
+    isAcked: (id) => snap.ackId === id,
+    ack: (id) => {
+      if (snap.ackId === id) return;
+      publish({ ...snap, ackId: id });
+    },
+    getSnapshot: () => snap,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    reset: () => {
+      if (snap.released.size === 0 && snap.ackId === null) return;
+      publish({ released: new Set<string>(), ackId: null });
+    },
+  };
+})();
 
 // ── display helper ──────────────────────────────────────────────────────────
 

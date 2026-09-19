@@ -6,8 +6,10 @@
  *
  * Rendering model (all geometry from ./stripMath, kept pure + unit-tested):
  *  - the strip paper is fixed; the pen advances left→right via
- *    wrapTimeToX() against a pinned epoch (first sample), wrapping at the
- *    right edge like a chart-recorder lap;
+ *    wrapTimeToX() against a STABLE epoch (advanceSweepClock: pinned at the
+ *    first sample, survives the twin's sliding 120-frame history, re-pins on
+ *    empty/restart — MAJOR-1 fix: raw[0] re-read per draw froze the head),
+ *    wrapping at the right edge like a chart-recorder lap;
  *  - a gap of GAP_PX ahead of the write head is erased every frame
  *    (sweepGapSegments) — the classic "eraser chases the pen" MCC look;
  *  - amber caution / red critical bands and the dashed green nominal line
@@ -15,13 +17,15 @@
  *
  * Performance contract:
  *  - devicePixelRatio-aware backing store (crisp on HiDPI, capped at 2×);
- *  - rAF redraw loop runs ONLY while the canvas is on screen
- *    (IntersectionObserver gate) — off-screen consoles cost zero frames;
+ *  - the rAF loop itself is STARTED/STOPPED by the IntersectionObserver
+ *    (MINOR-5 fix: previously it rescheduled unconditionally and only skipped
+ *    draw()) — off-screen consoles cost zero frames AND zero callbacks;
  *  - zero React re-renders per frame: telemetry arrives via props into a
  *    ref the draw loop reads.
  */
 import { useEffect, useRef } from 'react';
 import {
+  advanceSweepClock,
   downsampleSamples,
   isRedlineExceeded,
   limitBandRects,
@@ -32,6 +36,7 @@ import {
   type StripLimits,
   type StripRange,
   type StripSample,
+  type SweepClock,
 } from './stripMath';
 
 export type { StripLimits, StripRange, StripSample };
@@ -83,29 +88,18 @@ export function StripChart({
 }: StripChartProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const visibleRef = useRef(false);
   // Latest props for the rAF loop (no per-frame React renders).
   const dataRef = useRef({ samples, range, limits, windowS, nominalValue });
   dataRef.current = { samples, range, limits, windowS, nominalValue };
+  // MAJOR-1: stable sweep clock. The epoch is pinned at the first non-empty
+  // frame and survives the sliding source window; advanceSweepClock re-pins
+  // it on empty history or a >5 s backward jump (mission restart).
+  const sweepClockRef = useRef<SweepClock | null>(null);
 
   useEffect(() => {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
-
-    // Only paint while on screen (acceptance: rAF gated by IntersectionObserver).
-    let io: IntersectionObserver | null = null;
-    if (typeof IntersectionObserver !== 'undefined') {
-      io = new IntersectionObserver(
-        (entries) => {
-          for (const e of entries) visibleRef.current = e.isIntersecting;
-        },
-        { threshold: 0 },
-      );
-      io.observe(wrap);
-    } else {
-      visibleRef.current = true; // jsdom / ancient browsers: assume visible
-    }
 
     const draw = (): void => {
       const ctx = canvas.getContext('2d');
@@ -194,10 +188,14 @@ export function StripChart({
       }
 
       // ── the trace: latest lap, wrapped sweep position ────────────────────
-      if (raw.length > 1 && winS > 0) {
+      // Fold the stable sweep clock (MAJOR-1): epoch pinned at the first
+      // non-empty frame, re-pinned only on empty history / restart.
+      const sweep = advanceSweepClock(sweepClockRef.current, raw);
+      sweepClockRef.current = sweep;
+      if (sweep && raw.length > 1 && winS > 0) {
         const windowMs = winS * 1000;
         const latestT = raw[raw.length - 1].tMs;
-        const epoch = raw[0].tMs; // pinned sweep-paper origin
+        const epoch = sweep.epochMs; // stable sweep-paper origin
         const lap = selectWindowSamples(raw, latestT, windowMs);
         const pts = downsampleSamples(lap, Math.max(2, Math.floor(plotW)));
         if (pts.length > 1) {
@@ -238,18 +236,49 @@ export function StripChart({
       }
     };
 
+    // MINOR-5: the rAF loop is STARTED/STOPPED by the visibility gate —
+    // off-screen there is no scheduled callback at all, not merely a
+    // skipped draw().
     let raf = 0;
+    let running = false;
     const loop = (): void => {
-      if (visibleRef.current) draw();
+      draw();
       raf = requestAnimationFrame(loop);
     };
+    const startLoop = (): void => {
+      if (running) return;
+      running = true;
+      raf = requestAnimationFrame(loop);
+    };
+    const stopLoop = (): void => {
+      if (!running) return;
+      running = false;
+      cancelAnimationFrame(raf);
+      raf = 0;
+    };
+
+    // Only paint while on screen (acceptance: rAF gated by IntersectionObserver).
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          let visible = false;
+          for (const e of entries) visible = e.isIntersecting;
+          if (visible) startLoop();
+          else stopLoop();
+        },
+        { threshold: 0 },
+      );
+      io.observe(wrap);
+    } else {
+      startLoop(); // jsdom / ancient browsers: assume visible
+    }
     // Paint one frame immediately so a mounted-but-not-yet-observed chart
-    // never shows a blank panel, then start the gated loop.
+    // never shows a blank panel; the IO callback then gates the loop.
     draw();
-    raf = requestAnimationFrame(loop);
 
     return () => {
-      cancelAnimationFrame(raf);
+      stopLoop(); // keeps the cancel-on-unmount contract
       io?.disconnect();
     };
   }, []);

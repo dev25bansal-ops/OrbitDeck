@@ -5,11 +5,15 @@
  * unknown-milestone skipping, the PTT state machine (IDLE→TX→IDLE, 30 s
  * auto-cutoff at the exact boundary, IDLE inertness, same-reference no-ops),
  * transcript append ordering + cap eviction, stamp formatting, and loopback
- * gain clamping.
+ * gain clamping. A04 audit additions: the boot grace window (m1 — stale
+ * callouts silently released, boundary inclusive on the live side) and the
+ * voiceSession module singleton (M3 — shared transcript/released bookkeeping,
+ * once-per-run boot, versioned snapshots, cold reset).
  */
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PSLV_SEQUENCE } from './launchSequence';
 import {
+  CALLOUT_GRACE_WINDOW_S,
   DEFAULT_CALLSCRIPT,
   DEFAULT_LOOP_CHANNELS,
   PTT_MAX_TX_MS,
@@ -26,6 +30,8 @@ import {
   pttTxElapsedMs,
   pttTxProgress,
   resolveCalloutTimeS,
+  splitCalloutRelease,
+  voiceSession,
   type TranscriptEntry,
 } from './voiceLoopLogic';
 
@@ -212,5 +218,143 @@ describe('loopbackLevel', () => {
     expect(loopbackLevel(-1, 0)).toBe(0);
     expect(loopbackLevel(1, 20)).toBe(1); // boost can never exceed full scale
     expect(loopbackLevel(1, -6)).toBeLessThan(1);
+  });
+});
+
+// ── A04 MINOR-m1: boot grace window ────────────────────────────────────────
+
+describe('splitCalloutRelease — grace window (A04 m1)', () => {
+  it('the window is ±5 s by default', () => {
+    expect(CALLOUT_GRACE_WINDOW_S).toBe(5);
+  });
+
+  it('stale callouts are silently released, recent ones stay on the live path', () => {
+    // At T+0: seq-start(-600), final-go(-120), internal-power(-60),
+    // ignition(-15) are all >5 s stale → silent. liftoff(0) is NOW → live.
+    const { silentIds, due } = splitCalloutRelease(0, EMPTY);
+    expect(silentIds).toEqual(['vo-seq-start', 'vo-final-go', 'vo-internal-power', 'vo-ignition']);
+    expect(due.map((d) => d.callout.id)).toEqual(['vo-liftoff']);
+  });
+
+  it('exactly graceS old stays LIVE (boundary inclusive on the replay side)', () => {
+    // ignition at -15, clock at -10 → age is exactly 5 → NOT stale.
+    const { silentIds, due } = splitCalloutRelease(-10, EMPTY);
+    expect(silentIds).toEqual(['vo-seq-start', 'vo-final-go', 'vo-internal-power']);
+    expect(due.map((d) => d.callout.id)).toEqual(['vo-ignition']);
+  });
+
+  it('a future clock releases nothing', () => {
+    expect(splitCalloutRelease(-601, EMPTY)).toEqual({ silentIds: [], due: [] });
+  });
+
+  it('already-released ids appear in neither bucket', () => {
+    const released = new Set(['vo-seq-start', 'vo-final-go']);
+    const { silentIds, due } = splitCalloutRelease(0, released);
+    expect(silentIds).not.toContain('vo-seq-start');
+    expect(silentIds).not.toContain('vo-final-go');
+    // The remaining stale nodes (internal-power -60, ignition -15) go to the
+    // silent bucket; only liftoff (age 0) stays live.
+    expect(silentIds).toEqual(['vo-internal-power', 'vo-ignition']);
+    expect(due.map((d) => d.callout.id)).toEqual(['vo-liftoff']);
+  });
+});
+
+// ── A04 MAJOR-M3: voiceSession module singleton ────────────────────────────
+
+const entry = (id: string): TranscriptEntry =>
+  makeTranscriptEntry(id, 'ag-primary', 'FLIGHT', `msg ${id}`, 0, 'OUT');
+
+describe('voiceSession store (A04 M3)', () => {
+  beforeEach(() => {
+    voiceSession.reset();
+  });
+
+  it('snapshot identity is stable between publishes (useSyncExternalStore-safe)', () => {
+    const a = voiceSession.getSnapshot();
+    voiceSession.markReleased([]); // no change → no transition
+    expect(voiceSession.getSnapshot()).toBe(a);
+    voiceSession.append(entry('x'));
+    const b = voiceSession.getSnapshot();
+    expect(b).not.toBe(a);
+    expect(b.version).toBe(a.version + 1);
+    expect(voiceSession.getSnapshot()).toBe(b); // identity held
+  });
+
+  it('subscribers only hear real transitions; appendMany is ONE transition', () => {
+    const l = vi.fn();
+    const unsub = voiceSession.subscribe(l);
+    voiceSession.appendMany([entry('a'), entry('b'), entry('c')]);
+    expect(l).toHaveBeenCalledTimes(1);
+    expect(voiceSession.getSnapshot().transcript.map((e) => e.id)).toEqual(['a', 'b', 'c']);
+    voiceSession.markReleased(['vo-liftoff']);
+    expect(l).toHaveBeenCalledTimes(2);
+    voiceSession.markReleased(['vo-liftoff']); // duplicate release → inert
+    expect(l).toHaveBeenCalledTimes(2);
+    unsub();
+    voiceSession.append(entry('d'));
+    expect(l).toHaveBeenCalledTimes(2);
+  });
+
+  it('boot silently adopts stale callouts ONCE per run (m1)', () => {
+    // Mount mid-countdown at T-300: seq-start (-600) is stale → silent.
+    const silent = voiceSession.boot(-300);
+    expect(silent).toEqual(['vo-seq-start']);
+    expect(voiceSession.getSnapshot().releasedIds.has('vo-seq-start')).toBe(true);
+    expect(voiceSession.getSnapshot().transcript).toHaveLength(0); // NO replay line
+    // A second window mounting later never re-runs the boot pass…
+    expect(voiceSession.boot(-10)).toEqual([]);
+    // …and a stale-but-unreleased node inside the window stays live:
+    // (final-go is -120; at T-10 it is due-but-not-silent-adopted — the
+    // boot pass already ran, so the normal driver path owns it.)
+    expect(voiceSession.getSnapshot().releasedIds.has('vo-final-go')).toBe(false);
+  });
+
+  it('entry ids are monotonic per run and restart on reset', () => {
+    expect(voiceSession.nextEntryId()).toBe('vo-1');
+    expect(voiceSession.nextEntryId()).toBe('vo-2');
+    voiceSession.reset();
+    expect(voiceSession.nextEntryId()).toBe('vo-1');
+  });
+
+  it('reset wipes transcript + releases + boot state (cold clock, M11 MINOR-2)', () => {
+    voiceSession.boot(0);
+    voiceSession.markReleased(['vo-x']);
+    voiceSession.append(entry('keep'));
+    const v = voiceSession.getSnapshot().version;
+    voiceSession.reset();
+    const snap = voiceSession.getSnapshot();
+    expect(snap.version).toBe(v + 1);
+    expect(snap.transcript).toHaveLength(0);
+    expect(snap.releasedIds.size).toBe(0);
+    // Boot is armed again for the next run.
+    expect(voiceSession.boot(0)).toContain('vo-seq-start');
+  });
+
+  it('reset on an already-cold store is a no-op (no spurious transition)', () => {
+    const v = voiceSession.getSnapshot().version;
+    const l = vi.fn();
+    const unsub = voiceSession.subscribe(l);
+    voiceSession.reset();
+    expect(voiceSession.getSnapshot().version).toBe(v);
+    expect(l).not.toHaveBeenCalled();
+    unsub();
+  });
+
+  it('the transcript cap still evicts the oldest through the store', () => {
+    const many = Array.from({ length: TRANSCRIPT_CAP + 5 }, (_, i) => entry(`e${i}`));
+    voiceSession.appendMany(many);
+    const list = voiceSession.getSnapshot().transcript;
+    expect(list).toHaveLength(TRANSCRIPT_CAP);
+    expect(list[0]!.id).toBe('e5');
+  });
+
+  it('duplicate windows share one truth: releases from one suppress the other', () => {
+    // Window A releases the liftoff callout…
+    voiceSession.markReleased(['vo-liftoff']);
+    // …window B's driver (same pure scheduler, shared set) sees nothing due.
+    const due = buildCalloutsFor(0, voiceSession.getSnapshot().releasedIds, DEFAULT_PSLV_SEQUENCE, [
+      DEFAULT_CALLSCRIPT.find((c) => c.id === 'vo-liftoff')!,
+    ]);
+    expect(due).toHaveLength(0);
   });
 });

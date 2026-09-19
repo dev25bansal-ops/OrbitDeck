@@ -248,10 +248,11 @@ describe('tickMarks', () => {
 
 describe('formatTickLabel', () => {
   it('renders signed hour:minute stamps and TLO at liftoff', () => {
-    expect(formatTickLabel(-900)).toBe('T-0:15');
-    expect(formatTickLabel(-60)).toBe('T-0:01');
+    // A03 NIT-11: hours are zero-padded to 2 digits (formatMetClock style).
+    expect(formatTickLabel(-900)).toBe('T-00:15');
+    expect(formatTickLabel(-60)).toBe('T-00:01');
     expect(formatTickLabel(0)).toBe('TLO');
-    expect(formatTickLabel(3600)).toBe('T+1:00');
+    expect(formatTickLabel(3600)).toBe('T+01:00');
     expect(formatTickLabel(43200)).toBe('T+12:00');
   });
 });

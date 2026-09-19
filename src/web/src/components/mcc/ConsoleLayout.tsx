@@ -10,12 +10,14 @@
  * twin does not telemeter), renders an honest NO DATA stub — the console
  * never draws a fabricated trace.
  *
- * Render discipline (mirrors M04): this component subscribes ONLY to the
- * 1 Hz history slice and the scenario slice. The 10 Hz state subscription
- * is isolated inside the heavy lazy tiles (telemetry / checklist /
- * space-weather modal) that legitimately re-render per physics tick; the
- * map tile throttles its own slice to ~1 Hz (M11 MINOR-3), so the strip
- * columns, map and identity placard all stay at 1 Hz.
+ * Render discipline (mirrors M04): ConsoleLayout itself subscribes ONLY to
+ * the 1 Hz history slice and the scenario slice; tile children subscribe
+ * independently. The heavy lazy tiles (telemetry / checklist / space-weather
+ * modal) take the raw 10 Hz state because they legitimately re-render per
+ * physics tick, while the map tile throttles its own state slice to ~1 Hz
+ * (M11 MINOR-3) and keys track re-derivation on 10 s mission-time buckets
+ * plus replay identity (A02 MINOR-7). The strip columns and the identity
+ * placard therefore stay at 1 Hz.
  *
  * Bundle budget: map / telemetry / checklist / space-weather are React.lazy
  * (three.js-free but still heavy: recharts, SGP4, world map); strips,
@@ -307,7 +309,15 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
     (s) => s.state,
     (st) => `t${Math.floor(st.timestamp / 1000)}`,
   );
-  const memoKey = Math.floor(state.missionTimeSeconds / 10);
+  // A02 MINOR-7: mix playback identity into the memo key. The 10 s bucket
+  // alone goes stale after a seek inside the same bucket (1 Hz history) and
+  // after a pause→live flip at unchanged mission time — either change now
+  // re-derives the track immediately.
+  const replaySig = useTwinSlice(
+    (s) => `${s.isLive ? 'live' : 'replay'}|${s.playbackIndex}`,
+    (v) => v,
+  );
+  const memoKey = `${Math.floor(state.missionTimeSeconds / 10)}|${replaySig}`;
   const samples = React.useMemo<GroundTrackSample[]>(
     () => deriveTrackSamples(state),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -457,6 +467,8 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
 
   return (
     <section
+      // A02 MINOR-5: stable id targeted by the workspace tab bar's aria-controls.
+      id={`mcc-console-${pos.id}`}
       data-testid={`console-${pos.id}`}
       aria-label={`${pos.callsign} console`}
       className={`bg-mcc-void border border-mcc-line rounded-lg p-3 font-mono ${className}`}
@@ -485,14 +497,11 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
                 return <ChecklistTile key={key} panel={panel} />;
               case 'spacewx':
                 return <SpaceWxTile key={key} panel={panel} />;
-              default:
-                return (
-                  <TileFrame key={key} title="UNDOCKED">
-                    <span className="text-[10px] text-mcc-dim tracking-widest">
-                      PANEL KIND NOT IMPLEMENTED
-                    </span>
-                  </TileFrame>
-                );
+              // A02 NIT-12: the old 'UNDOCKED' default branch was removed —
+              // PanelKind is a closed union and all seven kinds are handled
+              // above (verified by tsc exhaustiveness). A future new kind
+              // without a case here is a compile-visible gap, not a runtime
+              // surprise.
             }
           })}
         </div>

@@ -8,14 +8,19 @@
  * and asserts two identical runs produce identical logs (same seed → same
  * order/timing — mulberry32 on roundId, never Math.random). Store-level
  * subscription semantics (notify only on real transitions, stable snapshot
- * identity) use the module singleton with tracked teardown.
+ * identity) use the module singleton with tracked teardown. A04 additions:
+ * the ABSOLUTE-deadline gate (m4 — a late observation of one console must
+ * not shift the next console's deadline), the seeded-draws memo (n2) and
+ * the exported isAnswered rule (n5).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   abortPoll,
   autoRespondNext,
+  consoleDeadlineMs,
   initialPollState,
   isAllGo,
+  isAnswered,
   mulberry32,
   pollSequencer,
   resetPoll,
@@ -213,6 +218,98 @@ describe('abort / reset / isAllGo rules', () => {
     const s = startPoll(initialPollState(), [], 'EMPTY', E);
     expect(s.phase).toBe('COMPLETE');
     expect(isAllGo(s)).toBe(true);
+  });
+});
+
+// ── A04 additions: absolute deadlines, draws memo, isAnswered ──────────────
+
+/** First roundId whose 3-console script contains no NOGO hold. */
+function cleanRoundId(count: number): number {
+  for (let rid = 1; rid < 1000; rid += 1) {
+    if (!seededConsoleDraws(rid, count).some((d) => d.answer === 'NOGO')) return rid;
+  }
+  throw new Error('no clean round found');
+}
+
+describe('consoleDeadlineMs — absolute timeline (A04 m4)', () => {
+  it('slot i deadline = start + cumulative seeded delays through i', () => {
+    const draws = seededConsoleDraws(11, 4);
+    expect(consoleDeadlineMs(E, draws, 0)).toBe(E + draws[0]!.delayMs);
+    expect(consoleDeadlineMs(E, draws, 1)).toBe(E + draws[0]!.delayMs + draws[1]!.delayMs);
+    expect(consoleDeadlineMs(E, draws, 3)).toBe(
+      E + draws.reduce((sum, d) => sum + d.delayMs, 0),
+    );
+  });
+
+  it('deadlines are strictly increasing (every delay >= 300 ms)', () => {
+    const draws = seededConsoleDraws(12, 10);
+    for (let i = 1; i < draws.length; i += 1) {
+      expect(consoleDeadlineMs(E, draws, i)).toBeGreaterThan(consoleDeadlineMs(E, draws, i - 1));
+    }
+  });
+
+  it('a LATE observation of console i does not shift console i+1', () => {
+    const rid = cleanRoundId(ROSTER.length);
+    const draws = seededConsoleDraws(rid, ROSTER.length);
+    let s = startPoll({ ...initialPollState(), roundId: rid - 1 }, ROSTER, 'X', E);
+    expect(s.roundId).toBe(rid);
+    // Miss console 0 by a full second (janky tab / throttled background).
+    s = autoRespondNext(s, E + draws[0]!.delayMs + 1000);
+    expect(s.responses[ROSTER[0]!.id]).not.toBe('PENDING');
+    // Console 1 is gated on its ABSOLUTE deadline, not on when console 0
+    // was observed: one ms short still holds, the deadline instant answers.
+    const dl1 = consoleDeadlineMs(E, draws, 1);
+    expect(autoRespondNext(s, dl1 - 1)).toBe(s);
+    const s2 = autoRespondNext(s, dl1);
+    expect(s2).not.toBe(s); // the old per-event gate would still be waiting
+    expect(s2.responses[ROSTER[1]!.id]).toBe(draws[1]!.answer);
+  });
+
+  it('a fixed 200 ms driver answers every console inside [deadline, deadline+tick)', () => {
+    const rid = cleanRoundId(ROSTER.length);
+    const draws = seededConsoleDraws(rid, ROSTER.length);
+    let s = startPoll({ ...initialPollState(), roundId: rid - 1 }, ROSTER, 'X', E);
+    const TICK = 200;
+    const answeredAt = new Map<string, number>();
+    let t = E;
+    let guard = 0;
+    while (s.phase === 'POLLING' && guard < 1000) {
+      guard += 1;
+      t += TICK;
+      const before = s;
+      s = autoRespondNext(s, t);
+      if (s === before) continue;
+      const changed = ROSTER.filter((c) => s.responses[c.id] !== before.responses[c.id]);
+      expect(changed).toHaveLength(1); // one console per call
+      answeredAt.set(changed[0]!.id, t);
+    }
+    expect(s.phase).toBe('COMPLETE');
+    s.consoles.forEach((c, i) => {
+      const deadline = consoleDeadlineMs(E, draws, i);
+      const at = answeredAt.get(c.id);
+      expect(at).toBeTypeOf('number');
+      expect(at!).toBeGreaterThanOrEqual(deadline);
+      // No drift: observation lateness is bounded by ONE tick, forever —
+      // the old scheme let each tick's miss compound into later deadlines.
+      expect(at!).toBeLessThan(deadline + TICK);
+      expect(s.responses[c.id]).toBe(draws[i]!.answer);
+    });
+  });
+});
+
+describe('isAnswered export + seeded-draws memo (A04 n5/n2)', () => {
+  it('GO/STANDBY answer; PENDING/NOGO/undefined do not', () => {
+    expect(isAnswered('GO')).toBe(true);
+    expect(isAnswered('STANDBY')).toBe(true);
+    expect(isAnswered('NOGO')).toBe(false);
+    expect(isAnswered('PENDING')).toBe(false);
+    expect(isAnswered(undefined)).toBe(false);
+  });
+
+  it('seededConsoleDraws is memoised per (roundId, count) — shared array', () => {
+    expect(seededConsoleDraws(9, 3)).toBe(seededConsoleDraws(9, 3));
+    expect(seededConsoleDraws(9, 4)).not.toBe(seededConsoleDraws(9, 3));
+    expect(seededConsoleDraws(9, 4)).toEqual(seededConsoleDraws(9, 4));
   });
 });
 

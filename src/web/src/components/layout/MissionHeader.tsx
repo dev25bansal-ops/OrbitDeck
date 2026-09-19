@@ -79,8 +79,6 @@ const SessionExpiryChip: React.FC = () => {
 
 interface MissionHeaderProps {
   satelliteState: SatelliteState;
-  missionClockUtc: string;
-  missionClockIst: string;
   viewMode: '3d' | 'groundtrack' | 'mcc' | 'wall';
   setViewMode: (m: '3d' | 'groundtrack' | 'mcc' | 'wall') => void;
   isAudioMuted: boolean;
@@ -111,8 +109,6 @@ interface MissionHeaderProps {
  */
 export const MissionHeader: React.FC<MissionHeaderProps> = ({
   satelliteState,
-  missionClockUtc,
-  missionClockIst,
   viewMode,
   setViewMode,
   isAudioMuted,
@@ -134,6 +130,21 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
   setShowAICoPilotModal,
   setShowCampaignModal,
 }) => {
+  // A02 MINOR-6: the 1 Hz UTC/IST wall clock is owned here (its only consumer)
+  // instead of being prop-drilled from App — App no longer re-renders once per
+  // second just to repaint these two header spans. Cleaned up on unmount.
+  const [missionClockUtc, setMissionClockUtc] = useState('');
+  const [missionClockIst, setMissionClockIst] = useState('');
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = new Date();
+      setMissionClockUtc(now.toUTCString().slice(17, 25) + ' UTC');
+      setMissionClockIst(
+        now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST',
+      );
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
   return (
     <header className="h-12 bg-mcc-panel border-b border-mcc-line text-mcc-text px-4 flex items-center justify-between shrink-0 font-mono text-xs z-20 shadow-sm shadow-black/40">
       <div className="flex items-center space-x-3">
@@ -166,16 +177,19 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           className="px-2.5 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line text-[11px] flex items-center space-x-1.5 transition font-bold shadow-sm"
         >
           <Satellite className="w-3.5 h-3.5 text-mcc-info" />
-          <span>Constellation (6)</span>
+          {/* A02 NIT: count derived from the roster, never a hardcoded 6. */}
+          <span>Constellation ({SPACECRAFT_MODELS.length})</span>
         </button>
       </div>
 
       <div className="hidden lg:flex items-center space-x-4 bg-mcc-void px-4 py-1 rounded-full border border-mcc-line shadow-sm">
         <div className="flex items-center space-x-1.5 text-mcc-text font-semibold">
           <Clock className="w-3.5 h-3.5 text-mcc-info" />
-          {/* App-shell a11y (W35): polite live region on the UTC clock only — the IST
-              clock and the mission T+ readouts are not announced to avoid SR spam. */}
-          <span aria-live="polite">{missionClockUtc}</span>
+          {/* A02 MAJOR-4 (supersedes W35): NO aria-live on the wall clocks — a
+              polite live region re-announced every second is SR spam, not an
+              affordance. UTC/IST and the mission T+ readouts are visual-only;
+              operators who need them can query them on demand. */}
+          <span>{missionClockUtc}</span>
         </div>
         <span className="text-mcc-dim">/</span>
         <div className="text-mcc-dim font-medium">

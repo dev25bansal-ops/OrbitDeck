@@ -12,22 +12,31 @@
  * (startCountdown(600, now + 600 s)); RESET returns the clock to PRELAUNCH.
  *
  * compact = true renders only the hero clock, phase chip and the next three
- * milestones — a video-wall tile with no controls.
+ * milestones — a video-wall tile with no controls AND NO ACTUATION: the
+ * auto-hold freeze and the phase-handoff setPhase effects are gated on
+ * `!compact` (A05 BLOCKER-1a), because the panel can be mounted several
+ * times at once (console + video wall) and only the operator-facing full
+ * instance may drive the shared clock. Hold bookkeeping (released ids +
+ * crew ack) is likewise lifted out of per-component state into the
+ * `holdCoordinator` module singleton (A05 BLOCKER-1b), so every mounted
+ * instance shares one truth and RELEASE GO in one can never be silently
+ * re-held by another.
  *
  * All sequencing rules live in launchSequence.ts (unit-tested); this file is
- * markup, clock actions and the hold effect only. missionClock.ts is owned by
- * M02 and is never edited here.
+ * markup, clock actions and the hold effect only.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Check, Circle, Flag, Pause, Play, RotateCcw, Star } from 'lucide-react';
 import { missionClock, type MissionPhase } from '../../state/missionClock';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import {
   DEFAULT_COUNTDOWN_S,
   DEFAULT_PSLV_SEQUENCE,
+  PHASE_CROSSINGS,
   computeSequenceView,
   countdownController,
   formatOffsetLabel,
+  holdCoordinator,
   type Milestone,
   type MilestoneKind,
   type MilestoneStatus,
@@ -42,14 +51,6 @@ export interface LaunchSequencerProps {
   /** Video-wall tile: hero clock + next-3 milestones, no controls. */
   compact?: boolean;
 }
-
-const EMPTY_RELEASED: ReadonlySet<string> = new Set<string>();
-
-/** Milestone id → mission phase applied once the signed clock crosses it. */
-const PHASE_CROSSINGS: ReadonlyArray<{ id: string; phase: MissionPhase }> = [
-  { id: 'power-positive', phase: 'NOMINAL_OPS' },
-  { id: 'telem-nominal', phase: 'LEOP' },
-];
 
 // ── chrome maps ─────────────────────────────────────────────────────────────
 
@@ -84,6 +85,14 @@ const ROW_TEXT: Record<MilestoneStatus, string> = {
 
 // ── milestone row ───────────────────────────────────────────────────────────
 
+/** A05 MINOR-8: screen-reader sentence for the row's visual state. */
+const ROW_SR_STATUS: Record<MilestoneStatus, string> = {
+  DONE: 'complete',
+  ACTIVE: 'active, approaching',
+  HOLDABLE: 'hold point approaching',
+  PENDING: 'pending',
+};
+
 const MilestoneRow: React.FC<{ row: MilestoneViewRow }> = ({ row }) => {
   const { milestone: m, status, deltaS } = row;
   const isActive = status === 'ACTIVE' || status === 'HOLDABLE';
@@ -110,6 +119,11 @@ const MilestoneRow: React.FC<{ row: MilestoneViewRow }> = ({ row }) => {
       <span className="shrink-0 uppercase text-mcc-dim">{m.owner}</span>
       <span className={`shrink-0 w-14 text-right tabular-nums ${ROW_TEXT[status]}`}>
         {status === 'DONE' ? 'PASS' : status === 'PENDING' ? '—' : `T-${Math.max(0, Math.ceil(deltaS))}s`}
+      </span>
+      {/* A05 MINOR-8: the row's state is carried by colour + icon only —
+          spell it out for assistive tech. */}
+      <span data-testid={`milestone-status-${m.id}`} className="sr-only">
+        {`Status: ${ROW_SR_STATUS[status]}.`}
       </span>
     </li>
   );
@@ -138,11 +152,18 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
     [seq, tSec],
   );
 
-  // Hold bookkeeping (released ids + crew "keep hold" latch) lives here;
-  // missionClock itself is owned by M02 and only driven through its actions.
-  const [released, setReleased] = useState<ReadonlySet<string>>(EMPTY_RELEASED);
+  // A05 BLOCKER-1b: released ids + the crew "keep hold" latch live in the
+  // holdCoordinator module singleton (shared by every mounted instance),
+  // bound here through useSyncExternalStore; only `autoHold` stays local
+  // because it is a control of the full (operator-facing) panel.
+  const holdState = useSyncExternalStore(
+    holdCoordinator.subscribe,
+    holdCoordinator.getSnapshot,
+    holdCoordinator.getSnapshot,
+  );
+  const released = holdState.released;
+  const ackHoldId = holdState.ackId;
   const [autoHold, setAutoHold] = useState(true);
-  const [ackHoldId, setAckHoldId] = useState<string | null>(null);
 
   const { shouldHold } = useMemo(
     () => countdownController(tSec ?? Number.NEGATIVE_INFINITY, autoHold, seq, released),
@@ -152,9 +173,12 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
 
   // Freeze the clock the instant the controller demands a hold (hold() is
   // idempotent while HELD, so the frozen tSec keeps the banner alive).
+  // A05 BLOCKER-1a: compact tiles are DISPLAY-ONLY — without this gate the
+  // video-wall instance re-held the clock right after RELEASE GO resumed it.
   useEffect(() => {
+    if (compact) return;
     if (holdTargetId !== null && clock.phase !== 'HELD') missionClock.hold();
-  }, [holdTargetId, clock.phase]);
+  }, [compact, holdTargetId, clock.phase]);
 
   // ── M11 MINOR-1: post-liftoff phase handoffs on milestone crossings ──────
   // The clock auto-rolls COUNTDOWN→ASCENT at liftoff; the later phases are
@@ -168,12 +192,19 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
   // backwards; telem-nominal is the chronologically sensible anchor.)
   // Each crossing fires setPhase exactly once, tracked in a ref that is
   // cleared when the clock goes cold (RESET) so a re-run re-applies them.
+  // A05 BLOCKER-1a: compact never actuates. A05 MAJOR-3a: while the clock
+  // is HELD the crossing is SKIPPED WITHOUT consuming the ref — applying
+  // (or deferring) it now would let `resume()` restore the pre-hold phase
+  // after the handoff, losing it for good. The next post-resume render
+  // re-attempts it (clock.phase is in the deps).
   const phaseAppliedRef = useRef<Set<string>>(new Set<string>());
   useEffect(() => {
+    if (compact) return;
     if (tSec === null) {
       phaseAppliedRef.current.clear();
       return;
     }
+    if (clock.phase === 'HELD') return; // deferred; retried after resume
     for (const { id, phase } of PHASE_CROSSINGS) {
       if (phaseAppliedRef.current.has(id)) continue;
       const m = seq.find((x) => x.id === id);
@@ -182,33 +213,39 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
         missionClock.setPhase(phase);
       }
     }
-  }, [tSec, seq]);
+  }, [compact, tSec, seq, clock.phase]);
 
   const releaseGo = useCallback((id: string) => {
-    setReleased((prev) => {
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-    setAckHoldId(null);
+    holdCoordinator.release(id);
     missionClock.resume();
   }, []);
 
   const keepHold = useCallback(() => {
-    if (holdTargetId !== null) setAckHoldId(holdTargetId);
+    if (holdTargetId !== null) holdCoordinator.ack(holdTargetId);
   }, [holdTargetId]);
 
   const beginCountdown = useCallback(() => {
-    setReleased(EMPTY_RELEASED);
-    setAckHoldId(null);
+    holdCoordinator.reset();
     missionClock.startCountdown(DEFAULT_COUNTDOWN_S, Date.now() + DEFAULT_COUNTDOWN_S * 1000);
   }, []);
 
   const resetClock = useCallback(() => {
-    setReleased(EMPTY_RELEASED);
-    setAckHoldId(null);
+    holdCoordinator.reset();
     missionClock.reset();
   }, []);
+
+  // A05 MAJOR-2: switching AUTO HOLD OFF while the sequencer's hold is open
+  // would strand the clock in HELD with no banner/controls to escape. On
+  // that transition the hold is discharged: the current target is released
+  // in the coordinator (so re-arming AUTO HOLD inside the grace window does
+  // not instantly re-hold it) and the clock resumes.
+  const toggleAutoHold = useCallback(() => {
+    if (autoHold && clock.phase === 'HELD') {
+      if (holdTargetId !== null) holdCoordinator.release(holdTargetId);
+      missionClock.resume();
+    }
+    setAutoHold((v) => !v);
+  }, [autoHold, clock.phase, holdTargetId]);
 
   // Keep the live node in view on the scrolling board.
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -237,6 +274,11 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
         <span
           data-testid="hero-clock"
           aria-label="Mission clock"
+          // A05 NIT-12: a 1 Hz ticking readout must NOT be an aria-live
+          // region (screen readers would narrate every second). Hold
+          // transitions are announced by the AUTO HOLD banner (role=alert)
+          // and the phase chip's change on the next focus, not by the clock.
+          aria-live="off"
           className={`mcc-readout text-3xl md:text-4xl font-bold tracking-tight leading-none ${heroCls}`}
         >
           {heroText}
@@ -302,8 +344,10 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
         <button
           type="button"
           data-testid="auto-hold-toggle"
-          onClick={() => setAutoHold((v) => !v)}
+          onClick={toggleAutoHold}
           aria-label={`Auto hold ${autoHold ? 'on' : 'off'}`}
+          // A05 NIT-11: expose the toggle's pressed state to AT.
+          aria-pressed={autoHold}
           title="Auto-hold at HOLD_POINT nodes"
           className={`px-2 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors ${
             autoHold
@@ -364,9 +408,13 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
       )}
 
       {/* Milestone board */}
+      {/* A05 MINOR-7: the board scrolls — make the container keyboard
+          reachable (tabIndex) and expose it as a landmark region. */}
       <div
         ref={listRef}
         data-testid="milestone-list"
+        tabIndex={0}
+        role="region"
         className="max-h-64 overflow-y-auto rounded border border-mcc-line bg-mcc-void p-1"
         aria-label="Launch sequence milestones"
       >

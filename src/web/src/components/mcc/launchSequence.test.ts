@@ -5,16 +5,20 @@
  * nextMilestone/isTerminalReached, countdownController hold detection at
  * HOLD_POINT crossing, released-set suppression, the lapse grace window,
  * autoHold-off, and DEFAULT_PSLV_SEQUENCE invariants (monotonic tOffsetS,
- * LIFTOFF pinned at exactly 0, unique ids, >=1 HOLD_POINT).
+ * LIFTOFF pinned at exactly 0, unique ids, >=1 HOLD_POINT). A05 adds:
+ * PHASE_CROSSINGS integrity (MINOR-9), the shared holdCoordinator singleton
+ * (BLOCKER-1b) and the sub-second TLO pin (NIT-10).
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ACTIVE_WINDOW_S,
   DEFAULT_PSLV_SEQUENCE,
   HOLD_GRACE_S,
+  PHASE_CROSSINGS,
   computeSequenceView,
   countdownController,
   formatOffsetLabel,
+  holdCoordinator,
   type Milestone,
 } from './launchSequence';
 
@@ -181,5 +185,100 @@ describe('formatOffsetLabel', () => {
     expect(formatOffsetLabel(0)).toBe('TLO');
     expect(formatOffsetLabel(152)).toBe('T+02:32');
     expect(formatOffsetLabel(3600)).toBe('T+60:00');
+  });
+
+  it('A05 NIT-10: sub-second offsets stamp TLO (pinned intent)', () => {
+    // floor(|t|) === 0 → the node is within the same second as liftoff;
+    // "T-00:00"/"T+00:00" would be noise, TLO is the intended stamp.
+    expect(formatOffsetLabel(0.5)).toBe('TLO');
+    expect(formatOffsetLabel(-0.5)).toBe('TLO');
+    expect(formatOffsetLabel(0.999)).toBe('TLO');
+    expect(formatOffsetLabel(-0.999)).toBe('TLO');
+    // Exactly one second either way flips to the signed minute form.
+    expect(formatOffsetLabel(1)).toBe('T+00:01');
+    expect(formatOffsetLabel(-1)).toBe('T-00:01');
+  });
+});
+
+describe('PHASE_CROSSINGS (A05 MINOR-9)', () => {
+  it('every crossing id exists in DEFAULT_PSLV_SEQUENCE', () => {
+    const ids = new Set(DEFAULT_PSLV_SEQUENCE.map((m) => m.id));
+    for (const { id } of PHASE_CROSSINGS) {
+      expect(ids.has(id), `PHASE_CROSSINGS references unknown milestone "${id}"`).toBe(true);
+    }
+  });
+
+  it('crossings are chronological and never target PRELAUNCH/COUNTDOWN/HELD', () => {
+    const offsets = PHASE_CROSSINGS.map(
+      ({ id }) => DEFAULT_PSLV_SEQUENCE.find((m) => m.id === id)!.tOffsetS,
+    );
+    for (let i = 1; i < offsets.length; i++) {
+      expect(offsets[i]).toBeGreaterThan(offsets[i - 1]!);
+    }
+    for (const { phase } of PHASE_CROSSINGS) {
+      expect(['ASCENT', 'NOMINAL_OPS', 'LEOP']).toContain(phase);
+    }
+    // The handoffs land on the two tail nodes: power-positive → NOMINAL_OPS,
+    // telem-nominal → LEOP (chronological, no backwards walk).
+    expect(PHASE_CROSSINGS.map((c) => c.id)).toEqual(['power-positive', 'telem-nominal']);
+  });
+});
+
+describe('holdCoordinator (A05 BLOCKER-1b: shared released/ack truth)', () => {
+  afterEach(() => {
+    holdCoordinator.reset();
+  });
+
+  it('release marks the id released and is idempotent', () => {
+    expect(holdCoordinator.isReleased('h1')).toBe(false);
+    holdCoordinator.release('h1');
+    expect(holdCoordinator.isReleased('h1')).toBe(true);
+    const snap = holdCoordinator.getSnapshot();
+    holdCoordinator.release('h1'); // no change → no new snapshot identity
+    expect(holdCoordinator.getSnapshot()).toBe(snap);
+  });
+
+  it('release clears a latched ack; ack is idempotent and single', () => {
+    holdCoordinator.ack('h1');
+    expect(holdCoordinator.isAcked('h1')).toBe(true);
+    holdCoordinator.ack('h2'); // only one latch at a time
+    expect(holdCoordinator.isAcked('h1')).toBe(false);
+    expect(holdCoordinator.isAcked('h2')).toBe(true);
+    holdCoordinator.release('h2');
+    expect(holdCoordinator.isAcked('h2')).toBe(false);
+  });
+
+  it('subscribers are notified on every mutation and can unsubscribe', () => {
+    const seen = vi.fn();
+    const unsub = holdCoordinator.subscribe(seen);
+    holdCoordinator.release('h1');
+    expect(seen).toHaveBeenCalledTimes(1);
+    holdCoordinator.ack('h2');
+    expect(seen).toHaveBeenCalledTimes(2);
+    holdCoordinator.reset();
+    expect(seen).toHaveBeenCalledTimes(3);
+    unsub();
+    holdCoordinator.release('h3');
+    expect(seen).toHaveBeenCalledTimes(3); // silent after unsubscribe
+  });
+
+  it('the released set is shared across readers (multi-instance fix)', () => {
+    holdCoordinator.release('hold-s1-pressure');
+    // A second "instance" reading the singleton sees the release, so
+    // countdownController in that instance can never re-demand the hold.
+    expect(
+      countdownController(-59, true, DEFAULT_PSLV_SEQUENCE, holdCoordinator.getSnapshot().released)
+        .shouldHold,
+    ).toBeNull();
+  });
+
+  it('reset returns to cold bookkeeping and is a no-op when already cold', () => {
+    const cold = holdCoordinator.getSnapshot();
+    holdCoordinator.reset();
+    expect(holdCoordinator.getSnapshot()).toBe(cold); // identity stable when nothing changed
+    holdCoordinator.release('x');
+    holdCoordinator.reset();
+    expect(holdCoordinator.isReleased('x')).toBe(false);
+    expect(holdCoordinator.getSnapshot().ackId).toBeNull();
   });
 });

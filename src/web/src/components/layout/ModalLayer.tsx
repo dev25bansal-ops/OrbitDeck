@@ -10,6 +10,11 @@ import { Modal } from './Modal';
 // FEAT-14: every lazy modal is now mounted inside the <Modal> dialog primitive
 // (role="dialog" + aria-modal + accessible name + focus trap/restore) so the
 // semantics live here once instead of being duplicated in 13 modal files.
+// A02 MAJOR-3: every lazy modal mount is additionally fenced in its own
+// RouteErrorBoundary (the AICoPilot /ai pattern, extended to all): a crash or
+// rejected chunk in one modal now isolates to that dialog with a Retry /
+// Dismiss panel — Dismiss closes the modal flag — instead of white-screening
+// the console behind it.
 const AICoPilotModal = React.lazy(() => import('../ai/AICoPilotModal').then(m => ({ default: m.AICoPilotModal })));
 const MLAnomalyMonitorModal = React.lazy(() => import('../ml/MLAnomalyMonitorModal').then(m => ({ default: m.MLAnomalyMonitorModal })));
 const RealDataStreamingModal = React.lazy(() => import('../live/RealDataStreamingModal').then(m => ({ default: m.RealDataStreamingModal })));
@@ -120,72 +125,100 @@ export const ModalLayer: React.FC<ModalLayerProps> = (p) => {
       )}
       {p.showML && (
         <Modal title="NASA Flight Data Trained Machine Learning Anomaly Detector">
-          <MLAnomalyMonitorModal state={p.state} ringBufferRef={p.ringBufferRef} onClose={() => p.setShowML(false)} />
+          <RouteErrorBoundary routeName="/modal:ml-anomaly" onDismiss={() => p.setShowML(false)}>
+            <MLAnomalyMonitorModal state={p.state} ringBufferRef={p.ringBufferRef} onClose={() => p.setShowML(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showRealData && (
         <Modal title="Real-Time Telemetry Feeds & Public On-Orbit Data Assets">
-          <RealDataStreamingModal onClose={() => p.setShowRealData(false)} />
+          <RouteErrorBoundary routeName="/modal:real-data" onDismiss={() => p.setShowRealData(false)}>
+            <RealDataStreamingModal onClose={() => p.setShowRealData(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showSpaceWeather && (
         <Modal title="Space Weather & Orbital Radiation Environment (SWPC Feed)">
-          <SpaceWeatherHUDModal state={p.state} onClose={() => p.setShowSpaceWeather(false)} />
+          <RouteErrorBoundary routeName="/modal:space-weather" onDismiss={() => p.setShowSpaceWeather(false)}>
+            <SpaceWeatherHUDModal state={p.state} onClose={() => p.setShowSpaceWeather(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showAuthoring && (
         <Modal title="FDIR Scenario Authoring Studio & YAML Compiler">
-          <ScenarioAuthoringModal onAddCustomScenario={p.onAddCustomScenario} onClose={() => p.setShowAuthoring(false)} />
+          <RouteErrorBoundary routeName="/modal:scenario-authoring" onDismiss={() => p.setShowAuthoring(false)}>
+            <ScenarioAuthoringModal onAddCustomScenario={p.onAddCustomScenario} onClose={() => p.setShowAuthoring(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showFleet && (
         <Modal title="Constellation & Fleet Operations Overview">
-          <ConstellationFleetView onSelectSatellite={(m) => p.onSelectSpacecraft(m)} onClose={() => p.setShowFleet(false)} />
+          <RouteErrorBoundary routeName="/modal:fleet" onDismiss={() => p.setShowFleet(false)}>
+            <ConstellationFleetView onSelectSatellite={(m) => p.onSelectSpacecraft(m)} onClose={() => p.setShowFleet(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showSimulink && (
         <Modal title="MATLAB / Simulink Aerospace Blockset & Digital Twin Architecture">
-          <SimulinkModelViewerModal onClose={() => p.setShowSimulink(false)} />
+          <RouteErrorBoundary routeName="/modal:simulink" onDismiss={() => p.setShowSimulink(false)}>
+            <SimulinkModelViewerModal onClose={() => p.setShowSimulink(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showCCSDS && (
         <Modal title="CCSDS 133.0-B-2 Space Packet Protocol (SPP) Telemetry Stream Inspector">
-          <CCSDSPacketInspectorModal state={p.state} onClose={() => p.setShowCCSDS(false)} />
+          <RouteErrorBoundary routeName="/modal:ccsds" onDismiss={() => p.setShowCCSDS(false)}>
+            <CCSDSPacketInspectorModal state={p.state} onClose={() => p.setShowCCSDS(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showRulebook && (
         <Modal title="Flight Operations Directive (FOD) Malfunction & FDIR Rulebook">
-          <FlightOpsRulebookModal onClose={() => p.setShowRulebook(false)} />
+          <RouteErrorBoundary routeName="/modal:rulebook" onDismiss={() => p.setShowRulebook(false)}>
+            <FlightOpsRulebookModal onClose={() => p.setShowRulebook(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showCert && p.aarRecord && (
         <Modal title="Certificate of FDIR Operational Competency">
-          <QualificationCertificateModal record={p.aarRecord} onClose={() => p.setShowCert(false)} />
+          <RouteErrorBoundary routeName="/modal:cert" onDismiss={() => p.setShowCert(false)}>
+            <QualificationCertificateModal record={p.aarRecord} onClose={() => p.setShowCert(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showVault && (
         <Modal title="OrbitDeck Knowledge Vault">
-          <VaultViewerModal onClose={() => p.setShowVault(false)} />
+          <RouteErrorBoundary routeName="/modal:vault" onDismiss={() => p.setShowVault(false)}>
+            <VaultViewerModal onClose={() => p.setShowVault(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showRoom && (
         <Modal title="Multiplayer Training Room — Instructor / Trainee Session">
-          <MultiplayerRoomModal onClose={() => p.setShowRoom(false)} />
+          <RouteErrorBoundary routeName="/modal:room" onDismiss={() => p.setShowRoom(false)}>
+            <MultiplayerRoomModal onClose={() => p.setShowRoom(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showDebrief && (
         <Modal title="Mission Debrief — Counterfactual Branching">
-          <MissionDebriefModal onClose={() => p.setShowDebrief(false)} initialForkTimeSec={p.debriefForkTimeSec} />
+          <RouteErrorBoundary routeName="/modal:debrief" onDismiss={() => p.setShowDebrief(false)}>
+            <MissionDebriefModal onClose={() => p.setShowDebrief(false)} initialForkTimeSec={p.debriefForkTimeSec} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showTheater && (
         <Modal title="Mission Theater — Room Session Replay">
-          <MissionTheaterModal onClose={() => p.setShowTheater(false)} />
+          <RouteErrorBoundary routeName="/modal:theater" onDismiss={() => p.setShowTheater(false)}>
+            <MissionTheaterModal onClose={() => p.setShowTheater(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {p.showCampaign && (
         <Modal title="PSLV-C59 Campaign Orchestrator">
-          <CampaignRunner twinRef={p.twinRef} onAAR={p.setAarRecord} onClose={() => p.setShowCampaign(false)} />
+          <RouteErrorBoundary routeName="/modal:campaign" onDismiss={() => p.setShowCampaign(false)}>
+            <CampaignRunner twinRef={p.twinRef} onAAR={p.setAarRecord} onClose={() => p.setShowCampaign(false)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
       {/* Instructor panel: docked side panel (fixed top-14 right-4), not a modal
@@ -204,7 +237,9 @@ export const ModalLayer: React.FC<ModalLayerProps> = (p) => {
       )}
       {p.aarRecord && (
         <Modal title="After-Action Review (AAR) Debrief">
-          <AfterActionReviewModal record={p.aarRecord} onClose={() => p.setAarRecord(null)} onRestart={p.onRestartScenario} onOpenCertificate={() => p.setShowCert(true)} />
+          <RouteErrorBoundary routeName="/modal:aar" onDismiss={() => p.setAarRecord(null)}>
+            <AfterActionReviewModal record={p.aarRecord} onClose={() => p.setAarRecord(null)} onRestart={p.onRestartScenario} onOpenCertificate={() => p.setShowCert(true)} />
+          </RouteErrorBoundary>
         </Modal>
       )}
     </Suspense>

@@ -79,6 +79,10 @@ function modelTrackSamples(
 ): GroundTrackSample[] {
   const out: GroundTrackSample[] = [];
   const periodMin = state.orbitalPeriodMin || 95.2;
+  // A06 T8 (documented simplification): Earth rotation uses the 86 400 s
+  // SOLAR day, not the 86 164 s sidereal day — a ~0.27 % nodal-drift rate
+  // error, far below the model's circular-orbit approximation. Kept for
+  // byte-compat with the legacy twin; do not "fix" without a golden refresh.
   const earthRotDegPerSec = 360 / 86400;
   const satSpeedDegPerSec = 360 / (periodMin * 60);
   for (let m = -spanMin; m <= spanMin; m += stepMin) {
@@ -105,24 +109,34 @@ export function deriveTrackSamples(
   spanMin = 45,
   stepMin = 2,
 ): GroundTrackSample[] {
+  // A06 T1: stepMin <= 0 would spin the sampling loop forever (0) or drive it
+  // away from the window (negative) — fail fast instead.
+  if (!(stepMin > 0)) {
+    throw new TypeError(`deriveTrackSamples: stepMin must be > 0, got ${stepMin}`);
+  }
   return sgp4TrackSamples(state, spanMin, stepMin) ?? modelTrackSamples(state, spanMin, stepMin);
 }
 
 /**
+ * A06 N5 probe geometry: 12 points at 15-minute intervals (±82.5 min around
+ * the frame clock). The window is WIDER than the default derivation span, so
+ * a TLE that clears this gate also clears deriveTrackSamples' — the tile
+ * label can no longer claim "SGP4" on a single lucky point while the actual
+ * polyline fell back to the model.
+ */
+const PROBE_SPAN_MIN = 82.5;
+const PROBE_STEP_MIN = 15;
+
+/**
  * True when a SGP4 track is available for this state: the model carries a
- * non-empty TLE pair AND the propagator produces a finite position at the
- * frame clock. Cheap single-propagation probe; the UI pairs this with
- * getTrackSource to label tiles "SGP4 / MODEL".
+ * non-empty TLE pair AND the propagator passes the SAME ≥ SGP4_MIN_SAMPLES
+ * validity gate deriveTrackSamples applies — evaluated on a cheap 12-point
+ * probe. Note: this re-parses the TLE (twoline2satrec) and runs 12
+ * propagations (~sub-ms), so it is probe-only — call it on state changes /
+ * label refresh, never per animation frame.
  */
 export function sgp4TrackAvailable(state: SatelliteState): boolean {
-  const lines = tleLines(state);
-  if (!lines) return false;
-  try {
-    const pos = new OrbitPropagator(lines[0], lines[1]).propagate(new Date(state.timestamp));
-    return !!pos && Number.isFinite(pos.latitudeDeg) && Number.isFinite(pos.longitudeDeg);
-  } catch {
-    return false;
-  }
+  return sgp4TrackSamples(state, PROBE_SPAN_MIN, PROBE_STEP_MIN) !== null;
 }
 
 /** Companion to deriveTrackSamples: which source its output came from. */

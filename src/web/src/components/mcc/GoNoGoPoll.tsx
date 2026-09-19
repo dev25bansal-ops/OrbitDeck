@@ -19,6 +19,7 @@ import { usePollSequencer } from '../../hooks/usePollSequencer';
 import {
   pollSequencer,
   isAllGo,
+  isAnswered,
   type PollConsole,
   type PollResponse,
 } from '../../state/pollSequencer';
@@ -56,9 +57,6 @@ const chipClass = (r: PollResponse): string => {
   }
 };
 
-const answered = (r: PollResponse | undefined): boolean =>
-  r === 'GO' || r === 'STANDBY';
-
 export interface GoNoGoPollProps {
   /** Round label shown in the header ("STATUS POLL — {label}"). */
   label?: string;
@@ -85,27 +83,33 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
     snap.phase !== 'IDLE' && snap.consoles.length > 0 ? snap.consoles : roster;
 
   const polling = snap.phase === 'POLLING';
-  const doneCount = activeConsoles.filter((c) => answered(snap.responses[c.id])).length;
+  const doneCount = activeConsoles.filter((c) => isAnswered(snap.responses[c.id])).length;
   const currentId = polling ? snap.consoles[snap.currentIndex]?.id ?? null : null;
   const nogoCallsigns = polling
     ? activeConsoles.filter((c) => snap.responses[c.id] === 'NOGO').map((c) => c.callsign)
     : [];
 
   // Simulated-poll driver: only alive while POLLING; autoRespondNext is a
-  // no-op between seeded deadlines, so this costs no re-renders when idle.
+  // no-op until each console's ABSOLUTE seeded deadline arrives (A04 m4 —
+  // deadlines are anchored at startedAtMs, so the 200 ms tick here only
+  // quantises *observation*, never the round's timeline). Costs no
+  // re-renders between answers.
   useEffect(() => {
     if (!polling) return;
     const id = window.setInterval(() => pollSequencer.autoRespondNext(), DRIVER_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, [polling]);
 
-  // Round-complete edge: fire the callback once per POLLING → COMPLETE roll.
-  const prevPhase = useRef(snap.phase);
+  // Round-complete edge (A04 m5): fire the callback AT MOST ONCE per round,
+  // keyed by roundId — a ref-guard, not a phase-edge, so re-renders inside
+  // COMPLETE (or a callback identity change) can never double-fire, and a
+  // window mounted after the roll still reports its result once.
+  const firedForRoundId = useRef<number | null>(null);
   useEffect(() => {
-    if (prevPhase.current === 'POLLING' && snap.phase === 'COMPLETE') {
-      onRoundComplete?.(isAllGo(snap));
-    }
-    prevPhase.current = snap.phase;
+    if (snap.phase !== 'COMPLETE') return;
+    if (firedForRoundId.current === snap.roundId) return;
+    firedForRoundId.current = snap.roundId;
+    onRoundComplete?.(isAllGo(snap));
   }, [snap, onRoundComplete]);
 
   const begin = useCallback(() => {
@@ -148,8 +152,10 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
           Status Poll — {snap.phase !== 'IDLE' ? snap.roundLabel : label}
         </h3>
         <div className="flex items-center gap-2 shrink-0">
+          {/* A04 m6: progress is a live status; the phase chip announces. */}
           <span
             data-testid="poll-progress"
+            role="status"
             className="text-[10px] text-mcc-dim tabular-nums"
             aria-label={`${doneCount} of ${activeConsoles.length} consoles responded`}
           >
@@ -157,6 +163,7 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
           </span>
           <span
             data-testid="poll-phase"
+            aria-live="polite"
             className={`px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest ${phaseTag.cls}`}
           >
             {phaseTag.text}
@@ -187,6 +194,7 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
                 data-testid={`poll-row-${c.id}`}
                 disabled={!polling}
                 onClick={() => cycleRow(c.id, r)}
+                aria-current={isCurrent ? 'step' : undefined}
                 title={polling ? 'Click to cycle GO → NOGO → STANDBY (manual override)' : undefined}
                 className={`w-full flex items-center gap-2 px-2 py-1.5 rounded border text-left transition-colors ${
                   isCurrent

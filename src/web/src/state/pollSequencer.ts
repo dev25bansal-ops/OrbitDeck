@@ -13,9 +13,13 @@
  *    action is a no-op — so the store notifies subscribers only on real
  *    transitions, and every rule is unit-testable without timers;
  *  - the simulated poll (autoRespondNext) answers the CURRENT console once
- *    its seeded delay has elapsed. Delays and answers come from a
- *    mulberry32 PRNG seeded with the roundId — NEVER Math.random — so a
- *    given round replays identically (deterministic order + timing);
+ *    its ABSOLUTE deadline arrives: startedAtMs plus the cumulative seeded
+ *    delays through that slot (A04 m4 — no more "last answer + delay"
+ *    gating, which let the 200 ms driver-tick quantisation drift accumulate
+ *    across a round). Delays and answers come from a mulberry32 PRNG seeded
+ *    with the roundId — NEVER Math.random — so a given round's timeline
+ *    (order + every deadline) is fixed at startPoll and replays identically
+ *    regardless of when the driver happens to tick;
  *  - a NOGO flags its console and holds the round (phase stays POLLING,
  *    currentIndex parks on it); only respond() clearing it to GO/STANDBY
  *    lets the poll advance. STANDBY counts as answered.
@@ -46,9 +50,11 @@ export interface PollState {
   /** consoleId → latest answer. */
   responses: Record<string, PollResponse>;
   phase: PollPhase;
-  /** Epoch ms the round began (display only). */
+  /** Epoch ms the round began — the anchor for every absolute deadline
+   *  (see consoleDeadlineMs; A04 m4). */
   startedAtMs: number;
-  /** Epoch ms of the last answer/advance — the delay gate reference. */
+  /** Epoch ms of the last answer/advance (display/diagnostics only — the
+   *  delay gate is ABSOLUTE from startedAtMs since A04 m4). */
   lastEventAtMs: number;
 }
 
@@ -83,8 +89,18 @@ export interface SeededDraw {
  * console order from a mulberry32 stream seeded with `roundId`. Same
  * (roundId, count) → identical delays and answers, which is what makes
  * autoRespondNext deterministic.
+ *
+ * A04 n2: results are memoised per (roundId, count) — the driver calls this
+ * every 200 ms and the draws are a pure function of the seed, so re-deriving
+ * was wasted work. The cached array is SHARED: treat it as read-only.
  */
+const DRAWS_CACHE_CAP = 64;
+const drawsCache = new Map<string, SeededDraw[]>();
+
 export function seededConsoleDraws(roundId: number, count: number): SeededDraw[] {
+  const key = `${roundId}:${count}`;
+  const hit = drawsCache.get(key);
+  if (hit) return hit;
   const rand = mulberry32((roundId ^ 0x5f3759df) >>> 0);
   const draws: SeededDraw[] = [];
   for (let i = 0; i < count; i += 1) {
@@ -95,7 +111,27 @@ export function seededConsoleDraws(roundId: number, count: number): SeededDraw[]
       answer: a < NOGO_P ? 'NOGO' : a < STANDBY_P ? 'STANDBY' : 'GO',
     });
   }
+  if (drawsCache.size >= DRAWS_CACHE_CAP) drawsCache.clear(); // bounded memory
+  drawsCache.set(key, draws);
   return draws;
+}
+
+/**
+ * Absolute deadline (epoch ms) for console slot `i`: the round's start plus
+ * the cumulative seeded delays through i. A04 m4: gating answers on THIS
+ * (not "last answer time + delay") removes the driver-quantisation drift
+ * that used to compound across a round — the whole poll timeline is fixed
+ * the instant startPoll runs, exactly what the deterministic-replay promise
+ * always claimed.
+ */
+export function consoleDeadlineMs(
+  startedAtMs: number,
+  draws: readonly SeededDraw[],
+  i: number,
+): number {
+  let t = startedAtMs;
+  for (let k = 0; k <= i; k += 1) t += draws[k]!.delayMs;
+  return t;
 }
 
 // ── state helpers ───────────────────────────────────────────────────────────
@@ -113,7 +149,9 @@ export function initialPollState(): PollState {
   };
 }
 
-const isAnswered = (r: PollResponse | undefined): boolean =>
+/** True once a console's answer counts as responded (GO or STANDBY).
+ *  A04 n5: exported — GoNoGoPoll's local duplicate of this rule is gone. */
+export const isAnswered = (r: PollResponse | undefined): boolean =>
   r === 'GO' || r === 'STANDBY';
 
 /** True only when EVERY console in the round has answered GO or STANDBY. */
@@ -183,10 +221,11 @@ export function respond(
 
 /**
  * Drive one step of the simulated poll at `nowMs`: if the current console's
- * seeded delay has elapsed since the last answer, record its scripted
- * answer. A scripted NOGO holds the cursor on that console — subsequent
- * calls are no-ops until respond() clears it. Returns the SAME state object
- * when nothing happened (no spurious notifications).
+ * ABSOLUTE deadline (startedAtMs + cumulative seeded delays through this
+ * slot — A04 m4) has arrived, record its scripted answer. A scripted NOGO
+ * holds the cursor on that console — subsequent calls are no-ops until
+ * respond() clears it. Returns the SAME state object when nothing happened
+ * (no spurious notifications).
  */
 export function autoRespondNext(state: PollState, nowMs: number): PollState {
   if (state.phase !== 'POLLING') return state;
@@ -197,7 +236,7 @@ export function autoRespondNext(state: PollState, nowMs: number): PollState {
   if (state.responses[held.id] !== 'PENDING') return state;
   const draws = seededConsoleDraws(state.roundId, state.consoles.length);
   const draw = draws[i];
-  if (nowMs - state.lastEventAtMs < draw.delayMs) return state;
+  if (nowMs < consoleDeadlineMs(state.startedAtMs, draws, i)) return state;
   return advance({
     ...state,
     responses: { ...state.responses, [held.id]: draw.answer },

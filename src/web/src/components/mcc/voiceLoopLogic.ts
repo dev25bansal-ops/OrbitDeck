@@ -20,6 +20,13 @@
  *    auto-cutoff — like a real push-to-talk timer protecting the loop. All
  *    transitions are pure in `nowMs`; no-op calls return the SAME state
  *    object reference so callers can cheaply detect real transitions.
+ *
+ * A04 audit (2026-09-19): the loop's shared truth (transcript, released
+ * callouts, entry ids) moved out of per-component refs into the
+ * `voiceSession` module singleton below (MAJOR-M3), and the boot grace
+ * window (`splitCalloutRelease`, MINOR-m1) stops remounted panels from
+ * replaying stale callouts. The store follows pollSequencer's
+ * subscribe/getSnapshot/version shape — still no React, no timers.
  */
 import { DEFAULT_PSLV_SEQUENCE, type Milestone } from './launchSequence';
 
@@ -300,3 +307,161 @@ export function loopbackLevel(txLevel: number, gainDb: number): number {
   const clamped = Math.min(1, Math.max(0, txLevel));
   return Math.min(1, clamped * Math.pow(10, gainDb / 20));
 }
+
+// ── boot grace window (A04 MINOR-m1) ───────────────────────────────────────
+
+/**
+ * How far a callout may lag the clock and still be replayed on the panel's
+ * FIRST non-null tick. Callouts older than this are released SILENTLY (no
+ * transcript line, no speech) so a mid-mission remount (window restore,
+ * duplicate open) adopts history instead of blasting the whole script at
+ * once — the "replay storm" the audit flagged.
+ */
+export const CALLOUT_GRACE_WINDOW_S = 5;
+
+/** Outcome of the boot split: ids to swallow + callouts still worth firing. */
+export interface BootSplit {
+  /** Due-but-stale callout ids to mark released WITHOUT transcript/speech. */
+  silentIds: string[];
+  /** Callouts inside the grace window (or unreleased) — normal release path. */
+  due: DueCallout[];
+}
+
+/**
+ * Pure boot decision for the first non-null mission clock a driver sees:
+ * partition buildCalloutsFor's result into (a) callouts whose node is more
+ * than `graceS` seconds in the past — silently released, and (b) the rest —
+ * released normally. Strictly-greater-than keeps a callout exactly `graceS`
+ * old on the live path (±5 s window, boundary inclusive).
+ */
+export function splitCalloutRelease(
+  tSec: number,
+  releasedIds: ReadonlySet<string>,
+  graceS: number = CALLOUT_GRACE_WINDOW_S,
+  sequence: Milestone[] = DEFAULT_PSLV_SEQUENCE,
+  script: readonly ScriptedCallout[] = DEFAULT_CALLSCRIPT,
+): BootSplit {
+  const due = buildCalloutsFor(tSec, releasedIds, sequence, script);
+  const silentIds: string[] = [];
+  const fresh: DueCallout[] = [];
+  for (const d of due) {
+    if (tSec - d.tOffsetS > graceS) silentIds.push(d.callout.id);
+    else fresh.push(d);
+  }
+  return { silentIds, due: fresh };
+}
+
+// ── voice session store (A04 MAJOR-M3; pollSequencer's singleton pattern) ──
+
+/**
+ * The loop's shared truth — transcript, released-callout bookkeeping and the
+ * entry-id sequence — lives HERE, not in per-component refs, so duplicate
+ * VoiceLoop windows (video wall + workspace) share one log and can never
+ * re-release a callout the other already fired. Window-level dedup is fixed
+ * separately in windowManager; this store is the belt AND suspenders.
+ * Same subscribe/getSnapshot/version shape as pollSequencer so
+ * useSyncExternalStore can sit directly on it.
+ */
+export interface VoiceSessionSnapshot {
+  /** Chronological transcript (capped ring, oldest evicted first). */
+  transcript: TranscriptEntry[];
+  /** Callout ids already released this run (repeat suppression). */
+  releasedIds: ReadonlySet<string>;
+  /** Monotonic counter bumped on every published transition. */
+  version: number;
+}
+
+type VoiceSessionListener = (snap: VoiceSessionSnapshot) => void;
+
+class VoiceSessionStore {
+  private transcript: TranscriptEntry[] = [];
+  private releasedIds = new Set<string>();
+  private entrySeq = 0;
+  /** A04 m1: the boot (stale-callout silent release) runs once per mission. */
+  private booted = false;
+  private snap: VoiceSessionSnapshot = {
+    transcript: [],
+    releasedIds: new Set<string>(),
+    version: 1,
+  };
+  private listeners = new Set<VoiceSessionListener>();
+
+  // ── subscription core (useSyncExternalStore-safe) ────────────────────────
+  subscribe = (listener: VoiceSessionListener): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): VoiceSessionSnapshot => this.snap;
+
+  /** Fresh id for the next transcript line (vo-1, vo-2, …). */
+  nextEntryId = (): string => `vo-${(this.entrySeq += 1)}`;
+
+  /**
+   * First non-null mission clock of the run: silently adopt callouts older
+   * than the grace window (no replay storm on remount, A04 m1). Returns the
+   * silently-released ids — empty for every call after the first per run.
+   */
+  boot = (tSec: number, graceS: number = CALLOUT_GRACE_WINDOW_S): string[] => {
+    if (this.booted) return [];
+    this.booted = true;
+    const { silentIds } = splitCalloutRelease(tSec, this.releasedIds, graceS);
+    if (silentIds.length > 0) this.markReleased(silentIds);
+    return silentIds;
+  };
+
+  /** Mark callout ids released (single publish only if anything changed). */
+  markReleased = (ids: Iterable<string>): void => {
+    let changed = false;
+    for (const id of ids) {
+      if (!this.releasedIds.has(id)) {
+        this.releasedIds.add(id);
+        changed = true;
+      }
+    }
+    if (changed) this.publish();
+  };
+
+  append = (entry: TranscriptEntry): void => {
+    this.appendMany([entry]);
+  };
+
+  /** Append a batch as ONE transition (a multi-callout tick = one render). */
+  appendMany = (entries: readonly TranscriptEntry[]): void => {
+    if (entries.length === 0) return;
+    let list = this.transcript;
+    for (const e of entries) list = appendTranscript(list, e);
+    this.transcript = list;
+    this.publish();
+  };
+
+  /** Cold clock / RESET: forget the previous run entirely (M11 MINOR-2). */
+  reset = (): void => {
+    if (
+      this.transcript.length === 0 &&
+      this.releasedIds.size === 0 &&
+      this.entrySeq === 0 &&
+      !this.booted
+    ) {
+      return; // already cold → no spurious transition
+    }
+    this.transcript = [];
+    this.releasedIds = new Set<string>();
+    this.entrySeq = 0;
+    this.booted = false;
+    this.publish();
+  };
+
+  private publish(): void {
+    this.snap = {
+      transcript: this.transcript,
+      releasedIds: new Set(this.releasedIds),
+      version: this.snap.version + 1,
+    };
+    for (const l of this.listeners) l(this.snap);
+  }
+}
+
+/** App-wide singleton — the loop's shared truth; import, never construct. */
+export const voiceSession = new VoiceSessionStore();
+export type { VoiceSessionStore };

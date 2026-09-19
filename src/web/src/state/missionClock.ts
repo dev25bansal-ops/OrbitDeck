@@ -22,6 +22,10 @@
  *    `markLiftoff` at the rollover instant (MET reference pinned there).
  *  - Post-liftoff holds (markLiftoff resets the reference and the offset)
  *    FREEZE MET for their duration.
+ *  - A05 MAJOR-3: `setPhase` DEFERS while HELD — the requested phase is
+ *    parked in `pendingPhase` and applied by the next `resume()` (latest
+ *    request wins), so a sequencer handoff can never be clobbered by the
+ *    hold bookkeeping restore. `setPhase('HELD')` is rejected (use `hold()`).
  */
 
 export type MissionPhase =
@@ -51,6 +55,9 @@ export interface MissionClockState {
   holdStartedAtMs: number | null;
   /** Phase `resume()` restores when the current hold ends. */
   phaseBeforeHold: MissionPhase | null;
+  /** A05 MAJOR-3: phase requested via `setPhase` while HELD; applied by the
+   *  next `resume()` (which prefers it over `phaseBeforeHold`) and cleared. */
+  pendingPhase: MissionPhase | null;
 }
 
 /** Display values derived from state at a given instant. */
@@ -77,9 +84,15 @@ export const INITIAL_MISSION_CLOCK_STATE: MissionClockState = {
   holdOffsetS: 0,
   holdStartedAtMs: null,
   phaseBeforeHold: null,
+  pendingPhase: null,
 };
 
 const MS_PER_S = 1000;
+
+/** A05 NIT-13/14: dev-only console.warn for guarded action misuse. */
+function devWarn(message: string): void {
+  if (import.meta.env.DEV) console.warn(`[missionClock] ${message}`);
+}
 
 /** Pure derivation of the display values for `state` at instant `nowMs`. */
 export function deriveClock(state: MissionClockState, nowMs: number): MissionClockDerived {
@@ -125,6 +138,7 @@ export function advanceClock(state: MissionClockState, nowMs: number): MissionCl
       holdOffsetS: 0,
       holdStartedAtMs: null,
       phaseBeforeHold: null,
+      pendingPhase: null,
     };
     derived = deriveClock(next, nowMs);
   }
@@ -167,6 +181,19 @@ export interface MissionClockSnapshot extends MissionClockTick {
 
 type Listener = (snap: MissionClockSnapshot) => void;
 
+/**
+ * A05 MINOR-6: subscriptions are wrapped in unique token objects instead of
+ * being stored raw in a Set. Two components subscribing with the *same*
+ * function identity (a module-level callback, or the same arrow passed
+ * twice) previously collapsed into one Set entry — the first unsubscribe
+ * killed the other subscriber's feed. Each `subscribe()` now owns its own
+ * token, so identities can repeat and every unsubscription is independent
+ * (and idempotent).
+ */
+interface Subscription {
+  readonly fn: Listener;
+}
+
 const DRIVER_INTERVAL_MS = 1000;
 
 /** Field-by-field equality for the driver's "did anything change?" gate. */
@@ -183,14 +210,15 @@ function sameTick(a: MissionClockSnapshot, b: MissionClockTick): boolean {
     a.countdownFromS === b.countdownFromS &&
     a.holdOffsetS === b.holdOffsetS &&
     a.holdStartedAtMs === b.holdStartedAtMs &&
-    a.phaseBeforeHold === b.phaseBeforeHold
+    a.phaseBeforeHold === b.phaseBeforeHold &&
+    a.pendingPhase === b.pendingPhase
   );
 }
 
 class MissionClockStore {
   private state: MissionClockState = { ...INITIAL_MISSION_CLOCK_STATE };
   private snap: MissionClockSnapshot;
-  private listeners = new Set<Listener>();
+  private listeners = new Set<Subscription>();
   /** Ref-counted with the listener set (StrictMode double-mount safe). */
   private driver: ReturnType<typeof setInterval> | null = null;
 
@@ -200,10 +228,14 @@ class MissionClockStore {
 
   // ── subscription core ─────────────────────────────────────────────────────
   subscribe = (listener: Listener): (() => void) => {
-    this.listeners.add(listener);
+    const sub: Subscription = { fn: listener };
+    this.listeners.add(sub);
     this.startDriver();
+    let active = true;
     return () => {
-      this.listeners.delete(listener);
+      if (!active) return; // idempotent unsubscribe
+      active = false;
+      this.listeners.delete(sub);
       if (this.listeners.size === 0) this.stopDriver();
     };
   };
@@ -243,6 +275,7 @@ class MissionClockStore {
       holdOffsetS: 0,
       holdStartedAtMs: null,
       phaseBeforeHold: null,
+      pendingPhase: null,
     });
   };
 
@@ -257,7 +290,11 @@ class MissionClockStore {
     });
   };
 
-  /** Fold the open hold into holdOffsetS and restore the pre-hold phase. */
+  /**
+   * Fold the open hold into holdOffsetS and restore the pre-hold phase.
+   * A05 MAJOR-3: a `pendingPhase` parked by `setPhase` during the hold wins
+   * over `phaseBeforeHold` (the sequencer handoff is applied, not clobbered).
+   */
   resume = (): void => {
     if (this.state.phase !== 'HELD') return; // no-op outside a hold
     const now = Date.now();
@@ -267,33 +304,63 @@ class MissionClockStore {
         : Math.max(0, (now - this.state.holdStartedAtMs) / MS_PER_S);
     this.commitState({
       ...this.state,
-      phase: this.state.phaseBeforeHold ?? 'COUNTDOWN',
+      phase: this.state.pendingPhase ?? this.state.phaseBeforeHold ?? 'COUNTDOWN',
       holdOffsetS: this.state.holdOffsetS + heldS,
       holdStartedAtMs: null,
       phaseBeforeHold: null,
+      pendingPhase: null,
     });
   };
 
-  /** Manual liftoff: pin the MET reference to `nowMs`, clear hold bookkeeping. */
+  /**
+   * Manual liftoff: pin the MET reference to `nowMs`, clear hold bookkeeping.
+   * A05 NIT-13: calling it once the clock is ALREADY post-liftoff (ASCENT /
+   * NOMINAL_OPS / LEOP) would silently re-pin the MET reference and rewind
+   * flight time — that is a misuse, so the call is a dev-warned no-op.
+   * From PRELAUNCH / COUNTDOWN / HELD it remains the manual-abort path
+   * (a pending phase handoff parked during a hold is discarded with it).
+   */
   markLiftoff = (nowMs: number = Date.now()): void => {
-    const preAscent =
-      this.state.phase === 'PRELAUNCH' ||
-      this.state.phase === 'COUNTDOWN' ||
-      this.state.phase === 'HELD';
+    const postLiftoff =
+      this.state.phase === 'ASCENT' ||
+      this.state.phase === 'NOMINAL_OPS' ||
+      this.state.phase === 'LEOP';
+    if (postLiftoff) {
+      devWarn(`markLiftoff ignored: clock already post-liftoff (phase=${this.state.phase})`);
+      return;
+    }
     this.commitState({
       ...this.state,
-      phase: preAscent ? 'ASCENT' : this.state.phase,
+      phase: 'ASCENT',
       liftoffAtMs: nowMs,
       holdOffsetS: 0,
       holdStartedAtMs: null,
       phaseBeforeHold: null,
+      pendingPhase: null,
       running: true,
     });
   };
 
-  /** Direct phase override (sequencer handoffs: ASCENT→NOMINAL_OPS→LEOP). */
+  /**
+   * Direct phase override (sequencer handoffs: ASCENT→NOMINAL_OPS→LEOP).
+   * A05 MAJOR-3: while HELD the override is DEFERRED — parked in
+   * `pendingPhase` (latest request wins) and applied by the next `resume()`,
+   * so a handoff can never be swallowed by the hold restore.
+   * A05 NIT-14: `setPhase('HELD')` bypasses the hold bookkeeping
+   * (`holdStartedAtMs`/`phaseBeforeHold`) and would corrupt `resume()` —
+   * use `hold()`; the call is a dev-warned no-op.
+   */
   setPhase = (phase: MissionPhase): void => {
-    this.commitState({ ...this.state, phase });
+    if (phase === 'HELD') {
+      devWarn("setPhase('HELD') ignored: use hold() so the freeze bookkeeping stays consistent");
+      return;
+    }
+    if (this.state.phase === 'HELD') {
+      if (this.state.pendingPhase === phase) return; // already parked
+      this.commitState({ ...this.state, pendingPhase: phase });
+      return;
+    }
+    this.commitState({ ...this.state, phase, pendingPhase: null });
   };
 
   /** Back to the cold PRELAUNCH state (version still monotonically bumps). */
@@ -316,7 +383,7 @@ class MissionClockStore {
 
   private publish(tick: MissionClockTick): void {
     this.snap = { version: this.snap.version + 1, ...tick };
-    for (const l of this.listeners) l(this.snap);
+    for (const s of this.listeners) s.fn(this.snap);
   }
 
   private startDriver(): void {
