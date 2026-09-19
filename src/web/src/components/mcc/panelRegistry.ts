@@ -232,6 +232,15 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
     minSize: { w: 360, h: 320 },
     load: () => import('./TrendRecorder').then((m) => ({ default: m.TrendRecorder })),
   },
+
+  teletype: {
+    title: 'TELETYPE LOG',
+    // W6D: NASA-style TTY hardcopy roll (1 Hz HK frames + alarm RAISE/CLEAR).
+    size: { w: 620, h: 420 },
+    minSize: { w: 360, h: 240 },
+    load: () =>
+      import('./TeletypeWindow').then((m) => ({ default: m.TeletypeWindow })),
+  },
 };
 
 // ── lazy component cache ─────────────────────────────────────────────────────

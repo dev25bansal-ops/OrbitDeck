@@ -19,14 +19,31 @@
  * compact = window-sized tile: log + input only (no header deck, no
  * vocabulary chips). Where executeCommand is somehow unavailable the panel
  * says so with an honest banner and refuses input rather than faking ACKs.
+ *
+ * W6C (2026-09-19): seat-aware permission display. When the local seat is
+ * an OBSERVER in a multiplayer room, the console locks to READ-ONLY —
+ * input disabled, amber banner, dimmed vocabulary chips, scrollback still
+ * readable. This mirrors the gateway's RBAC client-side and is UX honesty,
+ * NOT security: the server remains authoritative and would reject an
+ * observer uplink regardless; the lock just stops the console pretending
+ * it can send. The role comes from socketService's minimal accessor
+ * (getRoomRole, the same source useSeatOccupancy reads); no room → SOLO,
+ * unchanged W4C behavior.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Terminal } from 'lucide-react';
+import { AlertTriangle, Lock, Terminal } from 'lucide-react';
 import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
 import { twinStore } from '../../state/twinStore';
+import {
+  getRoomRole,
+  isRoomConnected,
+  onRoomConnectionChange,
+  onSessionState,
+} from '../../services/socketService';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import {
   appendLog,
+  consoleAccess,
   formatTplus,
   historyNav,
   parseCommand,
@@ -60,6 +77,27 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
 
   const uplinkAvailable = typeof twinStore.executeCommand === 'function';
 
+  // W6C seat role: minimal accessor from socketService (same source
+  // useSeatOccupancy reads). getRoomRole() is a snapshot, not an event, so
+  // we re-read on connection AND session-state events — the latter also
+  // covers the connect race where the gateway's session_state_update lands
+  // one beat after myRole is assigned. Not in a room → null → SOLO.
+  const [roomRole, setRoomRole] = useState<string | null>(() =>
+    isRoomConnected() ? getRoomRole() : null,
+  );
+  useEffect(() => {
+    const read = () => setRoomRole(isRoomConnected() ? getRoomRole() : null);
+    const offConnection = onRoomConnectionChange(read);
+    const offSession = onSessionState(read);
+    read(); // mount-time truth (covers room joined before this tile mounted)
+    return () => {
+      offConnection();
+      offSession();
+    };
+  }, []);
+  const access = consoleAccess(roomRole);
+  const readOnly = !access.canUplink;
+
   // Scrollback follows the newest line.
   useEffect(() => {
     const el = logRef.current;
@@ -74,6 +112,18 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
     const raw = draft.trim();
     if (!raw || busyRef.current) return;
     const tMs = Math.round(clock.metSeconds * 1000);
+    if (readOnly) {
+      // Unreachable through the UI (input is disabled); belt-and-braces so
+      // a scripted submit can never slip past the seat lock. Log the
+      // attempt honestly — the scrollback stays the record of the shift.
+      pushEntry({
+        tMs,
+        raw,
+        outcome: 'REJECT',
+        message: 'SEAT LOCKED — READ-ONLY (server RBAC is authoritative).',
+      });
+      return;
+    }
     // Grammar history: every non-empty line the operator sent is recallable,
     // accepted or not — TCC history logs attempts, not just successes.
     setHistory((h) => (h[h.length - 1] === raw ? h : [...h, raw]));
@@ -114,7 +164,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
       busyRef.current = false;
       setBusy(false);
     }
-  }, [draft, clock.metSeconds, pushEntry, uplinkAvailable]);
+  }, [draft, clock.metSeconds, pushEntry, uplinkAvailable, readOnly]);
 
   // Tab autocomplete: prefix-filter the vocabulary on the first token.
   const handleTab = useCallback(
@@ -190,16 +240,30 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
             <Terminal className="w-3 h-3 text-mcc-info" aria-hidden="true" />
             Telecommand Console
           </h3>
-          <span
-            data-testid="cmd-uplink-led"
-            className={`px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest ${
-              uplinkAvailable
-                ? 'border-mcc-nominal/50 bg-mcc-nominal/10 text-mcc-nominal'
-                : 'border-mcc-critical/50 bg-mcc-critical/10 text-mcc-critical'
-            }`}
-          >
-            {uplinkAvailable ? (busy ? 'UPLINK…' : 'UPLINK RDY') : 'UPLINK N/A'}
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              data-testid="cmd-seat-badge"
+              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest ${
+                access.label === 'READ-ONLY'
+                  ? 'border-mcc-caution/50 bg-mcc-caution/10 text-mcc-caution'
+                  : access.label === 'SOLO'
+                    ? 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
+                    : 'border-mcc-nominal/50 bg-mcc-nominal/10 text-mcc-nominal'
+              }`}
+            >
+              {access.label}
+            </span>
+            <span
+              data-testid="cmd-uplink-led"
+              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest ${
+                uplinkAvailable
+                  ? 'border-mcc-nominal/50 bg-mcc-nominal/10 text-mcc-nominal'
+                  : 'border-mcc-critical/50 bg-mcc-critical/10 text-mcc-critical'
+              }`}
+            >
+              {uplinkAvailable ? (busy ? 'UPLINK…' : 'UPLINK RDY') : 'UPLINK N/A'}
+            </span>
+          </div>
         </header>
       )}
 
@@ -211,6 +275,20 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         >
           <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
           EXECUTE COMMAND PATH UNAVAILABLE — UPLINKS WILL NOT BE SENT
+        </div>
+      )}
+
+      {/* W6C seat lock — amber, shown in compact tiles too: an observer
+          must never see a live input. UX honesty, not security (the
+          server's RBAC is authoritative either way). */}
+      {readOnly && (
+        <div
+          data-testid="tcc-readonly-banner"
+          role="status"
+          className="px-2 py-1 rounded border border-mcc-caution bg-mcc-caution/10 text-mcc-caution text-[9px] font-bold tracking-widest flex items-center gap-1.5"
+        >
+          <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+          SEAT: OBSERVER — UPLINK LOCKED (server RBAC is authoritative)
         </div>
       )}
 
@@ -243,19 +321,20 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         <div
           data-testid="cmd-vocab"
           aria-label="Flight command vocabulary"
-          className="flex gap-1 overflow-x-auto pb-0.5"
+          className={`flex gap-1 overflow-x-auto pb-0.5 transition-opacity ${readOnly ? 'opacity-40' : ''}`}
         >
           {FLIGHT_COMMANDS.map((c) => (
             <button
               key={c}
               type="button"
               data-testid={`cmd-chip-${c}`}
+              disabled={readOnly}
               onClick={() => {
                 setDraft(c);
                 setHistCursor(-1);
                 inputRef.current?.focus();
               }}
-              className="shrink-0 px-1.5 py-0.5 rounded border border-mcc-line bg-mcc-panel2 text-[8px] font-bold tracking-wider text-mcc-dim hover:text-mcc-info hover:border-mcc-info/50 transition-colors"
+              className="shrink-0 px-1.5 py-0.5 rounded border border-mcc-line bg-mcc-panel2 text-[8px] font-bold tracking-wider text-mcc-dim hover:text-mcc-info hover:border-mcc-info/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-mcc-dim disabled:hover:border-mcc-line"
             >
               {c}
             </button>
@@ -305,11 +384,17 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
               setCompletions([]);
             }}
             onKeyDown={handleKeyDown}
-            disabled={!uplinkAvailable || busy}
+            disabled={!uplinkAvailable || busy || readOnly}
             spellCheck={false}
             autoComplete="off"
             aria-label="Telecommand input"
-            placeholder={busy ? 'Awaiting ACK…' : 'ADCS_ENTER_SAFE_HOLD · EPS_ISOLATE_BATTERY_CELL cell=2'}
+            placeholder={
+              readOnly
+                ? 'Observer seat — uplink locked'
+                : busy
+                  ? 'Awaiting ACK…'
+                  : 'ADCS_ENTER_SAFE_HOLD · EPS_ISOLATE_BATTERY_CELL cell=2'
+            }
             className="flex-1 min-w-0 px-2 py-1.5 rounded border border-mcc-line bg-mcc-void text-mcc-text text-[11px] placeholder:text-mcc-dim/60 focus:outline-none focus:border-mcc-info/60 disabled:opacity-60"
           />
         </div>

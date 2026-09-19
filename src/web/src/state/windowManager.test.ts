@@ -8,7 +8,10 @@
  * ('', 'null', missing fields, NaN rects, duplicate ids) with null instead of
  * throwing. Store coverage drives the module singleton (viewport-aware
  * actions, versioned snapshots, notify-only-on-change) and the jsdom-safe
- * localStorage persistence keys per console position.
+ * localStorage persistence keys per console position. W6 adds the virtual
+ * desks (MAIN/REDUNDANT/BACKUP switch semantics, per-desk nextZ, reset
+ * clearing every stash) and the upgraded v2 persistence envelope (legacy v1
+ * bare-layout compat, strict deserializeV2 validation).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -16,7 +19,9 @@ import {
   bringToFrontOrder,
   cascadeRect,
   closeWindow,
+  DESKS,
   deserialize,
+  deserializeV2,
   emptyLayout,
   focusWindow,
   moveWindow,
@@ -35,6 +40,7 @@ import {
   MIN_WIN_H,
   MIN_WIN_W,
   WM_STORAGE_PREFIX,
+  type DeskName,
   type TileMode,
   type Viewport,
   type WinRect,
@@ -662,5 +668,228 @@ describe('windowManager store', () => {
     expect(windowManager.getSnapshot().windows).toHaveLength(1);
     expect(windowManager.loadFromStorage('right')).toBe(true);
     expect(windowManager.getSnapshot().windows).toHaveLength(2);
+  });
+});
+
+// ── W6: virtual desks (store switch semantics) ─────────────────────────────
+
+describe('W6 virtual desks', () => {
+  beforeEach(() => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    windowManager.reset();
+  });
+
+  it('exports DESKS = MAIN / REDUNDANT / BACKUP', () => {
+    expect(DESKS).toEqual(['MAIN', 'REDUNDANT', 'BACKUP']);
+  });
+
+  it('fresh store starts on MAIN; snapshot mirrors the active layout into byDesk', () => {
+    const snap = windowManager.getSnapshot();
+    expect(snap.desk).toBe('MAIN');
+    expect(snap.byDesk.MAIN?.windows).toEqual([]); // active desk mirrored
+    expect(snap.byDesk.REDUNDANT).toBeUndefined();
+    expect(snap.byDesk.BACKUP).toBeUndefined();
+    expect(windowManager.getDesk()).toBe('MAIN');
+  });
+
+  it('switchDesk saves/restores layouts independently (MAIN window invisible on REDUNDANT, back again)', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(10, 10, 400, 300) });
+    windowManager.switchDesk('REDUNDANT');
+    expect(windowManager.getSnapshot().windows).toHaveLength(0);
+    windowManager.openWindow({ panel: 'b', title: 'B', rect: R(20, 20, 400, 300) });
+    windowManager.switchDesk('MAIN');
+    let snap = windowManager.getSnapshot();
+    expect(snap.windows).toHaveLength(1);
+    expect(snap.windows[0].panel).toBe('a');
+    expect(snap.windows[0].rect).toEqual(R(10, 10, 400, 300));
+    windowManager.switchDesk('REDUNDANT');
+    snap = windowManager.getSnapshot();
+    expect(snap.windows).toHaveLength(1);
+    expect(snap.windows[0].panel).toBe('b');
+  });
+
+  it('switching to an unseen desk seeds an empty layout', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'a2', title: 'A2' });
+    windowManager.switchDesk('BACKUP');
+    const snap = windowManager.getSnapshot();
+    expect(snap.desk).toBe('BACKUP');
+    expect(snap.windows).toHaveLength(0);
+    expect(snap.nextZ).toBe(1);
+  });
+
+  it('same-desk and unknown-desk switches are silent no-ops', () => {
+    const seen: WindowSnapshot[] = [];
+    const un = windowManager.subscribe((s) => seen.push(s));
+    const v0 = windowManager.getSnapshot().version;
+    windowManager.switchDesk('MAIN');
+    windowManager.switchDesk('HOMEPAGE' as DeskName); // runtime guard
+    un();
+    expect(seen).toHaveLength(0);
+    expect(windowManager.getSnapshot().version).toBe(v0);
+    expect(windowManager.getDesk()).toBe('MAIN');
+  });
+
+  it('openWindow after a switch targets the new desk only', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.switchDesk('REDUNDANT');
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    const snap = windowManager.getSnapshot();
+    expect(snap.windows.map((w) => w.panel)).toEqual(['b']);
+    expect(snap.byDesk.MAIN?.windows.map((w) => w.panel)).toEqual(['a']);
+  });
+
+  it('desk switch preserves nextZ (and z-order) per desk', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'a2', title: 'A2' }); // MAIN nextZ = 3
+    windowManager.switchDesk('REDUNDANT');
+    expect(windowManager.getSnapshot().nextZ).toBe(1);
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    expect(windowManager.getSnapshot().nextZ).toBe(2);
+    windowManager.switchDesk('MAIN');
+    const snap = windowManager.getSnapshot();
+    expect(snap.nextZ).toBe(3);
+    expect(snap.windows).toHaveLength(2);
+    windowManager.openWindow({ panel: 'a3', title: 'A3' });
+    expect(windowManager.getSnapshot().windows[2].z).toBe(3); // continues MAIN's counter
+  });
+
+  it('reset clears desks (stashes gone, active desk back to MAIN)', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.switchDesk('BACKUP');
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    windowManager.reset();
+    const snap = windowManager.getSnapshot();
+    expect(snap.desk).toBe('MAIN');
+    expect(snap.windows).toHaveLength(0);
+    expect(snap.byDesk.BACKUP).toBeUndefined();
+    windowManager.switchDesk('BACKUP');
+    expect(windowManager.getSnapshot().windows).toHaveLength(0); // stash was cleared
+  });
+
+  it('switchDesk notifies subscribers with the new desk snapshot', () => {
+    const seen: WindowSnapshot[] = [];
+    const un = windowManager.subscribe((s) => seen.push(s));
+    windowManager.switchDesk('REDUNDANT');
+    un();
+    expect(seen).toHaveLength(1);
+    expect(seen[0].desk).toBe('REDUNDANT');
+    expect(seen[0].byDesk.MAIN?.windows).toEqual([]); // MAIN stashed empty layout
+  });
+});
+
+// ── W6: v2 persistence (with legacy v1 compat) ─────────────────────────────
+
+describe('W6 persistence (v2 envelope + legacy v1)', () => {
+  beforeEach(() => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    windowManager.reset();
+  });
+
+  it('saveToStorage writes a v2 envelope with per-desk serialized layouts', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.switchDesk('REDUNDANT');
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    windowManager.saveToStorage('p');
+    const raw = localStorage.getItem(WM_STORAGE_PREFIX + 'p');
+    expect(raw).toBeTruthy();
+    const env = JSON.parse(raw as string) as Record<string, unknown>;
+    expect(env.v).toBe(2);
+    expect(env.desk).toBe('REDUNDANT');
+    const byDesk = env.byDesk as Record<string, unknown>;
+    expect(typeof byDesk.MAIN).toBe('string');
+    expect(typeof byDesk.REDUNDANT).toBe('string');
+    expect(byDesk.BACKUP).toBeUndefined(); // never-used desks are omitted
+    expect(deserialize(byDesk.MAIN as string)?.windows.map((w) => w.panel)).toEqual(['a']);
+  });
+
+  it('v2 round-trip restores every desk and the active desk', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A', rect: R(10, 10, 400, 300) });
+    windowManager.switchDesk('REDUNDANT');
+    windowManager.openWindow({ panel: 'b', title: 'B', rect: R(20, 20, 400, 300) });
+    windowManager.saveToStorage('rt');
+    windowManager.reset();
+    expect(windowManager.loadFromStorage('rt')).toBe(true);
+    const snap = windowManager.getSnapshot();
+    expect(snap.desk).toBe('REDUNDANT');
+    expect(snap.windows.map((w) => w.panel)).toEqual(['b']);
+    expect(snap.byDesk.MAIN?.windows.map((w) => w.panel)).toEqual(['a']);
+    windowManager.switchDesk('MAIN');
+    expect(windowManager.getSnapshot().windows[0].rect).toEqual(R(10, 10, 400, 300));
+  });
+
+  it('legacy v1 (bare serialized layout) loads as the MAIN desk and upgrades on save', () => {
+    let l = openN(2);
+    l = toggleMaximize(l, 'w1', VP);
+    localStorage.setItem(WM_STORAGE_PREFIX + 'legacy', serialize(l));
+    expect(windowManager.loadFromStorage('legacy')).toBe(true);
+    const snap = windowManager.getSnapshot();
+    expect(snap.desk).toBe('MAIN');
+    expect(snap.windows).toHaveLength(2);
+    expect(snap.windows[0].maximized).toBe(true);
+    expect(snap.byDesk.REDUNDANT).toBeUndefined();
+    windowManager.saveToStorage('legacy'); // next save upgrades to v2
+    const env = JSON.parse(
+      localStorage.getItem(WM_STORAGE_PREFIX + 'legacy') as string,
+    ) as Record<string, unknown>;
+    expect(env.v).toBe(2);
+    expect(env.desk).toBe('MAIN');
+  });
+
+  it('garbage v2 payloads → loadFromStorage false, state untouched', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    const cases: string[] = [
+      JSON.stringify({ v: 2, desk: 'MAIN', byDesk: { MAIN: '{{{' } }), // bad desk layout
+      JSON.stringify({ v: 2, desk: 'HOMEPAGE', byDesk: {} }), // unknown desk
+      JSON.stringify({ v: 2, desk: 'BACKUP', byDesk: { MAIN: serialize(emptyLayout()) } }), // active desk missing
+      JSON.stringify({ v: 2, desk: 'MAIN', byDesk: { MAIN: 42 } }), // non-string value
+    ];
+    for (const garbage of cases) {
+      localStorage.setItem(WM_STORAGE_PREFIX + 'bad', garbage);
+      expect(windowManager.loadFromStorage('bad')).toBe(false);
+    }
+    const snap = windowManager.getSnapshot();
+    expect(snap.desk).toBe('MAIN');
+    expect(snap.windows.map((w) => w.panel)).toEqual(['a']); // untouched
+  });
+
+  it('deserializeV2 validates strictly and never throws', () => {
+    const good = JSON.stringify({ v: 2, desk: 'MAIN', byDesk: { MAIN: serialize(openN(1)) } });
+    const payload = deserializeV2(good);
+    expect(payload).not.toBeNull();
+    expect(payload?.desk).toBe('MAIN');
+    expect(payload?.byDesk.MAIN?.windows).toHaveLength(1);
+    expect(deserializeV2('')).toBeNull();
+    expect(deserializeV2('not json at all')).toBeNull();
+    expect(deserializeV2('null')).toBeNull();
+    expect(deserializeV2('[]')).toBeNull();
+    expect(deserializeV2(serialize(openN(1)))).toBeNull(); // legacy layout is NOT v2
+    expect(deserializeV2(JSON.stringify({ v: 1, desk: 'MAIN', byDesk: {} }))).toBeNull();
+    expect(deserializeV2(JSON.stringify({ v: 2, desk: 'MAIN' }))).toBeNull(); // no byDesk
+    expect(
+      deserializeV2(JSON.stringify({ v: 2, desk: 'MAIN', byDesk: { SIDE: serialize(emptyLayout()) } })),
+    ).toBeNull(); // unknown desk key
+  });
+
+  it('per-position v2 keys stay isolated across consoles', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.saveToStorage('left');
+    windowManager.reset();
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    windowManager.saveToStorage('right');
+    expect(windowManager.loadFromStorage('left')).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['a']);
+    expect(windowManager.loadFromStorage('right')).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['b']);
   });
 });

@@ -15,6 +15,14 @@
  *    and owns persistence: serialize/deserialize with strict validation
  *    (garbage → null, never throws) plus localStorage save/load/clear keyed
  *    per console position (`orbitdeck.wm.${positionId}`, jsdom-safe).
+ *
+ * W6 (2026-09-19): VIRTUAL DESKS — multiple named window-sets per console
+ * position (GNU/Windows-workspace style). The store now tracks a current
+ * desk (DESKS = MAIN / REDUNDANT / BACKUP) plus a stashed layout per desk;
+ * switchDesk stashes the active layout and restores (or seeds) the target's.
+ * All window ops act on the ACTIVE desk only. Persistence upgraded to a v2
+ * envelope `{v:2, desk, byDesk}` (each desk still a serialize()d layout);
+ * loadFromStorage also accepts legacy v1 (bare serialized layout → MAIN).
  */
 
 // ── types ───────────────────────────────────────────────────────────────────
@@ -96,6 +104,14 @@ export const TITLE_BAR_H = 36;
 /** localStorage key prefix for per-console window persistence. */
 export const WM_STORAGE_PREFIX = 'orbitdeck.wm.';
 
+// ── W6: virtual desks ──────────────────────────────────────────────────────
+
+/** W6: the named virtual desktops every console position owns. */
+export const DESKS = ['MAIN', 'REDUNDANT', 'BACKUP'] as const;
+
+/** W6: desk identifier ('MAIN' | 'REDUNDANT' | 'BACKUP'). */
+export type DeskName = (typeof DESKS)[number];
+
 // ── helpers ─────────────────────────────────────────────────────────────────
 
 const clamp = (v: number, lo: number, hi: number): number =>
@@ -105,6 +121,10 @@ const cloneRect = (r: WinRect): WinRect => ({ x: r.x, y: r.y, w: r.w, h: r.h });
 
 const findWin = (l: WindowLayout, id: string): WindowState | undefined =>
   l.windows.find((w) => w.id === id);
+
+/** W6: runtime desk-name guard (storage payloads are untrusted). */
+const isDesk = (v: unknown): v is DeskName =>
+  (DESKS as readonly unknown[]).includes(v);
 
 /** Replace one window in the layout (pure); identity-preserving elsewhere. */
 function mapWindow(
@@ -528,20 +548,79 @@ export function deserialize(raw: string): WindowLayout | null {
   }
 }
 
+/**
+ * W6: validated v2 persistence envelope. `byDesk` maps every desk that had
+ * windows to its (per-layout `serialize()`d) JSON string; the active desk is
+ * guaranteed present after `deserializeV2` validation.
+ */
+export interface WmV2Payload {
+  desk: DeskName;
+  byDesk: Partial<Record<DeskName, WindowLayout>>;
+}
+
+/**
+ * W6: JSON string → validated v2 desktop payload, or null for ANY malformed
+ * input (bad JSON, wrong/missing version, unknown desk name, a byDesk value
+ * that is not a valid serialized layout, missing active desk). Never throws.
+ */
+export function deserializeV2(raw: string): WmV2Payload | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const p = parsed as Record<string, unknown>;
+    if (p.v !== 2) return null;
+    if (!isDesk(p.desk)) return null;
+    const bd = p.byDesk;
+    if (typeof bd !== 'object' || bd === null || Array.isArray(bd)) return null;
+    const rec = bd as Record<string, unknown>;
+    const byDesk: Partial<Record<DeskName, WindowLayout>> = {};
+    for (const key of Object.keys(rec)) {
+      if (!isDesk(key)) return null; // unknown desk key → garbage
+      const val = rec[key];
+      if (typeof val !== 'string') return null; // each desk is a serialize()d string
+      const layout = deserialize(val);
+      if (layout === null) return null; // one bad desk rejects the whole payload
+      byDesk[key] = layout;
+    }
+    if (byDesk[p.desk] === undefined) return null; // active desk must exist
+    return { desk: p.desk, byDesk };
+  } catch {
+    return null;
+  }
+}
+
 // ── store (module singleton; twinStore's listener/version pattern) ─────────
 
 export interface WindowSnapshot extends WindowLayout {
   /** Monotonic counter bumped on every published transition. */
   version: number;
+  /** W6: the desk whose layout is currently active (and mirrored below). */
+  desk: DeskName;
+  /** W6: stashed layout per desk; the ACTIVE desk mirrors the live layout. */
+  byDesk: Record<DeskName, WindowLayout | undefined>;
 }
 
 type Listener = (snap: WindowSnapshot) => void;
 
 const DEFAULT_VIEWPORT: Viewport = { w: 1280, h: 800 };
 
+const emptyDeskMap = (): Record<DeskName, WindowLayout | undefined> => ({
+  MAIN: undefined,
+  REDUNDANT: undefined,
+  BACKUP: undefined,
+});
+
 class WindowManagerStore {
   private state: WindowLayout = emptyLayout();
-  private snap: WindowSnapshot = { version: 1, ...this.state };
+  /** W6: active desk + one stashed layout per (other) desk. */
+  private desk: DeskName = 'MAIN';
+  private byDesk: Record<DeskName, WindowLayout | undefined> = emptyDeskMap();
+  private snap: WindowSnapshot = {
+    version: 1,
+    desk: this.desk,
+    byDesk: { ...this.byDesk },
+    ...this.state,
+  };
   private listeners = new Set<Listener>();
   private viewport: Viewport = { ...DEFAULT_VIEWPORT };
 
@@ -608,22 +687,87 @@ class WindowManagerStore {
 
   bringToFrontOrder = (): string[] => bringToFrontOrder(this.state);
 
+  // ── W6: virtual desks ─────────────────────────────────────────────────────
+  /** Current active desk name. */
+  getDesk = (): DeskName => this.desk;
+
+  /**
+   * W6: switch the active desk: the current layout is stashed into byDesk,
+   * the target desk's layout is restored (an unseen desk seeds an EMPTY
+   * layout, which then stays stashed). Unknown/same desk → no-op (no
+   * notification). Every window op above keeps acting on the ACTIVE desk.
+   */
+  switchDesk = (desk: DeskName): void => {
+    if (!isDesk(desk) || desk === this.desk) return;
+    this.byDesk[this.desk] = this.state;
+    let target = this.byDesk[desk];
+    if (target === undefined) {
+      target = emptyLayout();
+      this.byDesk[desk] = target;
+    }
+    this.desk = desk;
+    this.apply(target);
+  };
+
   // ── persistence (per console position; jsdom-safe) ────────────────────────
+  /**
+   * W6: save the WHOLE desktop as a v2 envelope `{v:2, desk, byDesk}` where
+   * each byDesk value is that desk's layout via `serialize()` (legacy v1
+   * wrote a bare serialized layout; readers accept both).
+   */
   saveToStorage = (positionId: string): void => {
     try {
-      localStorage.setItem(WM_STORAGE_PREFIX + positionId, serialize(this.state));
+      const byDesk: Record<string, string> = {};
+      for (const d of DESKS) {
+        const l = d === this.desk ? this.state : this.byDesk[d];
+        if (l) byDesk[d] = serialize(l);
+      }
+      localStorage.setItem(
+        WM_STORAGE_PREFIX + positionId,
+        JSON.stringify({ v: 2, desk: this.desk, byDesk }),
+      );
     } catch {
       // Storage disabled/quota — persistence is best-effort, never fatal.
     }
   };
 
-  /** Load a saved layout; returns true when a VALID layout was applied. */
+  /**
+   * W6: load a saved desktop; returns true when a VALID payload was applied.
+   * Accepts the v2 envelope AND legacy v1 (bare serialized layout → MAIN
+   * desk; the next save upgrades the key to v2). Garbage → false, state
+   * untouched.
+   */
   loadFromStorage = (positionId: string): boolean => {
     try {
       const raw = localStorage.getItem(WM_STORAGE_PREFIX + positionId);
       if (raw === null) return false;
+      let probe: unknown;
+      try {
+        probe = JSON.parse(raw);
+      } catch {
+        return false;
+      }
+      const isV2 =
+        typeof probe === 'object' &&
+        probe !== null &&
+        (probe as Record<string, unknown>).v === 2;
+      if (isV2) {
+        const payload = deserializeV2(raw);
+        if (payload === null) return false;
+        this.desk = payload.desk;
+        this.byDesk = emptyDeskMap();
+        for (const [k, v] of Object.entries(payload.byDesk)) {
+          if (isDesk(k) && v !== undefined) this.byDesk[k] = v;
+        }
+        this.apply(payload.byDesk[payload.desk]!);
+        return true;
+      }
+      // Legacy v1: bare serialized layout → treat as the MAIN desk.
       const layout = deserialize(raw);
-      if (!layout) return false;
+      if (layout === null) return false;
+      this.desk = 'MAIN';
+      this.byDesk = emptyDeskMap();
+      this.byDesk.MAIN = layout;
       this.apply(layout);
       return true;
     } catch {
@@ -640,16 +784,25 @@ class WindowManagerStore {
   };
 
   // ── test/reset surface ────────────────────────────────────────────────────
-  /** Cold console: empty layout, viewport back to the default. */
+  /** W6 cold console: MAIN desk, empty layout, ALL desk stashes cleared,
+   *  viewport back to the default. */
   reset = (): void => {
     this.viewport = { ...DEFAULT_VIEWPORT };
+    this.desk = 'MAIN';
+    this.byDesk = emptyDeskMap();
     this.apply(emptyLayout());
   };
 
   private apply(next: WindowLayout): void {
     if (next === this.state) return; // no-op reducer → no transition
     this.state = next;
-    this.snap = { version: this.snap.version + 1, ...next };
+    this.snap = {
+      version: this.snap.version + 1,
+      desk: this.desk,
+      // the active desk's live layout is mirrored into the published map
+      byDesk: { ...this.byDesk, [this.desk]: this.state },
+      ...next,
+    };
     for (const l of this.listeners) l(this.snap);
   }
 }

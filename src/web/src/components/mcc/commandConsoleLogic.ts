@@ -195,3 +195,44 @@ export function formatTplus(tMs: number): string {
 export function formatEcho(entry: CommandLogEntry): string {
   return `[${formatTplus(entry.tMs)}] > ${entry.raw} | ${entry.outcome} | ${entry.message}`;
 }
+
+// ── seat-aware console access (W6C) ─────────────────────────────────────────
+
+export type ConsoleAccessLabel = 'FLIGHT OPS' | 'READ-ONLY' | 'SOLO';
+
+export interface ConsoleAccess {
+  /** Whether the console may uplink commands to the twin at all. */
+  canUplink: boolean;
+  /** Seat label rendered in the console chrome. */
+  label: ConsoleAccessLabel;
+}
+
+/**
+ * Pure seat → permission mapping for the telecommand console.
+ *
+ * `role` is the multiplayer room role of the local seat ('instructor' |
+ * 'trainee' | 'observer', anything else treated as unknown), or null when
+ * this console is not in a room at all.
+ *
+ * Decisions (documented, mirrored by the test suite):
+ *  - instructor / trainee → FLIGHT OPS, uplink allowed.
+ *  - observer             → READ-ONLY, uplink locked (mirrors the gateway's
+ *    RBAC, which rejects observer telecommands server-side).
+ *  - null (no room)       → SOLO, uplink allowed — the single-operator
+ *    console keeps its W4C behavior untouched.
+ *  - UNKNOWN role string  → READ-ONLY, FAIL CLOSED: a seat the client can
+ *    not interpret gets the most restrictive known treatment. SOLO is
+ *    reserved strictly for "no room" (null), never for "in a room with a
+ *    role we don't recognize".
+ *
+ * This is UX honesty, NOT security: the server's RBAC is authoritative and
+ * will refuse an observer uplink regardless of what this console renders.
+ * The lock exists so the operator is never shown a live input that the
+ * gateway would silently reject.
+ */
+export function consoleAccess(role: string | null): ConsoleAccess {
+  if (role === null) return { canUplink: true, label: 'SOLO' };
+  if (role === 'instructor' || role === 'trainee') return { canUplink: true, label: 'FLIGHT OPS' };
+  // 'observer' and any unrecognized role string land here: fail closed.
+  return { canUplink: false, label: 'READ-ONLY' };
+}

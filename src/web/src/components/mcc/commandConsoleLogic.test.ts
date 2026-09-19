@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
 import {
   appendLog,
+  consoleAccess,
   formatEcho,
   formatTplus,
   historyNav,
@@ -207,5 +208,42 @@ describe('formatEcho / formatTplus', () => {
   it('renders one mono line with stamp, raw, outcome and message', () => {
     const line = formatEcho(entry({ tMs: 5_000, raw: 'PROPULSION_PURGE_VALVE', outcome: 'REJECT', message: 'CMD REJ: valve closed' }));
     expect(line).toBe('[T+000:00:05] > PROPULSION_PURGE_VALVE | REJECT | CMD REJ: valve closed');
+  });
+});
+
+// W6C: seat-aware permission display. consoleAccess is the pure mapping the
+// console chrome reads; the server's RBAC stays authoritative — this is UX
+// honesty, and the fail-closed rule for unknown roles is the documented
+// decision (SOLO is ONLY for "no room" (null), never for an unrecognised
+// room role).
+describe('consoleAccess — seat → uplink permission', () => {
+  it('instructor seat may uplink as FLIGHT OPS', () => {
+    expect(consoleAccess('instructor')).toEqual({ canUplink: true, label: 'FLIGHT OPS' });
+  });
+
+  it('trainee seat may uplink as FLIGHT OPS', () => {
+    expect(consoleAccess('trainee')).toEqual({ canUplink: true, label: 'FLIGHT OPS' });
+  });
+
+  it('observer seat is READ-ONLY with uplink locked', () => {
+    expect(consoleAccess('observer')).toEqual({ canUplink: false, label: 'READ-ONLY' });
+  });
+
+  it('null role (no room) is SOLO and keeps W4C uplink behavior', () => {
+    expect(consoleAccess(null)).toEqual({ canUplink: true, label: 'SOLO' });
+  });
+
+  it('unknown role string FAILS CLOSED to READ-ONLY (no uplink)', () => {
+    expect(consoleAccess('fleet-captain')).toEqual({ canUplink: false, label: 'READ-ONLY' });
+    expect(consoleAccess('')).toEqual({ canUplink: false, label: 'READ-ONLY' });
+    // Case-sensitive gateway ids: a mis-cased 'Observer' is unrecognized
+    // and also fails closed — same locked outcome, no accidental uplink.
+    expect(consoleAccess('Observer')).toEqual({ canUplink: false, label: 'READ-ONLY' });
+  });
+
+  it('never grants uplink to anything but instructor/trainee/null', () => {
+    for (const role of ['observer', 'guest', 'ADMIN', 'instructor ', ' tra inee']) {
+      expect(consoleAccess(role).canUplink).toBe(false);
+    }
   });
 });

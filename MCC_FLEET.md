@@ -70,6 +70,11 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 | W4C | TCC telecommand console (shared vocabulary, Tab completion) | cmd | commandConsoleLogic.ts(+test 28), CommandConsole.tsx | DONE |
 | W4D | SGP4 ground-track path + source label | orbit | utils/mccTrack.ts + test (14) | DONE |
 | W4E | Integration: DOCKED⇄WINDOWS toggle, live ground-wall window | orchestrator | MccWorkspace.tsx, panelRegistry.ts | DONE — gates: tsc 0, 653/653 (49 files), build 308.86 KB |
+| W5A | Snap layouts (halves/quarters flyout) + tiling + keyboard WM + help | tiler | windowManager.ts(+test 67), windowUiMath(+test), WindowFrame, WindowManagerShell | DONE (integrator fixed tileLayout viewport-containment bug) |
+| W5B | Seat occupancy: room members → console-seat badges | seats | seatOccupancy.ts(+test), hooks/useSeatOccupancy.ts, MccWorkspace tabs | DONE |
+| W5C | Mission timeline Gantt (LAUNCH/LEOP/OPS/GS lanes, NOW line, zoom) | gantt | timelineMath.ts(+test), MissionTimeline.tsx, registry entry | DONE |
+| W5D | Trend recorder: 9 channels × 30-min 1 Hz rings + stats window | trend | trendRecorder.ts(+test 17), useTrendRecorder, TrendRecorder.tsx | DONE |
+| W5E | Integration: trend+timeline registered, START menu, docked Gantt strip | orchestrator | panelRegistry.ts, WindowManagerShell.tsx, MccWorkspace.tsx | DONE — gates: tsc 0, 730/730 (52 files), build 308.86 KB |
 
 ## Wave plan
 - Wave 1 (parallel): M01, M02, M04, M05a, M08 — foundations, disjoint files.
@@ -78,6 +83,11 @@ are generated automatically. Monospace telemetry font: `font-mono` (ui stack).
 - Wave 4 (parallel): W4A wm-core (kernel), W4B wm-ui (frame), W4C command
   console (cmd), W4D SGP4 track (orbit); then orchestrator integrates
   MccWorkspace v2 = OS-like floating/snap windows + taskbar.
+- Wave 5 (parallel): W5A tiler, W5B seats, W5C gantt, W5D trend → W5E
+  orchestrator integration. DONE ff76e8c (730 tests).
+- Wave 6 (parallel): W6A virtual desktops (desk), W6B timeline→seek (link),
+  W6C TCC seat permission (gate), W6D teletype hardcopy (typer); then W6E
+  orchestrator integration + gates.
 
 ### W4A contract — windowManager API (wm-ui MUST consume exactly this)
 ```ts

@@ -252,3 +252,106 @@ export function formatTickLabel(tS: number): string {
   const m = totalMin % 60;
   return `${sign}${h}:${String(m).padStart(2, '0')}`;
 }
+
+// ── W6B: click-to-seek (replay scrub from the timeline) ─────────────────────
+
+/** Minimal shape of a 1 Hz history frame the seek math needs (mission-clock s). */
+export interface HistoryFrameLike {
+  timeSec: number;
+}
+
+/** Outcome of a timeline click mapped onto the bounded replay history. */
+export interface SeekResult {
+  /** 'SEEK' = a real frame exists to land on; 'OUT_OF_BUFFER' = honest no-op. */
+  outcome: 'SEEK' | 'OUT_OF_BUFFER';
+  /** History index to hand to `twinStore.handleSeek` (SEEK only; else -1). */
+  index: number;
+  /** The clicked time in ms (signed MET × 1000). */
+  targetMs: number;
+  /** The frame time we actually land on in ms (SEEK only; else === targetMs). */
+  snappedMs: number;
+}
+
+/**
+ * Binary-search the index of the frame whose `tMs` is nearest `targetMs`.
+ * `samples` MUST be ascending by `tMs` (the store's history is chronological).
+ * Clamps to the first/last frame when the target falls outside the sampled
+ * span; ties prefer the earlier frame. Returns -1 on empty input or a
+ * non-finite target.
+ */
+export function nearestHistoryIndex(
+  samples: readonly { tMs: number }[],
+  targetMs: number,
+): number {
+  const n = samples.length;
+  if (n === 0 || !Number.isFinite(targetMs)) return -1;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const v = samples[mid]?.tMs ?? NaN;
+    if (v === targetMs) return mid;
+    if (v < targetMs) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  // `lo` is the insertion point; the nearest frame is lo-1 or lo (clamped).
+  const a = lo - 1;
+  const b = lo;
+  if (a < 0) return 0;
+  if (b >= n) return n - 1;
+  const da = Math.abs((samples[a]?.tMs ?? 0) - targetMs);
+  const db = Math.abs((samples[b]?.tMs ?? 0) - targetMs);
+  return da <= db ? a : b;
+}
+
+/**
+ * Map a clicked signed-MET time `tS` (seconds) onto the bounded 1 Hz replay
+ * history. A target strictly outside `[firstFrame, lastFrame]` is reported as
+ * OUT_OF_BUFFER with index -1 — the caller must NOT fake-seek. When inside,
+ * the nearest available frame wins (SEEK). Empty history is always OUT_OF_BUFFER.
+ */
+export function seekTargetFromClick(
+  tS: number,
+  history: readonly HistoryFrameLike[],
+): SeekResult {
+  const targetMs = Number.isFinite(tS) ? tS * 1000 : NaN;
+  if (history.length === 0 || !Number.isFinite(targetMs)) {
+    return {
+      outcome: 'OUT_OF_BUFFER',
+      index: -1,
+      targetMs: Number.isFinite(targetMs) ? targetMs : 0,
+      snappedMs: Number.isFinite(targetMs) ? targetMs : 0,
+    };
+  }
+  const firstMs = (history[0]?.timeSec ?? 0) * 1000;
+  const lastMs = (history[history.length - 1]?.timeSec ?? 0) * 1000;
+  if (targetMs < firstMs || targetMs > lastMs) {
+    return { outcome: 'OUT_OF_BUFFER', index: -1, targetMs, snappedMs: targetMs };
+  }
+  const samples = history.map((h) => ({ tMs: h.timeSec * 1000 }));
+  const index = nearestHistoryIndex(samples, targetMs);
+  if (index < 0) {
+    return { outcome: 'OUT_OF_BUFFER', index: -1, targetMs, snappedMs: targetMs };
+  }
+  return { outcome: 'SEEK', index, targetMs, snappedMs: samples[index]?.tMs ?? targetMs };
+}
+
+/** Pixel x in [0, width] → signed-MET t (inverse of timeToX; clamps outside). */
+export function xToTime(x: number, tMin: number, tMax: number, width: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(width) || width <= 0) return tMin;
+  const span = tMax - tMin;
+  if (!Number.isFinite(span) || span <= 0) return tMin;
+  const frac = Math.min(1, Math.max(0, x / width));
+  return tMin + frac * span;
+}
+
+/** Signed-MET seconds → "T+HH:MM:SS" / "T-HH:MM:SS" clock stamp (seek flash). */
+export function formatMetClock(tS: number): string {
+  if (!Number.isFinite(tS)) return 'T+00:00:00';
+  const sign = tS < 0 ? 'T-' : 'T+';
+  const a = Math.floor(Math.abs(tS));
+  const h = Math.floor(a / 3600);
+  const m = Math.floor((a % 3600) / 60);
+  const s = a % 60;
+  return `${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}

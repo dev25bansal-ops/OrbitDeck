@@ -9,11 +9,14 @@
  *    canvas-local) and deltas only, so no absolute conversion is needed.
  *  - Store snapshot → windows (minimized ones render in the taskbar only).
  *  - Per-position DEFAULT window layouts (hardcoded below), restored from
- *    localStorage on mount, else seeded; RESET LAYOUT clears + re-seeds.
+ *    localStorage on mount, else seeded into the MAIN desk; RESET LAYOUT
+ *    clears ALL desks for the position + re-seeds MAIN (W6).
  *  - Debounced (500 ms) saveToStorage on every layout change.
- *  - Taskbar: START-style pop-out panel menu (OPEN: ALARM/…/STRIPS via
- *    cascadeRect + openWindow), one chip per window (z-ordered, click =
- *    focus / restore-if-minimized, × = close).
+ *  - Taskbar: W6 desk switcher (MAIN / REDUNDANT / BACKUP chips left of
+ *    START — click = switchDesk + immediate persist), START-style pop-out
+ *    panel menu (OPEN: ALARM/…/STRIPS via cascadeRect + openWindow), one
+ *    chip per window (z-ordered, click = focus / restore-if-minimized,
+ *    × = close).
  *
  * All state mutations go through the W4A windowManager singleton contract.
  */
@@ -21,6 +24,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import {
   cascadeRect,
   windowManager,
+  DESKS,
+  type DeskName,
   type SnapLayoutPanelZone,
   type TileMode,
   type Viewport,
@@ -99,6 +104,8 @@ const OPEN_BUTTONS: ReadonlyArray<{ label: string; panel: string }> = [
   // W5E: the two new Wave-5 panels join the START menu.
   { label: 'TIMELINE', panel: 'mission-timeline' },
   { label: 'TREND REC', panel: 'trend-recorder' },
+  // W6E: teletype hardcopy (registry entry shipped by typer in W6D).
+  { label: 'TTY LOG', panel: 'teletype' },
 ];
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -157,6 +164,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     windowManager.getSnapshot,
   );
   const windows = snap.windows;
+  const desk = snap.desk; // W6: active virtual desk
   const activeId = useMemo(() => topmostWindowId(windows), [windows]);
 
   // Latest snapshot for the once-bound global keydown listener (no stale
@@ -200,13 +208,16 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     }
   }, [positionId]);
 
-  // Mount / position switch: restore the persisted layout when one exists;
-  // otherwise cold-seed this position's defaults (clearing any stale windows
-  // left open by a previous console position — the store is a singleton).
+  // Mount / position switch: restore the persisted desktop (v2 or legacy v1)
+  // when one exists; otherwise cold-seed this position's defaults into the
+  // MAIN desk — resetting first clears any stale windows AND desk stashes
+  // left open by a previous console position (the store is a singleton).
   useEffect(() => {
     const restored = windowManager.loadFromStorage(positionId);
     if (!restored) {
-      for (const w of windowManager.getSnapshot().windows) windowManager.closeWindow(w.id);
+      const vp = windowManager.getViewport();
+      windowManager.reset(); // W6: also clears every desk's stash
+      windowManager.setViewport(vp);
       seedDefaults();
     }
     setMenuOpen(false);
@@ -277,6 +288,17 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     return () => window.removeEventListener('keydown', onKeydown);
   }, []);
 
+  // W6: desk switch — flip the active virtual desktop and persist right away
+  // (the debounced save also covers it; the immediate write keeps storage in
+  // sync even if the shell unmounts inside the debounce window).
+  const switchToDesk = useCallback(
+    (d: DeskName): void => {
+      windowManager.switchDesk(d);
+      windowManager.saveToStorage(positionId);
+    },
+    [positionId],
+  );
+
   const openPanel = (panel: string): void => {
     const def = PANEL_REGISTRY[panel];
     if (!def) return;
@@ -291,7 +313,11 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
 
   const resetLayout = (): void => {
     windowManager.clearStorage(positionId);
-    for (const w of [...windows]) windowManager.closeWindow(w.id);
+    // W6: RESET LAYOUT clears ALL desks for this position (reset() drops the
+    // stashed layouts too), then re-seeds the defaults into MAIN only.
+    const vp = windowManager.getViewport();
+    windowManager.reset();
+    windowManager.setViewport(vp);
     seedDefaults();
     setMenuOpen(false);
   };
@@ -325,6 +351,29 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
         data-testid="wm-taskbar"
         className="relative z-[9999] flex h-10 shrink-0 items-stretch gap-2 border-t border-mcc-line bg-mcc-panel px-2 py-1"
       >
+        {/* W6: virtual desktop switcher — MAIN / REDUNDANT / BACKUP */}
+        <div className="flex shrink-0 items-center gap-1" data-testid="wm-desks">
+          {DESKS.map((d) => (
+            <button
+              key={d}
+              type="button"
+              data-testid={`wm-desk-${d}`}
+              aria-pressed={d === desk}
+              title={`Switch to the ${d} desk`}
+              onClick={() => switchToDesk(d)}
+              className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.15em] transition-colors ${
+                d === desk
+                  ? 'border-mcc-info bg-mcc-info text-mcc-void'
+                  : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
+              }`}
+            >
+              {d}
+            </button>
+          ))}
+        </div>
+
+        <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
+
         {/* START-style panel menu */}
         <div className="relative flex items-center">
           <button

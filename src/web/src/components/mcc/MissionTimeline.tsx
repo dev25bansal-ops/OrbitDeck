@@ -22,6 +22,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import { useTwinSlice } from '../../state/twinStoreHooks';
+import { twinStore } from '../../state/twinStore';
 import { deriveTrackSamples } from '../../utils/mccTrack';
 import { computePasses } from '../../utils/passLut';
 import { GROUND_STATIONS } from '../../data/groundStations';
@@ -29,10 +30,13 @@ import { DEFAULT_PSLV_SEQUENCE, formatOffsetLabel } from './launchSequence';
 import campaignJson from '../../data/pslv-c59.json';
 import {
   buildTimeline,
+  formatMetClock,
   formatTickLabel,
   laneY,
+  seekTargetFromClick,
   tickMarks,
   timeToX,
+  xToTime,
   LANE_ORDER,
   type TimelineLane,
   type TimelineSegment,
@@ -43,6 +47,13 @@ export interface MissionTimelineProps {
   className?: string;
   /** Video-wall tile: LAUNCH + GS lanes, no controls. */
   compact?: boolean;
+  /**
+   * W6B: testability seam for click-to-seek. When omitted, a click wires
+   * straight to the twin store (`setIsLive(false)` + `handleSeek(index)`,
+   * exactly how the replay bar scrubs). When provided, it REPLACES the store
+   * wiring (the flash chip still shows) so tests can observe the outcome.
+   */
+  onSeek?: (tMs: number, outcome: 'SEEK' | 'OUT_OF_BUFFER') => void;
 }
 
 // ── layout constants ────────────────────────────────────────────────────────
@@ -78,13 +89,21 @@ const SegmentGlyph: React.FC<{
   win: Win;
   plotW: number;
   y: number;
-}> = ({ seg, win, plotW, y }) => {
+  /** W6B: click the glyph → seek the replay to this segment's start moment. */
+  onPick: (seg: TimelineSegment) => void;
+}> = ({ seg, win, plotW, y, onPick }) => {
   const color = LANE_COLOR[seg.lane];
   const x1 = GUTTER + timeToX(seg.startS, win.min, win.max, plotW);
   const tooltip =
-    seg.endS === null
+    (seg.endS === null
       ? `${seg.label} @ ${formatOffsetLabel(seg.startS)}`
-      : `${seg.label} ${formatOffsetLabel(seg.startS)} → ${formatOffsetLabel(seg.endS)}`;
+      : `${seg.label} ${formatOffsetLabel(seg.startS)} → ${formatOffsetLabel(seg.endS)}`) +
+    ' · click to seek replay';
+  const pick = (e: React.MouseEvent): void => {
+    // Own the click — the svg-level axis handler must not double-seek.
+    e.stopPropagation();
+    onPick(seg);
+  };
 
   if (seg.endS === null) {
     // Point event: milestone dot / hold diamond.
@@ -98,6 +117,8 @@ const SegmentGlyph: React.FC<{
         fill="var(--color-mcc-caution)"
         stroke="var(--color-mcc-void)"
         strokeWidth={1}
+        className="cursor-help"
+        onClick={pick}
       >
         <title>{tooltip}</title>
       </rect>
@@ -109,6 +130,8 @@ const SegmentGlyph: React.FC<{
         fill={color}
         stroke="var(--color-mcc-void)"
         strokeWidth={1}
+        className="cursor-help"
+        onClick={pick}
       >
         <title>{tooltip}</title>
       </circle>
@@ -119,7 +142,7 @@ const SegmentGlyph: React.FC<{
   const w = Math.max(2, x2 - x1);
   const h = seg.kind === 'scenario' ? 14 : 10;
   return (
-    <g>
+    <g className="cursor-help" onClick={pick}>
       <rect
         x={x1}
         y={y - h / 2}
@@ -156,6 +179,7 @@ const SegmentGlyph: React.FC<{
 export const MissionTimeline: React.FC<MissionTimelineProps> = ({
   className = '',
   compact = false,
+  onSeek,
 }) => {
   const clock = useMissionClock();
 
@@ -246,6 +270,56 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
   const shiftH = (d: number): void =>
     setWin({ min: eff.min + d * 3600, max: eff.max + d * 3600 });
 
+  // ── W6B: click-to-seek — scrub the replay from the timeline ──────────────
+  // The 1 Hz bounded history (≤120 frames) the replay bar also scrubs.
+  // Signature = length + newest frame time: refreshes at presentation rate.
+  const history = useTwinSlice(
+    (s) => s.history,
+    (h) => `h${h.length}:${h.length > 0 ? (h[h.length - 1]?.timeSec ?? -1) : -1}`,
+  );
+
+  // Brief flash chip: "SEEK → T+HH:MM:SS" or the honest OUT-OF-BUFFER no-op.
+  const [seekFlash, setSeekFlash] = useState<{ text: string; seq: number } | null>(null);
+  const seekSeq = useRef(0);
+  useEffect(() => {
+    if (!seekFlash) return;
+    const t = setTimeout(() => setSeekFlash(null), 1800);
+    return () => clearTimeout(t);
+  }, [seekFlash]);
+
+  /** One click target (signed MET s) → nearest buffered frame or OUT_OF_BUFFER. */
+  const seekTo = (tS: number): void => {
+    const res = seekTargetFromClick(tS, history);
+    if (res.outcome === 'SEEK') {
+      if (onSeek) {
+        onSeek(res.targetMs, res.outcome);
+      } else {
+        // Same store actions the replay bar scrub uses: pause live, then seek.
+        // setIsLive(false) FIRST so handleSeek also commits the frame's state.
+        twinStore.setIsLive(false);
+        twinStore.handleSeek(res.index);
+      }
+    } else if (onSeek) {
+      onSeek(res.targetMs, res.outcome);
+    }
+    seekSeq.current += 1;
+    setSeekFlash({
+      text:
+        res.outcome === 'SEEK'
+          ? `SEEK → ${formatMetClock(res.snappedMs / 1000)}`
+          : 'OUT OF BUFFER (keep ≤120 s)',
+      seq: seekSeq.current,
+    });
+  };
+
+  /** Axis / empty-plot click: pixel x → signed MET time → seek. */
+  const onSvgClick = (e: React.MouseEvent<SVGSVGElement>): void => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left - GUTTER;
+    if (x < 0 || x > plotW) return; // gutter label column: not a time
+    seekTo(xToTime(x, eff.min, eff.max, plotW));
+  };
+
   const btnCls =
     'px-1.5 py-0.5 rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel text-[9px] font-bold tracking-widest transition-colors';
 
@@ -254,8 +328,21 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
       data-testid="mission-timeline"
       data-compact={compact ? 'true' : undefined}
       aria-label="Mission timeline"
-      className={`flex flex-col gap-1 p-2 rounded-lg mcc-panel font-mono overflow-hidden ${className}`}
+      className={`relative flex flex-col gap-1 p-2 rounded-lg mcc-panel font-mono overflow-hidden ${className}`}
     >
+      {seekFlash && (
+        <span
+          key={seekFlash.seq}
+          data-testid="timeline-seek-flash"
+          className={`absolute top-1.5 right-2 z-20 px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest tabular-nums pointer-events-none ${
+            seekFlash.text.startsWith('SEEK')
+              ? 'border-mcc-info/60 text-mcc-info bg-mcc-panel/90'
+              : 'border-mcc-caution/60 text-mcc-caution bg-mcc-panel/90'
+          }`}
+        >
+          {seekFlash.text}
+        </span>
+      )}
       {!compact && (
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="mcc-label text-mcc-text font-bold">MISSION TIMELINE</span>
@@ -315,6 +402,8 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
           viewBox={`0 0 ${widthPx} ${svgH}`}
           role="img"
           aria-label="Mission Gantt on one shared T axis"
+          className="cursor-help"
+          onClick={onSvgClick}
         >
           <defs>
             <clipPath id={clipId}>
@@ -403,6 +492,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
                 win={eff}
                 plotW={plotW}
                 y={laneCenterY(s.lane)}
+                onPick={(seg) => seekTo(seg.startS)}
               />
             ))}
           </g>
