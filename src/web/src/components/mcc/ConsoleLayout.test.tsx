@@ -1,0 +1,784 @@
+/**
+ * D37 (2026-09-19): ConsoleLayout shell suite — the render contract of the
+ * console LAYOUT itself, not of the tiles it docks.
+ *
+ * ConsoleLayout pulls in ~16 modules (twin store + hooks, mission clock,
+ * physics-derived track samples, the NOAA telemetry store, recharts/SGP4 lazy
+ * tiles). Every one of those boundaries is stubbed here with a marker element
+ * or a minimal fake, so the suite measures the only things this component
+ * decides:
+ *   - roster → DOM: one tile per `position` panel, in roster order, with the
+ *     region/landmark structure (id, data-testid, aria-label, className);
+ *   - the honest unknown-position tile;
+ *   - strip banking: panel title → `subsystem`, channelIds order, history →
+ *     sweep samples, and the NO DATA / "N CH · NO DOWNLINK" empty-bank rules;
+ *   - clock, alarm-frame, map (altitude default + Kp overlay), space-Wx and
+ *     lazy-telemetry / checklist prop forwarding into twinStore.
+ *
+ * House gate policy (mirrors LaunchSequencer.test.tsx): ZERO jest-dom matchers
+ * — plain DOM assertions only (textContent / getAttribute / classList).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ConsolePosition, ConsolePositionId, PanelKind } from './consolePositions';
+import { CONSOLE_POSITIONS } from './consolePositions';
+import type { StripChannel } from './StackedStripPanel';
+import { ConsoleLayout } from './ConsoleLayout';
+
+// ── fake domain shapes (only the fields ConsoleLayout actually reads) ───────
+
+interface ClockView {
+  phase: string;
+  metDisplay: string;
+  tMinusDisplay: string | null;
+  tetDisplay: string;
+  running: boolean;
+}
+
+interface FrameState {
+  timestamp: number;
+  attitude?: { rollDeg: number; pitchDeg: number; yawDeg: number; ratesDegS: number[] };
+  reactionWheels?: { id: number; speedRpm: number; currentDrawAmps?: number }[];
+  starTrackers?: { id: number; locked: boolean }[];
+  battery?: {
+    busVoltageV?: number;
+    stateOfChargePct?: number;
+    totalCurrentAmps?: number;
+    netPowerWatts?: number;
+    cells?: { temperatureC: number }[];
+  };
+  solarArrays?: { panel: string; currentAmps: number }[];
+  rf?: {
+    rxSignalDbm?: number;
+    snrDb?: number;
+    downlinkDataRateKbps?: number;
+    carrierLock?: boolean;
+    dopplerShiftHz?: number;
+    txPowerDbm?: number;
+    uplinkDataRateKbps?: number;
+    bitErrorRate?: number;
+    frequencyMhz?: number;
+  };
+  altitudeKm?: number;
+  velocityKmS?: number;
+  globalHealth?: number;
+  spaceWeather?: { kpIndex?: number };
+  thermalNodes?: { temperatureC: number }[];
+}
+
+/** One 1 Hz history frame (ConsoleLayout only ever reads `frame.state`). */
+type Frame = { state: FrameState };
+
+interface TwinState {
+  timestamp: number;
+  missionTimeSeconds: number;
+  altitudeKm: number;
+  latitudeDeg: number;
+  longitudeDeg: number;
+  spacecraftModel: { id: string };
+}
+
+interface TwinSnapshot {
+  state: TwinState;
+  history: Frame[];
+  alarms: AlarmItem[];
+  isLive: boolean;
+  playbackIndex: number;
+  version: number;
+}
+
+interface AlarmItem {
+  id: string;
+  severity: string;
+  acknowledged: boolean;
+  cleared: boolean;
+}
+
+interface Scenario {
+  id: string;
+  name: string;
+}
+
+interface KpReading {
+  latest?: { kp?: number; timestamp?: string };
+  fetchedAt?: string;
+}
+
+interface TelemetrySnapshotStore {
+  kp: KpReading | undefined;
+}
+
+interface PassOptions {
+  altitudeKm?: number;
+}
+
+// ── hoisted fakes: shared by the vi.mock factories and the tests ────────────
+
+const h = vi.hoisted(() => ({
+  clock: {
+    phase: 'COUNTDOWN',
+    metDisplay: 'T+000:00:00',
+    tMinusDisplay: 'T-00:10',
+    tetDisplay: '000:59:50',
+    running: true,
+  } as ClockView,
+  snap: {
+    state: {
+      timestamp: 1_700_000_000_000,
+      missionTimeSeconds: 42,
+      altitudeKm: 550,
+      latitudeDeg: 12.5,
+      longitudeDeg: -77.25,
+      spacecraftModel: { id: 'test-bus' },
+    },
+    history: [] as Frame[],
+    alarms: [] as { id: string; severity: string; acknowledged: boolean; cleared: boolean }[],
+    isLive: true,
+    playbackIndex: 0,
+    version: 1,
+  },
+  scenario: { id: 'loss-of-lock', name: 'Loss of downlink lock' },
+  scenarioRunId: 3,
+  telemetry: { kp: undefined } as TelemetrySnapshotStore,
+  passOptions: null as PassOptions | null,
+  stationCount: 0,
+  calls: {
+    acknowledgeAlarm: [] as string[],
+    executeCommand: [] as { cmd: string; params: unknown }[],
+    completeScenario: 0,
+    restartScenario: 0,
+  },
+}));
+
+vi.mock('../../hooks/useMissionClock', () => ({
+  useMissionClock: (): ClockView => h.clock,
+}));
+
+vi.mock('../../state/twinStoreHooks', () => ({
+  // The real hook applies its selector to the live snapshot; so does this one.
+  useTwinSlice: (getSlice: (snap: TwinSnapshot) => unknown): unknown => getSlice(h.snap),
+  useTwinState: (): TwinState => h.snap.state,
+  useTwinAlarms: (): typeof h.snap.alarms => h.snap.alarms,
+  useTwinScenario: (): {
+    scenarioList: Scenario[];
+    activeScenario: Scenario;
+    scenarioRunId: number;
+  } => ({ scenarioList: [h.scenario], activeScenario: h.scenario, scenarioRunId: h.scenarioRunId }),
+}));
+
+vi.mock('../../state/twinStore', () => ({
+  twinStore: {
+    acknowledgeAlarm: (id: string): void => {
+      h.calls.acknowledgeAlarm.push(id);
+    },
+    executeCommand: (cmd: string, params?: Record<string, unknown>): void => {
+      h.calls.executeCommand.push({ cmd, params });
+    },
+    handleScenarioComplete: (): void => {
+      h.calls.completeScenario += 1;
+    },
+    handleRestartScenario: (): void => {
+      h.calls.restartScenario += 1;
+    },
+  },
+}));
+
+vi.mock('../../state/telemetryStore', () => ({
+  selectKp: (snap: TelemetrySnapshotStore): KpReading | undefined => snap.kp,
+  useTelemetryStore: (get: (snap: TelemetrySnapshotStore) => unknown): unknown => get(h.telemetry),
+}));
+
+vi.mock('../../utils/mccTrack', () => ({
+  deriveTrackSamples: (): { tMs: number; latDeg: number; lonDeg: number }[] => [
+    { tMs: 0, latDeg: 10, lonDeg: 20 },
+    { tMs: 60_000, latDeg: 11, lonDeg: 21 },
+    { tMs: 120_000, latDeg: 12, lonDeg: 22 },
+  ],
+}));
+
+vi.mock('../../utils/passLut', () => ({
+  computePasses: (
+    samples: unknown[],
+    stations: unknown[],
+    options: PassOptions,
+  ): unknown[] => {
+    h.passOptions = options;
+    h.stationCount = stations.length;
+    return samples.map((sample) => ({ sample }));
+  },
+}));
+
+vi.mock('./MasterAlarmPanel', () => ({
+  MasterAlarmPanel: () => <div data-testid="panel-alarms" />,
+}));
+
+vi.mock('./StackedStripPanel', () => ({
+  StackedStripPanel: (props: { subsystem: string; channels: StripChannel[] }) => (
+    <div
+      data-testid="panel-strip"
+      data-subsystem={props.subsystem}
+      data-channels={props.channels.map((ch) => ch.id).join(',')}
+      data-points={props.channels.map((ch) => ch.samples.length).join(',')}
+      data-units={props.channels.map((ch) => ch.unit).join(',')}
+    />
+  ),
+}));
+
+vi.mock('./GroundTrackWall', () => ({
+  GroundTrackWall: (props: {
+    trackSamples?: { tMs: number; latDeg: number; lonDeg: number }[];
+    scLat?: number;
+    scLon?: number;
+    altitudeKm?: number;
+    compact?: boolean;
+    kpReading?: { kp: number | null; timestampMs: number | null; fetchedAtMs: number | null };
+  }) => (
+    <div
+      data-testid="panel-map"
+      data-track={String(props.trackSamples?.length ?? -1)}
+      data-sclat={String(props.scLat)}
+      data-sclon={String(props.scLon)}
+      data-alt={String(props.altitudeKm)}
+      data-compact={String(Boolean(props.compact))}
+      data-kp={props.kpReading ? String(props.kpReading.kp) : 'none'}
+      data-kp-ts={props.kpReading ? String(props.kpReading.timestampMs) : 'none'}
+    />
+  ),
+}));
+
+vi.mock('./PassLutTable', () => ({
+  PassLutTable: (props: { passes?: unknown[] }) => (
+    <div data-testid="panel-passlut" data-passes={String(props.passes?.length ?? -1)} />
+  ),
+}));
+
+vi.mock('../console/TelemetryDashboard', () => ({
+  TelemetryDashboard: (props: {
+    state?: { timestamp?: number };
+    alarms?: { id: string }[];
+    onAcknowledgeAlarm?: (id: string) => void;
+    onExecuteCommand?: (cmd: string, params?: Record<string, unknown>) => void;
+  }) => (
+    <div
+      data-testid="panel-telemetry"
+      data-state-ts={String(props.state?.timestamp)}
+      data-alarms={(props.alarms ?? []).map((a) => a.id).join(',')}
+    >
+      <button
+        type="button"
+        data-testid="dash-ack"
+        onClick={() => props.onAcknowledgeAlarm?.('alarm-7')}
+      >
+        ACK
+      </button>
+      <button
+        type="button"
+        data-testid="dash-exec"
+        onClick={() => props.onExecuteCommand?.('SET_MODE', { mode: 'SAFE' })}
+      >
+        EXEC
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../fdir/FDIRChecklistPanel', () => ({
+  FDIRChecklistPanel: (props: {
+    scenario?: { id: string };
+    satelliteState?: { timestamp?: number };
+    onCompleteScenario?: () => void;
+    onRestartScenario?: () => void;
+  }) => (
+    <div
+      data-testid="panel-checklist"
+      data-scenario={String(props.scenario?.id)}
+      data-state-ts={String(props.satelliteState?.timestamp)}
+    >
+      <button type="button" data-testid="fdir-complete" onClick={props.onCompleteScenario}>
+        DONE
+      </button>
+      <button type="button" data-testid="fdir-restart" onClick={props.onRestartScenario}>
+        RESTART
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../spaceweather/SpaceWeatherHUDModal', () => ({
+  SpaceWeatherHUDModal: (props: {
+    state?: { timestamp?: number };
+    onClose?: () => void;
+  }) => (
+    <div data-testid="panel-wx-modal" data-state-ts={String(props.state?.timestamp)}>
+      <button type="button" data-testid="wx-close" onClick={props.onClose}>
+        CLOSE
+      </button>
+    </div>
+  ),
+}));
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+const COUNTDOWN: ClockView = {
+  phase: 'COUNTDOWN',
+  metDisplay: 'T+000:00:00',
+  tMinusDisplay: 'T-00:10',
+  tetDisplay: '000:59:50',
+  running: true,
+};
+
+const IN_FLIGHT: ClockView = {
+  phase: 'NOMINAL_OPS',
+  metDisplay: 'T+000:12:34',
+  tMinusDisplay: null,
+  tetDisplay: '001:12:24',
+  running: false,
+};
+
+/** Frame covering every telemetered channel the roster docks. */
+const FULL_STATE: FrameState = {
+  timestamp: 1_000,
+  attitude: { rollDeg: 1.5, pitchDeg: -2.5, yawDeg: 3.5, ratesDegS: [0.1, 0.2, 0.3] },
+  reactionWheels: [
+    { id: 1, speedRpm: 1200 },
+    { id: 2, speedRpm: 1300, currentDrawAmps: 1.1 },
+    { id: 3, speedRpm: 1400 },
+    { id: 4, speedRpm: 1500 },
+  ],
+  starTrackers: [{ id: 1, locked: true }],
+  battery: {
+    busVoltageV: 28.1,
+    stateOfChargePct: 76,
+    totalCurrentAmps: 9.4,
+    netPowerWatts: 120,
+    cells: [{ temperatureC: 22.5 }],
+  },
+  solarArrays: [
+    { panel: 'Port', currentAmps: 6.1 },
+    { panel: 'Starboard', currentAmps: 5.8 },
+  ],
+  rf: {
+    rxSignalDbm: -85,
+    snrDb: 14,
+    downlinkDataRateKbps: 256,
+    carrierLock: true,
+    dopplerShiftHz: -1200,
+    txPowerDbm: 33,
+    uplinkDataRateKbps: 32,
+    bitErrorRate: 0.00001,
+    frequencyMhz: 2250,
+  },
+  altitudeKm: 552.5,
+  velocityKmS: 7.58,
+  globalHealth: 96,
+  spaceWeather: { kpIndex: 3.2 },
+  thermalNodes: [{ temperatureC: 21.4 }],
+};
+
+const frame = (timestamp: number, state: Omit<FrameState, 'timestamp'>): Frame => ({
+  state: { timestamp, ...state },
+});
+
+const pushHistory = (frames: Frame[]): void => {
+  h.snap.history = frames;
+};
+
+const consoleSection = (position: ConsolePositionId): HTMLElement =>
+  screen.getByTestId(`console-${position}`);
+
+/** The tile order ConsoleLayout owes a position's roster. The clock tile is
+ *  ConsoleLayout's own (not a mocked child), so it pins by its built-in id. */
+const MARKER_BY_KIND: Record<PanelKind, string[]> = {
+  clock: ['big-clock-primary'],
+  alarms: ['panel-alarms'],
+  strip: ['panel-strip'],
+  map: ['panel-map', 'panel-passlut'],
+  telemetry: ['panel-telemetry'],
+  checklist: ['panel-checklist'],
+  spacewx: ['spacewx-open-btn'],
+};
+
+const ALL_MARKERS = new Set<string>(Object.values(MARKER_BY_KIND).flat());
+
+const expectedMarkers = (pos: ConsolePosition): string[] =>
+  pos.panels.flatMap((panel) => MARKER_BY_KIND[panel.kind]);
+
+const markersOf = (root: ParentNode): string[] =>
+  Array.from(root.querySelectorAll<HTMLElement>('[data-testid]'))
+    .map((el) => el.getAttribute('data-testid') ?? '')
+    .filter((id) => ALL_MARKERS.has(id));
+
+const tileByLabel = (label: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`section[aria-label="${label}"]`);
+
+/** Let every React.lazy tile (mocked chunk) resolve and commit. */
+const settleLazyTiles = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  });
+};
+
+beforeEach(() => {
+  h.clock = { ...COUNTDOWN };
+  h.snap = {
+    state: {
+      timestamp: 1_700_000_000_000,
+      missionTimeSeconds: 42,
+      altitudeKm: 550,
+      latitudeDeg: 12.5,
+      longitudeDeg: -77.25,
+      spacecraftModel: { id: 'test-bus' },
+    },
+    history: [],
+    alarms: [],
+    isLive: true,
+    playbackIndex: 0,
+    version: 1,
+  };
+  h.scenario = { id: 'loss-of-lock', name: 'Loss of downlink lock' };
+  h.scenarioRunId = 3;
+  h.telemetry = { kp: undefined };
+  h.passOptions = null;
+  h.stationCount = 0;
+  h.calls = {
+    acknowledgeAlarm: [],
+    executeCommand: [],
+    completeScenario: 0,
+    restartScenario: 0,
+  };
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+// ── tests ───────────────────────────────────────────────────────────────────
+
+describe('ConsoleLayout · position resolution', () => {
+  it('renders an honest error tile — and no console — for an off-roster position', () => {
+    const notAConsole: string = 'CAPCOM';
+    render(<ConsoleLayout position={notAConsole as ConsolePositionId} className="h-full" />);
+
+    const tile = screen.getByTestId('console-unknown');
+    expect(tile.textContent).toBe('CONSOLE POSITION NOT IN ROSTER: CAPCOM');
+    expect(tile.classList.contains('mcc-panel')).toBe(true);
+    expect(tile.classList.contains('h-full')).toBe(true);
+    // The roster never renders: no identity placard, no clock, no tiles.
+    expect(screen.queryByTestId('console-callsign')).toBeNull();
+    expect(screen.queryByTestId('identity-clock-primary')).toBeNull();
+    expect(markersOf(document.body)).toEqual([]);
+  });
+
+  it('is case-sensitive: a lower-cased deep-link id is not a console', () => {
+    const lower: string = 'eps';
+    render(<ConsoleLayout position={lower as ConsolePositionId} />);
+    expect(screen.getByTestId('console-unknown').textContent).toContain('eps');
+  });
+
+  it('builds the labelled, scrollable region + identity placard for a roster position', async () => {
+    render(<ConsoleLayout position="FLIGHT" className="console-shell" />);
+    const section = consoleSection('FLIGHT');
+
+    // A02 MINOR-5: the workspace tab bar targets this id via aria-controls.
+    expect(section.getAttribute('id')).toBe('mcc-console-FLIGHT');
+    expect(section.getAttribute('aria-label')).toBe('FLIGHT console');
+    expect(section.tagName).toBe('SECTION');
+    expect(section.classList.contains('bg-mcc-void')).toBe(true);
+    expect(section.classList.contains('overflow-y-auto')).toBe(true);
+    expect(section.classList.contains('console-shell')).toBe(true);
+
+    const placard = screen.getByTestId('console-callsign');
+    expect(placard.textContent).toBe('FLIGHT');
+    const aside = section.querySelector('aside');
+    expect(aside?.getAttribute('class') ?? '').toContain('col-span-12');
+    expect(aside?.textContent ?? '').toContain('CONSOLE POSITION');
+    expect(aside?.textContent ?? '').toContain('Flight Director');
+    expect(aside?.textContent ?? '').toContain('Overall mission authority');
+
+    // Grid shell: identity column + the 9-col tile stack.
+    const grid = section.querySelector('div');
+    expect(grid?.getAttribute('class') ?? '').toContain('grid-cols-12');
+    expect(grid?.querySelectorAll(':scope > *').length).toBe(2);
+    await settleLazyTiles();
+  });
+});
+
+describe('ConsoleLayout · roster → tiles', () => {
+  it('docks exactly one tile per roster panel, in roster order, for all six positions', async () => {
+    pushHistory([frame(1_000, FULL_STATE), frame(2_000, FULL_STATE)]);
+    for (const pos of CONSOLE_POSITIONS) {
+      const { unmount } = render(<ConsoleLayout position={pos.id} />);
+      const expected = expectedMarkers(pos);
+      await waitFor(
+        () => {
+          expect(markersOf(consoleSection(pos.id))).toEqual(expected);
+        },
+        { timeout: 2_000 },
+      );
+      unmount();
+    }
+  });
+
+  it('wraps the alarm roster tile in a MASTER ALARM frame (title default)', () => {
+    render(<ConsoleLayout position="EPS" />);
+    const frameEl = tileByLabel('MASTER ALARM');
+    expect(frameEl?.getAttribute('class') ?? '').toContain('mcc-panel');
+    expect(frameEl?.querySelector('[data-testid="panel-alarms"]')).not.toBeNull();
+  });
+
+  it('honours an explicit panel title override on a tile frame', async () => {
+    render(<ConsoleLayout position="FLIGHT" />);
+    const clockTile = tileByLabel('MISSION ELAPSED TIME');
+    expect(clockTile?.textContent ?? '').toContain('T-00:10');
+    expect(clockTile?.textContent ?? '').toContain('TET 000:59:50');
+    expect(tileByLabel('ORBIT / GROUND TRACK')).not.toBeNull();
+    // No roster position titles its alarm tile → the kind default wins.
+    expect(tileByLabel('MASTER ALARM')).not.toBeNull();
+    await settleLazyTiles();
+  });
+});
+
+describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
+  it('feeds each strip bank under its panel title, in channelIds order, with per-channel samples', () => {
+    pushHistory([
+      frame(1_000, {
+        battery: {
+          busVoltageV: 28.1,
+          stateOfChargePct: 76,
+          totalCurrentAmps: 9.4,
+          netPowerWatts: 120,
+          cells: [{ temperatureC: 22.5 }],
+        },
+        solarArrays: [
+          { panel: 'Port', currentAmps: 6.1 },
+          { panel: 'Starboard', currentAmps: 5.8 },
+        ],
+      }),
+      frame(2_000, {
+        battery: {
+          busVoltageV: 27.9,
+          stateOfChargePct: 75,
+          totalCurrentAmps: 9.8,
+          netPowerWatts: 118,
+          cells: [{ temperatureC: 22.7 }],
+        },
+        solarArrays: [
+          { panel: 'Port', currentAmps: 6.2 },
+          { panel: 'Starboard', currentAmps: 5.7 },
+        ],
+      }),
+    ]);
+    render(<ConsoleLayout position="EPS" />);
+
+    const banks = screen.getAllByTestId('panel-strip');
+    expect(banks.length).toBe(2);
+    const [power, solar] = banks as [HTMLElement, HTMLElement];
+    expect(power.getAttribute('data-subsystem')).toBe('POWER & BATTERY');
+    expect(power.getAttribute('data-channels')).toBe('eps-bus-v,eps-soc,eps-load-i,eps-batt-t');
+    expect(power.getAttribute('data-points')).toBe('2,2,2,2');
+    expect(power.getAttribute('data-units')).toBe('V,%,A,°C');
+    expect(solar.getAttribute('data-subsystem')).toBe('SOLAR GENERATION');
+    expect(solar.getAttribute('data-channels')).toBe('eps-sa-cur-p,eps-sa-cur-s,eps-net-p');
+    expect(solar.getAttribute('data-points')).toBe('2,2,2');
+  });
+
+  it('drops channels with no telemetered value in ANY frame instead of fabricating a trace', () => {
+    // eps-soc is absent from every frame and eps-batt-t has no cell array in
+    // any frame → both stay honest NO DATA stubs. The non-finite bus-voltage
+    // sample in frame 2 is filtered per sample, not per channel.
+    pushHistory([
+      frame(1_000, {
+        battery: { busVoltageV: 28.1, totalCurrentAmps: 9.4, netPowerWatts: 120, cells: [] },
+        solarArrays: [{ panel: 'Port', currentAmps: 6.1 }],
+      }),
+      frame(2_000, {
+        battery: {
+          busVoltageV: Number.NaN,
+          totalCurrentAmps: 9.9,
+          netPowerWatts: 118,
+          cells: [],
+        },
+        solarArrays: [{ panel: 'Port', currentAmps: 6.2 }],
+      }),
+    ]);
+    render(<ConsoleLayout position="EPS" />);
+
+    const [power, solar] = screen.getAllByTestId('panel-strip') as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(power.getAttribute('data-channels')).toBe('eps-bus-v,eps-load-i');
+    expect(power.getAttribute('data-points')).toBe('1,2');
+    expect(solar.getAttribute('data-channels')).toBe('eps-sa-cur-p,eps-net-p');
+    expect(solar.getAttribute('data-points')).toBe('2,2');
+    expect(screen.getByTestId('strip-nodata-eps-soc').textContent).toContain(
+      'NO DATA / CHANNEL NOT TELEMETERED',
+    );
+    expect(screen.getByTestId('strip-nodata-eps-batt-t')).not.toBeNull();
+    expect(screen.getByTestId('strip-nodata-eps-sa-cur-s')).not.toBeNull();
+    expect(screen.queryByTestId('strip-nodata-eps-bus-v')).toBeNull();
+  });
+
+  it('an all-dead bank carries the header itself and an honest NO DOWNLINK count', async () => {
+    pushHistory([]);
+    render(<ConsoleLayout position="SCIENCE" />);
+
+    const bank = tileByLabel('PAYLOAD HEALTH engineering strips');
+    expect(bank?.textContent ?? '').toContain('4 CH · NO DOWNLINK');
+    expect(bank?.textContent ?? '').toContain('PAYLOAD HEALTH');
+    expect(screen.getAllByTestId(/^strip-nodata-/).length).toBe(4);
+    // No StackedStripPanel at all when nothing is live.
+    expect(screen.queryByTestId('panel-strip')).toBeNull();
+    await settleLazyTiles();
+  });
+
+  it('a mixed bank folds the NO DATA stubs into the strip column and drops the header', async () => {
+    pushHistory([frame(1_000, { thermalNodes: [{ temperatureC: 21.4 }] })]);
+    render(<ConsoleLayout position="SCIENCE" />);
+
+    const strip = screen.getByTestId('panel-strip') as HTMLElement;
+    expect(strip.getAttribute('data-subsystem')).toBe('PAYLOAD HEALTH');
+    expect(strip.getAttribute('data-channels')).toBe('sci-bay-temp');
+    const bank = tileByLabel('PAYLOAD HEALTH engineering strips');
+    expect(bank?.getAttribute('aria-label')).toBe('PAYLOAD HEALTH engineering strips');
+    expect(bank?.textContent ?? '').not.toContain('NO DOWNLINK');
+    // BUG-1 (D37 ticket, behaviour pinned not fixed): on a MIXED bank the dead
+    // stub section and the live StackedStripPanel are SIBLING landmarks and
+    // ConsoleLayout hands the same `title` to both, so the DOM ends up with
+    // two regions named "<title> engineering strips" (StackedStripPanel builds
+    // its own label from `subsystem`). Same-name sibling landmarks make
+    // getByLabelText ambiguous for every consumer of a mixed console.
+    expect(screen.getByTestId('strip-nodata-sci-cam-current')).not.toBeNull();
+    expect(screen.getByTestId('strip-nodata-sci-data-rate')).not.toBeNull();
+    expect(screen.getByTestId('strip-nodata-sci-nadir-error')).not.toBeNull();
+    expect(screen.queryByTestId('strip-nodata-sci-bay-temp')).toBeNull();
+    await settleLazyTiles();
+  });
+});
+
+describe('ConsoleLayout · mission clock tiles', () => {
+  it('shows T- and the caution colour while counting down (hero + placard)', () => {
+    render(<ConsoleLayout position="GNC" />);
+    const hero = screen.getByTestId('big-clock-primary');
+    expect(hero.textContent).toBe('T-00:10');
+    expect(hero.classList.contains('text-mcc-caution')).toBe(true);
+    expect(tileByLabel('MET / T-BOARD')?.textContent ?? '').toContain('COUNTDOWN');
+
+    const placard = screen.getByTestId('identity-clock-primary');
+    expect(placard.textContent).toBe('T-00:10');
+    expect(placard.classList.contains('text-mcc-caution')).toBe(true);
+    expect(screen.getByText('CLOCK RUN')).not.toBeNull();
+    expect(screen.getByText('CONSOLE LIVE — DATA 1 Hz')).not.toBeNull();
+  });
+
+  it('falls back to MET + info colour once liftoff is behind, and says STANDBY when stopped', () => {
+    h.clock = { ...IN_FLIGHT };
+    render(<ConsoleLayout position="GNC" />);
+
+    const hero = screen.getByTestId('big-clock-primary');
+    expect(hero.textContent).toBe('T+000:12:34');
+    expect(hero.classList.contains('text-mcc-caution')).toBe(false);
+    expect(hero.classList.contains('text-mcc-info')).toBe(true);
+    expect(screen.getByText('CLOCK STOP')).not.toBeNull();
+    expect(screen.getByText('CONSOLE STANDBY — NO DOWNLINK')).not.toBeNull();
+
+    const placard = screen.getByTestId('identity-clock-primary');
+    expect(placard.textContent).toBe('T+000:12:34');
+    expect(placard.classList.contains('text-mcc-info')).toBe(true);
+    const aside = screen.getByTestId('console-callsign').closest('aside');
+    expect(aside?.textContent ?? '').toContain('NOMINAL_OPS');
+    expect(aside?.textContent ?? '').toContain('T+000:12:34');
+    expect(aside?.textContent ?? '').toContain('001:12:24');
+  });
+});
+
+describe('ConsoleLayout · map tile', () => {
+  it('derives track samples, defaults a zero altitude to 550 km and hides the Kp overlay when telemetry is silent', async () => {
+    h.snap.state = { ...h.snap.state, altitudeKm: 0 };
+    render(<ConsoleLayout position="FLIGHT" />);
+
+    const wall = screen.getByTestId('panel-map');
+    expect(wall.getAttribute('data-track')).toBe('3');
+    expect(wall.getAttribute('data-alt')).toBe('550');
+    expect(wall.getAttribute('data-sclat')).toBe('12.5');
+    expect(wall.getAttribute('data-sclon')).toBe('-77.25');
+    expect(wall.getAttribute('data-compact')).toBe('true');
+    expect(wall.getAttribute('data-kp')).toBe('none');
+    // One LUT row per derived sample, over the real station registry.
+    expect(screen.getByTestId('panel-passlut').getAttribute('data-passes')).toBe('3');
+    expect(h.stationCount).toBeGreaterThan(0);
+    expect(h.passOptions).toEqual({ altitudeKm: 550 });
+    await settleLazyTiles();
+  });
+
+  it('maps a live Kp reading (latest value + parsed timestamps) into the wall overlay', async () => {
+    const iso = '2026-09-18T00:00:00.000Z';
+    h.telemetry = { kp: { latest: { kp: 6.7, timestamp: iso }, fetchedAt: iso } };
+    render(<ConsoleLayout position="TTC" />);
+
+    const wall = screen.getByTestId('panel-map');
+    expect(wall.getAttribute('data-kp')).toBe('6.7');
+    expect(wall.getAttribute('data-kp-ts')).toBe(String(Date.parse(iso)));
+    expect(wall.getAttribute('data-alt')).toBe('550');
+    await settleLazyTiles();
+  });
+});
+
+describe('ConsoleLayout · space-weather tile', () => {
+  it('keeps the HUD modal unmounted until the dock button opens it, and closes on request', async () => {
+    const { container } = render(<ConsoleLayout position="COMMS" />);
+    expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
+    expect(container.textContent ?? '').not.toContain('LOADING SPACE WEATHER HUD');
+
+    fireEvent.click(screen.getByTestId('spacewx-open-btn'));
+    // The lazy modal chunk is still in flight → the tile's own Suspense stub.
+    expect(container.textContent ?? '').toContain('LOADING SPACE WEATHER HUD');
+
+    const modal = (await screen.findByTestId('panel-wx-modal')) as HTMLElement;
+    // The modal mount subscribes to the live twin state (10 Hz while open).
+    expect(modal.getAttribute('data-state-ts')).toBe(String(h.snap.state.timestamp));
+
+    fireEvent.click(screen.getByTestId('wx-close'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
+    });
+  });
+});
+
+describe('ConsoleLayout · lazy dashboard / checklist tiles', () => {
+  it('streams the twin snapshot and alarms into the telemetry dashboard and routes its actions to twinStore', async () => {
+    h.snap.alarms = [
+      { id: 'alarm-7', severity: 'warning', acknowledged: false, cleared: false },
+    ];
+    render(<ConsoleLayout position="FLIGHT" />);
+    // (The lazy Suspense fallback is pinned in the space-weather test above:
+    // React.lazy caches its payload per module instance, so a chunk that any
+    // earlier test already rendered resolves without a fallback commit.)
+    await settleLazyTiles();
+    const dash = screen.getByTestId('panel-telemetry');
+    expect(dash.getAttribute('data-state-ts')).toBe(String(h.snap.state.timestamp));
+    expect(dash.getAttribute('data-alarms')).toBe('alarm-7');
+
+    fireEvent.click(screen.getByTestId('dash-ack'));
+    fireEvent.click(screen.getByTestId('dash-exec'));
+    expect(h.calls.acknowledgeAlarm).toEqual(['alarm-7']);
+    expect(h.calls.executeCommand).toEqual([{ cmd: 'SET_MODE', params: { mode: 'SAFE' } }]);
+  });
+
+  it('keys the FDIR checklist off the active scenario and routes its actions to twinStore', async () => {
+    render(<ConsoleLayout position="TTC" />);
+    expect(tileByLabel('FDIR RESPONSE CHECKLIST')).not.toBeNull();
+
+    await settleLazyTiles();
+    const panel = screen.getByTestId('panel-checklist');
+    expect(panel.getAttribute('data-scenario')).toBe('loss-of-lock');
+    expect(panel.getAttribute('data-state-ts')).toBe(String(h.snap.state.timestamp));
+
+    fireEvent.click(screen.getByTestId('fdir-complete'));
+    fireEvent.click(screen.getByTestId('fdir-restart'));
+    expect(h.calls.completeScenario).toBe(1);
+    expect(h.calls.restartScenario).toBe(1);
+  });
+});

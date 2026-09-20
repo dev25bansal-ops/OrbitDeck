@@ -71,7 +71,128 @@
 - Wave 30: DONE (PERF-12 async + mtime-cached metadata reads) —
   GET /api/ml/models and GET /api/telemetry/esaadb/catalog no longer do
   sync readFileSync per request. Gates green (server tsc 0, 29 files/347 tests).
-- Wave 31 (next): class C features (C11+) / B polish (B11+).
+- Wave 31: DONE (D32–D37 MCC component render suites + A17/A18 audits) — fleet
+  dispatched, all five gates green, web 93 files / 1624 tests.
+- Wave 32 (next): C11–C13 (telemetry-display features, scoped by A18) + B11–B13
+  (window-manager fixes, scoped by A17). See "Wave 32 queue" below — the A-class
+  audits are what supplied the C11+/B11+ scope rows this board previously lacked.
+
+## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
+The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
+no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
+A-findings + follow-ups". The three open follow-up tickets (federated-globals
+persistence, AAR total/returned pagination semantics, PG pool shutdown hook) all
+resolve inside `server.ts`, which is **lead-only** — so none of them is
+dispatchable to a member. This wave therefore did the two things that were
+actually dispatchable: durable component-behavior coverage over the untested MCC
+render surface (which is where the surviving defects hide), plus two read-only
+audits whose findings become the Wave-32 C/B scope rows.
+
+Wave shape: 8 members (≤10 cap), 6 WRITE + 2 read-only AUDIT. Each write member
+owned exactly ONE new colocated test file — disjoint by construction, and no
+member touched a lead-only shared file. Write members were told to run ONLY their
+own file (never the full suite / tsc / build) so the gate runs stay serialised.
+
+| ID | Class | Scope |
+|---|---|---|
+| D32 | tests | `StackedStripPanel.test.tsx` — panel shell/header, channel→StripChart prop forwarding, per-channel windowS override, dead-bank handling (StripChart stubbed; it starts an rAF loop under jsdom) |
+| D33 | tests | `PassLutTable.test.tsx` — one row per pass, empty/no-pass state, shortCode + T+/T− + duration formatting, past/now/future status rails, label resolution, non-interaction contract |
+| D34 | tests | `WindowFrame.test.tsx` — window chrome: active/inactive contract, close/minimize/maximise controls, title-bar drag + snap arming/commit, resize handles, dbl-click, SPLIT flyout, focus after split |
+| D35 | tests | `GoNoGoPoll.test.tsx` — poll lifecycle IDLE→POLLING→COMPLETE, GO/NO-GO/NOT_READY per console, aggregate + `onRoundComplete` contract, abort, singleton sharing across two panels, a11y/keyboard |
+| D36 | tests | `MasterAlarmPanel.test.tsx` — lamp severity×ack matrix, master escalation, alarm rows, the G01 sr-only `role=alert|status` live region incl. the silent first-render seed, ACK controls, aural ref-count wiring (twinStore + mccTones mocked; no store edit) |
+| D37 | tests | `ConsoleLayout.test.tsx` — position resolution + off-roster fallback, roster→tile mapping/ordering, strip-bank derivation, clock hero/placard branching, map-tile props, lazy-tile routing (all 16 heavy imports stubbed to markers) |
+| A17 | audit | MCC window-management surface (`WindowManagerShell` 752, `WindowFrame`, `state/windowManager` 1027, `windowUiMath`, `panelRegistry`, `MccWorkspace`) — read-only |
+| A18 | audit | Telemetry-display & live-data surface (`StripChart`, `StackedStripPanel`, `trendRecorder`, `live/`, `ml/`, `spaceweather/`, `liveTelemetryService`, server `streams/`) — read-only, also tasked with allocating C11+ |
+
+### Wave 31 status (2026-09-21, lead) — ALL CLOSED
+- D32 DONE 18 tests. D33 DONE 25. D34 DONE 42. D35 DONE 34. D36 DONE 28.
+  D37 DONE 17. **164 new tests / 6 new files, all green on the first gate run** —
+  no member timed out and no lead backfill was needed, because scopes were
+  deliberately cut to one file each after Waves 16–28 lost fleet agents to
+  timeouts. Each member verified stability over 2–4 consecutive runs.
+- Every defect a member found was pinned as a PASSING test documenting current
+  behaviour plus a ticket; no source was edited and no existing test weakened.
+- NEW DEFECTS FOUND BY THE COVERAGE WAVE (queued — none need a lead-only file):
+  - `BUG-D33-1` `PassLutTable.tsx:83` — `Date.now()` captured *inside* a `useMemo`
+    whose deps exclude time, so row status/NOW-marker can lag reality by the whole
+    10 s pass-bucket. Both live consumers memoise `passes`.
+  - `BUG-D33-2` `PassLutTable.tsx` — panel has no accessible table/grid semantics
+    at all, rows unfocusable, and `aria-label` sits on a role-less `span`;
+    "past" dimming is colour-only. (A17's F-4/F-8 family — a real WCAG gap.)
+  - `BUG-D35-1` `pollSequencer`/`GoNoGoPoll` — empty roster rolls straight to a
+    **false ALL GO** (`onRoundComplete(true)` with 0 consoles polled).
+  - `BUG-D35-2` `resetPoll()` restores `roundId: 0`, so the per-roundId
+    annunciation guard re-saturates and a second round-1 completion is displayed
+    but never announced. Latent today (nothing calls `resetPoll`).
+  - `BUG-D35-3` `isAllGo()` counts STANDBY as answered and NOGO as never answered,
+    so `COMPLETE` is unreachable with a NOGO standing — `ok: false` is
+    **unspeakable**, and the phase chip reads "ALL GO" beside a NOT_READY board.
+    This is the most safety-relevant finding of the wave.
+  - `PERM-D35` no seat/role gating on voting: any mounted panel can cast or
+    override any console including FLIGHT's, though `consolePositions` states
+    FLIGHT owns polls and `seatOccupancy` already models who sits where.
+  - `BUG-D34-1` `WindowFrame.tsx:263` — `onPointerCancel={endDrag}` commits an
+    armed snap as if the button were released; a platform-stolen gesture teleports
+    the window and consumes `restoreRect`.
+  - `BUG-D36-1` `MasterAlarmPanel.tsx:336` — scrollable alarm log lacks `tabIndex`
+    (`scrollable-region-focusable`, WCAG 2.1.1).
+  - `BUG-D36-2` `MasterAlarmPanel.tsx:214` — the announcer is only ever *set*,
+    never retired: a stale `role="alert"` "Critical alarm…" survives full
+    acknowledgement, and a later byte-identical raise produces no DOM text change
+    so it is silently not spoken.
+  - `BUG-D32-1` `StackedStripPanel.tsx:54` — header prints the panel-level
+    `windowS` as "LAP" while `:70` forwards per-channel overrides, so a mixed bank
+    mislabels its own sweep rate.
+  - `BUG-D37-1` `ConsoleLayout.tsx:174` — live bank and dead-stub `<section>` are
+    siblings with identical accessible names ("… engineering strips").
+- A17 DONE (read-only): 12 findings (3 MAJOR / 6 MINOR / … ) after confirming
+  ~14 prior A01/A04/C04 findings already fixed in tree. Highlights: F-1 the
+  debounced layout save is dropped on unmount (contradicts the file's own header
+  claim); F-2 keyboard WM actions target the *topmost* window, never the focused
+  one, so `Ctrl+Alt+M` can minimise the wrong window; F-3 close/minimise dumps
+  focus to `<body>` (WCAG 2.4.3); F-4 resize is pointer-only with 4 px hit rails
+  and no keyboard equivalent (WCAG 2.1.1/2.5.8). `WindowManagerShell.tsx` (752
+  lines) had **zero** tests. Proposed missions B-WM-1…B-WM-4, none lead-only.
+- A18 DONE (read-only): the honesty cluster is real — `RealDataStreamingModal
+  .tsx:332` fabricates a wall-clock "Sync Timestamp" when no frame arrived, `:339`
+  prints "Frame Verified · Backend Stream Active · Calibrated Physical Units"
+  unconditionally even when the backend is down, and `liveTelemetryService.ts:230
+  /:245` return `value: 0` for absent/error data which the modal renders as a real
+  engineering value — conflating *absent* with *zero*. Plus `MLAnomalyMonitor
+  Modal.tsx:533` hardcodes a green "RETRAINED ON REAL DATA" per row, the last
+  non-metadata-backed claim left after the ML-claim pass. Proposed Fix-A…Fix-D and
+  allocated **C11/C12/C13** with owned-file lists.
+
+### Wave 32 queue (dispatchable, no lead-only files)
+- C11 strip-chart cursor readout + keyboard inspection (new pure
+  `sampleNearX` in `stripMath` + `StripChart`) — A18.
+- C12 export-on-screen: strip window / trend series → CSV via Blob (no new dep) — A18.
+- C13 redline-excursion scan + accessible excursion log (`scanRedlineCrossings`) — A18.
+- B11 (was A18 Fix-A) live-feed honesty: kill the fabricated timestamp +
+  unconditional "Frame Verified", type the NODATA/ERROR result, single-flight the
+  three pollers.
+- B12 (was A18 Fix-C) ML "RETRAINED ON REAL DATA" → metadata-driven + `undefined%` nit.
+- B13 (was A17 B-WM-2/3) keyboard-target correctness + window-chrome a11y pass.
+- B14 (new, from D35) poll-safety: empty-roster false ALL GO, unspeakable NO-GO,
+  resetPoll roundId reuse, vote gating by seat.
+- LEAD-ONLY backlog (members cannot take these — `server.ts`): federated-globals
+  persistence; confirm AAR `total`/`returned` pagination semantics are now honest
+  (`server.ts:2054-2060` suggests they are) and close the ticket; PG pool shutdown
+  hook. A18 Fix-B (server `pollKp` shape handling, documented BUG-1..4) also lands
+  in `src/server/src/streams/liveStreams.ts`, not `server.ts`, so it IS dispatchable.
+- A17 flagged a sequencing constraint: do not dispatch a `WindowFrame.tsx` fix in
+  the same wave as a `WindowFrame.test.tsx` author (B13 vs the now-landed D34).
+
+### Unattributed working-tree change (left untouched, deliberately uncommitted)
+`OrbitDeckVault/40 Build/OrbitDeck Implementation Specification.md` is modified
+(+57/−13, frontmatter `updated:` bumped to 2026-09-21). Its mtime (03:52:03) is
+before the first member artifact (04:00:42) and **no member claims it**; all six
+write members independently reported a single-file footprint. It is a plausible
+and well-evidenced docs-honesty rewrite (MATLAB/Simulink unlicensed and unwired;
+`TWIN_RUNTIME` defaults to `js-fallback`; Postgres/Redis optional, not the system
+of record), but it is not this wave's work and lead has not verified its claims,
+so it was excluded from the commit and left in the tree. Per FLEET_OPS nothing was
+reverted. A later E-class mission should verify it line-by-line and land it.
 
 ## Wave 9 (dispatched)
 | ID | Class | Scope |
@@ -135,7 +256,7 @@
   nominal-return, clean→active edge, master-lamp escalation).
 - Final gates: tsc -b exit 0; web vitest 69 files / 1149 tests; npm run build exit 0.
 
-Progress: 62/200 dispatched → Waves 9–30 CLOSED (fleet: SEC-02/03, BUG-01, PERF-04/07, SEC-09, AAR-id, ML-claim, TD-03, G01–G05, A-1–A-7, D05–D31, H-public-GET review, PERF-12). D-CLASS (D01–D30) COMPLETE.
+Progress: 70/200 dispatched → Waves 9–31 CLOSED (fleet: SEC-02/03, BUG-01, PERF-04/07, SEC-09, AAR-id, ML-claim, TD-03, G01–G05, A-1–A-7, D05–D31, H-public-GET review, PERF-12, D32–D37 + A17/A18). D-CLASS (D01–D30) COMPLETE; component render coverage now exists for ConsoleLayout, WindowFrame, GoNoGoPoll, MasterAlarmPanel, PassLutTable, StackedStripPanel. A-class now A01–A18 of A01–A40.
 
 ## Wave 11 (dispatched) — fleet parallelism + security/perf/docs
 First wave run by the FLEET (parallel subagents with disjoint file ownership)
@@ -613,3 +734,12 @@ Progress: 62/200 dispatched → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A1
 
 ## Gates log
 - (append per wave: tsc / vitest counts / entry KB / commit hash)
+- Wave 31 (2026-09-21, 8 members, serial gates): web `tsc -b` exit 0 · server
+  `tsc --noEmit` exit 0 · web vitest exit 0 **93 files / 1624 tests** (29.3 s;
+  baseline 87/1460 → +6 files / +164 tests, zero regressions, no physics flake) ·
+  server vitest `--no-file-parallelism` exit 0 **29 files / 347 tests** (49.0 s;
+  unchanged — no server work dispatched) · web `npm run build` exit 0 (7.34 s;
+  three-vendor 968.95 kB / react-vendor 192.16 kB, chunk-size warning is the known
+  lazy-chunk notice, preload-set gate unaffected). GREEN.
+  Note: the zero-jest-dom lead gate policy held across 6 independent suites — no
+  member pulled matcher augmentations into the tsc graph.

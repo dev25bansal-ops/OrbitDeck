@@ -1,0 +1,521 @@
+/**
+ * D36 (2026-09-30): MasterAlarmPanel COMPONENT (render) suite.
+ *
+ * The panel already has two PURE suites — alarmLogic.test.ts (the lamp/ack/T+
+ * derivation) and alarmAnnounce.test.ts (the announcement decision table).
+ * Neither can see markup, live regions, focus or interaction, so this file
+ * pins exactly that layer: which lamp face is lit/pulsed per severity and per
+ * ack state, what the sr-only G01 live region actually renders (presence,
+ * role, and the identity-diffed text), the ACK/MASTER controls' accessible
+ * names + keyboard reachability + what they call, the A04 MAJOR-M4 per-mount
+ * tone token and the A04 MINOR-m2 double-click guard, and the silent seed.
+ *
+ * Store policy: `state/twinStore.ts` is lead-owned and untouched. It is stubbed
+ * with a minimal pub/sub double (as the other store-coupled suites stub their
+ * service modules) so the REAL `useTwinAlarms()` slice hook — signature cache +
+ * F2 frame coalescing — still runs over it, and drives the panel from tests
+ * through the same subscribe/notify contract the app uses. `utils/mccTones` is
+ * stubbed too: no test here can reach WebAudio.
+ *
+ * Gate policy (house rule, see LaunchSequencer.test.tsx): ZERO jest-dom
+ * matchers — plain DOM assertions only (textContent / getAttribute /
+ * classList / disabled), so the file type-checks without matcher augmentations.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { AlarmItem } from '../../types/satellite';
+import { MasterAlarmPanel } from './MasterAlarmPanel';
+
+/**
+ * Hoisted test double for the twinStore alarm channel + the aural annunciator.
+ * `vi.hoisted` so the `vi.mock` factories below can close over it at mock
+ * registration time (a plain module-level const would be in TDZ there).
+ */
+const H = vi.hoisted(() => {
+  const snapshotListeners = new Set<(snap: { alarms: AlarmItem[] }) => void>();
+  const muteListeners = new Set<(muted: boolean) => void>();
+  const twinStore = {
+    alarms: [] as AlarmItem[],
+    getSnapshot: (): { alarms: AlarmItem[] } => ({ alarms: twinStore.alarms }),
+    subscribe: (listener: (snap: { alarms: AlarmItem[] }) => void): (() => void) => {
+      snapshotListeners.add(listener);
+      return () => {
+        snapshotListeners.delete(listener);
+      };
+    },
+    /** Same contract as the real store: commit, then notify every subscriber. */
+    setAlarms: (next: AlarmItem[]): void => {
+      twinStore.alarms = next;
+      const snap = twinStore.getSnapshot();
+      for (const listener of [...snapshotListeners]) listener(snap);
+    },
+    acknowledgeAlarm: vi.fn((_id: string): void => {}),
+  };
+  const mccTones = {
+    muted: false,
+    isMuted: (): boolean => mccTones.muted,
+    subscribe: (listener: (muted: boolean) => void): (() => void) => {
+      muteListeners.add(listener);
+      return () => {
+        muteListeners.delete(listener);
+      };
+    },
+    setMuted: (next: boolean): void => {
+      mccTones.muted = next;
+      for (const listener of [...muteListeners]) listener(next);
+    },
+    toggleMute: vi.fn((): boolean => {
+      mccTones.setMuted(!mccTones.muted);
+      return mccTones.muted;
+    }),
+    acquire: vi.fn((_owner: object, _tone: 'critical' | 'caution'): void => {}),
+    release: vi.fn((_owner: object, _tone?: 'critical' | 'caution'): void => {}),
+  };
+  const reset = (): void => {
+    twinStore.alarms = [];
+    snapshotListeners.clear();
+    muteListeners.clear();
+    twinStore.acknowledgeAlarm.mockReset();
+    mccTones.acquire.mockReset();
+    mccTones.release.mockReset();
+    mccTones.toggleMute.mockReset();
+    mccTones.muted = false;
+  };
+  return { twinStore, mccTones, reset };
+});
+
+vi.mock('../../state/twinStore', () => ({ twinStore: H.twinStore }));
+vi.mock('../../utils/mccTones', () => ({ mccTones: H.mccTones }));
+
+const BASE = 1_700_000_000_000; // fixed fake epoch — no wall-clock dependence
+
+const alarm = (over: Partial<AlarmItem>): AlarmItem => ({
+  id: 'A-1',
+  timestamp: BASE,
+  subsystem: 'eps',
+  component: 'BAT-1',
+  severity: 'warning',
+  title: 'Test alarm',
+  message: 'fixture',
+  acknowledged: false,
+  cleared: false,
+  ...over,
+});
+
+/**
+ * The real slice hook folds store notifications into one requestAnimationFrame
+ * pass (F2). jsdom's rAF is timer-driven and non-deterministic here, so rAF is
+ * stubbed to fire on a microtask — the same trick twinStoreHooks.test.ts uses —
+ * and every store write is awaited inside act() so exactly one flush lands.
+ */
+const pushAlarms = async (next: AlarmItem[]): Promise<void> => {
+  await act(async () => {
+    H.twinStore.setAlarms(next);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  });
+};
+
+/** Seed the board BEFORE mount (the panel's silent-adoption path). */
+const seed = (next: AlarmItem[]): void => {
+  H.twinStore.setAlarms(next);
+};
+
+const lamp = (testId: string): HTMLElement => screen.getByTestId(testId);
+const lampState = (testId: string): string | null => lamp(testId).getAttribute('data-lamp-state');
+const lampFace = (testId: string): Element => {
+  const face = lamp(testId).querySelector('span');
+  if (!face) throw new Error(`${testId}: lamp face is missing`);
+  return face;
+};
+const announcer = (): HTMLElement | null => screen.queryByTestId('alarm-announcer');
+const ackCalls = (): string[] =>
+  H.twinStore.acknowledgeAlarm.mock.calls.map((call) => String(call[0]));
+const tonesAcquired = (tone: 'critical' | 'caution'): object[] =>
+  H.mccTones.acquire.mock.calls.filter((call) => call[1] === tone).map((call) => call[0] as object);
+
+beforeEach(() => {
+  H.reset();
+  seed([]);
+  vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+    queueMicrotask(() => cb(0));
+    return 1;
+  });
+  vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  cleanup(); // unmount before the harness resets: no notify reaches a dead tree
+  H.reset();
+  vi.restoreAllMocks();
+});
+
+// ── lamps ────────────────────────────────────────────────────────────────────
+describe('lamp rendering per severity and ack state', () => {
+  it('a clean board: NOMINAL steady, red + amber dark, list reads ALL SYSTEMS NOMINAL', () => {
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-critical')).toBe('OFF');
+    expect(lampState('lamp-caution')).toBe('OFF');
+    expect(lampState('lamp-nominal')).toBe('STEADY');
+    expect(lampFace('lamp-nominal').classList.contains('bg-mcc-nominal')).toBe(true);
+    expect(lampFace('lamp-critical').classList.contains('bg-mcc-panel2')).toBe(true);
+    expect(screen.getByTestId('alarm-list').textContent).toContain('ALL SYSTEMS NOMINAL');
+  });
+
+  it('an unacknowledged critical flashes the red lamp (pulse on face and label)', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' })]);
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-critical')).toBe('FLASH');
+    expect(lampState('lamp-caution')).toBe('OFF');
+    expect(lampState('lamp-nominal')).toBe('OFF');
+    expect(lampFace('lamp-critical').classList.contains('bg-mcc-critical')).toBe(true);
+    expect(lampFace('lamp-critical').classList.contains('animate-pulse')).toBe(true);
+    expect(lamp('lamp-critical').textContent).toContain('CRITICAL');
+  });
+
+  it('the same alarm, once acknowledged, holds STEADY without pulsing', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical', acknowledged: true })]);
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-critical')).toBe('STEADY');
+    expect(lampFace('lamp-critical').classList.contains('bg-mcc-critical')).toBe(true);
+    expect(lampFace('lamp-critical').classList.contains('animate-pulse')).toBe(false);
+  });
+
+  it('a warning drives the amber CAUTION lamp only; emergency joins the red lamp', () => {
+    seed([alarm({ id: 'W-1', severity: 'warning', subsystem: 'adcs', title: 'RW warm' })]);
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-caution')).toBe('FLASH');
+    expect(lampFace('lamp-caution').classList.contains('bg-mcc-caution')).toBe(true);
+    expect(lampState('lamp-critical')).toBe('OFF');
+    cleanup();
+
+    seed([alarm({ id: 'E-1', severity: 'emergency', title: 'Tank overpressure' })]);
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-critical')).toBe('FLASH');
+    expect(lampState('lamp-caution')).toBe('OFF');
+  });
+
+  it('mixed classes light independently: acking one leaves the other flashing', async () => {
+    const crit = alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' });
+    const warn = alarm({ id: 'W-1', severity: 'warning', subsystem: 'thermal', title: 'Bay warm' });
+    seed([crit, warn]);
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-critical')).toBe('FLASH');
+    expect(lampState('lamp-caution')).toBe('FLASH');
+
+    await pushAlarms([{ ...crit, acknowledged: true }, warn]);
+    expect(lampState('lamp-critical')).toBe('STEADY');
+    expect(lampState('lamp-caution')).toBe('FLASH');
+    expect(lampState('lamp-nominal')).toBe('OFF');
+
+    await pushAlarms([{ ...crit, acknowledged: true }, { ...warn, acknowledged: true }]);
+    expect(lampState('lamp-critical')).toBe('STEADY');
+    expect(lampState('lamp-caution')).toBe('STEADY');
+    expect(lampState('lamp-nominal')).toBe('OFF');
+  });
+
+  it('lamps are role=img with a state-bearing accessible name (A04 MINOR-m6)', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical' })]);
+    render(<MasterAlarmPanel />);
+    expect(lamp('lamp-critical').getAttribute('role')).toBe('img');
+    expect(lamp('lamp-critical').getAttribute('aria-label')).toBe('CRITICAL lamp flash');
+    expect(lamp('lamp-caution').getAttribute('aria-label')).toBe('CAUTION lamp off');
+    expect(lamp('lamp-nominal').getAttribute('aria-label')).toBe('NOMINAL lamp off');
+  });
+});
+
+// ── master escalation ────────────────────────────────────────────────────────
+describe('master escalation and the control row', () => {
+  it('MASTER ALARM pulses and both ack controls are live only while something is unacked', async () => {
+    const crit = alarm({ id: 'C-1', severity: 'critical' });
+    seed([crit]);
+    render(<MasterAlarmPanel />);
+    const master = screen.getByTestId('master-alarm-btn');
+    expect((master as HTMLButtonElement).disabled).toBe(false);
+    expect(master.classList.contains('animate-pulse')).toBe(true);
+    expect((screen.getByTestId('ack-btn') as HTMLButtonElement).disabled).toBe(false);
+
+    await pushAlarms([{ ...crit, acknowledged: true }]);
+    expect((master as HTMLButtonElement).disabled).toBe(true);
+    expect(master.classList.contains('animate-pulse')).toBe(false);
+    expect((screen.getByTestId('ack-btn') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a nominal board cannot be “acked”: the disabled controls call nothing', () => {
+    render(<MasterAlarmPanel />);
+    fireEvent.click(screen.getByTestId('master-alarm-btn'));
+    fireEvent.click(screen.getByTestId('ack-btn'));
+    expect(H.twinStore.acknowledgeAlarm).not.toHaveBeenCalled();
+  });
+
+  it('forwards className to the labelled section wrapper', () => {
+    render(<MasterAlarmPanel className="h-64 w-[420px]" />);
+    const section = screen.getByTestId('master-alarm-panel');
+    expect(section.classList.contains('h-64')).toBe(true);
+    expect(section.classList.contains('w-[420px]')).toBe(true);
+    expect(section.getAttribute('aria-label')).toBe('Master alarm and annunciator panel');
+  });
+});
+
+// ── alarm list rows ──────────────────────────────────────────────────────────
+describe('alarm list rows', () => {
+  it('renders active alarms newest-first with per-severity chips and T+ against the first alarm', () => {
+    seed([
+      alarm({ id: 'OLD', timestamp: BASE, severity: 'warning', subsystem: 'adcs', title: 'RW warm' }),
+      alarm({ id: 'MID', timestamp: BASE + 65_000, severity: 'critical', subsystem: 'eps', title: 'Bus undervoltage' }),
+      alarm({ id: 'NEW', timestamp: BASE + 3_600_000, severity: 'emergency', subsystem: 'propulsion', title: 'Tank overpressure' }),
+    ]);
+    render(<MasterAlarmPanel />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.length).toBe(3);
+    expect(rows[0]!.textContent).toContain('Tank overpressure');
+    expect(rows[0]!.textContent).toContain('EMRG');
+    expect(rows[0]!.textContent).toContain('T+01:00:00');
+    expect(rows[1]!.textContent).toContain('CRIT');
+    expect(rows[1]!.textContent).toContain('T+00:01:05');
+    expect(rows[2]!.textContent).toContain('CAUT');
+    expect(rows[2]!.textContent).toContain('T+00:00:00');
+    expect(rows[2]!.textContent).toContain('[adcs]'); // `uppercase` is CSS-only
+  });
+
+  it('an acknowledged row drops its ACK button for a static ACK marker', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical', acknowledged: true, title: 'Bus undervoltage' })]);
+    render(<MasterAlarmPanel />);
+    expect(screen.queryByRole('button', { name: 'Acknowledge Bus undervoltage' })).toBeNull();
+    expect(screen.getByRole('listitem').textContent).toContain('ACK');
+  });
+
+  it('the list is a polite live log with an accessible name', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical' })]);
+    render(<MasterAlarmPanel />);
+    const list = screen.getByTestId('alarm-list');
+    expect(list.getAttribute('role')).toBe('log');
+    expect(list.getAttribute('aria-live')).toBe('polite');
+    expect(list.getAttribute('aria-label')).toBe('Active alarm list');
+  });
+
+  it('BUG-1: the scrollable alarm log is not keyboard-focusable (no tabindex on an overflow region)', () => {
+    // Pinned AS-IS, not fixed: the log is `max-h-44 overflow-y-auto`, so a long
+    // board scrolls by pointer only — a keyboard/AT user cannot reach rows below
+    // the fold (axe rule scrollable-region-focusable, WCAG 2.1.1). Every other
+    // G01/A04 a11y affordance in this panel is present; this one is missing.
+    seed([alarm({ id: 'C-1', severity: 'critical' })]);
+    render(<MasterAlarmPanel />);
+    expect(screen.getByTestId('alarm-list').getAttribute('tabindex')).toBe(null);
+  });
+});
+
+// ── G01 sr-only live region ──────────────────────────────────────────────────
+describe('G01 live region: raise / ack-order announcements', () => {
+  it('does not announce on first render — a mounted board is adopted silently', () => {
+    seed([
+      alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' }),
+      alarm({ id: 'W-1', severity: 'warning', title: 'Bay warm' }),
+    ]);
+    render(<MasterAlarmPanel />);
+    expect(announcer()).toBeNull();
+  });
+
+  it('a new critical is spoken assertively (role=alert) in the sr-only region', async () => {
+    render(<MasterAlarmPanel />);
+    await pushAlarms([alarm({ id: 'C-1', severity: 'critical', subsystem: 'eps', title: 'Bus undervoltage' })]);
+    const region = announcer();
+    expect(region).not.toBeNull();
+    expect(region!.getAttribute('role')).toBe('alert');
+    expect(region!.classList.contains('sr-only')).toBe(true);
+    expect(region!.textContent).toBe('Critical alarm: Bus undervoltage (EPS)');
+  });
+
+  it('a caution-only raise is polite (role=status)', async () => {
+    render(<MasterAlarmPanel />);
+    await pushAlarms([alarm({ id: 'W-1', severity: 'warning', subsystem: 'thermal', title: 'Bay warm' })]);
+    const region = announcer();
+    expect(region!.getAttribute('role')).toBe('status');
+    expect(region!.textContent).toBe('Caution alarm: Bay warm (THERMAL)');
+  });
+
+  it('identity diffing: only the unseen alarm is spoken, and a silent commit replays nothing', async () => {
+    const c1 = alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' });
+    const w1 = alarm({ id: 'W-1', severity: 'warning', subsystem: 'adcs', title: 'Bay warm' });
+    seed([c1]);
+    render(<MasterAlarmPanel />); // seeded: C-1 is already “spoken”
+    expect(announcer()).toBeNull();
+
+    await pushAlarms([c1, w1]);
+    const region = announcer();
+    expect(region!.textContent).toBe('Caution alarm: Bay warm (ADCS)');
+    expect(region!.textContent).not.toContain('Bus undervoltage');
+
+    // Store catches up on the ack: a real commit, no new identity, no state
+    // transition → announcement must NOT be re-issued (no replay storm).
+    await pushAlarms([c1, { ...w1, acknowledged: true }]);
+    expect(announcer()!.textContent).toBe('Caution alarm: Bay warm (ADCS)');
+  });
+
+  it('returning to nominal is spoken politely', async () => {
+    const c1 = alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' });
+    seed([c1]);
+    render(<MasterAlarmPanel />);
+    await pushAlarms([{ ...c1, cleared: true }]);
+    const region = announcer();
+    expect(region!.getAttribute('role')).toBe('status');
+    expect(region!.textContent).toBe('All systems nominal.');
+    expect(lampState('lamp-nominal')).toBe('STEADY');
+  });
+
+  it('master escalation without a new identity is its own assertive phrase', async () => {
+    const c1 = alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' });
+    render(<MasterAlarmPanel />);
+    await pushAlarms([c1]); // fresh id → raise phrase
+    expect(announcer()!.textContent).toBe('Critical alarm: Bus undervoltage (EPS)');
+
+    await pushAlarms([{ ...c1, acknowledged: true }]); // FLASH → STEADY: silent
+    expect(announcer()!.textContent).toBe('Critical alarm: Bus undervoltage (EPS)');
+
+    await pushAlarms([c1]); // STEADY → FLASH, identity already spoken
+    expect(announcer()!.getAttribute('role')).toBe('alert');
+    expect(announcer()!.textContent).toBe('Master alarm: unacknowledged alert.');
+  });
+
+  it('BUG-2: the announcer is never emptied, so a resolved raise keeps living in an alert region', async () => {
+    // Pinned AS-IS, not fixed: the effect only ever SETS the announcement
+    // (`if (msg) setAnnouncement(msg)`), so after the alarm it describes is
+    // acknowledged the visually-hidden node still reads role="alert" with the
+    // stale “Critical alarm: …” sentence. An AT user navigating the region is
+    // told an active emergency exists when the board is now quiet-but-steady.
+    const c1 = alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' });
+    render(<MasterAlarmPanel />);
+    await pushAlarms([c1]);
+    await pushAlarms([{ ...c1, acknowledged: true }]);
+    const region = announcer();
+    expect(region).not.toBeNull();
+    expect(region!.getAttribute('role')).toBe('alert');
+    expect(region!.textContent).toBe('Critical alarm: Bus undervoltage (EPS)');
+  });
+});
+
+// ── ACK controls ─────────────────────────────────────────────────────────────
+describe('acknowledgment controls', () => {
+  it('every ack control is a keyboard-reachable native button with an accessible name', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' })]);
+    render(<MasterAlarmPanel />);
+    const rowAck = screen.getByRole('button', { name: 'Acknowledge Bus undervoltage' });
+    const next = screen.getByRole('button', {
+      name: 'Acknowledge next alarm (highest severity, oldest first)',
+    });
+    const all = screen.getByRole('button', {
+      name: 'Master alarm: acknowledge all and silence tones',
+    });
+    expect(rowAck.tagName).toBe('BUTTON');
+    expect(rowAck.getAttribute('type')).toBe('button');
+    expect(rowAck.getAttribute('tabindex')).toBe(null); // native tab order
+    rowAck.focus();
+    expect(document.activeElement).toBe(rowAck);
+    next.focus();
+    expect(document.activeElement).toBe(next);
+    all.focus();
+    expect(document.activeElement).toBe(all);
+  });
+
+  it('ACK (next) takes the highest severity, oldest first — one id per press', () => {
+    seed([
+      alarm({ id: 'W-1', timestamp: BASE, severity: 'warning', title: 'RW warm' }),
+      alarm({ id: 'C-2', timestamp: BASE + 100_000, severity: 'critical', title: 'Bus 2' }),
+      alarm({ id: 'C-1', timestamp: BASE + 50_000, severity: 'critical', title: 'Bus 1' }),
+    ]);
+    render(<MasterAlarmPanel />);
+    fireEvent.click(screen.getByTestId('ack-btn'));
+    expect(ackCalls()).toEqual(['C-1']);
+    expect(H.twinStore.acknowledgeAlarm).toHaveBeenCalledTimes(1);
+  });
+
+  it('MASTER ALARM acks every unacked alarm once, most urgent first', () => {
+    seed([
+      alarm({ id: 'W-1', timestamp: BASE, severity: 'warning', title: 'RW warm' }),
+      alarm({ id: 'E-1', timestamp: BASE + 10_000, severity: 'emergency', title: 'Tank' }),
+      alarm({ id: 'C-1', timestamp: BASE + 50_000, severity: 'critical', title: 'Bus 1' }),
+    ]);
+    render(<MasterAlarmPanel />);
+    fireEvent.click(screen.getByTestId('master-alarm-btn'));
+    expect(ackCalls()).toEqual(['E-1', 'C-1', 'W-1']);
+  });
+
+  it('row ACK acknowledges exactly that row’s alarm', () => {
+    seed([
+      alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' }),
+      alarm({ id: 'W-1', severity: 'warning', subsystem: 'adcs', title: 'Bay warm' }),
+    ]);
+    render(<MasterAlarmPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge Bay warm' }));
+    expect(ackCalls()).toEqual(['W-1']);
+  });
+
+  it('A04 MINOR-m2: a double press cannot re-target one alarm, and the hold clears once the store catches up', async () => {
+    const c1 = alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' });
+    seed([c1]);
+    render(<MasterAlarmPanel />);
+    const rowAck = screen.getByRole('button', { name: 'Acknowledge Bus undervoltage' });
+    fireEvent.click(rowAck);
+    fireEvent.click(rowAck); // twinStore's ack is an async worker RPC — still unacked
+    expect(ackCalls()).toEqual(['C-1']);
+
+    fireEvent.click(screen.getByTestId('master-alarm-btn')); // silence-all sees it pending
+    expect(ackCalls()).toEqual(['C-1']);
+
+    await pushAlarms([{ ...c1, acknowledged: true }]); // snapshot reflects it → id dropped
+    await pushAlarms([c1]); // and the alarm comes back unacked
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge Bus undervoltage' }));
+    expect(ackCalls()).toEqual(['C-1', 'C-1']);
+  });
+});
+
+// ── aural annunciator wiring ────────────────────────────────────────────────
+describe('aural annunciator wiring (mccTones stub)', () => {
+  it('unacked counts acquire their tone; acking releases it', async () => {
+    const crit = alarm({ id: 'C-1', severity: 'critical' });
+    const warn = alarm({ id: 'W-1', severity: 'warning' });
+    seed([crit, warn]);
+    render(<MasterAlarmPanel />);
+    expect(tonesAcquired('critical').length).toBe(1);
+    expect(tonesAcquired('caution').length).toBe(1);
+
+    await pushAlarms([{ ...crit, acknowledged: true }, warn]);
+    const released = H.mccTones.release.mock.calls.filter((call) => call[1] === 'critical');
+    expect(released.length).toBe(1);
+    expect(H.mccTones.release.mock.calls.some((call) => call[1] === 'caution')).toBe(false);
+  });
+
+  it('each mount owns its own tone token and releases only itself (A04 MAJOR-M4)', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical' })]);
+    const first = render(<MasterAlarmPanel />);
+    render(<MasterAlarmPanel />);
+    const owners = tonesAcquired('critical');
+    expect(owners.length).toBe(2);
+    expect(owners[0]).not.toBe(owners[1]);
+
+    act(() => first.unmount());
+    const blanket = H.mccTones.release.mock.calls.filter((call) => call.length === 1);
+    expect(blanket.length).toBe(1);
+    expect(blanket[0]![0]).toBe(owners[0]); // the sibling's interest survives
+  });
+
+  it('the mute button mirrors the singleton and re-runs the tone effect on a flip', () => {
+    seed([alarm({ id: 'C-1', severity: 'critical' })]);
+    render(<MasterAlarmPanel />);
+    const bell = screen.getByTestId('mute-bell-btn');
+    expect(bell.getAttribute('aria-label')).toBe('Mute aural annunciator');
+    expect(bell.getAttribute('title')).toBe('Bells ON');
+
+    fireEvent.click(bell);
+    expect(H.mccTones.toggleMute).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('mute-bell-btn').getAttribute('aria-label')).toBe(
+      'Unmute aural annunciator',
+    );
+    expect(screen.getByTestId('mute-bell-btn').getAttribute('title')).toBe('Bells OFF');
+
+    // `muted` is in the tone effect's deps: a still-unacked board re-declares
+    // its tones so the unmute path has live consumers to re-arm.
+    expect(tonesAcquired('critical').length).toBe(2);
+  });
+});
