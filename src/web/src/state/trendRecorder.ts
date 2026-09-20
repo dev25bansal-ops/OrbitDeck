@@ -32,7 +32,8 @@
  *    store-side wiring later.
  */
 import type { SatelliteState } from '../types/satellite';
-import type { StripSample } from '../components/mcc/stripMath';
+import type { StripSample } from '../types/channels';
+import { CHANNEL_EXTRACTORS } from '../data/channelCatalog';
 
 // ── configuration ────────────────────────────────────────────────────────────
 
@@ -53,21 +54,56 @@ export const TREND_CHANNEL_IDS: readonly string[] = [
 export const TREND_RING_CAP = 1800;
 
 /**
- * channel id → value extraction, replicated from ConsoleLayout's
- * CHANNEL_EXTRACTORS subset (ConsoleLayout is not importable here — the
- * recorder must stay store-layout-agnostic).
+ * C10 (2026-09-19): maximum number of simultaneously overlaid trend traces
+ * (1 primary + up to 3 secondary comparison channels).
  */
-const EXTRACTORS: Readonly<Record<string, (s: SatelliteState) => number | null>> = {
-  'eps-bus-v': (s) => s.battery.busVoltageV,
-  'eps-soc': (s) => s.battery.stateOfChargePct,
-  'eps-batt-t': (s) => s.battery.cells[0]?.temperatureC ?? null,
-  'gnc-rate-x': (s) => s.attitude.ratesDegS[0],
-  'gnc-rw2-current': (s) => s.reactionWheels.find((w) => w.id === 2)?.currentDrawAmps ?? null,
-  'ttc-rx': (s) => s.rf.rxSignalDbm,
-  'ttc-snr': (s) => s.rf.snrDb,
-  'flt-alt': (s) => s.altitudeKm,
-  'flt-kp': (s) => s.spaceWeather.kpIndex,
-};
+export const TREND_TRACE_CAP = 4;
+
+/**
+ * C10: pure multi-select toggle for the trend recorder's channel chips.
+ *
+ * `selected` is an ORDERED list — the LAST element is the primary channel
+ * (the one that owns the strip's y-axis and stats readout); earlier elements
+ * are secondary overlay traces. Clicking a chip:
+ *  - already selected → removes it (primary falls to the last remaining);
+ *    the ONLY remaining trace cannot be removed (recorder always shows ≥1),
+ *  - not selected → appended as the new primary, unless the trace cap is
+ *    already reached, in which case the request is REJECTED (unchanged
+ *    selection, `rejected: true` — the UI surfaces a toast).
+ *
+ * Pure: never mutates the input; returns a fresh array.
+ */
+export interface ToggleChannelResult {
+  /** The (possibly unchanged) ordered selection, primary last. */
+  selected: string[];
+  /** True when the toggle was rejected because the trace cap was reached. */
+  rejected: boolean;
+}
+
+export function toggleChannel(
+  selected: readonly string[],
+  id: string,
+  cap: number = TREND_TRACE_CAP,
+): ToggleChannelResult {
+  if (selected.includes(id)) {
+    // The last remaining trace is pinned — the recorder never shows zero.
+    if (selected.length === 1) return { selected: [...selected], rejected: false };
+    return { selected: selected.filter((c) => c !== id), rejected: false };
+  }
+  if (selected.length >= Math.max(1, cap)) {
+    return { selected: [...selected], rejected: true };
+  }
+  return { selected: [...selected, id], rejected: false };
+}
+
+/**
+ * channel id → value extraction. This used to be a documented REPLICA of
+ * ConsoleLayout's CHANNEL_EXTRACTORS subset (the recorder could not import
+ * from a component file). The catalog — definition AND extraction — now
+ * lives in data/channelCatalog.ts, so both surfaces resolve channels through
+ * the same map and can never drift again.
+ */
+const EXTRACTORS = CHANNEL_EXTRACTORS;
 
 // ── pure core: ring buffer ───────────────────────────────────────────────────
 

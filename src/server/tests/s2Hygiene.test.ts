@@ -81,7 +81,7 @@ afterAll(() => {
 function mintToken(operatorId: string, role: 'instructor' | 'trainee' | 'observer' = 'trainee'): string {
   const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
   const algo = HAS_RS256 ? 'RS256' : 'HS256';
-  return jwt.sign({ operatorId, role, callsign: 'S2-T' }, key, { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m' });
+  return jwt.sign({ operatorId, role, callsign: 'S2-T' }, key, { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m', issuer: 'orbitdeck-server', audience: 'orbitdeck-client' });
 }
 
 function weightUpdate(body: Record<string, unknown>, operatorId = 'FC-S2-ML'): Promise<import('supertest').Response> {
@@ -247,7 +247,7 @@ describe('S2: Redis Set serialization (journalReaders round-trip)', () => {
 describe('S2: AAR ownership scoping', () => {
   function aarFixture(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
-      id: 'AAR-S2-001',
+      id: 'AAR-S2-001', // server ignores this and mints a UUID
       scenarioId: 'SCN-ADCS-01',
       durationSeconds: 600,
       stepsCompleted: 5,
@@ -268,36 +268,48 @@ describe('S2: AAR ownership scoping', () => {
     expect(envelope.record.ownerOperatorId).toBe('FC-S2-OWNER-A');
   });
 
+  it('server-assigned id ignores client-supplied id (crypto UUID)', async () => {
+    const post = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`)
+      .send(aarFixture({ id: 'AAR-CLIENT-SHOULD-BE-IGNORED' }));
+    expect(post.status).toBe(201);
+    // Server mints its own UUID; the client-supplied id is not used.
+    expect(post.body.id).not.toBe('AAR-CLIENT-SHOULD-BE-IGNORED');
+    // Verify it looks like a UUID (8-4-4-4-12 hex).
+    expect(post.body.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  });
+
   it('GET /api/aar returns only the caller\'s records (cross-user list is empty)', async () => {
-    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`)
-      .send(aarFixture({ id: 'AAR-S2-A1' }));
+    const postA = await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`)
+      .send(aarFixture());
     await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-B')}`)
-      .send(aarFixture({ id: 'AAR-S2-B1' }));
+      .send(aarFixture());
 
     const listA = await request(app).get('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`);
     expect(listA.status).toBe(200);
-    const ids = (listA.body.aars as Array<{ id: string }>).map((a) => a.id);
-    expect(ids).toContain('AAR-S2-A1');
-    expect(ids).not.toContain('AAR-S2-B1');
+    const ids = (listA.body.aars as Array<{ record: { id: string } }>).map((a) => a.record.id);
+    expect(ids).toContain(postA.body.id);
     expect(listA.body.returned).toBe(1);
   });
 
   it('GET /api/aar/:id for another operator\'s record is 404 (existence not disclosed)', async () => {
-    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-B')}`)
-      .send(aarFixture({ id: 'AAR-S2-B2' }));
+    const postB = await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-B')}`)
+      .send(aarFixture());
+    const serverId = postB.body.id as string;
 
-    const cross = await request(app).get('/api/aar/AAR-S2-B2').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`);
+    const cross = await request(app).get(`/api/aar/${serverId}`).set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`);
     expect(cross.status).toBe(404);
 
-    const own = await request(app).get('/api/aar/AAR-S2-B2').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-B')}`);
+    const own = await request(app).get(`/api/aar/${serverId}`).set('authorization', `Bearer ${mintToken('FC-S2-OWNER-B')}`);
     expect(own.status).toBe(200);
     expect(own.body.record.ownerOperatorId).toBe('FC-S2-OWNER-B');
   });
 
   it('GET /api/aar/:id/verify for another operator\'s record is 404 too', async () => {
-    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-B')}`)
-      .send(aarFixture({ id: 'AAR-S2-B3' }));
-    const cross = await request(app).get('/api/aar/AAR-S2-B3/verify').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`);
+    const postB = await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('FC-S2-OWNER-B')}`)
+      .send(aarFixture());
+    const cross = await request(app).get(`/api/aar/${postB.body.id}/verify`).set('authorization', `Bearer ${mintToken('FC-S2-OWNER-A')}`);
     expect(cross.status).toBe(404);
   });
 });

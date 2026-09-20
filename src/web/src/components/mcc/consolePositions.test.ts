@@ -12,16 +12,26 @@ import { describe, expect, it } from 'vitest';
 import {
   CHANNEL_CATALOG,
   CONSOLE_POSITIONS,
+  CONSOLE_POSITION_IDS,
   getChannel,
   getConsolePosition,
+  isConsolePositionId,
   type ConsolePositionId,
 } from './consolePositions';
+import { SEAT_ORDER } from './seatOccupancy';
 
-const EXPECTED_IDS: ConsolePositionId[] = ['FLIGHT', 'GNC', 'EPS', 'TTC', 'COMMS', 'SCIENCE'];
+const EXPECTED_IDS: ConsolePositionId[] = [...CONSOLE_POSITION_IDS];
 
 describe('console roster', () => {
   it('ships exactly the six flight positions', () => {
     expect(CONSOLE_POSITIONS.map((p) => p.id).sort()).toEqual([...EXPECTED_IDS].sort());
+  });
+
+  it('roster ids and CONSOLE_POSITIONS derive from the same single source', () => {
+    // Both artifacts are generated from CONSOLE_POSITION_IDS; this fails
+    // loudly if anyone hard-codes a parallel list again.
+    expect(CONSOLE_POSITIONS.map((p) => p.id)).toEqual([...EXPECTED_IDS]);
+    expect([...SEAT_ORDER]).toEqual([...EXPECTED_IDS]);
   });
 
   it('every position id is unique', () => {
@@ -60,6 +70,27 @@ describe('getConsolePosition', () => {
     expect(getConsolePosition('CAPCOM')).toBeUndefined();
     expect(getConsolePosition('')).toBeUndefined();
     expect(getConsolePosition('flight')).toBeUndefined(); // case-sensitive
+  });
+});
+
+describe('isConsolePositionId', () => {
+  it('accepts exactly the roster ids (case-sensitive)', () => {
+    for (const id of CONSOLE_POSITION_IDS) {
+      expect(isConsolePositionId(id), id).toBe(true);
+    }
+    expect(isConsolePositionId('flight')).toBe(false); // canonical ids are upper-case
+    expect(isConsolePositionId('CAPCOM')).toBe(false);
+    expect(isConsolePositionId('')).toBe(false);
+  });
+
+  it('narrows the type', () => {
+    const raw: string = 'EPS';
+    if (isConsolePositionId(raw)) {
+      const typed: ConsolePositionId = raw; // compile-proved narrowing
+      expect(typed).toBe('EPS');
+    } else {
+      expect.unreachable('roster id must narrow');
+    }
   });
 });
 

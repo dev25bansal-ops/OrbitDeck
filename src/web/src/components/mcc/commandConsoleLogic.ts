@@ -432,3 +432,42 @@ export function parseCommandSnippet(snippet: string): ParsedSnippet {
   }
   return { name, params, isQueryOnly };
 }
+
+// ── C07: command echo on the 3D twin (visual TC confirmation) ──────────────
+
+/**
+ * DOM bridge event name — the same CustomEvent pattern the viewer already
+ * uses for 'orbitdeck-voice-command'. The telecommand console dispatches
+ * this when an uplink is CONFIRMED executed; the 3D twin's CommandEchoLayer
+ * listens and flashes a visual confirmation on the spacecraft model.
+ */
+export const COMMAND_ECHO_EVENT = 'orbitdeck-command-echo';
+
+/** Event payload: which command flew, when (mission ms) and the ACK text. */
+export interface CommandEchoDetail {
+  command: string;
+  tMs: number;
+  message: string;
+}
+
+/**
+ * Pure gate: ONLY a confirmed-OK uplink with a canonical command name
+ * echoes on the twin. REJECT/ERR lines (or a missing command) return null —
+ * the model must never celebrate a command that did not go.
+ */
+export function commandEchoDetail(
+  outcome: CommandOutcome,
+  command: string | undefined,
+  tMs: number,
+  message: string,
+): CommandEchoDetail | null {
+  if (outcome !== 'OK' || !command) return null;
+  return { command, tMs, message };
+}
+
+/** Dispatch the echo event; no-op outside a DOM environment or on null. */
+export function emitCommandEcho(detail: CommandEchoDetail | null): void {
+  if (!detail) return;
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent<CommandEchoDetail>(COMMAND_ECHO_EVENT, { detail }));
+}

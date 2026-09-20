@@ -71,9 +71,11 @@ import {
 import { useMissionClock } from '../../hooks/useMissionClock';
 import {
   appendLog,
+  commandEchoDetail,
   consoleAccess,
   cycleCompletionIndex,
   decideUplinkRoute,
+  emitCommandEcho,
   filterCompletions,
   formatTplus,
   GATEWAY_ACK_WINDOW_MS,
@@ -287,6 +289,8 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
           sendTelecommand(roomId, commandName, parsed.params ?? {});
         });
         pushEntry({ tMs, raw, outcome: result.outcome, message: result.message });
+        // C07: a ROOM-ACK'd uplink visually confirms on the 3D twin.
+        emitCommandEcho(commandEchoDetail(result.outcome, commandName, tMs, result.message));
       } else {
         const res = await twinStore.executeCommand(parsed.command, parsed.params ?? {});
         pushEntry({
@@ -295,6 +299,10 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
           outcome: res.success ? 'OK' : 'REJECT',
           message: res.message || (res.success ? 'ACK' : 'CMD REJ'),
         });
+        // C07: only a twin-confirmed OK echoes — a CMD REJ never flashes.
+        emitCommandEcho(
+          commandEchoDetail(res.success ? 'OK' : 'REJECT', parsed.command, tMs, res.message ?? 'ACK'),
+        );
       }
     } catch (e) {
       pushEntry({

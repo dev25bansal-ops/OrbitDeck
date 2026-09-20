@@ -57,14 +57,16 @@ the cached `CanvasTexture`. The generators and their cache keys are:
 | `getEarthNightLights` | `earth_night_v2_metros` |
 | `getEarthClouds` | `earth_clouds_v1` |
 | `getMLINormalMap` | `mli_normal_v4` |
-| `getSpaceEnvironmentMap(renderer)` | `space_env_pmrem` (separate `envCache`) |
+| `getSpaceEnvironmentMap(renderer)` | per-renderer `envCache` WeakMap (PMREM RTs are context-bound) |
 | `getSunGlareTexture` | `sun_glare_lens_v2` |
 | `getKaptonBrushedAnisotropic(w, h)` | keyed by dimensions |
 | `getSolarCellAntiReflective(w, h)` | keyed by dimensions |
 | `getThermalColor(tempC)` / `getThermalColorFromString(...)` | pure helpers (no cache) |
 
 The IBL environment map uses its own `envCache` because it is a
-`THREE.WebGLRenderTarget` texture, not a `CanvasTexture`.
+`THREE.WebGLRenderTarget` texture, not a `CanvasTexture` — and because such
+a texture is bound to the WebGL context that created it, the cache is keyed
+by the renderer (WeakMap), not by a string.
 
 ## GPU Capability Gating
 

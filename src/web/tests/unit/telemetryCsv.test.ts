@@ -5,8 +5,8 @@ import {
   pickTelemetryCsvSource,
   buildRingCsvRow,
   buildHistoryCsvRow,
-} from '../../src/App';
-import type { TelemetrySnapshot } from '../../src/components/replay/TelemetryReplayBar';
+} from '../../src/services/telemetryExport';
+import type { TelemetrySnapshot } from '../../src/types/replay';
 
 // WEB-B22: the CSV exporter keeps two telemetry sources (10 Hz ring @600 frames
 // = 60 s, 1 Hz history @120 entries = 120 s) and must emit ONE unified

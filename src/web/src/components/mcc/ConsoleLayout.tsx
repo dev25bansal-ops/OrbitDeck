@@ -25,8 +25,9 @@
  */
 import React, { useMemo, useState } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
-import type { TelemetrySnapshot } from '../replay/TelemetryReplayBar';
+import type { TelemetrySnapshot } from '../../types/replay';
 import type { SatelliteState } from '../../types/satellite';
+import { CHANNEL_EXTRACTORS } from '../../data/channelCatalog';
 import { twinStore } from '../../state/twinStore';
 import {
   useTwinAlarms,
@@ -52,6 +53,7 @@ import { PassLutTable } from './PassLutTable';
 import { GROUND_STATIONS } from '../../data/groundStations';
 import { computePasses, type GroundTrackSample } from '../../utils/passLut';
 import { deriveTrackSamples } from '../../utils/mccTrack';
+import { selectKp, useTelemetryStore } from '../../state/telemetryStore';
 const TelemetryDashboard = React.lazy(() =>
   import('../console/TelemetryDashboard').then((m) => ({ default: m.TelemetryDashboard })),
 );
@@ -62,55 +64,10 @@ const SpaceWeatherHUDModal = React.lazy(() =>
   import('../spaceweather/SpaceWeatherHUDModal').then((m) => ({ default: m.SpaceWeatherHUDModal })),
 );
 
-// ── channel id → SatelliteState extraction (1 Hz history frames) ────────────
-// Absent ids are NOT telemetered on the twin: their strips render NO DATA.
-type ChannelExtractor = (s: SatelliteState) => number | null;
-
-const rw = (s: SatelliteState, id: number) => s.reactionWheels.find((w) => w.id === id);
-
-const CHANNEL_EXTRACTORS: Readonly<Record<string, ChannelExtractor>> = {
-  // GNC
-  'gnc-roll': (s) => s.attitude.rollDeg,
-  'gnc-pitch': (s) => s.attitude.pitchDeg,
-  'gnc-yaw': (s) => s.attitude.yawDeg,
-  'gnc-rate-x': (s) => s.attitude.ratesDegS[0],
-  'gnc-rw1-speed': (s) => rw(s, 1)?.speedRpm ?? null,
-  'gnc-rw2-speed': (s) => rw(s, 2)?.speedRpm ?? null,
-  'gnc-rw3-speed': (s) => rw(s, 3)?.speedRpm ?? null,
-  'gnc-rw4-speed': (s) => rw(s, 4)?.speedRpm ?? null,
-  'gnc-rw2-current': (s) => rw(s, 2)?.currentDrawAmps ?? null,
-  'gnc-st1-lock': (s) => {
-    const st = s.starTrackers.find((t) => t.id === 1);
-    return st ? (st.locked ? 1 : 0) : null;
-  },
-  // EPS
-  'eps-bus-v': (s) => s.battery.busVoltageV,
-  'eps-soc': (s) => s.battery.stateOfChargePct,
-  'eps-load-i': (s) => s.battery.totalCurrentAmps,
-  'eps-net-p': (s) => s.battery.netPowerWatts,
-  'eps-sa-cur-p': (s) => s.solarArrays.find((a) => a.panel === 'Port')?.currentAmps ?? null,
-  'eps-sa-cur-s': (s) => s.solarArrays.find((a) => a.panel === 'Starboard')?.currentAmps ?? null,
-  'eps-batt-t': (s) => s.battery.cells[0]?.temperatureC ?? null,
-  // TTC
-  'ttc-rx': (s) => s.rf.rxSignalDbm,
-  'ttc-snr': (s) => s.rf.snrDb,
-  'ttc-dl-rate': (s) => s.rf.downlinkDataRateKbps,
-  'ttc-lock': (s) => (s.rf.carrierLock ? 1 : 0),
-  'ttc-doppler': (s) => s.rf.dopplerShiftHz,
-  // COMMS
-  'comms-tx': (s) => s.rf.txPowerDbm,
-  'comms-ul-rate': (s) => s.rf.uplinkDataRateKbps,
-  'comms-ber': (s) => s.rf.bitErrorRate,
-  'comms-freq': (s) => s.rf.frequencyMhz,
-  // FLIGHT
-  'flt-alt': (s) => s.altitudeKm,
-  'flt-vel': (s) => s.velocityKmS,
-  'flt-health': (s) => s.globalHealth,
-  'flt-kp': (s) => s.spaceWeather.kpIndex,
-  // SCIENCE — sci-cam-current / sci-data-rate / sci-nadir-error are
-  // deliberately absent: payload harness is not on the telemetry map yet.
-  'sci-bay-temp': (s) => s.thermalNodes[0]?.temperatureC ?? null,
-};
+// ── channel id → SatelliteState extraction ──────────────────────────────────
+// Canonical map lives in data/channelCatalog.ts (shared with the trend
+// recorder). Absent ids are NOT telemetered on the twin: their strips render
+// NO DATA.
 
 /** 1 Hz presentation history as a signature-cached slice. useTwinReplay is
  *  NOT usable here: its signature is length-based, so once the store caps
@@ -175,7 +132,7 @@ const NoDataStrip: React.FC<{ def: ChannelDef }> = ({ def }) => (
       className="h-24 flex items-center justify-center border border-dashed border-mcc-line rounded-sm bg-mcc-void"
     >
       <span className="text-[10px] font-mono tracking-widest text-mcc-caution">
-        NO DATA / CHANNEL NOT TELEMETRED
+        NO DATA / CHANNEL NOT TELEMETERED
       </span>
     </div>
   </div>
@@ -327,6 +284,17 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
     () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm || 550 }),
     [samples, state.altitudeKm],
   );
+  // C09: Kp storm watch — live reading from the telemetry store (server NOAA
+  // SWPC proxy). kpReading omitted => overlay hidden entirely (quiet default).
+  const kp = useTelemetryStore(selectKp);
+  const kpReading = React.useMemo(() => {
+    if (kp == null) return undefined;
+    return {
+      kp: kp.latest?.kp ?? null,
+      timestampMs: kp.latest?.timestamp ? Date.parse(kp.latest.timestamp) : null,
+      fetchedAtMs: kp.fetchedAt ? Date.parse(kp.fetchedAt) : null,
+    };
+  }, [kp]);
   return (
     <TileFrame title={panel.title ?? 'GROUND TRACK WALL — STATION NETWORK'}>
       <div className="flex flex-col gap-2">
@@ -336,6 +304,7 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
             scLat={state.latitudeDeg}
             scLon={state.longitudeDeg}
             altitudeKm={state.altitudeKm || 550}
+            kpReading={kpReading}
             compact
           />
         </div>
@@ -471,7 +440,9 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
       id={`mcc-console-${pos.id}`}
       data-testid={`console-${pos.id}`}
       aria-label={`${pos.callsign} console`}
-      className={`bg-mcc-void border border-mcc-line rounded-lg p-3 font-mono ${className}`}
+      // Short viewports must not clip the tile stack (the strip bank is the
+      // tallest column) — the console section scrolls internally instead.
+      className={`bg-mcc-void border border-mcc-line rounded-lg p-3 font-mono overflow-y-auto ${className}`}
     >
       <div className="grid grid-cols-12 gap-3">
         <IdentityColumn callsign={pos.callsign} title={pos.title} blurb={pos.blurb} />

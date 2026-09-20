@@ -8,7 +8,7 @@ import {
   clearCampaignFDIRTiming,
 } from '../../src/scenarios/campaignOrchestrator';
 import type { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
-import type { FDIRScenario, FDIRStep } from '../../src/types/satellite';
+import type { AARRecord, FDIRScenario, FDIRStep } from '../../src/types/satellite';
 
 // W24 work package: campaign AARs must tell the truth (FEAT-6), pause/resume must handle
 // pending timers correctly (FEAT-7 / WEB-B12), unknown scenario ids must be skipped, not
@@ -623,5 +623,209 @@ describe('CampaignOrchestrator unknown scenario ids (W24 FEAT-8)', () => {
     expect(skipped).toHaveLength(1);
     expect(skipped[0].scenarioId).toBeNull();
     expect(skipped[0].reason).toContain('missing');
+  });
+});
+
+// ── D05 test depth: full campaign lifecycle, progress tracking, AAR generation
+//    and the scenarioStart / aar / campaignComplete callback contracts. These
+//    exercise the happy path end-to-end (the W24/A11 suites above pin the
+//    pause-resume and edge-case regressions); they deliberately avoid re-testing
+//    those paths and instead assert the sequencing/shape contracts the brief calls out.
+describe('CampaignOrchestrator D05 — load validation', () => {
+  it('getProgress() is null before any campaign is loaded', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    expect(orch.getProgress()).toBeNull();
+  });
+
+  it('start() without a loaded campaign throws "No campaign loaded"', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    expect(() => orch.start()).toThrow('No campaign loaded');
+  });
+
+  it('loadCampaign seeds a fresh, idle progress snapshot (count, title, ids, index)', () => {
+    const campaign = makeCampaign(['SCN-A', 'SCN-B', 'SCN-C'], { ats: ['T+00:00', 'T+01:00', 'T+02:00'] });
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B'), makeScenario('SCN-C')]);
+    orch.loadCampaign(campaign);
+
+    const progress = orch.getProgress()!;
+    // The loaded campaign is exposed verbatim on the progress object.
+    expect(progress.campaign).toBe(campaign);
+    expect(progress.campaign.title).toBe('Test Campaign');
+    expect(progress.campaign.campaign_id).toBe('test-campaign');
+    // Scenario count + ids match the source campaign.
+    expect(progress.campaign.scenarios).toHaveLength(3);
+    expect(progress.campaign.scenarios.map((s) => s.scenario_id)).toEqual(['SCN-A', 'SCN-B', 'SCN-C']);
+    // Idle pre-start state.
+    expect(progress.currentIndex).toBe(-1);
+    expect(progress.currentScenario).toBeNull();
+    expect(progress.scenarioStartAt).toBeNull();
+    expect(progress.completed).toEqual([]);
+    expect(progress.skipped).toEqual([]);
+    expect(progress.isRunning).toBe(false);
+  });
+});
+
+describe('CampaignOrchestrator D05 — sequencing, progress & callbacks (fake timers)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('fires scenarios in campaign order and injects each fault at its (compressed) mission time', () => {
+    const twin = makeTwin();
+    const onStart = vi.fn();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    // onset_s 10000 → 10_000_000 * 0.0027 = 27000 ms after each scenario begins.
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'], onsetS: [10000, 10000] }));
+    orch.on('scenarioStart', onStart);
+    orch.start();
+
+    // Scenario 1 wakes at t = 3000 (max(3000, 0)).
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect((onStart.mock.calls[0][0] as { scenario_id: string }).scenario_id).toBe('SCN-A');
+    expect(twin.clearAllFaults).toHaveBeenCalledTimes(1); // beginScenario clears before arming
+    expect(twin.injectFault).not.toHaveBeenCalled(); // onset still pending
+
+    // SCN-A's fault fires exactly at its onset wake time (3000 + 27000 = 30000).
+    vi.advanceTimersByTime(LONG_ONSET_MS - 1);
+    expect(twin.injectFault).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(twin.injectFault).toHaveBeenCalledTimes(1);
+    expect(twin.injectFault).toHaveBeenCalledWith('RW2_BEARING_DEGRADATION', 1);
+
+    // Completing scenario 1 arms scenario 2 one compressed hour later (t = 30000 + 9720).
+    orch.completeCurrentScenario();
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS - 1);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(onStart).toHaveBeenCalledTimes(2);
+    // Ordering preserved: scenario 2 is SCN-B, and its beginScenario cleared faults again.
+    expect((onStart.mock.calls[1][0] as { scenario_id: string }).scenario_id).toBe('SCN-B');
+    expect(twin.clearAllFaults).toHaveBeenCalledTimes(2);
+  });
+
+  it('tracks progress: currentIndex, currentScenario, completed list and start stamps', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.start();
+
+    let progress = orch.getProgress()!;
+    expect(progress.isRunning).toBe(true);
+    expect(progress.startedAt).toBeTypeOf('number');
+    expect(progress.currentIndex).toBe(-1); // not yet woken
+
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario 1 begins
+    progress = orch.getProgress()!;
+    expect(progress.currentIndex).toBe(0);
+    expect(progress.currentScenario?.scenario_id).toBe('SCN-A');
+    expect(progress.scenarioStartAt).toBeTypeOf('number');
+    expect(progress.completed).toHaveLength(0);
+
+    orch.completeCurrentScenario(); // records SCN-A, arms SCN-B
+    progress = orch.getProgress()!;
+    expect(progress.completed).toHaveLength(1);
+    expect(progress.completed[0].scenario.scenario_id).toBe('SCN-A');
+    expect(progress.completed[0].aar.scenarioId).toBe('SCN-A');
+
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS); // scenario 2 begins
+    progress = orch.getProgress()!;
+    expect(progress.currentIndex).toBe(1);
+    expect(progress.currentScenario?.scenario_id).toBe('SCN-B');
+  });
+
+  it('produces an AAR with mistakes, hesitation, duration and a canonical campaign score', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS); // scenario begins
+    vi.advanceTimersByTime(50_000); // operator takes ~50 s
+
+    const aar = orch.completeCurrentScenario({ mistakes: ['skipped isolation', 'late uplink'], hesitationCount: 2 });
+    expect(aar).not.toBeNull();
+    expect(aar!.scenarioId).toBe('SCN-A');
+    expect(aar!.scenarioTitle).toBe('Scenario 1');
+    expect(aar!.mistakes).toEqual(['skipped isolation', 'late uplink']);
+    expect(aar!.hesitationCount).toBe(2);
+    expect(aar!.durationSeconds).toBeCloseTo(50, 0);
+    // 50 s is inside the 600 s campaign limit → Recovered verdict.
+    expect(aar!.status).toBe('Recovered');
+    // campaign model: 100 − 0.5×(50 − 95) − 5×2 = 112.5 → clamps to 100.
+    expect(aar!.score).toBe(100);
+    expect(aar!.seniorBaselineComparison).toEqual({
+      expertTimeSeconds: 95,
+      averageOperatorTimeSeconds: 165,
+      userTimeSeconds: expect.closeTo(50, 0),
+    });
+  });
+
+  it('invokes the aar callback with the full AARRecord shape for each completed scenario', () => {
+    const onAAR = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.on('aar', onAAR);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const returned = orch.completeCurrentScenario({ mistakes: ['m1'] });
+    expect(onAAR).toHaveBeenCalledTimes(1);
+    const emitted = onAAR.mock.calls[0][0] as AARRecord;
+    // The callback receives the exact record returned by completeCurrentScenario.
+    expect(emitted).toBe(returned);
+    expect(emitted).toMatchObject({
+      scenarioId: 'SCN-A',
+      scenarioTitle: 'Scenario 1',
+      mistakes: ['m1'],
+      subsystemIntegrityPcts: { adcs: 96, eps: 94, thermal: 98, comms: 100 }, // demo fallback
+    });
+    expect(typeof emitted.telemetryLogCount).toBe('number');
+    expect(typeof emitted.startTime).toBe('number');
+    expect(typeof emitted.endTime).toBe('number');
+    expect(emitted.endTime).toBeGreaterThanOrEqual(emitted.startTime);
+    expect(emitted.isSynthetic).toBe(true); // no real FDIR run data supplied
+  });
+
+  it('emits campaignComplete with the final progress snapshot once the last scenario is done', () => {
+    const onComplete = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.on('campaignComplete', onComplete);
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    orch.completeCurrentScenario(); // SCN-A done, SCN-B armed
+    expect(onComplete).not.toHaveBeenCalled(); // still one scenario to run
+
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS); // SCN-B begins
+    orch.completeCurrentScenario(); // last scenario done → campaign complete
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    const finalProgress = onComplete.mock.calls[0][0] as CampaignProgress;
+    expect(finalProgress.isRunning).toBe(false);
+    expect(finalProgress.completed).toHaveLength(2);
+    expect(finalProgress.completed.map((c) => c.scenario.scenario_id)).toEqual(['SCN-A', 'SCN-B']);
+    // campaignComplete receives the SAME live progress object getProgress() returns.
+    expect(finalProgress).toBe(orch.getProgress());
+  });
+
+  it('an empty campaign completes immediately with no scenarios run', () => {
+    const onStart = vi.fn();
+    const onComplete = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign([])); // zero scenarios
+    orch.on('scenarioStart', onStart);
+    orch.on('campaignComplete', onComplete);
+
+    orch.start();
+    // scheduleNext(0) sees index >= length and completes synchronously during start().
+    expect(onStart).not.toHaveBeenCalled();
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    const progress = orch.getProgress()!;
+    expect(progress.isRunning).toBe(false);
+    expect(progress.completed).toHaveLength(0);
+    expect(progress.skipped).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0); // nothing left armed
   });
 });

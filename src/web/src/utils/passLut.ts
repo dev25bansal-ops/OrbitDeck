@@ -49,9 +49,12 @@ export interface PassLutOptions {
   includeAzimuth?: boolean;
 }
 
-/** WGS84 equatorial radius, km — same constant as groundPassPlanner. (A06 T4:
+/** WGS84 equatorial radius, km. Architecture pass: the canonical constant
+ *  moved to utils/orbitalGeometry (was duplicated across planner/engine/LUT);
+ *  re-exported here for the MCC consumers' single import site. (A06 T4:
  *  6378.137 is the EQUATORIAL radius; the mean radius is 6371.0 km.) */
-export const EARTH_RADIUS_KM = 6378.137;
+export { EARTH_RADIUS_KM } from './orbitalGeometry';
+import { EARTH_RADIUS_KM } from './orbitalGeometry';
 
 /** Default LEO altitude used by the mission-control twin (km). */
 export const DEFAULT_LEO_ALTITUDE_KM = 550;

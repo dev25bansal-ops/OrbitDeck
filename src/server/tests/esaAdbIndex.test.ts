@@ -173,7 +173,7 @@ describe('W56 (SRV-M12): UTF-8 chunk-boundary safety of the ESA-ADB scanners', (
 
     // Whole-file page crosses ~17 chunk boundaries (several straddled) —
     // every line must be byte-for-byte identical to what was written.
-    const all = readEsaAdbLines(channel, 0, 1000, p, 64);
+    const all = await readEsaAdbLines(channel, 0, 1000, p, 64);
     expect(all).toEqual(expectedLines);
     const joined = all.join('\n');
     expect(joined).toContain('Ω');
@@ -183,7 +183,7 @@ describe('W56 (SRV-M12): UTF-8 chunk-boundary safety of the ESA-ADB scanners', (
     // A page starting at the deliberately straddled line is intact too.
     const omegaIdx = expectedLines.findIndex((l) => l.includes('Ω'));
     expect(omegaIdx).toBeGreaterThan(0);
-    expect(readEsaAdbLines(channel, omegaIdx, 2, p, 64)).toEqual(expectedLines.slice(omegaIdx, omegaIdx + 2));
+    expect(await readEsaAdbLines(channel, omegaIdx, 2, p, 64)).toEqual(expectedLines.slice(omegaIdx, omegaIdx + 2));
   });
 
   it('stride offsets stay byte-exact past multi-byte content and still resolve the right lines', async () => {
@@ -215,15 +215,15 @@ describe('W56 (SRV-M12): UTF-8 chunk-boundary safety of the ESA-ADB scanners', (
 
     // offsets[1] must land EXACTLY on line 50_000 — a corrupted offset would
     // start the window mid-line and garble every line after it.
-    expect(readEsaAdbLines(channel, 50_000, 25, p, 65_536)).toEqual(expectedLines.slice(50_000, 50_025));
+    expect(await readEsaAdbLines(channel, 50_000, 25, p, 65_536)).toEqual(expectedLines.slice(50_000, 50_025));
 
     // The deliberately straddled line (lead byte at byte 65_535) is intact.
     const omegaIdx = expectedLines.findIndex((l) => l.includes('Ω'));
     expect(omegaIdx).toBeGreaterThan(0);
-    expect(readEsaAdbLines(channel, omegaIdx, 3, p, 65_536)).toEqual(expectedLines.slice(omegaIdx, omegaIdx + 3));
+    expect(await readEsaAdbLines(channel, omegaIdx, 3, p, 65_536)).toEqual(expectedLines.slice(omegaIdx, omegaIdx + 3));
 
     // A wide window spanning both straddle points has no replacement chars.
-    const wide = readEsaAdbLines(channel, 1, 6000, p, 65_536);
+    const wide = await readEsaAdbLines(channel, 1, 6000, p, 65_536);
     expect(wide).toEqual(expectedLines.slice(1, 6001));
     expect(wide.join('\n')).not.toContain('\uFFFD');
   });
@@ -236,7 +236,7 @@ describe('W56 (SRV-M12): UTF-8 chunk-boundary safety of the ESA-ADB scanners', (
     const p = writeTempCsv('w56_no_trailing_newline.csv', content);
     const index = await getEsaAdbIndex(channel, p, 64);
     expect(index!.lineCount).toBe(3);
-    expect(readEsaAdbLines(channel, 0, 10, p, 64)).toEqual(lines.slice(0, 3));
+    expect(await readEsaAdbLines(channel, 0, 10, p, 64)).toEqual(lines.slice(0, 3));
   });
 });
 

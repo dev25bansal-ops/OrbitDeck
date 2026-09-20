@@ -11,7 +11,7 @@
  * exactly once when it raises and once when it clears.
  */
 import type { AlarmItem } from '../../types/satellite';
-import type { TelemetrySnapshot } from '../replay/TelemetryReplayBar';
+import type { TelemetrySnapshot } from '../../types/replay';
 
 /** Rolling-paper depth: 300 lines ≈ 5 min of HK at 1 Hz plus event spatter. */
 export const TTY_RING_CAP = 300;

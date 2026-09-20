@@ -11,21 +11,27 @@
  * honest "NO DATA" state, never a fabricated trace.
  *
  * Channel ids are stable strings ("eps-bus-v"); SCIENCE intentionally docks
- * payload channels the twin does NOT telemeter yet (no extractor in
- * ConsoleLayout) so the NO DATA path is exercised on a real console, not
+ * payload channels the twin does NOT telemeter yet (no extractor in the
+ * channel catalog) so the NO DATA path is exercised on a real console, not
  * only in tests.
+ *
+ * Architecture pass: the engineering-channel catalog + its twin-state
+ * extractors moved to data/channelCatalog.ts (single source of truth shared
+ * by ConsoleLayout and the trend recorder). This file re-exports them so MCC
+ * consumers keep one import site for "console + channel" roster data.
  */
-import type { StripLimits, StripRange } from './stripMath';
 
 // ── types ────────────────────────────────────────────────────────────────────
 
-export type ConsolePositionId =
-  | 'FLIGHT'
-  | 'GNC'
-  | 'EPS'
-  | 'TTC'
-  | 'COMMS'
-  | 'SCIENCE';
+// Console identity (roster tuple, id union, deep-link guard) moved to
+// types/console.ts so the App shell can consume it without importing from
+// components/mcc (layering inversion). Re-exported for the MCC feature's
+// single-import-site convention.
+import { CONSOLE_POSITION_IDS, type ConsolePositionId } from '../../types/console';
+
+export { CONSOLE_POSITION_IDS };
+export type { ConsolePositionId };
+export { isConsolePositionId } from '../../types/console';
 
 export type PanelKind =
   | 'strip'
@@ -56,74 +62,10 @@ export interface ConsolePosition {
   panels: PanelRef[];
 }
 
-/** Engineering channel definition: how to plot it, not where the bits come
- *  from (the twinStore→channel extraction map lives in ConsoleLayout). */
-export interface ChannelDef {
-  id: string;
-  title: string;
-  unit: string;
-  /** Flight-rule plot domain (y axis). */
-  range: StripRange;
-  /** Optional caution/redline bands. */
-  limits?: StripLimits;
-  /** Dashed green nominal reference. */
-  nominalValue?: number;
-}
+// ── channel catalog (canonical home: data/channelCatalog.ts) ────────────────
 
-// ── channel catalog ──────────────────────────────────────────────────────────
-
-export const CHANNEL_CATALOG: readonly ChannelDef[] = [
-  // ── GNC: attitude, body rates, reaction wheels, star tracker ──
-  { id: 'gnc-roll', title: 'ROLL ANGLE', unit: 'deg', range: { min: -30, max: 30 }, nominalValue: 0, limits: { warnLow: -15, warnHigh: 15, redlineLow: -25, redlineHigh: 25 } },
-  { id: 'gnc-pitch', title: 'PITCH ANGLE', unit: 'deg', range: { min: -30, max: 30 }, nominalValue: 0, limits: { warnLow: -15, warnHigh: 15, redlineLow: -25, redlineHigh: 25 } },
-  { id: 'gnc-yaw', title: 'YAW ANGLE', unit: 'deg', range: { min: -180, max: 180 }, nominalValue: 0 },
-  { id: 'gnc-rate-x', title: 'BODY RATE X', unit: 'deg/s', range: { min: -2, max: 2 }, nominalValue: 0, limits: { warnLow: -1, warnHigh: 1, redlineLow: -1.6, redlineHigh: 1.6 } },
-  { id: 'gnc-rw1-speed', title: 'RW-1 WHEEL SPEED', unit: 'rpm', range: { min: 0, max: 6000 }, limits: { warnHigh: 4500, redlineHigh: 5500 } },
-  { id: 'gnc-rw2-speed', title: 'RW-2 WHEEL SPEED', unit: 'rpm', range: { min: 0, max: 6000 }, limits: { warnHigh: 4500, redlineHigh: 5500 } },
-  { id: 'gnc-rw3-speed', title: 'RW-3 WHEEL SPEED', unit: 'rpm', range: { min: 0, max: 6000 }, limits: { warnHigh: 4500, redlineHigh: 5500 } },
-  { id: 'gnc-rw4-speed', title: 'RW-4 WHEEL SPEED', unit: 'rpm', range: { min: 0, max: 6000 }, limits: { warnHigh: 4500, redlineHigh: 5500 } },
-  { id: 'gnc-rw2-current', title: 'RW-2 MOTOR CURRENT', unit: 'A', range: { min: 0, max: 5 }, nominalValue: 1.2, limits: { warnHigh: 3.5, redlineHigh: 4.5 } },
-  { id: 'gnc-st1-lock', title: 'ST-1 LOCK', unit: '', range: { min: 0, max: 1 }, nominalValue: 1, limits: { redlineLow: 0.5 } },
-
-  // ── EPS: bus, battery, load, solar arrays ──
-  { id: 'eps-bus-v', title: 'BUS VOLTAGE', unit: 'V', range: { min: 20, max: 34 }, nominalValue: 28, limits: { warnLow: 26, warnHigh: 30, redlineLow: 24, redlineHigh: 32 } },
-  { id: 'eps-soc', title: 'BATTERY SoC', unit: '%', range: { min: 0, max: 100 }, nominalValue: 75, limits: { warnLow: 25, redlineLow: 12 } },
-  { id: 'eps-load-i', title: 'TOTAL LOAD CURRENT', unit: 'A', range: { min: 0, max: 20 }, limits: { warnHigh: 14, redlineHigh: 18 } },
-  { id: 'eps-net-p', title: 'NET POWER', unit: 'W', range: { min: -150, max: 400 }, nominalValue: 60 },
-  { id: 'eps-sa-cur-p', title: 'SA-PORT CURRENT', unit: 'A', range: { min: 0, max: 12 }, nominalValue: 6 },
-  { id: 'eps-sa-cur-s', title: 'SA-STARBOARD CURRENT', unit: 'A', range: { min: 0, max: 12 }, nominalValue: 6 },
-  { id: 'eps-batt-t', title: 'BATT CELL-1 TEMP', unit: '°C', range: { min: -10, max: 45 }, nominalValue: 22, limits: { warnLow: 5, warnHigh: 35, redlineLow: -5, redlineHigh: 40 } },
-
-  // ── TTC: TT&C link budget ──
-  { id: 'ttc-rx', title: 'RX SIGNAL', unit: 'dBm', range: { min: -120, max: -60 }, nominalValue: -85, limits: { warnLow: -108, redlineLow: -112 } },
-  { id: 'ttc-snr', title: 'DOWNLINK SNR', unit: 'dB', range: { min: 0, max: 30 }, nominalValue: 14, limits: { warnLow: 6, redlineLow: 3 } },
-  { id: 'ttc-dl-rate', title: 'DOWNLINK RATE', unit: 'kbps', range: { min: 0, max: 512 }, nominalValue: 256 },
-  { id: 'ttc-lock', title: 'CARRIER LOCK', unit: '', range: { min: 0, max: 1 }, nominalValue: 1, limits: { redlineLow: 0.5 } },
-  { id: 'ttc-doppler', title: 'DOPPLER SHIFT', unit: 'Hz', range: { min: -12000, max: 12000 }, nominalValue: 0 },
-
-  // ── COMMS: transponder / payload RF ──
-  { id: 'comms-tx', title: 'TX POWER', unit: 'dBm', range: { min: 20, max: 44 }, nominalValue: 33, limits: { warnHigh: 40, redlineHigh: 43 } },
-  { id: 'comms-ul-rate', title: 'UPLINK RATE', unit: 'kbps', range: { min: 0, max: 64 }, nominalValue: 32 },
-  { id: 'comms-ber', title: 'BIT ERROR RATE', unit: '', range: { min: 0, max: 0.001 }, nominalValue: 0, limits: { warnHigh: 0.0001, redlineHigh: 0.0005 } },
-  { id: 'comms-freq', title: 'DOWNLINK FREQ', unit: 'MHz', range: { min: 2200, max: 2300 }, nominalValue: 2250 },
-
-  // ── FLIGHT: bus-integrity summary ──
-  { id: 'flt-alt', title: 'ALTITUDE', unit: 'km', range: { min: 400, max: 700 }, nominalValue: 550 },
-  { id: 'flt-vel', title: 'ORBITAL VELOCITY', unit: 'km/s', range: { min: 7, max: 8.5 }, nominalValue: 7.6 },
-  { id: 'flt-health', title: 'GLOBAL HEALTH', unit: '%', range: { min: 0, max: 100 }, nominalValue: 95, limits: { warnLow: 70, redlineLow: 40 } },
-  { id: 'flt-kp', title: 'K-INDEX', unit: 'Kp', range: { min: 0, max: 9 }, limits: { warnHigh: 5, redlineHigh: 7 } },
-
-  // ── SCIENCE: payload bay + (not-yet-telemetered) instrument channels ──
-  { id: 'sci-bay-temp', title: 'PAYLOAD BAY TEMP', unit: '°C', range: { min: -20, max: 50 }, nominalValue: 20, limits: { warnLow: -5, warnHigh: 35, redlineLow: -15, redlineHigh: 45 } },
-  { id: 'sci-cam-current', title: 'CAMERA HARNESS CURRENT', unit: 'A', range: { min: 0, max: 4 }, nominalValue: 1.5 },
-  { id: 'sci-data-rate', title: 'PAYLOAD DATA RATE', unit: 'Mbps', range: { min: 0, max: 150 }, nominalValue: 100 },
-  { id: 'sci-nadir-error', title: 'POINTING ERROR (NADIR)', unit: 'arcsec', range: { min: 0, max: 60 }, nominalValue: 12, limits: { warnHigh: 30, redlineHigh: 45 } },
-];
-
-/** Look up a channel definition by id. Undefined for unknown ids. */
-export function getChannel(id: string): ChannelDef | undefined {
-  return CHANNEL_CATALOG.find((c) => c.id === id);
-}
+export { CHANNEL_CATALOG, getChannel } from '../../data/channelCatalog';
+export type { ChannelDef, ChannelExtractor } from '../../types/channels';
 
 // ── console roster ───────────────────────────────────────────────────────────
 

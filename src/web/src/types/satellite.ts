@@ -68,8 +68,24 @@ export interface SolarArrayState {
   temperatureC: number;
 }
 
+/**
+ * Canonical thermal-node ids (architecture pass). This used to be a plain
+ * `string`, which is exactly how the 3D FLIR wiring drifted to the
+ * never-matching ids 'BATTERY'/'PROPULSION' — the battery tint silently
+ * never fired and the suite stayed green. A closed union makes that class
+ * of typo a compile error; adding a node means adding it here AND seeding
+ * it in physicsEngine.getInitialNominalState.
+ */
+export type ThermalNodeId =
+  | 'OBC'
+  | 'BAT'
+  | 'PAYLOAD'
+  | 'RW_BOX'
+  | 'TX_S_BAND'
+  | 'PROPULSION';
+
 export interface ThermalNodeState {
-  id: string;
+  id: ThermalNodeId;
   name: string;
   temperatureC: number;
   minTempLimitC: number;

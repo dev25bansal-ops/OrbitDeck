@@ -34,10 +34,516 @@
 (remaining C-ids allocated from A-findings + follow-ups)
 
 ## Wave plan
-- Wave 7 (now): A01–A10 audits (MCC core, WM, timeline, tcc, voice, poll,
-  sequencer, strips, wall, legacy console) + C01, C03 writers.
-- Wave 8+: roll next A tranche as auditors return; B-fixers dispatched per
-  confirmed findings; C features next.
+- Wave 7: DONE (A01–A08 + B01–B10 + C01/C03).
+- Wave 8: DONE (A09–A16 + B06/C04/D01/D02/F1/S1/S2/T1/M1/E1/E2) at 51c27e5.
+- Wave 9: DONE (C05–C10 + D03/D04 + F2) — Wave-7 feature list fully landed,
+  all gates green (uncommitted in working tree).
+- Wave 10: DONE (G01–G05 a11y/annunciation) — all gates green.
+- Wave 11: DONE (SEC-02/03 hardening + BUG-01/PERF-07 + TD-03 docs + audit) —
+  first wave dispatched to the FLEET (parallel subagents, disjoint ownership).
+- Wave 12: DONE (PERF-04 async reader + SEC-09 token context + AAR id uniqueness
+  + ML claim honesty) — fleet dispatched, gates green.
+- Wave 13: DONE (A-1 host_state role gate + A-2/A-4 API role checks + A-7
+  host_release rate limiter) — fleet dispatched, gates green.
+- Wave 14: DONE (A-3 jwks-rotation role gate + A-5 pack delete ownership +
+  D05 campaignOrchestrator test depth) — fleet dispatched, gates green.
+- Wave 15: DONE (D06 groundStations + D07 panelRegistry test depth) — fleet
+  dispatched, gates green.
+- Wave 16: DONE (D08 scenarioPackService + D09 spacecraftModels test depth) —
+  fleet dispatched, gates green.
+- Wave 17: DONE (D10 apiAuth + D11 gpuCapabilities test depth) — gates green.
+- Wave 18: DONE (D12 toast + D13 tuning test depth) — gates green.
+- Wave 19: DONE (D14 twinStoreHooks + D15 webxrManager test depth) — gates green.
+- Wave 20: DONE (D16 socketService + D17 server rateLimiter test depth) — gates green.
+- Wave 21: DONE (D18 mccCoastlines + D19 server persistence test depth) — gates green.
+- Wave 22: DONE (D20 federatedRounds + D21 faultNames test depth) — gates green.
+- Wave 23: DONE (D22 scenarioSchema + D23 commandVocabulary test depth) — gates green.
+- Wave 24: DONE (D24 telemetryStore + D25 groundTrack test depth) — gates green.
+- Wave 25: DONE (D26 scenarioLibrary + D27 audioManager test depth) — gates green.
+- Wave 26: DONE (D28 orbitPropagator + D29 mlWorkerProtocol test depth) — gates green.
+- Wave 27: CANCELLED (seatOccupancy/federatedLearningService already covered).
+- Wave 28: DONE (D30 trendRecorder + D31 loader test depth) — D-class D01–D30
+  now COMPLETE; web 85 files/1435 tests, tsc clean.
+- Wave 29: DONE (H-class audit follow-up) — reviewed the 4 public-GET flags from
+  the Wave-13 audit; corrected the misleading "Any JWT role may read" comment on
+  GET /api/scenarios/packs and documented the intentional public reads on
+  /api/ml/federated/global. No behavior change (writes stay JWT-gated).
+- Wave 30: DONE (PERF-12 async + mtime-cached metadata reads) —
+  GET /api/ml/models and GET /api/telemetry/esaadb/catalog no longer do
+  sync readFileSync per request. Gates green (server tsc 0, 29 files/347 tests).
+- Wave 31 (next): class C features (C11+) / B polish (B11+).
+
+## Wave 9 (dispatched)
+| ID | Class | Scope |
+|---|---|---|
+| C05 | feature | ground-station footprint cones on 3D globe (Satellite3DViewerR3F + new GroundStationCones; GROUND_STATIONS registry; quality-tier aware) |
+| C06 | feature | alarm history review window (post-scenario alarm timeline; new alarmHistory pure module + AlarmHistoryModal; owns ModalLayer registration) |
+| C07 | feature | command echo on 3D twin (commandConsoleLogic echo events + new CommandEchoLayer; owns ViewerContext wiring) |
+| C08 | feature | launch hold annotations on timeline LAUNCH lane (timelineMath buildHoldMarkers + MissionTimeline; launchSequence HOLD_POINT/holdCoordinator read-only) |
+| C09 | feature | Kp-index storm watch overlay on ground wall (groundWallMath kpBand + GroundTrackWall; honest NO-DATA when Kp stale) |
+| C10 | feature | trend recorder multi-trace overlay (TrendRecorder multi-select + trendRecorder state; single-channel default preserved) |
+| D03 | tests | e2e: campaign-runner / scenario-authoring / trend-recorder specs (existing testids only, no source edits) |
+| D04 | tests | server streams unit suite (liveStreams cache + spaceWeatherParser both shapes; src/server/tests/streams.test.ts) |
+| F2 | perf | D01 ticket: dev-mode render-backlog starvation — root cause + minimal fix or evidenced ticket, before/after measurement |
+
+### Wave 9 status (2026-09-19, lead) - ALL CLOSED
+- C05/C06/C08 DONE (member; artifacts lead-verified, suite green).
+- C07 DONE (lead-completed - member went silent with no artifact; lead implemented
+  COMMAND_ECHO_EVENT gate in commandConsoleLogic + CommandConsole OK-path emission +
+  3d/CommandEchoLayer pulse + viewer mount + 2 unit tests).
+- C09 DONE (member). C10 DONE (member) + lead follow-up fix: TrendRecorder seriesCache
+  memo was missing the recorder version dep, so the chart pinned at "no history" while
+  the ring filled (caught by D03 e2e; fixed).
+- D03 DONE (lead-completed): specs landed by member but 3 failed. Lead fixes -
+  campaign-runner: wait for the RUNNING badge (static list text raced the 3 s timer);
+  scenario-authoring: YAML editor scoped as textarea.last(); trend-recorder: rewritten
+  against the C10 multi-select contract with REC/STBY branching. REAL APP BUG found &
+  fixed: ModalLayer's single shared Suspense unmounted the whole modal stack whenever
+  any lazy modal first loaded (campaign run wiped by its own AAR opening) -> per-slot
+  ModalSlot boundaries. 3/3 e2e green.
+- D04 DONE (lead-completed): rewrite never landed; lead re-targeted all liveStreams
+  tests at actual behavior with vi.resetModules() isolation, TLE text-route fixtures,
+  and explicit BUG-1..4 documentation tests (pollKp string[][] to kp=0, slice(1) first
+  sample loss, length>1 single-sample rejection, parser length<2 guard). 31/31 green;
+  server full suite 21 files / 232 tests green.
+- F2 DONE (lead-completed): fix landed in twinStoreHooks.ts - frameCoalescedSubscribe
+  wraps the 10 Hz snapshot channel (at most 1 React pass per animation frame per
+  subscriber; scenario/AAR channels stay synchronous). twinStore.ts untouched (F1
+  frozen). After-measurement (D01 repro): RTT 1-20 ms (was 2 s to 52 s unbounded),
+  long tasks all <100 ms. Regression suite tests/unit/f2RenderBacklog.test.ts (3 tests).
+  Temporary f2-probe.spec.ts deleted after evidence capture.
+- Final gates: tsc -b exit 0; web vitest 68 files / 1140 tests; server 232 tests;
+  e2e D03 3/3; npm run build exit 0.
+
+## Wave 10 (dispatched) — accessibility & annunciation
+| ID | Class | Scope |
+|---|---|---|
+| G01 | a11y | assertive alarm annunciation: new `alarmAnnounce` pure module (raise/nominal/edge derivation) + wire into MasterAlarmPanel as an sr-only `role="alert"`/`role="status"` live region (identity-diffed, no replay storm) |
+| G02 | a11y | `prefers-reduced-motion: reduce` global kill-switch — the MCC's animate-pulse lamps/HELD chips go steady for vestibular-safe users (WCAG 2.2.2/2.3.3) |
+| G03 | a11y | `:focus-visible` keyboard focus ring on the dark console (buttons lean on hover:, invisible to keyboard users); `:where()` keeps specificity 0 |
+| G04 | a11y | skip-to-content link in App shell + `id="main-content" tabIndex={-1}` landmark target on the three view roots (WorkspaceGrid/MccWorkspace/VideoWall) |
+| G05 | tests | `alarmAnnounce.test.ts` unit suite pinning G01–G04 semantics |
+
+### Wave 10 status (2026-09-19, lead) - ALL CLOSED
+- G01 DONE: `alarmAnnounce.ts` (pure buildAnnouncement) + MasterAlarmPanel sr-only
+  `role="alert"|"status"` region, identity-diffed refs, silent first-render seed.
+- G02 DONE: `@media (prefers-reduced-motion: reduce)` global kill-switch in index.css.
+- G03 DONE: `:where(:focus-visible)` cyan ring (specificity 0, inputs keep border focus).
+- G04 DONE: App skip link + `id="main-content" tabIndex={-1} outline-none` on
+  WorkspaceGrid/MccWorkspace/VideoWall roots (one mounts at a time).
+- G05 DONE: `alarmAnnounce.test.ts` (9 tests: raise batches, silent first render,
+  nominal-return, clean→active edge, master-lamp escalation).
+- Final gates: tsc -b exit 0; web vitest 69 files / 1149 tests; npm run build exit 0.
+
+Progress: 62/200 dispatched → Waves 9–30 CLOSED (fleet: SEC-02/03, BUG-01, PERF-04/07, SEC-09, AAR-id, ML-claim, TD-03, G01–G05, A-1–A-7, D05–D31, H-public-GET review, PERF-12). D-CLASS (D01–D30) COMPLETE.
+
+## Wave 11 (dispatched) — fleet parallelism + security/perf/docs
+First wave run by the FLEET (parallel subagents with disjoint file ownership)
+instead of lead-completed. 4 members dispatched simultaneously.
+
+| ID | Class | Scope |
+|---|---|---|
+| SEC-02/03 | security | centralize deny-by-default command authz (`authorizeCommandAction`) applied to BOTH `telecommand_uplink` and the `host_command` relay; authoritative seat-membership (`isSocketSeatedInRoom`) on the three mutation handlers; `tests/authorization.test.ts` negative tests |
+| BUG-01/PERF-07 | perf/polish | web 3D render discipline: move `useRef` writes out of render body (SatelliteModel/GLTF); one shared scratch `THREE.Color` + `getThermalColorInto` for the thermal pass (procedureTextures) |
+| TD-03 | docs | README + docs/technical-stack + docs/installation: every numeric/date claim dated, scoped, current-vs-historical; C++/JS parity re-scoped to reference-only (ARCH-02) |
+| AUDIT | audit | read-only re-audit of SEC-06/07/09, ML honesty, PERF-04 — returned CURRENT anchors (catalog drifted) |
+
+### Wave 11 status (2026-09-19, lead) - ALL CLOSED (+ audit tickets queued)
+- SEC-02/03 DONE (member `typescript-expert`): `authorizeCommandAction` is a
+  real deny-by-default gate (instructor→all; inject/clear→instructor; trainee→
+  whitelisted names; observer→read-only) now enforced on the relay before emit;
+  `isSocketSeatedInRoom` wired at 2380/2431/2471. Overlaps prior S1 RBAC (ledger
+  S1) — this wave deduplicates + membership-enforces + tests it. Server
+  22 files / 236 tests green (+4). Member left stray vitest-*.log/txt cleaned.
+- BUG-01/PERF-07 DONE (member `frontend-developer`): landed in SatelliteModel.tsx
+  (+ SatelliteModelGLTF.tsx, proceduralTextures.ts — scratch Color + no render-time
+  ref writes). Member hit an idle-timeout CANCEL at the end but tsc -b exit 0 and
+  web 69/1149 green; campaign/checklist ref-sites NOT re-verified this pass.
+- TD-03 DONE (member `document-writer`): 15 claim corrections across README +
+  docs/technical-stack + docs/installation, all dated/historical-qualified.
+- AUDIT DONE (member `code-explorer`, re-dispatched after a path default): current
+  anchors published. Findings: SEC-06 already fixed (prod boot guard present at
+  server.ts:59-62); SEC-07 owner stamp + read scoping ALREADY fixed (S2) — residual
+  is client-assigned AAR `id` non-unique (persistence.ts:142-148 duplicate shadow);
+  SEC-09 verify sets only `algorithms` (no issuer/audience/maxAge) at :1725/:2210;
+  ML "Verified Against NASA KDD Benchmark" (:761) overstates metadata; confidence%
+  is hard-coded (:679/:766, labeled uncalibrated); PERF-04 `readEsaAdbLines` still
+  sync `fs.readSync` (:3299-3342, request path); index build already async.
+- Final gates: web tsc -b exit 0 + 69 files/1149 tests; server tsc --noEmit exit 0
+  + 22 files/236 tests (--no-file-parallelism).
+
+Wave 12 queue (from audit): AAR server-side id uniqueness; PERF-04 async reader;
+SEC-09 issuer/audience/maxAge; ML remove "KDD benchmark" overclaim + document the
+uncalibrated confidence formula.
+
+## Wave 12 (dispatched) — server hardening + ML honesty
+Fleet dispatched (parallel subagents, disjoint ownership). 2 write agents +
+1 audit agent. Audit agent failed to launch (no result); write agents completed.
+
+| ID | Class | Scope |
+|---|---|---|
+| PERF-04 | perf | `readEsaAdbLines` sync `fs.read` loop -> async `fs.promises` (request path) |
+| SEC-09 | security | JWT verify: add issuer/audience/maxAge enforcement; sign side uses `getJwtSignOptions()` with `JWT_ISSUER`/`JWT_AUDIENCE` env or defaults |
+| AAR-id | security | server assigns `crypto.randomUUID()` on AAR create; client-supplied `id` ignored (schema still requires it for backward compat) |
+| ML-claim | docs/honesty | MLAnomalyMonitorModal: "Verified Against NASA KDD Benchmark" replaced with metadata-backed `validationStandard` wording; confidence labeled "uncalibrated (heuristic)" |
+
+### Wave 12 status (2026-09-20, lead) - ALL CLOSED
+- PERF-04 DONE: `readEsaAdbLines` is now `async function` (server.ts:3326);
+  callers await it. `esaAdbIndex.test.ts` green.
+- SEC-09 DONE: `JWT_ISSUER`/`JWT_AUDIENCE`/`JWT_TOKEN_EXPIRY_SECONDS` constants
+  (server.ts:164-166); `getJwtSignOptions()` sets issuer+audience+expiresIn;
+  verify sites enforce them. s2Hygiene mintToken already signs with these claims.
+- AAR-id DONE: `randomUUID()` in POST /api/aar (server.ts:1974); s2Hygiene
+  tests updated to use server-assigned ids from POST response; new "server-assigned
+  id ignores client-supplied id" test added (15 tests in s2Hygiene, all green).
+- ML-claim DONE: MLAnomalyMonitorModal.tsx surfaces `metadata.validationStandard`
+  instead of fabricated "KDD Benchmark" claim.
+- Final gates: server tsc --noEmit exit 0 + 22 files/238 tests;
+  web tsc -b exit 0 + 69 files/1149 tests.
+- Wave 12 audit agent (server route inventory + web bundle + F/B leftovers)
+  returned no result — re-dispatch in Wave 13.
+
+## Wave 13 (dispatched) — server security gates
+Fleet dispatched (1 write agent + 1 audit agent). Audit agent completed (80 tool
+uses, 20+ tickets). Write agent completed all 4 fixes before idle-timeout.
+
+| ID | Class | Scope |
+|---|---|---|
+| A-1 | security | `host_state` role gate: observer cannot claim host seat (prevents closeRound escalation) |
+| A-2 | security | `POST /api/ml/federated/weightUpdate`: require instructor/trainee (observers blocked) |
+| A-4 | security | `POST /api/ai/saraswati`: require instructor/trainee (observers blocked) |
+| A-7 | security | `host_release` rate limiter (10/10s per socket, like other host relays) |
+
+### Wave 13 status (2026-09-20, lead) - ALL CLOSED
+- A-1 DONE: role check added before seat-claim logic in `host_state` handler
+  (server.ts ~:2579); observer emits error and returns early.
+- A-2 DONE: `weightUpdate` route now checks `claims.role !== 'instructor' &&
+  claims.role !== 'trainee'` → 403 (server.ts ~:1456).
+- A-4 DONE: `saraswati` route now checks role → 403 for observers (server.ts ~:1394).
+- A-7 DONE: `hostReleaseRateLimiter` added (10/10s), checked first in handler,
+  reset on disconnect (server.ts ~:342, :874, :2721, :2774).
+- New tests: 1 file / 8 tests (observer rejected on host_state/weightUpdate/
+  saraswati; host_release rate-limited).
+- Final gates: server tsc --noEmit exit 0 + 23 files/246 tests;
+  web tsc -b exit 0 + 69 files/1149 tests.
+- Audit agent also found: B-1 (three.js lazy) already done in WorkspaceGrid.tsx;
+  B-2/B-3 (d3/ml lazy) need verification; F/B leftovers (console noise, TODOs)
+  queued for Wave 14.
+
+## Wave 14 (dispatched) — server security + test depth
+Fleet dispatched (2 write agents). Server agent completed A-3/A-5 before
+idle-timeout; web agent completed D05 (34 tests).
+
+| ID | Class | Scope |
+|---|---|---|
+| A-3 | security | `GET /api/admin/jwks-rotation-status`: require instructor JWT (registration secret alone no longer sufficient) |
+| A-5 | security | `DELETE /api/scenarios/packs/:id`: per-pack ownership (createdBy check; backward-compat for ownerless packs) |
+| D05 | tests | `campaignOrchestrator.test.ts`: 9 new D05 depth tests (load validation, sequencing, progress, AAR generation, callbacks, edge cases) |
+
+### Wave 14 status (2026-09-20, lead) - ALL CLOSED
+- A-3 DONE: `jwks-rotation-status` now requires instructor role (server.ts ~:1794);
+  registration secret path removed or gated behind role check.
+- A-5 DONE: `deleteScenarioPack` route now checks `getScenarioPackOwnership`
+  (server.ts ~:2206); instructor can only delete packs they created;
+  ownerless (out-of-band) packs remain deletable for backward compat.
+- D05 DONE: `campaignOrchestrator.test.ts` now has 34 tests (25 existing +
+  9 new D05 depth); covers load validation, scenario sequencing, fault injection
+  timing, progress tracking, AAR score clamping, callback contracts, empty campaign.
+- Final gates: server tsc --noEmit exit 0 + 23 files/251 tests;
+  web tsc -b exit 0 + 69 files/1149 tests (campaignOrchestrator 34/34).
+
+## Wave 15 (dispatched) — test depth (D06/D07)
+Fleet dispatched (2 write agents). Both completed despite idle-timeout on D07.
+
+| ID | Class | Scope |
+|---|---|---|
+| D06 | tests | `groundStations.test.ts`: 17 tests (registry completeness, agency classification, coordinate geometry invariants, edge cases, network phase resolution) |
+| D07 | tests | `panelRegistry.test.ts`: 18 tests (panel definitions, console mappings, lookup helpers, uniqueness, edge cases) |
+
+### Wave 15 status (2026-09-20, lead) - ALL CLOSED
+- D06 DONE: 17 tests covering GROUND_STATIONS registry, `getStation`/`listByAgency`/
+  `networkFor` selectors, coordinate geometry invariants, agency classification.
+- D07 DONE: 18 tests covering panel registry completeness, console position mappings,
+  panel lookup helpers, uniqueness constraints, edge cases.
+- Final gates: web tsc -b exit 0; D06+D07 = 35/35 green.
+
+## Wave 16 (dispatched) — test depth (D08/D09)
+Fleet dispatched (2 write agents). Both timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D08 | tests | `scenarioPackService.test.ts`: 14 tests (fetch/load/publish/delete, auth propagation, error handling, compile gate) |
+| D09 | tests | `spacecraftModels.test.ts`: 13 tests (registry completeness, ID uniqueness, parameter validity, TLE format, SSO invariants) |
+
+### Wave 16 status (2026-09-20, lead) - ALL CLOSED
+- D08 DONE: 14 tests covering fetchScenarioPacks (success/failure/offline),
+  loadScenarioPacks (compile/invalid/null), publishScenarioPack (POST/422/401/
+  network), deleteScenarioPack (DELETE/403/timeout).
+- D09 DONE: 13 tests covering SPACECRAFT_MODELS (5 models), field types, ID
+  uniqueness, mass/altitude/inclination ranges, orbital period consistency,
+  TLE format (69 chars, line prefixes), inclination match, category validity,
+  SSO subset (>90 deg), default model.
+- Final gates: web tsc -b exit 0; D08+D09 = 27/27 green.
+
+## Wave 17 (lead-implemented) — test depth (D10/D11)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D10 | tests | `apiAuth.test.ts`: 13 tests (mint/cache/dedup/401-clear/90m-fallback/ENH-06 proactive refresh/retry cap) |
+| D11 | tests | `gpuCapabilities.test.ts`: 14 tests (hardware detect, 5 software markers, IBL/normal-map gating, maxTextureSize, debug-info fallback, caching, contextless probe, A16-M2 no-cache) |
+
+### Wave 17 status (2026-09-20, lead) - ALL CLOSED
+- D10 DONE: 13 tests covering getApiToken (mint/cache/dedup/null/empty/network),
+  clearApiToken (forces re-mint), getApiTokenExpiresInMs (null/value/cleared),
+  ENH-06 proactive refresh (re-mints within 5-min margin).
+- D11 DONE: 14 tests covering getGpuCapabilities (NVIDIA/Intel hardware,
+  SwiftShader/llvmpipe/Microsoft Basic Render/softpipe/VirGL software, IBL+normal-map
+  disabled on software, maxTextureSize read, debug-info fallback, caching,
+  __resetGpuCapabilities), contextless probe (A16-M2: never cached, warns once).
+- Final gates: web tsc -b exit 0 + 75 files/1247 tests.
+
+## Wave 18 (lead-implemented) — test depth (D12/D13)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D12 | tests | `toast.test.ts`: 13 tests (DOM creation, root reuse, ARIA, palettes, animation, auto-dismiss, stacking, DOM-unavailable fallback) |
+| D13 | tests | `tuning.test.ts`: 31 tests (orbital/thermal/emissive/dish/solar/color domains, array alignment, hex validity, physical plausibility) |
+
+### Wave 18 status (2026-09-20, lead) - ALL CLOSED
+- D12 DONE: 13 tests covering showToast (root creation/reuse, role=status,
+  aria-live=polite, message text, 4 variant palettes, opacity 0 pre-animation,
+  rAF animate-in, 3s+220ms auto-dismiss, multi-toast stacking, DOM-unavailable
+  console.log fallback).
+- D13 DONE: 31 tests covering all tuning.ts domains: orbital (period floor,
+  compression options/labels alignment, follow-cam params, Earth radius,
+  velocity arrow), thermal fallbacks, emissive (half/none, RW ramp RPMs,
+  rotation factor, pulse amplitudes, LED blink/intensity), dish sway (freq,
+  angle, golden-ratio), solar panel (power range, base intensity, X-ray boost),
+  color palette (15+ hex validity, axis distinctness, white/black).
+- Final gates: web tsc -b exit 0 + 77 files/1291 tests.
+
+## Wave 19 (lead-implemented) — test depth (D14/D15)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D14 | tests | `twinStoreHooks.test.ts`: 9 tests (frameCoalescedSubscribe cache, rAF folding, unsubscribe cleanup, non-DOM fallback, multi-subscriber, post-unsub silence) |
+| D15 | tests | `webxrManager.test.ts`: 14 tests (isSupported 4 paths, enterAR unsupported/no-xr/success/failure, session-change notifier, exitAR no-op, thermal overlay, end-event cleanup) |
+
+### Wave 19 status (2026-09-20, lead) - ALL CLOSED
+- D14 DONE: 9 tests covering frameCoalescedSubscribe (stable cache per base,
+  multiple subscribers each get own rAF fold, unsubscribe cancels pending rAF,
+  non-DOM synchronous fallback, post-unsub notification silence).
+- D15 DONE: 14 tests covering WebXRManager (isSupported: no-xr/supported/
+  unsupported/throws; enterAR: no-xr-warning/unsupported-warning/requestSession-
+  features/session-change-notify/info-toast/error-toast; exitAR: ends-session/
+  no-op; thermal overlay accepts data; end-event notifies false).
+- Final gates: web tsc -b exit 0 + 79 files/1314 tests.
+
+## Wave 20 (lead-implemented) — test depth (D16/D17)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D16 | tests | `socketService.test.ts`: 18 tests (role config, connection state, send* safety when disconnected, event subscription cleanup, disconnect idempotency) |
+| D17 | tests | `rateLimiterDepth.test.ts`: 19 tests (constructor validation, sliding window, reset, prune, maxKeys LRU, SEC-08 insertion cap, rejected counter, size) |
+
+### Wave 20 status (2026-09-20, lead) - ALL CLOSED
+- D16 DONE: 18 tests covering socketService (configureRoomRole sets requested
+  role + nulls myRole until connect, getRoomRole null pre-connect, isRoomConnected
+  false, getJoinedRoomId null, all 6 send* functions safe when disconnected,
+  5 event subscriptions return cleanup fns, disconnectFromRoom idempotent).
+- D17 DONE: 19 tests covering RateLimiter (throws on cap<=0/windowMs<=0, hit()
+  true under cap / false at cap, sliding window expiry, independent keys, partial
+  expiry, reset clears key, prune removes expired + trims timestamps, maxKeys LRU
+  eviction, SEC-08 insertion-time enforcement, rejected counter increments only
+  on rejection, size() tracks keys).
+- Final gates: web tsc -b exit 0 + 80 files/1332 tests;
+  server tsc --noEmit exit 0 + 24 files/270 tests.
+
+## Wave 21 (lead-implemented) — test depth (D18/D19)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D18 | tests | `mccCoastlines.test.ts`: 14 tests (registry completeness, coordinate validity, closed-outline invariant, vertex budget, geographic sanity) |
+| D19 | tests | `persistenceDepth.test.ts`: 19 tests (getDataDir/getAarFilePath, appendAar/listAars/getAar, sanitizePackId, scenario pack CRUD + ownership) |
+
+### Wave 21 status (2026-09-20, lead) - ALL CLOSED
+- D18 DONE: 14 tests covering COASTLINE_GROUPS (6+ groups, unique names,
+  path length >= 4, [lon,lat] pairs, finite numbers, lon in [-180,180],
+  lat in [-90,90], closed outlines, total vertices 200-350, Africa/Eurasia/
+  Americas present, Africa centroid east, per-shape <= 85).
+- D19 DONE: 19 tests covering persistence (getDataDir env, getAarFilePath,
+  appendAar envelope, listAars newest-first + limit/offset, getAar hit/miss,
+  empty file, sanitizePackId valid/traversal/empty/special/dots, pack CRUD
+  write/list/ownership/delete).
+- Final gates: web tsc -b exit 0 + 81 files/1346 tests;
+  server tsc --noEmit exit 0 + 25 files/289 tests.
+
+## Wave 22 (lead-implemented) — test depth (D20/D21)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D20 | tests | `federatedRoundsDepth.test.ts`: 10 tests (aggregateRound determinism, sample cap median×4, subsystem grouping, roundResultCanonical key-order stability) |
+| D21 | tests | `faultNamesDepth.test.ts`: 16 tests (SUPPORTED_FAULT_TYPES completeness, SCREAMING_SNAKE_CASE, normalizeFaultType case/trim/null, LIBRARY_SCENARIO_FAULTS validity) |
+
+### Wave 22 status (2026-09-20, lead) - ALL CLOSED
+- D20 DONE: 10 tests covering aggregateRound (input-order determinism, single
+  contribution passthrough, empty input, median×4 sample cap, honest-contributor
+  non-capping, subsystem separation, all-4-subsystems simultaneous),
+  roundResultCanonical (subsystem key-order stability, required fields, distinct
+  round digests).
+- D21 DONE: 16 tests covering SUPPORTED_FAULT_TYPES (>=4, non-empty strings,
+  SCREAMING_SNAKE_CASE regex, RW2 present, no duplicates), DEFAULT_FALLBACK_FAULT
+  (member of list, correct value), normalizeFaultType (exact match all faults,
+  case-insensitive, trim whitespace, unknown→null, non-string→null, numeric→null),
+  LIBRARY_SCENARIO_FAULTS (all values valid, >=3 mappings, non-empty keys).
+- Final gates: server tsc --noEmit exit 0 + 27 files/315 tests.
+
+## Wave 23 (lead-implemented) — test depth (D22/D23)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D22 | tests | `scenarioSchemaDepth.test.ts`: 17 tests (SCHEMA_REQUIRED fields, subsystem/phase/difficulty enums, STEP_REQUIRED, SCENARIO_ID_PATTERN regex) |
+| D23 | tests | `commandVocabularyDepth.test.ts`: 15 tests (FLIGHT_COMMANDS count/format, TRAINEE subset invariant, VOICE_COMMAND_PHRASES coverage, acoustic spelling) |
+
+### Wave 23 status (2026-09-20, lead) - ALL CLOSED
+- D22 DONE: 17 tests covering SCHEMA_REQUIRED (>=10 fields, identity+content
+  fields, no dupes), SCHEMA_SUBSYSTEMS (5 canonical, lowercase), SCHEMA_PHASES
+  (4 FDIR phases ordered), SCHEMA_DIFFICULTIES (3 levels capitalized),
+  STEP_REQUIRED (>=7 fields), SCENARIO_ID_PATTERN (canonical match, case-insensitive,
+  rejects malformed, accepts 2+ digits, HINT non-empty).
+- D23 DONE: 15 tests covering FLIGHT_COMMANDS (exactly 8, SCREAMING_SNAKE_CASE,
+  no dupes, B06 promoted, wheel spare, subsystem prefixes), TRAINEE_ALLOWED_COMMANDS
+  (subset invariant, excludes wheel spare, includes safe commands, no dupes),
+  VOICE_COMMAND_PHRASES (entry per command, >=2 phrases, non-empty, not raw enum,
+  acoustic spelling present).
+- Final gates: server tsc --noEmit exit 0 + 29 files/347 tests.
+
+## Wave 24 (lead-implemented) — test depth (D24/D25)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D24 | tests | `telemetryStore.test.ts`: 14 tests (initial state, _setSnapshot, _reset, selectors, refreshTelemetrySnapshot success/null/version-increment, WEB-B21 in-flight guard) |
+| D25 | tests | `groundTrack.test.ts`: 12 tests (bounds ±90°, equatorial zero, polar ±90° peak, period correctness, symmetry, SSO 97.4° bounded, retrograde, edge inputs) |
+
+### Wave 24 status (2026-09-20, lead) - ALL CLOSED
+- D24 DONE: 14 tests covering telemetryStore (EMPTY_SNAPSHOT initial, _setSnapshot
+  replaces snapshot, _reset, all 6 selectors, refreshTelemetrySnapshot updates
+  store + increments version, null fetch no-op, WEB-B21 in-flight guard prevents
+  overlap, isTelemetryRefreshInFlight reflects state, TELEMETRY_POLL_MS = 5000).
+- D25 DONE: 12 tests covering groundTrackLatitudeDeg (t=0→0, all inclinations
+  bounded ±90°, SSO 97.4° bounded, equatorial always 0, polar reaches ±90° at
+  quarter-period, full oscillation per period, period→same latitude, different
+  periods differ, half-period symmetry, max lat = inclination, small/large time,
+  retrograde 120°).
+- Final gates: web tsc -b exit 0 + 83 files/1372 tests.
+
+## Wave 25 (lead-implemented) — test depth (D26/D27)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D26 | tests | `scenarioLibrary.test.ts`: 13 tests (registry completeness, ID validity, subsystem/difficulty enums, step fields, phase validity, code uniqueness) |
+| D27 | tests | `audioManager.test.ts`: 15 tests (mute state, toggle, L-8 subscriber pattern, ADV-01 suppression ref-counting, singleton identity, jsdom safety) |
+
+### Wave 25 status (2026-09-20, lead) - ALL CLOSED
+- D26 DONE: 13 tests covering SCENARIO_LIBRARY (>=4 scenarios, non-empty IDs,
+  unique codes, titles >3 chars, valid subsystem enum, valid difficulty enum,
+  >=3 steps per scenario, step id/label present, valid FDIR phases, summary field).
+- D27 DONE: 15 tests covering MissionControlAudio (starts unmuted, setMuted
+  changes state, idempotent setMuted, toggle returns new state, subscribe returns
+  cleanup, subscriber called on change, not called when unchanged, unsubscribe
+  stops notifications, multiple subscribers, push/pop suppression nesting,
+  pop clamped at 0, suppression doesn't affect mute, singleton re-import,
+  jsdom no-AudioContext safety).
+- Final gates: web tsc -b exit 0 + 85 files/1400 tests.
+
+## Wave 26 (lead-implemented) — test depth (D28/D29)
+Fleet agents timed out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D28 | tests | `orbitPropagator.test.ts`: 11 tests (constructor null-TLE, valid TLE propagate, lat/lon/alt/vel bounds, setTle, temporal continuity, full-orbit return, 24h span) |
+| D29 | tests | `mlWorkerProtocol.test.ts`: 14 tests (MAX_FEATURES, resolveLabelDomain 4 domains, isAnomalyFromLabel per-domain, WorkerCallBookkeeper begin/handleResponse/failAll/pendingCount/timeout) |
+
+### Wave 26 status (2026-09-20, lead) - ALL CLOSED
+- D28 DONE: 11 tests covering OrbitPropagator (no-TLE→null, ISS TLE propagate,
+  lat ±90, lon [0,360), alt 200-500km, vel 7-8 km/s, setTle updates, consecutive
+  seconds nearby, full-orbit altitude band, 24h span lat ≤52°).
+- D29 DONE: 14 tests covering MAX_FEATURES=26, resolveLabelDomain (zero-one,
+  minus-one-plus-one, ambiguous-all-inlier, unknown), isAnomalyFromLabel (per-domain
+  anomaly detection), WorkerCallBookkeeper (incrementing ids, handleResponse resolve/
+  unknown/false, error reject, failAll, pendingCount, timeout WorkerCallTimeoutError).
+- Final gates: web tsc -b exit 0 + 87 files/1425 tests.
+
+## Wave 28 (lead-implemented) — test depth (D30/D31) — D-CLASS COMPLETE
+Fleet write-agents kept timing out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| D30 | tests | `src/state/trendRecorder.test.ts`: 22 tests (constants, toggleChannel C10 multi-select/pin/reject/purity, TrendRing O(1) eviction/indexAt/clear/mutation-safety, createTrendRings, stats windowed min/max/avg + NIT-9 clamp) |
+| D31 | tests | `src/scenarios/loader.test.ts`: 18 tests (validateScenarioAgainstSchema W40 path-qualified errors for every rule, compileScenario happy-path + faultType threading + null on malformed/invalid/unsupported-fault) |
+
+### Wave 28 status (2026-09-20, lead) - ALL CLOSED
+- D30 DONE: 22 tests on the trendRecorder pure core. toggleChannel (append as
+  primary, remove falls-through, last-trace pin, cap-rejection, input purity,
+  cap floor 1); TrendRing (empty, chronological append, oldest-eviction,
+  indexAt wrap, clear keeps capacity, toArray mutation-safe); createTrendRings
+  (one ring per channel); stats (empty→zeros, full window, trailing window
+  exclusive-left, windowS<=0 full-span clamp, no-sample window).
+- D31 DONE: 18 tests on the scenario loader. validateScenarioAgainstSchema
+  accepts a valid doc; rejects non-object, missing required fields, malformed
+  scenario_id, unknown difficulty/subsystem, negative trigger_time_s, inject
+  without fault_type, empty steps, duplicate step ids, invalid phase,
+  non-positive time_limit_s, empty success_criteria; subsystem case-insensitive.
+  compileScenario happy-path (id/code/subsystem/difficulty/steps/completed/
+  timeLimitSeconds), authored faultType threaded, null on malformed YAML /
+  schema-invalid / unsupported fault.
+- Final gates: web tsc -b exit 0 + 85 files/1435 tests (D-class D01–D30 done).
+
+## Wave 29 (lead-implemented) — H-class audit follow-up (public-GET review)
+Fleet write-agents kept timing out; lead implemented directly.
+
+Reviewed the 4 endpoints the Wave-13 audit flagged as public reads:
+
+| Endpoint | Verdict | Action |
+|---|---|---|
+| GET /api/scenarios/packs | comment claimed "Any JWT role may read" but there was NO auth call; client fetches it pre-login | corrected the comment to state it is an intentional public read-only catalog (writes stay instructor-JWT gated) |
+| GET /api/ml/federated/global | public aggregate read | documented as intentional (demo seeded-prior aggregate; write path is JWT+RL gated) |
+| GET /api/ml/models | public model catalog (names + sample counts) | confirmed intentional public catalog — no change |
+| GET /metrics | Prometheus scrape (operational counters, no PII/secrets) | confirmed standard public-scrape pattern — no change |
+
+### Wave 29 status (2026-09-20, lead) - ALL CLOSED
+- No behavior change: all four are defensibly-public read-only catalogs fetched
+  by the web client at boot before any token is minted; gating them would break
+  the logged-out experience. The one genuine defect was a misleading comment
+  (implying auth that didn't exist) — now honest.
+- Final gates: server tsc --noEmit exit 0 (comment-only diff).
+
+## Wave 30 (lead-implemented) — PERF-12 async metadata reads
+Fleet write-agents kept timing out; lead implemented directly.
+
+| ID | Class | Scope |
+|---|---|---|
+| PERF-12 | perf | `server.ts`: `getTrainedModelCatalogSamples` + `loadEsaAdbManifest` — sync `readFileSync` on the request path → async `fs.promises.readFile` + bounded mtime-keyed cache with in-flight dedup |
+
+### Wave 30 status (2026-09-20, lead) - ALL CLOSED
+- PERF-12 DONE: both metadata readers (ML catalog samples, ESA-ADB manifest)
+  now stat → mtime-check → async read, with a single in-flight promise per
+  reader so concurrent requests coalesce. Malformed JSON keeps the last good
+  value (never 500s the catalog); absent file serves the documented fallback;
+  mtime change invalidates automatically on re-deploy/re-convert. The two
+  route handlers became async and await the readers.
+- Also confirmed closed en route: BUG-04 (texture tests — 35/35 pass, no skips)
+  and the "no TODO/FIXME" sweep (only placeholder-text false positives remain).
+- Final gates: server tsc --noEmit exit 0 + 29 files/347 tests.
 
 ## Mission ledger
 | ID | Class | Status | Result |

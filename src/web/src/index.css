@@ -4,23 +4,38 @@
    Tailwind v4 @theme: each --color-mcc-* token generates the matching
    utility classes (bg-mcc-void, text-mcc-text, border-mcc-line, …). */
 @theme {
-  --color-mcc-void: #05070d;
-  --color-mcc-panel: #0b1018;
-  --color-mcc-panel2: #131c2a;
-  --color-mcc-line: #1e2a3a;
-  --color-mcc-text: #cfe3f5;
-  --color-mcc-dim: #64748b;
-  --color-mcc-nominal: #22c55e;
-  --color-mcc-caution: #f59e0b;
-  --color-mcc-critical: #ef4444;
-  --color-mcc-info: #22d3ee;
-  --color-mcc-accent: #3b82f6;
+  /* ── surfaces: blue-black console void → panel hierarchy ── */
+  --color-mcc-void: #030711;
+  --color-mcc-panel: #0a1220;
+  --color-mcc-panel2: #142032;
+  --color-mcc-line: #1f2d42;
+  /* ── text: near-white hierarchy on dim slate-blue ── */
+  --color-mcc-text: #e2ecf7;
+  --color-mcc-dim: #7285a1;
+  /* ── flight-rule semantics: nominal/caution/critical + comms cyan ── */
+  --color-mcc-nominal: #2ee06e;
+  --color-mcc-caution: #fbbf24;
+  --color-mcc-critical: #f25757;
+  --color-mcc-info: #38d9f5;
+  /* ── accent: NASA-console blue for selection/focus identity ── */
+  --color-mcc-accent: #4f94f8;
+  /* ── crew: "seated by YOU" identity cyan (architecture pass: replaces the
+     raw cyan-400/cyan-500/cyan-300 palette leaks in MccWorkspace's seat
+     badges — the second untokenized source of truth) ── */
+  --color-mcc-crew: #22d3ee;
 }
 
 @layer base {
   body {
     @apply bg-mcc-void text-mcc-text antialiased overflow-hidden select-none;
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-feature-settings: "tnum" 1;
+  }
+  /* Instrument-grade console type: mono + tabular everywhere digits read. */
+  .mcc-readout,
+  .mcc-label,
+  .font-mono {
+    font-family: "Consolas", "SF Mono", ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", monospace;
   }
 }
 
@@ -45,11 +60,15 @@
   background-color: var(--color-mcc-panel);
   border: 1px solid var(--color-mcc-line);
   border-radius: 0.5rem;
-  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.5), 0 0 0 1px rgb(0 0 0 / 0.15);
+  box-shadow:
+    inset 0 1px 0 0 rgb(148 178 255 / 0.05),
+    0 1px 3px 0 rgb(0 0 0 / 0.55),
+    0 0 0 1px rgb(0 0 0 / 0.15);
 }
 .mcc-inset {
   background-color: var(--color-mcc-void);
   border: 1px solid var(--color-mcc-line);
+  box-shadow: inset 0 2px 4px 0 rgb(0 0 0 / 0.35);
 }
 .mcc-label {
   text-transform: uppercase;
@@ -68,6 +87,29 @@
 @keyframes pulse-glow {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.6; transform: scale(1.05); }
+}
+
+/* G02 (2026-09-19): vestibular safety & WCAG 2.2.2/2.3.3. The MCC is full of
+   animate-pulse lamps, TX LEDs and HELD chips; users who opt out of motion get
+   steady indicators (colour alone still carries severity). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* G03 (2026-09-19): visible keyboard focus on the dark console. Buttons lean on
+   hover:, which keyboard users never trigger; :where() keeps specificity at 0 so
+   Tailwind's focus:outline-none (inputs) still wins where a border already
+   signals focus, while every other focusable control gets a clear cyan ring. */
+:where(:focus-visible) {
+  outline: 2px solid var(--color-mcc-info);
+  outline-offset: 2px;
 }
 
 @media print {

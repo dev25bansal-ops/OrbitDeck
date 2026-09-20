@@ -181,9 +181,11 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
 
   return (
     <section
+      id="main-content"
+      tabIndex={-1}
       data-testid="video-wall"
       aria-label="Mission control video wall"
-      className={`bg-mcc-void border border-mcc-line rounded-lg p-2 grid grid-cols-4 grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className}`}
+      className={`bg-mcc-void border border-mcc-line rounded-lg p-2 grid grid-cols-4 grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
     >
       <div className="col-span-4 min-h-0">
         <ClockHero />

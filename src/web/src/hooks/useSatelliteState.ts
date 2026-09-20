@@ -24,9 +24,10 @@ import {
   useTwinScenario,
   useTwinReplay,
   useTwinAarRecord,
+  useTwinAlarms,
 } from '../state/twinStoreHooks';
 import { SatelliteState, SpacecraftModel, AlarmItem, FDIRScenario } from '../types/satellite';
-import { TelemetrySnapshot } from '../components/replay/TelemetryReplayBar';
+import { TelemetrySnapshot } from '../types/replay';
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 
 export function useSatelliteState() {
@@ -64,7 +65,13 @@ export function useSatelliteState() {
       // into the store so the next snapshot carries the override.
       twinStore.overrideState(typeof updater === 'function' ? updater(twinStore.getSnapshot().state) : updater);
     }) as Dispatch<SetStateAction<SatelliteState>>,
-    alarms: useTwinLiveAlarms(),
+    // AUDIT FIX (M5 parity): this used to be a local duplicate hook whose
+    // fingerprint omitted `cleared` — the twin soft-clears alarms in place,
+    // so the App/ModalCtx/TelemetryDashboard surface kept showing CLEARED
+    // alarms as active until an unrelated mutation bumped the signature.
+    // The canonical useTwinAlarms (twinStoreHooks.ts, M5 audit A04) owns it
+    // now — one signature, rAF-coalesced subscription, cleared included.
+    alarms: useTwinAlarms(),
     setAlarms: ((next: AlarmItem[] | ((prev: AlarmItem[]) => AlarmItem[])) => {
       twinStore.overrideAlarms(typeof next === 'function' ? next(twinStore.getSnapshot().alarms) : next);
     }) as Dispatch<SetStateAction<AlarmItem[]>>,
@@ -130,22 +137,6 @@ function useTwinLiveState(): SatelliteState {
     [],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
-
-/** App-level alarms surface (event-driven: changes only when alarms change). */
-function useTwinLiveAlarms(): AlarmItem[] {
-  const sigRef = useRef('');
-  const cacheRef = useRef<AlarmItem[]>(twinStore.getSnapshot().alarms);
-  const getSnapshot = useCallback((): AlarmItem[] => {
-    const snap = twinStore.getSnapshot();
-    const sig = snap.alarms.map((a) => `${a.id}:${a.severity}:${a.acknowledged ? 1 : 0}`).join('|');
-    if (sigRef.current !== sig) {
-      sigRef.current = sig;
-      cacheRef.current = snap.alarms;
-    }
-    return cacheRef.current;
-  }, []);
-  return useSyncExternalStore(twinStore.subscribe, getSnapshot, getSnapshot);
 }
 
 export default useSatelliteState;

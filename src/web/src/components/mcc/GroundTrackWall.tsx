@@ -14,6 +14,14 @@
  * honest "AWAITING TRACK" state over the bare map.
  *
  * compact=true drops the header/legend and shrinks labels for wall-tile use.
+ *
+ * C09 — Kp storm-watch overlay: a corner badge (band + Kp value + data age)
+ * plus a subtle full-wall tint whose opacity scales with the NOAA storm band.
+ * Staleness honesty: data older than 30 min (or missing timestamps) renders as
+ * UNKNOWN with "Kp data stale" / "Kp — NO DATA" — never a stale value shown
+ * as if live. The tint sits just above the ocean/coastline layers and below
+ * every interactive layer (footprint/track/stations/subsat), so it can never
+ * obscure them.
  */
 import React, { useMemo } from 'react';
 import { GROUND_STATIONS, type GroundStation } from '../../data/groundStations';
@@ -23,6 +31,7 @@ import {
   footprintCentralAngleDeg,
   greatCircleFootprintPoints,
   isWithinFootprint,
+  kpOverlayInfo,
   lonLatToXY,
   normalizeLonDeg,
   splitPolylineAtAntimeridian,
@@ -41,6 +50,18 @@ export interface GroundTrackWallProps {
   altitudeKm?: number;
   /** Station set to plot. Defaults to the full M05a registry. */
   stations?: GroundStation[];
+  /**
+   * C09 Kp storm-watch input — the telemetryStore Kp slice (selectKp()) plus
+   * the snapshot fetch time, expressed as a raw reading. Omit to hide the
+   * overlay entirely (walls that have no telemetry feed).
+   */
+  kpReading?: {
+    kp: number | null;
+    timestampMs: number | null;
+    fetchedAtMs: number | null;
+  };
+  /** "Now" for Kp staleness/age computation. Default Date.now(). */
+  nowMs?: number;
   /** Wrapper sizing/placement classes (integrator's call). */
   className?: string;
   /** Wall-tile mode: no header/legend, smaller labels. */
@@ -98,6 +119,8 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
   scLon,
   altitudeKm,
   stations,
+  kpReading,
+  nowMs,
   className = '',
   compact = false,
 }) => {
@@ -134,10 +157,26 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
   const labelSize = compact ? 3.4 : 4.6;
   const hasTrack = trackSegments.length > 0;
 
+  // C09 — Kp storm-watch overlay state (pure math, memoised on the reading).
+  const kpInfo = useMemo(
+    () => (kpReading !== undefined ? kpOverlayInfo(kpReading, nowMs) : null),
+    [kpReading, nowMs],
+  );
+  // Badge status line: honest about missing vs stale vs live data.
+  const kpStatus = useMemo(() => {
+    if (!kpInfo) return null;
+    if (kpInfo.noData) return 'Kp — NO DATA';
+    if (kpInfo.stale) {
+      return kpInfo.ageLabel ? `Kp data stale · ${kpInfo.ageLabel}` : 'Kp data stale';
+    }
+    const val = kpInfo.valueLabel ?? '—';
+    return kpInfo.ageLabel ? `Kp ${val} · ${kpInfo.ageLabel}` : `Kp ${val}`;
+  }, [kpInfo]);
+
   return (
     <div
       data-testid="ground-track-wall"
-      className={`mcc-panel flex flex-col overflow-hidden bg-mcc-void ${className}`}
+      className={`mcc-panel relative flex flex-col overflow-hidden bg-mcc-void ${className}`}
     >
       {!compact && (
         <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-mcc-line">
@@ -212,6 +251,20 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
             />
           );
         })}
+
+        {/* C09 — Kp storm tint: above ocean/coastlines, below all interactive
+            layers. Opacity 0..0.18 from the pure band mapping; zero for QUIET. */}
+        {kpInfo && kpInfo.tintOpacity > 0 && (
+          <rect
+            x="0"
+            y="0"
+            width={VIEW_W}
+            height={VIEW_H}
+            fill={kpInfo.tintFill}
+            fillOpacity={kpInfo.tintOpacity}
+            data-testid="kp-storm-tint"
+          />
+        )}
 
         {/* Spacecraft footprint circle (great-circle polygon, antimeridian-safe) */}
         {footprintSegments &&
@@ -297,6 +350,25 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
           </text>
         )}
       </svg>
+
+      {/* C09 — Kp storm-watch corner badge (HTML layer, never covers the map) */}
+      {kpInfo && (
+        <div
+          data-testid="kp-storm-badge"
+          className={`absolute top-1.5 right-1.5 z-10 flex flex-col items-end gap-0.5 rounded-sm border px-1.5 py-0.5 font-mono text-[9px] leading-tight pointer-events-none ${
+            kpInfo.stale || kpInfo.noData
+              ? 'border-mcc-line bg-mcc-panel/85 text-mcc-dim'
+              : kpInfo.band === 'SEVERE' || kpInfo.band === 'STORM'
+                ? 'border-mcc-crit/60 bg-mcc-panel/85 text-mcc-crit'
+                : kpInfo.band === 'UNSETTLED'
+                  ? 'border-mcc-warn/60 bg-mcc-panel/85 text-mcc-warn'
+                  : 'border-mcc-line bg-mcc-panel/85 text-mcc-nominal'
+          } ${compact ? '' : 'text-[10px]'}`}
+        >
+          <span data-testid="kp-band-label">{kpInfo.label}</span>
+          {kpStatus && <span data-testid="kp-status-line" className="opacity-80">{kpStatus}</span>}
+        </div>
+      )}
 
       {!compact && (
         <div className="flex items-center gap-4 px-2.5 py-1.5 border-t border-mcc-line text-[9px] font-mono text-mcc-dim">

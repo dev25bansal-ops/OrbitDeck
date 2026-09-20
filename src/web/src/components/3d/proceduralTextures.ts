@@ -1256,12 +1256,12 @@ export function getEarthClouds(): THREE.CanvasTexture {
  * allocation (6 tuples + 6 nested arrays) that this every-frame helper
  * used to make on each invocation is gone.
  *
- * Note on the "reuse a scratch THREE.Color" half of the finding: NOT done.
- * Callers legitimately hold more than one returned colour at a time
- * (proceduralTextures.test.ts pins nominal/warning/critical/emergency
- * simultaneously, and getThermalColorFromString hands its result to
- * external consumers), so a shared scratch instance would alias them.
- * The remaining per-call cost is a single small Color allocation.
+ * PERF-07: `getThermalColor` keeps allocating one result Color per call
+ * (required — callers pinned by proceduralTextures.test.ts may hold several
+ * returned colours at once, so a single shared scratch would alias them).
+ * Per-frame consumers that copy the result immediately (SatelliteModel's
+ * thermal pass) now use `getThermalColorInto` with a caller-owned scratch
+ * Color, removing the per-frame allocation entirely.
  */
 const THERMAL_STOPS: ReadonlyArray<readonly [number, readonly [number, number, number]]> = [
   [0.00, [0.00, 0.00, 0.00]], // black
@@ -1272,7 +1272,7 @@ const THERMAL_STOPS: ReadonlyArray<readonly [number, readonly [number, number, n
   [1.00, [1.00, 1.00, 1.00]], // white-hot
 ];
 
-export function getThermalColor(tempC: number): THREE.Color {
+export function getThermalColorInto(target: THREE.Color, tempC: number): THREE.Color {
   const norm = Math.max(0, Math.min(1, (tempC - (-20)) / 120));
 
   // Locate the segment containing `norm` and linearly interpolate.
@@ -1282,15 +1282,20 @@ export function getThermalColor(tempC: number): THREE.Color {
     if (norm >= t0 && norm <= t1) {
       const span = t1 - t0 || 1;
       const t = (norm - t0) / span;
-      const r = c0[0] + (c1[0] - c0[0]) * t;
-      const g = c0[1] + (c1[1] - c0[1]) * t;
-      const b = c0[2] + (c1[2] - c0[2]) * t;
-      return new THREE.Color().setRGB(r, g, b);
+      return target.setRGB(
+        c0[0] + (c1[0] - c0[0]) * t,
+        c0[1] + (c1[1] - c0[1]) * t,
+        c0[2] + (c1[2] - c0[2]) * t,
+      );
     }
   }
 
   // Fallback (shouldn't trigger because norm is clamped 0..1, but TS wants it)
-  return new THREE.Color().setRGB(1, 1, 1);
+  return target.setRGB(1, 1, 1);
+}
+
+export function getThermalColor(tempC: number): THREE.Color {
+  return getThermalColorInto(new THREE.Color(), tempC);
 }
 
 // Report 6: FLIR Palette Sharpen — owns this function. Do not edit from other agents.
@@ -1312,7 +1317,18 @@ export function getThermalColorFromString(
 /* Realism upgrades: normal maps, IBL environment, sun glare             */
 /* ==================================================================== */
 
-const envCache: Map<string, THREE.Texture> = new Map();
+/**
+ * PMREM IBL cache — RENDERER-keyed (architecture pass fix).
+ *
+ * A PMREM render-target texture is bound to the WebGL context that created
+ * it (three's WebGLProperties is a per-renderer WeakMap). The old module
+ * Map was keyed by a CONSTANT string, so leaving and re-entering the 3D
+ * view — which disposes and recreates the <Canvas> renderer — re-served a
+ * texture owned by the dead context: black reflections at best,
+ * GL_INVALID_OPERATION at worst. Keying by the renderer gives each live
+ * context its own map, and a WeakMap entry dies with its renderer.
+ */
+const envCache = new WeakMap<THREE.WebGLRenderer, { rt: THREE.WebGLRenderTarget; texture: THREE.Texture }>();
 
 // MLI wrinkled-foil tangent-space normal map. colorSpace=NoColorSpace. Cache: mli_normal_v4.
 /**
@@ -1374,8 +1390,8 @@ export function getMLINormalMap(): THREE.CanvasTexture {
  * a small hot sun for specular glints on MLI foil and solar glass.
  */
 export function getSpaceEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Texture {
-  const cacheKey = 'space_env_pmrem';
-  if (envCache.has(cacheKey)) return envCache.get(cacheKey)!;
+  const cached = envCache.get(renderer);
+  if (cached) return cached.texture;
 
   const w = 512;
   const h = 256;
@@ -1431,7 +1447,10 @@ export function getSpaceEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Tex
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const rt = pmrem.fromEquirectangular(tex);
-  envCache.set(cacheKey, rt.texture);
+  // Hold the render target itself, not just its texture view: the entry is
+  // what keeps the RT reachable for a future explicit dispose pass, and the
+  // WeakMap guarantees it can never outlive the renderer that owns it.
+  envCache.set(renderer, { rt, texture: rt.texture });
 
   tex.dispose();
   pmrem.dispose();

@@ -7,27 +7,13 @@
  * StripChart.tsx / StackedStripPanel.tsx. Keeping the math out of the render
  * loop makes the sweep geometry deterministic and reviewable.
  */
+import type { StripLimits, StripRange, StripSample } from '../../types/channels';
 
-/** One telemetry point on a strip channel (wall-clock ms + engineering value). */
-export interface StripSample {
-  tMs: number;
-  value: number;
-}
-
-/** Plot value domain (y axis). */
-export interface StripRange {
-  min: number;
-  max: number;
-}
-
-/** Flight-rule limits. Bands are derived: warn..redline = caution (amber),
- *  beyond redline = critical (red). Any subset may be omitted. */
-export interface StripLimits {
-  warnLow?: number;
-  warnHigh?: number;
-  redlineLow?: number;
-  redlineHigh?: number;
-}
+// StripRange / StripLimits / StripSample moved to types/channels.ts in the
+// architecture pass (the channel catalog in data/ needs them too, and data/
+// must not import from components/). Re-exported here so every historical
+// `from './stripMath'` import site keeps compiling unchanged.
+export type { StripLimits, StripRange, StripSample };
 
 /**
  * Linear map from a timestamp to an x pixel inside a static window:

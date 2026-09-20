@@ -47,7 +47,7 @@ let httpServer: import('http').Server;
 function mintToken(payload: object): string {
   const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
   const algo = HAS_RS256 ? 'RS256' : 'HS256';
-  return jwt.sign(payload, key, { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m' });
+  return jwt.sign(payload, key, { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m', issuer: 'orbitdeck-server', audience: 'orbitdeck-client' });
 }
 
 function connect(token: string): Promise<ClientSocket> {

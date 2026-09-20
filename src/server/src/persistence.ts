@@ -5,8 +5,12 @@
  *   <ORBITDECK_DATA_DIR>/aar.jsonl
  * (ORBITDECK_DATA_DIR env; default <repo-root>/data/ — the directory is
  * created lazily on the first append). Each line is an envelope of the shape
- *   { "storedAt": "<ISO timestamp>", "record": { ...exactly what the client POSTed... } }
+ *   { "storedAt": "<ISO timestamp>", "record": { ...the record the server persisted... } }
  * so the persisted payload can never collide with the storage metadata.
+ *
+ * AAR id uniqueness: the create route mints a crypto-UUID `record.id` and
+ * ignores any client-supplied id, so every appended record carries a distinct,
+ * server-assigned id and `getAar` can never be shadowed by a re-POSTed id.
  *
  * OPS NOTE (W47): the runtime `data/` directory holds mutable state and is
  * already covered by the repo-root .gitignore (`data/`, line 28) — nothing to
@@ -136,8 +140,11 @@ export async function listAars(limit: number = 50, offset: number = 0): Promise<
 }
 
 /**
- * Fetch one record by its client-assigned `record.id`. Newest-first scan, so
- * a re-POSTed id resolves to its latest stored copy. Undefined when absent.
+ * Fetch one record by its server-assigned `record.id` (see the create route:
+ * the server replaces any client-supplied id with a crypto UUID). Newest-first
+ * scan, so a duplicate id — which the server-minted UUIDs make impossible via
+ * the normal route — would otherwise resolve to its latest stored copy.
+ * Undefined when absent.
  */
 export async function getAar(id: string): Promise<AarEntry | undefined> {
   const entries = await readAllAars();
@@ -186,6 +193,13 @@ export interface ScenarioPackFile {
   errors: string[];
   /** ISO timestamp of when the pack was persisted. */
   storedAt: string;
+  /**
+   * A-5 (Wave 13): operatorId of the instructor who published the pack, read
+   * from the `<id>.owner` sidecar. Undefined for packs persisted out-of-band
+   * (hand-edited files predating ownership) — the DELETE route treats those as
+   * unowned and lets any instructor remove them.
+   */
+  createdBy?: string;
 }
 
 function getScenarioPacksDir(): string {
@@ -205,14 +219,34 @@ export function sanitizePackId(raw: unknown): string | null {
 
 const writeQueueScenario = writeQueue; // reuse the same serialized queue discipline
 
-/** Persist one pack YAML as <scenario-packs>/<id>.yaml. Overwrites on conflict. */
-export function appendScenarioPack(id: string, yaml: string): Promise<ScenarioPackFile> {
+/** Path to a pack's YAML body. */
+function packYamlPath(id: string): string {
+  return path.join(getScenarioPacksDir(), `${id}.yaml`);
+}
+/**
+ * A-5: path to a pack's ownership sidecar. Kept in a separate file so the raw
+ * author YAML is never mutated and `listScenarioPacks` (which only reads
+ * `.yaml`) is unaffected. Holds the publishing instructor's operatorId.
+ */
+function packOwnerPath(id: string): string {
+  return path.join(getScenarioPacksDir(), `${id}.owner`);
+}
+
+/**
+ * Persist one pack YAML as <scenario-packs>/<id>.yaml. Overwrites on conflict.
+ * When `createdBy` is supplied (the authenticated instructor's operatorId) it
+ * is written to the `<id>.owner` sidecar so the DELETE route can enforce
+ * per-pack ownership (A-5).
+ */
+export function appendScenarioPack(id: string, yaml: string, createdBy?: string): Promise<ScenarioPackFile> {
   const run = writeQueueScenario.then(async () => {
     await fs.promises.mkdir(getScenarioPacksDir(), { recursive: true });
-    const filePath = path.join(getScenarioPacksDir(), `${id}.yaml`);
     const storedAt = new Date().toISOString();
-    await fs.promises.writeFile(filePath, yaml, 'utf8');
-    return { id, yaml, errors: [] as string[], storedAt };
+    await fs.promises.writeFile(packYamlPath(id), yaml, 'utf8');
+    if (createdBy) {
+      await fs.promises.writeFile(packOwnerPath(id), createdBy, 'utf8');
+    }
+    return { id, yaml, errors: [] as string[], storedAt, createdBy };
   });
   writeQueue = run.then(() => undefined, () => undefined);
   return run;
@@ -236,7 +270,14 @@ export async function listScenarioPacks(): Promise<ScenarioPackFile[]> {
     try {
       const stat = await fs.promises.stat(path.join(getScenarioPacksDir(), file));
       const yaml = await fs.promises.readFile(path.join(getScenarioPacksDir(), file), 'utf8');
-      packs.push({ id, yaml, errors: [], storedAt: stat.mtime.toISOString() });
+      // A-5: best-effort owner read. A missing sidecar (out-of-band pack) is
+      // not an error — createdBy stays undefined.
+      let createdBy: string | undefined;
+      try {
+        const owner = (await fs.promises.readFile(packOwnerPath(id), 'utf8')).trim();
+        if (owner) createdBy = owner;
+      } catch { /* no sidecar — unowned */ }
+      packs.push({ id, yaml, errors: [], storedAt: stat.mtime.toISOString(), createdBy });
     } catch (err) {
       packs.push({ id, yaml: '', errors: [`unreadable: ${err instanceof Error ? err.message : String(err)}`], storedAt: '' });
     }
@@ -244,12 +285,35 @@ export async function listScenarioPacks(): Promise<ScenarioPackFile[]> {
   return packs;
 }
 
-/** Delete one pack by id. Returns true when a file was removed. */
+/**
+ * A-5: read a pack's existence + owner in one shot so the DELETE route can
+ * distinguish "not found" (404) from "owned by someone else" (403) before
+ * removing anything. `exists` reflects the `.yaml` body; `createdBy` is the
+ * sidecar owner or null when the pack exists but has no recorded owner.
+ */
+export async function getScenarioPackOwnership(id: string): Promise<{ exists: boolean; createdBy: string | null }> {
+  try {
+    await fs.promises.stat(packYamlPath(id));
+  } catch {
+    return { exists: false, createdBy: null };
+  }
+  try {
+    const owner = (await fs.promises.readFile(packOwnerPath(id), 'utf8')).trim();
+    return { exists: true, createdBy: owner || null };
+  } catch {
+    return { exists: true, createdBy: null };
+  }
+}
+
+/** Delete one pack by id (and its ownership sidecar). Returns true when a file was removed. */
 export async function deleteScenarioPack(id: string): Promise<boolean> {
   try {
-    await fs.promises.unlink(path.join(getScenarioPacksDir(), `${id}.yaml`));
-    return true;
+    await fs.promises.unlink(packYamlPath(id));
   } catch {
     return false;
   }
+  // Best-effort sidecar cleanup; an orphan owner file is harmless because the
+  // listing only surfaces `.yaml` bodies.
+  await fs.promises.unlink(packOwnerPath(id)).catch(() => undefined);
+  return true;
 }

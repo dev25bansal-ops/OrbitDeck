@@ -5,6 +5,7 @@
 
 import { OrbitPropagator } from '../sim/orbitPropagator';
 import type { GroundStation as RegistryGroundStation } from '../data/groundStations';
+import { lookAngles } from './orbitalGeometry';
 
 /**
  * A06 N3: this planner-local shape (flat latitude/longitude/elevationM field
@@ -54,7 +55,10 @@ export interface GroundPass {
 
 /**
  * Compute look angles for a given sat position vs station.
- * Reuses same math as physicsEngine.ts:710 computeLookAngles.
+ * Architecture pass: this was the third hand-copy of the law-of-cosines
+ * ("Reuses same math as physicsEngine" per the old comment) — it now
+ * delegates to the canonical utils/orbitalGeometry implementation. The
+ * operation sequence is identical, so outputs are bit-for-bit unchanged.
  */
 function computeElevation(
   satLatDeg: number,
@@ -64,19 +68,10 @@ function computeElevation(
   gsLngDeg: number,
   gsElevM: number,
 ): { elevationDeg: number; slantKm: number } {
-  const R = 6378.137;
-  const toRad = Math.PI / 180;
-  const satLat = satLatDeg * toRad;
-  const gsLat = gsLatDeg * toRad;
-  const dLng = (satLngDeg - gsLngDeg) * toRad;
-  const cosCentral = Math.sin(gsLat) * Math.sin(satLat) + Math.cos(gsLat) * Math.cos(satLat) * Math.cos(dLng);
-  const central = Math.acos(Math.max(-1, Math.min(1, cosCentral)));
-  const satR = R + satAltKm;
-  const gsR = R + gsElevM / 1000;
-  const slant = Math.sqrt(satR * satR + gsR * gsR - 2 * satR * gsR * Math.cos(central));
-  const sinEl = (satR * Math.cos(central) - gsR) / Math.max(1e-6, slant);
-  const elevDeg = Math.asin(Math.max(-1, Math.min(1, sinEl))) * 180 / Math.PI;
-  return { elevationDeg: elevDeg, slantKm: slant };
+  const { elevationDeg, slantRangeKm } = lookAngles(
+    satLatDeg, satLngDeg, satAltKm, gsLatDeg, gsLngDeg, gsElevM,
+  );
+  return { elevationDeg, slantKm: slantRangeKm };
 }
 
 /**

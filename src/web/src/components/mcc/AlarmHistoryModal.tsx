@@ -1,0 +1,189 @@
+/**
+ * C06 (2026-09-19): Alarm History Review modal — post-scenario timeline of
+ * alarms for the current mission run.
+ *
+ * Markup + local state only: all merging/sorting/filtering lives in the pure
+ * alarmHistory module (unit-tested), same discipline as MasterAlarmPanel +
+ * alarmLogic. The dialog chrome (role="dialog", aria-modal, focus trap,
+ * Esc-to-close) comes from the shared <Modal> primitive in ModalLayer — this
+ * file renders content only, no overlay of its own.
+ *
+ * Data reality (honesty contract): AlarmItem carries ONE timestamp (raise
+ * time). ACK/CLEAR transition times are unknown to the data model, so those
+ * cells render '—' rather than a fabricated clock. Alarms observed without a
+ * usable timestamp sort to the end of the timeline, also with '—'.
+ */
+import React, { useMemo, useState } from 'react';
+import { History, X } from 'lucide-react';
+import { useTwinAlarms } from '../../state/twinStoreHooks';
+import {
+  buildAlarmTimeline,
+  filterTimeline,
+  formatTransitionTime,
+  timelineEpoch,
+  type AlarmHistoryFilter,
+  type AlarmTimelineEntry,
+} from './alarmHistory';
+import { SeverityChip } from '../ui/SeverityChip';
+
+export interface AlarmHistoryModalProps {
+  onClose: () => void;
+}
+
+const FILTERS: readonly AlarmHistoryFilter[] = ['ALL', 'ACTIVE', 'CLEARED'];
+
+const filterButtonClass = (selected: boolean): string =>
+  `px-2.5 py-1 rounded border text-[10px] font-mono font-bold tracking-widest transition-colors ${
+    selected
+      ? 'border-mcc-info bg-mcc-info/15 text-mcc-info'
+      : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:bg-mcc-line hover:text-mcc-text'
+  }`;
+
+// severityChipClass / SEVERITY_LABEL now come from the shared ui primitive
+// (architecture pass — this file and MasterAlarmPanel carried identical
+// ternaries).
+
+const TRANSITION_STYLE: Record<string, string> = {
+  RAISED: 'text-mcc-critical',
+  ACK: 'text-mcc-info',
+  CLEAR: 'text-mcc-nominal',
+};
+
+/** Compact transitions cell: "T+00:12 RAISED · — ACK · — CLEAR". */
+const TransitionsCell: React.FC<{ entry: AlarmTimelineEntry; epochMs: number | null }> = ({
+  entry,
+  epochMs,
+}) => (
+  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    {entry.events.map((ev, i) => (
+      <span key={i} className="whitespace-nowrap">
+        <span className="text-mcc-text tabular-nums">{formatTransitionTime(ev.atMs, epochMs)}</span>{' '}
+        <span className={`font-bold ${TRANSITION_STYLE[ev.transition] ?? 'text-mcc-dim'}`}>
+          {ev.transition}
+        </span>
+      </span>
+    ))}
+  </div>
+);
+
+export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose }) => {
+  // Signature-cached alarm slice — re-renders only on raise/ack/clear, never
+  // on the 10 Hz tick. The store keeps the LIVE list (active ∪ cleared);
+  // this timeline reviews whatever the current run has surfaced.
+  const alarms = useTwinAlarms();
+  const [filter, setFilter] = useState<AlarmHistoryFilter>('ALL');
+
+  const timeline = useMemo(() => buildAlarmTimeline([alarms]), [alarms]);
+  const epochMs = useMemo(() => timelineEpoch(timeline), [timeline]);
+  const visible = useMemo(() => filterTimeline(timeline, filter), [timeline, filter]);
+
+  const activeCount = useMemo(() => timeline.filter((e) => !e.cleared).length, [timeline]);
+  const clearedCount = timeline.length - activeCount;
+
+  return (
+    <section
+      data-testid="alarm-history-modal"
+      aria-label="Alarm history review"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+    >
+      <div className="flex flex-col w-full max-w-3xl max-h-[85vh] rounded-lg border border-mcc-line bg-mcc-panel shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-mcc-line">
+          <History className="w-4 h-4 text-mcc-info" aria-hidden="true" />
+          <h2 className="flex-1 text-sm font-mono font-bold tracking-widest text-mcc-text">
+            ALARM HISTORY — MISSION TIMELINE
+          </h2>
+          <span className="text-[10px] font-mono text-mcc-dim" aria-live="polite">
+            {activeCount} ACTIVE · {clearedCount} CLEARED
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close alarm history"
+            data-testid="alarm-history-close"
+            className="p-1 rounded border border-mcc-line bg-mcc-panel2 hover:bg-mcc-line text-mcc-text transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Filter row (ALL / ACTIVE / CLEARED) */}
+        <div
+          role="group"
+          aria-label="Filter alarm history"
+          className="flex items-center gap-1.5 px-4 py-2 border-b border-mcc-line"
+        >
+          {FILTERS.map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setFilter(f)}
+              aria-pressed={filter === f}
+              className={filterButtonClass(filter === f)}
+            >
+              {f}
+            </button>
+          ))}
+          <span className="ml-auto text-[10px] font-mono text-mcc-dim">
+            {visible.length} shown
+          </span>
+        </div>
+
+        {/* Timeline table */}
+        {visible.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center px-4 py-10 text-[11px] font-mono tracking-widest text-mcc-nominal">
+            No alarms recorded this mission
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto p-2">
+            <table className="w-full text-left text-[10px] font-mono border-collapse">
+              <thead>
+                <tr className="text-mcc-dim tracking-widest">
+                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line w-24">TIME</th>
+                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line w-16">SEV</th>
+                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line">ALARM</th>
+                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line w-20">SUBSYS</th>
+                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line">TRANSITIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((e) => (
+                  <tr
+                    key={`${e.id}-${e.raisedMs ?? 'na'}`}
+                    data-testid="alarm-history-row"
+                    className={e.cleared ? 'opacity-60' : ''}
+                  >
+                    <td className="px-2 py-1.5 border-b border-mcc-line/50 text-mcc-info tabular-nums align-top">
+                      {formatTransitionTime(e.raisedMs, epochMs)}
+                    </td>
+                    <td className="px-2 py-1.5 border-b border-mcc-line/50 align-top">
+                      <SeverityChip severity={e.severity} />
+                    </td>
+                    <td className="px-2 py-1.5 border-b border-mcc-line/50 text-mcc-text align-top">
+                      <span className="block truncate" title={e.title}>{e.title}</span>
+                      <span className="block text-mcc-dim text-[9px]">{e.id}</span>
+                    </td>
+                    <td className="px-2 py-1.5 border-b border-mcc-line/50 text-mcc-dim uppercase align-top">
+                      {e.subsystem}
+                    </td>
+                    <td className="px-2 py-1.5 border-b border-mcc-line/50 align-top">
+                      <TransitionsCell entry={e} epochMs={epochMs} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Footer note — honesty about missing timestamps */}
+        <div className="px-4 py-2 border-t border-mcc-line text-[9px] font-mono text-mcc-dim">
+          '—' marks transitions without a recorded time (the alarm model stores the
+          raise time only).
+        </div>
+      </div>
+    </section>
+  );
+};
+
+export default AlarmHistoryModal;

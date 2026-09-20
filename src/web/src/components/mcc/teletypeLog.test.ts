@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { AlarmItem, SatelliteState } from '../../types/satellite';
-import type { TelemetrySnapshot } from '../replay/TelemetryReplayBar';
+import type { TelemetrySnapshot } from '../../types/replay';
 import {
   activeAlarmIds,
   buildFeed,

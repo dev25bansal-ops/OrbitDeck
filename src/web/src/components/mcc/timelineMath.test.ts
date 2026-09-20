@@ -6,9 +6,11 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { PassRow } from '../../utils/passLut';
-import { DEFAULT_PSLV_SEQUENCE } from './launchSequence';
+import { DEFAULT_PSLV_SEQUENCE, type Milestone } from './launchSequence';
 import campaignJson from '../../data/pslv-c59.json';
 import {
+  abbreviateHoldLabel,
+  buildHoldMarkers,
   buildTimeline,
   formatTickLabel,
   laneY,
@@ -20,6 +22,7 @@ import {
   LANE_ORDER,
   LEOP_BOUNDARY_S,
   type CampaignJsonInput,
+  type HoldSnapshotLike,
 } from './timelineMath';
 
 const TET = 1_758_000_000_000; // arbitrary fixed liftoff epoch ms
@@ -254,5 +257,105 @@ describe('formatTickLabel', () => {
     expect(formatTickLabel(0)).toBe('TLO');
     expect(formatTickLabel(3600)).toBe('T+01:00');
     expect(formatTickLabel(43200)).toBe('T+12:00');
+  });
+});
+
+// ── C08: buildHoldMarkers — LAUNCH-lane hold annotations ────────────────────
+
+const holdSnapshot = (released: string[]): HoldSnapshotLike => ({
+  released: new Set(released),
+  ackId: null,
+});
+
+describe('buildHoldMarkers (C08 LAUNCH-lane hold markers)', () => {
+  it('emits one marker per HOLD_POINT only, on the LAUNCH lane', () => {
+    const markers = buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, TET);
+    // The default sequence carries exactly one HOLD_POINT (hold-s1-pressure).
+    expect(markers).toHaveLength(1);
+    const m = markers[0]!;
+    expect(m.id).toBe('hold-marker-hold-s1-pressure');
+    expect(m.lane).toBe('LAUNCH');
+    expect(m.kind).toBe('hold');
+    expect(m.endS).toBeNull(); // point event, like milestone/hold segments
+  });
+
+  it('places startS straight on the signed-MET axis and derives tMs via the anchor', () => {
+    const markers = buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, TET);
+    const m = markers[0]!;
+    expect(m.startS).toBe(-60); // STAGE 1 PRESSURE holds at T-60
+    expect(m.tMs).toBe(TET + -60 * 1000); // anchor + offset·1000
+  });
+
+  it('released snapshot flags the marker; pending defaults to false', () => {
+    const releasedM = buildHoldMarkers(
+      DEFAULT_PSLV_SEQUENCE,
+      TET,
+      holdSnapshot(['hold-s1-pressure']),
+    );
+    expect(releasedM[0]?.released).toBe(true);
+    const pendingM = buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, TET, holdSnapshot([]));
+    expect(pendingM[0]?.released).toBe(false);
+    // Missing/null snapshot = everything pending.
+    expect(buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, TET)[0]?.released).toBe(false);
+    expect(buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, TET, null)[0]?.released).toBe(false);
+  });
+
+  it('abbreviates the label; fullLabel keeps the original text', () => {
+    const markers = buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, TET);
+    const m = markers[0]!;
+    expect(m.fullLabel).toBe('STAGE 1 PRESSURE NORMAL');
+    expect(m.label).toBe('HOLD S1 PRESS');
+  });
+
+  it('abbreviateHoldLabel: deterministic abbreviation for common hold labels', () => {
+    expect(abbreviateHoldLabel('STAGE 1 PRESSURE NORMAL')).toBe('HOLD S1 PRESS');
+    expect(abbreviateHoldLabel('STAGE 2 ENGINE CHILL')).toBe('HOLD S2 ENG');
+    // Words not in the table pass through uppercased; digits merge into the
+    // preceding token; output caps at 2 tokens after "HOLD".
+    expect(abbreviateHoldLabel('range safety check')).toBe('HOLD RANGE SAFETY');
+    expect(abbreviateHoldLabel('stage 12 pressure check')).toBe('HOLD S12 PRESS');
+  });
+
+  it('returns [] for empty milestones or no HOLD_POINTs', () => {
+    expect(buildHoldMarkers([], TET)).toEqual([]);
+    const noHolds: Milestone[] = DEFAULT_PSLV_SEQUENCE.map((m) => ({
+      ...m,
+      kind: m.kind === 'HOLD_POINT' ? 'EVENT' : m.kind,
+    }));
+    expect(buildHoldMarkers(noHolds, TET)).toEqual([]);
+  });
+
+  it('returns [] for a non-finite anchor (no honest placement, like buildRevSegments)', () => {
+    expect(buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, Number.NaN)).toEqual([]);
+    expect(buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, Number.POSITIVE_INFINITY)).toEqual([]);
+  });
+
+  it('drops non-finite tOffsetS milestones and sorts by startS', () => {
+    const dirty: Milestone[] = [
+      { id: 'h2', tOffsetS: 300, label: 'STAGE 2 PRESSURE NORMAL', owner: 'STAGE2', kind: 'HOLD_POINT' },
+      { id: 'h1', tOffsetS: -60, label: 'STAGE 1 PRESSURE NORMAL', owner: 'STAGE1', kind: 'HOLD_POINT' },
+      { id: 'bad', tOffsetS: Number.NaN, label: 'GHOST HOLD', owner: 'FLIGHT', kind: 'HOLD_POINT' },
+    ];
+    const markers = buildHoldMarkers(dirty, TET);
+    expect(markers.map((m) => m.id)).toEqual(['hold-marker-h1', 'hold-marker-h2']);
+    expect(markers[0]!.startS).toBeLessThan(markers[1]!.startS);
+  });
+
+  it('markers outside the timeline extent widen it only when outside (extent merge)', () => {
+    // A hold at T+9000 sits beyond the milestone-only extent (T-600…T+3600):
+    // the consumer merges it into the FIT window.
+    const wide: Milestone[] = [
+      ...DEFAULT_PSLV_SEQUENCE,
+      { id: 'late-hold', tOffsetS: 9000, label: 'STAGE 4 PRESS CHECK', owner: 'STAGE4', kind: 'HOLD_POINT' },
+    ];
+    const markers = buildHoldMarkers(wide, TET);
+    const late = markers.find((m) => m.id === 'hold-marker-late-hold');
+    expect(late?.startS).toBe(9000);
+    // Consumer-side contract: extent max = max(base.tMax, marker.startS).
+    const base = buildTimeline({ milestones: DEFAULT_PSLV_SEQUENCE });
+    expect(Math.max(base.tMax, late!.startS)).toBe(9000);
+    // In-window holds never widen: the default hold (T-60) is inside T-600…T+3600.
+    const inWindow = buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, TET);
+    expect(inWindow.every((m) => m.startS >= base.tMin && m.startS <= base.tMax)).toBe(true);
   });
 });

@@ -13,11 +13,69 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { twinStore, type TwinSnapshot } from './twinStore';
 import type { SatelliteState, AlarmItem, FDIRScenario, AARRecord } from '../types/satellite';
-import type { TelemetrySnapshot } from '../components/replay/TelemetryReplayBar';
+import type { TelemetrySnapshot } from '../types/replay';
 
 /** Bounded-precision number → keeps signatures stable against float jitter. */
 const n = (v: number | undefined, k = 3): string =>
   v === undefined || !Number.isFinite(v) ? '·' : v.toFixed(k);
+
+// ── F2 (2026-09-19): dev-mode render-backlog starvation fix ────────────────
+// Root cause (measured, D01 ticket): twinStore ingests every 10 Hz worker
+// snapshot and notifies all useSyncExternalStore subscribers SYNCHRONOUSLY
+// on the main thread. In React DEV the per-snapshot render cost can exceed
+// the 100 ms tick period, so the ingest→render task queue grows without
+// bound (D01's repro: page.evaluate RTT 2 s → 17 s → 52 s and climbing;
+// prod per-render cost is several times cheaper, hence dev-only). Because
+// renders serialize on the main thread, wall-clock spacing does NOT coalesce
+// the backlog — the fix must fold notifications per ANIMATION FRAME: at
+// most one React notification pass per subscriber per frame regardless of
+// snapshot rate. When the thread saturates, frames drop and pending
+// notifications collapse into a single pass reading the LATEST snapshot
+// (stale snapshots are redundant by construction — useSyncExternalStore
+// re-reads getSnapshot at flush time). Cost: ≤ 1 frame (~16 ms) of render
+// latency at 10 Hz; zero steady-state change at ≤ 1 Hz surfaces.
+// Scope: ONLY the 10 Hz snapshot channel is coalesced. subscribeScenario /
+// subscribeAar are user-event-driven (rare) and stay synchronous so
+// click-then-assert flows keep their immediate semantics. twinStore.ts
+// itself is untouched (F1 frozen).
+/** React's exact useSyncExternalStore subscribe shape. */
+type StoreSubscribe = (onStoreChange: () => void) => () => void;
+
+const coalescedCache = new WeakMap<StoreSubscribe, StoreSubscribe>();
+
+/** Stable per-base wrapper folding bursts into one rAF pass per subscriber.
+ *  Exported for the F2 regression suite (tests/unit/f2RenderBacklog.test.ts). */
+export function frameCoalescedSubscribe(base: StoreSubscribe): StoreSubscribe {
+  const cached = coalescedCache.get(base);
+  if (cached) return cached;
+  const wrapped: StoreSubscribe = (listener) => {
+    let rafId: number | null = null;
+    const flush = () => {
+      rafId = null;
+      listener();
+    };
+    const off = base(() => {
+      if (typeof requestAnimationFrame !== 'function') {
+        listener(); // non-DOM fallback: synchronous pass-through
+        return;
+      }
+      if (rafId === null) rafId = requestAnimationFrame(flush);
+    });
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      off();
+    };
+  };
+  coalescedCache.set(base, wrapped);
+  return wrapped;
+}
+
+/** The 10 Hz snapshot channel, frame-coalesced (see F2 block above). */
+const subscribeTwin: StoreSubscribe = frameCoalescedSubscribe(
+  (notify) => twinStore.subscribe(notify),
+);
 
 // M5 (audit A04): `cleared` must be part of the fingerprint — the twin
 // soft-clears alarms in place, so an id/severity/ack-only signature renders
@@ -60,7 +118,8 @@ export function useTwinSlice<T>(
     cacheRef.current = { value: next, sig };
     return next;
   }, []);
-  return useSyncExternalStore(twinStore.subscribe, getSnapshot, getSnapshot);
+  // F2: frame-coalesced snapshot channel (see F2 block above).
+  return useSyncExternalStore(subscribeTwin, getSnapshot, getSnapshot);
 }
 
 /** Full state object — for components that legitimately re-render per tick
@@ -165,33 +224,55 @@ export function useTwinOrbitStatic(): TwinOrbitStatic {
   );
 }
 
-/** RW-2 live current/temperature (viewer hotspot pin at 0.01 A / 0.1 °C). */
-export function useTwinRw2Telemetry(): { currentDrawAmps: number; temperatureC: number; status: string } {
+/** RW-2 live current/temperature (viewer hotspot pin at 0.01 A / 0.1 °C).
+ *  AUDIT FIX: the old `?? 24.1` / `?? 'nominal'` fallbacks rendered a
+ *  plausible-looking green badge for MISSING data — the console's honesty
+ *  contract (channelCatalog / ConsoleLayout NO-DATA path) says absent
+ *  telemetry must read NO DATA, never a seed value masquerading as a
+ *  measurement. Null now flows to the UI, which owns the honest chip. */
+export function useTwinRw2Telemetry(): {
+  currentDrawAmps: number | null;
+  temperatureC: number | null;
+  status: string | null;
+} {
   return useTwinSlice(
     (s) => {
       const rw2 = s.state.reactionWheels.find((w) => w.id === 2);
       return {
-        currentDrawAmps: rw2?.currentDrawAmps ?? 0,
-        temperatureC: rw2?.temperatureC ?? 24.1,
-        status: rw2?.status ?? 'nominal',
+        currentDrawAmps: rw2?.currentDrawAmps ?? null,
+        temperatureC: rw2?.temperatureC ?? null,
+        status: rw2?.status ?? null,
       };
     },
-    (r) => `${r.status}|${n(r.currentDrawAmps, 2)}|${n(r.temperatureC, 1)}`,
+    (r) => `${r.status}|${n(r.currentDrawAmps ?? undefined, 2)}|${n(r.temperatureC ?? undefined, 1)}`,
   );
 }
 
-/** RW-1 speed RPM + battery cell-2 temperature / SoC (viewer pins/badges). */
-export function useTwinViewerPins(): { rw1Rpm: number; batTempC: number; socPct: number } {
+/** RW-1 speed/status + battery cell-2 temperature/status + SoC (viewer pins).
+ *  Status fields ride along so the UI colours by the FLIGHT SYSTEM's verdict
+ *  (engine thresholds) instead of duplicating its own — the old BAT pin had
+ *  a local `> 45 °C` red line that contradicted the engine's 35 warn /
+ *  55 critical rules. Nulls = NO DATA (see the honesty note above). */
+export function useTwinViewerPins(): {
+  rw1Rpm: number | null;
+  rw1Status: string | null;
+  batTempC: number | null;
+  batStatus: string | null;
+  socPct: number;
+} {
   return useTwinSlice(
     (s) => {
       const rw1 = s.state.reactionWheels.find((w) => w.id === 1);
+      const cell2 = s.state.battery.cells[1];
       return {
-        rw1Rpm: rw1?.speedRpm ?? 0,
-        batTempC: s.state.battery.cells[1]?.temperatureC ?? 21.8,
+        rw1Rpm: rw1?.speedRpm ?? null,
+        rw1Status: rw1?.status ?? null,
+        batTempC: cell2?.temperatureC ?? null,
+        batStatus: cell2?.status ?? null,
         socPct: s.state.battery.stateOfChargePct,
       };
     },
-    (p) => `${n(p.rw1Rpm, 0)}|${n(p.batTempC, 1)}|${n(p.socPct, 0)}`,
+    (p) => `${p.rw1Status}|${n(p.rw1Rpm ?? undefined, 0)}|${p.batStatus}|${n(p.batTempC ?? undefined, 1)}|${n(p.socPct, 0)}`,
   );
 }
 

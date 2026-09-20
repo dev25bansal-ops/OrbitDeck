@@ -5,13 +5,17 @@ import { SPACECRAFT_MODELS } from './spacecraftModels';
 import { audioManager } from '../utils/audioManager';
 import { liveTelemetryService } from '../services/liveTelemetryService';
 import { OrbitPropagator } from './orbitPropagator';
+import { buildInitialGroundStations, NOMINAL_PASS_DURATION_S } from './groundStationSeed';
 // W58 (ARCH-07): the WebGPU physics module was removed — computeOrbitsBatch was a no-op,
 // computeThermal had no caller and webgpuReady was never read; every twin construction
 // paid a navigator.gpu init attempt (and its console noise) for nothing. JS propagation
 // below is the only physics path.
-import { predictPasses, type GroundStation as PlannerStation } from '../utils/groundPassPlanner';
+// Architecture pass: the predictPasses/PlannerStation import was dead too (passes are
+// computed inline in update() — the planner is only used by the campaign runner).
 // A06 MAJOR-2: shared circular-orbit lat model (utils/groundTrack imports nothing from sim/ — no cycle).
 import { groundTrackLatitudeDeg } from '../utils/groundTrack';
+import { EARTH_RADIUS_KM, lookAngles } from '../utils/orbitalGeometry';
+import { solarBetaRad } from '../utils/sunGeometry';
 
 // WEB-B23: canonical FDIR warn/crit thresholds — single source of truth for the physics
 // engine, the FOD rulebook and the saraswati telemetry tool output (which previously
@@ -42,6 +46,13 @@ export const ORBITDECK_BASE_LOAD_W = 105;   // housekeeping + ADCS + comms bus d
 const ORBITDECK_SHED_SAVINGS_W = 30;        // payload share dropped by emergency shedding (W)
 const ORBITDECK_PACK_NOMINAL_V = 14.8;      // nominal 4S Li-ion pack voltage (Wh math only)
 const ORBITDECK_NOMINAL_CELL_DRAW_A = 0.93; // ≈ 105 W / 28.12 V bus / 4 active strings
+
+// ADCS attitude propagation helpers (section 3c of update()).
+/** Wrap a signed angle into (-180, +180]. */
+const wrap180 = (deg: number): number => ((deg % 360) + 540) % 360 - 180;
+/** Commissioning pointing seed [roll, pitch, yaw]° — the point-hold modes
+ *  steer back to these angles (matches getInitialNominalState's seed). */
+const ATT_NOMINAL_DEG: readonly [number, number, number] = [0.08, -0.04, 0.15];
 
 export class SatelliteDigitalTwin {
   private state: SatelliteState;
@@ -176,93 +187,11 @@ export class SatelliteDigitalTwin {
   }
 
   private getInitialNominalState(model: SpacecraftModel): SatelliteState {
-    const groundStations: GroundStation[] = [
-      {
-        id: 'istrac-blr',
-        name: 'ISTRAC Bengaluru GS-1',
-        country: 'India',
-        latitude: 12.9716,
-        longitude: 77.5946,
-        elevationM: 920,
-        frequencyBand: 'S-Band',
-        minElevationDeg: 5,
-        isInPass: true,
-        azimuthDeg: 142.4,
-        elevationDeg: 38.6,
-        slantRangeKm: 785.2,
-        nextPassInSeconds: 0,
-        passDurationSeconds: 580,
-        maxElevationDeg: 78.4,
-      },
-      {
-        id: 'svalbard-norway',
-        name: 'Svalbard Polar Ground Station (KSAT)',
-        country: 'Norway',
-        latitude: 78.2232,
-        longitude: 15.6267,
-        elevationM: 400,
-        frequencyBand: 'X-Band',
-        minElevationDeg: 5,
-        isInPass: false,
-        azimuthDeg: 310.2,
-        elevationDeg: 0,
-        slantRangeKm: 2150.0,
-        nextPassInSeconds: 840,
-        passDurationSeconds: 620,
-        maxElevationDeg: 82.0,
-      },
-      {
-        id: 'kiruna-sweden',
-        name: 'ESOC Kiruna Station',
-        country: 'Sweden',
-        latitude: 67.8558,
-        longitude: 20.2253,
-        elevationM: 500,
-        frequencyBand: 'S-Band',
-        minElevationDeg: 5,
-        isInPass: false,
-        azimuthDeg: 28.5,
-        elevationDeg: 0,
-        slantRangeKm: 3400.0,
-        nextPassInSeconds: 1240,
-        passDurationSeconds: 540,
-        maxElevationDeg: 65.2,
-      },
-      {
-        id: 'port-blair',
-        name: 'ISTRAC Port Blair Downrange',
-        country: 'India',
-        latitude: 11.6234,
-        longitude: 92.7265,
-        elevationM: 16,
-        frequencyBand: 'S-Band',
-        minElevationDeg: 5,
-        isInPass: false,
-        azimuthDeg: 88.0,
-        elevationDeg: 0,
-        slantRangeKm: 1650.0,
-        nextPassInSeconds: 420,
-        passDurationSeconds: 510,
-        maxElevationDeg: 59.0,
-      },
-      {
-        id: 'santiago-chile',
-        name: 'Santiago Ground Facility (AGSO)',
-        country: 'Chile',
-        latitude: -33.4489,
-        longitude: -70.6693,
-        elevationM: 570,
-        frequencyBand: 'X-Band',
-        minElevationDeg: 5,
-        isInPass: false,
-        azimuthDeg: 210.0,
-        elevationDeg: 0,
-        slantRangeKm: 8900.0,
-        nextPassInSeconds: 2890,
-        passDurationSeconds: 590,
-        maxElevationDeg: 71.0,
-      }
-    ];
+    // Architecture pass: the 86-line inline station array is gone. Static
+    // metadata comes from data/groundStations.ts (the registry every MCC
+    // surface already renders from); initial dynamics + LOS re-arm durations
+    // from sim/groundStationSeed.ts. Values are byte-identical to history.
+    const groundStations: GroundStation[] = buildInitialGroundStations();
 
     const spaceWeather: SpaceWeatherState = {
       solarXrayFlux: 'B',
@@ -363,6 +292,11 @@ export class SatelliteDigitalTwin {
         { id: 'PAYLOAD', name: 'Optical/SAR Payload Assembly', temperatureC: 18.2, minTempLimitC: -20, maxTempLimitC: 35, heaterActive: false, status: 'nominal' },
         { id: 'RW_BOX', name: 'ADCS Reaction Wheel Bay', temperatureC: 23.5, minTempLimitC: -15, maxTempLimitC: 50, heaterActive: false, status: 'nominal' },
         { id: 'TX_S_BAND', name: 'S-Band Transmitter Amplifier', temperatureC: 34.2, minTempLimitC: -10, maxTempLimitC: 65, heaterActive: false, status: 'nominal' },
+        // AUDIT FIX: the 3D FLIR wiring looked up a 'PROPULSION' node that
+        // never existed (and a 'BATTERY' node under the wrong id) — the
+        // tank-in-bus thermal tint could never fire. The node is real now
+        // and coupled to propulsion.chamberTempC in update().
+        { id: 'PROPULSION', name: 'RCS Propellant Manifold', temperatureC: 21.0, minTempLimitC: -15, maxTempLimitC: 60, heaterActive: false, status: 'nominal' },
       ],
 
       rf: {
@@ -745,7 +679,10 @@ export class SatelliteDigitalTwin {
     this.state.spaceWeather.seuRiskLevel = isInSaa ? 'ELEVATED' : 'NOMINAL';
     // Proton flux modulation in SAA (for later radiationDecay)
     this.state.spaceWeather.protonFluxPfu = isInSaa ? 8.5 : 0.18;
-    this.state.spaceWeather.atmosphericDensityKgM3 = this.state.inEclipse ? 2.1e-13 : 4.8e-13;
+    // AUDIT FIX: the duplicate atmosphericDensity write that used to sit
+    // here read LAST TICK's inEclipse (recomputed below) and was overwritten
+    // on every tick by the authoritative write — dead work plus a stale
+    // window for anything observing between the two. One writer now.
 
     // Orbit Phase & Eclipse — I2/I9 fix: solar beta angle vs Earth shadow (JB2008/NRLMSISE density uses eclipse)
     // Compute beta ≈ inclination - solar declination (declination ~23.44*sin(2π*(doy-81)/365))
@@ -754,17 +691,15 @@ export class SatelliteDigitalTwin {
     const epochDate = new Date(epochMs);
     const startOfYear = new Date(epochDate.getFullYear(), 0, 0);
     const doy = Math.floor((epochDate.getTime() - startOfYear.getTime()) / 86400000);
-    const solarDeclinationDeg = 23.44 * Math.sin((2 * Math.PI * (doy - 81)) / 365);
-    const deltaRad = (solarDeclinationDeg * Math.PI) / 180;
-    const incRad = (this.state.inclinationDeg * Math.PI) / 180;
     // W57/TD-06 fix: standard orbital beta angle (sin β = cos δ sin i sin(Ω−α) + sin δ cos i).
     // For an SSO/LEO orbit (e.g. 10:30 LTAN), (Ω−α) ≈ -22.5°.
-    const ltanRad = -22.5 * Math.PI / 180;
-    const sinBeta = Math.cos(deltaRad) * Math.sin(incRad) * Math.sin(ltanRad) + Math.sin(deltaRad) * Math.cos(incRad);
-    const betaRad = Math.asin(Math.max(-1, Math.min(1, sinBeta)));
+    // "Make it real" pass: the formula moved to utils/sunGeometry.solarBetaRad
+    // — the SAME function now backs the 3D scene's terminator, so physics
+    // and rendering can never disagree about where the sun is.
+    const betaRad = solarBetaRad(this.state.inclinationDeg, doy);
     // Eclipse threshold: beta > ~68° at 520km (Earth angular radius ~67.5°) => no eclipse
     // Eclipse half-width in phase: arccos(cos(rho)/cos(beta)) / 360 where sin(rho)=R/(R+alt)
-    const R = 6378.137;
+    const R = EARTH_RADIUS_KM;
     const alt = this.state.altitudeKm;
     const sinRho = R / (R + alt);
     const rhoRad = Math.asin(sinRho);
@@ -784,6 +719,23 @@ export class SatelliteDigitalTwin {
     // Update density per eclipse (JB2008/NRLMSISE 2008 proxy): eclipse ~2.1e-13 vs sun 4.8e-13
     this.state.spaceWeather.atmosphericDensityKgM3 = inEclipse ? 2.1e-13 : 4.8e-13;
 
+    // ── 1a. Solar geometry (AUDIT FIX: sunAngleDeg was a write-once seed —
+    // the "solar array sun tracking" wing animation and the panel-power ramp
+    // were frozen). The wings single-axis-track the sun, so the residual
+    // body-sun incidence is beta-driven and breathes with orbit phase:
+    //   cos θ = √(1 − sin²β · sin²u),  u = 2π·phase from local noon.
+    // θ ranges |β|..0° — near-normal illumination the whole sunlit arc, so
+    // the WEB-B20 energy steady-state (sunlight net ≈ +25 W) is preserved.
+    {
+      const sinB = Math.sin(betaRad);
+      const sinU = Math.sin(2 * Math.PI * orbitPhase);
+      const cosTrack = Math.sqrt(Math.max(0, 1 - sinB * sinB * sinU * sinU));
+      const sunIncDeg = (Math.acos(Math.min(1, cosTrack)) * 180) / Math.PI;
+      // ±0.3° build-out stagger between the two wings (was 14.2 vs 14.8).
+      this.state.solarArrays[0].sunAngleDeg = parseFloat((sunIncDeg + 0.3).toFixed(1));
+      this.state.solarArrays[1].sunAngleDeg = parseFloat((sunIncDeg - 0.3).toFixed(1));
+    }
+
     // Ground Station Pass Calculation — H-1 fix: passes now close after duration and re-schedule
     // Before: countdown → isInPass=true forever (no LOS). After: AOS window ~580-620s, then next pass ~orbitalPeriod - duration
     this.state.groundStations.forEach((gs) => {
@@ -791,11 +743,9 @@ export class SatelliteDigitalTwin {
         // Currently in pass — count down remaining pass duration
         gs.passDurationSeconds = Math.max(0, gs.passDurationSeconds - dtSeconds);
         if (gs.passDurationSeconds <= 0) {
-          // LOS: restore pass duration and schedule next AOS
-          const nominalDurations: Record<string, number> = {
-            'istrac-blr': 580, 'svalbard-norway': 620, 'kiruna-sweden': 540, 'port-blair': 510, 'santiago-chile': 590,
-          };
-          const nominal = nominalDurations[gs.id] ?? 580;
+          // LOS: restore pass duration and schedule next AOS. Durations come
+          // from the seed table (was a second hardcoded map duplicating it).
+          const nominal = NOMINAL_PASS_DURATION_S[gs.id] ?? 580;
           gs.passDurationSeconds = nominal;
           gs.isInPass = false;
           // P1-06: Deterministic jitter from missionTime (Mulberry32 seeded) to avoid Math.random / LCG drift
@@ -844,6 +794,24 @@ export class SatelliteDigitalTwin {
     const activeId = this.state.activeGroundStation.id;
     const freshActive = this.state.groundStations.find((g) => g.id === activeId);
     if (freshActive) this.state.activeGroundStation = freshActive;
+
+    // ── 1b. RF link state (AUDIT FIX: carrierLock was a write-once `true`) ─
+    // The TTC beacon, the dish Lissajous sway and the ttc-lock strip all
+    // animate off this field — frozen at seed they claimed lock forever,
+    // disagreeing with the pass model that genuinely opens/closes windows.
+    // Link budget now tracks slant range (free-space path loss grows with
+    // range); outside a pass the receiver reads noise floor.
+    {
+      const ags = this.state.activeGroundStation;
+      const linkUp = ags.isInPass && ags.elevationDeg >= ags.minElevationDeg;
+      this.state.rf.carrierLock = linkUp;
+      this.state.rf.rxSignalDbm = linkUp
+        ? -parseFloat((60 + ags.slantRangeKm / 200).toFixed(1))
+        : -120;
+      this.state.rf.snrDb = linkUp
+        ? Math.max(0, parseFloat((28 - ags.slantRangeKm / 500).toFixed(1)))
+        : 0;
+    }
 
     // 2. Solar Arrays
     const solarIrradiance = this.state.inEclipse ? 0 : 1361;
@@ -930,7 +898,10 @@ export class SatelliteDigitalTwin {
         } else if (cell2.temperatureC > 35) {
           cell2.status = 'warning';
           healthPenalty += 20;
-          this.triggerAlarmIfNotExists('bat_cell2_warn', 'eps', 'Battery Cell #2', 'critical', 'BAT-CELL-2 Over-Temperature Warning');
+          // SEVERITY FIX (audit): a WARNING branch raised a CRITICAL alarm —
+          // driving the red CRIT annunciator + critical tone while the
+          // subsystem status said caution. Severity now matches the branch.
+          this.triggerAlarmIfNotExists('bat_cell2_warn', 'eps', 'Battery Cell #2', 'warning', 'BAT-CELL-2 Over-Temperature Warning');
         }
       }
     }
@@ -964,7 +935,11 @@ export class SatelliteDigitalTwin {
       prop.valveState = 'Closed';
 
       if (prop.tankPressureBar > 21.0) {
-        prop.status = 'critical';
+        // SEVERITY FIX (audit): the 21-bar stage raised a WARNING alarm but
+        // stamped the subsystem 'critical' — the inverse mismatch of the
+        // battery branch above. Status now matches the alarm tier; the
+        // 23-bar burst-watch stage keeps emergency on both.
+        prop.status = 'warning';
         healthPenalty += 20;
         this.triggerAlarmIfNotExists('prop_overpressure_warn', 'propulsion', 'RCS Propellant Manifold', 'warning', 'RCS Manifold Overpressure >21 Bar (Nominal <18)', 'Uplink PROPULSION_PURGE_VALVE to vent through secondary thruster nozzle.');
       }
@@ -973,6 +948,75 @@ export class SatelliteDigitalTwin {
         healthPenalty += 25;
         this.triggerAlarmIfNotExists('prop_overpressure_crit', 'propulsion', 'RCS Propellant Manifold', 'emergency', 'RCS Manifold Approaching Burst Threshold 25 Bar', 'Immediate purge required — relief seal rupture imminent.');
       }
+    }
+
+    // ── 3b. Thermal node coupling (AUDIT FIX: the nodes were static seeds ──
+    // — a 78 °C RW-2 bearing fault left the FLIR "reaction-wheel bay" node
+    // at its 23.5 °C commissioning value, so the thermal view could never
+    // show a fault heating its hardware). Each node relaxes toward the
+    // hardware it names; τ = 20 s keeps transients smooth and the whole
+    // block is a pure function of (state, dt) — replay-deterministic.
+    {
+      const relax = 1 - Math.exp(-dtSeconds / 20);
+      const nodeTarget = (id: string, target: number): void => {
+        const node = this.state.thermalNodes.find((n) => n.id === id);
+        if (node) node.temperatureC = parseFloat((node.temperatureC + (target - node.temperatureC) * relax).toFixed(3));
+      };
+      const maxCellTemp = Math.max(...this.state.battery.cells.filter((c) => c.status !== 'offline').map((c) => c.temperatureC), 21.0);
+      const maxRwTemp = Math.max(...this.state.reactionWheels.filter((w) => w.isActive).map((w) => w.temperatureC), 19.5);
+      nodeTarget('BAT', maxCellTemp);
+      nodeTarget('RW_BOX', maxRwTemp);
+      nodeTarget('PROPULSION', this.state.propulsion.chamberTempC);
+      // The S-band amplifier self-heats while the downlink carries traffic.
+      nodeTarget('TX_S_BAND', this.state.rf.carrierLock ? 42.0 : 34.2);
+      // Payload relaxes back after load-shedding cooled it (the shed branch
+      // below still drives the fast fall; this owns the recovery).
+      nodeTarget('PAYLOAD', 18.2);
+    }
+
+    // ── 3c. ADCS attitude propagation (AUDIT FIX: rates were never ─────────
+    // integrated into the angles — the HUD compass, the model rotation and
+    // the gnc-roll/pitch strips were frozen at their seed values, so the
+    // "digital twin" never visibly moved). Small-angle Euler integration
+    // with wrap, plus a first-order control loop around mode-appropriate
+    // commanded rates and a gravity-gradient-style disturbance bias.
+    // Fault branches above OWN ratesDegS by direct assignment every tick —
+    // they re-assert against this loop, so fault excursions still dominate
+    // while a fault is active, and the recovery tails still converge.
+    {
+      const att = this.state.attitude;
+      const ang = [att.rollDeg, att.pitchDeg, att.yawDeg];
+      const tauCtrl = 8;                    // control authority (s)
+      const kAtt = 0.0015;                  // pointing P gain (°/s per ° error)
+      const distAmp = 0.0012;               // disturbance rate bias (°/s)
+      const kCtrl = 1 - Math.exp(-dtSeconds / tauCtrl);
+      const th2 = 2 * Math.PI * orbitPhase;
+      for (let i = 0; i < 3; i++) {
+        let cmd: number;
+        switch (att.mode) {
+          case 'SafeHold':
+            cmd = 0.01;                     // commanded slow tumble
+            break;
+          case 'Detumbling':
+            cmd = 0;                        // rate nulling, no pointing
+            break;
+          case 'Manual':
+            cmd = att.ratesDegS[i];         // loop has no authority
+            break;
+          default: {
+            // NadirPointing / SunPointing / TargetTracking: hold the
+            // commissioning attitude seed + orbital disturbance.
+            const err = ang[i] - ATT_NOMINAL_DEG[i];
+            cmd = -kAtt * err + distAmp * Math.sin(th2 + (i * 2 * Math.PI) / 3);
+            break;
+          }
+        }
+        att.ratesDegS[i] = parseFloat((att.ratesDegS[i] + (cmd - att.ratesDegS[i]) * kCtrl).toFixed(5));
+        ang[i] = wrap180(ang[i] + att.ratesDegS[i] * dtSeconds);
+      }
+      att.rollDeg = parseFloat(ang[0].toFixed(3));
+      att.pitchDeg = parseFloat(ang[1].toFixed(3));
+      att.yawDeg = parseFloat(ang[2].toFixed(3));
     }
 
     // 4. Battery State Update — WEB-B20 fix: ONE coherent power topology (replaces the M-2
@@ -1059,7 +1103,11 @@ export class SatelliteDigitalTwin {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  // M-10 helper: compute azimuth/elevation/slantRange from sat to ground station (spherical earth, per Vallado)
+  // M-10 helper: compute azimuth/elevation/slantRange from sat to ground station.
+  // Architecture pass: the spherical-Earth math moved verbatim to
+  // utils/orbitalGeometry (was one of three hand-copied implementations);
+  // the 0.1° / 0.1 km display rounding stays HERE so persisted state — and
+  // the physicsGolden / packFlightTest hashes derived from it — is unchanged.
   private computeLookAngles(
     satLatDeg: number,
     satLngDeg: number,
@@ -1068,28 +1116,12 @@ export class SatelliteDigitalTwin {
     gsLngDeg: number,
     gsElevM: number,
   ): { azimuthDeg: number; elevationDeg: number; slantRangeKm: number } {
-    const R = 6378.137;
-    const toRad = Math.PI / 180;
-    const satLat = satLatDeg * toRad;
-    const satLng = satLngDeg * toRad;
-    const gsLat = gsLatDeg * toRad;
-    const gsLng = gsLngDeg * toRad;
-    const dLng = satLng - gsLng;
-    const cosCentral = Math.sin(gsLat) * Math.sin(satLat) + Math.cos(gsLat) * Math.cos(satLat) * Math.cos(dLng);
-    const central = Math.acos(Math.max(-1, Math.min(1, cosCentral)));
-    const satR = R + satAltKm;
-    const gsR = R + gsElevM / 1000;
-    const slant = Math.sqrt(satR * satR + gsR * gsR - 2 * satR * gsR * Math.cos(central));
-    // Elevation
-    const sinEl = (satR * Math.cos(central) - gsR) / Math.max(1e-6, slant);
-    const elevRad = Math.asin(Math.max(-1, Math.min(1, sinEl)));
-    const elevationDeg = elevRad * 180 / Math.PI;
-    // Azimuth
-    const y = Math.sin(dLng) * Math.cos(satLat);
-    const x = Math.cos(gsLat) * Math.sin(satLat) - Math.sin(gsLat) * Math.cos(satLat) * Math.cos(dLng);
-    let az = Math.atan2(y, x) * 180 / Math.PI;
-    az = (az + 360) % 360;
-    return { azimuthDeg: parseFloat(az.toFixed(1)), elevationDeg: parseFloat(elevationDeg.toFixed(1)), slantRangeKm: parseFloat(slant.toFixed(1)) };
+    const raw = lookAngles(satLatDeg, satLngDeg, satAltKm, gsLatDeg, gsLngDeg, gsElevM);
+    return {
+      azimuthDeg: parseFloat(raw.azimuthDeg.toFixed(1)),
+      elevationDeg: parseFloat(raw.elevationDeg.toFixed(1)),
+      slantRangeKm: parseFloat(raw.slantRangeKm.toFixed(1)),
+    };
   }
 
   // I2: test helper — altitude-aware SAA check (exposed for unit tests)
@@ -1120,6 +1152,13 @@ export class SatelliteDigitalTwin {
 
   public getAlarms(): AlarmItem[] {
     return structuredClone(this.alarms);
+  }
+
+  /** @internal — worker transport only. postMessage structured-clones its
+   *  payload once; handing it the already-cloned getAlarms() copy made the
+   *  10 Hz snapshot path clone the alarm list TWICE per tick for nothing. */
+  public getAlarmsRef(): readonly AlarmItem[] {
+    return this.alarms;
   }
 
   public getState(): SatelliteState {

@@ -35,8 +35,11 @@ import {
   nextAckTarget,
   allAckTargets,
   sortForDisplay,
+  type AlarmPanelState,
   type LampState,
 } from './alarmLogic';
+import { buildAnnouncement, type AlarmAnnouncement } from './alarmAnnounce';
+import { SeverityChip } from '../ui/SeverityChip';
 
 export interface MasterAlarmPanelProps {
   /** Optional wrapper classes (sizing/placement is the integrator's call). */
@@ -85,20 +88,9 @@ const Lamp: React.FC<LampProps> = ({ label, state, litClass, textClass, testId }
 };
 
 // ── alarm row ────────────────────────────────────────────────────────────────
-const SeverityChip: React.FC<{ severity: AlarmItem['severity'] }> = ({ severity }) => {
-  const cls =
-    severity === 'emergency'
-      ? 'bg-mcc-critical/20 text-mcc-critical border-mcc-critical'
-      : severity === 'critical'
-        ? 'bg-mcc-critical/10 text-mcc-critical border-mcc-critical/60'
-        : 'bg-mcc-caution/10 text-mcc-caution border-mcc-caution/60';
-  const label = severity === 'emergency' ? 'EMRG' : severity === 'critical' ? 'CRIT' : 'CAUT';
-  return (
-    <span className={`shrink-0 px-1 py-0.5 rounded border text-[9px] font-mono font-bold ${cls}`}>
-      {label}
-    </span>
-  );
-};
+// SeverityChip moved to components/ui/SeverityChip.tsx (architecture pass):
+// the same ternary was duplicated in AlarmHistoryModal, VoiceLoop, GoNoGoPoll
+// and CommandConsole — one home now.
 
 const AlarmRow: React.FC<{
   alarm: AlarmItem;
@@ -188,6 +180,40 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
     }
   }, [alarms]);
 
+  // G01: assertive screen-reader annunciation. The alarm LIST is a polite log
+  // (right for review), but a NEW raise and the return-to-nominal must be
+  // SPOKEN, not just painted — the flashing lamp + bell are invisible to AT.
+  // The decision lives in the pure alarmAnnounce module (unit-tested); this
+  // effect only diffs alarm identities and feeds the result into the sr-only
+  // live region rendered below.
+  const [announcement, setAnnouncement] = useState<AlarmAnnouncement | null>(null);
+  const announcedRef = useRef<Set<string>>(new Set());
+  const seededRef = useRef(false);
+  const prevPanelRef = useRef<AlarmPanelState | null>(null);
+
+  useEffect(() => {
+    // First commit adopts the session's in-flight alarms SILENTLY (the list and
+    // tones already describe them) — mirrors voiceSession.boot: no replay storm.
+    if (!seededRef.current) {
+      seededRef.current = true;
+      for (const a of alarms) if (!a.cleared && !a.acknowledged) announcedRef.current.add(a.id);
+      prevPanelRef.current = panel;
+      return;
+    }
+    const newlyRaised = alarms.filter(
+      (a) => !a.cleared && !a.acknowledged && !announcedRef.current.has(a.id),
+    );
+    for (const a of newlyRaised) announcedRef.current.add(a.id);
+
+    const msg = buildAnnouncement({
+      prevPanel: prevPanelRef.current,
+      nextPanel: panel,
+      newlyRaised,
+    });
+    prevPanelRef.current = panel;
+    if (msg) setAnnouncement(msg);
+  }, [alarms, panel]);
+
   /** Alarms minus the ones this panel has already fired acks for. */
   const ackCandidates = useCallback(
     () => twinStore.getSnapshot().alarms.filter((a) => !pendingAckRef.current.has(a.id)),
@@ -221,6 +247,18 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
       aria-label="Master alarm and annunciator panel"
       className={`flex flex-col gap-2 p-2 rounded-lg border border-mcc-line bg-mcc-panel font-mono ${className}`}
     >
+      {/* G01: visually-hidden live region — raises spoken assertively (alert),
+          the return-to-nominal spoken politely (status). */}
+      {announcement && (
+        <span
+          data-testid="alarm-announcer"
+          role={announcement.assertive ? 'alert' : 'status'}
+          className="sr-only"
+        >
+          {announcement.text}
+        </span>
+      )}
+
       {/* Annunciator strip: 3 lamps + controls */}
       <div className="flex items-stretch gap-2">
         <div className="grid grid-cols-3 gap-1.5 flex-1">

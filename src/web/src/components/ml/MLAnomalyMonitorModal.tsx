@@ -5,6 +5,7 @@ import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAI
 import { getJoinedRoomId } from '../../services/socketService';
 import { TelemetryRingBuffer } from '../../utils/telemetryRingBuffer';
 import { ErrorBoundary } from '../ErrorBoundary';
+import mlTrainedModelsMetadata from '../../data/mlTrainedModelsMetadata.json';
 import {
   BrainCircuit, CheckCircle2, Activity, Zap, Flame, X, BarChart3, SlidersHorizontal
 } from 'lucide-react';
@@ -42,6 +43,14 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   };
   // The evaluated ONNX operating point (per-subsystem train-time thresholds).
   const modelCatalog = mlAnomalyDetectorService.getModelCatalog();
+  // ML metadata honesty (A12 follow-up): the top-level metadata block is the source of
+  // truth for what the corpus/validation actually establish. The old footer claimed
+  // "Verified Against NASA KDD Benchmark" — surface the metadata's own wording instead.
+  const mlTopMeta = (mlTrainedModelsMetadata as unknown as {
+    metadata?: { trainingSource?: string; validationStandard?: string; retrainedOn?: string };
+  }).metadata;
+  const validationCorpusLabel =
+    mlTopMeta?.validationStandard ?? 'NASA Telemanom + ESA OPSSAT-AD channels';
   // H2 (A12): metadata-derived training-sample total (sum of the four detectors'
   // trainingSamples) — replaces the stale hardcoded '19,663' header figure.
   const totalTrainingSamples = Object.values(modelCatalog).reduce(
@@ -405,7 +414,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   />
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Display confidence (uncalibrated): <strong className="text-slate-800">{adcsResult?.confidencePct}%</strong> ({baselineLabelFor('ADCS')})
+                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{adcsResult?.confidencePct}%</strong> ({baselineLabelFor('ADCS')})
                 </div>
               </div>
             </div>
@@ -444,7 +453,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   />
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Display confidence (uncalibrated): <strong className="text-slate-800">{epsResult?.confidencePct}%</strong> ({baselineLabelFor('POWER_EPS')})
+                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{epsResult?.confidencePct}%</strong> ({baselineLabelFor('POWER_EPS')})
                 </div>
               </div>
             </div>
@@ -483,7 +492,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   />
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Display confidence (uncalibrated): <strong className="text-slate-800">{thermalResult?.confidencePct}%</strong> ({baselineLabelFor('THERMAL')})
+                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{thermalResult?.confidencePct}%</strong> ({baselineLabelFor('THERMAL')})
                 </div>
               </div>
             </div>
@@ -758,7 +767,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
           <span>Inference Standard: Scikit-Learn Model Weights Transpiled to WebAssembly / TypeScript</span>
           <div className="flex items-center space-x-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span className="text-slate-800 font-bold">Empirical Anomaly Detection · Verified Against NASA KDD Benchmark</span>
+            <span className="text-slate-800 font-bold">Empirical Anomaly Detection · Validation standard (metadata.json): {validationCorpusLabel}</span>
           </div>
         </div>
       </div>

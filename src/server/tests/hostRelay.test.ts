@@ -49,7 +49,7 @@ let activeSessions: Map<string, { hostSocketId?: string; hostedBy?: string; trai
 function mintToken(payload: object): string {
   const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
   const algo = HAS_RS256 ? 'RS256' : 'HS256';
-  return jwt.sign(payload, key, { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m' });
+  return jwt.sign(payload, key, { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m', issuer: 'orbitdeck-server', audience: 'orbitdeck-client' });
 }
 
 function connect(token: string | null, opts: { forceNew?: boolean } = {}): Promise<ClientSocket> {
@@ -552,6 +552,78 @@ describe('ENH-07 host relays', () => {
       } finally {
         sockA.disconnect();
         sockB.disconnect();
+      }
+    });
+  });
+
+  // ─── Wave 13 audit: host_state role gate + host_release rate limit ────────
+  describe('Wave 13: host-seat authorization + release rate limit', () => {
+    it('A-1: rejects an observer sending host_state and does NOT let it claim the seat', async () => {
+      const instructorToken = mintToken({ operatorId: 'W13-A1-INSTR', role: 'instructor', callsign: 'i' });
+      const observerToken = mintToken({ operatorId: 'W13-A1-OBS', role: 'observer', callsign: 'o' });
+      const traineeToken = mintToken({ operatorId: 'W13-A1-TRN', role: 'trainee', callsign: 't' });
+      await createRoom('w13-a1-room', instructorToken);
+
+      const instr = await connect(instructorToken);
+      const observer = await connect(observerToken);
+      const trainee = await connect(traineeToken);
+      try {
+        // Instructor seats the room but does NOT host — the precondition for
+        // the seat-steal (no live host means the claim path is reachable).
+        const j1 = nextEvent(instr, 'session_state_update', 3000);
+        instr.emit('join_room', { roomId: 'w13-a1-room' });
+        await j1;
+        const j2 = nextEvent(observer, 'session_state_update', 3000);
+        observer.emit('join_room', { roomId: 'w13-a1-room' });
+        await j2;
+        const j3 = nextEvent(trainee, 'session_state_update', 3000);
+        trainee.emit('join_room', { roomId: 'w13-a1-room' });
+        await j3;
+
+        expect(activeSessions.get('w13-a1-room')?.hostSocketId).toBeUndefined();
+
+        // Observer attempts to claim the host seat via a mirror.
+        const errPromise = nextEvent<{ code?: string }>(observer, 'error', 1500);
+        observer.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
+        const err = await errPromise;
+        expect(err.code).toBe('FORBIDDEN');
+        // The seat must remain UNCLAIMED — no steal.
+        expect(activeSessions.get('w13-a1-room')?.hostSocketId).toBeUndefined();
+        expect(activeSessions.get('w13-a1-room')?.hostedBy).toBeUndefined();
+
+        // Positive control: a trainee seat MAY still claim hosting.
+        trainee.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 1 });
+        await new Promise((r) => setTimeout(r, 100));
+        expect(activeSessions.get('w13-a1-room')?.hostSocketId).toBe(trainee.id);
+        expect(activeSessions.get('w13-a1-room')?.hostedBy).toBe('W13-A1-TRN');
+      } finally {
+        instr.disconnect();
+        observer.disconnect();
+        trainee.disconnect();
+      }
+    });
+
+    it('A-7: rate-limits host_release at 10 per 10s per socket', async () => {
+      const instructorToken = mintToken({ operatorId: 'W13-A7-INSTR', role: 'instructor', callsign: 'i' });
+      await createRoom('w13-a7-room', instructorToken);
+      const sock = await connect(instructorToken);
+      try {
+        const joined = nextEvent(sock, 'session_state_update', 3000);
+        sock.emit('join_room', { roomId: 'w13-a7-room' });
+        await joined;
+
+        // First 10 releases fall inside the budget (this socket never hosts,
+        // so they are accepted and simply no-op on the seat).
+        for (let i = 0; i < 10; i++) {
+          sock.emit('host_release', { roomId: 'w13-a7-room' });
+        }
+        // The 11th within the same window trips the limiter.
+        const errPromise = nextEvent<{ code?: string }>(sock, 'error', 1500);
+        sock.emit('host_release', { roomId: 'w13-a7-room' });
+        const err = await errPromise;
+        expect(err.code).toBe('RATE_LIMITED');
+      } finally {
+        sock.disconnect();
       }
     });
   });

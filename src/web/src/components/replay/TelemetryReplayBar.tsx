@@ -1,20 +1,13 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { SatelliteState } from '../../types/satellite';
 import {
   Play, Pause, Download, GitBranch
 } from 'lucide-react';
+import type { TelemetrySnapshot } from '../../types/replay';
 
-export interface TelemetrySnapshot {
-  timeSec: number;
-  timestamp: string;
-  state: SatelliteState;
-  /** ADV-01: the twin's pinned epoch (ms). The branch twin re-derives SGP4
-   *  eclipse geometry from it; the display-only `timestamp` string above must
-   *  never be parsed back into an epoch (Date.parse of "HH:MM:SS" is NaN). */
-  missionStartMs?: number;
-  eventLabel?: string;
-  isAlarmActive: boolean;
-}
+// The replay-frame type moved to types/replay.ts (architecture pass): state/
+// and hooks/ must not import a TYPE from a component file. Re-exported here
+// so the component keeps its historical public surface.
+export type { TelemetrySnapshot };
 
 interface TelemetryReplayBarProps {
   history: TelemetrySnapshot[];

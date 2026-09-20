@@ -101,7 +101,9 @@ software, and every run is measured and reviewed.
   headless twin ran its procedure without a command rejection — not that a
   human operator can execute it in tempo.
 - C++ digital-twin library (`src/models/twin`) with an `extern "C"` API and a
-  33-assertion verification harness run through CMake/CTest.
+  33-assertion verification harness run through CMake/CTest (reference-only: the
+  JS physics engine is the primary runtime; JS↔C++ numerical parity is not yet
+  established by a golden-vector gate, ARCH-02).
 - MCC console mode (2026-09-18 fleet): dark flight-console theme (Tailwind v4
   `@theme` tokens), MET/TET mission clock with T− countdown and HOLD
   (`src/web/src/state/missionClock.ts`), master-alarm 3-light annunciator with
@@ -132,9 +134,11 @@ software, and every run is measured and reviewed.
   seat-aware TCC console with gateway-routed uplinks.
   Fleet ledger: [`GRAND_FLEET.md`](GRAND_FLEET.md) (active) ·
   [`MCC_FLEET.md`](MCC_FLEET.md) (waves 1–6 archive).
-- Tests: web unit suite (vitest, 58 files), server unit/integration suite (vitest,
-  19 files), 2 Playwright E2E
-  specs. CI workflow included (`.github/workflows/ci.yml`): typecheck, tests, build,
+- Tests: web unit suite (vitest, 373/373 — historical, last verified 2026-09-17
+  via `npx vitest run`), server unit/integration suite (vitest, 173/173,
+  19 files, last verified 2026-09-17), Playwright E2E (5/5 — historical, earlier
+  2026-09-17 pass). CI workflow included (`.github/workflows/ci.yml`): typecheck,
+  tests, build,
   dist-parity, bundle-budget and preload-set gates, a dataset-absent ML parity
   check, an ONNX deployed-vs-parity digest check, and a docker-smoke job
   (builds both image targets and probes `/api/health`).
@@ -234,9 +238,9 @@ Both secrets are mandatory; compose refuses to start without them.
 
 | Suite | Command (from package root) | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 990 passed (58 files) |
-| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) |
-| Browser E2E (Playwright) | `cd src/web && npx playwright test` | 2 specs (FDIR flow + perf gate) |
+| Web unit (vitest) | `cd src/web && npx vitest run` | 373 passed — historical, last verified 2026-09-17, not rerun for this catalog |
+| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) — last verified 2026-09-17 |
+| Browser E2E (Playwright) | `cd src/web && npx playwright test` | 5 passed — historical, earlier 2026-09-17 pass, not rerun for this catalog |
 | C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | 33 assertions, non-zero exit on any violation |
 
 Server tests must run with `--no-file-parallelism` because parallel workers collide
@@ -244,7 +248,9 @@ on port 4000. The CI workflow runs both typechecks, both unit suites, both build
 a campaign-parity check (the runtime pslv-c59.json must match the canonical
 compiled copy), a dist-parity grep (the privileged-token fix must be present in
 the built output), a 700 KB bundle-budget gate on the largest web JS chunk
-(~309 KB today), an 800 KB asset-budget gate on the largest public model file,
+(entry chunk last measured 628 KB on 2026-09-04 — historical; see
+ISSUES_CATALOG_v4_2026-09-17.md), an 800 KB asset-budget gate on the largest
+public model file,
 a preload-set gate (no heavy lazy-only vendor chunk may sit in the entry's
 static-import closure), an ML parity job
 that verifies the training script exits cleanly when datasets are absent, an

@@ -1,5 +1,6 @@
 /**
  * W5D (2026-09-19): TrendRecorder — MCC long-horizon trend window.
+ * C10 (2026-09-19): multi-trace channel overlay compare.
  *
  * Shows 30 minutes of per-channel history (state/trendRecorder rings) far
  * beyond the twin's 120-frame presentation window, with a big sweeping
@@ -8,14 +9,53 @@
  * recorder's 1 Hz version counter (via useTrendRecorder) — this window never
  * touches the 10 Hz store path, and StripChart's rAF loop does the painting.
  *
- * Honesty rule (mirrors the console strips): an empty ring renders
- * "NO HISTORY — recorder armed" rather than a fabricated baseline.
+ * C10 OVERLAY DESIGN — per-trace NORMALIZATION (option (a), documented per
+ * the task spec; dual-axis was rejected as NOT trivially safe here: the
+ * StripChart draws one shared canvas with one y-domain, one sweep clock and
+ * one erase gap, so a second axis would falsify the limit bands, the nominal
+ * line and the digital readout that all read the single `range`):
+ *  - The PRIMARY channel (last clicked chip, shown bold) renders exactly as
+ *    today: flight-rule y-axis (ChannelDef.range), limit bands, nominal line,
+ *    digital readout — zero visual shift for the default single-channel
+ *    state.
+ *  - Each ADDITIONAL selected channel is a secondary trace on the SAME
+ *    sweep-time axis, thin + muted. Its values are resampled onto the
+ *    primary's timestamps (nearest-neighbor over the primary sweep window)
+ *    and then LINEARLY NORMALIZED into the primary's y-range:
+ *        y = range.min + (v - sMin) / (sMax - sMin) * (range.max - range.min)
+ *    where sMin/sMax are the channel's OWN min/max over the sweep window.
+ *  - Honesty: no fake shared axis — every normalized secondary trace carries
+ *    a "×norm" badge and the legend row shows each trace's true window
+ *    min/max from the recorder stats, so the plotted shape is interpretable
+ *    without pretending the y-ticks belong to it.
+ *
+ * Selection is pure multi-select state: ordered array, primary = last
+ * element, capped at MAX_TRACES via the pure toggleChannel() helper (cap
+ * overflow → toast). Default state is EXACTLY the pre-C10 single-channel
+ * behavior (first channel only).
  */
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTrendRecorder } from '../../hooks/useTrendRecorder';
-import { TREND_CHANNEL_IDS } from '../../state/trendRecorder';
-import { getChannel } from './consolePositions';
+import {
+  TREND_CHANNEL_IDS,
+  toggleChannel,
+  TREND_TRACE_CAP,
+  type TrendStats,
+} from '../../state/trendRecorder';
+import { showToast } from '../../utils/toast';
+import { getChannel, type ChannelDef } from './consolePositions';
 import { StripChart } from './StripChart';
+import {
+  advanceSweepClock,
+  downsampleSamples,
+  selectWindowSamples,
+  wrapTimeToX,
+  sampleToY,
+  sweepGapSegments,
+  type StripRange,
+  type StripSample,
+  type SweepClock,
+} from './stripMath';
 
 export interface TrendRecorderProps {
   className?: string;
@@ -36,6 +76,12 @@ const WINDOWS: readonly { label: string; s: number }[] = [
 const DEFAULT_CHANNEL = TREND_CHANNEL_IDS[0];
 const DEFAULT_WINDOW_S = 300;
 
+/** Max overlaid traces (1 primary + up to 3 secondary). */
+const MAX_TRACES = TREND_TRACE_CAP;
+
+/** Secondary traces are muted cyan so the primary always reads on top. */
+const SECONDARY_COLOR = 'rgba(34, 211, 238, 0.4)';
+
 /** Stats readout formatting: compact engineering precision. */
 const fmt = (v: number, n: number): string =>
   n === 0 || !Number.isFinite(v) ? '----' : Math.abs(v) >= 1000 ? v.toFixed(0) : v.toFixed(1);
@@ -44,16 +90,362 @@ const chipBase =
   'px-1.5 py-0.5 text-[9px] font-mono font-bold tracking-wider rounded-sm border transition-colors';
 const chipOn = 'border-mcc-info text-mcc-void bg-mcc-info';
 const chipOff = 'border-mcc-line text-mcc-dim hover:text-mcc-text bg-mcc-void';
+/** Selected but non-primary chip (still in the overlay, not the y-axis owner). */
+const chipSecondary = 'border-mcc-info text-mcc-info bg-mcc-void';
+
+const GAP_PX = 26; // erase gap ahead of the write head (mirrors StripChart)
+const PAD_L = 34; // left gutter for min/max labels
+const PAD_B = 4;
+const MAX_DPR = 2;
+
+/** Legend entry: one active overlay trace. */
+interface LegendEntry {
+  id: string;
+  title: string;
+  unit: string;
+  primary: boolean;
+  /** True when the drawn trace is normalized into the primary's y-range. */
+  normalized: boolean;
+  /** True when the channel has no telemetry (honest "NO DATA" legend row). */
+  empty: boolean;
+  st: TrendStats;
+}
+
+const C = {
+  void: '#05070d',
+  line: '#1e2a3a',
+  gridText: '#64748b',
+  trace: '#22d3ee',
+} as const;
+
+/**
+ * One self-contained canvas overlay: the primary flight-rule strip (same
+ * drawing model as StripChart — sweep clock, erase gap, write head) plus
+ * thin normalized secondary traces. Self-contained because StripChart has
+ * no secondary-trace extension point and its DOM chrome (title + readout)
+ * must stay primary-only.
+ */
+function OverlayStripChart({
+  primaryDef,
+  primarySamples,
+  secondary,
+  windowS,
+}: {
+  primaryDef: ChannelDef;
+  primarySamples: StripSample[];
+  secondary: { def: ChannelDef; samples: StripSample[] }[];
+  windowS: number;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dataRef = useRef({ primaryDef, primarySamples, secondary, windowS });
+  dataRef.current = { primaryDef, primarySamples, secondary, windowS };
+  const sweepClockRef = useRef<SweepClock | null>(null);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas) return;
+
+    const draw = (): void => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return; // headless without a 2d backend — nothing to paint
+      const { primaryDef: def, primarySamples: raw, secondary: secs, windowS: winS } =
+        dataRef.current;
+
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+      if (cssW < 8 || cssH < 8) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+      const bw = Math.round(cssW * dpr);
+      const bh = Math.round(cssH * dpr);
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw;
+        canvas.height = bh;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const rng = def.range;
+      const plotX = PAD_L;
+      const plotY = 2;
+      const plotW = Math.max(1, cssW - PAD_L - 2);
+      const plotH = Math.max(1, cssH - plotY - PAD_B);
+
+      // ── paper ────────────────────────────────────────────────────────────
+      ctx.fillStyle = C.void;
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      // ── faint grid: 5 laps of time × 4 value divisions ───────────────────
+      ctx.strokeStyle = C.line;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      for (let i = 1; i < 5; i++) {
+        const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
+        ctx.moveTo(gx, plotY);
+        ctx.lineTo(gx, plotY + plotH);
+      }
+      for (let i = 1; i < 4; i++) {
+        const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
+        ctx.moveTo(plotX, gy);
+        ctx.lineTo(plotX + plotW, gy);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // ── axis labels (mono, tiny) — the PRIMARY's flight-rule domain ──────
+      ctx.fillStyle = C.gridText;
+      ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.fillText(String(rng.max), plotX - 4, plotY + 1);
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
+
+      // Stable sweep clock, pinned on the PRIMARY series (MAJOR-1 model).
+      const sweep = advanceSweepClock(sweepClockRef.current, raw);
+      sweepClockRef.current = sweep;
+      if (!(sweep && raw.length > 1 && winS > 0)) return;
+      const windowMs = winS * 1000;
+      const latestT = raw[raw.length - 1].tMs;
+      const epoch = sweep.epochMs;
+      const lap = selectWindowSamples(raw, latestT, windowMs);
+      const pts = downsampleSamples(lap, Math.max(2, Math.floor(plotW)));
+
+      // ── secondary normalized traces (under the primary) ──────────────────
+      // Nearest-neighbor resample onto the primary's (downsampled) sweep
+      // timestamps, then linear normalization into the primary's y-range
+      // using the channel's OWN window min/max (per-trace ×norm).
+      for (const sec of secs) {
+        const sLap = selectWindowSamples(sec.samples, latestT, windowMs);
+        if (sLap.length < 2) continue;
+        let sMin = Infinity;
+        let sMax = -Infinity;
+        for (const s of sLap) {
+          if (s.value < sMin) sMin = s.value;
+          if (s.value > sMax) sMax = s.value;
+        }
+        if (!(sMax > sMin)) continue; // flat/no-data trace can't be normalized
+        let cursor = 0;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plotX, plotY, plotW, plotH);
+        ctx.clip();
+        ctx.strokeStyle = SECONDARY_COLOR;
+        ctx.lineWidth = 1;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        let penDown = false;
+        let prevX = 0;
+        for (const p of pts) {
+          // nearest-neighbor: advance while the next secondary sample is
+          // strictly closer to this primary timestamp than the current one
+          while (
+            cursor + 1 < sLap.length &&
+            Math.abs(sLap[cursor + 1].tMs - p.tMs) <= Math.abs(sLap[cursor].tMs - p.tMs)
+          ) {
+            cursor += 1;
+          }
+          const norm = (sLap[cursor].value - sMin) / (sMax - sMin);
+          const yv = rng.min + norm * (rng.max - rng.min);
+          const x = plotX + wrapTimeToX(p.tMs, epoch, windowMs, plotW);
+          const y = plotY + sampleToY(yv, rng, plotH);
+          if (!penDown || x - prevX < -plotW * 0.5 || x - prevX > plotW * 0.5) {
+            ctx.moveTo(x, y);
+            penDown = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+          prevX = x;
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // ── the primary trace (StripChart's exact sweep model) ────────────────
+      if (pts.length > 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plotX, plotY, plotW, plotH);
+        ctx.clip();
+        ctx.strokeStyle = C.trace;
+        ctx.lineWidth = 1.5;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        let penDown = false;
+        let prevX = 0;
+        for (const s of pts) {
+          const x = plotX + wrapTimeToX(s.tMs, epoch, windowMs, plotW);
+          const y = plotY + sampleToY(s.value, rng, plotH);
+          if (!penDown || x - prevX < -plotW * 0.5 || x - prevX > plotW * 0.5) {
+            ctx.moveTo(x, y);
+            penDown = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+          prevX = x;
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // ── erase gap + write head (primary) ───────────────────────────────
+        const headX = plotX + wrapTimeToX(latestT, epoch, windowMs, plotW);
+        ctx.fillStyle = C.void;
+        for (const seg of sweepGapSegments(headX - plotX, GAP_PX, plotW)) {
+          ctx.fillRect(plotX + seg.x, plotY, seg.w, plotH);
+        }
+        ctx.fillStyle = C.trace;
+        ctx.fillRect(Math.min(headX, plotX + plotW - 1), plotY, 1, plotH);
+      }
+    };
+
+    // MINOR-5 model: rAF loop started/stopped by the visibility gate.
+    let raf = 0;
+    let running = false;
+    const loop = (): void => {
+      draw();
+      raf = requestAnimationFrame(loop);
+    };
+    const startLoop = (): void => {
+      if (running) return;
+      running = true;
+      raf = requestAnimationFrame(loop);
+    };
+    const stopLoop = (): void => {
+      if (!running) return;
+      running = false;
+      cancelAnimationFrame(raf);
+      raf = 0;
+    };
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          let visible = false;
+          for (const e of entries) visible = e.isIntersecting;
+          if (visible) startLoop();
+          else stopLoop();
+        },
+        { threshold: 0 },
+      );
+      io.observe(wrap);
+    } else {
+      startLoop(); // jsdom / ancient browsers: assume visible
+    }
+    draw();
+
+    return () => {
+      stopLoop();
+      io?.disconnect();
+    };
+  }, []);
+
+  const latest = primarySamples.length > 0 ? primarySamples[primarySamples.length - 1] : undefined;
+  const readout =
+    latest == null || !Number.isFinite(latest.value)
+      ? '----'
+      : latest.value.toFixed(Math.abs(latest.value) >= 100 ? 0 : 1);
+  const unit = primaryDef.unit;
+
+  return (
+    <div className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2">
+      <div className="flex items-baseline justify-between gap-2 mb-1">
+        <span className="text-[10px] font-mono font-bold tracking-wider text-mcc-text truncate uppercase">
+          {primaryDef.title}
+          {secondary.length > 0 && (
+            <span className="ml-1.5 text-[8px] font-normal tracking-widest text-mcc-dim">
+              +{secondary.length} OVL
+            </span>
+          )}
+        </span>
+        <span className="text-sm font-mono tabular-nums leading-none whitespace-nowrap text-mcc-info">
+          {readout}
+          <span className="text-[9px] text-mcc-dim ml-1">{unit}</span>
+        </span>
+      </div>
+      <canvas
+        ref={canvasRef}
+        className="block w-full h-24"
+        role="img"
+        aria-label={`${primaryDef.title} strip chart${secondary.length > 0 ? ` with ${secondary.length} normalized overlay traces` : ''}, latest ${readout} ${unit}`}
+      />
+    </div>
+  );
+}
 
 export function TrendRecorder({ className = '', channelId, windowS }: TrendRecorderProps) {
-  const { getSeries, stats, isRecording } = useTrendRecorder();
-  const [selChannel, setSelChannel] = useState(channelId ?? DEFAULT_CHANNEL);
+  const { getSeries, stats, isRecording, version } = useTrendRecorder();
+  // Ordered multi-select: last element = PRIMARY (y-axis owner, bold chip).
+  const [selected, setSelected] = useState<string[]>([channelId ?? DEFAULT_CHANNEL]);
   const [selWindow, setSelWindow] = useState(windowS ?? DEFAULT_WINDOW_S);
 
-  const def = getChannel(selChannel);
-  const samples = getSeries(selChannel);
-  const st = stats(selChannel, selWindow);
-  const unit = def?.unit ?? '';
+  const primaryId = selected[selected.length - 1];
+  const primaryDef = getChannel(primaryId);
+  const primaryRange = primaryDef?.range ?? { min: 0, max: 1 };
+
+  // ── series reads, memoized per channel (C10 perf req) ────────────────────
+  // Re-materialized when the SELECTION changes or when the recorder bumps
+  // its 1 Hz VERSION. getSeries is identity-stable across versions, so it
+  // must NOT be the only dep — a version-only tick would hand the chart a
+  // stale (forever-empty on fresh boots) cache and pin the no-history state
+  // even while stats() shows samples (D03 e2e caught exactly this).
+  const seriesCache = useMemo(() => {
+    const cache = new Map<string, StripSample[]>();
+    for (const id of selected) cache.set(id, getSeries(id));
+    return cache;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, getSeries, version]);
+
+  const primarySamples = seriesCache.get(primaryId) ?? [];
+
+  // Secondary channels: skip ids with no def or none of their own telemetry.
+  const secondaryTraces = useMemo(() => {
+    const out: { def: ChannelDef; samples: StripSample[] }[] = [];
+    for (const id of selected) {
+      if (id === primaryId) continue;
+      const def = getChannel(id);
+      if (!def) continue;
+      const samples = seriesCache.get(id) ?? [];
+      if (samples.length === 0) continue;
+      out.push({ def, samples });
+    }
+    return out;
+  }, [selected, primaryId, seriesCache]);
+
+  // ── legend rows: window min/max per trace from the recorder stats ────────
+  const legend: LegendEntry[] = useMemo(
+    () =>
+      selected.map((id, i) => {
+        const def = getChannel(id);
+        const st = stats(id, selWindow);
+        const primary = i === selected.length - 1;
+        return {
+          id,
+          title: def?.title ?? id,
+          unit: def?.unit ?? '',
+          primary,
+          normalized: !primary,
+          empty: st.n === 0,
+          st,
+        };
+      }),
+    [selected, stats, selWindow],
+  );
+
+  /** Chip click = pure multi-select toggle (cap overflow → toast). */
+  const onChipClick = (id: string): void => {
+    setSelected((prev) => {
+      const r = toggleChannel(prev, id, MAX_TRACES);
+      if (r.rejected) {
+        showToast(`TRACE LIMIT — MAX ${MAX_TRACES} OVERLAYS`, 'warning');
+      }
+      return r.selected;
+    });
+  };
+
+  const st = stats(primaryId, selWindow);
+  const unit = primaryDef?.unit ?? '';
 
   return (
     <section
@@ -88,20 +480,35 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
       </header>
 
       <div className="flex-1 min-h-0 p-2 flex flex-col gap-2 overflow-y-auto">
-        {/* channel picker chips */}
+        {/* channel picker chips — multi-select toggles, primary = last click */}
         <div className="flex flex-wrap gap-1" role="group" aria-label="Trend channel">
           {TREND_CHANNEL_IDS.map((id) => {
             const ch = getChannel(id);
             if (!ch) return null;
-            const active = id === selChannel;
+            const selIdx = selected.indexOf(id);
+            const active = selIdx !== -1;
+            const isPrimary = id === primaryId;
+            const classes = !active
+              ? chipOff
+              : isPrimary
+                ? chipOn
+                : chipSecondary;
             return (
               <button
                 key={id}
                 type="button"
                 data-testid={`trend-channel-${id}`}
-                onClick={() => setSelChannel(id)}
-                className={`${chipBase} ${active ? chipOn : chipOff}`}
+                onClick={() => onChipClick(id)}
+                className={`${chipBase} ${classes} ${isPrimary ? 'font-extrabold' : ''}`}
                 aria-pressed={active}
+                aria-label={`${ch.title}${isPrimary ? ', primary trace' : active ? ', overlay trace' : ''}`}
+                title={
+                  isPrimary
+                    ? 'Primary trace — owns the y-axis and readout'
+                    : active
+                      ? 'Overlay trace — normalized to the primary axis (×norm)'
+                      : 'Click to overlay (max 4 traces)'
+                }
               >
                 {ch.title}
               </button>
@@ -130,7 +537,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         </div>
 
         {/* the big strip — or the honest empty state */}
-        {samples.length === 0 ? (
+        {primarySamples.length === 0 ? (
           <div
             data-testid="trend-no-history"
             className="h-28 shrink-0 flex items-center justify-center border border-dashed border-mcc-line rounded-sm bg-mcc-void px-3 text-center"
@@ -140,18 +547,66 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
             </span>
           </div>
         ) : (
-          <StripChart
-            title={def?.title ?? selChannel}
-            unit={unit}
-            samples={samples}
-            range={def?.range ?? { min: 0, max: 1 }}
-            limits={def?.limits}
+          <OverlayStripChart
+            primaryDef={primaryDef ?? { id: primaryId, title: primaryId, unit: '', range: primaryRange }}
+            primarySamples={primarySamples}
+            secondary={secondaryTraces}
             windowS={selWindow}
-            nominalValue={def?.nominalValue}
           />
         )}
 
-        {/* live engineering stats over the selected window */}
+        {/* legend — one row per active trace: swatch + title + window min/max */}
+        {legend.length > 0 && (
+          <div
+            data-testid="trend-legend"
+            className="flex flex-col gap-0.5 shrink-0"
+            aria-label="Active trend traces"
+          >
+            {legend.map((e) => (
+              <div
+                key={e.id}
+                data-testid={`trend-legend-${e.id}`}
+                className="flex items-center gap-1.5 bg-mcc-void border border-mcc-line rounded-sm px-1.5 py-0.5"
+              >
+                <span
+                  aria-hidden
+                  className="inline-block w-2.5 h-2.5 rounded-sm shrink-0"
+                  style={
+                    e.primary
+                      ? { backgroundColor: C.trace }
+                      : { backgroundColor: SECONDARY_COLOR }
+                  }
+                />
+                <span
+                  className={`text-[9px] font-mono tracking-wider truncate ${
+                    e.primary ? 'text-mcc-text font-extrabold' : 'text-mcc-dim'
+                  }`}
+                >
+                  {e.title}
+                </span>
+                {e.normalized && !e.empty && (
+                  <span className="text-[8px] font-mono px-1 rounded-sm border border-mcc-line text-mcc-dim shrink-0">
+                    ×norm
+                  </span>
+                )}
+                {e.empty ? (
+                  <span className="text-[9px] font-mono tracking-wider text-mcc-caution ml-auto shrink-0">
+                    NO DATA
+                  </span>
+                ) : (
+                  <span className="text-[9px] font-mono tabular-nums text-mcc-info ml-auto whitespace-nowrap shrink-0">
+                    {fmt(e.st.min, e.st.n)}
+                    <span className="text-mcc-dim mx-0.5">..</span>
+                    {fmt(e.st.max, e.st.n)}
+                    <span className="text-[8px] text-mcc-dim ml-0.5">{e.unit}</span>
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* live engineering stats over the selected window (PRIMARY) */}
         <div
           data-testid="trend-stats"
           className="grid grid-cols-4 gap-1 shrink-0"
@@ -185,7 +640,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         </div>
 
         <div className="text-[8px] font-mono tracking-wider text-mcc-dim shrink-0">
-          30-MIN RING @ 1 Hz — {samples.length} SAMPLES HELD
+          30-MIN RING @ 1 Hz — {primarySamples.length} SAMPLES HELD
         </div>
       </div>
     </section>

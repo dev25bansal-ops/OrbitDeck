@@ -1,0 +1,233 @@
+/**
+ * D07 (test depth): unit suite for the MCC panel registry
+ * (`src/web/src/components/mcc/panelRegistry.ts`).
+ *
+ * The registry is the catalogue the MCC window manager docks into a window:
+ * one `PanelDef` per panel id (title, default open size, min resize size and a
+ * React.lazy-friendly async `load()`), plus the `getPanelComponent` lookup
+ * (per-id lazy memoization + the A01 m2 prototype-chain / malformed-entry
+ * guards) and the m9 active-console-position store that `telemetry-strips`
+ * resolves its roster against at render time.
+ *
+ * NOTE: the module does NOT expose `getPanelById` / `getPanelsForConsole`
+ * helpers — its public surface is `PANEL_REGISTRY`, `getPanelComponent`,
+ * `setActiveConsolePosition` / `getActiveConsolePosition`. Those are the real
+ * equivalents exercised here. Console-slot↔panel assignment lives in
+ * `consolePositions.ts` (already covered by its own colocated suite); this
+ * file only asserts the registry's integration with it (the active position is
+ * a real console id).
+ *
+ * Importing `panelRegistry` is lightweight: the panel bodies are reached only
+ * inside `load()` closures, so none of the heavy MCC components are pulled in
+ * at module-eval time and `lazy()` never invokes `load()` eagerly.
+ */
+import { describe, expect, it, beforeEach } from 'vitest';
+import {
+  PANEL_REGISTRY,
+  getPanelComponent,
+  getActiveConsolePosition,
+  setActiveConsolePosition,
+  type PanelDef,
+} from '../../src/components/mcc/panelRegistry';
+import {
+  CONSOLE_POSITIONS,
+  getConsolePosition,
+} from '../../src/components/mcc/consolePositions';
+
+/** Pristine module default, captured at import time before any test mutates it. */
+const INITIAL_CONSOLE = getActiveConsolePosition();
+
+/** The exact set of panel ids the registry ships today. */
+const EXPECTED_PANEL_IDS = [
+  'master-alarm',
+  'sequencer',
+  'poll',
+  'voice-loop',
+  'ground-wall',
+  'command-console',
+  'telemetry-strips',
+  'mission-timeline',
+  'trend-recorder',
+  'teletype',
+];
+
+const panelIds = Object.keys(PANEL_REGISTRY);
+
+// ── registry completeness ──────────────────────────────────────────────────
+
+describe('PANEL_REGISTRY — entry completeness', () => {
+  it('ships exactly the expected set of panel ids', () => {
+    expect([...panelIds].sort()).toEqual([...EXPECTED_PANEL_IDS].sort());
+  });
+
+  it('every entry carries a non-empty title, positive size and a load function', () => {
+    expect(panelIds.length).toBeGreaterThan(0);
+    for (const id of panelIds) {
+      const def: PanelDef = PANEL_REGISTRY[id];
+      expect(typeof def.title, `${id}.title type`).toBe('string');
+      expect(def.title.trim().length, `${id}.title non-empty`).toBeGreaterThan(0);
+      expect(Number.isInteger(def.size.w), `${id}.size.w`).toBe(true);
+      expect(Number.isInteger(def.size.h), `${id}.size.h`).toBe(true);
+      expect(def.size.w, `${id}.size.w > 0`).toBeGreaterThan(0);
+      expect(def.size.h, `${id}.size.h > 0`).toBeGreaterThan(0);
+      expect(typeof def.load, `${id}.load is a function`).toBe('function');
+    }
+  });
+
+  it('every optional minSize fits inside the default open size', () => {
+    for (const id of panelIds) {
+      const def = PANEL_REGISTRY[id];
+      if (def.minSize) {
+        expect(def.minSize.w, `${id}.minSize.w <= size.w`).toBeLessThanOrEqual(def.size.w);
+        expect(def.minSize.h, `${id}.minSize.h <= size.h`).toBeLessThanOrEqual(def.size.h);
+        expect(def.minSize.w, `${id}.minSize.w > 0`).toBeGreaterThan(0);
+        expect(def.minSize.h, `${id}.minSize.h > 0`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('every panel declares a min resize size (window chrome relies on it)', () => {
+    for (const id of panelIds) {
+      expect(PANEL_REGISTRY[id].minSize, `${id} has minSize`).toBeDefined();
+    }
+  });
+});
+
+// ── uniqueness ───────────────────────────────────────────────────────────────
+
+describe('PANEL_REGISTRY — uniqueness', () => {
+  it('panel ids are unique and in kebab/lowercase form', () => {
+    expect(new Set(panelIds).size).toBe(panelIds.length);
+    for (const id of panelIds) {
+      expect(id, id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    }
+  });
+
+  it('no two panels share the same title', () => {
+    const titles = panelIds.map((id) => PANEL_REGISTRY[id].title);
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+});
+
+// ── lookup + caching ─────────────────────────────────────────────────────────
+
+describe('getPanelComponent — lookup, memoization and guards', () => {
+  it('returns a lazy component for every registered id', () => {
+    for (const id of panelIds) {
+      const comp = getPanelComponent(id);
+      expect(comp, `${id} resolves`).not.toBeNull();
+      expect(typeof comp, `${id} is an object`).toBe('object');
+      // React.lazy exotic marker — proves it is a lazy component, not a raw def.
+      expect(comp!.$$typeof, `${id} is a lazy exotic`).toBeDefined();
+    }
+  });
+
+  it('memoizes per id: repeated calls return the identical instance', () => {
+    const a = getPanelComponent('master-alarm');
+    const b = getPanelComponent('master-alarm');
+    expect(a).not.toBeNull();
+    expect(a).toBe(b);
+  });
+
+  it('gives distinct ids distinct component instances', () => {
+    const poll = getPanelComponent('poll');
+    const voice = getPanelComponent('voice-loop');
+    expect(poll).not.toBeNull();
+    expect(voice).not.toBeNull();
+    expect(poll).not.toBe(voice);
+  });
+
+  it('returns null for unknown, empty and case-mismatched ids', () => {
+    expect(getPanelComponent('no-such-panel')).toBeNull();
+    expect(getPanelComponent('')).toBeNull();
+    // Registry keys are lowercase; the lookup is exact/case-sensitive.
+    expect(getPanelComponent('MASTER-ALARM')).toBeNull();
+  });
+
+  it('returns null for Object.prototype keys (A01 m2 prototype-chain guard)', () => {
+    for (const key of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']) {
+      // These read truthy off the prototype chain but are NOT own registry keys
+      // (exactly the condition the m2 hasOwnProperty guard rejects).
+      expect(Object.prototype.hasOwnProperty.call(PANEL_REGISTRY, key), key).toBe(false);
+      expect(getPanelComponent(key), key).toBeNull();
+    }
+  });
+
+  it('returns null for a malformed own entry whose load is missing or not a function', () => {
+    const missingLoad = '__test_missing_load__';
+    const badLoad = '__test_bad_load__';
+    const reg = PANEL_REGISTRY as Record<string, Partial<PanelDef>>;
+    reg[missingLoad] = { title: 'BAD', size: { w: 10, h: 10 } };
+    reg[badLoad] = { title: 'BAD2', size: { w: 10, h: 10 }, load: 'not-a-function' as unknown as PanelDef['load'] };
+    try {
+      expect(getPanelComponent(missingLoad)).toBeNull();
+      expect(getPanelComponent(badLoad)).toBeNull();
+    } finally {
+      delete reg[missingLoad];
+      delete reg[badLoad];
+    }
+    // Registry restored to its shipped shape.
+    expect(panelIds.every((id) => id in PANEL_REGISTRY)).toBe(true);
+    expect(getPanelComponent(missingLoad)).toBeNull();
+  });
+});
+
+// ── active console position (m9) ─────────────────────────────────────────────
+
+describe('active console position (m9)', () => {
+  beforeEach(() => {
+    setActiveConsolePosition('FLIGHT');
+  });
+
+  it('defaults to FLIGHT on module load', () => {
+    expect(INITIAL_CONSOLE).toBe('FLIGHT');
+  });
+
+  it('normalizes a valid position to uppercase', () => {
+    setActiveConsolePosition('gnc');
+    expect(getActiveConsolePosition()).toBe('GNC');
+    setActiveConsolePosition('eps');
+    expect(getActiveConsolePosition()).toBe('EPS');
+  });
+
+  it('ignores empty, whitespace-only and non-string inputs (keeps previous)', () => {
+    setActiveConsolePosition('TTC');
+    expect(getActiveConsolePosition()).toBe('TTC');
+    setActiveConsolePosition('');
+    expect(getActiveConsolePosition()).toBe('TTC');
+    setActiveConsolePosition('   ');
+    expect(getActiveConsolePosition()).toBe('TTC');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    setActiveConsolePosition(undefined as any);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    setActiveConsolePosition(42 as any);
+    expect(getActiveConsolePosition()).toBe('TTC');
+  });
+
+  it('accepts every real console position id and round-trips through the getter', () => {
+    for (const pos of CONSOLE_POSITIONS) {
+      setActiveConsolePosition(pos.id.toLowerCase());
+      expect(getActiveConsolePosition()).toBe(pos.id);
+      // The stored value is always an uppercase string.
+      expect(getActiveConsolePosition()).toBe(getActiveConsolePosition().toUpperCase());
+    }
+  });
+});
+
+// ── registry ↔ console integration ───────────────────────────────────────────
+
+describe('registry ↔ console integration', () => {
+  it('the default active console is a real console position with docked panels', () => {
+    const pos = getConsolePosition(INITIAL_CONSOLE);
+    expect(pos, `${INITIAL_CONSOLE} is a real console`).toBeDefined();
+    expect(pos!.panels.length, `${INITIAL_CONSOLE} has panels`).toBeGreaterThan(0);
+  });
+
+  it('every console id the registry can hold resolves to a console position', () => {
+    for (const pos of CONSOLE_POSITIONS) {
+      setActiveConsolePosition(pos.id);
+      expect(getConsolePosition(getActiveConsolePosition())?.id).toBe(pos.id);
+    }
+    setActiveConsolePosition('FLIGHT');
+  });
+});

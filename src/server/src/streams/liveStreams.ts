@@ -11,6 +11,14 @@
 // SRV-L1 fix: the X-ray flux classifier used to be duplicated here; import the
 // canonical pure implementation from spaceWeatherParser instead.
 import { classifyXray } from './spaceWeatherParser.js';
+import pino from 'pino';
+
+// Architecture pass: poll lines used to go through console.log/warn, bypassing
+// the pino level control + JSON pipeline the rest of the gateway uses.
+const log = pino({
+  name: 'liveStreams',
+  level: process.env.LOG_LEVEL ?? (process.env.NODE_ENV === 'test' ? 'silent' : 'info'),
+});
 
 const EXTERNAL = {
   kp: 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json',
@@ -78,11 +86,11 @@ async function pollKp(): Promise<void> {
         timestamp: r.time_tag || new Date().toISOString(),
       })).filter(r => r.kp >= 0);
       cache.kp = { data: rows, ts: Date.now(), lastError: null };
-      console.log(`[stream] Kp updated: latest ${rows[rows.length - 1]?.kp}`);
+      log.info(`[stream] Kp updated: latest ${rows[rows.length - 1]?.kp}`);
     }
   } catch (e) {
     cache.kp.lastError = String(e);
-    console.warn('[stream] Kp poll failed:', e);
+    log.warn({ err: e }, '[stream] Kp poll failed');
   }
 }
 
@@ -102,11 +110,11 @@ async function pollXray(): Promise<void> {
         };
       });
       cache.xray = { data: rows, ts: Date.now(), lastError: null };
-      console.log(`[stream] Xray updated: latest ${rows[rows.length - 1]?.fluxClass}-class`);
+      log.info(`[stream] Xray updated: latest ${rows[rows.length - 1]?.fluxClass}-class`);
     }
   } catch (e) {
     cache.xray.lastError = String(e);
-    console.warn('[stream] Xray poll failed:', e);
+    log.warn({ err: e }, '[stream] Xray poll failed');
   }
 }
 
@@ -122,11 +130,11 @@ async function pollSolarWind(): Promise<void> {
         timestamp: r.time_tag || new Date().toISOString(),
       }));
       cache.solarWind = { data: rows, ts: Date.now(), lastError: null };
-      console.log(`[stream] SolarWind updated: latest speed ${rows[rows.length - 1]?.speed} km/s`);
+      log.info(`[stream] SolarWind updated: latest speed ${rows[rows.length - 1]?.speed} km/s`);
     }
   } catch (e) {
     cache.solarWind.lastError = String(e);
-    console.warn('[stream] SolarWind poll failed:', e);
+    log.warn({ err: e }, '[stream] SolarWind poll failed');
   }
 }
 
@@ -139,11 +147,11 @@ async function pollF107(): Promise<void> {
         timestamp: r.time_tag || new Date().toISOString(),
       }));
       cache.f107 = { data: rows, ts: Date.now(), lastError: null };
-      console.log(`[stream] F10.7 updated: latest ${rows[rows.length - 1]?.flux} sfu`);
+      log.info(`[stream] F10.7 updated: latest ${rows[rows.length - 1]?.flux} sfu`);
     }
   } catch (e) {
     cache.f107.lastError = String(e);
-    console.warn('[stream] F10.7 poll failed:', e);
+    log.warn({ err: e }, '[stream] F10.7 poll failed');
   }
 }
 
@@ -170,12 +178,12 @@ async function pollTles(): Promise<void> {
         }
       }
     } catch (e) {
-      console.warn(`[stream] TLE fetch failed for ${sat.name}:`, e);
+      log.warn({ err: e, sat: sat.name }, '[stream] TLE fetch failed');
     }
   }
   if (results.length > 0) {
     cache.tles = { data: results, ts: Date.now(), lastError: null };
-    console.log(`[stream] TLEs updated: ${results.length} satellites`);
+    log.info(`[stream] TLEs updated: ${results.length} satellites`);
   }
 }
 

@@ -75,7 +75,7 @@ function mintToken(role: 'instructor' | 'trainee' | 'observer'): string {
   return jwt.sign(
     { operatorId: `FC-AAR-${role.toUpperCase()}`, role, callsign: 'AAR-T' },
     key,
-    { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m' },
+    { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m', issuer: 'orbitdeck-server', audience: 'orbitdeck-client' },
   );
 }
 
@@ -133,19 +133,24 @@ describe('W47: POST /api/aar', () => {
       .set('authorization', `Bearer ${mintToken('trainee')}`)
       .send(record);
     expect(post.status).toBe(201);
-    expect(post.body.id).toBe('AAR-TEST-001');
+    // AAR id uniqueness fix: the server mints the id (crypto UUID) and ignores
+    // the client-supplied one, so the response id is no longer 'AAR-TEST-001'.
+    const issuedId = post.body.id as string;
+    expect(issuedId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(issuedId).not.toBe(record.id);
     expect(typeof post.body.storedAt).toBe('string');
     expect(Number.isNaN(Date.parse(post.body.storedAt))).toBe(false);
 
     // JSONL store on disk: one envelope line {storedAt, record}.
     // S2 ownership scoping: the server stamps ownerOperatorId from the JWT
-    // (the gateway identity, not any client-supplied field).
+    // (the gateway identity, not any client-supplied field), and the id is the
+    // server-minted value above.
     const raw = fs.readFileSync(AAR_FILE, 'utf8');
     const lines = raw.split('\n').filter((l) => l.trim().length > 0);
     expect(lines).toHaveLength(1);
     const envelope = JSON.parse(lines[0]) as { storedAt: string; record: Record<string, unknown> };
     expect(envelope.storedAt).toBe(post.body.storedAt);
-    expect(envelope.record).toEqual({ ...record, ownerOperatorId: 'FC-AAR-TRAINEE' });
+    expect(envelope.record).toEqual({ ...record, id: issuedId, ownerOperatorId: 'FC-AAR-TRAINEE' });
 
     // List contains it (newest first) with an honest total. S2: reads are
     // scoped to the caller — same operator as the POST above.
@@ -155,30 +160,72 @@ describe('W47: POST /api/aar', () => {
     expect(list.status).toBe(200);
     expect(list.body.total).toBe(1);
     expect(list.body.aars).toHaveLength(1);
-    expect(list.body.aars[0].id).toBe('AAR-TEST-001');
+    expect(list.body.aars[0].id).toBe(issuedId);
     expect(list.body.aars[0].storedAt).toBe(post.body.storedAt);
-    expect(list.body.aars[0].record).toEqual({ ...record, ownerOperatorId: 'FC-AAR-TRAINEE' });
+    expect(list.body.aars[0].record).toEqual({ ...record, id: issuedId, ownerOperatorId: 'FC-AAR-TRAINEE' });
 
-    // Get-by-id roundtrip: exactly what the client sent, plus the owner stamp.
+    // Get-by-id roundtrip: exactly what the client sent, plus the server id and
+    // the owner stamp.
     const got = await request(app)
-      .get('/api/aar/AAR-TEST-001')
+      .get(`/api/aar/${issuedId}`)
       .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(got.status).toBe(200);
-    expect(got.body.id).toBe('AAR-TEST-001');
+    expect(got.body.id).toBe(issuedId);
     expect(got.body.storedAt).toBe(post.body.storedAt);
-    expect(got.body.record).toEqual({ ...record, ownerOperatorId: 'FC-AAR-TRAINEE' });
+    expect(got.body.record).toEqual({ ...record, id: issuedId, ownerOperatorId: 'FC-AAR-TRAINEE' });
   });
 
   it('lists newest first when several records exist', async () => {
-    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`)
+    const first = await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`)
       .send(aarFixture({ id: 'AAR-ORDER-1' }));
-    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`)
+    const second = await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`)
       .send(aarFixture({ id: 'AAR-ORDER-2' }));
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    const firstId = first.body.id as string;
+    const secondId = second.body.id as string;
     const list = await request(app).get('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(list.status).toBe(200);
     expect(list.body.total).toBe(2);
     expect(list.body.returned).toBe(2);
-    expect(list.body.aars.map((a: { id: string }) => a.id)).toEqual(['AAR-ORDER-2', 'AAR-ORDER-1']);
+    expect(list.body.aars.map((a: { id: string }) => a.id)).toEqual([secondId, firstId]);
+  });
+
+  it('assigns a distinct server id per record and a reused client id cannot shadow an existing record', async () => {
+    // AAR id uniqueness: the server ignores the client-supplied id and mints a
+    // crypto UUID on every POST, so two records whose clients both send the
+    // same id never collide, and re-POSTing that id cannot overwrite the first
+    // payload (the newest-first getAar scan only sees distinct server ids).
+    const auth = `Bearer ${mintToken('trainee')}`;
+    const first = await request(app).post('/api/aar').set('authorization', auth)
+      .send(aarFixture({ id: 'AAR-SHADOW', scenarioTitle: 'Original record' }));
+    const second = await request(app).post('/api/aar').set('authorization', auth)
+      .send(aarFixture({ id: 'AAR-SHADOW', scenarioTitle: 'Would-be shadow', score: 1 }));
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+
+    const firstId = first.body.id as string;
+    const secondId = second.body.id as string;
+    expect(firstId).not.toBe(secondId);
+    expect(firstId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(secondId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+    // Both records survive as separate lines.
+    const list = await request(app).get('/api/aar').set('authorization', auth);
+    expect(list.status).toBe(200);
+    expect(list.body.aars).toHaveLength(2);
+    expect(list.body.aars.map((a: { id: string }) => a.id)).toEqual([secondId, firstId]);
+
+    // The first record's payload is intact — the second POST did NOT overwrite it.
+    const gotFirst = await request(app).get(`/api/aar/${firstId}`).set('authorization', auth);
+    expect(gotFirst.status).toBe(200);
+    expect(gotFirst.body.record.scenarioTitle).toBe('Original record');
+    expect(gotFirst.body.record.score).toBe(87);
+
+    const gotSecond = await request(app).get(`/api/aar/${secondId}`).set('authorization', auth);
+    expect(gotSecond.status).toBe(200);
+    expect(gotSecond.body.record.scenarioTitle).toBe('Would-be shadow');
+    expect(gotSecond.body.record.score).toBe(1);
   });
 
   it('returns 400 for a payload missing required fields', async () => {
@@ -225,14 +272,15 @@ describe('W54: GET /api/aar/:id/verify', () => {
       .set('authorization', `Bearer ${mintToken('trainee')}`)
       .send(record);
     expect(post.status).toBe(201);
+    const issuedId = post.body.id as string;
 
     const expected = clientCertificateHash(record, 'OD-CERT-000001-TN26');
     // S2 ownership scoping: verify reads are scoped to the owner too.
     const verify = await request(app)
-      .get('/api/aar/AAR-TEST-001/verify')
+      .get(`/api/aar/${issuedId}/verify`)
       .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(verify.status).toBe(200);
-    expect(verify.body.id).toBe('AAR-TEST-001');
+    expect(verify.body.id).toBe(issuedId);
     expect(typeof verify.body.storedAt).toBe('string');
     // The core W54 assertion: server-side recomputation == client algorithm.
     expect(verify.body.recordHash).toBe(expected);
@@ -240,13 +288,13 @@ describe('W54: GET /api/aar/:id/verify', () => {
     expect(verify.body.matchesClientHash).toBeUndefined();
 
     const match = await request(app)
-      .get(`/api/aar/AAR-TEST-001/verify?hash=${expected}`)
+      .get(`/api/aar/${issuedId}/verify?hash=${expected}`)
       .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(match.status).toBe(200);
     expect(match.body.matchesClientHash).toBe(true);
 
     const mismatch = await request(app)
-      .get(`/api/aar/AAR-TEST-001/verify?hash=${'0'.repeat(64)}`)
+      .get(`/api/aar/${issuedId}/verify?hash=${'0'.repeat(64)}`)
       .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(mismatch.status).toBe(200);
     expect(mismatch.body.matchesClientHash).toBe(false);
@@ -255,10 +303,12 @@ describe('W54: GET /api/aar/:id/verify', () => {
   it('accepts a ?certNumber= override for records stored without one', async () => {
     const { certNumber, ...noCert } = aarFixture({ id: 'AAR-NO-CERT' }) as { certNumber?: string } & Record<string, unknown>;
     expect(certNumber).toBeDefined();
-    await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`).send(noCert);
+    const post = await request(app).post('/api/aar').set('authorization', `Bearer ${mintToken('trainee')}`).send(noCert);
+    expect(post.status).toBe(201);
+    const issuedId = post.body.id as string;
 
     const verify = await request(app)
-      .get('/api/aar/AAR-NO-CERT/verify?certNumber=OD-CERT-000001-TN26')
+      .get(`/api/aar/${issuedId}/verify?certNumber=OD-CERT-000001-TN26`)
       .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(verify.status).toBe(200);
     expect(verify.body.recordHash).toBe(

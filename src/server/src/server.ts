@@ -36,12 +36,19 @@ import {
 import { journalEntryCanonical, sampleChannels, type JournalEvent, type JournalMirrorSample, type RoomJournal } from '../../shared/missionJournal.js';
 import {
   aggregateRound,
+  FEDERATED_SUBSYSTEMS,
   roundResultCanonical,
   type FederatedSubsystem,
   type RoundContribution,
   type RoundReceipt,
   type RoundResult,
 } from '../../shared/federatedRounds.js';
+// Architecture pass: room-event + fault-vocabulary contracts are imported from
+// shared instead of being re-declared/mirrored here (MissionRole used to be a
+// local copy; ALLOWED_SCENARIOS a hardcoded list that could drift from the
+// library packs).
+import type { MissionRole } from '../../shared/roomEvents.js';
+import { LIBRARY_SCENARIO_FAULTS } from '../../shared/faultNames.js';
 // B06 (A07 MAJOR-1): the trainee telecommand whitelist is single-sourced
 // from src/shared/commandVocabulary — the SAME list the client seats filter
 // to, so the RBAC gate and the console/quick-button surfaces cannot drift.
@@ -52,7 +59,7 @@ import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js'
 import { RateLimiter } from './rateLimiter.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
 // canonicalization mirrored from the client (see ./persistence.js).
-import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPack } from './persistence.js';
+import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPack, getScenarioPackOwnership } from './persistence.js';
 
 dotenv.config();
 
@@ -158,17 +165,35 @@ if (process.env.NODE_ENV === 'production' && JWT_ALGO === 'HS256' && JWT_SECRET 
   process.exit(1);
 }
 
+// SEC-09: deployment-scoped token context. Mint and verify share the same
+// issuer/audience below so a token issued by one deployment (issuer) for one
+// audience is rejected anywhere else instead of being accepted cross-environment.
+const JWT_ISSUER = process.env.JWT_ISSUER || 'orbitdeck-server';
+const JWT_AUDIENCE = process.env.JWT_AUDIENCE || 'orbitdeck-client';
+const JWT_TOKEN_EXPIRY_SECONDS = 5400; // 90m
+
 function getJwtSignOptions(): jwt.SignOptions {
+  const context = { issuer: JWT_ISSUER, audience: JWT_AUDIENCE };
   if (JWT_ALGO === 'RS256' && JWT_PRIVATE_KEY) {
-    return { algorithm: 'RS256', expiresIn: '90m' };
+    return { algorithm: 'RS256', expiresIn: '90m', ...context };
   }
-  return { algorithm: 'HS256', expiresIn: '90m' };
+  return { algorithm: 'HS256', expiresIn: '90m', ...context };
+}
+function getJwtVerifyOptions(): jwt.VerifyOptions {
+  // SEC-09: pin the audience+issuer and enforce an explicit maxAge policy on
+  // top of the library's built-in `exp` check, so expired or wrong-context
+  // tokens fail closed even if the payload happens to carry a valid signature.
+  return {
+    algorithms: [JWT_ALGO],
+    issuer: JWT_ISSUER,
+    audience: JWT_AUDIENCE,
+    maxAge: JWT_TOKEN_EXPIRY_SECONDS,
+  };
 }
 function getJwtVerifyKey(): string {
   if (JWT_ALGO === 'RS256' && JWT_PUBLIC_KEY) return JWT_PUBLIC_KEY;
   return JWT_SECRET;
 }
-const JWT_TOKEN_EXPIRY_SECONDS = 5400; // 90m
 
 const ALLOWED_ORIGINS: string[] = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:3000')
   .split(',')
@@ -229,6 +254,11 @@ app.use(
     credentials: true,
   })
 );
+// Architecture pass: scenario packs legitimately carry up to 64,000 chars of
+// YAML (ScenarioPackSchema), but the global 16kb parser 413'd them BEFORE
+// validation ever ran — a valid 20-64kb pack could never be uploaded. The
+// wider limit is scoped to that one route; everything else stays at 16kb.
+app.use('/api/scenarios/packs', express.json({ limit: '96kb' }));
 app.use(express.json({ limit: '16kb' })); // I4: tightened from 64kb
 
 // W46: HTTP request counter by status class, fed by the res 'finish' hook in
@@ -321,6 +351,12 @@ const telecommandRateLimiter = new RateLimiter({ cap: 5, windowMs: 10_000, maxKe
 // one second).
 const hostStateRateLimiter = new RateLimiter({ cap: 130, windowMs: 10_000, maxKeys: 2000 });
 const hostCommandRateLimiter = new RateLimiter({ cap: 20, windowMs: 10_000, maxKeys: 5000 });
+// A-7 fix (Wave 13 audit): host_release had NO rate limiter — a hostile seat
+// could spam explicit seat releases (each one journals a session event and
+// rebroadcasts session_state to the whole room) to flood the journal and
+// churn the host seat. Cap it like the other rare-but-bursty host relays:
+// 10 releases / 10 s / socket.
+const hostReleaseRateLimiter = new RateLimiter({ cap: 10, windowMs: 10_000, maxKeys: 5000 });
 // SRV-M6 fix: per-operator budget for POST /api/ml/federated/weightUpdate —
 // bounds slow-poisoning of the global means to 12 authenticated updates/min.
 const federatedUpdateRateLimiter = new RateLimiter({ cap: 12, windowMs: 60_000, maxKeys: 5000 });
@@ -341,13 +377,15 @@ function pruneRateLimiters(now: number = Date.now()): void {
   tleRateLimiter.prune(now); // W48: per-IP TLE fetch limiter
   hostStateRateLimiter.prune(now);   // SEC-08: 10 Hz mirrors accumulate per host
   hostCommandRateLimiter.prune(now); // SEC-08
+  hostReleaseRateLimiter.prune(now); // A-7: host_release limiter joins the sweep
 }
 setInterval(() => pruneRateLimiters(), 60_000).unref();
 function isJoinRateLimited(socketId: string): boolean {
   return !joinRateLimiter.hit(socketId);
 }
 
-type MissionRole = 'instructor' | 'trainee' | 'observer';
+// MissionRole now comes from shared/roomEvents (was a local re-declaration —
+// a drift hazard against the web client's role union).
 interface JwtPayload { operatorId: string; role: MissionRole; callsign: string; iat?: number; exp?: number }
 
 /**
@@ -845,6 +883,10 @@ function isHostStateRateLimited(socketId: string): boolean {
 function isHostCommandRateLimited(socketId: string): boolean {
   return !hostCommandRateLimiter.hit(socketId);
 }
+// A-7: host_release limiter accessor (same shape as the other host relays).
+function isHostReleaseRateLimited(socketId: string): boolean {
+  return !hostReleaseRateLimiter.hit(socketId);
+}
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -903,7 +945,10 @@ setInterval(() => { sweepStaleSessions(); }, 3600 * 1000).unref();
 
 // I4/I16: spacecraft/scenario allowlists (was freeform regex only, now bounded)
 const ALLOWED_SPACECRAFT_IDS = ['pixxel-firefly-01','pixxel-firefly-02','galaxeye-drishti-01','dhruva-p30-01','isro-ims1-01'];
-const ALLOWED_SCENARIOS = ['SCN-ADCS-01','SCN-EPS-02','SCN-ADCS-03','SCN-PROP-04'];
+// Architecture pass: derived from the shared library-scenario map (was a
+// hardcoded 4-id copy — adding a library scenario on the web side would
+// silently make rooms reject it).
+const ALLOWED_SCENARIOS = Object.keys(LIBRARY_SCENARIO_FAULTS);
 
 const JoinRoomSchema = z.object({
   roomId: z.string().min(1).max(64).regex(/^[a-zA-Z0-9-_]+$/),
@@ -953,6 +998,37 @@ const TelecommandSchema = z.object({
 // Note: ADCS_SWITCH_WHEEL_SPARE is critical — instructor only, deliberately
 // absent from the shared list.
 const TRAINEE_ALLOWED_CMDS: readonly string[] = TRAINEE_ALLOWED_COMMANDS;
+
+// ─── SEC-02: centralized deny-by-default command authorization ──────────────
+// Every path that stages or delivers a mission command — the ordinary
+// telecommand_uplink event AND the host_command relay — must route through
+// authorizeCommandAction. Each grant is explicit; there is no fall-through
+// allow branch, so an unauthorized role can neither deliver a host command nor
+// observe it side-effecting the room.
+type CommandActionKind = 'inject' | 'clear' | 'command';
+type CommandAuthorizationDecision =
+  | { allowed: true }
+  | { allowed: false; code: 'INSTRUCTOR_REQUIRED' | 'FORBIDDEN'; message: string };
+
+function authorizeCommandAction(role: MissionRole, kind: CommandActionKind, commandName?: string): CommandAuthorizationDecision {
+  if (role === 'instructor') return { allowed: true };
+  if (kind === 'inject' || kind === 'clear') {
+    return { allowed: false, code: 'INSTRUCTOR_REQUIRED', message: `Role ${role} may not propose ${kind} intents — instructor only` };
+  }
+  const name = commandName ?? '';
+  if (role === 'trainee' && TRAINEE_ALLOWED_CMDS.includes(name)) return { allowed: true };
+  return { allowed: false, code: 'FORBIDDEN', message: `Role ${role} may not uplink ${name || 'this command'} — instructor only` };
+}
+
+// ─── SEC-03: authoritative seat membership ──────────────────────────────────
+// socketRoomMap is the gateway's authoritative binding of a connected socket
+// to the room it actually joined. Ordinary mutations must target THAT room —
+// never an arbitrary roomId supplied in a payload — and must fail closed for
+// any socket whose authoritative binding does not match before any mutation
+// or broadcast is attempted.
+function isSocketSeatedInRoom(socketId: string, roomId: string): boolean {
+  return socketRoomMap.get(socketId) === roomId;
+}
 
 // ─── S1 wave (A10 m-7): zod schemas for the host relays ─────────────────────
 // The hand-rolled checks in host_state / host_command are replaced by zod
@@ -1331,6 +1407,12 @@ app.post('/api/ai/saraswati', async (req, res) => {
   // exclusively by the cors middleware (manual ACAO removed below).
   const claims = verifyAuthHeader(qStr(req.headers.authorization));
   if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
+  // A-4 fix (Wave 13 audit): this route authenticated but never gated by role,
+  // so a read-only observer could invoke the AI co-pilot. Observers are
+  // read-only; require instructor/trainee.
+  if (claims.role !== 'instructor' && claims.role !== 'trainee') {
+    return res.status(403).json({ error: 'Insufficient role: only instructor or trainee may invoke SARASWATI AI' });
+  }
   const { query, stateSnapshot } = req.body as { query?: string; stateSnapshot?: Record<string, unknown> };
   if (!query || typeof query !== 'string') {
     return res.status(400).json({ error: 'query string required' });
@@ -1387,6 +1469,13 @@ app.post('/api/ml/federated/weightUpdate', (req, res) => {
   // operatorId.
   const claims = verifyAuthHeader(qStr(req.headers.authorization));
   if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
+  // A-2 fix (Wave 13 audit): this route only checked authentication, so ANY
+  // authenticated caller — including a read-only observer — could poison the
+  // global federated feature means. Observers must not submit ML weight
+  // updates; require instructor/trainee before spending the per-operator budget.
+  if (claims.role !== 'instructor' && claims.role !== 'trainee') {
+    return res.status(403).json({ error: 'Insufficient role: only instructor or trainee may submit federated weight updates' });
+  }
   if (!federatedUpdateRateLimiter.hit(claims.operatorId)) {
     return res.status(429).json({ error: 'Federated weight update rate limited: max 12 per minute per operator' });
   }
@@ -1418,9 +1507,10 @@ app.post('/api/ml/federated/weightUpdate', (req, res) => {
   // SRV-M6 fix: unknown subsystem values must be rejected, not silently
   // remapped to 'adcs' — a typo'd subsystem previously poisoned the ADCS
   // global means instead of surfacing as a client error. Explicit allowlist
-  // (not `in`) so inherited Object keys can't pass.
-  if (!['adcs', 'eps', 'thermal', 'sensor_solar'].includes(subsystem)) {
-    return res.status(400).json({ error: 'subsystem must be one of adcs, eps, thermal, sensor_solar' });
+  // (not `in`) so inherited Object keys can't pass. The list is the shared
+  // FEDERATED_SUBSYSTEMS constant (was an inline literal duplicated here).
+  if (!(FEDERATED_SUBSYSTEMS as readonly string[]).includes(subsystem)) {
+    return res.status(400).json({ error: `subsystem must be one of ${FEDERATED_SUBSYSTEMS.join(', ')}` });
   }
   const key = subsystem;
   const global = federatedGlobalStore[key];
@@ -1437,6 +1527,13 @@ app.post('/api/ml/federated/weightUpdate', (req, res) => {
     accepted: { clientId, subsystem: key, samples, dpSigma: dpSigma ?? 1e-4 },
   });
 });
+/** GET /api/ml/federated/global — read-only demo global model.
+ * INTENTIONALLY PUBLIC (read-only catalog), consistent with the other boot-time
+ * GETs. The payload is the separately-labelled seeded-prior aggregate (see
+ * FEDERATED_ROUND_DISCLAIMER / the demo-model honesty notes) — a demo artifact,
+ * not a production fleet model and no operator data. The WRITE path
+ * (POST /api/ml/federated/weightUpdate above) is JWT-gated with per-operator
+ * rate limiting; only the aggregate read is open. */
 app.get('/api/ml/federated/global', (_req, res) => {
   res.json({ version: federatedGlobalVersion, subsystems: federatedGlobalStore, updatedAt: new Date().toISOString() });
 });
@@ -1568,7 +1665,7 @@ app.post('/api/ml/federated/roundContribution', (req, res) => {
   if (body.dpSigma !== undefined && (!Number.isFinite(body.dpSigma) || body.dpSigma < 0 || body.dpSigma > 1)) {
     return res.status(400).json({ error: 'dpSigma out of range' });
   }
-  if (!['adcs', 'eps', 'thermal', 'sensor_solar'].includes(body.subsystem ?? '')) {
+  if (!(FEDERATED_SUBSYSTEMS as readonly string[]).includes(body.subsystem ?? '')) {
     return res.status(400).json({ error: 'subsystem must be one of adcs, eps, thermal, sensor_solar' });
   }
   const round = ensureOpenRound(body.roomId);
@@ -1691,7 +1788,7 @@ function verifyAuthHeader(authHeader: string | undefined): JwtPayload | null {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7);
   try {
-    const decoded = jwt.verify(token, getJwtVerifyKey() as string, { algorithms: [JWT_ALGO] }) as JwtPayload;
+    const decoded = jwt.verify(token, getJwtVerifyKey() as string, getJwtVerifyOptions()) as JwtPayload;
     if (!decoded.operatorId || !decoded.role) return null;
     return decoded;
   } catch {
@@ -1718,14 +1815,21 @@ function safeSecretEqual(a: string | undefined, b: string | undefined): boolean 
 
 // I4: JWT rotation cron placeholder — call POST /api/admin/rotate-keys (instructor only) or use keys/rotate-keys.sh
 app.get('/api/admin/jwks-rotation-status', (req, res) => {
-  // SEC-02 fix: authenticate admin endpoint — require instructor JWT or registration secret
+  // A-3 (Wave 13): this admin endpoint previously accepted the shared
+  // registration secret as an ALTERNATIVE to a JWT (`isSecretValid ||
+  // isRoleValid`). That bypassed every role check — a caller holding only the
+  // secret (rotation tooling, or anyone who leaked it) got admin visibility
+  // with no instructor identity, and observer tokens also passed. Now a valid
+  // INSTRUCTOR JWT is required. The registration secret is retained purely as
+  // OPTIONAL extra assurance: when a caller supplies it alongside the token it
+  // must match, but it can never authenticate this endpoint on its own.
   const claims = verifyAuthHeader(qStr(req.headers.authorization));
+  if (!claims || claims.role !== 'instructor') {
+    return res.status(401).json({ error: 'Unauthorized: admin endpoints require an instructor token' });
+  }
   const secretHeader = qStr(req.headers['x-registration-secret']);
-  const isSecretValid = safeSecretEqual(secretHeader, TOKEN_REGISTRATION_SECRET);
-  const isRoleValid = Boolean(claims && (claims.role === 'instructor' || claims.role === 'observer'));
-
-  if (!isSecretValid && !isRoleValid) {
-    return res.status(401).json({ error: 'Unauthorized: admin endpoints require an instructor token or registration secret' });
+  if (secretHeader !== undefined && !safeSecretEqual(secretHeader, TOKEN_REGISTRATION_SECRET)) {
+    return res.status(401).json({ error: 'Unauthorized: registration secret did not match' });
   }
 
   try {
@@ -1915,7 +2019,16 @@ app.post('/api/aar', (req, res) => {
   // gateway identity is the JWT claim, same discipline as session.createdBy).
   // GET /api/aar and /api/aar/:id below scope reads to this field, so one
   // operator cannot list or fetch another's after-action records.
-  const record = { ...parsed.data, ownerOperatorId: claims.operatorId } as Record<string, unknown>;
+  //
+  // AAR id uniqueness: the server mints the record id (crypto UUID). Any
+  // client-supplied `id` is ignored (overridden below), so re-POSTing a
+  // previously seen id can never shadow that record on the newest-first scan in
+  // persistence.getAar — every persisted record has a fresh, distinct id.
+  const record = {
+    ...parsed.data,
+    id: randomUUID(),
+    ownerOperatorId: claims.operatorId,
+  } as Record<string, unknown>;
   // looseObject keeps the whole client payload (mistakes[], integrity pcts, …)
   // — the store persists exactly what was sent, plus the server-assigned
   // storedAt envelope.
@@ -2049,12 +2162,19 @@ function validateScenarioPack(rawYaml: string): string[] {
   return errors;
 }
 
-/** GET /api/scenarios/packs — list every persisted pack with validation status. */
+/** GET /api/scenarios/packs — list every persisted pack with validation status.
+ *
+ * INTENTIONALLY PUBLIC (read-only catalog), matching the other boot-time GETs
+ * (/api/ml/models, /api/telemetry/*, health). The web client fetches this at
+ * app start, BEFORE any token is minted (scenarioPackService.fetchScenarioPacks
+ * uses a plain fetch and degrades to the bundled library on failure), so
+ * gating it on a JWT would break the logged-out experience. The payload is
+ * training-scenario definitions only — no operator data, no secrets. Writes
+ * (POST/DELETE below) stay instructor-JWT gated. */
 app.get('/api/scenarios/packs', (_req, res) => {
   listScenarioPacks()
     .then((packs) => {
-      // Any JWT role may read the pack list (trainees need scenarios too);
-      // the raw YAML is included so the client compiles with its own shared
+      // Raw YAML is included so the client compiles with its own shared
       // fault-routing gate (resolveScenarioFault stays the single compile gate).
       res.json({
         total: packs.length,
@@ -2090,7 +2210,7 @@ app.post('/api/scenarios/packs', (req, res) => {
   if (errors.length) {
     return res.status(422).json({ error: 'Scenario YAML failed schema validation', errors });
   }
-  appendScenarioPack(safeId, parsed.data.yaml)
+  appendScenarioPack(safeId, parsed.data.yaml, claims.operatorId)
     .then((pack) => {
       log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Published ${safeId} by ${claims.operatorId}`);
       res.status(201).json({ id: pack.id, storedAt: pack.storedAt, errors: [] });
@@ -2110,11 +2230,21 @@ app.delete('/api/scenarios/packs/:id', (req, res) => {
   }
   const safeId = sanitizePackId(req.params.id);
   if (!safeId) return res.status(400).json({ error: 'Invalid pack id' });
-  deleteScenarioPack(safeId)
-    .then((removed) => {
-      if (!removed) return res.status(404).json({ error: `Scenario pack ${safeId} not found` });
-      log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Deleted ${safeId}`);
-      res.status(204).end();
+  // A-5 (Wave 13): per-pack ownership. Previously ANY instructor could delete
+  // ANY pack. Now an instructor may only delete a pack they published
+  // (createdBy === claims.operatorId). Packs persisted out-of-band with no
+  // owner sidecar remain deletable by any instructor for backward compat.
+  getScenarioPackOwnership(safeId)
+    .then(({ exists, createdBy }) => {
+      if (!exists) return res.status(404).json({ error: `Scenario pack ${safeId} not found` });
+      if (createdBy && createdBy !== claims.operatorId) {
+        return res.status(403).json({ error: 'Only the publishing instructor may delete this scenario pack' });
+      }
+      return deleteScenarioPack(safeId).then((removed) => {
+        if (!removed) return res.status(404).json({ error: `Scenario pack ${safeId} not found` });
+        log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Deleted ${safeId}`);
+        res.status(204).end();
+      });
     })
     .catch((err: unknown) => {
       log.error({ err, id: safeId }, '[ScenarioPack] Failed to delete');
@@ -2176,7 +2306,7 @@ io.use((socket, next) => {
     return next(new Error('Authentication required: missing mission token'));
   }
   try {
-    const decoded = jwt.verify(token, getJwtVerifyKey() as string, { algorithms: [JWT_ALGO] }) as JwtPayload;
+    const decoded = jwt.verify(token, getJwtVerifyKey() as string, getJwtVerifyOptions()) as JwtPayload;
     if (!decoded.operatorId || !decoded.role) throw new Error('Invalid claims');
     socket.data.user = decoded;
     return next();
@@ -2346,7 +2476,7 @@ io.on('connection', (socket) => {
     // socket is actually seated in. Previously the handler resolved the room
     // from the payload alone, so an instructor seated in room A could inject
     // into room B (cross-room mutation with no seat there).
-    if (socketRoomMap.get(socket.id) !== roomId) {
+    if (!isSocketSeatedInRoom(socket.id, roomId)) {
       socket.emit('error', { code: 'NOT_IN_ROOM', message: `Not seated in room ${roomId} — join it before injecting` });
       return;
     }
@@ -2397,7 +2527,7 @@ io.on('connection', (socket) => {
     }
     // S1 M-2 fix (audit A09 M1): seat-membership check — same rationale as
     // inject_anomaly above (cross-room clear denial).
-    if (socketRoomMap.get(socket.id) !== roomId) {
+    if (!isSocketSeatedInRoom(socket.id, roomId)) {
       socket.emit('error', { code: 'NOT_IN_ROOM', message: `Not seated in room ${roomId} — join it before clearing faults` });
       return;
     }
@@ -2416,8 +2546,9 @@ io.on('connection', (socket) => {
     // after the rate limiter). The whitelist is a module-scope const.
     const parsed = TelecommandSchema.safeParse(raw);
     const cmdNameProbe = parsed.success ? parsed.data.commandName : '';
-    if (userRole !== 'instructor' && !TRAINEE_ALLOWED_CMDS.includes(cmdNameProbe)) {
-      socket.emit('error', { code: 'FORBIDDEN', message: `Role ${userRole} may not uplink ${cmdNameProbe || 'this command'} — instructor only` });
+    const uplinkAuth = authorizeCommandAction(userRole, 'command', cmdNameProbe);
+    if (!uplinkAuth.allowed) {
+      socket.emit('error', { code: uplinkAuth.code, message: uplinkAuth.message });
       return;
     }
     if (isTelecommandRateLimited(socket.id)) {
@@ -2436,7 +2567,7 @@ io.on('connection', (socket) => {
     }
     // S1 M-2 fix (audit A09 M1): seat-membership check — same rationale as
     // inject_anomaly above (cross-room uplink denial).
-    if (socketRoomMap.get(socket.id) !== roomId) {
+    if (!isSocketSeatedInRoom(socket.id, roomId)) {
       socket.emit('error', { code: 'NOT_IN_ROOM', message: `Not seated in room ${roomId} — join it before uplinking` });
       return;
     }
@@ -2491,6 +2622,17 @@ io.on('connection', (socket) => {
     const session = activeSessions.get(roomId);
     if (!session) {
       socket.emit('error', { code: 'NOT_FOUND', message: `Room ${roomId} not found` });
+      return;
+    }
+    // A-1 fix (Wave 13 audit, CRITICAL): role gate on the host seat. host_state
+    // both relays mirrors AND claims the authoritative host seat (sets
+    // session.hostSocketId + session.hostedBy). `hostedBy` is exactly the
+    // credential POST /api/ml/federated/closeRound checks, so an OBSERVER that
+    // streams a mirror could steal the seat and then close federated rounds.
+    // Observers are read-only: only instructor/trainee seats may host physics.
+    // This MUST run before any seat-claim logic (early return, no claim).
+    if (user.role !== 'instructor' && user.role !== 'trainee') {
+      socket.emit('error', { code: 'FORBIDDEN', message: 'Only instructor or trainee roles may host physics (claim the host seat)' });
       return;
     }
     // S1 M-4 fix (audit A10 M-4): claim-on-first-mirror with a live-host
@@ -2576,17 +2718,10 @@ io.on('connection', (socket) => {
     //   inject/clear → instructor only (INSTRUCTOR_REQUIRED)
     //   command      → instructor OR trainee-whitelisted command name
     //   observer     → fully read-only (m-3: the whitelist is TRAINEE-scoped)
-    if (kind === 'inject' || kind === 'clear') {
-      if (user.role !== 'instructor') {
-        socket.emit('error', { code: 'INSTRUCTOR_REQUIRED', message: `Role ${user.role} may not propose ${kind} intents — instructor only` });
-        return;
-      }
-    } else if (user.role !== 'instructor') {
-      const cmdName = payload.commandName ?? '';
-      if (user.role !== 'trainee' || !TRAINEE_ALLOWED_CMDS.includes(cmdName)) {
-        socket.emit('error', { code: 'FORBIDDEN', message: `Role ${user.role} may not propose ${cmdName || 'this command'} — instructor only` });
-        return;
-      }
+    const relayAuth = authorizeCommandAction(user.role, kind, payload.commandName);
+    if (!relayAuth.allowed) {
+      socket.emit('error', { code: relayAuth.code, message: relayAuth.message });
+      return;
     }
     const roomId = socketRoomMap.get(socket.id);
     if (!roomId) {
@@ -2632,6 +2767,14 @@ io.on('connection', (socket) => {
   // blocked every other seat from claiming hosting (HOST_TAKEN forever).
   // zod-validated + membership-checked; journals the release once.
   socket.on('host_release', (raw: unknown) => {
+    // A-7 fix (Wave 13 audit): rate-limit the explicit release path. Without a
+    // budget a seat could spam host_release to churn the host seat and flood
+    // the journal / room rebroadcasts. Checked first (like host_state /
+    // host_command) so malformed payloads also consume the budget.
+    if (isHostReleaseRateLimited(socket.id)) {
+      socket.emit('error', { code: 'RATE_LIMITED', message: 'Host release rate limited: max 10 per 10s' });
+      return;
+    }
     const parsed = z.object({ roomId: z.string().min(1).max(64).regex(/^[a-zA-Z0-9-_]+$/) }).safeParse(raw);
     if (!parsed.success) {
       socket.emit('error', { code: 'VALIDATION_ERROR', details: parsed.error.flatten() });
@@ -2676,6 +2819,7 @@ io.on('connection', (socket) => {
       telecommandRateLimiter.reset(socket.id);
       hostStateRateLimiter.reset(socket.id);    // SEC-08: host seat may rotate
       hostCommandRateLimiter.reset(socket.id);  // SEC-08
+      hostReleaseRateLimiter.reset(socket.id);  // A-7: release the budget immediately
       const roomId = socketRoomMap.get(socket.id);
       socketRoomMap.delete(socket.id);
       if (roomId) {
@@ -3093,33 +3237,62 @@ const MODELS_ML_DIR = fs.existsSync(path.join(REPO_ROOT, 'src', 'models', 'ml'))
 
 // PERF-02: Read dynamic sample counts from metadata JSON rather than hardcoding stale figures
 const ML_METADATA_FILE = path.join(REPO_ROOT, 'src', 'web', 'src', 'data', 'mlTrainedModelsMetadata.json');
-function getTrainedModelCatalogSamples(): Record<string, { trainingSamples: number; featuresCount: number }> {
+type ModelCatalogSamples = Record<string, { trainingSamples: number; featuresCount: number }>;
+const ML_METADATA_FALLBACK: ModelCatalogSamples = {
+  ADCS: { trainingSamples: 51512, featuresCount: 26 },
+  POWER_EPS: { trainingSamples: 64024, featuresCount: 26 },
+  THERMAL: { trainingSamples: 36357, featuresCount: 26 },
+  SENSOR_SOLAR: { trainingSamples: 59232, featuresCount: 26 },
+};
+
+// PERF-12: bounded mtime-keyed cache. The metadata JSON is immutable at runtime;
+// the cache is keyed on its mtime so a re-deploy that touches the file invalidates
+// automatically (no manual flush needed). Reads are async off the request path.
+let mlMetadataCache: { mtimeMs: number; value: ModelCatalogSamples } = { mtimeMs: -1, value: ML_METADATA_FALLBACK };
+let mlMetadataInFlight: Promise<ModelCatalogSamples> | null = null;
+
+async function getTrainedModelCatalogSamples(): Promise<ModelCatalogSamples> {
+  let mtimeMs = -1;
   try {
-    if (fs.existsSync(ML_METADATA_FILE)) {
-      const meta = JSON.parse(fs.readFileSync(ML_METADATA_FILE, 'utf8'));
-      const sub = meta.subsystems || {};
-      return {
-        ADCS: { trainingSamples: sub.ADCS?.trainingSamples ?? 51512, featuresCount: sub.ADCS?.featuresCount ?? 26 },
-        POWER_EPS: { trainingSamples: sub.POWER_EPS?.trainingSamples ?? 64024, featuresCount: sub.POWER_EPS?.featuresCount ?? 26 },
-        THERMAL: { trainingSamples: sub.THERMAL?.trainingSamples ?? 36357, featuresCount: sub.THERMAL?.featuresCount ?? 26 },
-        SENSOR_SOLAR: { trainingSamples: sub.SENSOR_SOLAR?.trainingSamples ?? 59232, featuresCount: sub.SENSOR_SOLAR?.featuresCount ?? 26 },
+    mtimeMs = fs.statSync(ML_METADATA_FILE).mtimeMs;
+  } catch {
+    // File absent/unreadable: serve the documented fallback, cached forever.
+    return ML_METADATA_FALLBACK;
+  }
+  if (mlMetadataCache.mtimeMs === mtimeMs) {
+    return mlMetadataCache.value;
+  }
+  if (mlMetadataInFlight) return mlMetadataInFlight;
+  mlMetadataInFlight = (async () => {
+    try {
+      const raw = await fs.promises.readFile(ML_METADATA_FILE, 'utf8');
+      const meta = JSON.parse(raw) as { subsystems?: Record<string, { trainingSamples?: number; featuresCount?: number }> };
+      const sub = meta.subsystems ?? {};
+      const value: ModelCatalogSamples = {
+        ADCS: { trainingSamples: sub.ADCS?.trainingSamples ?? ML_METADATA_FALLBACK.ADCS.trainingSamples, featuresCount: sub.ADCS?.featuresCount ?? ML_METADATA_FALLBACK.ADCS.featuresCount },
+        POWER_EPS: { trainingSamples: sub.POWER_EPS?.trainingSamples ?? ML_METADATA_FALLBACK.POWER_EPS.trainingSamples, featuresCount: sub.POWER_EPS?.featuresCount ?? ML_METADATA_FALLBACK.POWER_EPS.featuresCount },
+        THERMAL: { trainingSamples: sub.THERMAL?.trainingSamples ?? ML_METADATA_FALLBACK.THERMAL.trainingSamples, featuresCount: sub.THERMAL?.featuresCount ?? ML_METADATA_FALLBACK.THERMAL.featuresCount },
+        SENSOR_SOLAR: { trainingSamples: sub.SENSOR_SOLAR?.trainingSamples ?? ML_METADATA_FALLBACK.SENSOR_SOLAR.trainingSamples, featuresCount: sub.SENSOR_SOLAR?.featuresCount ?? ML_METADATA_FALLBACK.SENSOR_SOLAR.featuresCount },
       };
+      mlMetadataCache = { mtimeMs, value };
+      return value;
+    } catch {
+      // Malformed JSON: keep the last good value (or fallback) — never 500 the
+      // catalog because the metadata file is corrupt.
+      return mlMetadataCache.value;
+    } finally {
+      mlMetadataInFlight = null;
     }
-  } catch { /* fallback */ }
-  return {
-    ADCS: { trainingSamples: 51512, featuresCount: 26 },
-    POWER_EPS: { trainingSamples: 64024, featuresCount: 26 },
-    THERMAL: { trainingSamples: 36357, featuresCount: 26 },
-    SENSOR_SOLAR: { trainingSamples: 59232, featuresCount: 26 },
-  };
+  })();
+  return mlMetadataInFlight;
 }
 
-app.get('/api/ml/models', (_req, res) => {
+app.get('/api/ml/models', async (_req, res) => {
   const modelsDir = MODELS_ML_DIR;
   const available = fs.existsSync(modelsDir)
     ? fs.readdirSync(modelsDir).filter(f => f.endsWith('.joblib')).map(f => f.replace('detector_', '').replace('.joblib', ''))
     : [];
-  const sampleCounts = getTrainedModelCatalogSamples();
+  const sampleCounts = await getTrainedModelCatalogSamples();
   res.json({
     inferenceMode: available.length > 0 ? 'backend-isolation-forest' : 'frontend-z-score',
     note: available.length > 0
@@ -3142,12 +3315,39 @@ interface EsaAdbManifestEntry {
   channel: string; rows: number; columns: string[];
   startTime: string | null; endTime: string | null;
 }
-function loadEsaAdbManifest(): { converted: EsaAdbManifestEntry[]; failed: unknown[]; telecommandsConverted?: number } | null {
+type EsaAdbManifest = { converted: EsaAdbManifestEntry[]; failed: unknown[]; telecommandsConverted?: number };
+// PERF-12: bounded mtime-keyed cache + async read, same contract as the ML
+// metadata cache. Invalidation is automatic on mtime change (re-conversion).
+let esaAdbManifestCache: { mtimeMs: number; value: EsaAdbManifest | null } = { mtimeMs: -1, value: null };
+let esaAdbManifestInFlight: Promise<EsaAdbManifest | null> | null = null;
+async function loadEsaAdbManifest(): Promise<EsaAdbManifest | null> {
+  const p = path.join(ESA_ADB_CSV_DIR, 'manifest.json');
+  let mtimeMs = -1;
   try {
-    const p = path.join(ESA_ADB_CSV_DIR, 'manifest.json');
-    if (!fs.existsSync(p)) return null;
-    return JSON.parse(fs.readFileSync(p, 'utf8'));
-  } catch { return null; }
+    mtimeMs = fs.statSync(p).mtimeMs;
+  } catch {
+    // No manifest: the conversion has not run. Cache the null result so repeated
+    // catalog polls don't all hit stat — but a later conversion changes mtime.
+    return null;
+  }
+  if (esaAdbManifestCache.mtimeMs === mtimeMs) {
+    return esaAdbManifestCache.value;
+  }
+  if (esaAdbManifestInFlight) return esaAdbManifestInFlight;
+  esaAdbManifestInFlight = (async () => {
+    try {
+      const raw = await fs.promises.readFile(p, 'utf8');
+      const value = JSON.parse(raw) as EsaAdbManifest;
+      esaAdbManifestCache = { mtimeMs, value };
+      return value;
+    } catch {
+      // Malformed manifest: keep the last known-good (or null), never 500.
+      return esaAdbManifestCache.value;
+    } finally {
+      esaAdbManifestInFlight = null;
+    }
+  })();
+  return esaAdbManifestInFlight;
 }
 
 // Byte-offset index for paged access into huge channel CSVs (up to 500MB each).
@@ -3271,29 +3471,33 @@ function getEsaAdbIndex(
 // Line counting runs on raw bytes (0x0A never occurs inside a multi-byte
 // sequence), so line numbers stay exact too. `filePath`/`bufferSize` are W56
 // test hooks — production callers omit them.
-function readEsaAdbLines(
+async function readEsaAdbLines(
   channel: string,
   startLine: number,
   count: number,
   filePath: string = path.join(ESA_ADB_CSV_DIR, 'channels', `${channel}.csv`),
   bufferSize: number = ESA_ADB_READ_BUFFER_SIZE,
-): string[] {
+): Promise<string[]> {
   const index = esaAdbIndexCache.get(channel);
   if (!index) return [];
   const bucket = Math.floor(startLine / ESA_ADB_INDEX_STRIDE);
   const startByte = index.offsets[Math.min(bucket, index.offsets.length - 1)];
   const lines: string[] = [];
-  const fd = fs.openSync(filePath, 'r');
+  // PERF-04: async file IO — the previous openSync/readSync loop blocked the
+  // request-path event loop for the duration of every page read. The byte math
+  // and newline/UTF-8 handling below are UNCHANGED; only the fd open/read are
+  // awaited so each chunk yields to the event loop (mirrors buildEsaAdbIndex).
+  const fd = await fs.promises.open(filePath, 'r');
   try {
     const buf = Buffer.alloc(bufferSize);
     let pos = startByte;
     let carry: Buffer = Buffer.alloc(0);
     let lineNo = bucket * ESA_ADB_INDEX_STRIDE;
     outer: while (true) {
-      const bytesRead = fs.readSync(fd, buf, 0, buf.length, pos);
+      const { bytesRead } = await fd.read(buf, 0, buf.length, pos);
       if (bytesRead === 0) break;
       // Fresh allocation (Buffer.concat copies) so the retained carry never
-      // aliases `buf`, which the next readSync overwrites.
+      // aliases `buf`, which the next read overwrites.
       const chunk = Buffer.concat([carry, buf.subarray(0, bytesRead)]);
       const lastNl = chunk.lastIndexOf(0x0a);
       if (lastNl !== -1) {
@@ -3312,7 +3516,7 @@ function readEsaAdbLines(
       }
       pos += bytesRead;
     }
-  } finally { fs.closeSync(fd); }
+  } finally { await fd.close(); }
   return lines;
 }
 
@@ -3350,8 +3554,8 @@ function parseEsaAdbChunk(rawLines: string[], headers: string[]): Promise<Record
 }
 
 // Catalog of all ESA-ADB channels with row counts and time ranges
-app.get('/api/telemetry/esaadb/catalog', (_req, res) => {
-  const manifest = loadEsaAdbManifest();
+app.get('/api/telemetry/esaadb/catalog', async (_req, res) => {
+  const manifest = await loadEsaAdbManifest();
   if (!manifest) return res.status(503).json({ error: 'ESA-ADB CSV conversion not complete. Run models/ml/convert_esaadb.py' });
   res.json({
     source: 'ESA Anomaly Dataset — Mission 1 (Zenodo DOI: 10.5281/zenodo.12528696)',
@@ -3376,7 +3580,7 @@ app.get('/api/telemetry/esaadb/:channel', async (req, res) => {
   if (!index) return res.status(503).json({ error: 'Failed to index channel file' });
   // lineNo 0 = header; data lines start at 1
   const dataStart = Math.max(1, offset + 1);
-  const raw = readEsaAdbLines(channel, dataStart, limit);
+  const raw = await readEsaAdbLines(channel, dataStart, limit);
   const headers = ['time', 'value'];
   const rows = await parseEsaAdbChunk(raw, headers);
   res.json({
@@ -3517,7 +3721,26 @@ const PORT = Number(process.env.PORT || 4000);
 // scanner with temp CSVs + tiny read buffers without touching datasets/raw.
 // W48: the TLE cache/in-flight maps are exported so tests can reset per-id
 // state between cases (global fetch is stubbed — the network is never hit).
-export const __test__ = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, pruneRateLimiters, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal };
+// ── JSON error contract (architecture pass) ─────────────────────────────────
+// Express 4 answered unknown routes and uncaught handler throws with its
+// default HTML pages — the otherwise carefully-shaped {error} JSON API
+// leaked inconsistent shapes on exactly the paths clients least expect.
+// Registered LAST (after every route): unmatched paths → JSON 404; thrown /
+// rejected handlers (incl. body-parser 413s) → JSON with the right status.
+app.use((_req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const status =
+    typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+      ? (err as { status: number }).status
+      : 500;
+  if (status >= 500) log.error({ err }, 'Unhandled route error');
+  if (res.headersSent) return;
+  res.status(status).json({ error: status >= 500 ? 'Internal server error' : err instanceof Error ? err.message : 'Request error' });
+});
+
+export const __test__ = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, pruneRateLimiters, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal };
 if (!isTest) {
   server.listen(PORT, () => {
     log.info(`OrbitDeck Session Gateway running on http://localhost:${PORT} (env=${process.env.NODE_ENV || 'development'} algo=${JWT_ALGO} expiry=${JWT_TOKEN_EXPIRY_SECONDS}s)`);

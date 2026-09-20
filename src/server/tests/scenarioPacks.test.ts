@@ -57,7 +57,7 @@ function mint(role: 'instructor' | 'trainee' | 'observer', operatorId: string): 
   const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
   const algo = HAS_RS256 ? 'RS256' : 'HS256';
   return jwt.sign({ operatorId, role, callsign: 'MX' }, key, {
-    algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m',
+    algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m', issuer: 'orbitdeck-server', audience: 'orbitdeck-client',
   });
 }
 
@@ -183,6 +183,44 @@ describe('ENH-04: scenario pack routes', () => {
       .delete('/api/scenarios/packs/to-delete')
       .set('authorization', `Bearer ${token}`);
     expect(again.status).toBe(404);
+  });
+
+  it('A-5: a different instructor cannot delete another instructor\'s pack', async () => {
+    const instructorA = mint('instructor', 'FC-PACK-OWNER-A');
+    const instructorB = mint('instructor', 'FC-PACK-INTRUDER-B');
+    const pub = await request(app)
+      .post('/api/scenarios/packs')
+      .set('authorization', `Bearer ${instructorA}`)
+      .send({ id: 'owned-by-a', yaml: VALID_PACK_YAML });
+    expect(pub.status).toBe(201);
+
+    // Instructor B (not the creator) is forbidden.
+    const denied = await request(app)
+      .delete('/api/scenarios/packs/owned-by-a')
+      .set('authorization', `Bearer ${instructorB}`);
+    expect(denied.status).toBe(403);
+
+    // The pack survives the denied attempt (still deletable by its owner).
+    const list = await request(app).get('/api/scenarios/packs');
+    expect((list.body as { packs: Array<{ id: string }> }).packs.some((p) => p.id === 'owned-by-a')).toBe(true);
+
+    // The original creator succeeds.
+    const allowed = await request(app)
+      .delete('/api/scenarios/packs/owned-by-a')
+      .set('authorization', `Bearer ${instructorA}`);
+    expect(allowed.status).toBe(204);
+  });
+
+  it('A-5: lists a pack with its publishing owner (createdBy)', async () => {
+    const token = mint('instructor', 'FC-PACK-OWNER-C');
+    await request(app)
+      .post('/api/scenarios/packs')
+      .set('authorization', `Bearer ${token}`)
+      .send({ id: 'owner-visible', yaml: VALID_PACK_YAML });
+    const list = await request(app).get('/api/scenarios/packs');
+    const pack = (list.body as { packs: Array<{ id: string; createdBy?: string }> }).packs.find((p) => p.id === 'owner-visible');
+    expect(pack).toBeDefined();
+    expect(pack!.createdBy).toBe('FC-PACK-OWNER-C');
   });
 
   it('GET lists an invalid pack (persisted out-of-band) with its errors, never silently', async () => {

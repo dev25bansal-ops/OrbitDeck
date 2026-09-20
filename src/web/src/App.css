@@ -1,3 +1,0 @@
-/* L-3 fix: removed Vite template dead CSS (.counter/.hero/#center/#next-steps/.ticks 184 lines, ~2KB gzipped) 
-   — console uses Tailwind via index.css ( @import "tailwindcss" ), App.css was never imported by App.tsx/main.tsx.
-   Kept intentionally minimal; delete file entirely if no component needs custom CSS. Audit: 0 references found via grep. */

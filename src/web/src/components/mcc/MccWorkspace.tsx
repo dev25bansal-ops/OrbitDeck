@@ -22,6 +22,7 @@ import React, { Suspense, useRef, useState } from 'react';
 import { RouteErrorBoundary } from '../ErrorBoundary/RouteErrorBoundary';
 import {
   CONSOLE_POSITIONS,
+  CONSOLE_POSITION_IDS,
   getConsolePosition,
   type ConsolePositionId,
 } from './consolePositions';
@@ -112,12 +113,13 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
   );
   // A02 MINOR-5: proper tablist keyboard contract — ArrowLeft/ArrowRight move
   // selection + focus with wrap-around (automatic activation: every tab switch
-  // dispatches onPosition, matching the click path).
+  // dispatches onPosition, matching the click path). Ids come straight from
+  // the roster tuple, so keyboard order always matches rendered tab order.
   const tablistRef = useRef<HTMLDivElement>(null);
   const onTablistKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    const ids = CONSOLE_POSITIONS.map((p) => p.id);
+    const ids = CONSOLE_POSITION_IDS;
     const current = Math.max(0, ids.indexOf(position));
     const step = event.key === 'ArrowRight' ? 1 : ids.length - 1;
     const next = ids[(current + step) % ids.length];
@@ -128,7 +130,9 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
   };
   return (
     <main
-      className={`flex-1 min-h-0 flex flex-col gap-2 p-3 ${className}`}
+      id="main-content"
+      tabIndex={-1}
+      className={`flex-1 min-h-0 flex flex-col gap-2 p-3 ${className} outline-none`}
       data-testid="mcc-workspace"
     >
       {/* Console position tab bar — real MCC desks, one click to switch seats.
@@ -149,10 +153,13 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
           const occ = seats[p.id];
           // W5B occupancy badge: YOU = cyan ring + tag, other = green dot +
           // name in the tooltip, free = dim hollow dot.
+          // Architecture pass: crew identity is tokenized (--color-mcc-crew),
+          // occupants read nominal-green — no raw palette classes left in the
+          // console tab strip.
           const dotClass = occ
             ? occ.isMe
-              ? 'w-2 h-2 rounded-full bg-cyan-400 ring-2 ring-cyan-300/70 shrink-0'
-              : 'w-2 h-2 rounded-full bg-emerald-500 shrink-0'
+              ? 'w-2 h-2 rounded-full bg-mcc-crew ring-2 ring-mcc-crew/70 shrink-0'
+              : 'w-2 h-2 rounded-full bg-mcc-nominal shrink-0'
             : 'w-2 h-2 rounded-full border border-mcc-dim/60 shrink-0';
           const seatTip = occ
             ? `${occ.isMe ? 'OCCUPIED BY YOU' : `SEATED: ${occ.occupant}`} · ${initialsOf(occ.occupant)}`
@@ -169,10 +176,14 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
               onClick={() => onPosition(p.id)}
               title={`${p.blurb} — ${seatTip}`}
               data-testid={`console-tab-${p.id}`}
-              className={`px-3 py-1 rounded-lg border text-[11px] font-mono flex items-center gap-1.5 transition shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg border text-[11px] font-mono flex items-center gap-1.5 transition-colors duration-200 cursor-pointer shrink-0 ${
                 selected
-                  ? 'bg-mcc-accent text-white border-mcc-accent font-bold shadow-sm shadow-blue-600/30'
-                  : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2'
+                  ? // Token-derived glow (architecture pass): the old literal
+                    // rgba(79,148,248,0.35) duplicated --color-mcc-accent and
+                    // desynced on any retheme. Tailwind composes the shadow
+                    // COLOR from the token via the second utility.
+                    'bg-mcc-accent/90 text-white border-mcc-accent font-bold shadow-[0_0_14px] shadow-mcc-accent/35'
+                  : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2 hover:border-mcc-dim/50'
               }`}
             >
               <span
@@ -181,12 +192,12 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
                 className={dotClass}
               />
               <span className="font-extrabold tracking-wider">{p.callsign}</span>
-              <span className={selected ? 'text-blue-100' : 'text-mcc-dim'}>{p.title}</span>
+              <span className={selected ? 'text-mcc-text' : 'text-mcc-dim'}>{p.title}</span>
               {occ?.isMe && (
                 <span
                   data-testid={`seat-you-${p.id}`}
                   className={`text-[9px] font-bold px-1 rounded ${
-                    selected ? 'bg-white/25 text-white' : 'bg-cyan-500/20 text-cyan-300'
+                    selected ? 'bg-white/25 text-white' : 'bg-mcc-crew/20 text-mcc-crew'
                   }`}
                 >
                   YOU
@@ -218,10 +229,10 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
           aria-label={wmMode ? 'Switch to docked console layout' : 'Switch to floating window layout'}
           data-testid="wm-mode-toggle"
           title="Toggle between the fixed console grid and draggable, snappable MCC windows — layout saved per console position; mode is global"
-          className={`px-3 py-1 rounded-lg border text-[11px] font-mono tracking-wider transition shrink-0 ${
+          className={`px-3 py-1.5 rounded-lg border text-[11px] font-mono tracking-wider transition-colors duration-200 cursor-pointer shrink-0 ${
             wmMode
               ? 'bg-mcc-info text-black border-mcc-info font-bold'
-              : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2'
+              : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2 hover:border-mcc-dim/50'
           }`}
         >
           {wmMode ? '▣ WINDOWS' : '▦ DOCKED'}
@@ -276,8 +287,13 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             </aside>
           </div>
           {/* W5E: whole-mission Gantt docked along the bottom (windows mode
-              opens it via the START menu instead) */}
-          <MissionTimeline className="h-40 shrink-0" trackSamples={trackSamples} />
+              opens it via the START menu instead). Architecture pass: the old
+              fixed h-40 was shorter than the content-sized lane stack (axis +
+              up to 5 lanes ≈ 168px + header), so the EPS/GS lanes were clipped
+              behind the replay bar — the strip now takes its natural height
+              and the console grid above absorbs the squeeze via its own
+              internal scroll. */}
+          <MissionTimeline className="shrink-0" trackSamples={trackSamples} />
         </div>
       )}
     </main>

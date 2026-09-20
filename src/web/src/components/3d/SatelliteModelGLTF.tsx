@@ -9,6 +9,7 @@ import {
   getSilverMLITexture,
   getSolarCellTexture,
   getCarbonFiberTexture,
+  getMLINormalMap,
   getThermalColor,
 } from './proceduralTextures';
 import {
@@ -45,8 +46,11 @@ import {
   DISH_SWAY_FREQ_HZ,
   DISH_SWAY_DEG,
   DISH_SWAY_FREQ2_RATIO,
+  THERMAL_FALLBACK_OBC_C,
+  THERMAL_FALLBACK_PAYLOAD_C,
 } from './tuning';
 import { useTelemetryStore, selectXray } from '../../state/telemetryStore';
+import { GuidanceVectors } from './GuidanceVectors';
 
 const GLB_URL = '/models/satellite/satellite.glb';
 let glbCheckCache: Promise<boolean> | null = null;
@@ -113,7 +117,11 @@ interface GltfParts {
   dishMesh: THREE.Object3D | null;
 }
 
-const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, shadingMode, onSelect }) => {
+// AUDIT FIX: `showVectors` used to be accepted in the props type and then
+// silently dropped here — with the shipped GLB (the production path) the
+// viewer's "Toggle Orbital Guidance Vectors" button was a no-op. It is now
+// destructured and drives the shared <GuidanceVectors/> mounted below.
+const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, shadingMode, showVectors, onSelect }) => {
   const { scene } = useGLTF(GLB_URL);
 
   const groupRef = useRef<THREE.Group>(null);
@@ -129,6 +137,10 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
 
   const rw2PhaseRef = useRef(0);
   const st1PhaseRef = useRef(0);
+  // AUDIT FIX: ST-2's pulse borrowed ST-1's accumulator, so an unlocked ST-2
+  // with a LOCKED ST-1 sat at a frozen intensity instead of blinking. Each
+  // tracker owns its phase now.
+  const st2PhaseRef = useRef(0);
   const ledPhaseRef = useRef(0);
   const dishPhaseRef = useRef(0);
   const xrayBoostRef = useRef(1);
@@ -193,10 +205,42 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       const apply = (mat: THREE.Material) => {
         const m = mat.clone() as THREE.MeshStandardMaterial;
         const matName = m.name.toUpperCase();
-        if (matName.startsWith('MLI_GOLD')) m.map = getGoldMLITexture();
-        else if (matName.startsWith('MLI_SILVER')) m.map = getSilverMLITexture();
-        else if (matName.startsWith('SOLAR_CELL')) m.map = getSolarCellTexture();
-        else if (matName.startsWith('DARK_CARBON')) m.map = getCarbonFiberTexture();
+        if (matName.startsWith('MLI_GOLD')) {
+          m.map = getGoldMLITexture();
+          // "Make it real" pass: the GLB shipped with FLAT foil — the
+          // procedural model's wrinkled-Kapton normal map was never applied
+          // here. Tangent-space relief + IBL response is what turns the
+          // painted box into crinkled gold MLI under the sun.
+          m.normalMap = getMLINormalMap();
+          m.normalScale = new THREE.Vector2(0.85, 0.85);
+          m.envMapIntensity = 1.35;
+          // Kapton is a warm AMBER film, not a dark mirror: the Blender
+          // export's metalness 0.88 made the bus read dark olive against
+          // the (mostly black) space IBL. Dielectric-ish foil + a warm
+          // multiplier on the map restores the gold-leaf look.
+          m.metalness = 0.55;
+          m.roughness = 0.42;
+          m.color = new THREE.Color(0xffe9c4);
+          m.needsUpdate = true;
+        } else if (matName.startsWith('MLI_SILVER')) {
+          m.map = getSilverMLITexture();
+          m.normalMap = getMLINormalMap();
+          m.normalScale = new THREE.Vector2(0.7, 0.7);
+          m.envMapIntensity = 1.5;
+          m.roughness = 0.26;
+        } else if (matName.startsWith('SOLAR_CELL')) {
+          m.map = getSolarCellTexture();
+          // Glossy coverglass: strong IBL glint, low roughness.
+          m.envMapIntensity = 1.15;
+          m.roughness = 0.18;
+        } else if (matName.startsWith('DARK_CARBON')) {
+          m.map = getCarbonFiberTexture();
+          m.envMapIntensity = 0.8;
+        } else if (matName.startsWith('DISH_MESH')) {
+          // Bare aluminium dish picks up the space IBL — subtle but it is
+          // what separates "matte sticker" from "hardware in vacuum".
+          m.envMapIntensity = 1.2;
+        }
 
         if (m.map) {
           m.color = new THREE.Color(COLOR_HEX_WHITE);
@@ -251,14 +295,21 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     });
   }, [prepared, wireframe]);
 
-  // A16-H2: release the cloned materials (and the clone-shared geometries)
-  // once per unique resource when the clone set is replaced or unmounted.
-  // R3F does NOT auto-dispose objects handed to <primitive>, so without this
-  // every remount leaked a full set of MeshStandardMaterials.
+  // A16-H2: release the CLONED MATERIALS once per unique resource when the
+  // clone set is replaced or unmounted. R3F does NOT auto-dispose objects
+  // handed to <primitive>, so without this every remount leaked a full set
+  // of MeshStandardMaterials.
+  //
+  // AUDIT FIX: this effect used to ALSO dispose the clone's geometries —
+  // but Object3D.clone() SHARES geometry with the source scene (three's
+  // Mesh.copy assigns `this.geometry = source.geometry`), and the source is
+  // drei's module-level useGLTF cache. Disposing it from a clone tore down
+  // the GPU buffers of the cached asset on every unmount (re-upload hitch on
+  // remount; blank twin if two viewers ever coexist). Geometries belong to
+  // the loader cache — this component must not touch them.
   useEffect(() => {
     return () => {
       const seenMaterials = new Set<THREE.Material>();
-      const seenGeometries = new Set<THREE.BufferGeometry>();
       prepared.root.traverse((obj: THREE.Object3D) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
@@ -268,11 +319,6 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
             seenMaterials.add(m);
             m.dispose();
           }
-        }
-        const geo = mesh.geometry;
-        if (geo && !seenGeometries.has(geo)) {
-          seenGeometries.add(geo);
-          geo.dispose();
         }
       });
     };
@@ -382,7 +428,8 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     if (st2Mat && st2 && st2Mat.emissive) {
       if (!st2.locked) {
         st2Mat.emissive.setHex(COLOR_RED_CRITICAL);
-        st2Mat.emissiveIntensity = ST1_PULSE_BASE + Math.sin(st1PhaseRef.current) * ST1_PULSE_AMP;
+        st2PhaseRef.current += delta * ST1_PULSE_FREQ;
+        st2Mat.emissiveIntensity = ST1_PULSE_BASE + Math.sin(st2PhaseRef.current) * ST1_PULSE_AMP;
       } else {
         st2Mat.emissive.setHex(COLOR_SKY_BLUE);
         st2Mat.emissiveIntensity = 0.3;
@@ -412,10 +459,13 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       }
     }
 
-    // 9. FLIR False-Color Thermal Mode on Bus & Radiator
+    // 9. FLIR False-Color Thermal Mode — parity with the procedural model's
+    // B-05 full-spacecraft ramp (AUDIT FIX: this path used ad-hoc `|| 24` /
+    // `|| 18` fallbacks that disagreed with tuning.ts, and `||` treated a
+    // legitimate 0 °C reading as missing).
     if (isThermal) {
-      const obcTemp = s.thermalNodes.find(n => n.id === 'OBC')?.temperatureC || 24;
-      const radTemp = s.thermalNodes.find(n => n.id === 'PAYLOAD')?.temperatureC || 18;
+      const obcTemp = s.thermalNodes.find(n => n.id === 'OBC')?.temperatureC ?? THERMAL_FALLBACK_OBC_C;
+      const radTemp = s.thermalNodes.find(n => n.id === 'PAYLOAD')?.temperatureC ?? THERMAL_FALLBACK_PAYLOAD_C;
       if (prepared.busMat) {
         const c = getThermalColor(obcTemp);
         prepared.busMat.color.copy(c);
@@ -428,12 +478,39 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
         prepared.radiatorMat.emissive.copy(c);
         prepared.radiatorMat.emissiveIntensity = 0.45;
       }
+      // Battery node drives the radiator (thermally coupled plates) and the
+      // propulsion node tints the bus (tank inside the bus volume) — same
+      // coupling the procedural model applies. Node ids must match the
+      // engine's roster ('BAT', not 'BATTERY').
+      const batNode = s.thermalNodes.find(n => n.id === 'BAT');
+      if (prepared.radiatorMat && batNode) {
+        const c = getThermalColor(batNode.temperatureC);
+        prepared.radiatorMat.color.copy(c);
+        prepared.radiatorMat.emissive.copy(c);
+      }
+      const propNode = s.thermalNodes.find(n => n.id === 'PROPULSION');
+      if (prepared.busMat && propNode) {
+        const c = getThermalColor(propNode.temperatureC);
+        prepared.busMat.color.copy(c);
+        prepared.busMat.emissive.copy(c);
+      }
+      const rwBoxNode = s.thermalNodes.find(n => n.id === 'RW_BOX');
+      if (prepared.rw2Mat && rwBoxNode) {
+        const c = getThermalColor(rwBoxNode.temperatureC);
+        prepared.rw2Mat.color.copy(c);
+        prepared.rw2Mat.emissive.copy(c);
+        prepared.rw2Mat.emissiveIntensity = 0.45;
+      }
     }
   });
 
   return (
     <group ref={groupRef} onClick={(e) => { e.stopPropagation(); onSelect('Satellite'); }}>
       <primitive object={prepared.root} />
+      {/* Guidance arrows + body axes — the shared component the GLB path
+          used to omit entirely (the dead-toggle bug). Sits inside the
+          attitude group so the arrows ride the same rotation as the model. */}
+      <GuidanceVectors stateRef={liveStateRef} showVectors={showVectors} />
     </group>
   );
 };
@@ -482,7 +559,14 @@ export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (pr
   }
   return (
     <GltfLoadBoundary fallback={<SatelliteModel {...props} />}>
-      <Suspense fallback={<SatelliteModel {...props} />}>
+      {/* AUDIT FIX: the Suspense fallback used to mount the FULL procedural
+          model — on first paint the app built 30+ primitives, every PBR
+          texture and the Kapton worker request, then immediately unmounted
+          it when the GLB resolved (double heavy work on the critical path).
+          A blank frame while the cached 283 KB GLB parses is honest and
+          nearly free; the boundary fallback (procedural) still covers a
+          genuine load failure. */}
+      <Suspense fallback={null}>
         <GltfSatellite {...props} />
       </Suspense>
     </GltfLoadBoundary>

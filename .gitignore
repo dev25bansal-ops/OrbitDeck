@@ -48,3 +48,11 @@ b7.txt
 # PERF-01 diagnostic vite.perf01debug.ts emitted dist-perf01debug/ which broke
 # the oxlint gate by being linted as source)
 dist-perf01debug/
+
+# Fleet wave captures: vitest/tsc transcripts and dev-server pids emitted by
+# the orchestrator across Waves 9-30. Anchored to root for the same reason as
+# /data/ above — an unanchored pattern would swallow real source directories.
+/outputs/
+src/web/vitest-*.txt
+src/web/vitest-*-result.json
+src/web/.pr_out.txt

@@ -5,16 +5,19 @@ import * as THREE from 'three';
 import { SatelliteState } from '../../types/satellite';
 import {
   Eye, Zap, AlertTriangle, Layers, RotateCcw, Crosshair, Sun,
-  Thermometer, Navigation, Compass, Activity, Orbit, Box
+  Thermometer, Navigation, Compass, Activity, Orbit
 } from 'lucide-react';
 import { webxrManager } from '../../utils/webxrManager';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { useTwinStateRef, useTwinOrbitStatic, useTwinRw2Telemetry, useTwinViewerPins, useTwinHealth, useTwinReactionWheels, useTwinAttitude } from '../../state/twinStoreHooks';
+import { getChannel } from '../../data/channelCatalog';
 import { GpuContext, QualityContext, GpuProbe, GpuCaps } from './ViewerContext';
 import { resolveQualityTier, ResolvedQuality } from './qualityTiers';
 import { FrameBudgetProbe, FrameBudgetChip, FrameBudgetStats } from './FrameBudgetOverlay';
 import { OrbitalMotionRig, FrameMode } from './OrbitalMotionRig';
 import RealisticSpaceEnvironment from './RealisticSpaceEnvironment';
+import GroundStationCones from './GroundStationCones';
+import CommandEchoLayer from './CommandEchoLayer';
 import { ViewShading } from './SatelliteModel';
 import SatelliteModelGltfOrProcedural from './SatelliteModelGLTF';
 import {
@@ -23,6 +26,7 @@ import {
   ORBIT_TIME_COMPRESSION_LABELS,
   FOLLOW_MIN_DISTANCE,
   FOLLOW_TARGET_LERP_K,
+  EARTH_GROUP_POSITION,
 } from './tuning';
 
 /**
@@ -39,6 +43,13 @@ function FollowCamRig({
   satellitePosRef: React.MutableRefObject<THREE.Vector3 | null>;
   controlsRef: React.MutableRefObject<any>;
 }) {
+  // AUDIT FIX: this used to call controls.update() itself — but drei's
+  // <OrbitControls/> already updates every frame at priority -1 (before
+  // this default-priority callback). Double-updating made the tuned
+  // dampingFactor effectively ~2× as snappy and guaranteed a 1-frame lag
+  // (the camera was positioned from the target BEFORE our lerp). Now the
+  // lerp runs at priority -2 so drei's own update tick sees the fresh
+  // target and damping stays single-sourced.
   useFrame((_, delta) => {
     const controls = controlsRef.current;
     if (!enabled || !controls || !satellitePosRef.current) return;
@@ -46,8 +57,7 @@ function FollowCamRig({
     if (controls.object.position.distanceTo(sat) < FOLLOW_MIN_DISTANCE) return;
     const k = 1 - Math.exp(-FOLLOW_TARGET_LERP_K * delta);
     controls.target.lerp(sat, k);
-    controls.update();
-  });
+  }, -2);
   return null;
 }
 
@@ -94,39 +104,59 @@ const AttitudeCompass: React.FC = React.memo(function AttitudeCompass() {
   );
 });
 
-/** Interactive 3D telemetry hotspot pins (RW-2/RW-1/BAT). */
+/** Interactive 3D telemetry hotspot pins (RW-2/RW-1/BAT).
+ *  AUDIT FIXES:
+ *   - BAT colour used to be a LOCAL `> 45 °C` rule that contradicted the
+ *     engine's flight rules (warning >35, critical >55) and had no amber
+ *     tier — a 46 °C cell blinked red here while the annunciator said
+ *     CAUTION. All three pins now derive colour from the engine's own
+ *     `status` field (single source of truth, shared severityChipClass).
+ *   - RW-1 was hardwired nominal-green even during a critical — same fix.
+ *   - Missing telemetry renders an honest NO DATA chip instead of a
+ *     fabricated seed value (see useTwinViewerPins). */
 const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React.memo(function HotspotPins({ onSelectComponent }) {
   const rw2 = useTwinRw2Telemetry();
   const pins = useTwinViewerPins();
+  const statusClass = (status: string | null): string =>
+    status === 'critical' || status === 'emergency'
+      ? 'bg-mcc-critical text-white border-mcc-critical animate-pulse'
+      : status === 'warning'
+      ? 'bg-mcc-caution text-black border-mcc-caution'
+      : 'bg-slate-900/80 text-sky-300 border-slate-700 hover:bg-slate-800';
+  const dotClass = (status: string | null): string =>
+    status === 'critical' || status === 'emergency' ? 'bg-mcc-critical'
+      : status === 'warning' ? 'bg-mcc-caution'
+      : 'bg-mcc-nominal';
   return (
     <div className="absolute top-24 left-3 z-10 space-y-1.5 pointer-events-auto">
       <button
         onClick={() => onSelectComponent('RW-2')}
-        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition ${
-          rw2.status === 'critical' ? 'bg-rose-600 text-white border-rose-400 animate-pulse' :
-          rw2.status === 'warning' ? 'bg-amber-500 text-white border-amber-300' :
-          'bg-slate-900/80 text-sky-300 border-slate-700 hover:bg-slate-800'
-        }`}
+        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition ${statusClass(rw2.status)}`}
       >
         <Zap className="w-3 h-3" />
-        <span>RW-2: {rw2.currentDrawAmps.toFixed(2)}A / {rw2.temperatureC.toFixed(1)}°C</span>
+        <span>
+          {rw2.currentDrawAmps === null || rw2.temperatureC === null
+            ? 'RW-2: NO DATA'
+            : `RW-2: ${rw2.currentDrawAmps.toFixed(2)}A / ${rw2.temperatureC.toFixed(1)}°C`}
+        </span>
       </button>
       <button
         onClick={() => onSelectComponent('RW-1')}
-        className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow bg-slate-900/80 text-sky-300 border-slate-700 hover:bg-slate-800 flex items-center space-x-1.5 transition"
+        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition ${statusClass(pins.rw1Status)}`}
       >
-        <Zap className="w-3 h-3 text-emerald-400" />
-        <span>RW-1: {pins.rw1Rpm.toFixed(0)} RPM</span>
+        <Zap className="w-3 h-3" />
+        <span>{pins.rw1Rpm === null ? 'RW-1: NO DATA' : `RW-1: ${pins.rw1Rpm.toFixed(0)} RPM`}</span>
       </button>
       <button
         onClick={() => onSelectComponent('BatteryModule')}
-        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition ${
-          pins.batTempC > 45 ? 'bg-rose-600 text-white border-rose-400 animate-pulse' :
-          'bg-slate-900/80 text-sky-300 border-slate-700 hover:bg-slate-800'
-        }`}
+        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition ${statusClass(pins.batStatus)}`}
       >
-        <span className="w-2 h-2 rounded-full bg-emerald-400" />
-        <span>BAT: {pins.batTempC.toFixed(1)}°C ({pins.socPct.toFixed(0)}%)</span>
+        <span className={`w-2 h-2 rounded-full ${dotClass(pins.batStatus)}`} />
+        <span>
+          {pins.batTempC === null
+            ? `BAT: NO DATA (${pins.socPct.toFixed(0)}%)`
+            : `BAT: ${pins.batTempC.toFixed(1)}°C (${pins.socPct.toFixed(0)}%)`}
+        </span>
       </button>
     </div>
   );
@@ -148,7 +178,9 @@ const RwStatusBar: React.FC<{ onSelectComponent: (id: string) => void }> = React
               ? 'bg-amber-50 border-amber-400 text-amber-800'
               : rw.isActive
               ? 'bg-white/95 border-slate-200 text-slate-800 hover:border-sky-500'
-              : 'bg-slate-100/80 border-slate-300 text-slate-400'
+              : // AUDIT FIX (WCAG 1.4.3): standby text-slate-400 on
+                // bg-slate-100/80 measured ~2.8:1 — fails AA for 11px text.
+                'bg-slate-100/80 border-slate-300 text-slate-600'
           }`}
         >
           <Zap className="w-3 h-3" />
@@ -159,26 +191,54 @@ const RwStatusBar: React.FC<{ onSelectComponent: (id: string) => void }> = React
   );
 });
 
-/** Bottom-right bus integrity + alarm count badge. */
+/** Bottom-right bus integrity + alarm count badge.
+ *  AUDIT FIX: the colour bands were LOCAL (80/50) and disagreed with the
+ *  flight-rule catalog (`flt-health`: warnLow 70 / redlineLow 40) — the MCC
+ *  strip and this badge would grade the same health value differently.
+ *  Thresholds now read from the canonical channel catalog; pluralisation
+ *  fixed ("1 ALARMS" → "1 ALARM"). */
 const BusIntegrityBadge: React.FC = React.memo(function BusIntegrityBadge() {
   const h = useTwinHealth();
+  const limits = getChannel('flt-health')?.limits;
+  const warnLow = limits?.warnLow ?? 70;
+  const redlineLow = limits?.redlineLow ?? 40;
   return (
     <div className="px-3 py-1.5 bg-white/95 backdrop-blur-md rounded-lg border border-slate-200 text-xs font-mono flex items-center space-x-2 shadow-md">
       <span className="text-slate-500 font-semibold">BUS INTEGRITY:</span>
       <span className={`font-black ${
-        h.globalHealth > 80 ? 'text-emerald-600' : h.globalHealth > 50 ? 'text-amber-600' : 'text-rose-600'
+        h.globalHealth > warnLow ? 'text-emerald-600' : h.globalHealth > redlineLow ? 'text-amber-600' : 'text-rose-600'
       }`}>
         {h.globalHealth.toFixed(1)}%
       </span>
       {h.activeAlarmsCount > 0 && (
         <span className="flex items-center space-x-1 text-rose-600 font-bold ml-1 animate-pulse">
           <AlertTriangle className="w-3.5 h-3.5" />
-          <span>{h.activeAlarmsCount} ALARMS</span>
+          <span>{h.activeAlarmsCount} {h.activeAlarmsCount === 1 ? 'ALARM' : 'ALARMS'}</span>
         </span>
       )}
     </div>
   );
 });
+
+/** Shared "twin not painting" fallback — used by the ErrorBoundary (throw
+ *  path) and the context-loss branch (event path, with a restore button).
+ *  A02 NIT (audit): the boundary fallback must read as an alert to AT. */
+const ViewerUnavailable: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => (
+  <div role="alert" className="relative w-full h-full bg-slate-900 flex items-center justify-center text-slate-200 font-mono text-xs border border-slate-300 rounded-xl">
+    <div className="text-center p-4">
+      <div className="text-amber-300 font-bold mb-1">3D Digital Twin Unavailable</div>
+      <div className="text-slate-400">WebGL context lost or shader compile failed. Telemetry + 2D views are still active.</div>
+      {onRetry && (
+        <button
+          onClick={onRetry}
+          className="mt-3 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold transition cursor-pointer"
+        >
+          Restore 3D View
+        </button>
+      )}
+    </div>
+  </div>
+);
 
 /**
  * Memoized canvas subtree: re-renders ONLY when its props change, and every
@@ -206,15 +266,39 @@ const CanvasStage: React.FC<{
   onSelectComponent: (id: string) => void;
   controlsRef: React.MutableRefObject<any>;
   satelliteWorldPosRef: React.MutableRefObject<THREE.Vector3 | null>;
+  /** Group wrapping the ground-station cones; the environment copies the
+   *  Earth's live orientation onto it each frame (geographic sync). */
+  earthSpinRef: React.MutableRefObject<THREE.Group | null>;
+  /** Fired when the user grabs the controls — clears the preset highlight
+   *  (audit: the chip stayed lit on "Nadir" after a manual orbit). */
+  onOrbitStart: () => void;
+  /** Fired on WEBGL_context_lost so the parent can show an honest fallback
+   *  with a restore action (audit: the ErrorBoundary text promised this
+   *  case but nothing ever listened for the event). */
+  onContextLost: () => void;
 }> = React.memo(function CanvasStage({
-  orbitStatic, frameMode, timeCompression, followSatellite, shadingMode, showVectors, gpu, quality, onFrameStats, onProbe, stateRef, onSelectComponent, controlsRef, satelliteWorldPosRef,
+  orbitStatic, frameMode, timeCompression, followSatellite, shadingMode, showVectors, gpu, quality, onFrameStats, onProbe, stateRef, onSelectComponent, controlsRef, satelliteWorldPosRef, earthSpinRef, onOrbitStart, onContextLost,
 }) {
+  // AUDIT FIX: `alpha` defaulted true → the opaque scene composited against
+  // the page for nothing; stencil is unused. Both off is a free win. The
+  // pre-probe dpr default softened [1,2]→[1,1.5] so the first (worst)
+  // frames don't run 2× on machines that resolve to tier 0.
   return (
     <div className="w-full h-full cursor-grab active:cursor-grabbing">
       <Canvas
         camera={{ position: [3.8, 2.4, 4.2], fov: 48 }}
-        gl={{ antialias: true, powerPreference: 'high-performance' }}
-        dpr={quality?.dpr ?? [1, 2]}
+        gl={{ antialias: true, powerPreference: 'high-performance', alpha: false, stencil: false }}
+        dpr={quality?.dpr ?? [1, 1.5]}
+        onCreated={({ gl }) => {
+          // GPU drivers recycle the context (tab sleep, driver update, VRAM
+          // pressure). Without a listener R3F keeps rendering into a dead
+          // context — a frozen black canvas the ErrorBoundary never sees.
+          const canvas = gl.domElement;
+          canvas.addEventListener('webglcontextlost', (e) => {
+            e.preventDefault();
+            onContextLost();
+          }, { once: true });
+        }}
       >
         <GpuProbe onProbe={onProbe} />
         <FrameBudgetProbe onStats={onFrameStats} />
@@ -225,7 +309,9 @@ const CanvasStage: React.FC<{
             raw probe (tier 1 "reduced" disables IBL on real hardware). */}
         <QualityContext.Provider value={quality}>
           <RealisticSpaceEnvironment
-            inEclipse={orbitStatic.inEclipse}
+            stateRef={stateRef}
+            satelliteWorldPosRef={satelliteWorldPosRef}
+            earthSpinSyncRef={earthSpinRef}
             orbitalPeriodMin={orbitStatic.orbitalPeriodMin}
             frameMode={frameMode}
             altitudeKm={orbitStatic.altitudeKm}
@@ -250,7 +336,28 @@ const CanvasStage: React.FC<{
               showVectors={showVectors}
               onSelect={onSelectComponent}
             />
+            {/* C07: confirmed-OK telecommand uplinks flash an echo pulse on
+                the model. Mounted INSIDE the motion rig so the pulse rides
+                with the satellite; the console only emits on OK (see
+                commandConsoleLogic.commandEchoDetail), so a rejected
+                command can never fake a visual confirmation. */}
+            <CommandEchoLayer />
           </OrbitalMotionRig>
+
+          {/* C05: ground-station footprint cones — sized by horizon geometry
+              from the orbit-static altitude slice (falls back to a documented
+              550 km default; no live-sizing claim is made in any UI copy).
+              "Make it real" pass: the wrapper sits at the Earth's position
+              and the environment copies the globe's live orientation onto
+              it every frame — the discs are geographic features and must
+              spin with the continents (they used to sit inertially fixed
+              while the Earth turned under them). */}
+          <group position={EARTH_GROUP_POSITION} ref={earthSpinRef}>
+            <GroundStationCones
+              altitudeKm={orbitStatic.altitudeKm}
+              quality={quality}
+            />
+          </group>
 
           <FollowCamRig
             enabled={frameMode === 'eci' && followSatellite}
@@ -267,6 +374,7 @@ const CanvasStage: React.FC<{
           minDistance={2.0}
           maxDistance={frameMode === 'eci' ? 130 : 14.0}
           maxPolarAngle={Math.PI - 0.1}
+          onStart={onOrbitStart}
         />
       </Canvas>
     </div>
@@ -307,12 +415,22 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   // or user override via ?quality= / localStorage).
   const [quality, setQuality] = useState<ResolvedQuality | null>(null);
   const [frameStats, setFrameStats] = useState<FrameBudgetStats | null>(null);
-  const [activePreset, setActivePreset] = useState<CameraPreset | null>(null);
+  // AUDIT FIX: the camera physically STARTS at the 'default' pose, so the
+  // highlight must begin there too (was null — the Free chip read dim while
+  // describing the live view). Manual grabs clear it via OrbitControls
+  // onStart (below); preset clicks re-arm it.
+  const [activePreset, setActivePreset] = useState<CameraPreset | null>('default');
+  // Honest context-loss state: the fallback below is now reachable for the
+  // case its copy already promised (driver recycled the WebGL context).
+  const [contextLost, setContextLost] = useState(false);
   const controlsRef = useRef<any>(null);
   // W101: orbital time compression + ECI follow-cam state.
   const [timeCompression, setTimeCompression] = useState<number>(ORBIT_TIME_COMPRESSION_DEFAULT);
   const [followSatellite, setFollowSatellite] = useState(false);
   const satelliteWorldPosRef = useRef<THREE.Vector3 | null>(null);
+  // Wrapper group for the ground-station cones — quaternion-synced to the
+  // Earth by RealisticSpaceEnvironment every frame.
+  const earthSpinRef = useRef<THREE.Group | null>(null);
 
   // A16-H3: WebXR capability + live session state. `isSupported()` is probed
   // once on mount (it is async and device-fixed); the launch button is gated
@@ -345,10 +463,15 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   // W101: returning to LVLH snaps the satellite to the origin — reset the orbit
   // target so the camera doesn't keep staring at the last ECI position.
   useEffect(() => {
-    if (frameMode === 'lvlh' && controlsRef.current) {
+    if (!controlsRef.current) return;
+    if (frameMode === 'lvlh') {
       controlsRef.current.target.set(0, 0, 0);
-      controlsRef.current.update();
+    } else {
+      // ECI: pull back to a full-orbit overview (Earth center + offset).
+      controlsRef.current.target.set(...EARTH_GROUP_POSITION);
+      controlsRef.current.object.position.set(58, 22, 74);
     }
+    controlsRef.current.update();
   }, [frameMode]);
 
   const setCameraPreset = (preset: CameraPreset) => {
@@ -373,15 +496,13 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     category: orbitStatic.modelCategory,
   };
 
+  // Stable identities — CanvasStage is React.memo'd and the parent
+  // re-renders at 2 Hz (frame stats); fresh arrows would defeat the memo.
+  const handleOrbitStart = useCallback(() => setActivePreset(null), []);
+  const handleContextLost = useCallback(() => setContextLost(true), []);
+
   return (
-    <ErrorBoundary fallback={
-      <div className="relative w-full h-full bg-slate-900 flex items-center justify-center text-slate-200 font-mono text-xs border border-slate-300 rounded-xl">
-        <div className="text-center p-4">
-          <div className="text-amber-300 font-bold mb-1">3D Digital Twin Unavailable</div>
-          <div className="text-slate-400">WebGL context lost or shader compile failed. Telemetry + 2D views are still active.</div>
-        </div>
-      </div>
-    }>
+    <ErrorBoundary fallback={<ViewerUnavailable />}>
       <div className="relative w-full h-full bg-slate-950 overflow-hidden border border-slate-300 rounded-xl shadow-lg flex flex-col select-none">
         {/* Top Viewport Header Bar (Title on Left, Attitude Compass on Right) */}
         <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none gap-2">
@@ -489,6 +610,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             {frameMode === 'eci' && (
               <button
                 onClick={() => setFollowSatellite(!followSatellite)}
+                aria-pressed={followSatellite}
                 className={`px-2 py-1 rounded-lg border text-xs shadow transition font-bold flex items-center space-x-1 ${
                   followSatellite
                     ? 'bg-emerald-600 text-white border-emerald-600'
@@ -504,9 +626,14 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
 
         {/* Viewport Display Mode Toggles (Vertical Dock on Right Edge) */}
         <div className="absolute right-3 top-24 z-10 flex flex-col space-y-1.5 bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200 shadow-md pointer-events-auto">
+          {/* AUDIT FIX (WCAG 4.1.2): icon-only toggles had no accessible
+              name and no pressed state — screen readers announced four
+              anonymous buttons. Each now carries aria-label + aria-pressed. */}
           {/* Guidance Vectors Toggle */}
           <button
             onClick={() => setShowVectors(!showVectors)}
+            aria-label="Toggle orbital guidance vectors"
+            aria-pressed={showVectors}
             className={`p-1.5 rounded-lg border text-xs shadow transition ${
               showVectors ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
@@ -518,6 +645,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
           {/* 3D Telemetry Hotspot Pins Toggle */}
           <button
             onClick={() => setShowHotspots(!showHotspots)}
+            aria-label="Toggle telemetry hotspot pins"
+            aria-pressed={showHotspots}
             className={`p-1.5 rounded-lg border text-xs shadow transition ${
               showHotspots ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
@@ -529,6 +658,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
           {/* Thermal FLIR Mode Toggle */}
           <button
             onClick={() => setShadingMode(shadingMode === 'thermal' ? 'standard' : 'thermal')}
+            aria-label="Toggle thermal infrared shading"
+            aria-pressed={shadingMode === 'thermal'}
             className={`p-1.5 rounded-lg border text-xs shadow transition ${
               shadingMode === 'thermal' ? 'bg-rose-600 text-white border-rose-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
@@ -540,6 +671,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
           {/* Wireframe / CAD Mode Toggle */}
           <button
             onClick={() => setShadingMode(shadingMode === 'wireframe' ? 'standard' : 'wireframe')}
+            aria-label="Toggle CAD wireframe shading"
+            aria-pressed={shadingMode === 'wireframe'}
             className={`p-1.5 rounded-lg border text-xs shadow transition ${
               shadingMode === 'wireframe' ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
@@ -594,22 +727,31 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             above the RW pills row so it never overlaps the status bar. */}
         <FrameBudgetChip stats={frameStats} qualityLabel={quality?.label ?? 'probing'} tier={quality?.tier ?? -1} />
 
-        <CanvasStage
-          orbitStatic={orbitStatic}
-          frameMode={frameMode}
-          timeCompression={timeCompression}
-          followSatellite={followSatellite}
-          shadingMode={shadingMode}
-          showVectors={showVectors}
-          gpu={gpu}
-          quality={quality}
-          onFrameStats={setFrameStats}
-          onProbe={handleProbe}
-          stateRef={stateRef}
-          onSelectComponent={onSelectComponent}
-          controlsRef={controlsRef}
-          satelliteWorldPosRef={satelliteWorldPosRef}
-        />
+        {/* Context lost → unmount the dead canvas, show the honest fallback
+            with a one-click restore (fresh mount = fresh GL context). */}
+        {contextLost ? (
+          <ViewerUnavailable onRetry={() => setContextLost(false)} />
+        ) : (
+          <CanvasStage
+            orbitStatic={orbitStatic}
+            frameMode={frameMode}
+            timeCompression={timeCompression}
+            followSatellite={followSatellite}
+            shadingMode={shadingMode}
+            showVectors={showVectors}
+            gpu={gpu}
+            quality={quality}
+            onFrameStats={setFrameStats}
+            onProbe={handleProbe}
+            stateRef={stateRef}
+            onSelectComponent={onSelectComponent}
+            controlsRef={controlsRef}
+            satelliteWorldPosRef={satelliteWorldPosRef}
+            earthSpinRef={earthSpinRef}
+            onOrbitStart={handleOrbitStart}
+            onContextLost={handleContextLost}
+          />
+        )}
 
         {/* Bottom Subsystem Status Action Toolbar */}
         <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between pointer-events-none gap-2">

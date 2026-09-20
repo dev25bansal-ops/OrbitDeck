@@ -49,7 +49,12 @@ describe('SatelliteDigitalTwin (I1/I2/I16)', () => {
     twin.injectFault('PROPULSION_OVERPRESSURE', 1.0);
     for (let i = 0; i < 250; i++) twin.update(0.1); // 25s → 21.2 bar, past warning threshold
     expect(twin.getStateRef().propulsion.tankPressureBar).toBeGreaterThan(21);
-    expect(twin.getStateRef().propulsion.status).toBe('critical');
+    // SEVERITY-ALIGNMENT fix: the 21-bar stage raises the WARNING-tier
+    // prop_overpressure_warn alarm, so the subsystem status must read
+    // 'warning' too (canonical vocabulary: THRESHOLDS.tankPressure
+    // warnBar 21 / critBar 23 — the 23-bar stage owns 'emergency'). This
+    // assertion previously pinned the status/alarm mismatch itself.
+    expect(twin.getStateRef().propulsion.status).toBe('warning');
     expect(twin.getAlarms().some(a => a.id === 'prop_overpressure_warn')).toBe(true);
     const res = twin.executeCommand('PROPULSION_PURGE_VALVE');
     expect(res.success).toBe(true);

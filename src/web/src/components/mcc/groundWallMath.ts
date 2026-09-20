@@ -293,3 +293,154 @@ export function passRowToLutRows(
 
 /** Default altitude re-export so the wall module has one import site. */
 export const WALL_DEFAULT_ALTITUDE_KM = DEFAULT_LEO_ALTITUDE_KM;
+
+// ─── C09 — Kp-index storm-watch overlay ─────────────────────────────────────
+//
+// NOAA SWPC planetary K-index bands (https://www.swpc.noaa.gov/products/
+// planetary-k-index). Kp is quoted in thirds (0.0, 0.3, 0.7 ...), and the
+// storm thresholds land on integer boundaries: Kp 5 = G1 (minor storm),
+// 6 = G2, 7 = G3, 8 = G4, 9 = G5 (extreme). We collapse those into four
+// display bands:
+//   QUIET     kp < 3
+//   UNSETTLED 3.0 <= kp < 5.0   (active/unsettled, below storm)
+//   STORM     5.0 <= kp < 7.0   (G1-G2)
+//   SEVERE    kp >= 7.0         (G3+)
+// A null / un-usable Kp yields UNKNOWN — the overlay never fabricates.
+
+export type KpBand = 'QUIET' | 'UNSETTLED' | 'STORM' | 'SEVERE' | 'UNKNOWN';
+
+/** Short human-readable band label for the corner badge. */
+export const KP_BAND_LABELS: Record<KpBand, string> = {
+  QUIET: 'QUIET',
+  UNSETTLED: 'UNSETTLED',
+  STORM: 'STORM G1+',
+  SEVERE: 'SEVERE G3+',
+  UNKNOWN: 'Kp —',
+};
+
+/**
+ * Classify a Kp value into a display band. Non-finite values are treated as
+ * null (UNKNOWN) — a NaN must never masquerade as QUIET.
+ */
+export function kpBand(kp: number | null): { band: KpBand; label: string } {
+  if (kp === null || !Number.isFinite(kp)) return { band: 'UNKNOWN', label: KP_BAND_LABELS.UNKNOWN };
+  const band: KpBand = kp < 3 ? 'QUIET' : kp < 5 ? 'UNSETTLED' : kp < 7 ? 'STORM' : 'SEVERE';
+  return { band, label: KP_BAND_LABELS[band] };
+}
+
+/**
+ * Full-wall tint opacity for a band. Subtle by design (max 0.18) so the
+ * overlay never obscures stations/passes drawn above it.
+ */
+export function kpTintOpacity(band: KpBand): number {
+  switch (band) {
+    case 'QUIET':
+      return 0;
+    case 'UNSETTLED':
+      return 0.06;
+    case 'STORM':
+      return 0.12;
+    case 'SEVERE':
+      return 0.18;
+    case 'UNKNOWN':
+      return 0.04;
+  }
+}
+
+/** Tint colour per band (storms read as red/amber, unknown as neutral). */
+export function kpTintFill(band: KpBand): string {
+  switch (band) {
+    case 'QUIET':
+      return 'var(--color-mcc-nominal)';
+    case 'UNSETTLED':
+      return 'var(--color-mcc-warn)';
+    case 'STORM':
+    case 'SEVERE':
+      return 'var(--color-mcc-crit)';
+    case 'UNKNOWN':
+      return 'var(--color-mcc-dim)';
+  }
+}
+
+/**
+ * A Kp reading plus its data timestamp, as the overlay receives it from
+ * telemetryStore's selectKp() (latest entry) — `fetchedAtMs` falls back to
+ * the snapshot-level fetch time when the entry itself has no timestamp.
+ */
+export interface KpReading {
+  /** Planetary K-index value, or null when the feed has no usable value. */
+  kp: number | null;
+  /** Data timestamp (ms epoch) of the reading; null when unknown. */
+  timestampMs: number | null;
+  /** When the server last successfully fetched the feed (ms epoch). */
+  fetchedAtMs: number | null;
+}
+
+/** Everything the wall needs to render the storm-watch overlay honestly. */
+export interface KpOverlayInfo {
+  band: KpBand;
+  /** Band label, e.g. "QUIET" / "STORM G1+" / "Kp —". */
+  label: string;
+  /** Numeric reading label, e.g. "5.3" — never shown when stale/missing. */
+  valueLabel: string | null;
+  /** Human data age, e.g. "now", "12m", "3h" — '' when unknown. */
+  ageLabel: string;
+  /** True when data exists but is too old to present as live (>= 30 min). */
+  stale: boolean;
+  /** True when there is no Kp data at all. */
+  noData: boolean;
+  /** Full-wall tint opacity (kpTintOpacity of the effective band). */
+  tintOpacity: number;
+  /** Tint colour (kpTintFill of the effective band). */
+  tintFill: string;
+}
+
+/** Readings older than this are presented as UNKNOWN / "Kp data stale". */
+export const KP_STALE_MS = 30 * 60 * 1000;
+
+/** Effective band for display: a stale reading demotes to UNKNOWN. */
+export function kpEffectiveBand(reading: KpReading, nowMs?: number): {
+  band: KpBand;
+  label: string;
+  stale: boolean;
+  noData: boolean;
+  ageMs: number | null;
+} {
+  const now = nowMs ?? Date.now();
+  // Age uses the reading timestamp first, then the fetch time as the best
+  // known lower bound on staleness. Neither => unusably old (unknown age).
+  const basisMs = reading.timestampMs ?? reading.fetchedAtMs;
+  const ageMs = basisMs !== null && Number.isFinite(basisMs) ? Math.max(0, now - basisMs) : null;
+  const stale = ageMs === null || ageMs >= KP_STALE_MS;
+  const noData = reading.kp === null;
+  const effective = stale || noData ? kpBand(null) : kpBand(reading.kp);
+  return { band: effective.band, label: effective.label, stale, noData, ageMs };
+}
+
+/**
+ * Compose the full overlay state from a raw reading. Stale or missing data
+ * is demoted to UNKNOWN: the numeric value is withheld (valueLabel null) and
+ * the caller is expected to show "Kp data stale" / "Kp — NO DATA" instead.
+ */
+export function kpOverlayInfo(reading: KpReading, nowMs?: number): KpOverlayInfo {
+  const eff = kpEffectiveBand(reading, nowMs);
+  const valueLabel = eff.stale || eff.noData ? null : reading.kp === null ? null : reading.kp.toFixed(1);
+  const ageLabel =
+    eff.ageMs === null
+      ? ''
+      : eff.ageMs < 60_000
+        ? 'now'
+        : eff.ageMs < 3_600_000
+          ? `${Math.floor(eff.ageMs / 60_000)}m`
+          : `${Math.floor(eff.ageMs / 3_600_000)}h`;
+  return {
+    band: eff.band,
+    label: eff.label,
+    valueLabel,
+    ageLabel,
+    stale: eff.stale,
+    noData: eff.noData,
+    tintOpacity: kpTintOpacity(eff.band),
+    tintFill: kpTintFill(eff.band),
+  };
+}

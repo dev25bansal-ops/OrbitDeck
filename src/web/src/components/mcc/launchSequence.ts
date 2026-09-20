@@ -87,7 +87,7 @@ export const DEFAULT_PSLV_SEQUENCE: Milestone[] = [
   { id: 'liftoff', tOffsetS: 0, label: 'LIFTOFF', owner: 'FLIGHT', kind: 'EVENT' },
   { id: 'tower-clear', tOffsetS: 20, label: 'TOWER CLEAR', owner: 'RANGE', kind: 'EVENT' },
   { id: 'pitch-man', tOffsetS: 75, label: 'PITCH MANEUVER', owner: 'GUID', kind: 'EVENT' },
-  { id: 's1-burnout', tOffsetS: 152, label: 'STAGE-1 SEPC BURNOUT', owner: 'STAGE1', kind: 'EVENT' },
+  { id: 's1-burnout', tOffsetS: 152, label: 'STAGE-1 BURNOUT', owner: 'STAGE1', kind: 'EVENT' },
   { id: 's2-ignition', tOffsetS: 157, label: 'STAGE-2 VIKAS IGNITION', owner: 'STAGE2', kind: 'RECOGNITION' },
   { id: 's1-sep', tOffsetS: 165, label: 'STAGE-1 SEPARATION', owner: 'STAGE1', kind: 'EVENT' },
   { id: 's2-burnout', tOffsetS: 512, label: 'STAGE-2 BURNOUT', owner: 'STAGE2', kind: 'EVENT' },

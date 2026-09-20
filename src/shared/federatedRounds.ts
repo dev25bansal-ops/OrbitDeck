@@ -23,6 +23,18 @@
 
 export type FederatedSubsystem = 'adcs' | 'eps' | 'thermal' | 'sensor_solar';
 
+/**
+ * Canonical subsystem allowlist (architecture pass: the server validated
+ * against inline literals duplicated in two routes — they can now only
+ * drift from this list by failing the depth tests).
+ */
+export const FEDERATED_SUBSYSTEMS: readonly FederatedSubsystem[] = [
+  'adcs',
+  'eps',
+  'thermal',
+  'sensor_solar',
+];
+
 /** One seat's contribution to a round (never raw telemetry). */
 export interface RoundContribution {
   /** Gateway-stamped operator id (JWT) — authenticated participant. */

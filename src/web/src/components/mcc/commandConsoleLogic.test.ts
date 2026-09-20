@@ -8,9 +8,12 @@ import { describe, it, expect } from 'vitest';
 import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 import {
   appendLog,
+  commandEchoDetail,
+  COMMAND_ECHO_EVENT,
   consoleAccess,
   cycleCompletionIndex,
   decideUplinkRoute,
+  emitCommandEcho,
   filterCompletions,
   formatEcho,
   formatTplus,
@@ -506,5 +509,29 @@ describe('parseCommandSnippet — hardened grammar (no silent drops)', () => {
     const r = parseCommandSnippet('PROPULSION_PURGE_VALVE(delta=-2.5)');
     expect(r.params).toEqual({ delta: -2.5 });
     expect(r.error).toBeUndefined();
+  });
+});
+
+describe('C07 command echo (3D twin confirmation)', () => {
+  it('echoes ONLY a confirmed-OK uplink with a canonical command', () => {
+    const ok = commandEchoDetail('OK', 'ADCS_DETUMBLE', 62_000, 'ACK');
+    expect(ok).toEqual({ command: 'ADCS_DETUMBLE', tMs: 62_000, message: 'ACK' });
+    expect(commandEchoDetail('REJECT', 'ADCS_DETUMBLE', 62_000, 'CMD REJ')).toBeNull();
+    expect(commandEchoDetail('ERR', 'ADCS_DETUMBLE', 62_000, 'fault')).toBeNull();
+    // OK but no canonical command (defensive): never echo an unnamed flash.
+    expect(commandEchoDetail('OK', undefined, 62_000, 'ACK')).toBeNull();
+  });
+
+  it('emitCommandEcho dispatches COMMAND_ECHO_EVENT with the detail payload', () => {
+    const seen: unknown[] = [];
+    const listener = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener(COMMAND_ECHO_EVENT, listener);
+    try {
+      emitCommandEcho(commandEchoDetail('OK', 'RW_DESPIN', 5_000, 'ROOM ACK — executed by cdh'));
+      emitCommandEcho(null); // null detail is a no-op, not a phantom event
+    } finally {
+      window.removeEventListener(COMMAND_ECHO_EVENT, listener);
+    }
+    expect(seen).toEqual([{ command: 'RW_DESPIN', tMs: 5_000, message: 'ROOM ACK — executed by cdh' }]);
   });
 });

@@ -47,7 +47,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
   onRestartScenario,
 }) => {
   return (
-    <main className="flex-1 p-3 grid grid-cols-12 gap-3 min-h-0 overflow-hidden">
+    <main id="main-content" tabIndex={-1} className="flex-1 p-3 grid grid-cols-12 gap-3 min-h-0 overflow-hidden outline-none">
       <section className="col-span-12 lg:col-span-5 h-full flex flex-col min-h-0">
         {viewMode === '3d' ? (
           <React.Suspense

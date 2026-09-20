@@ -2,13 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { SPACECRAFT_MODELS } from '../../sim/spacecraftModels';
 import { SatelliteState, SpacecraftModel } from '../../types/satellite';
 import {
-  Orbit, Sliders, BookOpen, Clock, Radio, Globe2, Layers, Volume2, VolumeX,
-  Satellite, Cpu, Terminal, Book, SunMedium, Database, BrainCircuit, Brain,
-  TimerReset, Users, Clapperboard, LayoutDashboard, MonitorPlay,
+  Orbit, Clock, Radio, Globe2, Layers, Volume2, VolumeX,
+  Satellite, TimerReset, LayoutDashboard, MonitorPlay,
 } from 'lucide-react';
 import { getApiToken, getApiTokenExpiresInMs } from '../../services/apiAuth';
 import { VoiceIOButton } from './VoiceIOButton';
 import { useMissionClock } from '../../hooks/useMissionClock';
+import { openModalId } from '../../state/modalStore';
+import { getModalDef, NAV_GROUP_A, NAV_GROUP_B } from './modalRegistry';
+import { ModalNavButton } from './ModalChrome';
 
 /** M10: MET / T- mission clock chip (M02 module, independent of the sim tick).
  *  Shows T-MM:SS while counting down, T+HHH:MM:SS after liftoff, and an amber
@@ -84,28 +86,14 @@ interface MissionHeaderProps {
   isAudioMuted: boolean;
   onToggleAudio: () => void;
   onSelectSpacecraft: (m: SpacecraftModel) => void;
-  showInstructorPanel: boolean;
-  setShowInstructorPanel: (v: boolean) => void;
-  setShowVaultModal: (v: boolean) => void;
-  /** ENH-07: open the multiplayer room console. */
-  setShowRoomModal: (v: boolean) => void;
-  /** ADV-02: Mission Theater (room session replay). */
-  setShowTheaterModal: (v: boolean) => void;
-  setShowFleetModal: (v: boolean) => void;
-  setShowSimulinkModal: (v: boolean) => void;
-  setShowCCSDSModal: (v: boolean) => void;
-  setShowRulebookModal: (v: boolean) => void;
-  setShowSpaceWeatherModal: (v: boolean) => void;
-  setShowAuthoringModal: (v: boolean) => void;
-  setShowRealDataModal: (v: boolean) => void;
-  setShowMLModal: (v: boolean) => void;
-  setShowAICoPilotModal: (v: boolean) => void;
-  setShowCampaignModal: (v: boolean) => void;
 }
 
 /**
- * 3.1 — MissionHeader (80 lines): spacecraft selector + clocks + nav tools
- * Extracted from App.tsx god component (was 619 lines). Keeps App as 120-line shell.
+ * 3.1 — MissionHeader: brand + spacecraft selector + wall clocks + view
+ * toggles + tool nav. Architecture pass: the fifteen modal-open setter
+ * props are GONE — nav buttons render from the modal registry
+ * (<ModalNavButton>), so the header no longer knows anything about modal
+ * state (it used to take 22 props, 15 of them setShow*Modal).
  */
 export const MissionHeader: React.FC<MissionHeaderProps> = ({
   satelliteState,
@@ -114,21 +102,6 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
   isAudioMuted,
   onToggleAudio,
   onSelectSpacecraft,
-  showInstructorPanel,
-  setShowInstructorPanel,
-  setShowVaultModal,
-  setShowRoomModal,
-  setShowTheaterModal,
-  setShowFleetModal,
-  setShowSimulinkModal,
-  setShowCCSDSModal,
-  setShowRulebookModal,
-  setShowSpaceWeatherModal,
-  setShowAuthoringModal,
-  setShowRealDataModal,
-  setShowMLModal,
-  setShowAICoPilotModal,
-  setShowCampaignModal,
 }) => {
   // A02 MINOR-6: the 1 Hz UTC/IST wall clock is owned here (its only consumer)
   // instead of being prop-drilled from App — App no longer re-renders once per
@@ -147,8 +120,12 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
   }, []);
   return (
     <header className="h-12 bg-mcc-panel border-b border-mcc-line text-mcc-text px-4 flex items-center justify-between shrink-0 font-mono text-xs z-20 shadow-sm shadow-black/40">
-      <div className="flex items-center space-x-3">
-        <div className="flex items-center space-x-2">
+      {/* min-w-0 + capped select width: at preview/narrow widths the full
+          model name ("Pixxel Firefly-01 (EO-Hyperspectral) (16U CubeSat)")
+          used to squeeze the right cluster until its buttons wrapped to two
+          lines inside the fixed h-12 bar. */}
+      <div className="flex items-center space-x-3 min-w-0">
+        <div className="flex items-center space-x-2 shrink-0">
           <div className="w-7 h-7 bg-gradient-to-tr from-sky-600 to-indigo-600 rounded-lg flex items-center justify-center shadow-md shadow-sky-600/20">
             <Orbit className="w-4 h-4 text-white" />
           </div>
@@ -156,14 +133,17 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
             ORBIT<span className="text-mcc-info">DECK</span>
           </span>
         </div>
-        <span className="text-mcc-line">|</span>
+        <span className="text-mcc-line shrink-0">|</span>
         <select
           value={satelliteState.spacecraftModel.id}
+          // A11y (audit): the only name this control had was its visual
+          // position in the bar — screen readers announced a bare combobox.
+          aria-label="Select spacecraft model"
           onChange={(e) => {
             const m = SPACECRAFT_MODELS.find((x) => x.id === e.target.value);
             if (m) onSelectSpacecraft(m);
           }}
-          className="bg-mcc-panel2 border border-mcc-line text-mcc-text px-2.5 py-1 rounded-lg text-[11px] font-bold focus:outline-none focus:border-mcc-accent cursor-pointer shadow-sm"
+          className="bg-mcc-panel2 border border-mcc-line text-mcc-text px-2.5 py-1 rounded-lg text-[11px] font-bold focus:outline-none focus:border-mcc-accent cursor-pointer shadow-sm min-w-0 max-w-[13rem] xl:max-w-none"
         >
           {SPACECRAFT_MODELS.map((model) => (
             <option key={model.id} value={model.id} className="bg-mcc-panel2 text-mcc-text">
@@ -172,9 +152,9 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           ))}
         </select>
         <button
-          onClick={() => setShowFleetModal(true)}
+          onClick={() => openModalId('fleet')}
           aria-label="Open constellation fleet overview"
-          className="px-2.5 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line text-[11px] flex items-center space-x-1.5 transition font-bold shadow-sm"
+          className="px-2.5 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line text-[11px] flex items-center space-x-1.5 transition font-bold shadow-sm whitespace-nowrap shrink-0"
         >
           <Satellite className="w-3.5 h-3.5 text-mcc-info" />
           {/* A02 NIT: count derived from the roster, never a hardcoded 6. */}
@@ -182,7 +162,10 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         </button>
       </div>
 
-      <div className="hidden lg:flex items-center space-x-4 bg-mcc-void px-4 py-1 rounded-full border border-mcc-line shadow-sm">
+      {/* xl (was lg): the UTC/IST/MET/pass pill is ~400px wide — showing it
+          from 1024px squeezed the tool buttons into two-line wraps. Below xl
+          the clocks live on the MCC console itself, so hiding is honest. */}
+      <div className="hidden xl:flex items-center space-x-4 bg-mcc-void px-4 py-1 rounded-full border border-mcc-line shadow-sm shrink-0">
         <div className="flex items-center space-x-1.5 text-mcc-text font-semibold">
           <Clock className="w-3.5 h-3.5 text-mcc-info" />
           {/* A02 MAJOR-4 (supersedes W35): NO aria-live on the wall clocks — a
@@ -201,13 +184,23 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         <div className="flex items-center space-x-1.5 text-mcc-nominal font-bold">
           <Radio className="w-3.5 h-3.5 text-mcc-nominal animate-pulse" />
           <span>{satelliteState.activeGroundStation.name}</span>
-          <span className="text-mcc-dim font-normal">(-{satelliteState.activeGroundStation.nextPassInSeconds.toFixed(0)}s)</span>
+          {/* H-2: honest pass state — while in a pass show remaining time;
+              otherwise show the AOS countdown. The old hardcoded "-Ns" was
+              negative-meaning ("in Ns") but rendered as "-0s" mid-pass. */}
+          <span className="text-mcc-dim font-normal">
+            {satelliteState.activeGroundStation.isInPass
+              ? `(PASS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.passDurationSeconds))}s)`
+              : `(AOS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.nextPassInSeconds))}s)`}
+          </span>
         </div>
       </div>
 
-      <div className="flex items-center space-x-2">
+      {/* Right cluster: min-w-0 + overflow-x-auto — at very narrow widths the
+          tools scroll horizontally instead of stacking buttons into two
+          lines (the inner groups are shrink-0 so they never wrap). */}
+      <div className="flex items-center space-x-2 min-w-0 overflow-x-auto">
         <SessionExpiryChip />
-        <div className="bg-mcc-void rounded-lg p-0.5 border border-mcc-line flex items-center shadow-sm">
+        <div className="bg-mcc-void rounded-lg p-0.5 border border-mcc-line flex items-center shadow-sm shrink-0">
           <button
             onClick={() => setViewMode('3d')}
             aria-label="Switch to 3D digital twin view"
@@ -248,66 +241,22 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
             <span>Wall</span>
           </button>
         </div>
-        <button onClick={() => setShowAICoPilotModal(true)} aria-label="Open SARASWATI AI co-pilot" className="flex items-center space-x-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition text-[11px] font-bold shadow" title="SARASWATI — AI Flight Controller Co-Pilot">
-          <Brain className="w-3.5 h-3.5" />
-          <span>AI Co-Pilot</span>
-        </button>
-        <button onClick={() => setShowMLModal(true)} aria-label="Open NASA-trained ML anomaly monitor" className="flex items-center space-x-1 px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/70 text-indigo-300 rounded-lg border border-indigo-800/70 transition text-[11px] font-bold shadow-sm" title="NASA-Trained ML Anomaly Detector">
-          <BrainCircuit className="w-3.5 h-3.5 text-indigo-300" />
-          <span>NASA ML</span>
-        </button>
-        <button onClick={() => setShowRealDataModal(true)} aria-label="Open real-time ingest feeds" className="flex items-center space-x-1 px-2 py-1 bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 rounded-lg border border-emerald-800/70 transition text-[11px] font-bold shadow-sm" title="Real Ingest: NOAA SWPC, ESA OPS-SAT, NASA Telemanom">
-          <Database className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Real Ingest</span>
-        </button>
-        <button onClick={() => setShowCampaignModal(true)} aria-label="Open PSLV-C59 campaign orchestrator" className="flex items-center space-x-1 px-2.5 py-1 bg-sky-950/60 hover:bg-sky-900/70 text-sky-300 rounded-lg border border-sky-800/70 transition text-[11px] font-bold shadow-sm" title="4.6 PSLV-C59 Campaign Orchestrator — 10 scenarios T+00:00→T+12:00">
-          <Clock className="w-3.5 h-3.5 text-sky-400" />
-          <span>Campaign</span>
-        </button>
-        <button onClick={() => setShowSpaceWeatherModal(true)} aria-label="Open space weather monitor" className="flex items-center space-x-1 px-2 py-1 bg-amber-950/60 hover:bg-amber-900/70 text-amber-300 rounded-lg border border-amber-800/70 transition text-[11px] font-bold shadow-sm" title="Space Weather, Solar Flux & SAA Monitor">
-          <SunMedium className="w-3.5 h-3.5 text-amber-400" />
-          <span>Space Weather</span>
-        </button>
-        <button onClick={() => setShowRulebookModal(true)} aria-label="Open flight operations rulebook" className="flex items-center space-x-1 px-2 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line transition text-[11px] font-bold shadow-sm" title="Flight Operations Rulebook (FOD Directive)">
-          <Book className="w-3.5 h-3.5 text-mcc-caution" />
-          <span>FOD</span>
-        </button>
-        <button onClick={() => setShowCCSDSModal(true)} aria-label="Open CCSDS telemetry packet inspector" className="flex items-center space-x-1 px-2 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line transition text-[11px] font-bold shadow-sm" title="CCSDS Space Packet Protocol Telemetry Inspector">
-          <Terminal className="w-3.5 h-3.5 text-mcc-info" />
-          <span>CCSDS</span>
-        </button>
-        <button onClick={() => setShowSimulinkModal(true)} aria-label="Open Simulink aerospace architecture viewer" className="flex items-center space-x-1 px-2 py-1 bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 rounded-lg border border-rose-800/70 transition text-[11px] font-bold shadow-sm" title="Simulink / MathWorks Aerospace Architecture">
-          <Cpu className="w-3.5 h-3.5 text-rose-400" />
-          <span>Simulink</span>
-        </button>
+        {/* Registry-driven tool nav (architecture pass): label, icon, exact
+            classes and aria text for every trigger live in its modalRegistry
+            entry — adding a modal no longer touches this file. Group A sits
+            before the audio/voice controls, group B after them (the
+            historical visual order, preserved). */}
+        {NAV_GROUP_A.map((id) => (
+          <ModalNavButton key={id} def={getModalDef(id)} />
+        ))}
         <button onClick={onToggleAudio} aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'} aria-pressed={isAudioMuted} className="p-1.5 bg-mcc-panel2 hover:bg-mcc-line text-mcc-dim hover:text-mcc-text rounded-lg border border-mcc-line transition shadow-sm" title={isAudioMuted ? 'Unmute Audio Cues' : 'Mute Audio'}>
           {!isAudioMuted ? <Volume2 className="w-3.5 h-3.5 text-mcc-info" /> : <VolumeX className="w-3.5 h-3.5 text-mcc-dim" />}
         </button>
         {/* ADV-03: voice I/O — spoken alarm callouts toggle + push-to-talk uplink. */}
         <VoiceIOButton />
-        <button onClick={() => setShowVaultModal(true)} aria-label="Open OrbitDeck knowledge vault" className="flex items-center space-x-1.5 px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/70 text-indigo-300 rounded-lg border border-indigo-800/70 transition text-xs font-bold shadow-sm">
-          <BookOpen className="w-3.5 h-3.5 text-indigo-300" />
-          <span>Vault</span>
-        </button>
-        {/* ENH-07: two-seat multiplayer room console. */}
-        <button onClick={() => setShowRoomModal(true)} aria-label="Open multiplayer training room" className="flex items-center space-x-1.5 px-2.5 py-1 bg-cyan-950/60 hover:bg-cyan-900/70 text-cyan-300 rounded-lg border border-cyan-800/70 transition text-xs font-bold shadow-sm">
-          <Users className="w-3.5 h-3.5 text-mcc-info" />
-          <span>Room</span>
-        </button>
-        {/* ADV-02: Mission Theater — room session journal replay. */}
-        <button onClick={() => setShowTheaterModal(true)} aria-label="Open mission theater session replay" className="flex items-center space-x-1.5 px-2.5 py-1 bg-violet-950/60 hover:bg-violet-900/70 text-violet-300 rounded-lg border border-violet-800/70 transition text-xs font-bold shadow-sm">
-          <Clapperboard className="w-3.5 h-3.5 text-violet-300" />
-          <span>Theater</span>
-        </button>
-        <button
-          onClick={() => setShowInstructorPanel(!showInstructorPanel)}
-          aria-label="Open instructor injection panel"
-          aria-pressed={showInstructorPanel}
-          className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition shadow-sm ${showInstructorPanel ? 'bg-mcc-caution text-black border-mcc-caution' : 'bg-mcc-panel2 text-mcc-text border-mcc-line hover:bg-mcc-line'}`}
-        >
-          <Sliders className="w-3.5 h-3.5" />
-          <span>Instructor</span>
-        </button>
+        {NAV_GROUP_B.map((id) => (
+          <ModalNavButton key={id} def={getModalDef(id)} />
+        ))}
       </div>
     </header>
   );

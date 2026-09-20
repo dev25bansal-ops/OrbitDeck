@@ -192,6 +192,9 @@ describe('POST /api/ml/federated/weightUpdate — SRV-M6 auth + budget', () => {
     const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
     return jwt.sign({ operatorId, role: 'trainee', callsign: 'FED' }, key, {
       algorithm: HAS_RS256 ? 'RS256' : 'HS256',
+      expiresIn: '90m',
+      issuer: 'orbitdeck-server',
+      audience: 'orbitdeck-client',
     });
   }
   const validPayload = { clientId: 'c1', weightDelta: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1], samples: 10, subsystem: 'adcs' };

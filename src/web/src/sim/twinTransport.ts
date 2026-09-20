@@ -363,35 +363,35 @@ export class MainThreadTwinTransport implements TwinTransport {
   }
 
   requestSnapshot(): void {
-    this.emit(this.twin.getState(), Date.now());
+    this.emit(this.twin.getStateForRender(), Date.now());
   }
 
   async executeCommand(cmd: string, params?: Record<string, unknown>): Promise<CommandResult> {
     const result = this.twin.executeCommand(cmd, params ?? {});
     // Parity with the worker transport: push a fresh snapshot right after the
     // mutation so the store's alarms/state slices refresh immediately.
-    this.emit(this.twin.getState(), Date.now());
+    this.emit(this.twin.getStateForRender(), Date.now());
     return result;
   }
 
   injectFault(fault: string, intensity: number): void {
     this.twin.injectFault(fault, intensity);
-    this.emit(this.twin.getState(), Date.now());
+    this.emit(this.twin.getStateForRender(), Date.now());
   }
 
   clearAllFaults(): void {
     this.twin.clearAllFaults();
-    this.emit(this.twin.getState(), Date.now());
+    this.emit(this.twin.getStateForRender(), Date.now());
   }
 
   acknowledgeAlarm(id: string): void {
     this.twin.acknowledgeAlarm(id);
-    this.emit(this.twin.getState(), Date.now());
+    this.emit(this.twin.getStateForRender(), Date.now());
   }
 
   setSpacecraftModel(model: SpacecraftModel): void {
     this.twin.setSpacecraftModel(model);
-    this.emit(this.twin.getState(), Date.now());
+    this.emit(this.twin.getStateForRender(), Date.now());
   }
 
   /** Apply a recorded mutation (failover replay). */

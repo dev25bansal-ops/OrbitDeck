@@ -25,8 +25,8 @@ the installed lockfiles are given where they differ from the declared range).
 | clsx + tailwind-merge | ^2.1.1 / ^3.6.0 | Conditional class composition for the component library. |
 | vite | ^8.2.2 | Dev server and bundler; native ESM keeps HMR fast on the large 3D dependency tree. |
 | typescript | ~6.0.2 | Type safety across scenario DSL, telemetry schemas and the physics layer. |
-| vitest | ^4.1.11 | Unit runner sharing the Vite pipeline; 990 tests across 58 files. |
-| @playwright/test | ^1.62.1 | Real-browser E2E for the FDIR loop (2 specs). |
+| vitest | ^4.1.11 | Unit runner sharing the Vite pipeline; 373 unit tests — historical, last verified 2026-09-17 via `npx vitest run` (see ISSUES_CATALOG_v4_2026-09-17.md). |
+| @playwright/test | ^1.62.1 | Real-browser E2E for the FDIR loop (5 tests — historical, earlier 2026-09-17 pass). |
 | oxlint | ^1.79.0 | Fast lint feedback in development. |
 | @testing-library/react + jsdom | ^16.3.2 / ^30.0.1 | DOM-level component tests for console behaviour. |
 
@@ -47,7 +47,7 @@ the installed lockfiles are given where they differ from the declared range).
 | pino | ^10.3.1 | Structured JSON logging with request IDs and `LOG_LEVEL` control (W45). |
 | dotenv | ^16.4.5 | Environment configuration for secrets and topology. |
 | tsx | ^4.15.0 | TypeScript execution for `npm run dev` without a separate watch-compile loop. |
-| vitest | ^4.1.11 | 173 unit/integration tests (19 files); run with `--no-file-parallelism` (port 4000 collision). |
+| vitest | ^4.1.11 | 173 unit/integration tests (19 files; last verified 2026-09-17 via `npx vitest run --no-file-parallelism`); run with `--no-file-parallelism` (port 4000 collision). |
 | supertest + msw | ^7.2.2 / ^2.15.0 | HTTP integration tests and mocked upstream feeds for deterministic CI. |
 
 ## L3 — Digital twin engine
@@ -55,7 +55,7 @@ the installed lockfiles are given where they differ from the declared range).
 | Component | Stack | Why |
 |---|---|---|
 | JS physics engine | TypeScript, `src/web/src/sim/physicsEngine.ts` (sole authoritative engine; the former WebGPU stub path was deleted as dead code — W58/ARCH-07) | Authoritative in-browser twin for training runs; zero-install for trainees and lets faults/recovery tails be scripted against scenario events. |
-| C++ twin | C++ with `extern "C"` facade, `src/models/twin/`, built with CMake | Fixed-step (100 Hz) deterministic engine for production deployment behind a service; the C ABI makes it consumable from Node, Python or any FFI. |
+| C++ twin | C++ with `extern "C"` facade, `src/models/twin/`, built with CMake | Fixed-step (100 Hz) deterministic reference engine (reference-only — JS↔C++ numerical parity not yet proven by a golden-vector gate, ARCH-02); the C ABI makes it consumable from Node, Python or any FFI. |
 | Verify harness | `verify_twin.cpp`, 33 `CHECK` assertions, registered with CTest | Gates physics behaviour (nominal currents, fault ramp, ground-track bounds, determinism via FNV-1a hash, facade contracts) with a non-zero exit on violation. |
 | MATLAB/Simulink path | Planned (Phase 2 per build plan): Production Server vs Simulink Coder compiled library | The build plan keeps the MathWorks relationship as a strategic option; the C++ twin is the already-working compiled-twin path. The in-app Simulink model viewer is currently a static preview stub. |
 
@@ -78,8 +78,10 @@ the installed lockfiles are given where they differ from the declared range).
 2. Web: `tsc -b` → vitest suite → `vite build` → preload-set gate (no
    heavy lazy-only vendor chunk — three-vendor, recharts, jspdf/html2canvas,
    ORT — may sit in the entry's static-import closure or modulepreload set) →
-   bundle-budget gate (largest `dist/assets/index-*.js` ≤ 700 KB; ~309 KB
-   today) → asset-budget gate (largest `public/models/**` file ≤ 800 KB).
+   bundle-budget gate (largest `dist/assets/index-*.js` ≤ 700 KB; entry chunk
+   last measured 628 KB on 2026-09-04 — historical, see
+   ISSUES_CATALOG_v4_2026-09-17.md) → asset-budget gate (largest
+   `public/models/**` file ≤ 800 KB).
 3. ML: the training script must take the graceful dataset-absent path
    (`SKIP <name>: no training data`) and exit 0 on a fresh clone.
 4. Docker-smoke job (build the compose stack and probe `/api/health`):

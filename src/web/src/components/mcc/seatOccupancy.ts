@@ -26,17 +26,15 @@
  * `displayName`. This module does not care which id space it is given — it
  * only needs a stable one.
  */
-import type { ConsolePositionId } from './consolePositions';
+import { CONSOLE_POSITION_IDS, type ConsolePositionId } from './consolePositions';
 
-/** Canonical seat order — mirrors CONSOLE_POSITIONS in consolePositions.ts. */
-export const SEAT_ORDER: readonly ConsolePositionId[] = [
-  'FLIGHT',
-  'GNC',
-  'EPS',
-  'TTC',
-  'COMMS',
-  'SCIENCE',
-];
+/**
+ * Canonical seat order — IS the roster tuple from consolePositions.ts (single
+ * source of truth for console identity). Aliasing it here keeps the seating
+ * rules in lock-step with the roster by construction: adding a console to
+ * CONSOLE_POSITION_IDS extends the seat map automatically.
+ */
+export const SEAT_ORDER: readonly ConsolePositionId[] = CONSOLE_POSITION_IDS;
 
 /** One room member as seen by the occupancy layer. */
 export interface SeatMember {

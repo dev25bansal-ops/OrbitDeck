@@ -59,6 +59,11 @@ export function OrbitalMotionRig({
     // W101: accumulated phase (theta += dTheta) scaled by timeCompression — a 95-min
     // LEO orbit plays in 95 s at 60x instead of crawling at wall-clock rate.
     thetaRef.current += (delta * timeCompression / periodSec) * Math.PI * 2;
+    // Architecture pass: keep the accumulator bounded. cos/sin and the
+    // rotateY below are all 2π-periodic, so wrapping is visually identical
+    // — but at 900× compression over a multi-hour session an unbounded
+    // float eventually loses angular precision (Math.cos of huge args).
+    if (thetaRef.current > Math.PI * 2) thetaRef.current %= Math.PI * 2;
     const theta = thetaRef.current;
 
     // T3D-2 fix: circular orbit, inclined about the X axis, with the inclination

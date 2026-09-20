@@ -29,7 +29,7 @@
 import { SCENARIO_LIBRARY } from '../scenarios/scenarioLibrary';
 import { FDIRScenario, SatelliteState, AlarmItem, AARRecord, SpacecraftModel, DEFAULT_AAR_BASELINE } from '../types/satellite';
 import type { MissionEvent } from '../sim/branchSimulator';
-import { TelemetrySnapshot } from '../components/replay/TelemetryReplayBar';
+import { TelemetrySnapshot } from '../types/replay';
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 import { resolveScenarioFault } from '../scenarios/faultRouting';
 import { showToast } from '../utils/toast';

@@ -54,6 +54,8 @@ function mintToken(payload: object, opts: { expiresIn?: string } = {}): string {
   return jwt.sign(payload, key, {
     algorithm: algo as 'HS256' | 'RS256',
     expiresIn: opts.expiresIn ?? '90m',
+    issuer: 'orbitdeck-server',
+    audience: 'orbitdeck-client',
   });
 }
 
@@ -234,12 +236,12 @@ describe('ALLOW_GUEST=true guest path (cache-busted re-import)', () => {
   });
 });
 
-describe('GET /api/admin/jwks-rotation-status fail-closed audit (P0-02 / SEC-02)', () => {
+describe('GET /api/admin/jwks-rotation-status fail-closed audit (P0-02 / SEC-02 / A-3)', () => {
   it('fails closed with 401 Unauthorized when unauthenticated in non-production (NODE_ENV=test)', async () => {
     const res = await fetch(`${serverUrl}/api/admin/jwks-rotation-status`);
     expect(res.status).toBe(401);
     const body = await res.json();
-    expect(body.error).toMatch(/Unauthorized: admin endpoints require an instructor token or registration secret/);
+    expect(body.error).toMatch(/Unauthorized: admin endpoints require an instructor token/);
   });
 
   it('fails closed with 401 when provided an unprivileged trainee token', async () => {
@@ -268,14 +270,51 @@ describe('GET /api/admin/jwks-rotation-status fail-closed audit (P0-02 / SEC-02)
     expect(body).toHaveProperty('jwksExists');
   });
 
-  it('succeeds with 200 when authenticated with valid x-registration-secret header', async () => {
+  // A-3 (Wave 13): the registration secret is no longer an ALTERNATIVE to a
+  // JWT on this admin endpoint — the bare-secret path (secret, no token) that
+  // used to return 200 now fails closed with 401.
+  it('A-3: rejects the bare registration-secret path (no JWT) with 401', async () => {
     const res = await fetch(`${serverUrl}/api/admin/jwks-rotation-status`, {
       headers: { 'x-registration-secret': process.env.TOKEN_REGISTRATION_SECRET! },
     });
+    expect(res.status).toBe(401);
+  });
+
+  // A-3: observer is a read role and no longer satisfies this admin gate.
+  it('A-3: rejects an observer token (admin requires instructor role) with 401', async () => {
+    const observerToken = mintToken({ operatorId: 'FC-OBSERVER-TEST', role: 'observer', callsign: 'OBS' });
+    const res = await fetch(`${serverUrl}/api/admin/jwks-rotation-status`, {
+      headers: { authorization: `Bearer ${observerToken}` },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  // A-3: the secret is retained as OPTIONAL extra assurance — a valid
+  // instructor token PLUS a matching secret still succeeds.
+  it('A-3: accepts instructor token + matching registration secret (200)', async () => {
+    const instructorToken = mintToken({ operatorId: 'FC-INSTRUCTOR-TEST', role: 'instructor', callsign: 'INST' });
+    const res = await fetch(`${serverUrl}/api/admin/jwks-rotation-status`, {
+      headers: {
+        authorization: `Bearer ${instructorToken}`,
+        'x-registration-secret': process.env.TOKEN_REGISTRATION_SECRET!,
+      },
+    });
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toHaveProperty('algo');
     expect(body).toHaveProperty('rotationCron');
+  });
+
+  // A-3: when a secret IS supplied alongside the token it must match — a
+  // mismatch is rejected even though the JWT is valid (defense in depth).
+  it('A-3: rejects instructor token + mismatched registration secret (401)', async () => {
+    const instructorToken = mintToken({ operatorId: 'FC-INSTRUCTOR-TEST', role: 'instructor', callsign: 'INST' });
+    const res = await fetch(`${serverUrl}/api/admin/jwks-rotation-status`, {
+      headers: {
+        authorization: `Bearer ${instructorToken}`,
+        'x-registration-secret': 'not-the-real-secret',
+      },
+    });
+    expect(res.status).toBe(401);
   });
 });
 

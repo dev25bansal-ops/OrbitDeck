@@ -12,12 +12,21 @@ import {
 } from './proceduralTextures';
 import { useQualityFeature } from './ViewerContext';
 import { FrameMode } from './OrbitalMotionRig';
+import type { SatelliteState } from '../../types/satellite';
+import {
+  texUnitVector,
+  solarDeclinationDeg,
+  subsolarLongitudeDeg,
+  sceneLongitude,
+} from '../../utils/sunGeometry';
 import {
   EARTH_RADIUS_KM,
   SCENE_EARTH_RADIUS,
   ORBITAL_PERIOD_FLOOR_S,
   EARTH_GROUP_POSITION,
   COLOR_SKY_BLUE,
+  COLOR_OCEAN_BLUE,
+  COLOR_DEEP_BLUE,
 } from './tuning';
 
 /**
@@ -29,10 +38,44 @@ import {
  */
 const EARTH_NORMAL_SCALE = new THREE.Vector2(0.85, 0.85);
 
+/**
+ * ARCHITECTURE PASS: three shared fixes for the Earth layer —
+ *  1. THREE.Cache (OFF by default) enabled once at module scope: the five
+ *     ~2.5 MB photo-Earth fetches are now held across viewer remounts
+ *     (3d ⇄ mcc view switches re-uploaded the full set every time).
+ *  2. Atmosphere uniforms hoisted to a module constant. They used to be an
+ *     inline object literal — a fresh uniforms object + 3 THREE.Colors on
+ *     EVERY render of this component (eclipse flips + tier changes), which
+ *     R3F wrote onto the material each time.
+ *  3. The palette literals (0x38bdf8/0x0ea5e9/0x0284c7) duplicated the
+ *     tuning.ts COLOR_* exports verbatim behind a "keep in sync" comment —
+ *     they now ARE the tuning constants (single source).
+ */
+THREE.Cache.enabled = true;
+
+const ATMOSPHERE_UNIFORMS = {
+  uHaze: { value: new THREE.Color(COLOR_SKY_BLUE) },
+  uMid: { value: new THREE.Color(COLOR_OCEAN_BLUE) },
+  uGlow: { value: new THREE.Color(COLOR_DEEP_BLUE) },
+  /** Day/night limb attenuation (see uSunFactor in the fragment shader). */
+  uSunFactor: { value: 1.0 },
+};
+
 interface RealisticSpaceEnvironmentProps {
-  inEclipse: boolean;
   orbitalPeriodMin: number;
   frameMode: FrameMode;
+  /** LIVE twin state ref (read inside useFrame — zero React renders): the
+   *  scene sun direction, terminator and Earth geography are driven from
+   *  the real mission clock + ground track (utils/sunGeometry). */
+  stateRef: React.MutableRefObject<SatelliteState>;
+  /** ECI follow position of the rig (world space) — the globe's sub-
+   *  satellite point must face the ACTUAL satellite position there, not
+   *  the stylized +Y of the LVLH diorama. */
+  satelliteWorldPosRef?: React.MutableRefObject<THREE.Vector3 | null>;
+  /** Group carrying the ground-station footprint cones: the environment
+   *  copies the Earth's live orientation onto it every frame so station
+   *  discs ride the rotating globe instead of drifting off their geography. */
+  earthSpinSyncRef?: React.MutableRefObject<THREE.Group | null>;
   /** Optional — when provided, draws the ECI orbital ring at the correct radius. */
   altitudeKm?: number;
   /** Optional — when provided, tilts the ECI orbital ring about the X axis. */
@@ -125,9 +168,11 @@ function useSpaceEnvironmentMap(supportsIbl: boolean): THREE.Texture | null {
  * reflect the Earth albedo and sun for physically-based realism.
  */
 export default function RealisticSpaceEnvironment({
-  inEclipse,
   orbitalPeriodMin,
   frameMode,
+  stateRef,
+  satelliteWorldPosRef,
+  earthSpinSyncRef,
   altitudeKm,
   inclinationDeg,
   timeCompression = 1,
@@ -141,6 +186,43 @@ export default function RealisticSpaceEnvironment({
   const earthRef = useRef<THREE.Mesh>(null);
   const atmosphereRef = useRef<THREE.Mesh>(null);
   const cloudSphereRef = useRef<THREE.Mesh>(null);
+  // Live sun rig (all writes imperative inside useFrame — no React renders):
+  const sunRef = useRef<THREE.DirectionalLight>(null);
+  const fillRef = useRef<THREE.DirectionalLight>(null);
+  const ambientRef = useRef<THREE.AmbientLight>(null);
+  const glareRef = useRef<THREE.Sprite>(null);
+  const earthMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const cloudDriftRef = useRef(0);
+  // Ground-track anchor: live SGP4 longitude is real-time; the scene runs at
+  // preview speed, so geography is extrapolated from this anchor. Re-armed
+  // whenever the spacecraft model or the compression factor changes.
+  const lonAnchorRef = useRef(0);
+  const anchorKeyRef = useRef('');
+  // Sub-solar anchor: mission start is local noon at the anchor longitude
+  // (the engine's phase-0 convention); the sun then walks west at 15°/hour
+  // of SCENE time. Re-armed with the CURRENT sun longitude on anchor change
+  // so the terminator never jumps when the user switches preview speed.
+  const sunAnchorRef = useRef({ lonDeg: 0, tSceneS: 0 });
+  // Scratch objects (P-01 discipline: zero per-frame allocation).
+  const scratch = useMemo(() => ({
+    vSub: new THREE.Vector3(),
+    vDir: new THREE.Vector3(),
+    vPole: new THREE.Vector3(),
+    q: new THREE.Quaternion(),
+    qRoll: new THREE.Quaternion(),
+    up: new THREE.Vector3(0, 1, 0),
+    earthCenter: new THREE.Vector3(...EARTH_GROUP_POSITION),
+  }), []);
+  // The diorama places the Earth group at EARTH_GROUP_POSITION; the umbra
+  // test is "is the sun behind the globe's angular disk as seen from the
+  // satellite" — pure geometry of that arrangement.
+  const { earthCenterDir, umbraCos } = useMemo(() => {
+    const d = new THREE.Vector3(...EARTH_GROUP_POSITION);
+    const dist = d.length();
+    const dir = d.normalize();
+    const rho = Math.asin(Math.min(1, SCENE_EARTH_RADIUS / dist));
+    return { earthCenterDir: dir, umbraCos: Math.cos(rho) };
+  }, []);
   const earthTexture = useMemo(() => getEarthTexture(), []);
   const earthRough = useMemo(() => getEarthRoughnessMap(), []);
   // ENH-02 tier 0 skips heavy procedural texture generation entirely.
@@ -206,7 +288,10 @@ export default function RealisticSpaceEnvironment({
       setPhotoRoughMap
     );
 
-    load(
+    // AUDIT FIX: the 329 KB normal map was fetched at EVERY tier — provably
+    // never bound when normalMapsEnabled is false (the material nulls the
+    // slot at :332+). Gate it and add the flag to the effect deps.
+    if (normalMapsEnabled) load(
       '/textures/earth/earth_normal_2048.jpg',
       (t) => { t.anisotropy = 8; },
       setPhotoNormalMap
@@ -233,17 +318,12 @@ export default function RealisticSpaceEnvironment({
       setPhotoNormalMap(null);
       setPhotoLightsMap(null);
     };
-  }, [cloudLayer, nightLights]);
+  }, [cloudLayer, nightLights, normalMapsEnabled]);
 
-  // Earth's apparent rotation in the LVLH frame is one revolution per orbit.
-  // Previously hardcoded at 0.012 rad/s; now derived from the real orbital
-  // period so a 95-minute orbit visibly differs from a 24-hour one.
-  // W101: scaled by the simulation-speed compression so the LVLH ground motion
-  // stays coherent with the compressed orbital phase in OrbitalMotionRig.
-  const earthSpinRate = useMemo(() => {
-    const periodSec = Math.max(ORBITAL_PERIOD_FLOOR_S, orbitalPeriodMin * 60);
-    return ((2 * Math.PI) / periodSec) * timeCompression;
-  }, [orbitalPeriodMin, timeCompression]);
+  // ARCHITECTURE PASS ("make it real"): the old open-loop earthSpinRate
+  // accumulator is gone — the globe is now ORIENTED every frame from the
+  // live sub-satellite point (see useFrame below), which subsumes spin
+  // rate, phase and geography alignment in one transform.
 
   // ECI orbital ring geometry — derived once per (altitude, inclination) change.
   // Real orbit radius computed from altitude in scene units (KM_PER_UNIT = EARTH_RADIUS_KM / SCENE_EARTH_RADIUS).
@@ -271,40 +351,149 @@ export default function RealisticSpaceEnvironment({
   // The map itself is not consumed here — the hook attaches it to the scene.
   useSpaceEnvironmentMap(iblEnabled);
 
+  /**
+   * LIVE SUN & GEOGRAPHY (the "make it real" pass).
+   *
+   * Before: a fixed directional light at [15,12,18] + a strong sky-blue
+   * ambient + an Earth mesh spinning from an arbitrary phase. The night
+   * side glowed flat cyan, the terminator never matched the eclipse
+   * physics, and the continents under the spacecraft had nothing to do
+   * with the ground track the 2D map was drawing.
+   *
+   * Now (all imperative, zero React renders at 10 Hz):
+   *  - sun direction from utils/sunGeometry against the SCENE clock
+   *    (compressed preview time), consistent with the engine's
+   *    noon-at-phase-0 / eclipse-at-phase-0.5 model;
+   *  - the globe rotates so the live sub-satellite longitude sits under
+   *    the spacecraft — what you see below the twin IS where the twin is;
+   *  - ambient cut to a near-vacuum level so the unlit hemisphere goes
+   *    genuinely dark and the city lights (emissive map) come alive on the
+   *    night side;
+   *  - the sun glare sprite rides the sun direction;
+   *  - the Rayleigh limb dims with the scene's own umbra state (the shader
+   *    uSunFactor uniform, shared module constant).
+   */
   useFrame((_, delta) => {
-    // In ECI the Earth is the fixed reference, so it must not counter-rotate.
-    if (frameMode === 'eci') return;
-    if (earthRef.current) earthRef.current.rotation.y += delta * earthSpinRate;
-    if (atmosphereRef.current) atmosphereRef.current.rotation.y += delta * earthSpinRate * 1.05;
-    if (cloudSphereRef.current) cloudSphereRef.current.rotation.y += delta * earthSpinRate * 1.12;
+    const s = stateRef.current;
+    const periodMin = s.orbitalPeriodMin || orbitalPeriodMin;
+
+    // (Re-)anchor the geography + sun extrapolation on model/compression
+    // change — the live SGP4 longitude is real-time, the scene is not. The
+    // sun anchor re-arms at the CURRENT sun longitude so the terminator
+    // never jumps when preview speed changes.
+    const tScene = s.missionTimeSeconds * timeCompression;
+    const anchorKey = `${s.spacecraftModel.id}|${timeCompression}`;
+    if (anchorKeyRef.current !== anchorKey) {
+      const prev = anchorKeyRef.current !== '';
+      anchorKeyRef.current = anchorKey;
+      lonAnchorRef.current = s.longitudeDeg;
+      if (prev) {
+        // keep continuity: current sun lon = old anchor drifted to now
+        sunAnchorRef.current = {
+          lonDeg: subsolarLongitudeDeg(sunAnchorRef.current.lonDeg, tScene - sunAnchorRef.current.tSceneS),
+          tSceneS: tScene,
+        };
+      } else {
+        // first frame: mission start is local noon at the satellite
+        sunAnchorRef.current = { lonDeg: s.longitudeDeg, tSceneS: tScene };
+      }
+    }
+    const lon = sceneLongitude(lonAnchorRef.current, s.missionTimeSeconds, periodMin, timeCompression);
+    const lat = s.latitudeDeg;
+
+    // ── Earth ORIENTATION (not "spin"): point the true sub-satellite
+    //    texture position at the spacecraft. LVLH diorama: satellite sits
+    //    above the globe at scene +Y. ECI: face the rig's live world
+    //    position. setFromUnitVectors is the minimum-twist rotation —
+    //    geography lands exactly under the twin, north roughly up. ──
+    const [px, py, pz] = texUnitVector(lat, lon);
+    scratch.vSub.set(px, py, pz).normalize();
+    if (frameMode === 'eci' && satelliteWorldPosRef?.current) {
+      scratch.vDir
+        .copy(satelliteWorldPosRef.current)
+        .sub(scratch.earthCenter)
+        .normalize();
+    } else {
+      scratch.vDir.copy(scratch.up);
+    }
+    scratch.q.setFromUnitVectors(scratch.vSub, scratch.vDir);
+
+    // Roll correction (LVLH): minimum twist can leave the north pole
+    // sideways; rotate about the view axis so the pole projects toward
+    // the camera hemisphere — geography reads "north up" on screen.
+    if (frameMode !== 'eci' && earthRef.current) {
+      scratch.vPole.set(0, 1, 0).applyQuaternion(scratch.q); // where north went
+      const roll = Math.atan2(-scratch.vPole.x, scratch.vPole.z);
+      scratch.qRoll.setFromAxisAngle(scratch.up, roll);
+      scratch.q.premultiply(scratch.qRoll);
+    }
+
+    earthRef.current?.quaternion.copy(scratch.q);
+    cloudDriftRef.current += delta * 0.01; // weather creeps east of the surface
+    if (cloudSphereRef.current) {
+      cloudSphereRef.current.quaternion.copy(scratch.q);
+      cloudSphereRef.current.rotateOnAxis(scratch.up, cloudDriftRef.current);
+    }
+    // Ground-station footprint discs ride the same orientation.
+    earthSpinSyncRef?.current?.quaternion.copy(scratch.q);
+
+    // ── Sun: the sub-solar point (δ today, λ☉ drifting west at 15°/hour
+    //    of scene time) transformed through the SAME quaternion — the
+    //    terminator is geographically exact and the satellite is lit by
+    //    the same sun that lights the globe. ──
+    const decl = solarDeclinationDeg(Date.now());
+    const sunLon = subsolarLongitudeDeg(sunAnchorRef.current.lonDeg, tScene - sunAnchorRef.current.tSceneS);
+    const [sx, sy, sz] = texUnitVector(decl, sunLon);
+    scratch.vSub.set(sx, sy, sz).applyQuaternion(scratch.q).normalize();
+    if (sunRef.current) sunRef.current.position.copy(scratch.vSub).multiplyScalar(220);
+    if (fillRef.current) fillRef.current.position.copy(scratch.vSub).multiplyScalar(-120);
+    if (glareRef.current) glareRef.current.position.copy(scratch.vSub).multiplyScalar(340);
+
+    // Geometric umbra: sun hidden behind the globe's angular disk as seen
+    // from the satellite. Falls out of the scene arrangement and agrees
+    // with the engine's eclipse physics (noon-at-start, eclipse ~half
+    // orbit later, shallower/absent at high |declination − latitude|).
+    const umbra = scratch.vSub.dot(earthCenterDir) < -umbraCos;
+
+    if (sunRef.current) sunRef.current.intensity = umbra ? 0.05 : 3.4;
+    if (fillRef.current) fillRef.current.intensity = umbra ? 0.1 : 0.12;
+    if (ambientRef.current) ambientRef.current.intensity = umbra ? 0.05 : 0.14;
+    if (glareRef.current) glareRef.current.visible = !umbra;
+    // City lights: always on — the day side simply overwhelms them with
+    // sunlight; the night side shows them (that is how the real Earth
+    // looks from orbit). Boosted in the umbra, where the whole visible
+    // face is night.
+    if (earthMatRef.current) earthMatRef.current.emissiveIntensity = umbra ? 1.5 : 0.7;
+    // Rayleigh limb dims in the umbra (module uniform — see shader).
+    ATMOSPHERE_UNIFORMS.uSunFactor.value = umbra ? 0.18 : 1.0;
   });
 
   return (
     <group>
       <Stars radius={160} depth={80} count={starCount} factor={6} saturation={0.5} fade speed={0.3} />
 
-      <directionalLight
-        position={inEclipse ? [-20, -10, -20] : [15, 12, 18]}
-        intensity={inEclipse ? 0.06 : 3.4}
-        color={0xfffaf0}
-        castShadow
-      />
+      {/* KEY SUN — position/intensity are driven every frame by the live
+          sun model (useFrame above). The literals here are only the
+          pre-first-frame seed. */}
+      <directionalLight ref={sunRef} position={[15, 12, 18]} intensity={3.4} color={0xfff8e7} />
+      {/* Weak anti-sun fill (starlight/earthshine stand-in) — was a 0.45
+          cyan light that washed the night side; now 12% and neutral. */}
+      <directionalLight ref={fillRef} position={[-12, -8, -12]} intensity={0.12} color={0x93b4d6} />
+      {/* Near-vacuum ambient: space is DARK — the old 0.65 sky-blue ambient
+          is what made the unlit hemisphere read as a flat cyan balloon. */}
+      <ambientLight ref={ambientRef} intensity={0.14} color={0x8fa8c4} />
 
-      <directionalLight position={[-12, -8, -12]} intensity={0.45} color={0x0284c7} />
-      <ambientLight intensity={inEclipse ? 0.12 : 0.65} color={0x7dd3fc} />
-
-      {/* Sun glare sprite — additive bloom at the sun's apparent position */}
-      {!inEclipse && (
-        <sprite position={[15, 12, 18]} scale={[7, 7, 1]}>
-          <spriteMaterial
-            map={getSunGlareTexture()}
-            blending={THREE.AdditiveBlending}
-            transparent
-            depthWrite={false}
-            opacity={0.9}
-          />
-        </sprite>
-      )}
+      {/* Sun glare sprite — rides the live sun direction; visibility is
+          toggled imperatively in the umbra branch. */}
+      <sprite ref={glareRef} position={[15, 12, 18]} scale={[7, 7, 1]}>
+        <spriteMaterial
+          map={getSunGlareTexture()}
+          blending={THREE.AdditiveBlending}
+          transparent
+          depthWrite={false}
+          opacity={0.9}
+        />
+      </sprite>
 
       {/* T3D-2 fix: position now comes from the shared EARTH_GROUP_POSITION
           constant so OrbitalMotionRig can offset its ECI path by the exact
@@ -323,17 +512,22 @@ export default function RealisticSpaceEnvironment({
             />
           </mesh>
         )}
-        {/* Earth surface: authentic NASA Blue Marble albedo + PBR ocean roughness + elevation normal + city-light emission */}
+        {/* Earth surface: authentic NASA Blue Marble albedo + PBR ocean roughness + elevation normal + city-light emission.
+            AUDIT FIX: the radius literal `36` was triplicated here while
+            SCENE_EARTH_RADIUS (the value GroundStationCones and
+            OrbitalMotionRig actually scale by) was already imported — one
+            edit away from cones floating off the surface. */}
         <mesh ref={earthRef}>
-          <sphereGeometry args={[36, 64, 64]} />
+          <sphereGeometry args={[SCENE_EARTH_RADIUS, 64, 64]} />
           <meshStandardMaterial
+            ref={earthMatRef}
             map={photoEarthMap || earthTexture}
             roughnessMap={photoRoughMap || earthRough}
             normalMap={normalMapsEnabled ? (photoNormalMap || null) : null}
             normalScale={EARTH_NORMAL_SCALE}
             emissiveMap={photoLightsMap || earthNight || undefined}
             emissive={0xffd27a}
-            emissiveIntensity={inEclipse ? 1.25 : 0.0}
+            emissiveIntensity={0}
             roughness={photoRoughMap ? 0.90 : 1.0}
             metalness={0.05}
             envMapIntensity={0.65}
@@ -343,7 +537,7 @@ export default function RealisticSpaceEnvironment({
             ENH-02 tier 0/1: the whole 64×64 transparent overdraw sphere is skipped. */}
         {cloudLayer && (
         <mesh ref={cloudSphereRef} scale={1.008}>
-          <sphereGeometry args={[36, 64, 64]} />
+          <sphereGeometry args={[SCENE_EARTH_RADIUS, 64, 64]} />
           <meshStandardMaterial
             map={photoCloudsMap || earthClouds || undefined}
             color={0xffffff}
@@ -357,17 +551,13 @@ export default function RealisticSpaceEnvironment({
         )}
         {/* Rayleigh scattering limb: subtle blue horizon glow */}
         <mesh ref={atmosphereRef} scale={1.035}>
-          <sphereGeometry args={[36, 32, 32]} />
+          <sphereGeometry args={[SCENE_EARTH_RADIUS, 32, 32]} />
           <shaderMaterial
             transparent
             side={THREE.BackSide}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
-            uniforms={{
-              uHaze: { value: new THREE.Color(0x38bdf8) },
-              uMid: { value: new THREE.Color(0x0ea5e9) },
-              uGlow: { value: new THREE.Color(0x0284c7) },
-            }}
+            uniforms={ATMOSPHERE_UNIFORMS}
             vertexShader={`
               varying vec3 vNormal;
               varying vec3 vViewPosition;
@@ -382,13 +572,19 @@ export default function RealisticSpaceEnvironment({
               uniform vec3 uHaze;
               uniform vec3 uMid;
               uniform vec3 uGlow;
+              uniform float uSunFactor;
               varying vec3 vNormal;
               varying vec3 vViewPosition;
               void main() {
                 vec3 viewDir = normalize(vViewPosition);
                 // BackSide normal: dot with viewDir is 0 at grazing limb, 1 at center
                 float rim = 1.0 - clamp(abs(dot(vNormal, viewDir)), 0.0, 1.0);
-                float intensity = pow(rim, 2.2) * 0.95;
+                // AUDIT FIX: the limb glow used to burn at full brightness in
+                // the umbra (a cyan halo around an unlit planet). uSunFactor
+                // is driven from the live scene-umbra state on the JS side.
+                // Tightened (pow 2.9) and dimmed (0.62): a thin real
+                // atmosphere line, not a balloon.
+                float intensity = pow(rim, 2.9) * 0.62 * uSunFactor;
                 vec3 col = mix(uHaze, uMid, smoothstep(0.0, 0.45, rim));
                 col = mix(col, uGlow, smoothstep(0.45, 1.0, rim));
                 gl_FragColor = vec4(col, intensity);

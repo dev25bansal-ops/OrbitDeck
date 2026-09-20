@@ -82,10 +82,14 @@ function tick(): void {
   const dt = Math.min(1, Math.max(0, (now - lastTickWallMs) / 1000));
   lastTickWallMs = now;
   const state = t.update(dt);
+  // AUDIT FIX: `state` is the engine's live reference and getAlarmsRef() the
+  // live alarm array — postMessage structured-clones each exactly once.
+  // Handing postMessage the pre-cloned getAlarms() copy deep-cloned the
+  // alarm list TWICE per tick (10 Hz) for nothing.
   const msg: PhysicsWorkerResponse = {
     type: 'snapshot',
     state,
-    alarms: t.getAlarms(),
+    alarms: t.getAlarmsRef() as AlarmItem[],
     missionStartMs: t.getMissionStartMs(),
     wallMs: now,
   };
@@ -95,10 +99,11 @@ function tick(): void {
 /** Push the current state WITHOUT advancing physics (live-restore path). */
 function pushCurrentSnapshot(): void {
   const t = ensureTwin();
+  // Same single-clone discipline as tick(): postMessage owns the one clone.
   ctx.postMessage({
     type: 'snapshot',
-    state: t.getState(),
-    alarms: t.getAlarms(),
+    state: t.getStateRef(),
+    alarms: t.getAlarmsRef() as AlarmItem[],
     missionStartMs: t.getMissionStartMs(),
     wallMs: Date.now(),
   } satisfies PhysicsWorkerResponse);

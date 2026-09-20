@@ -61,40 +61,40 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
           role="alert"
           aria-live="assertive"
           data-route-error={this.props.routeName}
-          className="m-2 p-4 bg-amber-50 border border-amber-300 rounded-lg text-amber-900 font-sans"
+          className="m-2 p-4 bg-mcc-panel border border-mcc-caution/60 rounded-lg text-mcc-text font-mono"
         >
           <div className="flex items-start gap-3">
-            <div className="w-8 h-8 bg-amber-200 rounded-full flex items-center justify-center flex-shrink-0">
-              <span className="text-amber-700 font-bold text-sm">!</span>
+            <div className="w-8 h-8 bg-mcc-caution/15 rounded-full flex items-center justify-center flex-shrink-0">
+              <span className="text-mcc-caution font-bold text-sm">!</span>
             </div>
             <div className="flex-1 min-w-0">
               <h2 className="text-sm font-bold mb-1">
                 {this.props.routeName} — Subsystem Isolated
               </h2>
-              <p className="text-xs text-amber-800 mb-2">
+              <p className="text-xs text-mcc-dim mb-2">
                 An error in this subsystem was contained. Other routes remain operational.
                 Telemetry history and AAR are preserved in memory.
               </p>
               {this.state.error && (
-                <pre className="text-[11px] text-left bg-white border border-amber-200 rounded p-2 mb-2 overflow-auto max-h-24">
+                <pre className="text-[11px] text-left bg-mcc-void border border-mcc-line rounded p-2 mb-2 overflow-auto max-h-24 text-mcc-caution">
                   {this.state.error.message}
                 </pre>
               )}
               <div className="flex gap-2">
                 <button
                   onClick={this.handleRetry}
-                  className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-xs font-bold"
+                  className="px-3 py-1 bg-mcc-caution hover:bg-mcc-critical text-black rounded text-xs font-bold cursor-pointer transition-colors"
                 >
                   Retry {this.props.routeName}
                 </button>
                 <button
                   onClick={this.handleDismiss}
-                  className="px-3 py-1 bg-white border border-amber-300 text-amber-800 rounded text-xs"
+                  className="px-3 py-1 bg-mcc-panel2 border border-mcc-line text-mcc-dim hover:text-mcc-text rounded text-xs cursor-pointer transition-colors"
                 >
                   Dismiss
                 </button>
               </div>
-              <p className="text-[10px] text-amber-600 mt-2 font-mono">
+              <p className="text-[10px] text-mcc-dim mt-2 font-mono">
                 RouteErrorBoundary Q-04 • route={this.props.routeName}
               </p>
             </div>

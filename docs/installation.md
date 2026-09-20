@@ -98,11 +98,11 @@ already covered by `.gitignore`.
 
 | Suite | Command | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 990 passed (58 files) |
-| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) |
+| Web unit (vitest) | `cd src/web && npx vitest run` | 373 passed — historical, last verified 2026-09-17, not rerun for this catalog |
+| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) — last verified 2026-09-17 |
 | Typecheck web | `cd src/web && npx tsc -b` | exit 0 |
 | Typecheck server | `cd src/server && npx tsc --noEmit` | exit 0 |
-| E2E (Playwright) | `cd src/web && npx playwright test` | 2 specs, chromium |
+| E2E (Playwright) | `cd src/web && npx playwright test` | 5 passed — historical, earlier 2026-09-17 pass, not rerun for this catalog |
 | C++ twin harness | `cd src/models/twin && cmake -S . -B build && cmake --build build --config Release && ctest --test-dir build` | 33 assertions pass |
 
 Notes:

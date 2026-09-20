@@ -45,17 +45,22 @@
  * Docking: the integrator owns placement (bottom dock / window manager);
  * this component only fills its box.
  */
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import { useTwinSlice } from '../../state/twinStoreHooks';
 import { twinStore } from '../../state/twinStore';
 import { deriveTrackSamples } from '../../utils/mccTrack';
 import { computePasses, type GroundTrackSample } from '../../utils/passLut';
 import { GROUND_STATIONS } from '../../data/groundStations';
-import { DEFAULT_PSLV_SEQUENCE, formatOffsetLabel } from './launchSequence';
+import {
+  DEFAULT_PSLV_SEQUENCE,
+  formatOffsetLabel,
+  holdCoordinator,
+} from './launchSequence';
 import campaignJson from '../../data/pslv-c59.json';
 import {
   axisToTwinSec,
+  buildHoldMarkers,
   buildRevSegments,
   buildTimeline,
   formatMetClock,
@@ -68,6 +73,7 @@ import {
   xToTime,
   LANE_ORDER,
   LANE_ORDER_WITH_REV,
+  type HoldMarker,
   type Timeline,
   type TimelineLane,
   type TimelineSegment,
@@ -227,6 +233,71 @@ const SegmentGlyph: React.FC<{
   );
 };
 
+// ── C08: hold marker glyph ──────────────────────────────────────────────────
+
+/**
+ * C08: one LAUNCH-lane hold annotation — a small diamond + abbreviated
+ * label. Pending holds render amber (mcc-caution); released holds render
+ * dimmed with a check suffix so the crew sees the hold was RELEASE GO'd at
+ * a glance. Clicking seeks to the hold's tOffset (same seekTo path as the
+ * segment glyphs — stopPropagation keeps the axis handler from
+ * double-seeking); display-only tiles drop the handler entirely (MINOR-6).
+ */
+const HoldMarkerGlyph: React.FC<{
+  marker: HoldMarker;
+  win: Win;
+  plotW: number;
+  y: number;
+  onPick: (marker: HoldMarker) => void;
+  seekEnabled: boolean;
+}> = ({ marker, win, plotW, y, onPick, seekEnabled }) => {
+  const x = GUTTER + timeToX(marker.startS, win.min, win.max, plotW);
+  const fill = marker.released ? 'var(--color-mcc-dim)' : 'var(--color-mcc-caution)';
+  const tooltip =
+    `${marker.fullLabel} @ ${formatOffsetLabel(marker.startS)} · ` +
+    (marker.released ? 'RELEASED' : 'PENDING') +
+    (seekEnabled ? ' · click to seek replay' : '');
+  const pick = (e: React.MouseEvent): void => {
+    if (!seekEnabled) return;
+    e.stopPropagation(); // own the click — no double-seek from the axis handler
+    onPick(marker);
+  };
+  return (
+    <g
+      data-testid={`timeline-hold-${marker.id}`}
+      className={seekEnabled ? 'cursor-help' : undefined}
+      onClick={pick}
+    >
+      <rect
+        x={x - 3.5}
+        y={y - 3.5}
+        width={7}
+        height={7}
+        transform={`rotate(45 ${x} ${y})`}
+        fill={fill}
+        fillOpacity={marker.released ? 0.45 : 0.9}
+        stroke="var(--color-mcc-void)"
+        strokeWidth={1}
+      >
+        <title>{tooltip}</title>
+      </rect>
+      <text
+        x={x + 7}
+        y={y + 3}
+        fontSize={8}
+        fontWeight={700}
+        fill={marker.released ? 'var(--color-mcc-dim)' : 'var(--color-mcc-caution)'}
+        className="select-none"
+        pointerEvents="none"
+      >
+        <title>{tooltip}</title>
+        {marker.label}
+        {marker.released ? ' ✓' : ''}
+      </text>
+    </g>
+  );
+};
+
 // ── panel ───────────────────────────────────────────────────────────────────
 
 export const MissionTimeline: React.FC<MissionTimelineProps> = ({
@@ -279,6 +350,22 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     [revActive, trackSamples, axisEpochMs],
   );
 
+  // C08: released/acked hold bookkeeping (module singleton, shared with the
+  // LaunchSequencer) — a RELEASE GO anywhere re-renders the strip so the
+  // hold marker flips pending → released.
+  const holdState = useSyncExternalStore(
+    holdCoordinator.subscribe,
+    holdCoordinator.getSnapshot,
+    holdCoordinator.getSnapshot,
+  );
+
+  // C08: LAUNCH-lane hold markers — HOLD_POINT milestones only, placed via
+  // the SAME axis anchor the passes/REV bars use (A03 MAJOR-3). No new lane.
+  const holdMarkers = useMemo(
+    () => buildHoldMarkers(DEFAULT_PSLV_SEQUENCE, axisEpochMs, holdState),
+    [axisEpochMs, holdState],
+  );
+
   const tl = useMemo<Timeline>(() => {
     const base = buildTimeline({
       campaignJson,
@@ -286,12 +373,25 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
       passes,
       metEpochMs: axisEpochMs,
     });
+    // C08: hold markers ride the LAUNCH lane; their extents merge only when
+    // they fall OUTSIDE the existing span (same rule as the REV merge below)
+    // so FIT shows the upcoming hold without wasting window on nothing new.
+    let tMin = base.tMin;
+    let tMax = base.tMax;
+    for (const m of holdMarkers) {
+      if (m.startS < tMin) tMin = m.startS;
+      if (m.startS > tMax) tMax = m.startS;
+    }
+    if (tMin !== base.tMin || tMax !== base.tMax) {
+      if (tMax - tMin < 1) tMax = tMin + 1;
+      return { ...base, tMin, tMax };
+    }
     if (revSegs.length === 0) return base;
     // Merge REV bars onto the shared MET axis and re-derive the extent so
     // FIT sees the whole orbit picture.
     const segments = [...base.segments, ...revSegs].sort((a, b) => a.startS - b.startS);
-    let tMin = Number.POSITIVE_INFINITY;
-    let tMax = Number.NEGATIVE_INFINITY;
+    tMin = Number.POSITIVE_INFINITY;
+    tMax = Number.NEGATIVE_INFINITY;
     for (const s of segments) {
       if (s.startS < tMin) tMin = s.startS;
       const end = s.endS ?? s.startS;
@@ -300,7 +400,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     if (!Number.isFinite(tMin) || !Number.isFinite(tMax)) return base;
     if (tMax - tMin < 1) tMax = tMin + 1;
     return { segments, tMin, tMax };
-  }, [passes, axisEpochMs, revSegs]);
+  }, [passes, axisEpochMs, revSegs, holdMarkers]);
 
   // Signed console time driving the NOW line (null = cold clock).
   const nowS = clock.liftoffReached
@@ -516,7 +616,10 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
         </div>
       )}
 
-      <div ref={wrapRef} className="flex-1 min-h-0">
+      {/* The SVG is content-sized (AXIS_H + lanes × LANE_H, fixed px so text
+          never stretches) — when the docked box is shorter than the lane
+          stack, scroll the lane area instead of silently clipping lanes. */}
+      <div ref={wrapRef} className="flex-1 min-h-0 overflow-y-auto">
         <svg
           data-testid="timeline-svg"
           width={widthPx}
@@ -604,6 +707,23 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
               </g>
             );
           })}
+
+          {/* C08: LAUNCH-lane hold markers (clipped; under the glyphs) */}
+          <g clipPath={`url(#${clipId})`}>
+            {holdMarkers
+              .filter((m) => m.startS >= eff.min && m.startS <= eff.max)
+              .map((m) => (
+                <HoldMarkerGlyph
+                  key={m.id}
+                  marker={m}
+                  win={eff}
+                  plotW={plotW}
+                  y={laneCenterY('LAUNCH')}
+                  onPick={(marker) => seekTo(marker.startS)}
+                  seekEnabled={seekOn}
+                />
+              ))}
+          </g>
 
           {/* segments (clipped to the plot column) */}
           <g clipPath={`url(#${clipId})`}>

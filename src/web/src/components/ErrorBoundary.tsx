@@ -41,38 +41,41 @@ export class ErrorBoundary extends React.Component<Props, State> {
   render() {
     if (this.state.hasError) {
       if (this.props.fallback) return this.props.fallback;
+      // Architecture pass: the fallback used to be a light-theme card
+      // dropped into a dark console — jarring exactly when an operator is
+      // stressed. Now tokenised onto the MCC flight-rule palette.
       return (
-        <div className="h-screen w-screen flex items-center justify-center bg-slate-100 p-8 font-sans">
-          <div className="max-w-lg w-full bg-white border border-red-300 rounded-xl p-6 shadow-lg text-center">
-            <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <span className="text-red-600 font-bold text-xl">!</span>
+        <div role="alert" className="h-screen w-screen flex items-center justify-center bg-mcc-void p-8 font-mono">
+          <div className="max-w-lg w-full bg-mcc-panel border border-mcc-critical/60 rounded-xl p-6 shadow-lg text-center">
+            <div className="w-12 h-12 bg-mcc-critical/15 rounded-full flex items-center justify-center mx-auto mb-4">
+              <span className="text-mcc-critical font-bold text-xl">!</span>
             </div>
-            <h1 className="text-lg font-bold text-slate-900 mb-2">OrbitDeck — Anomaly Contained</h1>
-            <p className="text-sm text-slate-600 mb-3">
+            <h1 className="text-lg font-bold text-mcc-text mb-2">OrbitDeck — Anomaly Contained</h1>
+            <p className="text-sm text-mcc-dim mb-3">
               A subsystem error was intercepted before it could propagate to the console.
               Dismiss re-renders the subsystem in place, preserving the live twin, telemetry
               ring buffer and AAR in memory. Reload Console performs a full restart.
             </p>
             {this.state.error && (
-              <pre className="text-xs text-left bg-slate-50 border border-slate-200 rounded p-2 mb-4 overflow-auto max-h-32">
+              <pre className="text-xs text-left bg-mcc-void border border-mcc-line rounded p-2 mb-4 overflow-auto max-h-32 text-mcc-caution">
                 {this.state.error.message}
               </pre>
             )}
             <div className="flex gap-2 justify-center">
               <button
                 onClick={this.handleRetry}
-                className="px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg text-sm"
+                className="px-4 py-2 bg-mcc-panel2 border border-mcc-line text-mcc-text rounded-lg text-sm hover:bg-mcc-line cursor-pointer transition-colors"
               >
                 Hard Reload
               </button>
               <button
                 onClick={() => this.setState({ hasError: false, error: null })}
-                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-sm font-bold"
+                className="px-4 py-2 bg-mcc-accent hover:bg-mcc-info text-white rounded-lg text-sm font-bold cursor-pointer transition-colors"
               >
                 Retry In Place
               </button>
             </div>
-            <p className="text-[10px] text-slate-400 mt-3 font-mono">
+            <p className="text-[10px] text-mcc-dim mt-3 font-mono">
               ErrorBoundary H-7 • FDIR: Isolate → Recover → Verify
             </p>
           </div>

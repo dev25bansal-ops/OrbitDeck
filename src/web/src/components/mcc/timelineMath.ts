@@ -306,6 +306,102 @@ export function buildRevSegments(
   return segments;
 }
 
+// ── C08: LAUNCH-lane hold annotations ───────────────────────────────────────
+
+/**
+ * C08 (2026-09-19): the slice of holdCoordinator state the marker builder
+ * needs (launchSequence.HoldStateSnapshot shape — structural, no import of
+ * the singleton itself; the component feeds the snapshot in).
+ */
+export interface HoldSnapshotLike {
+  released?: ReadonlySet<string>;
+  ackId?: string | null;
+}
+
+/**
+ * A hold marker: the HOLD_POINT milestones as point events on the LAUNCH
+ * lane, PLUS the released/pending state that the plain buildTimeline
+ * milestone mapping cannot carry. Rendered by MissionTimeline as annotated
+ * diamonds (pending = amber, released = dimmed + check) — NOT a new lane.
+ */
+export interface HoldMarker extends TimelineSegment {
+  /** True once the crew RELEASE GO'd this hold (holdCoordinator.released). */
+  released: boolean;
+  /** Full (un-abbreviated) milestone label — tooltip text. */
+  fullLabel: string;
+  /** Absolute wall-clock epoch ms (axisEpochMs + tOffsetS·1000), for tests. */
+  tMs: number;
+}
+
+/** Common launch-sequence words abbreviated for the tight lane strip. */
+const HOLD_ABBREV: Readonly<Record<string, string>> = {
+  STAGE: 'S',
+  PRESSURE: 'PRESS',
+  NORMAL: 'NORM',
+  ENGINE: 'ENG',
+  SEPARATION: 'SEP',
+};
+
+/** Maximum label tokens kept after the leading "HOLD". */
+const HOLD_LABEL_MAX_TOKENS = 2;
+
+/**
+ * C08: abbreviate a hold label for the tight LAUNCH lane, deterministic and
+ * pure. Digits merge into the preceding token ("STAGE 1" → "S1") and the
+ * result is capped at HOLD_LABEL_MAX_TOKENS after the leading "HOLD":
+ * "STAGE 1 PRESSURE NORMAL" → "HOLD S1 PRESS".
+ */
+export function abbreviateHoldLabel(label: string): string {
+  const words = label.trim().toUpperCase().split(/\s+/).filter(Boolean);
+  const tokens: string[] = [];
+  for (const w of words) {
+    if (/^\d+$/.test(w) && tokens.length > 0) {
+      tokens[tokens.length - 1] = (tokens[tokens.length - 1] ?? '') + w;
+      continue;
+    }
+    tokens.push(HOLD_ABBREV[w] ?? w);
+  }
+  return ['HOLD', ...tokens.slice(0, HOLD_LABEL_MAX_TOKENS)].join(' ');
+}
+
+/**
+ * C08: HOLD_POINT milestones → LAUNCH-lane hold markers on the SAME signed
+ * MET axis everything else uses. tOffsetS is already axis-relative (negative
+ * = T-), so startS maps straight through; axisEpochMs (the ONE anchor the
+ * passes/REV bars/clicks share — A03 MAJOR-3) is used for the absolute tMs
+ * and validated the same way buildRevSegments validates met0Ms: a non-finite
+ * anchor means no honest placement exists → [].
+ *
+ * released state comes from the holdCoordinator snapshot (never read the
+ * module singleton here — pure function, the caller binds it via
+ * useSyncExternalStore). A missing/null/empty snapshot means every hold is
+ * pending. Output is sorted by startS ascending.
+ */
+export function buildHoldMarkers(
+  milestones: readonly Milestone[],
+  axisEpochMs: number,
+  holdSnapshot?: HoldSnapshotLike | null,
+): HoldMarker[] {
+  if (!Number.isFinite(axisEpochMs)) return [];
+  const released = holdSnapshot?.released;
+  const markers: HoldMarker[] = [];
+  for (const m of milestones) {
+    if (m.kind !== 'HOLD_POINT' || !Number.isFinite(m.tOffsetS)) continue;
+    markers.push({
+      id: `hold-marker-${m.id}`,
+      lane: 'LAUNCH',
+      label: abbreviateHoldLabel(m.label),
+      fullLabel: m.label,
+      startS: m.tOffsetS,
+      endS: null,
+      kind: 'hold',
+      released: released?.has(m.id) ?? false,
+      tMs: axisEpochMs + m.tOffsetS * 1000,
+    });
+  }
+  return markers.sort((a, b) => a.startS - b.startS);
+}
+
 // ── geometry ────────────────────────────────────────────────────────────────
 
 /** Signed-MET t → pixel x in [0, width]; clamps outside the window. */

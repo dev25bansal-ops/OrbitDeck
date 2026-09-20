@@ -13,10 +13,17 @@ import {
   footprintCentralAngleDeg,
   greatCircleFootprintPoints,
   isWithinFootprint,
+  kpBand,
+  kpEffectiveBand,
+  kpOverlayInfo,
+  kpTintFill,
+  kpTintOpacity,
+  KP_STALE_MS,
   lonLatToXY,
   normalizeLonDeg,
   passRowToLutRows,
   splitPolylineAtAntimeridian,
+  type KpBand,
   type LatLon,
 } from './groundWallMath';
 
@@ -282,5 +289,140 @@ describe('mccCoastlines registry', () => {
         expect(lat).toBeLessThanOrEqual(90);
       }
     }
+  });
+});
+
+// ─── C09 — Kp storm-watch overlay ───────────────────────────────────────────
+
+describe('kpBand (NOAA bands)', () => {
+  it('classifies the standard NOAA bands', () => {
+    expect(kpBand(0).band).toBe('QUIET');
+    expect(kpBand(2).band).toBe('QUIET');
+    expect(kpBand(3).band).toBe('UNSETTLED');
+    expect(kpBand(4).band).toBe('UNSETTLED');
+    expect(kpBand(5).band).toBe('STORM'); // G1 per NOAA
+    expect(kpBand(6).band).toBe('STORM'); // G2
+    expect(kpBand(7).band).toBe('SEVERE'); // G3
+    expect(kpBand(9).band).toBe('SEVERE'); // G5
+  });
+
+  it('handles boundary values 2.9 / 3.0 / 4.9 / 5.0 exactly', () => {
+    expect(kpBand(2.9).band).toBe('QUIET');
+    expect(kpBand(3.0).band).toBe('UNSETTLED');
+    expect(kpBand(4.9).band).toBe('UNSETTLED');
+    expect(kpBand(5.0).band).toBe('STORM');
+  });
+
+  it('treats null and non-finite values as UNKNOWN with a neutral label', () => {
+    expect(kpBand(null).band).toBe('UNKNOWN');
+    expect(kpBand(NaN).band).toBe('UNKNOWN');
+    expect(kpBand(Infinity).band).toBe('UNKNOWN');
+    expect(kpBand(null).label).not.toContain('QUIET');
+    expect(kpBand(5.3).label).toBe('STORM G1+');
+    expect(kpBand(8).label).toBe('SEVERE G3+');
+  });
+});
+
+describe('kpTintOpacity / kpTintFill', () => {
+  it('maps bands to a subtle opacity ramp capped at 0.18', () => {
+    expect(kpTintOpacity('QUIET')).toBe(0);
+    expect(kpTintOpacity('UNSETTLED')).toBe(0.06);
+    expect(kpTintOpacity('STORM')).toBe(0.12);
+    expect(kpTintOpacity('SEVERE')).toBe(0.18);
+    expect(kpTintOpacity('UNKNOWN')).toBe(0.04);
+    for (const band of ['QUIET', 'UNSETTLED', 'STORM', 'SEVERE', 'UNKNOWN'] as KpBand[]) {
+      expect(kpTintOpacity(band)).toBeLessThanOrEqual(0.18);
+    }
+  });
+
+  it('uses storm colours for storm bands and neutral for UNKNOWN', () => {
+    expect(kpTintFill('STORM')).toBe(kpTintFill('SEVERE'));
+    expect(kpTintFill('QUIET')).not.toBe(kpTintFill('STORM'));
+    expect(kpTintFill('UNKNOWN')).not.toBe(kpTintFill('STORM'));
+  });
+});
+
+describe('kpEffectiveBand staleness', () => {
+  const now = Date.UTC(2026, 8, 19, 12, 0, 0);
+
+  it('keeps a fresh reading live', () => {
+    const r = { kp: 5.3, timestampMs: now - 5 * 60_000, fetchedAtMs: now - 60_000 };
+    const eff = kpEffectiveBand(r, now);
+    expect(eff.stale).toBe(false);
+    expect(eff.noData).toBe(false);
+    expect(eff.band).toBe('STORM');
+    expect(eff.ageMs).toBe(5 * 60_000);
+  });
+
+  it('demotes a reading older than 30 min to UNKNOWN', () => {
+    const r = { kp: 5.3, timestampMs: now - (KP_STALE_MS + 1), fetchedAtMs: now - 60_000 };
+    const eff = kpEffectiveBand(r, now);
+    expect(eff.stale).toBe(true);
+    expect(eff.band).toBe('UNKNOWN');
+  });
+
+  it('treats exactly 30 min as stale (>= threshold)', () => {
+    const r = { kp: 2.1, timestampMs: now - KP_STALE_MS, fetchedAtMs: now };
+    expect(kpEffectiveBand(r, now).stale).toBe(true);
+  });
+
+  it('falls back to fetchedAtMs when the reading has no timestamp', () => {
+    const fresh = { kp: 1.7, timestampMs: null, fetchedAtMs: now - 60_000 };
+    const eff = kpEffectiveBand(fresh, now);
+    expect(eff.stale).toBe(false);
+    expect(eff.band).toBe('QUIET');
+
+    const old = { kp: 1.7, timestampMs: null, fetchedAtMs: now - KP_STALE_MS };
+    expect(kpEffectiveBand(old, now).stale).toBe(true);
+  });
+
+  it('is stale when neither timestamp exists, and UNKNOWN when kp is null', () => {
+    const noTimes = { kp: 4.2, timestampMs: null, fetchedAtMs: null };
+    expect(kpEffectiveBand(noTimes, now).stale).toBe(true);
+    expect(kpEffectiveBand(noTimes, now).band).toBe('UNKNOWN');
+
+    const noKp = { kp: null, timestampMs: now - 60_000, fetchedAtMs: now - 60_000 };
+    expect(kpEffectiveBand(noKp, now).noData).toBe(true);
+    expect(kpEffectiveBand(noKp, now).band).toBe('UNKNOWN');
+  });
+});
+
+describe('kpOverlayInfo composition', () => {
+  const now = Date.UTC(2026, 8, 19, 12, 0, 0);
+
+  it('exposes the live value and age for fresh data', () => {
+    const info = kpOverlayInfo({ kp: 5.3, timestampMs: now - 12 * 60_000, fetchedAtMs: now - 60_000 }, now);
+    expect(info.band).toBe('STORM');
+    expect(info.valueLabel).toBe('5.3');
+    expect(info.ageLabel).toBe('12m');
+    expect(info.stale).toBe(false);
+    expect(info.tintOpacity).toBe(0.12);
+  });
+
+  it('withholds the value when stale and reports the age', () => {
+    const info = kpOverlayInfo({ kp: 6.7, timestampMs: now - 45 * 60_000, fetchedAtMs: now - 60_000 }, now);
+    expect(info.stale).toBe(true);
+    expect(info.valueLabel).toBeNull();
+    expect(info.ageLabel).toBe('45m');
+    expect(info.band).toBe('UNKNOWN');
+    expect(info.tintOpacity).toBe(0.04);
+  });
+
+  it('reports NO DATA honestly when there is no reading at all', () => {
+    const info = kpOverlayInfo({ kp: null, timestampMs: null, fetchedAtMs: null }, now);
+    expect(info.noData).toBe(true);
+    expect(info.valueLabel).toBeNull();
+    expect(info.ageLabel).toBe('');
+    expect(info.band).toBe('UNKNOWN');
+  });
+
+  it('formats hours for very old data and "now" for sub-minute data', () => {
+    const hours = kpOverlayInfo({ kp: 3.3, timestampMs: now - 3 * 3_600_000, fetchedAtMs: now }, now);
+    expect(hours.ageLabel).toBe('3h');
+    expect(hours.stale).toBe(true);
+
+    const fresh = kpOverlayInfo({ kp: 3.3, timestampMs: now - 20_000, fetchedAtMs: now }, now);
+    expect(fresh.ageLabel).toBe('now');
+    expect(fresh.stale).toBe(false);
   });
 });
