@@ -134,14 +134,17 @@ software, and every run is measured and reviewed.
   seat-aware TCC console with gateway-routed uplinks.
   Fleet ledger: [`GRAND_FLEET.md`](GRAND_FLEET.md) (active) ·
   [`MCC_FLEET.md`](MCC_FLEET.md) (waves 1–6 archive).
-- Tests: web unit suite (vitest, 373/373 — historical, last verified 2026-09-17
-  via `npx vitest run`), server unit/integration suite (vitest, 173/173,
-  19 files, last verified 2026-09-17), Playwright E2E (5/5 — historical, earlier
-  2026-09-17 pass). CI workflow included (`.github/workflows/ci.yml`): typecheck,
-  tests, build,
-  dist-parity, bundle-budget and preload-set gates, a dataset-absent ML parity
-  check, an ONNX deployed-vs-parity digest check, and a docker-smoke job
-  (builds both image targets and probes `/api/health`).
+- Tests: web unit suite (vitest, 1,728 tests / 100 files — last verified
+  2026-09-21 via `npx vitest run`), server unit/integration suite (365 tests /
+  29 files, verified 2026-09-21), Playwright E2E (10 specs, chromium — runs as
+  a CI job with 1 retry). CI workflow (`.github/workflows/ci.yml`) runs:
+  app + test-project typecheck, oxlint, web/server unit suites, coverage
+  thresholds (lines 68 / branches 58), campaign YAML compile parity
+  (3-way, normalization-compared) plus JSON byte parity, build with
+  vault-doc snapshot copy + digest gate, dist-parity guard checks,
+  bundle-budget and preload-set gates, asset budgets, a dataset-absent ML
+  parity check, an ONNX deployed-vs-parity digest check, a docker-smoke job
+  (builds both image targets and probes `/api/health`), and Playwright E2E.
 - Docker Compose deployment (nginx-served web + Node server, optional Redis).
 
 ## Architecture

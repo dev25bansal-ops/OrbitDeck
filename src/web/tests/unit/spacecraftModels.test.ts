@@ -65,16 +65,16 @@ describe('D09: SPACECRAFT_MODELS registry', () => {
 
   it('TLE lines have correct format (69 chars, line 1 starts with "1 ")', () => {
     for (const sc of SPACECRAFT_MODELS) {
-      expect(sc.tleLine1.length).toBe(69);
-      expect(sc.tleLine2.length).toBe(69);
-      expect(sc.tleLine1.startsWith('1 ')).toBe(true);
-      expect(sc.tleLine2.startsWith('2 ')).toBe(true);
+      expect(sc.tleLine1!.length).toBe(69);
+      expect(sc.tleLine2!.length).toBe(69);
+      expect(sc.tleLine1!.startsWith('1 ')).toBe(true);
+      expect(sc.tleLine2!.startsWith('2 ')).toBe(true);
     }
   });
 
   it('TLE line 2 inclination matches model inclinationDeg (within 0.1 deg)', () => {
     for (const sc of SPACECRAFT_MODELS) {
-      const tleIncl = parseFloat(sc.tleLine2.substring(8, 16));
+      const tleIncl = parseFloat(sc.tleLine2!.substring(8, 16));
       expect(Math.abs(tleIncl - sc.inclinationDeg)).toBeLessThan(0.1);
     }
   });

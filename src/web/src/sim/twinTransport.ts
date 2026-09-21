@@ -92,7 +92,7 @@ export class WorkerDeadError extends Error {
  * `onDead(reason)` exactly once; the owning AutoTwinTransport then fails
  * over. Pending executeCommand RPCs are re-run against the fallback.
  */
-class WorkerClient implements TwinTransport {
+export class WorkerClient implements TwinTransport {
   readonly mode = 'worker' as const;
   readonly worker: Worker;
   private nextId = 1;

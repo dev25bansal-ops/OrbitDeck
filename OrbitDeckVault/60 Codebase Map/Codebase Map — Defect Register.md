@@ -126,10 +126,26 @@ Two findings this wave opened rather than closed:
 
 Wave-loop fixes this wave: a member-authored in-`src` test that imported node builtins broke `tsc -b` (build gate caught it — the gate worked); the D-28 walk moved to `tests/unit/` and CWD-anchored because vitest serves `import.meta.url` as a non-file URL. Two missions needed re-dispatch (one truncated mid-work, one never sent); both recovered cleanly — re-dispatch with "check git diff first" worked.
 
+## Wave 34 outcome (2026-09-21, lead-run) — the nine fake gates are real
+
+No member dispatch needed — every D-12…D-18 file is CI/lead territory. Gates after the wave: app tsc 0, **test-project tsc 0** (new), server tsc 0, lint 0 errors, web suite + coverage exit 0 at the new 68/58 floor, server 29 files / 365 tests, full build (prebuild vault copy + digest check + tsc -b + vite) 0.
+
+| id | verdict |
+|---|---|
+| D-12 | **FIXED.** `src/web/tsconfig.tests.json` covers `tests/**`, `playwright.config.ts` and all in-`src` test files; CI runs `tsc --noEmit -p tsconfig.tests.json`. First wiring surfaced **42 real type errors in 11 never-checked files**, including genuine drift (`FDIRScenario.scenario_id` had become `id` after D-28 — scenarioLibrary.test.ts was asserting a dead field). All 42 fixed without weakening an assertion. |
+| D-13 | **FIXED.** The authoritative gate is `campaignYamlParity.test.ts` — it compiles `src/campaigns/pslv-c59.yaml` and deep-compares normalized fields against BOTH JSON copies — and it runs in every CI vitest step. ci.yml's byte-compare is now documented as the fast backup gate, not the gate. |
+| D-14 | **FIXED.** `npm run test:coverage` runs in CI. The aspirational 70/60 never passed (measured 68.37 / 58.98), so the floor is now **68/58 with the measurement and rationale recorded in vite.config.ts** — a regression below it fails CI. |
+| D-15 | **FIXED.** New `web-e2e` CI job: `npm ci` → `playwright install --with-deps chromium` → `npm run e2e` (10 specs, vite dev auto-started by the config webServer, 1 worker, 1 CI retry, forbidOnly). README now claims what CI actually runs. |
+| D-16 | **FIXED.** `npm run lint` (oxlint) is a CI step. 0 errors today; 96 pre-existing warnings stay advisory and are counted in the step comment so the baseline is explicit. |
+| D-17 | **FIXED.** The dist-parity gate now requires TWO executable fragments in the built artifact — `safeSecretEqual(registrationSecret, TOKEN_REGISTRATION_SECRET)` and the `Privileged role issuance disabled` fail-closed branch — which comments alone cannot produce. Behavior (401/403 without the secret) was already pinned by `authNegative.test.ts` in the same job. |
+| D-18 | **FIXED.** `copy-vault-docs.mjs` hard-fails (exit 1) on ANY missing/renamed vault doc instead of warning-and-exit-0, writes a sha256 digest manifest per doc, and supports `--check` which re-hashes the vault sources against the manifest. CI runs the full `npm run build` (prebuild copy) followed by `--check`. |
+
+Also landed this wave: the **D-48 diagnosis** (data-path trace, ranked) — the strips' x-axis is `state.timestamp` (`Date.now()`-per-tick, "display metadata only"), nothing reconciles it to the mission clock, and `restoreCheckpoint` / `handleSeek` / `requestSnapshot`-without-`update()` resurrect stale timestamps; with flat y-values (K-INDEX seeded 1.0, GLOBAL HEALTH pinned by the startup fault) a pinned timestamp freezes all four heads. Candidate 2 is the IntersectionObserver gate stopping the rAF loop after the mount paint. Instrument before touching render code: exported pure `headX(newestT, clock, windowS, widthPx)` + unit test, then a head-band-only Playwright hash across consecutive 1 Hz frames. Premises: `physicsEngine.ts:653,690` (live clocks), `twinStore.ts:656-663` (seek), `physics.worker.ts:100-110`, `twinTransport.ts:365-367` (push without update), `StripChart.tsx:260-275` (IO gate).
+
 ## Notes on scope
 
 No new defects were invented for this register; every row came out of a full-file read and the seven VERIFIED rows were re-checked in the source. Not listed here but real: the doc-accuracy rot, which is a different class of problem and gets its own note — [[Codebase Map — Doc Accuracy Register]]. Several items are already tracked as fleet tickets; the mapping to those IDs is in [[Codebase Map — Governance And Fleet]] §5.
 
-**Still to decide first:** D-03/D-04 (the credential-trust pair, genuinely architectural — needs a product decision), D-48 (console strips do not advance) before anything touching strip rendering or D-36, and the remaining `server.ts` lead-only rows (D-19 through D-23: limiter-prune guard, journal key caps, caches/pools, federated store persistence, sync-IO endpoints) for a lead wave; Wave 34 is the CI-gate wave (D-12…D-18).
+**Still to decide first:** D-03/D-04 (the credential-trust pair, genuinely architectural — needs a product decision), D-48 (console strips do not advance — diagnosis recorded in the Wave 34 outcome, instrument before touching render code), and the remaining `server.ts` lead-only rows D-19…D-23 (limiter-prune guard, journal key caps, caches/pools, federated store persistence, sync-IO endpoints).
 
 Related: [[Codebase Map — Server Gateway]] §4, [[Codebase Map — Data, Twin And ML]] §6, [[Codebase Map — Testing And Gates]] §3 §6.

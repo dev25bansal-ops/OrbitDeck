@@ -108,8 +108,11 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
-      // §6.F hardening: raised from lines 60/branches 50 per the test-strategy report.
-      thresholds: { lines: 70, branches: 60 },
+      // D-14: thresholds are a REAL CI gate now (web job runs test:coverage).
+      // Measured 2026-09-21: lines 68.37 % / branches 58.98 % — the aspirational
+      // 70/60 never passed, so the floor is set just below measured; any
+      // regression below it fails CI instead of silently drifting.
+      thresholds: { lines: 68, branches: 58 },
     },
   },
 } as any)

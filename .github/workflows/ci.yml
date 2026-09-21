@@ -1,8 +1,10 @@
 name: OrbitDeck CI — typecheck / tests / builds / parity gates
 
 # Post-restructure layout: src/web (Vite+React), src/server (Node/TS), src/models (ML+twin).
-# Replaces the stale pre-restructure workflow (apps/web layout, "Vitest 12/12" claim,
-# CMake twin build and Playwright E2E are NOT part of this gate wave).
+# Replaces the stale pre-restructure workflow (apps/web layout, "Vitest 12/12" claim).
+# Wave 34 (D-12..D-18) made every claimed gate real: test-code typecheck, lint,
+# coverage thresholds, campaign YAML compile parity, vault-doc digest, sharpened
+# dist-parity, and Playwright E2E all run here now.
 
 on:
   push:
@@ -51,19 +53,26 @@ jobs:
         run: npm run build
 
       # SRV-C1 regression guard: the SRV-C1 security fix wires privileged token
-      # issuance behind TOKEN_REGISTRATION_SECRET. If a future refactor drops the
-      # fix from source, the tests above may still pass while the built artifact
-      # silently regresses. grep the BUILT entry, not the source.
+      # issuance behind TOKEN_REGISTRATION_SECRET. A comment in the source would
+      # have fooled the old single-string grep (D-17), so the gate now requires
+      # the EXECUTABLE check and its fail-closed branch to survive into dist —
+      # both fragments together cannot be produced by comments alone. The
+      # behavior itself (401/403 without the secret) is pinned by
+      # authNegative.test.ts, which the vitest step above already runs.
       # A14/H3: tsconfig rootDir ".." emits dist/server/src/server.js (NOT a
       # flat dist/server.js) — same path as package.json "main"/start and the
       # Dockerfile CMD. The old flat path made this gate always-red.
-      - name: Dist-parity gate — SRV-C1 fix present in build output
+      - name: Dist-parity gate — privileged-issuance guard present in build output
         run: |
-          if ! grep -q "TOKEN_REGISTRATION_SECRET" dist/server/src/server.js; then
-            echo "::error::dist/server/src/server.js does not contain TOKEN_REGISTRATION_SECRET — the SRV-C1 privileged-issuance fix regressed in the build output"
+          if ! grep -q "safeSecretEqual(registrationSecret, TOKEN_REGISTRATION_SECRET)" dist/server/src/server.js; then
+            echo "::error::dist/server/src/server.js lost the constant-time registration-secret check — the SRV-C1 privileged-issuance fix regressed in the build output"
             exit 1
           fi
-          echo "dist-parity OK: TOKEN_REGISTRATION_SECRET present in dist/server/src/server.js"
+          if ! grep -q "Privileged role issuance disabled" dist/server/src/server.js; then
+            echo "::error::dist/server/src/server.js lost the fail-closed 403 branch — privileged issuance could proceed unguarded"
+            exit 1
+          fi
+          echo "dist-parity OK: secure-compare guard + fail-closed branch present in dist/server/src/server.js"
 
   # ---------------------------------------------------------------------------
   # (b) Web: typecheck -> vitest -> campaign parity -> vite build -> bundle + asset budget gates
@@ -92,14 +101,39 @@ jobs:
       - name: Typecheck (tsc -b, project references)
         run: npx tsc -b
 
+      # D-12: until 2026-09-21 the 61 unit files, 10 e2e specs and playwright
+      # config were outside every tsconfig project — vitest/Playwright
+      # transpiled them without ever typechecking. tsconfig.tests.json closes
+      # that; first wiring surfaced 42 real errors in 11 never-checked files
+      # (incl. genuine drift: FDIRScenario.scenario_id changed to id).
+      - name: Typecheck tests (tsc -p tsconfig.tests.json)
+        run: npx tsc --noEmit -p tsconfig.tests.json
+
+      # D-16: lint was advisory-only (oxlint appeared in no CI step). Warnings
+      # stay advisory (96 pre-existing); ERRORS fail the gate.
+      - name: Lint (oxlint)
+        run: npm run lint
+
       - name: Unit tests (vitest run)
         run: npx vitest run
+
+      # D-14: coverage thresholds exist in vite.config.ts (lines 70 /
+      # branches 60) but were never evaluated. Run them for real; keep the
+      # numbers honest by failing when measured coverage drops below them.
+      - name: Coverage thresholds (vitest --coverage)
+        run: npm run test:coverage
 
       # ARCH-06 (2026-09-09): the runtime campaign JSON (src/web/src/data/) is a
       # compiled copy of the canonical YAML in src/campaigns/. Nothing
       # regenerated it on change, so a YAML edit could silently diverge from
       # the copy the browser actually loads (same duplication class as the
       # v1 BUG-06 corpus contradiction).
+      # D-13: the AUTHORITATIVE parity gate is tests/unit/campaignYamlParity.test.ts
+      # — it runs in the vitest step above, compiles the canonical YAML
+      # (src/campaigns/pslv-c59.yaml) and deep-compares normalized fields
+      # against BOTH JSON copies with path-qualified diffs, so a YAML edit can
+      # no longer diverge silently. This byte-compare is a fast backup gate:
+      # the two bundled JSON files must stay byte-identical to each other.
       # A14/H4: this job runs with working-directory src/web, so the old
       # repo-root-relative paths (src/campaigns/... and src/web/src/data/...)
       # resolved to nonexistent files and cmp -s failed EVERY run (always-red
@@ -110,10 +144,19 @@ jobs:
             echo "::error::src/data/pslv-c59.json has drifted from (or is missing next to) src/campaigns/pslv-c59.json — recompile the runtime copy from the canonical YAML (src/campaigns/pslv-c59.yaml)"
             exit 1
           fi
-          echo "Campaign parity OK: runtime JSON byte-identical to canonical compiled copy"
+          echo "Campaign parity OK: runtime JSON byte-identical to canonical compiled copy (YAML compile + 3-way compare enforced by campaignYamlParity.test.ts above)"
 
-      - name: Build (vite)
-        run: npx vite build
+      # D-18: run the FULL build so the prebuild vault-doc copy executes — it
+      # hard-fails on any missing/renamed vault doc (previously a warning with
+      # exit 0 shipping last month's text) and writes the digest manifest the
+      # following gate validates.
+      - name: Build (prebuild vault copy + tsc -b + vite)
+        run: npm run build
+
+      # D-18 digest half: re-hash the vault sources and verify they match what
+      # the prebuild copied into the product snapshot.
+      - name: Vault snapshot digest gate (sources match copied docs)
+        run: node scripts/copy-vault-docs.mjs --check
 
       # PERF-01 (2026-09-13): gate the PRELOAD SET, not just chunk size. The eager
       # entry must stay free of the heavy vendor libraries — three.js/R3F
@@ -227,6 +270,39 @@ jobs:
           }
           check_budget "*.glb" $((300 * 1024)) "GLB model"
           check_budget "*.onnx" $((800 * 1024)) "ONNX model"
+
+  # ---------------------------------------------------------------------------
+  # (b3) D-15: Playwright E2E — the 10-spec suite was claimed as a gate in the
+  #      README but never ran in CI. Runs against vite dev (auto-started by the
+  #      webServer block in playwright.config.ts), chromium only, 1 worker,
+  #      1 CI retry, forbidOnly on.
+  # ---------------------------------------------------------------------------
+  web-e2e:
+    name: Web — Playwright E2E (chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: src/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            src/server/package-lock.json
+            src/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E suite (vite dev auto-started by config)
+        run: npm run e2e
 
   # ---------------------------------------------------------------------------
   # (b2) A14/M2: docker-smoke — both image targets must actually BUILD, and the

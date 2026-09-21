@@ -22,6 +22,7 @@ export class OrbitPropagator {
     if (!this.satrec) return null;
 
     const positionAndVelocity = satellite.propagate(this.satrec, date);
+    if (!positionAndVelocity || typeof positionAndVelocity === 'boolean') return null;
     const positionEci = positionAndVelocity.position;
     const velocityEci = positionAndVelocity.velocity;
 

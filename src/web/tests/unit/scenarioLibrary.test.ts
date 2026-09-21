@@ -27,20 +27,20 @@ describe('D26: SCENARIO_LIBRARY registry', () => {
   it('every scenario has a valid subsystem', () => {
     const validSubsystems = ['adcs', 'eps', 'propulsion', 'thermal', 'comms'];
     for (const s of SCENARIO_LIBRARY) {
-      expect(validSubsystems, `${s.scenario_id} bad subsystem`).toContain(s.subsystem);
+      expect(validSubsystems, `${s.id} bad subsystem`).toContain(s.subsystem);
     }
   });
 
   it('every scenario has a valid difficulty', () => {
     const validDifficulties = ['Standard', 'Elevated', 'Critical'];
     for (const s of SCENARIO_LIBRARY) {
-      expect(validDifficulties, `${s.scenario_id} bad difficulty`).toContain(s.difficulty);
+      expect(validDifficulties, `${s.id} bad difficulty`).toContain(s.difficulty);
     }
   });
 
   it('every scenario has at least 3 steps', () => {
     for (const s of SCENARIO_LIBRARY) {
-      expect(s.steps.length, `${s.scenario_id} too few steps`).toBeGreaterThanOrEqual(3);
+      expect(s.steps.length, `${s.id} too few steps`).toBeGreaterThanOrEqual(3);
     }
   });
 
@@ -59,10 +59,10 @@ describe('D26: SCENARIO_LIBRARY registry', () => {
   it('every step has required fields (id, phase, label, description)', () => {
     for (const s of SCENARIO_LIBRARY) {
       for (const step of s.steps) {
-        expect(step.id, `${s.scenario_id} step missing id`).toBeTruthy();
-        expect(step.phase, `${s.scenario_id} step missing phase`).toBeTruthy();
-        expect(step.label, `${s.scenario_id} step missing label`).toBeTruthy();
-        expect(step.description, `${s.scenario_id} step missing description`).toBeTruthy();
+        expect(step.id, `${s.id} step missing id`).toBeTruthy();
+        expect(step.phase, `${s.id} step missing phase`).toBeTruthy();
+        expect(step.label, `${s.id} step missing label`).toBeTruthy();
+        expect(step.description, `${s.id} step missing description`).toBeTruthy();
       }
     }
   });
@@ -71,7 +71,7 @@ describe('D26: SCENARIO_LIBRARY registry', () => {
     const validPhases = ['detect', 'isolate', 'recover', 'verify'];
     for (const s of SCENARIO_LIBRARY) {
       for (const step of s.steps) {
-        expect(validPhases, `${s.scenario_id}/${step.id} bad phase`).toContain(step.phase);
+        expect(validPhases, `${s.id}/${step.id} bad phase`).toContain(step.phase);
       }
     }
   });
@@ -79,8 +79,8 @@ describe('D26: SCENARIO_LIBRARY registry', () => {
   it('every step has an id and a label', () => {
     for (const s of SCENARIO_LIBRARY) {
       for (const step of s.steps) {
-        expect(step.id, `${s.scenario_id}/${step.id}`).toBeTruthy();
-        expect(step.label, `${s.scenario_id}/${step.id}`).toBeTruthy();
+        expect(step.id, `${s.id}/${step.id}`).toBeTruthy();
+        expect(step.label, `${s.id}/${step.id}`).toBeTruthy();
       }
     }
   });

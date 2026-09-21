@@ -16,7 +16,7 @@ import { showToast } from '../../src/utils/toast';
 describe('D15: isSupported', () => {
   beforeEach(() => {
     // Reset navigator.xr
-    delete (navigator as Record<string, unknown>).xr;
+    delete (navigator as unknown as Record<string, unknown>).xr;
   });
 
   it('returns false when navigator.xr is absent', async () => {
@@ -24,21 +24,21 @@ describe('D15: isSupported', () => {
   });
 
   it('returns true when immersive-ar is supported', async () => {
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
     };
     expect(await webxrManager.isSupported()).toBe(true);
   });
 
   it('returns false when immersive-ar is not supported', async () => {
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(false),
     };
     expect(await webxrManager.isSupported()).toBe(false);
   });
 
   it('returns false when isSessionSupported throws', async () => {
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockRejectedValue(new Error('XR error')),
     };
     expect(await webxrManager.isSupported()).toBe(false);
@@ -66,7 +66,7 @@ describe('D15: enterAR', () => {
   });
 
   it('shows warning toast when navigator.xr is absent', async () => {
-    delete (navigator as Record<string, unknown>).xr;
+    delete (navigator as unknown as Record<string, unknown>).xr;
     await webxrManager.enterAR([]);
     expect(showToast).toHaveBeenCalledWith(
       expect.stringContaining('WebXR not supported'),
@@ -75,7 +75,7 @@ describe('D15: enterAR', () => {
   });
 
   it('shows warning toast when immersive-ar is not supported', async () => {
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(false),
       requestSession: vi.fn(),
     };
@@ -88,7 +88,7 @@ describe('D15: enterAR', () => {
 
   it('requests session with correct features when supported', async () => {
     const requestSession = vi.fn().mockResolvedValue(mockSession);
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession,
     };
@@ -103,7 +103,7 @@ describe('D15: enterAR', () => {
 
   it('notifies session change on successful entry', async () => {
     const requestSession = vi.fn().mockResolvedValue(mockSession);
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession,
     };
@@ -114,7 +114,7 @@ describe('D15: enterAR', () => {
 
   it('shows info toast when starting AR', async () => {
     const requestSession = vi.fn().mockResolvedValue(mockSession);
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession,
     };
@@ -126,7 +126,7 @@ describe('D15: enterAR', () => {
   });
 
   it('shows error toast when requestSession fails', async () => {
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession: vi.fn().mockRejectedValue(new Error('Permission denied')),
     };
@@ -151,7 +151,7 @@ describe('D15: exitAR', () => {
       renderState: { framebuffer: {} },
       gl: null,
     };
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession: vi.fn().mockResolvedValue(mockSession),
     };
@@ -178,7 +178,7 @@ describe('D15: thermal overlay', () => {
       renderState: { framebuffer: {} },
       gl: null,
     };
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession: vi.fn().mockResolvedValue(mockSession),
     };
@@ -201,7 +201,7 @@ describe('D15: thermal overlay', () => {
       renderState: { framebuffer: {} },
       gl: null,
     };
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession: vi.fn().mockResolvedValue(mockSession),
     };
@@ -241,7 +241,7 @@ describe('D15: session end cleanup', () => {
       renderState: { framebuffer: {} },
       gl: null,
     };
-    (navigator as Record<string, unknown>).xr = {
+    (navigator as unknown as Record<string, unknown>).xr = {
       isSessionSupported: vi.fn().mockResolvedValue(true),
       requestSession: vi.fn().mockResolvedValue(mockSession),
     };

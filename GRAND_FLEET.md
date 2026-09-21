@@ -138,6 +138,19 @@ Loop lessons, third wave running:
    (D-26 server adoption lines, D-49 route swap, D-45's out-of-scope sync
    rerun flagged rather than "fixed"). Escalation culture held again.
 
+## Wave 34 (lead-run, 2026-09-21) — the nine fake CI gates are real
+
+Every D-12…D-18 file is CI/lead territory, so this wave ran lead-only (no
+dispatch). Outcomes per row in the register's "Wave 34 outcome" table. The
+standout: wiring `tsconfig.tests.json` unearthed **42 real type errors in 11
+never-checked files**, including genuine drift (a test suite asserting the
+pre-D-28 `FDIRScenario.scenario_id` field — the kind of rot only a typechecker
+on test code can see). Coverage thresholds 70/60 never passed reality
+(68.37/58.98 measured), so the floors are now 68/58 and enforced. Playwright
+E2E is a real job. The D-48 diagnosis (ranked root causes + instrument plan)
+is also recorded in the register this wave; strips stay untouched until the
+instrument can see the pen move.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -828,3 +841,15 @@ Progress: 62/200 dispatched → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A1
   web suite was re-run three times total: fixed, relocated, and final). 21
   rows closed; D-03/D-04 (credential-trust) remain explicitly unresolvable
   without a product decision, and D-48 stays on the lead desk.
+- Wave 34 (2026-09-21, lead-run, CI-gate realism, D-12…D-18): app `tsc -b`
+  exit 0 · **NEW test-project `tsc --noEmit -p tsconfig.tests.json` exit 0
+  (42 real errors in 11 test files fixed first — incl. asserts on the
+  pre-D-28 `scenario_id` field)** · server `tsc --noEmit` exit 0 · `npm run
+  lint` 0 errors (96 advisory warnings) · **web vitest `--coverage` exit 0 at
+  the new honest 68/58 floor (was 70/60, measured 68.37/58.98)** · server
+  vitest 29 files / 365 tests exit 0 (45.3 s) · `npm run build` exit 0 with
+  the D-18 prebuild (hard-fail copy + digest manifest + `--check` OK 5/5).
+  ci.yml gained: test typecheck, lint, coverage, sharpened dist-parity
+  (two executable fragments), vault digest gate, and the `web-e2e` job
+  (10 Playwright specs, chromium). README gate claims now match reality.
+  GREEN. 18 files changed (14 code/config/test penal-fixes, 4 infra).

@@ -122,7 +122,7 @@ describe('createEchoPool — disposal (D-35)', () => {
     const pool = createEchoPool();
     const geometry = pool.meshes[0].geometry as THREE.BufferGeometry;
     const geoSpy = vi.spyOn(geometry, 'dispose');
-    const matSpies = pool.meshes.map((m) => vi.spyOn(m.material, 'dispose'));
+    const matSpies = pool.meshes.map((m) => vi.spyOn(m.material as THREE.Material, 'dispose'));
 
     pool.dispose();
     expect(geoSpy).toHaveBeenCalledTimes(1);

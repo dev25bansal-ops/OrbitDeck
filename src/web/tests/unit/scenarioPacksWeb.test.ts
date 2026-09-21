@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { FDIRScenario, SatelliteState } from '../../src/types/satellite';
 // The pack service imports apiAuth (which mints on demand); stub fetch for both.
 const realFetch = global.fetch;
 function stubFetch(handler: (url: string, init?: RequestInit) => { status: number; body: unknown }): void {
@@ -190,8 +191,7 @@ describe('ENH-06: apiAuth proactive refresh', () => {
 // Referenced so the type import is exercised (pack scenarios compile against it).
 describe('ENH-04: type contract', () => {
   it('FDIRScenario carries the optional packId field', async () => {
-    const mod = await import('../../src/types/satellite');
-    const scenario: mod.FDIRScenario = {
+    const scenario: FDIRScenario = {
       id: 'SCN-TEST-01', code: 'T-01', title: 'T', subsystem: 'adcs' as never,
       difficulty: 'Standard', summary: 's', historicalAnalog: 'a', triggerTimeSeconds: 0,
       steps: [], successCriteria: [], recommendedTelemetryLookups: [],
@@ -201,7 +201,7 @@ describe('ENH-04: type contract', () => {
     // SatelliteState import keeps the shared stub typing honest: the type is
     // referencable and structurally used by the scenario/pack compile above.
     const _stateShape: Pick<
-      mod.SatelliteState,
+      SatelliteState,
       'missionTimeSeconds' | 'globalHealth' | 'timestamp'
     > = { missionTimeSeconds: 0, globalHealth: 100, timestamp: 0 };
     expect(typeof _stateShape.missionTimeSeconds).toBe('number');

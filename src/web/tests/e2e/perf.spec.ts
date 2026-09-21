@@ -58,7 +58,7 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
   expect(stats!.quality.tier).toBeGreaterThanOrEqual(0);
   expect(['safe', 'reduced', 'full']).toContain(stats!.quality.label);
   // CI runs on SwiftShader → tier 0 ("safe"). Local hardware → tier 2.
-  if (stats.quality.source === 'probe') {
+  if (stats!.quality.source === 'probe') {
     // Only assert the strict mapping for probe-sourced tiers; overrides
     // (?quality=) may legitimately differ.
     // (No hard assert here — the renderer string is environment-dependent.
@@ -66,7 +66,7 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
   }
 
   // 2. The frame loop is alive and publishing (stats updated within 5 s).
-  const first = stats.updatedAt;
+  const first = stats!.updatedAt;
   await page.waitForTimeout(2500);
   const stats2 = await page.evaluate(() => window.__orbitdeckPerf);
   expect(stats2).not.toBeNull();
@@ -92,7 +92,7 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
   const warm = await page.evaluate(() => window.__orbitdeckPerf);
   expect(warm).not.toBeNull();
   console.log(
-    `[frame budget] fps=${warm!.fps.toFixed(1)} p50=${warm!.p50Ms.toFixed(1)}ms p95=${warm!.p95Ms.toFixed(1)}ms max=${warm!.maxMs.toFixed(0)}ms calls=${warm!.drawCalls} tris=${warm!.triangles} tier=${stats.quality.label}(${stats.quality.source})`
+    `[frame budget] fps=${warm!.fps.toFixed(1)} p50=${warm!.p50Ms.toFixed(1)}ms p95=${warm!.p95Ms.toFixed(1)}ms max=${warm!.maxMs.toFixed(0)}ms calls=${warm!.drawCalls} tris=${warm!.triangles} tier=${stats!.quality.label}(${stats!.quality.source})`
   );
   await test.info().attach('frame-budget', {
     body: JSON.stringify(warm, null, 2),

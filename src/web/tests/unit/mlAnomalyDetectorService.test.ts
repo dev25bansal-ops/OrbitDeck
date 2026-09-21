@@ -558,7 +558,7 @@ describe('WorkerCallBookkeeper message protocol (PERF-02)', () => {
       expect(req.requests).toEqual([{ modelUrl: MODEL_URL, features: new Float32Array([1, 2, 3]) }]);
       expect(bk.pendingCount).toBe(1);
 
-      const expected = { type: 'batchResult', id: 1, results: [{ ok: true, outputs: { label: { data: [1] } } }] } as const;
+      const expected = { type: 'batchResult' as const, id: 1, results: [{ ok: true as const, outputs: { label: { data: [1] } } }] };
       const assertion = expect(promise).resolves.toEqual(expected);
       expect(bk.handleResponse({ ...expected })).toBe(true);
       expect(bk.pendingCount).toBe(0);
