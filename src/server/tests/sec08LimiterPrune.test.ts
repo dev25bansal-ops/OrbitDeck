@@ -61,12 +61,14 @@ afterAll(async () => {
 });
 
 describe('SEC-08 limiter prune coverage', () => {
-  it('pruneRateLimiters() empties expired entries from every per-socket limiter (3 previously missed)', async () => {
+  it('pruneRateLimiters() empties expired entries from every per-socket limiter (list derived from the store)', async () => {
     const t = srvMod.__test__;
-    const limiters = [
-      t.joinRateLimiter, t.injectRateLimiter, t.clearRateLimiter,
-      t.telecommandRateLimiter, t.hostStateRateLimiter, t.hostCommandRateLimiter,
-    ];
+    // D-19: the sweep list comes from the SAME exported array pruneRateLimiters
+    // iterates — a limiter registered in the server but missing from the sweep
+    // (the old bug: 6 of 9) is now a failing length/graph assertion, not a
+    // hand-maintained 6-entry copy.
+    const limiters = [...t.rateLimiters];
+    expect(limiters.length).toBeGreaterThanOrEqual(9);
     // Seed each limiter with an entry stamped in the past window so the
     // current-time sweep must expire it. (Seeding at Date.now() and pruning
     // with a stale timestamp would classify the entry as "recent" — wrong

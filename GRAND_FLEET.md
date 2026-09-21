@@ -151,6 +151,15 @@ E2E is a real job. The D-48 diagnosis (ranked root causes + instrument plan)
 is also recorded in the register this wave; strips stay untouched until the
 instrument can see the pen move.
 
+## Wave 35 (lead-run, 2026-09-21) — the last five lead-only server rows
+
+D-19…D-23 all live in `server.ts`. Outcomes per row in the register's
+"Wave 35 outcome" table: derived limiter sweep list, journal payload caps at
+the schema AND the shrinker, FIFO caps on the two uncapped maps, quota derived
+from the store (side-map deleted), shutdown closing pg/Redis, federated
+weights persisted with boot hydration, and the anonymous telemetry endpoints
+cached. Server gates: tsc 0, 31 files / 371 tests (+2 files / +6 tests).
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -841,6 +850,15 @@ Progress: 62/200 dispatched → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A1
   web suite was re-run three times total: fixed, relocated, and final). 21
   rows closed; D-03/D-04 (credential-trust) remain explicitly unresolvable
   without a product decision, and D-48 stays on the lead desk.
+- Wave 35 (2026-09-21, lead-run, D-19…D-23, server-only): server `tsc
+  --noEmit` exit 0 · server vitest exit 0 **31 files / 371 tests** (baseline
+  29/365 → **+2 files / +6 tests**, zero regressions) · web untouched (no web
+  source or config change this wave, so the web gates are not restated).
+  GREEN. Closed: limiter-sweep list derived from the store (sec08 iterates the
+  same array), journal param key/total caps at schema + shrinker, FIFO caps on
+  closedRoundReceipts + esaAdbIndexCache, quota derived from the store,
+  shutdown closes pg/Redis, federated store persisted + hydrated, telemetry
+  endpoints cached (telemanom slice TTL, ESA zip listings, ml models dir).
 - Wave 34 (2026-09-21, lead-run, CI-gate realism, D-12…D-18): app `tsc -b`
   exit 0 · **NEW test-project `tsc --noEmit -p tsconfig.tests.json` exit 0
   (42 real errors in 11 test files fixed first — incl. asserts on the

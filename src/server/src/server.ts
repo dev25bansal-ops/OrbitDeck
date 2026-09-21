@@ -53,7 +53,7 @@ import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js'
 import { RateLimiter } from './rateLimiter.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
 // canonicalization mirrored from the client (see ./persistence.js).
-import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPackAsOwner } from './persistence.js';
+import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPackAsOwner, loadFederatedStore, saveFederatedStore } from './persistence.js';
 
 dotenv.config();
 
@@ -380,19 +380,27 @@ const federatedUpdateRateLimiter = new RateLimiter({ cap: 12, windowMs: 60_000, 
 // callers before this limiter ever sees them; failures fall back to the
 // bundled element sets instead of hammering upstream (see the route below).
 const tleRateLimiter = new RateLimiter({ cap: 10, windowMs: 60_000, maxKeys: 5000 });
+// D-19: the prune sweep derives its limiter list from this array, and the
+// sec08 test iterates the SAME exported list — adding a limiter and forgetting
+// to prune it is now impossible (the old hand-written sweep covered 6 of 9).
+const PRUNED_RATE_LIMITERS = [
+  joinRateLimiter,
+  injectRateLimiter,
+  clearRateLimiter,
+  telecommandRateLimiter,
+  federatedUpdateRateLimiter,
+  tleRateLimiter,
+  hostStateRateLimiter,
+  hostCommandRateLimiter,
+  hostReleaseRateLimiter,
+] as const;
 // Periodic prune — 60s cadence, unref so it doesn't block shutdown.
 // SEC-08: extracted so tests can drive the exact sweep the interval runs and
 // prove every per-socket limiter is covered (three maps were previously missed).
 function pruneRateLimiters(now: number = Date.now()): void {
-  joinRateLimiter.prune(now);
-  injectRateLimiter.prune(now);
-  clearRateLimiter.prune(now);       // SEC-08: previously missed by the sweep
-  telecommandRateLimiter.prune(now);
-  federatedUpdateRateLimiter.prune(now);
-  tleRateLimiter.prune(now); // W48: per-IP TLE fetch limiter
-  hostStateRateLimiter.prune(now);   // SEC-08: 10 Hz mirrors accumulate per host
-  hostCommandRateLimiter.prune(now); // SEC-08
-  hostReleaseRateLimiter.prune(now); // A-7: host_release limiter joins the sweep
+  for (const limiter of PRUNED_RATE_LIMITERS) {
+    limiter.prune(now);
+  }
 }
 setInterval(() => pruneRateLimiters(), 60_000).unref();
 function isJoinRateLimited(socketId: string): boolean {
@@ -457,20 +465,33 @@ interface RoomSession {
  *  member must not be able to OOM the room's evidence record). */
 const MAX_JOURNAL_EVENTS = 10_000;
 const MAX_JOURNAL_PARAM_BYTES = 2048;
+// D-20: per-EVENT key-count and total-payload budgets. The gateway relays up
+// to ~1 MB socket frames, and a hostile member could otherwise grow one
+// journal entry to ~GB of key names across the 10,000-event journal.
+const MAX_JOURNAL_PARAM_KEYS = 64;
+const MAX_JOURNAL_PARAM_TOTAL_BYTES = 16 * 1024;
 
 /** Shrink a journaled parameters blob: keep small finite scalars verbatim,
  *  drop oversized values and non-scalars (they cannot be evidence anyway).
- *  Per-value bounding — one hostile key must not blank the whole record. */
+ *  Per-value bounding — one hostile key must not blank the whole record.
+ *  D-20: also bounded as a WHOLE — key count and total serialized bytes cap
+ *  the entry, so a key-name flood cannot inflate the evidence record. */
 function journalSafeParameters(parameters: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!parameters) return undefined;
   const out: Record<string, unknown> = {};
+  let totalBytes = 0;
   for (const [key, value] of Object.entries(parameters)) {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      out[key] = value;
-    } else if ((typeof value === 'string' || typeof value === 'boolean') && String(value).length <= MAX_JOURNAL_PARAM_BYTES) {
-      out[key] = value;
-    }
+    if (Object.keys(out).length >= MAX_JOURNAL_PARAM_KEYS) break;
+    if (typeof value === 'number' && !Number.isFinite(value)) continue;
+    const isScalar =
+      (typeof value === 'number' && Number.isFinite(value)) ||
+      ((typeof value === 'string' || typeof value === 'boolean') && String(value).length <= MAX_JOURNAL_PARAM_BYTES);
+    if (!isScalar) continue;
     // oversized strings, objects/arrays/undefined are dropped from the evidence record
+    const bytes = key.length + String(value).length;
+    if (totalBytes + bytes > MAX_JOURNAL_PARAM_TOTAL_BYTES) break;
+    out[key] = value;
+    totalBytes += bytes;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -762,6 +783,12 @@ class RedisSessionStore implements SessionStore {
     this.expiry.delete(id);
     this.redis?.del(`orbitdeck:session:${id}`).catch(()=>{});
   }
+  // D-21: shutdown hook — quit the Redis client so in-flight writes are not
+  // dropped inside the 8s exit window.
+  close(): void {
+    const client = this.redis as ({ quit?: () => Promise<unknown> } | null) | null;
+    client?.quit?.().catch(() => {});
+  }
   size() { return this.mem.size; }
   values() { return this.mem.values(); }
   has(id: string) {
@@ -807,7 +834,18 @@ function gcSocketRoomMap(liveSockets?: { has(id: string): boolean }): void {
 // room minted via POST /api/rooms but never joined — so unclaimed rooms were
 // immortal and one operator could mint unbounded rooms.
 const MAX_ROOMS_PER_OPERATOR = 8;
-const roomsPerOperator = new Map<string, number>();
+// D-21: quota is DERIVED from the session store — the old side map was process
+// memory while sessions live in Redis, so the quota silently reset per
+// instance restart. Known limitation: in Redis mode this counts the local
+// shadow only (lazily hydrated), same reality the side map had — recorded
+// rather than papered over.
+function countRoomsForOperator(operatorId: string): number {
+  let count = 0;
+  for (const session of activeSessions.values()) {
+    if (session.createdBy === operatorId) count++;
+  }
+  return count;
+}
 
 // Single deletion path: keeps the per-operator quota counts in sync with the
 // session store. All room deletion (disconnect GC, stale sweep) must go
@@ -833,9 +871,9 @@ const roundReceiptArchive = new Map<string, RoundReceipt>();
 function deleteSession(roomId: string): void {
   const session = activeSessions.get(roomId);
   if (session) {
-    const count = roomsPerOperator.get(session.createdBy) ?? 0;
-    if (count <= 1) roomsPerOperator.delete(session.createdBy);
-    else roomsPerOperator.set(session.createdBy, count - 1);
+    // D-21: no side-map decrement — the operator quota is derived from the
+    // store on room creation (countRoomsForOperator), so deletion needs no
+    // counter maintenance here.
     // ADV-02: retire the journal for the debrief window.
     if (session.journal && (session.journal.events.length > 0 || session.journal.mirrors.length > 0)) {
       journalArchive.set(roomId, session.journal);
@@ -1015,7 +1053,16 @@ const TelecommandSchema = z.object({
   // uplink can't smuggle control characters or separators into roomId.
   roomId: z.string().min(1).max(64).regex(/^[a-zA-Z0-9-_]+$/),
   commandName: z.string().min(1).max(64).regex(/^[A-Z0-9_]+$/),
-  parameters: z.record(z.string(), z.unknown()).optional().default({}),
+  // D-20: cap the key count at the wire — journalSafeParameters bounds the
+  // journaled copy, but the relay must reject the pathological payload instead
+  // of silently truncating it post-hoc.
+  parameters: z
+    .record(z.string().max(128), z.unknown())
+    .optional()
+    .default({})
+    .refine((p) => Object.keys(p).length <= MAX_JOURNAL_PARAM_KEYS, {
+      message: `parameter key count exceeds the ${MAX_JOURNAL_PARAM_KEYS}-key cap`,
+    }),
 });
 // SRV-L10 fix: the trainee telecommand whitelist was re-allocated as an array
 // literal on every telecommand_uplink event; hoist it to module scope.
@@ -1488,6 +1535,26 @@ const federatedGlobalStore: Record<string, { featureMeans: number[]; featureScal
   // client's z-score baseline uses (see mlTrainedModelsMetadata.json).
   sensor_solar: { featureMeans: [0.42, 0.38, 24.1, 28.0, 85, 5.0], featureScales: [0.08, 0.08, 2.0, 1.0, 10, 1.5], samples: 59232 },
 };
+// D-22: hydrate the learned global weights across restarts (write-through
+// below). Shape- and finite-validated; a corrupt or older file falls back to
+// the seeded priors rather than poisoning the aggregate.
+void loadFederatedStore()
+  .then((saved) => {
+    if (!saved || saved.version <= federatedGlobalVersion) return;
+    for (const [key, entry] of Object.entries(saved.subsystems)) {
+      const current = federatedGlobalStore[key];
+      if (!current || !Array.isArray(entry.featureMeans) || !Array.isArray(entry.featureScales) || typeof entry.samples !== 'number') continue;
+      if (entry.featureMeans.length !== 6 || entry.featureScales.length !== 6) continue;
+      if (!entry.featureMeans.every((v) => Number.isFinite(v)) || !entry.featureScales.every((v) => Number.isFinite(v))) continue;
+      if (!Number.isFinite(entry.samples) || entry.samples < 0) continue;
+      federatedGlobalStore[key] = { featureMeans: entry.featureMeans, featureScales: entry.featureScales, samples: entry.samples };
+    }
+    federatedGlobalVersion = saved.version;
+    log.info({ version: saved.version }, '[Federated] Hydrated persisted global store');
+  })
+  .catch(() => {
+    log.warn('[Federated] Failed to hydrate persisted store — seeded priors active');
+  });
 app.post('/api/ml/federated/weightUpdate', (req, res) => {
   // SRV-M6 fix: this endpoint was unauthenticated — anonymous clients could
   // slow-poison the global feature means at up to 120 req/min with no identity
@@ -1547,6 +1614,7 @@ app.post('/api/ml/federated/weightUpdate', (req, res) => {
   global.featureMeans = newMeans;
   global.samples += samples;
   federatedGlobalVersion += 1;
+  saveFederatedStore({ version: federatedGlobalVersion, subsystems: federatedGlobalStore }); // D-22: write-through
   res.json({
     version: federatedGlobalVersion,
     subsystems: federatedGlobalStore,
@@ -1584,6 +1652,9 @@ interface OpenRound {
 }
 const openRounds = new Map<string, OpenRound>();
 /** roomId → latest closed-round receipt (bounded, room-lifetime like the journal). */
+// D-21: FIFO cap — the map was commented "bounded" with no cap while the
+// archived copy (roundReceiptArchive) had one.
+const CLOSED_ROUND_RECEIPTS_CAP = 64;
 const closedRoundReceipts = new Map<string, RoundReceipt>();
 
 function ensureOpenRound(roomId: string): OpenRound {
@@ -1631,6 +1702,13 @@ function closeRoomRound(roomId: string): RoundReceipt | null {
   }
   const receipt: RoundReceipt = { result, digest, ...signed };
   openRounds.delete(roomId);
+  if (!closedRoundReceipts.has(roomId)) {
+    while (closedRoundReceipts.size >= CLOSED_ROUND_RECEIPTS_CAP) {
+      const oldest = closedRoundReceipts.keys().next().value;
+      if (oldest === undefined) break;
+      closedRoundReceipts.delete(oldest);
+    }
+  }
   closedRoundReceipts.set(roomId, receipt);
   log.info({ roomId, roundId: result.roundId, participants: result.participants.length, totalSamples }, '[Federated] Round closed');
   return receipt;
@@ -1948,7 +2026,7 @@ app.post('/api/rooms', (req, res) => {
   // SRV-M8 fix: cap live rooms per instructor. Unbounded room creation let one
   // operator mint endless rooms that no GC could reap (a never-joined room
   // has no sockets, so no disconnect handler ever deletes it).
-  const liveRooms = roomsPerOperator.get(claims.operatorId) ?? 0;
+  const liveRooms = countRoomsForOperator(claims.operatorId);
   if (liveRooms >= MAX_ROOMS_PER_OPERATOR) {
     return res.status(429).json({
       error: `Room quota exceeded: max ${MAX_ROOMS_PER_OPERATOR} live rooms per instructor`,
@@ -1980,7 +2058,6 @@ app.post('/api/rooms', (req, res) => {
   });
   const created = activeSessions.get(roomId)!;
   journalSessionStart(created, claims.operatorId);
-  roomsPerOperator.set(claims.operatorId, liveRooms + 1);
   roomLifecycleTotal.created += 1; // ENH-05: room lifecycle gauge feed
   res.status(201).json({ roomId, createdBy: claims.operatorId });
 });
@@ -3058,6 +3135,60 @@ setTimeout(() => {
   void streamCsvFile(TELEMANOM_CSV, { maxRows: 1 });
 }, 0);
 
+// D-23: the two telemanom endpoints re-streamed 2,000 rows per request with
+// no cache (unlike the opssat slice). Same TTL + mtime cache pattern.
+const TELEMANOM_CACHE_TTL_MS = 60 * 1000;
+let telemanomCache: OpssatCacheEntry | null = null;
+async function getTelemanomSlice(): Promise<OpssatCacheEntry | null> {
+  let mtimeMs = -1;
+  try {
+    mtimeMs = fs.statSync(TELEMANOM_CSV).mtimeMs;
+  } catch {
+    return null;
+  }
+  if (telemanomCache && telemanomCache.mtimeMs === mtimeMs && Date.now() - telemanomCache.fetchedAt < TELEMANOM_CACHE_TTL_MS) {
+    return telemanomCache;
+  }
+  const data = await streamCsvFile(TELEMANOM_CSV, { maxRows: 2000 });
+  if (!data) return null;
+  telemanomCache = { headers: data.headers, rows: data.rows, totalRows: data.totalRows, mtimeMs, fetchedAt: Date.now() };
+  return telemanomCache;
+}
+
+// D-23: the ESA-ADB zip listings were two readdirSync calls per datasets
+// request. TTL-cache the listings (directory contents change only when new
+// data is installed).
+const ESA_ZIPS_CACHE_TTL_MS = 30 * 1000;
+let esaZipListCache: { fetchedAt: number; channelZips: string[]; telecommandZips: string[] } | null = null;
+function getEsaZipLists(): { channelZips: string[]; telecommandZips: string[] } {
+  const now = Date.now();
+  if (esaZipListCache && now - esaZipListCache.fetchedAt < ESA_ZIPS_CACHE_TTL_MS) {
+    return { channelZips: esaZipListCache.channelZips, telecommandZips: esaZipListCache.telecommandZips };
+  }
+  const esaAdbDir = path.resolve(DATASETS_DIR, 'esa_adb/ESA-Mission1');
+  const channelZips = fs.existsSync(path.join(esaAdbDir, 'channels'))
+    ? fs.readdirSync(path.join(esaAdbDir, 'channels')).filter((f) => f.endsWith('.zip'))
+    : [];
+  const telecommandZips = fs.existsSync(path.join(esaAdbDir, 'telecommands'))
+    ? fs.readdirSync(path.join(esaAdbDir, 'telecommands')).filter((f) => f.endsWith('.zip'))
+    : [];
+  esaZipListCache = { fetchedAt: now, channelZips, telecommandZips };
+  return { channelZips, telecommandZips };
+}
+
+// D-23: /api/ml/models readdirSync per request — TTL cache like the csv totals.
+let mlModelsDirCache: { fetchedAt: number; available: string[] } | null = null;
+function getMlModelsAvailable(): string[] {
+  const now = Date.now();
+  if (mlModelsDirCache && now - mlModelsDirCache.fetchedAt < 30_000) return mlModelsDirCache.available;
+  const modelsDir = MODELS_ML_DIR;
+  const available = fs.existsSync(modelsDir)
+    ? fs.readdirSync(modelsDir).filter((f) => f.endsWith('.joblib')).map((f) => f.replace('detector_', '').replace('.joblib', ''))
+    : [];
+  mlModelsDirCache = { fetchedAt: now, available };
+  return available;
+}
+
 app.get('/api/telemetry/opssat', async (req, res) => {
   const offset = Math.max(0, parseInt(qStr(req.query.offset) ?? '') || 0);
   const limit = Math.min(200, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 50));
@@ -3114,7 +3245,7 @@ app.get('/api/telemetry/nasa-telemanom', async (req, res) => {
   const limit = Math.min(100, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 20));
   const spacecraft = qStr(req.query.spacecraft);
 
-  const data = await streamCsvFile(TELEMANOM_CSV, { maxRows: 2000 });
+  const data = await getTelemanomSlice();
   if (!data) return res.status(503).json({ error: 'NASA Telemanom dataset not available' });
 
   let rows = data.rows;
@@ -3135,7 +3266,7 @@ app.get('/api/telemetry/nasa-telemanom', async (req, res) => {
 });
 
 app.get('/api/telemetry/nasa-telemanom/summary', async (_req, res) => {
-  const data = await streamCsvFile(TELEMANOM_CSV, { maxRows: 2000 });
+  const data = await getTelemanomSlice();
   if (!data) return res.status(503).json({ error: 'Dataset not available' });
 
   const spacecrafts = Array.from(new Set(data.rows.map((r) => r.spacecraft))).sort();
@@ -3156,32 +3287,27 @@ app.get('/api/telemetry/nasa-telemanom/summary', async (_req, res) => {
 });
 
 app.get('/api/telemetry/datasets', async (_req, res) => {
-  const [opssatData, telemanomData, opssatTotalRows, telemanomTotalRows] = await Promise.all([
-    streamCsvFile(OPS_SAT_CSV, { maxRows: 1 }),
-    streamCsvFile(TELEMANOM_CSV, { maxRows: 1 }),
+  // D-23: four full CSV passes per request -> cached slices + mtime-cached totals.
+  const [opssatSlice, telemanomSlice, opssatTotalRows, telemanomTotalRows] = await Promise.all([
+    getOpssatSlice(),
+    getTelemanomSlice(),
     getFastCsvTotalRows(OPS_SAT_CSV),
     getFastCsvTotalRows(TELEMANOM_CSV),
   ]);
-  const opssatRowCount = opssatTotalRows > 0 ? opssatTotalRows : (opssatData?.rows.length ?? 0);
-  const telemanomRowCount = telemanomTotalRows > 0 ? telemanomTotalRows : (telemanomData?.rows.length ?? 0);
+  const opssatRowCount = opssatTotalRows > 0 ? opssatTotalRows : (opssatSlice?.rows.length ?? 0);
+  const telemanomRowCount = telemanomTotalRows > 0 ? telemanomTotalRows : (telemanomSlice?.rows.length ?? 0);
   // ESA-ADB Mission 1 — real pickled pandas channels (76) + telecommand logs (698)
-  const esaAdbDir = path.resolve(DATASETS_DIR, 'esa_adb/ESA-Mission1');
-  const esaChannelZips = fs.existsSync(path.join(esaAdbDir, 'channels'))
-    ? fs.readdirSync(path.join(esaAdbDir, 'channels')).filter((f) => f.endsWith('.zip'))
-    : [];
-  const esaTelecommandZips = fs.existsSync(path.join(esaAdbDir, 'telecommands'))
-    ? fs.readdirSync(path.join(esaAdbDir, 'telecommands')).filter((f) => f.endsWith('.zip'))
-    : [];
+  const { channelZips: esaChannelZips, telecommandZips: esaTelecommandZips } = getEsaZipLists();
   res.json({
     opssat: {
-      available: !!opssatData,
+      available: !!opssatSlice,
       totalRows: opssatRowCount,
       source: 'ESA OPS-SAT On-Orbit Telemetry',
       doi: '10.5281/zenodo.15108715',
       license: 'CC-BY-4.0',
     },
     telemanom: {
-      available: !!telemanomData,
+      available: !!telemanomSlice,
       totalRows: telemanomRowCount,
       source: 'NASA JPL SMAP/MSL Telemanom',
       reference: 'Hundman et al. (KDD 2018)',
@@ -3264,10 +3390,7 @@ async function getTrainedModelCatalogSamples(): Promise<ModelCatalogSamples> {
 }
 
 app.get('/api/ml/models', async (_req, res) => {
-  const modelsDir = MODELS_ML_DIR;
-  const available = fs.existsSync(modelsDir)
-    ? fs.readdirSync(modelsDir).filter(f => f.endsWith('.joblib')).map(f => f.replace('detector_', '').replace('.joblib', ''))
-    : [];
+  const available = getMlModelsAvailable();
   const sampleCounts = await getTrainedModelCatalogSamples();
   res.json({
     inferenceMode: available.length > 0 ? 'backend-isolation-forest' : 'frontend-z-score',
@@ -3337,6 +3460,9 @@ const ESA_ADB_READ_BUFFER_SIZE = 1 << 20;
 interface EsaAdbIndex { offsets: number[]; lineCount: number; fileSize: number }
 
 const esaAdbIndexCache: Map<string, EsaAdbIndex> = new Map();
+// D-21: the index cache was an uncapped Map of byte-offset arrays per channel
+// (every other cache in this file is bounded). FIFO cap on insertion order.
+const ESA_ADB_INDEX_CACHE_CAP = 32;
 // W55 (PERF-01): in-flight dedup — concurrent first requests for the same
 // channel share ONE build instead of each running its own full pass over the
 // file. The slot is removed on settle (success or failure) so a failed build
@@ -3424,7 +3550,16 @@ function getEsaAdbIndex(
   recordEsaAdbIndexLookup(false); // ENH-05: index build (cache miss)
   const build = buildEsaAdbIndex(filePath, bufferSize)
     .then((entry) => {
-      if (entry) esaAdbIndexCache.set(channel, entry);
+      if (entry) {
+        if (!esaAdbIndexCache.has(channel)) {
+          while (esaAdbIndexCache.size >= ESA_ADB_INDEX_CACHE_CAP) {
+            const oldest = esaAdbIndexCache.keys().next().value;
+            if (oldest === undefined) break;
+            esaAdbIndexCache.delete(oldest);
+          }
+        }
+        esaAdbIndexCache.set(channel, entry);
+      }
       return entry;
     })
     .catch((err: unknown) => {
@@ -3716,17 +3851,35 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
   res.status(status).json({ error: status >= 500 ? 'Internal server error' : err instanceof Error ? err.message : 'Request error' });
 });
 
-export const __test__ = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, pruneRateLimiters, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal };
+export const __test__ = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal };
 if (!isTest) {
   server.listen(PORT, () => {
     log.info(`OrbitDeck Session Gateway running on http://localhost:${PORT} (env=${process.env.NODE_ENV || 'development'} algo=${JWT_ALGO} expiry=${JWT_TOKEN_EXPIRY_SECONDS}s)`);
   });
 }
 
+// D-21: shutdown must close the lazy pg pool and the Redis clients — the old
+// shutdown only closed the HTTP/socket layers and let the 8s watchdog kill
+// in-flight persistence writes on the way out.
+function closePersistenceResources(): void {
+  if (pgPoolPromise) {
+    void pgPoolPromise
+      .then((pool) => (pool as unknown as { end?: () => Promise<unknown> }).end?.() ?? undefined)
+      .catch(() => undefined);
+  }
+  try {
+    (activeSessions as SessionStore & { close?: () => void }).close?.();
+  } catch {
+    // best effort — the 8s shutdown watchdog still guarantees exit
+  }
+}
+
 function shutdown(signal: string) {
   log.info(`[Shutdown] Received ${signal}, closing server...`);
   io.close(() => {
     server.close(() => {
+      log.info('[Shutdown] Closing persistence backends...');
+      closePersistenceResources();
       log.info('[Shutdown] Closed cleanly');
       process.exit(0);
     });

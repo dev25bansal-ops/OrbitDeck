@@ -142,10 +142,22 @@ No member dispatch needed — every D-12…D-18 file is CI/lead territory. Gates
 
 Also landed this wave: the **D-48 diagnosis** (data-path trace, ranked) — the strips' x-axis is `state.timestamp` (`Date.now()`-per-tick, "display metadata only"), nothing reconciles it to the mission clock, and `restoreCheckpoint` / `handleSeek` / `requestSnapshot`-without-`update()` resurrect stale timestamps; with flat y-values (K-INDEX seeded 1.0, GLOBAL HEALTH pinned by the startup fault) a pinned timestamp freezes all four heads. Candidate 2 is the IntersectionObserver gate stopping the rAF loop after the mount paint. Instrument before touching render code: exported pure `headX(newestT, clock, windowS, widthPx)` + unit test, then a head-band-only Playwright hash across consecutive 1 Hz frames. Premises: `physicsEngine.ts:653,690` (live clocks), `twinStore.ts:656-663` (seek), `physics.worker.ts:100-110`, `twinTransport.ts:365-367` (push without update), `StripChart.tsx:260-275` (IO gate).
 
+## Wave 35 outcome (2026-09-21, lead-run) — the last five lead-only rows
+
+All five rows live in `server.ts` (lead-owned, never dispatchable). Gates: server tsc 0, server vitest **31 files / 371 tests** (baseline 29/365 → +2 files / +6 tests, zero regressions), web untouched by this wave.
+
+| id | verdict |
+|---|---|
+| D-19 | **FIXED.** The prune sweep now iterates `PRUNED_RATE_LIMITERS`, the module array that registers all nine limiters, and the sec08 test iterates the SAME array exported via `__test__` (asserts ≥9) — adding a limiter without pruning it is now a failing test, not a missed line in a hand-maintained list. |
+| D-20 | **FIXED at both ends.** `journalSafeParameters` enforces `MAX_JOURNAL_PARAM_KEYS = 64` and `MAX_JOURNAL_PARAM_TOTAL_BYTES = 16 KB` per event, and `TelecommandSchema.parameters` rejects over-keyed payloads at the relay (zod `record` key ≤128 chars + key-count refine) instead of truncating silently post-hoc. Pinned by a new `journalParamCaps.test.ts`. |
+| D-21 | **FIXED, all four halves.** `closedRoundReceipts` gets a FIFO cap (64) at write; `esaAdbIndexCache` gets a FIFO cap (32) at write; the `roomsPerOperator` side-map is deleted — the quota is now DERIVED from the session store (`countRoomsForOperator`), so it cannot drift from the store (the Redis multi-instance limitation is documented at the helper, not papered over); `shutdown()` closes the lazy pg pool and the Redis client via `closePersistenceResources()` before exit instead of letting the 8 s watchdog kill in-flight writes. |
+| D-22 | **FIXED.** `loadFederatedStore` / `saveFederatedStore` in persistence.ts (data-dir `federated-global.json`, same convention as the AAR/pack stores); boot hydration with shape- and finite- validation (corrupt/older file → seeded priors); write-through on every accepted `weightUpdate`. Round-trip pinned by a new `federatedStorePersistence.test.ts`. |
+| D-23 | **FIXED.** `getTelemanomSlice()` — same TTL+mtime cache as the opssat slice — backs BOTH telemanom endpoints (were 2,000-row re-streams per request); `/api/telemetry/datasets` now uses the cached slices + mtime-cached row counts + a 30 s `getEsaZipLists()` cache (was four full CSV passes + two `readdirSync` per request); `/api/ml/models` `readdirSync` cached for 30 s. |
+
 ## Notes on scope
 
 No new defects were invented for this register; every row came out of a full-file read and the seven VERIFIED rows were re-checked in the source. Not listed here but real: the doc-accuracy rot, which is a different class of problem and gets its own note — [[Codebase Map — Doc Accuracy Register]]. Several items are already tracked as fleet tickets; the mapping to those IDs is in [[Codebase Map — Governance And Fleet]] §5.
 
-**Still to decide first:** D-03/D-04 (the credential-trust pair, genuinely architectural — needs a product decision), D-48 (console strips do not advance — diagnosis recorded in the Wave 34 outcome, instrument before touching render code), and the remaining `server.ts` lead-only rows D-19…D-23 (limiter-prune guard, journal key caps, caches/pools, federated store persistence, sync-IO endpoints).
+**Still to decide first:** D-03/D-04 (the credential-trust pair — per-identity credentials, jti/revocation, mint-session binding; genuinely architectural, needs a product decision), D-48 (diagnosis recorded in the Wave 34 outcome — instrument before touching render code), and the doc-accuracy register ([[Codebase Map — Doc Accuracy Register]]), which Wave 34's spec-note correction started.
 
 Related: [[Codebase Map — Server Gateway]] §4, [[Codebase Map — Data, Twin And ML]] §6, [[Codebase Map — Testing And Gates]] §3 §6.

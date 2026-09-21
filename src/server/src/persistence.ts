@@ -397,3 +397,30 @@ export function deleteScenarioPack(id: string): Promise<boolean> {
     return true;
   });
 }
+
+// ─── D-22: federated global store persistence ──────────────────────────────
+// The learned global weights used to live ONLY in process memory — a restart
+// silently reverted every accepted weightUpdate to the seeded priors. Loaded
+// at boot, write-through on every accepted update, same data-dir convention
+// as the AAR/pack stores (ORBITDECK_DATA_DIR, default <repo-root>/data/).
+export interface FederatedGlobalPayload {
+  version: number;
+  subsystems: Record<string, { featureMeans: number[]; featureScales: number[]; samples: number }>;
+}
+function federatedStorePath(): string {
+  return path.join(getDataDir(), 'federated-global.json');
+}
+export async function loadFederatedStore(): Promise<FederatedGlobalPayload | null> {
+  try {
+    const raw = await fs.promises.readFile(federatedStorePath(), 'utf8');
+    const parsed = JSON.parse(raw) as Partial<FederatedGlobalPayload> | null;
+    if (!parsed || typeof parsed.version !== 'number') return null;
+    if (typeof parsed.subsystems !== 'object' || parsed.subsystems === null || Array.isArray(parsed.subsystems)) return null;
+    return parsed as FederatedGlobalPayload;
+  } catch {
+    return null; // never written yet (or unreadable) — seeded priors stay authoritative
+  }
+}
+export function saveFederatedStore(payload: FederatedGlobalPayload): void {
+  void fs.promises.writeFile(federatedStorePath(), JSON.stringify(payload) + '\n').catch(() => {});
+}
