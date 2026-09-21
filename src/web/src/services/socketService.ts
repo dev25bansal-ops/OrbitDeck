@@ -161,7 +161,9 @@ async function getRoomToken(): Promise<string | null> {
 let instructorSecret: string | undefined;
 
 /** Configure the seat role (and, for privileged roles, the registration
- *  secret) BEFORE getRoomConnection/joinRoom/createRoom. */
+ *  secret) BEFORE getRoomConnection/joinRoom/createRoom. Both are per-session:
+ *  disconnectFromRoom() resets them, so a privileged seat must re-supply the
+ *  secret after any teardown. */
 export function configureRoomRole(role: MissionRole, secret?: string): void {
   requestedRole = role;
   instructorSecret = secret;
@@ -443,7 +445,8 @@ export function sendTelecommand(roomId: string, commandName: string, parameters?
   socket?.emit('telecommand_uplink', { roomId, commandName, parameters });
 }
 
-/** Leave the room and tear the socket down (modal close / unmount). */
+/** Leave the room and tear the socket down (modal close / unmount), clearing
+ *  every per-session field so nothing the seat earned survives it. */
 export function disconnectFromRoom(): void {
   socket?.disconnect();
   socket = null;
@@ -451,4 +454,9 @@ export function disconnectFromRoom(): void {
   joinedRoomId = null;
   lastJoinParams = null;
   roomTokenCache = null;
+  // D-11: on a shared kiosk tab the registration secret and privileged role must
+  // not outlive the session that supplied them — they mint instructor tokens.
+  requestedRole = 'trainee';
+  instructorSecret = undefined;
+  authRetryUsed = false;
 }

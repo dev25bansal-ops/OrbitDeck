@@ -18,6 +18,8 @@
  * FLIGHT; the shell (and MccWorkspace) feed the position on mount/switch.
  */
 import React, { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import type { ChannelDef, StripSample } from '../../types/channels';
+import type { TelemetrySnapshot } from '../../types/replay';
 
 // ── contract ─────────────────────────────────────────────────────────────────
 
@@ -170,50 +172,77 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
     title: 'TELEMETRY STRIPS',
     size: { w: 420, h: 470 },
     minSize: { w: 300, h: 260 },
-    load: () =>
-      Promise.all([import('./StackedStripPanel'), import('./consolePositions')]).then(
-        ([strips, roster]) => {
-          // m9 (A01 audit): resolve the ACTIVE console position's docked
-          // strip channels against CHANNEL_CATALOG AT RENDER TIME (was
-          // hardcoded FLIGHT, captured once at load). Unknown ids fall back
-          // to FLIGHT. Empty samples → per-strip honest NO DATA until the
-          // twin wiring lands.
-          const buildChannels = (posId: string) => {
-            const pos =
-              roster.getConsolePosition(posId) ??
-              roster.CONSOLE_POSITIONS.find((p) => p.id === 'FLIGHT');
-            return (pos?.panels ?? [])
-              .flatMap((p) => p.channelIds ?? [])
-              .flatMap((id) => {
-                const ch = roster.getChannel(id);
-                return ch
-                  ? [
-                      {
-                        id: ch.id,
-                        title: ch.title,
-                        unit: ch.unit,
-                        samples: [] as { tMs: number; value: number }[],
-                        range: ch.range,
-                        limits: ch.limits,
-                        nominalValue: ch.nominalValue,
-                      },
-                    ]
-                  : [];
-              });
-          };
-          const LiveStrips: ComponentType<PanelBodyProps> = (props) => {
-            const posId = getActiveConsolePosition();
-            // memo per position: re-resolves only when the console switches.
-            const channels = React.useMemo(() => buildChannels(posId), [posId]);
-            return React.createElement(strips.StackedStripPanel, {
-              subsystem: posId,
-              channels,
-              ...props,
-            });
-          };
-          return { default: LiveStrips };
-        },
-      ),
+    // D-39: the roster used to ship with a hardcoded empty `samples` array, so
+    // every windowed strip read NO DATA forever. Samples now resolve the same
+    // way the docked console resolves them (ConsoleLayout.StripTile): the
+    // active position's channel ids → CHANNEL_CATALOG defs → CHANNEL_EXTRACTORS
+    // over the twinStore 1 Hz history. A channel the twin does not telemeter
+    // (or one with no frame yet) still yields empty samples — StripChart's own
+    // honest '----' face, never a fabricated trace.
+    load: async () => {
+      const [strips, roster, hooks, catalog] = await Promise.all([
+        import('./StackedStripPanel'),
+        import('./consolePositions'),
+        import('../../state/twinStoreHooks'),
+        import('../../data/channelCatalog'),
+      ]);
+      const samplesForChannel = (def: ChannelDef, history: TelemetrySnapshot[]): StripSample[] => {
+        const extract = catalog.CHANNEL_EXTRACTORS[def.id];
+        if (!extract) return [];
+        const out: StripSample[] = [];
+        for (const frame of history) {
+          const v = extract(frame.state);
+          if (v !== null && Number.isFinite(v)) out.push({ tMs: frame.state.timestamp, value: v });
+        }
+        return out;
+      };
+      // m9 (A01 audit): resolve the ACTIVE console position's docked strip
+      // channels against CHANNEL_CATALOG AT RENDER TIME (was hardcoded FLIGHT,
+      // captured once at load). Unknown ids fall back to FLIGHT.
+      const buildChannels = (posId: string, history: TelemetrySnapshot[]) => {
+        const pos =
+          roster.getConsolePosition(posId) ??
+          roster.CONSOLE_POSITIONS.find((p) => p.id === 'FLIGHT');
+        return (pos?.panels ?? [])
+          .flatMap((p) => p.channelIds ?? [])
+          .flatMap((id) => {
+            const ch = roster.getChannel(id);
+            return ch
+              ? [
+                  {
+                    id: ch.id,
+                    title: ch.title,
+                    unit: ch.unit,
+                    samples: samplesForChannel(ch, history),
+                    range: ch.range,
+                    limits: ch.limits,
+                    nominalValue: ch.nominalValue,
+                  },
+                ]
+              : [];
+          });
+      };
+      const LiveStrips: ComponentType<PanelBodyProps> = (props) => {
+        const posId = getActiveConsolePosition();
+        // ~1 Hz history slice: keyed on length + newest frame timestamp so the
+        // store's 120-frame cap cannot pin a stale array (same key ConsoleLayout uses).
+        const history = hooks.useTwinSlice(
+          (s) => s.history,
+          (h: TelemetrySnapshot[]) => `${h.length}|${h.length > 0 ? h[h.length - 1].state.timestamp : 0}`,
+        );
+        // memo per position and per history frame: strips advance at 1 Hz.
+        const channels = React.useMemo(
+          () => buildChannels(posId, history),
+          [posId, history],
+        );
+        return React.createElement(strips.StackedStripPanel, {
+          subsystem: posId,
+          channels,
+          ...props,
+        });
+      };
+      return { default: LiveStrips };
+    },
   },
 
   'mission-timeline': {

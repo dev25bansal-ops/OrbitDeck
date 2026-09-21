@@ -89,11 +89,11 @@ describe('ADV-05 aggregateRound (deterministic FedAvg)', () => {
     ];
     const hostile = contribution('op-hostile', 10000, [10, 10, 10, 10, 10, 10]);
     const r = aggregateRound([...honest, hostile]);
-    // Median honest sample ≈ 55; cap = 220. The hostile weight is capped at
-    // 220, not 10000 — its influence is large but bounded. With NO cap the
-    // mean would be ≈ hostile's value almost exactly.
+    // Sorted claims [50, 55, 60, 10000] → median (55+60)/2 = 57.5 → cap = 230.
+    // The hostile weight is capped at 230, not 10000 — its influence is large
+    // but bounded. With NO cap the mean would be ≈ hostile's value almost exactly.
     expect(r.federatedMeans.adcs![0]).toBeGreaterThan(0); // honest-positive + hostile-positive
-    // Cap check: hostile's capped weight 220 vs uncapped 10000 — recompute
+    // Cap check: hostile's capped weight 230 vs uncapped 10000 — recompute
     // what the uncapped mean would be so the assertion is concrete:
     const uncapped = aggregateRoundUncapped([...honest, hostile]);
     expect(Math.abs(r.federatedMeans.adcs![0])).toBeLessThan(Math.abs(uncapped.adcs![0]));

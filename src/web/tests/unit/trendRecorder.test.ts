@@ -5,10 +5,13 @@
  * TrendRecorder channel chips (the ring/ingest/stats core is pinned by
  * src/components/mcc/trendRecorder.test.ts — this file adds ONLY the
  * selection-layer contract: toggle on/off, cap rejection, default
- * preservation, primary ordering and empty-input edge cases).
+ * preservation, primary ordering and empty-input edge cases) plus the D-41
+ * sweep-clock ownership rule from the TrendRecorder window component.
  */
 import { describe, expect, it } from 'vitest';
 import { toggleChannel, TREND_TRACE_CAP } from '../../src/state/trendRecorder';
+import { reseedSweepClock } from '../../src/components/mcc/TrendRecorder';
+import type { SweepClock } from '../../src/components/mcc/stripMath';
 
 const A = 'eps-bus-v';
 const B = 'eps-soc';
@@ -95,5 +98,46 @@ describe('toggleChannel (C10 multi-select)', () => {
     toggleChannel(input, Cc);
     toggleChannel(input, B);
     expect(input).toEqual(snapshot);
+  });
+});
+
+// ── D-41: the sweep epoch is owned by the primary channel ──────────────────
+
+/** A pinned sweep clock as the rAF loop would hold it after drawing frames. */
+const pinned = (epochMs: number, latestMs: number): SweepClock => ({ epochMs, latestMs });
+
+describe('reseedSweepClock (D-41)', () => {
+  it('seeds an unpinned clock for the first primary', () => {
+    expect(reseedSweepClock(null, A)).toEqual({ ownerId: A, clock: null });
+  });
+
+  it('clears the epoch when the primary channel changes', () => {
+    const owned = reseedSweepClock({ ownerId: A, clock: pinned(1_000, 9_000) }, B);
+    expect(owned.ownerId).toBe(B);
+    // Inherits nothing: the next frame re-pins on B's own oldest sample.
+    expect(owned.clock).toBeNull();
+  });
+
+  it('keeps the SAME clock across re-renders that do not change the primary', () => {
+    const owned = { ownerId: A, clock: pinned(1_000, 9_000) };
+    expect(reseedSweepClock(owned, A)).toBe(owned); // 1 Hz version bump
+    expect(reseedSweepClock(owned, A)).toBe(owned); // overlay toggled
+    expect(reseedSweepClock(owned, A).clock).toEqual(pinned(1_000, 9_000)); // zoom kept
+  });
+
+  it('walks the full chip selection without ever carrying an epoch over', () => {
+    let owned = reseedSweepClock(null, A);
+    for (const id of [B, Cc, D, A]) {
+      owned = { ownerId: owned.ownerId, clock: pinned(1_000, 9_000) }; // frames land
+      owned = reseedSweepClock(owned, id);
+      expect(owned.ownerId).toBe(id);
+      expect(owned.clock).toBeNull();
+    }
+  });
+
+  it('stays cleared for the new owner until its first frame pins an epoch', () => {
+    const owned = reseedSweepClock({ ownerId: B, clock: pinned(2_000, 8_000) }, A);
+    expect(owned.clock).toBeNull();
+    expect(reseedSweepClock(owned, A)).toBe(owned); // re-render: no churn, still cleared
   });
 });

@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   hardcopyHeader,
+  hardcopyStampMs,
   paginate,
   renderHardcopy,
   ttyFileName,
@@ -153,6 +154,56 @@ describe('ttyFileName / ttyUtcStamp / hardcopyHeader', () => {
     expect(hardcopyHeader(META)).toBe(
       'ORBITDECK TELETYPE HARDCOPY — 2026-09-19T12:34:56Z — CONSOLE FLIGHT',
     );
+  });
+});
+
+// ── D-08: the stamp on the paper is wall clock, never misread MET ────────────
+
+describe('hardcopyStampMs', () => {
+  /** Mission epoch pinned by the twin: 2026-09-19T12:22:00Z. */
+  const MISSION_START_MS = Date.UTC(2026, 8, 19, 12, 22, 0);
+  /** MET of a hardcopy torn off 12 min 34 s into the flight. */
+  const MET_S = 754;
+
+  it('stamps mission start plus MET on both the header and the filename', () => {
+    const tMs = hardcopyStampMs({ missionStartMs: MISSION_START_MS, metSeconds: MET_S });
+    expect(tMs).toBe(MISSION_START_MS + MET_S * 1000);
+    expect(ttyUtcStamp(tMs)).toBe('2026-09-19T12:34:34Z');
+    expect(ttyFileName(tMs)).toBe('orbitdeck-tty-20260919T123434Z.pdf');
+    expect(hardcopyHeader({ position: 'flight', tMs })).toContain('2026-09-19T12:34:34Z');
+  });
+
+  it('yields a plausible post-2000 date for every stamp path', () => {
+    const floor = Date.UTC(2000, 0, 1);
+    const fromEpoch = hardcopyStampMs({ missionStartMs: MISSION_START_MS, metSeconds: MET_S });
+    const fromFrame = hardcopyStampMs({ frameTimestampMs: MISSION_START_MS + MET_S * 1000 });
+    const fromNow = hardcopyStampMs({ metSeconds: MET_S });
+    for (const tMs of [fromEpoch, fromFrame, fromNow]) {
+      expect(Date.parse(ttyUtcStamp(tMs))).toBeGreaterThan(floor);
+    }
+  });
+
+  it('refuses to print MET-as-epoch: an implausible stamp falls back to now', () => {
+    // 754000 ms is MET seconds × 1000 with no epoch — the pre-fix value.
+    expect(ttyUtcStamp(MET_S * 1000, MISSION_START_MS)).toBe('2026-09-19T12:22:00Z');
+    expect(ttyUtcStamp(0, MISSION_START_MS)).toBe('2026-09-19T12:22:00Z');
+    expect(ttyFileName(Number.NaN, MISSION_START_MS)).toBe('orbitdeck-tty-20260919T122200Z.pdf');
+  });
+
+  it('degrades to the frame wall clock, then the print instant, without a mission epoch', () => {
+    const frameMs = Date.UTC(2026, 8, 19, 13, 0, 0);
+    const nowMs = Date.UTC(2026, 8, 19, 14, 0, 0);
+    expect(hardcopyStampMs({ frameTimestampMs: frameMs, metSeconds: MET_S }, nowMs)).toBe(frameMs);
+    expect(hardcopyStampMs({ metSeconds: MET_S }, nowMs)).toBe(nowMs);
+    // A pre-2000 "epoch" IS misread MET, so it must not be trusted as mission start.
+    expect(hardcopyStampMs({ missionStartMs: 0, frameTimestampMs: frameMs }, nowMs)).toBe(frameMs);
+  });
+
+  it('treats a missing or non-finite MET as the mission epoch itself', () => {
+    expect(hardcopyStampMs({ missionStartMs: MISSION_START_MS }, 0)).toBe(MISSION_START_MS);
+    expect(
+      hardcopyStampMs({ missionStartMs: MISSION_START_MS, metSeconds: Number.NaN }, 0),
+    ).toBe(MISSION_START_MS);
   });
 });
 

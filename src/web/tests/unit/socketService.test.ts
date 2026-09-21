@@ -2,9 +2,10 @@
  * D16: socketService test depth.
  * Covers configureRoomRole, getRoomRole, isRoomConnected, getJoinedRoomId,
  * send* functions (no-throw when disconnected), disconnectFromRoom,
+ * D-11 (seat credentials do not survive disconnectFromRoom),
  * and event subscription handlers.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock socket.io-client before importing the module
 vi.mock('socket.io-client', () => ({
@@ -25,7 +26,9 @@ vi.mock('../../src/services/apiAuth', () => ({
 
 import {
   configureRoomRole,
+  createRoom,
   getRoomRole,
+  getRoomScopedApiToken,
   isRoomConnected,
   getJoinedRoomId,
   sendHostState,
@@ -143,6 +146,90 @@ describe('D16: disconnectFromRoom', () => {
 
   it('clears the joined room id', () => {
     disconnectFromRoom();
+    expect(getJoinedRoomId()).toBeNull();
+  });
+});
+
+/**
+ * D-11: the privileged registration secret and the requested role are per-session
+ * seat state — a shared kiosk tab must not hand them to the next occupant.
+ */
+describe('D-11: disconnectFromRoom clears the seat credential', () => {
+  const REGISTRATION_SECRET = 'room-registration-secret';
+  const PRIVILEGED_TOKEN = 'privileged-instructor-token';
+  const TRAINEE_TOKEN = 'test-token'; // apiAuth mock above
+
+  let mintBodies: Record<string, unknown>[];
+  let roomAuthorizations: string[];
+
+  beforeEach(() => {
+    mintBodies = [];
+    roomAuthorizations = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: { body?: string; headers?: Record<string, string> }) => {
+        if (input === '/api/auth/token') {
+          mintBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return { ok: true, status: 200, json: async () => ({ token: PRIVILEGED_TOKEN }) };
+        }
+        if (input === '/api/rooms') {
+          roomAuthorizations.push(String(init?.headers?.['Authorization'] ?? ''));
+          return { ok: true, status: 201, json: async () => ({}) };
+        }
+        return { ok: false, status: 404, json: async () => ({ error: 'unexpected fetch' }) };
+      }),
+    );
+  });
+
+  afterEach(() => {
+    disconnectFromRoom();
+    vi.unstubAllGlobals();
+  });
+
+  it('mints with the configured role and secret while the seat holds them', async () => {
+    configureRoomRole('instructor', REGISTRATION_SECRET);
+    await createRoom({ roomId: 'ROOM-A' });
+
+    expect(mintBodies).toHaveLength(1);
+    expect(mintBodies[0]).toMatchObject({ role: 'instructor', registrationSecret: REGISTRATION_SECRET });
+    expect(await getRoomScopedApiToken()).toBe(PRIVILEGED_TOKEN);
+  });
+
+  it('issues no privileged mint after the reset — the seat is trainee again', async () => {
+    configureRoomRole('instructor', REGISTRATION_SECRET);
+    await createRoom({ roomId: 'ROOM-A' });
+    disconnectFromRoom();
+    mintBodies = [];
+    roomAuthorizations = [];
+
+    await createRoom({ roomId: 'ROOM-B' });
+
+    expect(mintBodies).toHaveLength(0);
+    expect(roomAuthorizations).toEqual([`Bearer ${TRAINEE_TOKEN}`]);
+  });
+
+  it('a privileged role configured after the reset carries no inherited secret', async () => {
+    configureRoomRole('instructor', REGISTRATION_SECRET);
+    await createRoom({ roomId: 'ROOM-A' });
+    disconnectFromRoom();
+    mintBodies = [];
+
+    configureRoomRole('instructor'); // next occupant picks the role, types no secret
+    await createRoom({ roomId: 'ROOM-B' });
+
+    expect(mintBodies).toHaveLength(1);
+    expect(mintBodies[0]).toMatchObject({ role: 'instructor' });
+    expect(mintBodies[0]).not.toHaveProperty('registrationSecret');
+  });
+
+  it('leaves no privileged token, role or room identity readable in service state', async () => {
+    configureRoomRole('instructor', REGISTRATION_SECRET);
+    await createRoom({ roomId: 'ROOM-A' });
+    disconnectFromRoom();
+
+    expect(await getRoomScopedApiToken()).toBe(TRAINEE_TOKEN);
+    expect(getRoomRole()).toBeNull();
+    expect(isRoomConnected()).toBe(false);
     expect(getJoinedRoomId()).toBeNull();
   });
 });

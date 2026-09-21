@@ -265,15 +265,31 @@ export interface PollSnapshot extends PollState {
 
 type Listener = (snap: PollSnapshot) => void;
 
+/**
+ * D-29 (missionClock's shape): each subscription owns a unique token instead
+ * of being stored as a raw function reference. Two components subscribing the
+ * SAME callback used to collapse into one Set entry, so the first unsubscribe
+ * silently killed the other consumer's feed.
+ */
+interface Subscription {
+  readonly fn: Listener;
+}
+
 class PollSequencerStore {
   private state: PollState = initialPollState();
   private snap: PollSnapshot = { version: 1, ...this.state };
-  private listeners = new Set<Listener>();
+  private listeners = new Set<Subscription>();
 
   // ── subscription core ─────────────────────────────────────────────────────
   subscribe = (listener: Listener): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    const sub: Subscription = { fn: listener };
+    this.listeners.add(sub);
+    let active = true;
+    return () => {
+      if (!active) return; // idempotent unsubscribe
+      active = false;
+      this.listeners.delete(sub);
+    };
   };
 
   getSnapshot = (): PollSnapshot => this.snap;
@@ -310,7 +326,7 @@ class PollSequencerStore {
     if (next === this.state) return; // no-op reducer → no transition
     this.state = next;
     this.snap = { version: this.snap.version + 1, ...next };
-    for (const l of this.listeners) l(this.snap);
+    for (const s of this.listeners) s.fn(this.snap);
   }
 }
 

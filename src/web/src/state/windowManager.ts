@@ -735,6 +735,18 @@ export interface WindowSnapshot extends WindowLayout {
 
 type Listener = (snap: WindowSnapshot) => void;
 
+/**
+ * D-29: subscriptions are wrapped in unique token objects instead of being
+ * stored raw in a Set (the missionClock.ts pattern). Two components that
+ * subscribe the SAME function identity (a module-level callback) used to
+ * collapse into one Set entry, so the first unsubscribe silently killed the
+ * other subscriber's live feed. Each subscribe() owns its own token → every
+ * unsubscription is independent and idempotent.
+ */
+interface Subscription {
+  readonly fn: Listener;
+}
+
 /** n3 (A01 audit): exported so the shell's pre-measure fallback and the
  *  store's cold default are ONE source of truth (was a duplicated 1280×720). */
 export const DEFAULT_VIEWPORT: Viewport = { w: 1280, h: 800 };
@@ -756,13 +768,25 @@ class WindowManagerStore {
     byDesk: { ...this.byDesk },
     ...this.state,
   };
-  private listeners = new Set<Listener>();
+  private listeners = new Set<Subscription>();
   private viewport: Viewport = { ...DEFAULT_VIEWPORT };
 
   // ── subscription core ─────────────────────────────────────────────────────
+  /**
+   * D-29: every call owns a fresh token, so the same listener function may be
+   * subscribed by several components and each returned unsubscribe removes
+   * exactly its own entry (idempotent). The `() => void` handle shape is
+   * unchanged for `useSyncExternalStore`.
+   */
   subscribe = (listener: Listener): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    const sub: Subscription = { fn: listener };
+    this.listeners.add(sub);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      this.listeners.delete(sub);
+    };
   };
 
   getSnapshot = (): WindowSnapshot => this.snap;
@@ -1019,7 +1043,7 @@ class WindowManagerStore {
       byDesk: { ...this.byDesk, [this.desk]: this.state },
       ...next,
     };
-    for (const l of this.listeners) l(this.snap);
+    for (const sub of this.listeners) sub.fn(this.snap);
   }
 }
 

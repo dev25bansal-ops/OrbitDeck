@@ -254,6 +254,18 @@ export type TrendFeedSubscribe = (listener: (snap: TrendFeedSnapshot) => void) =
 type TrendListener = () => void;
 
 /**
+ * D-29: subscriptions are wrapped in unique token objects instead of being
+ * stored raw in a Set (the missionClock.ts pattern). Two components that
+ * subscribe the SAME function identity (a module-level callback) used to
+ * collapse into one Set entry, so the first unsubscribe silently killed the
+ * other subscriber's live feed. Each subscribe() owns its own token → every
+ * unsubscription is independent and idempotent.
+ */
+interface TrendSubscription {
+  readonly fn: TrendListener;
+}
+
+/**
  * Owns the rings + its OWN listener set. `ingestSnapshot` is the feed entry
  * point (store listener in production, direct call in tests): dedupes on the
  * newest frame timestamp so 10 Hz notifications append at exactly 1 Hz, and
@@ -266,7 +278,7 @@ export class TrendRecorder {
   private lastHistory: readonly { state: SatelliteState }[] | null = null;
   private recording = false;
   private version = 0;
-  private listeners = new Set<TrendListener>();
+  private listeners = new Set<TrendSubscription>();
   private unsubscribeFeed: (() => void) | null = null;
 
   /** Feed entry: dedupe + append + notify. Safe to call at any rate. */
@@ -303,7 +315,7 @@ export class TrendRecorder {
     }
     if (changed) {
       this.version += 1;
-      for (const l of [...this.listeners]) l();
+      for (const sub of [...this.listeners]) sub.fn();
     }
   };
 
@@ -381,10 +393,20 @@ export class TrendRecorder {
   /** Monotonic change counter (1 Hz in steady state) for useSyncExternalStore. */
   getVersion = (): number => this.version;
 
+  /**
+   * D-29: every call owns a fresh token, so the same listener function may be
+   * subscribed by several components and each returned unsubscribe removes
+   * exactly its own entry (idempotent). The `() => void` handle shape is
+   * unchanged for `useSyncExternalStore`.
+   */
   subscribe = (listener: TrendListener): (() => void) => {
-    this.listeners.add(listener);
+    const sub: TrendSubscription = { fn: listener };
+    this.listeners.add(sub);
+    let active = true;
     return () => {
-      this.listeners.delete(listener);
+      if (!active) return;
+      active = false;
+      this.listeners.delete(sub);
     };
   };
 
@@ -394,7 +416,7 @@ export class TrendRecorder {
     this.lastFrameTs = null;
     this.lastHistory = null;
     this.version += 1;
-    for (const l of [...this.listeners]) l();
+    for (const sub of [...this.listeners]) sub.fn();
   };
 }
 

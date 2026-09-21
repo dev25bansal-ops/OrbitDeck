@@ -158,6 +158,29 @@ const HELP_ROWS: ReadonlyArray<{ keys: string; what: string }> = [
   { keys: 'CTRL+ALT+M', what: 'MINIMIZE FOCUSED WINDOW' },
 ];
 
+/**
+ * Which window a keyboard WM action acts on (D-40). The store models focus AS
+ * z-order — `focusWindow` only raises — so the topmost window is the best it
+ * can answer, and that is the fallback. But a keyboard user who has tabbed
+ * into a background panel is still working in THAT window, and only the DOM
+ * knows it; resolving through the frame's own `data-window-id` keeps the
+ * shortcut from acting on a window the user never touched.
+ */
+export function keyboardTargetId(
+  windows: readonly WindowState[],
+  focusedElement: Element | null,
+): string | null {
+  const holder = focusedElement?.closest('[data-window-id]');
+  const holderId = holder?.getAttribute('data-window-id');
+  if (
+    typeof holderId === 'string' &&
+    windows.some((w) => w.id === holderId && !w.minimized)
+  ) {
+    return holderId;
+  }
+  return topmostWindowId(windows);
+}
+
 // ── shell ────────────────────────────────────────────────────────────────────
 
 export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
@@ -358,6 +381,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   // ── W5: global keyboard window-management ────────────────────────────────
   // keymapFor (pure) resolves Ctrl+Alt bindings; typing inside inputs and
   // contentEditable is excluded HERE (shell-side) so editors keep their keys.
+  // The action target is resolved by keyboardTargetId, not by z alone.
   useEffect(() => {
     const onKeydown = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
@@ -369,12 +393,12 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
       }
       const binding = keymapFor(e);
       if (binding === null) return; // plain keys / app shortcuts untouched
-      const focused = topmostWindowId(snapRef.current.windows);
-      if (binding.needsFocused && focused === null) return; // empty desktop
+      const target = keyboardTargetId(snapRef.current.windows, document.activeElement);
+      if (binding.needsFocused && target === null) return; // empty desktop
       e.preventDefault();
       const zone = SNAP_ACTION_ZONE[binding.action];
       if (zone !== undefined) {
-        if (focused !== null) windowManager.snapToLayout(focused, zone);
+        if (target !== null) windowManager.snapToLayout(target, zone);
       } else {
         switch (binding.action) {
           case 'tile-grid':
@@ -387,10 +411,10 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
             windowManager.tileLayout('rows');
             break;
           case 'close':
-            if (focused !== null) windowManager.closeWindow(focused);
+            if (target !== null) windowManager.closeWindow(target);
             break;
           case 'minimize':
-            if (focused !== null) windowManager.toggleMinimize(focused);
+            if (target !== null) windowManager.toggleMinimize(target);
             break;
           default:
             break;

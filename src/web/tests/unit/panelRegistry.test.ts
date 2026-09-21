@@ -20,8 +20,18 @@
  * Importing `panelRegistry` is lightweight: the panel bodies are reached only
  * inside `load()` closures, so none of the heavy MCC components are pulled in
  * at module-eval time and `lazy()` never invokes `load()` eagerly.
+ *
+ * D-39 (this wave): the `telemetry-strips` body is rendered through two
+ * stubbed boundaries — `StackedStripPanel` (records the channels it receives as
+ * data attributes) and `twinStoreHooks` (serves a hand-built 1 Hz history) — so
+ * the suite measures exactly what the registry owns: active console position →
+ * channel roster → CHANNEL_EXTRACTORS over the twin history → per-channel
+ * samples. The channel catalog and its extractors are the REAL modules.
  */
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import { createElement } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import type { StripChannel } from '../../src/components/mcc/StackedStripPanel';
 import {
   PANEL_REGISTRY,
   getPanelComponent,
@@ -33,6 +43,85 @@ import {
   CONSOLE_POSITIONS,
   getConsolePosition,
 } from '../../src/components/mcc/consolePositions';
+
+// ── telemetry-strips seams (hoisted: used by the vi.mock factories below) ────
+
+/** One twin history frame — only the fields the exercised extractors read. */
+interface FakeFrameState {
+  timestamp: number;
+  globalHealth: number;
+  altitudeKm: number;
+  velocityKmS: number;
+  spaceWeather: { kpIndex: number };
+  battery: {
+    busVoltageV: number;
+    stateOfChargePct: number;
+    totalCurrentAmps: number;
+    netPowerWatts: number;
+    cells: { temperatureC: number }[];
+  };
+  solarArrays: { panel: string; currentAmps: number }[];
+  thermalNodes: { temperatureC: number }[];
+}
+interface FakeFrame {
+  state: FakeFrameState;
+}
+
+const makeFrame = (timestamp: number): FakeFrame => ({
+  state: {
+    timestamp,
+    globalHealth: 92,
+    altitudeKm: 550,
+    velocityKmS: 7.58,
+    spaceWeather: { kpIndex: 2.4 },
+    battery: {
+      busVoltageV: 28.1,
+      stateOfChargePct: 74,
+      totalCurrentAmps: 6.2,
+      netPowerWatts: 84,
+      cells: [{ temperatureC: 22.5 }],
+    },
+    solarArrays: [
+      { panel: 'Port', currentAmps: 5.4 },
+      { panel: 'Starboard', currentAmps: 5.1 },
+    ],
+    thermalNodes: [{ temperatureC: 20.8 }],
+  },
+});
+
+const h = vi.hoisted(() => ({ history: [] as FakeFrame[] }));
+
+vi.mock('../../src/state/twinStoreHooks', () => ({
+  // The real hook applies its selector to the live snapshot; so does this one.
+  useTwinSlice: (getSlice: (snap: { history: FakeFrame[] }) => unknown): unknown =>
+    getSlice(h),
+}));
+
+vi.mock('../../src/components/mcc/StackedStripPanel', () => ({
+  StackedStripPanel: (props: { subsystem: string; channels: StripChannel[] }) =>
+    createElement('div', {
+      'data-testid': 'registry-strips',
+      'data-subsystem': props.subsystem,
+      'data-channels': props.channels.map((c) => c.id).join(','),
+      'data-points': props.channels.map((c) => c.samples.length).join(','),
+    }),
+}));
+
+/** Mount the window body the registry builds inside its lazy boundary. */
+async function renderTelemetryStrips(): Promise<{
+  subsystem: string | null;
+  channels: string[];
+  points: number[];
+}> {
+  const { default: Body } = await PANEL_REGISTRY['telemetry-strips'].load();
+  render(createElement(Body));
+  const el = screen.getByTestId('registry-strips');
+  return {
+    subsystem: el.getAttribute('data-subsystem'),
+    channels: (el.getAttribute('data-channels') ?? '').split(','),
+    points: (el.getAttribute('data-points') ?? '').split(',').map(Number),
+  };
+}
 
 /** Pristine module default, captured at import time before any test mutates it. */
 const INITIAL_CONSOLE = getActiveConsolePosition();
@@ -229,5 +318,65 @@ describe('registry ↔ console integration', () => {
       expect(getConsolePosition(getActiveConsolePosition())?.id).toBe(pos.id);
     }
     setActiveConsolePosition('FLIGHT');
+  });
+});
+
+// ── D-39: telemetry-strips live samples ─────────────────────────────────────
+
+describe('telemetry-strips — live channel samples (D-39)', () => {
+  beforeEach(() => {
+    h.history = [];
+  });
+  afterEach(() => {
+    cleanup();
+    setActiveConsolePosition('FLIGHT');
+  });
+
+  it('every docked strip channel carries samples from the twin history', async () => {
+    h.history = [makeFrame(1_000), makeFrame(2_000), makeFrame(3_000)];
+    setActiveConsolePosition('EPS');
+    const strips = await renderTelemetryStrips();
+    expect(strips.subsystem).toBe('EPS');
+    expect(strips.channels).toEqual([
+      'eps-bus-v',
+      'eps-soc',
+      'eps-load-i',
+      'eps-batt-t',
+      'eps-sa-cur-p',
+      'eps-sa-cur-s',
+      'eps-net-p',
+    ]);
+    // The shipped defect: this window was frozen at 0 samples for every channel.
+    expect(strips.points).toEqual([3, 3, 3, 3, 3, 3, 3]);
+  });
+
+  it('keeps channels the twin does not telemeter honest (0 samples, not fabricated)', async () => {
+    h.history = [makeFrame(1_000), makeFrame(2_000)];
+    setActiveConsolePosition('SCIENCE');
+    const strips = await renderTelemetryStrips();
+    expect(strips.channels).toEqual([
+      'sci-bay-temp',
+      'sci-cam-current',
+      'sci-data-rate',
+      'sci-nadir-error',
+    ]);
+    expect(strips.points).toEqual([2, 0, 0, 0]);
+  });
+
+  it('renders an empty strip bank with no history frames instead of throwing', async () => {
+    setActiveConsolePosition('FLIGHT');
+    const strips = await renderTelemetryStrips();
+    expect(strips.channels).toEqual(['flt-health', 'flt-alt', 'flt-vel', 'flt-kp']);
+    expect(strips.points).toEqual([0, 0, 0, 0]);
+  });
+
+  it('falls back to the FLIGHT roster for an unknown console id', async () => {
+    h.history = [makeFrame(1_000)];
+    setActiveConsolePosition('NOT-A-POSITION');
+    const strips = await renderTelemetryStrips();
+    // The header label keeps the requested id; only the roster falls back.
+    expect(strips.subsystem).toBe('NOT-A-POSITION');
+    expect(strips.channels).toEqual(['flt-health', 'flt-alt', 'flt-vel', 'flt-kp']);
+    expect(strips.points).toEqual([1, 1, 1, 1]);
   });
 });

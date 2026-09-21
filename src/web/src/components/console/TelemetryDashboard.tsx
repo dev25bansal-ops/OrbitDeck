@@ -341,7 +341,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">SOLAR GENERATION</div>
                 <div className="text-sm font-extrabold text-mcc-caution mt-0.5">
-                  {(state.solarArrays[0].powerWatts + state.solarArrays[1].powerWatts).toFixed(1)} W
+                  {((state.solarArrays[0]?.powerWatts ?? 0) + (state.solarArrays[1]?.powerWatts ?? 0)).toFixed(1)} W
                 </div>
                 <div className="text-[10px] text-mcc-dim mt-1">Port + Starboard</div>
               </div>

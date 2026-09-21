@@ -77,6 +77,35 @@
   (window-manager fixes, scoped by A17). See "Wave 32 queue" below — the A-class
   audits are what supplied the C11+/B11+ scope rows this board previously lacked.
 
+## Wave 32 (fleet, 10 members) — defect-register remediation
+
+Source of missions: [[Codebase Map — Defect Register]] (the 2026-09-21
+full-tree read), not the board's own backlog. Ten disjoint file ownerships, no
+member ran a test or a build (fleet rule: contention produced a physics flake
+above 10 concurrent writers), all verification centralised on the lead.
+
+Dispatched: D-02 · D-06 · D-08 · D-11 · D-24 · D-29 · D-36 · D-37 · D-39 ·
+D-40 · D-41 · D-44 · D-46. Outcome: **9 fixed, 1 held, 1 reclassified**, and two
+new tickets opened (D-48, D-49). Per-row verdicts are in the register's
+"Wave 32 outcome" table. (Numbering note: register wave IDs are board IDs; the
+board's own Wave 31 — component render coverage — is a separate earlier set.)
+
+Three things this wave proved about the loop itself:
+
+1. **A member escalating beats a member complying.** The D-46 owner found the
+   behaviour pinned as a deliberate contract in `GoNoGoPoll.test.tsx`, refused
+   the edit, and reported it — which reclassified the defect rather than
+   silently rewriting 25 assertions. The "never edit a test to make it pass"
+   rule earned its keep on the first wave that ran it.
+2. **Two member reports corrected upward, one downward.** The D-06 blast radius
+   was overstated in the register (1 live channel, not 2); the D-11 reset left 3
+   fields stale, not 2.
+3. **Green gates are not evidence of a working feature.** The D-36 strip-chart
+   change passed typecheck, 1,657 web tests, 357 server tests and the build, and
+   was still not verifiable — its component has no test file, and the live
+   browser could not distinguish the patched build from the baseline. Held
+   rather than shipped, and the ambiguity became D-48.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -743,3 +772,14 @@ Progress: 62/200 dispatched → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A1
   lazy-chunk notice, preload-set gate unaffected). GREEN.
   Note: the zero-jest-dom lead gate policy held across 6 independent suites — no
   member pulled matcher augmentations into the tsc graph.
+- Wave 32 (2026-09-21, 10 members, serial gates, defect-register remediation):
+  web `tsc --noEmit -p tsconfig.app.json` exit 0 · server `tsc --noEmit` exit 0 ·
+  web vitest exit 0 **93 files / 1657 tests** (28.0 s; baseline 93/1624 → **+33
+  tests, zero regressions, no physics flake**) · server vitest
+  `--no-file-parallelism` exit 0 **29 files / 357 tests** (28.7 s; baseline
+  29/347 → **+10 tests**) · web `vite build` exit 0 (1.86 s, 3422 modules).
+  Post-revert re-gate after holding D-36: all four exit 0 again, same counts.
+  GREEN. 30 source/test files, +1416/−202 before the D-36 revert. Browser pass
+  (playwright, `?view=mcc&console=flight`, :5199 + API :4000): 0 console errors,
+  4 strip canvases drawn with live values; the frozen-sweep observation that
+  became D-48 came from this pass, not from the unit gates.

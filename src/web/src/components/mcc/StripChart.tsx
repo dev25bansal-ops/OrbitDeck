@@ -263,7 +263,7 @@ export function StripChart({
       io = new IntersectionObserver(
         (entries) => {
           let visible = false;
-          for (const e of entries) visible = e.isIntersecting;
+          for (const e of entries) if (e.isIntersecting) visible = true;
           if (visible) startLoop();
           else stopLoop();
         },

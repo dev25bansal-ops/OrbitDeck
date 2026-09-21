@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTwinSlice } from '../../state/twinStoreHooks';
 import { showToast } from '../../utils/toast';
-import { buildPdf } from './ttyExport';
+import { buildPdf, hardcopyStampMs } from './ttyExport';
 import {
   activeAlarmIds,
   buildFeed,
@@ -83,7 +83,13 @@ export function TeletypeWindow({ className = '', position = 'FLIGHT' }: Teletype
       const frame = feed.history[feed.history.length - 1];
       await buildPdf(Array.from(lines), {
         position,
-        tMs: (frame?.timeSec ?? 0) * 1000,
+        // D-08: the paper is stamped wall clock, so MET must be bridged to the
+        // twin's pinned mission epoch rather than passed through as an epoch.
+        tMs: hardcopyStampMs({
+          missionStartMs: frame?.missionStartMs,
+          frameTimestampMs: frame?.state.timestamp,
+          metSeconds: frame?.timeSec,
+        }),
       });
       showToast(`TTY hardcopy PDF saved (${lines.length} lines).`, 'success');
     } catch (e) {

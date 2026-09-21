@@ -16,6 +16,10 @@
  * - Line width: A4 portrait (595.28pt) minus 2×36pt margins = 523.28pt;
  *   courier advances 0.6em → 8pt × 0.6 = 4.8pt/char → 108 chars fit; we
  *   hard-wrap at 96 for the classic teletype right margin.
+ * - D-08: the roll lines are keyed on MET, but the stamp on the paper is wall
+ *   clock. `hardcopyStampMs` is the only place the two are bridged, and
+ *   `ttyUtcStamp` rejects any pre-2000 value so a 1970 date can never be
+ *   printed on a signed-off artifact.
  */
 
 // ── layout constants (pt, A4 portrait) ───────────────────────────────────────
@@ -39,8 +43,18 @@ const FOOTER_Y = TTY_PAGE_H - 24;
 export interface TtyExportMeta {
   /** Console callsign printed on the header, e.g. 'FLIGHT'. */
   position: string;
-  /** Mission-clock/UTC epoch ms of the newest printed frame — stamps header + filename. */
+  /** True wall-clock epoch ms of the newest printed frame — stamps header + filename. */
   tMs: number;
+}
+
+/** The newest printed frame, as far as the hardcopy stamp needs to know it. */
+export interface HardcopyTimeSource {
+  /** Twin's pinned mission epoch (ms); absent on mirror seats and authored history. */
+  missionStartMs?: number;
+  /** Frame's own wall-clock epoch ms (`SatelliteState.timestamp`). */
+  frameTimestampMs?: number;
+  /** Mission-elapsed seconds of that frame — a duration, never an epoch. */
+  metSeconds?: number;
 }
 
 /** Minimal structural view of jsPDF that `renderHardcopy` needs (fake-injectable). */
@@ -54,14 +68,44 @@ export interface TtyPdfDoc {
 
 // ── pure helpers ─────────────────────────────────────────────────────────────
 
-/** ISO-8601 UTC stamp with milliseconds trimmed: '2026-09-19T12:34:56Z'. */
-export function ttyUtcStamp(tMs: number): string {
-  return new Date(Number.isFinite(tMs) ? tMs : 0).toISOString().replace(/\.\d{3}Z$/, 'Z');
+const MS_PER_S = 1000;
+/**
+ * D-08: nothing earlier than this is a credible wall-clock stamp on a
+ * signed-off hardcopy — a pre-2000 value means MET was misread as an epoch.
+ */
+const PLAUSIBLE_EPOCH_FLOOR_MS = Date.UTC(2000, 0, 1);
+
+const finiteOr = (v: number | undefined, fallback: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+
+const credibleEpochMs = (v: number | undefined): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= PLAUSIBLE_EPOCH_FLOOR_MS;
+
+/**
+ * MET → true wall-clock ms: `missionStartMs + metSeconds × 1000`, so the
+ * hardcopy prints a real date instead of mission-elapsed time misread as a
+ * Unix epoch (D-08). Degrades to the frame's own wall-clock time, then to the
+ * print instant — a 1970 stamp must never reach a signed-off artifact.
+ */
+export function hardcopyStampMs(src: HardcopyTimeSource, nowMs: number = Date.now()): number {
+  if (credibleEpochMs(src.missionStartMs)) {
+    return src.missionStartMs + finiteOr(src.metSeconds, 0) * MS_PER_S;
+  }
+  return credibleEpochMs(src.frameTimestampMs) ? src.frameTimestampMs : nowMs;
+}
+
+/**
+ * ISO-8601 UTC stamp with milliseconds trimmed: '2026-09-19T12:34:56Z'.
+ * An implausible input (non-finite or pre-2000) is replaced by `nowMs`.
+ */
+export function ttyUtcStamp(tMs: number, nowMs: number = Date.now()): string {
+  const ms = credibleEpochMs(tMs) ? tMs : nowMs;
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
 /** Download name: 'orbitdeck-tty-20260919T123456Z.pdf' (ISO basic form). */
-export function ttyFileName(tMs: number): string {
-  const iso = ttyUtcStamp(tMs).replace(/[-:]/g, '');
+export function ttyFileName(tMs: number, nowMs: number = Date.now()): string {
+  const iso = ttyUtcStamp(tMs, nowMs).replace(/[-:]/g, '');
   return `orbitdeck-tty-${iso}.pdf`;
 }
 

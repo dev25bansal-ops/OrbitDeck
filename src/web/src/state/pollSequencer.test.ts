@@ -361,6 +361,24 @@ describe('pollSequencer store (singleton)', () => {
     expect(pollSequencer.getSnapshot().phase).toBe('IDLE');
   });
 
+  it('D-29: the same listener function subscribed twice keeps independent feeds', () => {
+    const shared = vi.fn();
+    const unsubA = sub(shared);
+    const unsubB = sub(shared);
+
+    pollSequencer.startPoll(ROSTER, 'X', E);
+    expect(shared).toHaveBeenCalledTimes(2); // both subscriptions see the edge
+
+    unsubA(); // A leaves; B's feed must survive
+    pollSequencer.abortPoll();
+    expect(shared).toHaveBeenCalledTimes(3);
+
+    unsubB();
+    unsubB(); // idempotent teardown
+    pollSequencer.startPoll(ROSTER, 'Y', E);
+    expect(shared).toHaveBeenCalledTimes(3);
+  });
+
   it('snapshot identity is stable between commits (useSyncExternalStore-safe)', () => {
     const a = pollSequencer.getSnapshot();
     pollSequencer.autoRespondNext(E + 5_000); // no-op

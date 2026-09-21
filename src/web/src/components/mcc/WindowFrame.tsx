@@ -119,6 +119,9 @@ interface DragSession {
    *  NOT commit a snap (a window parked near an edge used to snap itself the
    *  moment the user merely clicked its title bar). */
   moved: boolean;
+  /** BUG-D34-1: true once the drag has written a live rect to the store, so a
+   *  cancelled drag knows it has pre-drag geometry to put back. */
+  liveMoved: boolean;
 }
 
 /** m7 (A01 audit): keyboard-focus ring on the chrome buttons. */
@@ -196,6 +199,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         startX: e.clientX,
         startY: e.clientY,
         moved: false,
+        liveMoved: false,
       };
     };
 
@@ -211,6 +215,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       // and the pointerup snap agree, e.g. a title dragged past the top).
       const next = clampDragRect(dragRect(s.origin, dx, dy), viewport);
       windowManager.moveWindow(win.id, next.x, next.y);
+      s.liveMoved = true;
       setSnapPreview(snapOverlayRect(snapZoneFor(next, viewport), viewport));
     } else if (s.edge !== null) {
       windowManager.resizeWindow(win.id, resizeRect(s.origin, s.edge, dx, dy, minSize));
@@ -231,6 +236,23 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       );
       const zone = snapZoneFor(final, viewport);
       if (zone) windowManager.applySnap(win.id, zone);
+    }
+    dragRef.current = null;
+    setSnapPreview(null);
+  };
+
+  /**
+   * BUG-D34-1: pointercancel means the PLATFORM took the pointer back (touch
+   * takeover, gesture steal, browser reclaim) — the user never released the
+   * button, so the armed snap must not be committed (that also used to
+   * consume restoreRect). Undo the live move, drop the highlight; the real
+   * commit stays on the pointerup path.
+   */
+  const cancelDrag = (e: React.PointerEvent): void => {
+    const s = dragRef.current;
+    if (s === null || s.pointerId !== e.pointerId) return;
+    if (s.mode === 'move' && s.liveMoved) {
+      windowManager.moveWindow(win.id, s.origin.x, s.origin.y);
     }
     dragRef.current = null;
     setSnapPreview(null);
@@ -260,7 +282,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       }}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
-      onPointerCancel={endDrag}
+      onPointerCancel={cancelDrag}
     >
       {snapPreview !== null && (
         <div

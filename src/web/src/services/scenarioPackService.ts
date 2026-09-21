@@ -19,7 +19,8 @@ import { getApiToken, clearApiToken } from './apiAuth';
 export interface ScenarioPack {
   id: string;
   yaml: string;
-  errors: string[];
+  /** Server-side schema errors; absent on payloads that never ran the gate. */
+  errors?: string[];
   storedAt: string;
 }
 
@@ -60,8 +61,11 @@ export async function loadScenarioPacks(): Promise<ScenarioPackLoadResult> {
   const scenarios: FDIRScenario[] = [];
   const invalid: Array<{ id: string; errors: string[] }> = [];
   for (const pack of packs) {
-    if (pack.errors.length > 0) {
-      invalid.push({ id: pack.id, errors: pack.errors });
+    // A pack whose `errors` field is absent (older/foreign payload) is treated as
+    // error-free and still goes through the compile gate below — never a crash.
+    const errors = Array.isArray(pack.errors) ? pack.errors : [];
+    if (errors.length > 0) {
+      invalid.push({ id: pack.id, errors });
       continue;
     }
     const compiled = compileScenario(pack.yaml, `pack:${pack.id}`);

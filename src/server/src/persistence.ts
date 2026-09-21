@@ -16,10 +16,13 @@
  * already covered by the repo-root .gitignore (`data/`, line 28) — nothing to
  * do here; this comment just records that the omission from git is intentional.
  *
- * Concurrency: every append chains onto a single promise queue, so concurrent
- * POSTs can never interleave their fs writes, and `storedAt` ordering always
- * matches file order. A failed append rejects only its own caller; the queue
- * stays alive for the next writer.
+ * Concurrency: ONE promise queue serializes every store operation — AAR
+ * appends, pack writes, and also the pack read/delete that must never observe
+ * a half-written file. Chaining always reads the queue tail at CALL time
+ * (D-02: a captured snapshot would freeze the queue and give zero mutual
+ * exclusion), so concurrent requests cannot interleave their fs writes and
+ * `storedAt` ordering always matches file order. A failed operation rejects
+ * only its own caller; the queue stays alive for the next writer.
  *
  * W54: the certificate-hash canonicalization below mirrors the client's
  * buildCertificateHashInput in
@@ -77,8 +80,21 @@ export function getAarFilePath(): string {
   return path.join(getDataDir(), 'aar.jsonl');
 }
 
-// W47: the serialized write queue — every appendAar chains onto this promise.
+// W47: the serialized store queue — every AAR append and every pack
+// write/read/delete chains onto this single promise.
 let writeQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Chain one task onto the queue tail as it stands at CALL time. A task must
+ * never await another queued operation from inside itself — that deadlocks.
+ */
+function enqueueStoreTask<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(task);
+  // Swallow failures into the queue tail (the caller still sees the error) so
+  // one bad write cannot poison every subsequent operation.
+  writeQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
 
 /**
  * Append one AAR record as a single JSON line. Resolves with the stored
@@ -86,17 +102,13 @@ let writeQueue: Promise<void> = Promise.resolve();
  * directory lazily on first use.
  */
 export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
-  const run = writeQueue.then(async () => {
+  return enqueueStoreTask(async () => {
     // Built INSIDE the queued closure so storedAt ordering equals file order.
     const entry: AarEntry = { storedAt: new Date().toISOString(), record };
     await fs.promises.mkdir(getDataDir(), { recursive: true }); // W47: lazy create
     await fs.promises.appendFile(getAarFilePath(), JSON.stringify(entry) + '\n', 'utf8');
     return entry;
   });
-  // Swallow failures into the queue tail (the caller still sees the error) so
-  // one bad append cannot poison every subsequent write.
-  writeQueue = run.then(() => undefined, () => undefined);
-  return run;
 }
 
 async function readAllAars(): Promise<AarEntry[]> {
@@ -181,8 +193,9 @@ export function computeCertificateHash(
 // (same JSONL-style data-dir discipline as aar.jsonl; gitignored via data/).
 // GET /api/scenarios/packs lists every pack with server-side schema
 // validation status so invalid packs surface with errors instead of being
-// silently dropped. DELETE removes by filename. All writes go through the
-// serialized write queue so concurrent POSTs never interleave.
+// silently dropped. DELETE removes by filename. Every pack operation — write,
+// list, ownership read, delete — goes through the shared serialized queue, so
+// concurrent POSTs never interleave and a read never sees a half-written file.
 
 export interface ScenarioPackFile {
   /** Filename without the .yaml extension — also the pack id. */
@@ -217,8 +230,6 @@ export function sanitizePackId(raw: unknown): string | null {
   return trimmed;
 }
 
-const writeQueueScenario = writeQueue; // reuse the same serialized queue discipline
-
 /** Path to a pack's YAML body. */
 function packYamlPath(id: string): string {
   return path.join(getScenarioPacksDir(), `${id}.yaml`);
@@ -239,7 +250,7 @@ function packOwnerPath(id: string): string {
  * per-pack ownership (A-5).
  */
 export function appendScenarioPack(id: string, yaml: string, createdBy?: string): Promise<ScenarioPackFile> {
-  const run = writeQueueScenario.then(async () => {
+  return enqueueStoreTask(async () => {
     await fs.promises.mkdir(getScenarioPacksDir(), { recursive: true });
     const storedAt = new Date().toISOString();
     await fs.promises.writeFile(packYamlPath(id), yaml, 'utf8');
@@ -248,15 +259,18 @@ export function appendScenarioPack(id: string, yaml: string, createdBy?: string)
     }
     return { id, yaml, errors: [] as string[], storedAt, createdBy };
   });
-  writeQueue = run.then(() => undefined, () => undefined);
-  return run;
 }
 
-/** Read every persisted pack. A read failure on one file surfaces as that
+/** Read every persisted pack. Queued so a listing can never observe a pack
+ *  mid-write. A read failure on one file surfaces as that
  *  pack's error entry — the listing itself never throws. Validation is
  *  performed by the caller (server.ts owns the compiled schema validator so
  *  this module stays dep-free); this function returns raw YAML + read errors. */
-export async function listScenarioPacks(): Promise<ScenarioPackFile[]> {
+export function listScenarioPacks(): Promise<ScenarioPackFile[]> {
+  return enqueueStoreTask(readAllScenarioPacks);
+}
+
+async function readAllScenarioPacks(): Promise<ScenarioPackFile[]> {
   let files: string[];
   try {
     files = await fs.promises.readdir(getScenarioPacksDir());
@@ -289,9 +303,14 @@ export async function listScenarioPacks(): Promise<ScenarioPackFile[]> {
  * A-5: read a pack's existence + owner in one shot so the DELETE route can
  * distinguish "not found" (404) from "owned by someone else" (403) before
  * removing anything. `exists` reflects the `.yaml` body; `createdBy` is the
- * sidecar owner or null when the pack exists but has no recorded owner.
+ * sidecar owner or null when the pack exists but has no recorded owner. Queued
+ * so the pair can never be read torn between the two writes of a publish.
  */
-export async function getScenarioPackOwnership(id: string): Promise<{ exists: boolean; createdBy: string | null }> {
+export function getScenarioPackOwnership(id: string): Promise<{ exists: boolean; createdBy: string | null }> {
+  return enqueueStoreTask(() => readScenarioPackOwnership(id));
+}
+
+async function readScenarioPackOwnership(id: string): Promise<{ exists: boolean; createdBy: string | null }> {
   try {
     await fs.promises.stat(packYamlPath(id));
   } catch {
@@ -306,14 +325,16 @@ export async function getScenarioPackOwnership(id: string): Promise<{ exists: bo
 }
 
 /** Delete one pack by id (and its ownership sidecar). Returns true when a file was removed. */
-export async function deleteScenarioPack(id: string): Promise<boolean> {
-  try {
-    await fs.promises.unlink(packYamlPath(id));
-  } catch {
-    return false;
-  }
-  // Best-effort sidecar cleanup; an orphan owner file is harmless because the
-  // listing only surfaces `.yaml` bodies.
-  await fs.promises.unlink(packOwnerPath(id)).catch(() => undefined);
-  return true;
+export function deleteScenarioPack(id: string): Promise<boolean> {
+  return enqueueStoreTask(async () => {
+    try {
+      await fs.promises.unlink(packYamlPath(id));
+    } catch {
+      return false;
+    }
+    // Best-effort sidecar cleanup; an orphan owner file is harmless because the
+    // listing only surfaces `.yaml` bodies.
+    await fs.promises.unlink(packOwnerPath(id)).catch(() => undefined);
+    return true;
+  });
 }

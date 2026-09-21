@@ -60,14 +60,27 @@ export interface RoundResult {
   closedAt: number;
 }
 
+/** Median of an ASCENDING-sorted numeric array. Even counts take the mean of
+ *  the two middle elements (the upper element alone biases the estimator
+ *  upward); an empty array is 0, which is unreachable here because every
+ *  subsystem bucket holds at least one contribution. Pure function of the
+ *  sorted values, so it stays deterministic for any arrival order. */
+function medianSorted(values: number[]): number {
+  const len = values.length;
+  if (len === 0) return 0;
+  const mid = Math.floor(len / 2);
+  return len % 2 === 1 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+}
+
 /** FedAvg over normalized feature-space deltas, deterministic by construction.
  *  Weighted by sample count; contributions are summed in SORTED-operatorId
  *  order (floating-point addition order matters for bit-reproducibility).
  *  Samples are client-reported, so the influence of any single seat is
  *  bounded: each contribution's effective weight is capped at the MEDIAN
- *  contribution's samples ×4 (a 10 000-sample claim cannot dominate four
- *  honest 50-sample seats; medians are order-independent, so determinism
- *  survives the cap).
+ *  contribution's samples ×4 — for even counts the median is the mean of the
+ *  two middle claims (a 10 000-sample claim cannot dominate four honest
+ *  50-sample seats; medians are order-independent, so determinism survives
+ *  the cap).
  *  Returns the per-subsystem weighted mean delta (same length as each
  *  contribution's weightDelta). */
 export function aggregateRound(
@@ -88,8 +101,7 @@ export function aggregateRound(
     }
     for (const [subsystem, samples] of bySub) {
       const s = [...samples].sort((a, b) => a - b);
-      const median = s[Math.floor(s.length / 2)];
-      capMap.set(subsystem, median * 4);
+      capMap.set(subsystem, medianSorted(s) * 4);
     }
     return capMap;
   };

@@ -118,6 +118,30 @@ const C = {
   trace: '#22d3ee',
 } as const;
 
+/** Sweep-epoch state, tagged with the primary channel that owns it. */
+export interface OwnedSweepClock {
+  readonly ownerId: string;
+  readonly clock: SweepClock | null;
+}
+
+/**
+ * D-41: the sweep epoch belongs to the PRIMARY channel. The painting loop
+ * lives in a `[]`-deps effect, so a clock seeded at mount was never reseeded:
+ * a newly selected trace inherited the previous channel's epoch and its
+ * x-axis started at the wrong time. This is the whole reseed rule — a new
+ * owner clears the epoch (the next frame re-pins it from that channel's
+ * oldest sample), while the 1 Hz version bumps, the secondary overlays and a
+ * window-zoom change keep it. Pure (no refs, no canvas) so it is testable in
+ * jsdom, where the 2d context is unavailable.
+ */
+export function reseedSweepClock(
+  prev: OwnedSweepClock | null,
+  ownerId: string,
+): OwnedSweepClock {
+  if (prev !== null && prev.ownerId === ownerId) return prev;
+  return { ownerId, clock: null };
+}
+
 /**
  * One self-contained canvas overlay: the primary flight-rule strip (same
  * drawing model as StripChart — sweep clock, erase gap, write head) plus
@@ -140,7 +164,11 @@ function OverlayStripChart({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dataRef = useRef({ primaryDef, primarySamples, secondary, windowS });
   dataRef.current = { primaryDef, primarySamples, secondary, windowS };
-  const sweepClockRef = useRef<SweepClock | null>(null);
+  // MAJOR-1 model + D-41: one sweep epoch, owned by the primary channel.
+  // Written during render (same discipline as dataRef) so the reseed lands
+  // before the rAF loop's next frame instead of waiting for an effect.
+  const sweepRef = useRef<OwnedSweepClock | null>(null);
+  sweepRef.current = reseedSweepClock(sweepRef.current, primaryDef.id);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -203,8 +231,8 @@ function OverlayStripChart({
       ctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
 
       // Stable sweep clock, pinned on the PRIMARY series (MAJOR-1 model).
-      const sweep = advanceSweepClock(sweepClockRef.current, raw);
-      sweepClockRef.current = sweep;
+      const sweep = advanceSweepClock(sweepRef.current?.clock ?? null, raw);
+      sweepRef.current = { ownerId: def.id, clock: sweep };
       if (!(sweep && raw.length > 1 && winS > 0)) return;
       const windowMs = winS * 1000;
       const latestT = raw[raw.length - 1].tMs;

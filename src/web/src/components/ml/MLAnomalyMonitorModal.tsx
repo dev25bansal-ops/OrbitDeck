@@ -523,7 +523,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                     <tr key={sub}>
                       <td className="p-3 font-bold text-sky-700">{sub}</td>
                       <td className="p-3 text-slate-600">{meta.modelType}</td>
-                      <td className="p-3 text-slate-800 font-bold">{meta.trainingSamples.toLocaleString()} frames</td>
+                      <td className="p-3 text-slate-800 font-bold">{meta.trainingSamples?.toLocaleString() ?? '—'} frames</td>
                       <td className="p-3 text-slate-600">{meta.threshold?.toFixed(4) ?? '—'}</td>
                       <td className="p-3">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${status?.mode === 'onnx-isolation-forest' && status.loaded ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>

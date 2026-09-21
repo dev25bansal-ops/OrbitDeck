@@ -53,8 +53,74 @@ describe('D20: sample cap (median × 4)', () => {
     const a = contrib('A', 50, 'thermal', [1, 0, 0, 0, 0, 0]);
     const b = contrib('B', 55, 'thermal', [0, 1, 0, 0, 0, 0]);
     const r = aggregateRound([a, b]);
-    // median = 55, cap = 220, both under cap
+    // median = (50+55)/2 = 52.5, cap = 210, both under cap
     expect(r.totalSamples).toBe(105);
+  });
+});
+
+describe('D20/D-24: median sample cap — even vs odd contributor counts', () => {
+  it('even count averages the two middle claims before the ×4 cap', () => {
+    // Sorted claims [50, 60, 70, 10000] → median (60+70)/2 = 65 → cap 260, so
+    // the hostile seat contributes weight 260 (the upper-element estimator
+    // would have allowed 280).
+    const r = aggregateRound([
+      contrib('a-hostile', 10000, 'adcs', [100, 0, 0, 0, 0, 0]),
+      contrib('h1', 50, 'adcs', [1, 0, 0, 0, 0, 0]),
+      contrib('h2', 60, 'adcs', [1, 0, 0, 0, 0, 0]),
+      contrib('h3', 70, 'adcs', [1, 0, 0, 0, 0, 0]),
+    ]);
+    expect(r.totalSamples).toBe(440);
+    expect(r.federatedMeans.adcs![0]).toBeCloseTo(59.5, 10);
+    expect(r.federatedMeans.adcs![1]).toBe(0);
+  });
+
+  it('the averaged even-count median keeps the cap arrival-order independent', () => {
+    const base = [
+      contrib('h1', 50, 'adcs', [1, 0, 0, 0, 0, 0]),
+      contrib('h2', 60, 'adcs', [1, 0, 0, 0, 0, 0]),
+      contrib('h3', 70, 'adcs', [1, 0, 0, 0, 0, 0]),
+      contrib('hz', 10000, 'adcs', [100, 0, 0, 0, 0, 0]),
+    ];
+    const forward = aggregateRound(base);
+    const reversed = aggregateRound([...base].reverse());
+    expect(reversed.totalSamples).toBe(forward.totalSamples);
+    expect(reversed.federatedMeans.adcs![0]).toBe(forward.federatedMeans.adcs![0]);
+    expect(forward.totalSamples).toBe(440);
+  });
+
+  it('odd count takes the true middle claim (behaviour unchanged by D-24)', () => {
+    // [100, 100, 10000] → median 100 → cap 400 → hostile weight 400.
+    const r = aggregateRound([
+      contrib('a', 100, 'eps', [1, 1, 1, 1, 1, 1]),
+      contrib('b', 100, 'eps', [1, 1, 1, 1, 1, 1]),
+      contrib('hz', 10000, 'eps', [10, 10, 10, 10, 10, 10]),
+    ]);
+    expect(r.totalSamples).toBe(600);
+    expect(r.federatedMeans.eps![0]).toBeCloseTo(7, 10);
+  });
+
+  it('two contributors: cap sits between the claims and cannot bind either', () => {
+    // median(100, 900) = 500 → cap 2000. With exactly two seats the cap is
+    // 2×(a+b) ≥ 2×max(a,b), so it never clips — the result is the plain
+    // sample-weighted FedAvg.
+    const r = aggregateRound([
+      contrib('big', 900, 'thermal', [3, 0, 0, 0, 0, 0]),
+      contrib('small', 100, 'thermal', [1, 0, 0, 0, 0, 0]),
+    ]);
+    expect(r.totalSamples).toBe(1000);
+    expect(r.federatedMeans.thermal![0]).toBeCloseTo(2.8, 10);
+  });
+
+  it('single contributor: length-1 median is its own claim, nothing clipped', () => {
+    const r = aggregateRound([contrib('solo', 900, 'sensor_solar', [2, 4, 6, 8, 10, 12])]);
+    expect(r.totalSamples).toBe(900);
+    expect(r.federatedMeans.sensor_solar).toEqual([2, 4, 6, 8, 10, 12]);
+  });
+
+  it('empty input never reaches the median and aggregates to zero', () => {
+    const r = aggregateRound([]);
+    expect(r.federatedMeans).toEqual({});
+    expect(r.totalSamples).toBe(0);
   });
 });
 

@@ -4,7 +4,7 @@
  * sanitizePackId, appendScenarioPack, listScenarioPacks,
  * getScenarioPackOwnership, deleteScenarioPack.
  */
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -166,5 +166,121 @@ describe('D19: scenario pack CRUD', () => {
   it('deleteScenarioPack returns false for missing pack', async () => {
     const deleted = await deleteScenarioPack('ghost');
     expect(deleted).toBe(false);
+  });
+});
+
+/**
+ * D-02: pack writes used to chain onto a module-load snapshot of the write
+ * queue (an already-resolved promise), so they had no mutual exclusion at all,
+ * and the pack read/delete bypassed the queue entirely. These cases hold one
+ * real fs write open, which makes the interleaving observable without relying
+ * on disk timing: with a working queue, no second store operation can enter
+ * while the gated one is still in flight.
+ */
+describe('D-02: scenario pack ops share the serialized write queue', () => {
+  const PACK_ID = 'race-pack';
+  const YAML_PATH = path.join(DATA_DIR, 'scenario-packs', `${PACK_ID}.yaml`);
+  const YAML_A = 'scenario_id: SCN-ADCS-01\n# writer A\n';
+  const YAML_B = 'scenario_id: SCN-ADCS-02\n# writer B\n';
+  // The gated writer is parked INSIDE writeFile, so anything that reaches
+  // writeFile in this window reached it without waiting for the queue.
+  const RACE_WINDOW_MS = 150;
+  const ENTRY_DEADLINE_MS = 5000;
+
+  let events: string[] = [];
+  let hold: Promise<void> | null = null;
+  let releaseHold: () => void = () => undefined;
+
+  const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function waitUntil(predicate: () => boolean): Promise<boolean> {
+    const deadline = Date.now() + ENTRY_DEADLINE_MS;
+    while (!predicate()) {
+      if (Date.now() >= deadline) return false;
+      await settle(10);
+    }
+    return true;
+  }
+
+  beforeEach(() => {
+    fs.rmSync(path.join(DATA_DIR, 'scenario-packs'), { recursive: true, force: true });
+    events = [];
+    hold = new Promise<void>((resolve) => { releaseHold = resolve; });
+    const realWriteFile = fs.promises.writeFile;
+    vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, data) => {
+      events.push(`start:${path.basename(String(file))}`);
+      const pendingHold = hold;
+      if (pendingHold) {
+        hold = null; // only the first write of a case is held open
+        await pendingHold;
+      }
+      await realWriteFile(file, data);
+      events.push(`end:${path.basename(String(file))}`);
+    });
+  });
+
+  afterEach(async () => {
+    releaseHold(); // a failed assertion must not leave the queue parked forever
+    await listScenarioPacks(); // queued last, so it drains any straggler op
+    vi.restoreAllMocks();
+  });
+
+  it('serializes two concurrent writes to the same pack id', async () => {
+    const first = appendScenarioPack(PACK_ID, YAML_A);
+    const second = appendScenarioPack(PACK_ID, YAML_B);
+    expect(await waitUntil(() => events.length > 0)).toBe(true);
+    await settle(RACE_WINDOW_MS);
+    // Only ONE write may be in flight at a time.
+    expect(events).toEqual([`start:${PACK_ID}.yaml`]);
+    releaseHold();
+    await Promise.all([first, second]);
+    expect(events).toEqual([
+      `start:${PACK_ID}.yaml`, `end:${PACK_ID}.yaml`,
+      `start:${PACK_ID}.yaml`, `end:${PACK_ID}.yaml`,
+    ]);
+    // Queue order equals call order, and the loser is not left torn.
+    expect(fs.readFileSync(YAML_PATH, 'utf8')).toBe(YAML_B);
+  });
+
+  it('never lets listScenarioPacks observe a pack mid-write', async () => {
+    const pending = appendScenarioPack(PACK_ID, YAML_A);
+    expect(await waitUntil(() => events.length > 0)).toBe(true);
+    let settled = false;
+    const listing = listScenarioPacks().then((packs) => {
+      settled = true;
+      return packs;
+    });
+    await settle(RACE_WINDOW_MS);
+    expect(settled).toBe(false); // unsynchronized: it read while the write hung
+    releaseHold();
+    const [packs] = await Promise.all([listing, pending]);
+    expect(packs).toHaveLength(1);
+    expect(packs[0].yaml).toBe(YAML_A);
+  });
+
+  it('queues deleteScenarioPack behind an in-flight write instead of losing to it', async () => {
+    const pending = appendScenarioPack(PACK_ID, YAML_A);
+    expect(await waitUntil(() => events.length > 0)).toBe(true);
+    const removal = deleteScenarioPack(PACK_ID);
+    await settle(RACE_WINDOW_MS);
+    releaseHold();
+    expect(await removal).toBe(true);
+    await pending;
+    expect(fs.existsSync(YAML_PATH)).toBe(false);
+  });
+
+  it('keeps the AAR append path on the same single queue', async () => {
+    const pending = appendScenarioPack(PACK_ID, YAML_A);
+    expect(await waitUntil(() => events.length > 0)).toBe(true);
+    let appended = false;
+    const aar = appendAar({ id: 'shared-queue' }).then((entry) => {
+      appended = true;
+      return entry;
+    });
+    await settle(RACE_WINDOW_MS);
+    expect(appended).toBe(false);
+    releaseHold();
+    await Promise.all([aar, pending]);
+    expect(appended).toBe(true);
   });
 });

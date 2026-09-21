@@ -386,24 +386,49 @@ describe('title-bar drag drives moveWindow and the snap assist', () => {
     expect(spies.moveWindow).toHaveBeenCalledTimes(0);
   });
 
-  it('BUG-1: pointercancel ends the session but still commits the armed snap', () => {
-    // Defect pinned as-is (source NOT touched): `onPointerCancel={endDrag}`
-    // shares the release path, so a gesture the platform cancels (system
-    // touch gesture, window blur, context menu) still leaves the window
-    // snapped to whatever zone the last move armed — the user never
-    // released the button. What is guaranteed today is that the session
-    // terminates: the preview goes and later moves are ignored.
+  it('BUG-D34-1: pointercancel aborts the drag — no snap commit, geometry restored', () => {
+    // `onPointerCancel` must NOT share the release path: a gesture the
+    // platform steals (system touch gesture, window blur, context menu) means
+    // the user never released the button, so the armed 'top' zone is
+    // discarded and the live move is put back where it started.
     mount();
     const bar = header();
     fireEvent.pointerDown(bar, { ...P, clientX: 500, clientY: 210 });
     fireEvent.pointerMove(bar, { ...P, buttons: 1, clientX: 500, clientY: 10 });
-    fireEvent.pointerCancel(bar, { ...P, clientX: 500, clientY: 10 });
-    expect(spies.applySnap).toHaveBeenCalledTimes(1);
-    expect(spies.applySnap).toHaveBeenCalledWith('w1', 'top');
-    expect(preview()).toBeNull();
+    expect(spies.moveWindow).toHaveBeenLastCalledWith('w1', 400, 0);
+    expect(preview()).not.toBeNull();
     spies.moveWindow.mockClear();
+    fireEvent.pointerCancel(bar, { ...P, clientX: 500, clientY: 10 });
+    expect(spies.applySnap).toHaveBeenCalledTimes(0);
+    expect(spies.moveWindow).toHaveBeenCalledTimes(1);
+    expect(spies.moveWindow).toHaveBeenCalledWith('w1', 400, 200); // pre-drag rect
+    expect(preview()).toBeNull();
     fireEvent.pointerMove(bar, { ...P, buttons: 1, clientX: 900, clientY: 600 });
+    expect(spies.moveWindow).toHaveBeenCalledTimes(1); // session terminated
+  });
+
+  it('a cancel with no live movement is completely inert (no store write)', () => {
+    mount(mkWin({ rect: { x: 4, y: 200, w: 400, h: 300 } }));
+    const bar = header();
+    fireEvent.pointerDown(bar, { ...P, clientX: 100, clientY: 210 });
+    fireEvent.pointerCancel(bar, { ...P, clientX: 100, clientY: 210 });
     expect(spies.moveWindow).toHaveBeenCalledTimes(0);
+    expect(spies.applySnap).toHaveBeenCalledTimes(0);
+    expect(preview()).toBeNull();
+  });
+
+  it('cancel really puts the window back on the singleton and keeps restoreRect free', () => {
+    windowManager.openWindow({ panel: 'master-alarm', title: TITLE, rect: mkWin().rect });
+    mount();
+    const bar = header();
+    fireEvent.pointerDown(bar, { ...P, clientX: 500, clientY: 210 });
+    fireEvent.pointerMove(bar, { ...P, buttons: 1, clientX: 500, clientY: 10 });
+    expect(windowManager.getSnapshot().windows[0]!.rect.y).toBe(0);
+    fireEvent.pointerCancel(bar, { ...P, clientX: 500, clientY: 10 });
+    const w = windowManager.getSnapshot().windows[0]!;
+    expect(w.rect).toEqual({ x: 400, y: 200, w: 400, h: 300 });
+    expect(w.restoreRect).toBeUndefined(); // never consumed by an aborted snap
+    expect(w.maximized).toBe(false);
   });
 });
 

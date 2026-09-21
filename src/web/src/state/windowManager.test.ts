@@ -1284,3 +1284,70 @@ describe('W7 store moveWindowToDesk', () => {
     expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['a']);
   });
 });
+
+// ── D-29: token-based subscription handles ─────────────────────────────────
+
+describe('D-29 windowManager subscriptions', () => {
+  beforeEach(() => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+  });
+
+  afterEach(() => {
+    windowManager.reset();
+  });
+
+  it('keeps one entry per subscription for a repeated module-level callback', () => {
+    let hits = 0;
+    const onWindowChange = (): void => {
+      hits += 1;
+    };
+    const unA = windowManager.subscribe(onWindowChange);
+    const unB = windowManager.subscribe(onWindowChange);
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    expect(hits).toBe(2); // two live components, two notifications
+    unA();
+    unB();
+  });
+
+  it('the first unsubscribe leaves the second subscriber feed live', () => {
+    const seen: WindowSnapshot[] = [];
+    const onWindowChange = (s: WindowSnapshot): void => {
+      seen.push(s);
+    };
+    const unA = windowManager.subscribe(onWindowChange);
+    const unB = windowManager.subscribe(onWindowChange);
+    unA();
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].windows.map((w) => w.panel)).toEqual(['a']);
+    windowManager.closeWindow('w1');
+    expect(seen).toHaveLength(2); // still streaming for the remaining subscriber
+    unB();
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    expect(seen).toHaveLength(2);
+  });
+
+  it('unsubscribing twice is idempotent and never drops another subscriber', () => {
+    let hits = 0;
+    const onWindowChange = (): void => {
+      hits += 1;
+    };
+    const unA = windowManager.subscribe(onWindowChange);
+    const unB = windowManager.subscribe(onWindowChange);
+    unA();
+    unA(); // StrictMode-style double teardown must not unsubscribe B
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    expect(hits).toBe(1);
+    unB();
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    expect(hits).toBe(1);
+  });
+
+  it('subscribe still returns a plain unsubscribe handle (useSyncExternalStore)', () => {
+    const un = windowManager.subscribe(() => undefined);
+    expect(typeof un).toBe('function');
+    expect(un()).toBeUndefined();
+    un(); // safe to call again after the store already dropped the token
+  });
+});

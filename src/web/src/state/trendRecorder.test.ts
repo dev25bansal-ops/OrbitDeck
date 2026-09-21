@@ -1,7 +1,8 @@
 /**
  * D30: trendRecorder pure-core test depth.
  * Covers toggleChannel (C10 multi-select), TrendRing (O(1) ring buffer),
- * createTrendRings, and stats (windowed min/max/avg). No timers, no twin.
+ * createTrendRings, stats (windowed min/max/avg) and the D-29 token-based
+ * subscription handles. No timers, no twin.
  */
 import { describe, it, expect } from 'vitest';
 import {
@@ -10,6 +11,7 @@ import {
   TREND_TRACE_CAP,
   toggleChannel,
   TrendRing,
+  TrendRecorder,
   createTrendRings,
   stats,
 } from './trendRecorder';
@@ -172,5 +174,77 @@ describe('D30: stats (windowed min/max/avg)', () => {
     const s = stats(samples, 0.0001);
     expect(s.n).toBe(1);
     expect(s.avg).toBe(40);
+  });
+});
+
+// ── D-29: token-based subscription handles ─────────────────────────────────
+
+/** Emit one recorder notification without touching the channel extractors:
+ *  an empty history plus a live/paused flip is enough to bump the version. */
+function notify(rec: TrendRecorder, live: boolean): void {
+  rec.ingestSnapshot({ history: [], isLive: live });
+}
+
+describe('D-29: TrendRecorder.subscribe handles', () => {
+  it('keeps one entry per subscription for a repeated module-level callback', () => {
+    const rec = new TrendRecorder();
+    let hits = 0;
+    const onTrendChange = (): void => {
+      hits += 1;
+    };
+    const unA = rec.subscribe(onTrendChange);
+    const unB = rec.subscribe(onTrendChange);
+    notify(rec, true);
+    expect(hits).toBe(2); // two live components, two notifications
+    unA();
+    unB();
+  });
+
+  it('the first unsubscribe leaves the second subscriber feed live', () => {
+    const rec = new TrendRecorder();
+    let hits = 0;
+    const onTrendChange = (): void => {
+      hits += 1;
+    };
+    const unA = rec.subscribe(onTrendChange);
+    const unB = rec.subscribe(onTrendChange);
+    unA();
+    hits = 0;
+    notify(rec, true);
+    expect(hits).toBe(1);
+    unB();
+    notify(rec, false);
+    expect(hits).toBe(1); // both gone — nothing left to notify
+  });
+
+  it('unsubscribing twice is idempotent and never drops another subscriber', () => {
+    const rec = new TrendRecorder();
+    let hits = 0;
+    const onTrendChange = (): void => {
+      hits += 1;
+    };
+    const unA = rec.subscribe(onTrendChange);
+    const unB = rec.subscribe(onTrendChange);
+    unA();
+    unA(); // StrictMode-style double teardown must not unsubscribe B
+    rec.reset();
+    expect(hits).toBe(1);
+    unB();
+    rec.reset();
+    expect(hits).toBe(1);
+  });
+
+  it('reset() notifies every subscriber', () => {
+    const rec = new TrendRecorder();
+    let hits = 0;
+    const un = rec.subscribe(() => {
+      hits += 1;
+    });
+    rec.reset();
+    rec.reset();
+    expect(hits).toBe(2);
+    un();
+    rec.reset();
+    expect(hits).toBe(2);
   });
 });

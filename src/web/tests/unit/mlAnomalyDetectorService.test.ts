@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
+import mlMetadata from '../../src/data/mlTrainedModelsMetadata.json';
 import {
   MLAnomalyDetectorService,
   resolveNormalization,
   getTrainedChannelId,
+  isUsableChannelStd,
+  MIN_CHANNEL_STD,
   squashAnomalyScore,
   WINDOW_HEURISTIC_MODEL_TYPE,
   TRAINED_CHANNEL_DISCLAIMER,
@@ -60,6 +63,40 @@ const META_OLD_SCHEMA = {
 };
 
 const ALL_SUBS: SubsystemName[] = ['ADCS', 'POWER_EPS', 'THERMAL', 'SENSOR_SOLAR'];
+
+// D-06: the shipped detector channels verbatim — ADCS/A-1 and SENSOR_SOLAR/R-1 were
+// constant-valued throughout training, so their persisted train std is float noise
+// (1.1102230246251565e-16), not spread. THERMAL/F-1 is the control with real spread.
+const META_CONSTANT_CHANNELS = {
+  metadata: { trainingSource: 'test fixture (deployed D-06 numbers)' },
+  subsystems: {
+    ADCS: {
+      trainingSamples: 2880,
+      featuresCount: 26,
+      threshold: 0.57,
+      modelType: 'Test IsolationForest',
+      trainedChannel: [{ channelId: 'A-1', file: 'A-1.npy', rows: 2880, sourceRows: 2880 }],
+      normalization: { channels: { 'A-1': { mean: 0.9990000000000001, std: 1.1102230246251565e-16 } } },
+    },
+    SENSOR_SOLAR: {
+      trainingSamples: 2874,
+      featuresCount: 26,
+      threshold: 0.57,
+      modelType: 'Test IsolationForest',
+      trainedChannel: [{ channelId: 'R-1', file: 'R-1.npy', rows: 2874, sourceRows: 2874 }],
+      normalization: { channels: { 'R-1': { mean: 0.9990000000000001, std: 1.1102230246251565e-16 } } },
+    },
+    THERMAL: {
+      trainingSamples: 2869,
+      featuresCount: 26,
+      threshold: 0.57,
+      modelType: 'Test IsolationForest',
+      trainedChannel: [{ channelId: 'F-1', file: 'F-1.npy', rows: 2869, sourceRows: 2869 }],
+      normalization: { channels: { 'F-1': { mean: -0.2186997680321116, std: 0.21939420805928317 } } },
+    },
+  },
+  onnx: {},
+};
 
 /**
  * PERF-02 test evaluator mirroring the skl2onnx IsolationForest contract documented in
@@ -136,6 +173,43 @@ describe('resolveNormalization (MLF-3)', () => {
     expect(resolveNormalization(chanMissing, 'ADCS').source).toBe('window-fallback');
   });
 
+  // D-06: ADCS/A-1 and SENSOR_SOLAR/R-1 ship std 1.1102230246251565e-16 — constant-valued
+  // training channels whose std is float rounding noise. `std > 0` accepted them and the
+  // division amplified any deviation into a ~1e9 z-score, so the panel read as maximally
+  // anomalous for every input. They are now reported as unnormalisable (window fallback).
+  it('reports an effectively-constant trained channel as unnormalisable instead of dividing by 1e-16 (D-06)', () => {
+    for (const sub of ['ADCS', 'SENSOR_SOLAR'] as const) {
+      const spec = resolveNormalization(META_CONSTANT_CHANNELS, sub);
+      expect(spec.source).toBe('window-fallback');
+      expect(spec.std).toBeNull(); // not offered to the divisor at all
+      expect(spec.mean).toBeNull();
+      expect(spec.channelId).toBe(sub === 'ADCS' ? 'A-1' : 'R-1'); // MLF-5 surfacing unchanged
+    }
+    // control: a channel with genuine spread still normalizes with the train-time constants
+    const healthy = resolveNormalization(META_CONSTANT_CHANNELS, 'THERMAL');
+    expect(healthy.source).toBe('train-constants');
+    expect(healthy.std).toBeCloseTo(0.21939420805928317, 12);
+  });
+
+  it('isUsableChannelStd is the single floor shared by both guard sites (D-06)', () => {
+    for (const bad of [0, 1.1102230246251565e-16, -0.5, Number.NaN, Number.POSITIVE_INFINITY, null, undefined, '1e-9']) {
+      expect(isUsableChannelStd(bad)).toBe(false);
+    }
+    expect(isUsableChannelStd(MIN_CHANNEL_STD)).toBe(true);
+    expect(isUsableChannelStd(0.21939420805928317)).toBe(true);
+    expect(MIN_CHANNEL_STD).toBeGreaterThan(1.1102230246251565e-16); // the shipped std is below the floor
+  });
+
+  it('deployed metadata: no shipped detector divides by a below-floor std, and ADCS falls back (D-06)', () => {
+    for (const sub of ALL_SUBS) {
+      const spec = resolveNormalization(mlMetadata, sub);
+      if (spec.source === 'train-constants') expect(spec.std).toBeGreaterThanOrEqual(MIN_CHANNEL_STD);
+    }
+    expect(getTrainedChannelId(mlMetadata, 'ADCS')).toBe('A-1');
+    // A-1 is constant-valued in the deployed model → honest window fallback, not a 1e9 z-score.
+    expect(resolveNormalization(mlMetadata, 'ADCS').source).toBe('window-fallback');
+  });
+
   it('accepts the subsystems map directly as the metadata argument', () => {
     const spec = resolveNormalization(META_WITH_CONSTANTS.subsystems, 'ADCS');
     expect(spec.source).toBe('train-constants');
@@ -186,6 +260,28 @@ describe('evaluateTelemetryVectorAsync normalization (MLF-3)', () => {
     expect(atMean.isAnomaly).toBe(false);
     // monotonicity across the squash: farther from the trained mean ⇒ higher display score
     expect(offMean.anomalyScore).toBeGreaterThan(atMean.anomalyScore);
+  });
+
+  // D-06: with std 1.11e-16 accepted by the old `std > 0` guard, a value 1 unit off the
+  // constant trained mean divided into a ~1e9 z-score, so the detector pinned every input
+  // as maximally anomalous. The channel is now unnormalisable → bounded window z-scores.
+  it('an effectively-constant trained channel never reaches the model as a ~1e9 z-score', async () => {
+    const svc = new MLAnomalyDetectorService(META_CONSTANT_CHANNELS);
+    const { evaluator, calls } = mockEvaluator({ domain: 'minus-one-plus-one' });
+    injectAll(svc, evaluator, 'minus-one-plus-one');
+    let last: MLInferenceResult | null = null;
+    for (let i = 0; i < 24; i++) {
+      last = await svc.evaluateTelemetryVectorAsync('ADCS', [1 + (i % 5) * 0.25, 0, 0, 0, 0, 0]);
+    }
+    const features = calls[calls.length - 1];
+    let maxAbsFeature = 0;
+    for (const v of features) maxAbsFeature = Math.max(maxAbsFeature, Math.abs(v));
+    expect(maxAbsFeature).toBeLessThan(1e3); // window stats are scale-invariant (|z| ≤ ~√80)
+    expect(last!.inferenceMode).toBe('onnx-isolation-forest');
+    expect(last!.trainedChannelId).toBe('A-1'); // MLF-5 surfacing survives the fallback
+    expect(last!.rawDecisionScore).toBeLessThan(1e3);
+    expect(last!.anomalyScore).toBeLessThan(1); // not the pinned maximum the 1e-16 divisor produced
+    expect(last!.isAnomaly).toBe(false);
   });
 });
 

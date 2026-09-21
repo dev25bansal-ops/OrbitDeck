@@ -109,6 +109,8 @@ const ClockHero: React.FC = () => {
 
 const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
   const rows = useMemo(() => GROUND_STATIONS.map((s) => s.id), []);
+  // An empty roster has nothing to rotate: a bare modulo would be NaN.
+  const focusRow = rows.length > 0 ? focusIdx % rows.length : -1;
   return (
     <section
       className="mcc-panel p-2 flex flex-col min-h-0 h-full"
@@ -120,7 +122,7 @@ const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
       </header>
       <ul className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1">
         {GROUND_STATIONS.map((s, i) => {
-          const focused = i === focusIdx % rows.length;
+          const focused = i === focusRow;
           return (
             <li
               key={s.id}
@@ -166,10 +168,10 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       () => setTileFocus((i) => (i + 1) % TILE_COUNT),
       FOCUS_CYCLE_MS,
     );
-    const stationTimer = window.setInterval(
-      () => setStationFocus((i) => (i + 1) % GROUND_STATIONS.length),
-      STATION_ROTATE_MS,
-    );
+    const stationTimer = window.setInterval(() => {
+      const sites = GROUND_STATIONS.length;
+      setStationFocus((i) => (sites > 0 ? (i + 1) % sites : 0));
+    }, STATION_ROTATE_MS);
     return () => {
       window.clearInterval(tileTimer);
       window.clearInterval(stationTimer);

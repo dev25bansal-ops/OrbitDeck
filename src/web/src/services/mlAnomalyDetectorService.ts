@@ -144,6 +144,22 @@ export function getTrainedChannelId(metadata: unknown, subsystem: string): strin
 }
 
 /**
+ * D-06: minimum usable train-time channel std. Normalization divides by `std + 1e-9`
+ * (train_on_real_data.py), so a std at or below that epsilon is float noise on a
+ * constant-valued training channel — not spread — and dividing by it turns an ordinary
+ * engineering-unit deviation into a ~1e9 z-score.
+ */
+export const MIN_CHANNEL_STD = 1e-9;
+
+/**
+ * D-06: the ONE std-usability check, shared by resolveNormalization and buildFeatures so
+ * the two sites cannot drift apart again (both previously accepted 1.1102230246251565e-16).
+ */
+export function isUsableChannelStd(std: unknown): std is number {
+  return typeof std === 'number' && Number.isFinite(std) && std >= MIN_CHANNEL_STD;
+}
+
+/**
  * MLF-3: resolve train/serve normalization for a detector.
  *
  * Training z-normalized each Telemanom channel with FULL-SERIES constants
@@ -152,9 +168,10 @@ export function getTrainedChannelId(metadata: unknown, subsystem: string): strin
  * use those same train-time constants — normalizing over the browser's own 80-sample
  * sliding window put the features in a different space than the IsolationForest was fit on.
  *
- * Defensive: when the metadata does not (yet) carry the constants (old schema, or the
- * trained channel is missing from `normalization.channels`), fall back to window stats —
- * an imperfect approximation is better than NaNs.
+ * Defensive: when the metadata does not (yet) carry usable constants (old schema, the
+ * trained channel missing from `normalization.channels`, or — D-06 — a channel that was
+ * constant throughout training), fall back to window stats — an imperfect approximation is
+ * better than NaNs or a 1e9 z-score.
  */
 export function resolveNormalization(metadata: unknown, subsystem: string): NormalizationSpec {
   const cfg = subsystemConfig(metadata, subsystem);
@@ -162,11 +179,11 @@ export function resolveNormalization(metadata: unknown, subsystem: string): Norm
   const channels = cfg?.normalization as { channels?: Record<string, { mean?: unknown; std?: unknown }> } | undefined;
   const c = channelId && channels && typeof channels.channels === 'object' ? channels.channels[channelId] : null;
   const mean = typeof c?.mean === 'number' && Number.isFinite(c.mean) ? c.mean : null;
-  const std = typeof c?.std === 'number' && Number.isFinite(c.std) && c.std > 0 ? c.std : null;
+  const std = isUsableChannelStd(c?.std) ? c.std : null;
   if (mean !== null && std !== null) {
     return { source: 'train-constants', channelId, mean, std };
   }
-  // MLF-3 defensive fallback: metadata constants absent → caller z-normalizes over its own window.
+  // MLF-3 defensive fallback: usable constants absent → caller z-normalizes over its own window.
   return { source: 'window-fallback', channelId, mean: null, std: null };
 }
 
@@ -489,18 +506,20 @@ export class MLAnomalyDetectorService {
   // MLF-3: training z-normalized each Telemanom channel with FULL-SERIES train-split constants
   // BEFORE featurizing — when the metadata carries them, the browser must normalize with the
   // same constants, otherwise raw engineering units (A, °C, °/s) land in a completely different
-  // feature space than the IsolationForest was fit on. Fallback (constants absent): window stats.
+  // feature space than the IsolationForest was fit on. Fallback (constants absent / unusable):
+  // window stats, whose z-scores are scale-invariant and therefore bounded (D-06).
   private buildFeatures(history: number[], norm: NormalizationSpec): Float32Array {
     const t = history.length - 1;
     let series: number[];
-    if (norm.source === 'train-constants' && norm.mean !== null && norm.std !== null && norm.std > 0) {
+    if (norm.source === 'train-constants' && norm.mean !== null && isUsableChannelStd(norm.std)) {
       // MLF-3: train-time normalization — identical formula to train_on_real_data.py (epsilon included)
       const mu = norm.mean;
       const sigma = norm.std;
       series = history.map(v => (v - mu) / (sigma + 1e-9));
     } else {
-      // MLF-3 defensive fallback: metadata constants missing (old schema) → normalize over the
-      // browser's own history window (previous behaviour). Documented approximation only.
+      // MLF-3 defensive fallback: usable constants missing (old schema / D-06 constant
+      // channel) → normalize over the browser's own history window (previous behaviour).
+      // Window z-scores are scale-invariant, so the features stay bounded either way.
       const mu = history.reduce((a, b) => a + b, 0) / history.length;
       const varr = history.reduce((a, b) => a + (b - mu) ** 2, 0) / history.length;
       const sigma = Math.sqrt(varr) || 1e-9;
