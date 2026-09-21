@@ -98,11 +98,11 @@ already covered by `.gitignore`.
 
 | Suite | Command | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 373 passed — historical, last verified 2026-09-17, not rerun for this catalog |
-| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) — last verified 2026-09-17 |
+| Web unit (vitest) | `cd src/web && npx vitest run` | 100 test files (`git ls-files 'src/web/**/*.test.ts*'`) as of 2026-09-21; 1,730 tests passed per the GRAND_FLEET Wave 36 gates log (2026-09-21) — file count measured for this catalog, case count not rerun |
+| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 31 test files (`git ls-files 'src/server/tests/*.test.ts'`) as of 2026-09-21; 371 tests per the GRAND_FLEET Wave 35 gates log (2026-09-21) — file count measured for this catalog, case count not rerun |
 | Typecheck web | `cd src/web && npx tsc -b` | exit 0 |
 | Typecheck server | `cd src/server && npx tsc --noEmit` | exit 0 |
-| E2E (Playwright) | `cd src/web && npx playwright test` | 5 passed — historical, earlier 2026-09-17 pass, not rerun for this catalog |
+| E2E (Playwright) | `cd src/web && npx playwright test` | 10 specs / 15 tests (counted via `git ls-files` + `test(` declarations, 2026-09-21); runs as a real chromium CI job with 1 retry (`ci.yml` web-e2e job, landed Wave 34) |
 | C++ twin harness | `cd src/models/twin && cmake -S . -B build && cmake --build build --config Release && ctest --test-dir build` | 33 assertions pass |
 
 Notes:
@@ -127,10 +127,14 @@ TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) \
 
 Topology: nginx (port 8080) serves the built SPA and proxies `/api/*` and
 `/socket.io/*` to the Node server. The server container also publishes port
-4000 directly, so the API is reachable at http://localhost:4000 as well. Both
-secrets are mandatory — compose refuses to start without them, so the server
-cannot silently boot with the insecure dev fallback or with privileged token
-issuance disabled.
+4000 directly, so the API is reachable at http://localhost:4000 as well. Only
+`TOKEN_REGISTRATION_SECRET` is compose-mandatory (`:?` in `docker-compose.yml`)
+so privileged token issuance can never ship silently disabled. `JWT_SECRET` is
+optional (`:-`) because an RS256 PEM keypair may be supplied instead; the
+server itself fail-closes at boot in production when neither form of JWT
+secret is configured, so the insecure dev fallback cannot silently ship
+either. Accuracy note: an earlier draft claimed both secrets were mandatory
+at the compose level — contradicted by `docker-compose.yml:63`.
 
 Optional Redis-backed sessions (survive server restarts):
 

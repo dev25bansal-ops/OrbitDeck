@@ -1,5 +1,11 @@
 # OrbitDeck Grand Fleet — 200-Mission Board
 
+> Reconciliation note (Wave 37, 2026-09-21): the three `Progress: NN/200
+> dispatched` lines in this file (Wave 7, Wave 8, Waves 9–31 sections) are
+> HISTORICAL per-era snapshots, not one running ledger — they never agreed
+> and no gate checked them. The live count now lives in the per-wave Gates
+> log entries; do not restate progress totals elsewhere.
+
 > Program: 200 agent missions (cumulative), run in rolling waves of ≤10
 > concurrent members (machine-contention cap — fleet load already caused one
 > physics-test flake; more than 10 concurrent writers risks quota + contention).
@@ -171,6 +177,20 @@ loop. Remaining D-48 lead: the windowed strips slice reads twinStore.history
 and freezes when the tab has no live twin; the D-42 onSnapshot-subscription
 pattern is the recorded next step. D-36 stays held. Gates: app tsc 0, tests
 tsc 0, web 1,730 tests (+2), build 0.
+
+## Wave 37 (fleet, 7 members + lead follow-ups) — doc-accuracy remediation
+
+Source: [[Codebase Map — Doc Accuracy Register]] (the 2026-09-21 measurement
+of every quantitative claim in the prose). Seven disjoint doc owners verified
+each §3/§4/§5 claim against the tree and corrected in place; per-item
+resolutions are in the register's new §7 outcome. Members flagged three
+lead-only items, all closed by the lead: the campaign-runner e2e pins
+(updated to the corrected title), the CampaignRunner AAR-baseline estimate
+qualifier (+ `basis` through the campaign type and DEFAULT_AAR_BASELINE), and
+GRAND_FLEET's own contradictory Progress-total triad (now marked HISTORICAL
+snapshots with a header note — this file's docs were themselves wrong, which
+is the lesson). Still queued as the durable fix: CI-generated health.json +
+fact-checking prose numbers (register §6 steps 1-2, lead CI territory).
 
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
@@ -351,7 +371,7 @@ reverted. A later E-class mission should verify it line-by-line and land it.
   nominal-return, clean→active edge, master-lamp escalation).
 - Final gates: tsc -b exit 0; web vitest 69 files / 1149 tests; npm run build exit 0.
 
-Progress: 70/200 dispatched → Waves 9–31 CLOSED (fleet: SEC-02/03, BUG-01, PERF-04/07, SEC-09, AAR-id, ML-claim, TD-03, G01–G05, A-1–A-7, D05–D31, H-public-GET review, PERF-12, D32–D37 + A17/A18). D-CLASS (D01–D30) COMPLETE; component render coverage now exists for ConsoleLayout, WindowFrame, GoNoGoPoll, MasterAlarmPanel, PassLutTable, StackedStripPanel. A-class now A01–A18 of A01–A40.
+Progress: 70/200 dispatched (HISTORICAL wave snapshot — see header note; live counts are in the Gates log) → Waves 9–31 CLOSED (fleet: SEC-02/03, BUG-01, PERF-04/07, SEC-09, AAR-id, ML-claim, TD-03, G01–G05, A-1–A-7, D05–D31, H-public-GET review, PERF-12, D32–D37 + A17/A18). D-CLASS (D01–D30) COMPLETE; component render coverage now exists for ConsoleLayout, WindowFrame, GoNoGoPoll, MasterAlarmPanel, PassLutTable, StackedStripPanel. A-class now A01–A18 of A01–A40.
 
 ## Wave 11 (dispatched) — fleet parallelism + security/perf/docs
 First wave run by the FLEET (parallel subagents with disjoint file ownership)
@@ -786,7 +806,7 @@ Fleet write-agents kept timing out; lead implemented directly.
 | C03 | feature | RUNNING | multi-orbit REV lane |
 | (rest) | — | QUEUED | — |
 
-Progress: 24/200 dispatched → Wave 7 CLOSED at commit b44a577 (67 files, +5517; 990 tests; all A01–A08 + B01–B10 + C01 + C03 done; 3 BLOCKERs + 20 MAJORs fixed; physicsEngine +5/-2 lat fix + twinTransport clone fix under freeze exception, determinism green).
+Progress: 24/200 dispatched (HISTORICAL wave snapshot — see header note) → Wave 7 CLOSED at commit b44a577 (67 files, +5517; 990 tests; all A01–A08 + B01–B10 + C01 + C03 done; 3 BLOCKERs + 20 MAJORs fixed; physicsEngine +5/-2 lat fix + twinTransport clone fix under freeze exception, determinism green).
 
 ## Wave 8 (dispatched)
 | ID | Class | Scope |
@@ -825,7 +845,7 @@ Progress: 24/200 dispatched → Wave 7 CLOSED at commit b44a577 (67 files, +5517
 | S1 | polish | DONE | server RBAC matrix + host-seat lifecycle: host_command RBAC (inject/clear instructor-only; trainee whitelist), membership checks (inject_anomaly/clear_faults/telecommand_uplink), rate cap 90→130, host_release event (stale-seat fix), claim-on-first-mirror (no takeover ping-pong), reconnect re-join + stale-mark, telecommand honesty (no phantom broadcast), anomaly_broadcast wired, zod schemas (host_state/host_command/telecommand roomId), joinRoom ack hardening, 256-char param cap; server 187 tests (+14), web 1040 green |
 | S2 | polish | DONE | server hygiene: 6 fixed (sensor_solar store seed → 500→200; NaN/Infinity guards on weightUpdate + roundContribution, boundary-check first; Redis Set serializeSession/deserializeSession round-trip + write-back policy; AAR owner scoping — server-side owner stamp, cross-user get/verify 404, list scoped with honest `returned` count; PG pool lazy singleton getPgPool) + 6 verified already-fixed in tree (compose direct-expose, SRV-M1/M4/M5/M6/M7/M8) — no edits needed; S1 merge points untouched (TRAINEE_ALLOWED_COMMANDS import + alarm-ack handler intact); server tsc clean, 201/201 tests (+14 s2Hygiene); 3 new tickets: federated globals persistence, AAR total/returned pagination semantics, PG pool shutdown hook |
 
-Progress: 62/200 dispatched → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A15/A16 audits + B06/C04/D01/D02/F1/S1/S2/T1/M1/E1/E2 fixes; + orchestrator gitignore fix). Gate log: web tsc exit 0, web vitest 64 files/1068 tests green (34.4 s), server vitest 20 files/201 tests green (18.8 s). Replay semantics change (F1, approved): flight-test replay steps only after first warn/crit alarm.
+Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A15/A16 audits + B06/C04/D01/D02/F1/S1/S2/T1/M1/E1/E2 fixes; + orchestrator gitignore fix). Gate log: web tsc exit 0, web vitest 64 files/1068 tests green (34.4 s), server vitest 20 files/201 tests green (18.8 s). Replay semantics change (F1, approved): flight-test replay steps only after first warn/crit alarm.
 
 ## Gates log
 - (append per wave: tsc / vitest counts / entry KB / commit hash)
@@ -883,3 +903,13 @@ Progress: 62/200 dispatched → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A1
   (two executable fragments), vault digest gate, and the `web-e2e` job
   (10 Playwright specs, chromium). README gate claims now match reality.
   GREEN. 18 files changed (14 code/config/test penal-fixes, 4 infra).
+- Wave 37 (2026-09-21, 7 members + lead, doc-accuracy remediation): app
+  `tsc -b` exit 0 (CampaignRunner qualifier + campaign type basis field) ·
+  test-project tsc exit 0 (e2e pins updated for the corrected campaign title)
+  · web vitest exit 0 **100 files / 1730 tests** (counts unchanged — the wave
+  corrected docs, not logic; parity test untouched and green with the new
+  title kept out of its normalized fields) · `npm run build` exit 0 with the
+  prebuild re-syncing 5/5 corrected vault docs + digest manifest. Docs-only
+  gate: vitest re-run took 71.6 s under parallel browser load, no flakes.
+  GREEN. Files: ~25 docs/vault/code files; the issue-catalog validator now
+  validates the ROOT catalog (exit 0) and names the outputs/ orphan.

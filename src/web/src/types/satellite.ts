@@ -293,4 +293,8 @@ export interface AARRecord {
 export const DEFAULT_AAR_BASELINE = {
   expert_time_seconds: 95,
   average_operator_time_seconds: 165,
+  // Doc-accuracy wave (2026-09-21): these figures are SELF-REPORTED planning
+  // estimates with no measured artifact — the campaigns carry the same basis
+  // marker so every render path can qualify them.
+  basis: 'planning_estimate',
 } as const;

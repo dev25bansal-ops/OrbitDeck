@@ -1,6 +1,6 @@
 ---
 tags: [data, validation]
-updated: 2026-08-26
+updated: 2026-09-21
 ---
 
 # Data Assets for Twin Validation
@@ -9,9 +9,9 @@ What we can actually use to build and validate the digital twin before any custo
 
 ## Primary: OPSSAT-AD (the C5 basis, correctly framed)
 
-- **Zenodo DOI 10.5281/zenodo.15108715** — CC-BY-4.0, ~11k downloads
+- **Zenodo DOI 10.5281/zenodo.15108715** (canonical record — see reconciliation table below) — CC-BY-4.0, 11,131 downloads (Zenodo API record fetch 2026-08-26, `research/claim_verdicts.json:32`; an earlier APAC scan read 8.5K on 2026-08-25)
 - Labeled real telemetry from ESA OPS-SAT CubeSat; ground-truth anomaly annotations (rare!)
-- Benchmark paper: arXiv:2407.04730 ("AI-ready" anomaly-detection benchmark)
+- Benchmark paper: arXiv:2407.04730 ("AI-ready" anomaly-detection benchmark); journal version: *Scientific Data*, DOI [10.1038/s41597-025-05035-3](https://doi.org/10.1038/s41597-025-05035-3)
 - ⚠️ Caveats for the pitch: mission **deorbited May 22 2024** (archived, not live); extracted/labeled features, not raw streams; one research CubeSat; validates *methods* (detection/FDIR logic), not an end-to-end commercial-bus twin
 
 ## Supporting open corpus
@@ -41,3 +41,13 @@ What we can actually use to build and validate the digital twin before any custo
 ## Positioning line for the note
 
 > "We validate our twin's detection and FDIR logic on OPSSAT-AD — one of the only public satellite-telemetry datasets with ground-truth anomaly labels — then port to customer buses via parameterized configuration."
+
+## Citation reconciliation (2026-09-21)
+
+Per [[Codebase Map — Doc Accuracy Register]] §4. Format: claim → reality → evidence.
+
+| citation issue | claim | reality | evidence |
+|---|---|---|---|
+| OPSSAT-AD DOI: 15108715 vs 12588359 | Earlier scans cited Zenodo 12588359 as the dataset | One dataset, two versioned record DOIs. Canonical: **10.5281/zenodo.15108715**. 12588359 is the earlier versioned record of the same dataset ("published June 29, 2024 … newer version exists") — not a second dataset | `src/scenarios/adcs/ADCS-RW-001.yaml:84` (15108715); direct record fetch `research/claim_verdicts.json:32` (15108715, pub 2024-06-24, CC-BY-4.0, 11,131 downloads); `90 Archive/huggingface_scan.json:129–133` and `90 Archive/xr_audit.json:176,181` cite 12588359 |
+| Journal DOI of the benchmark paper | Three variants existed across vault files | Canonical: **10.1038/s41597-025-05035-3** — the only variant two independent dated checks agree on. Alternates: s41597-024-03237-0 (`groundsegment_scan.json:180`) and s41597-024-03689-1 (`claim_verdicts.json:29`, self-flagged "behind an idp.nature.com redirect wall … unconfirmed") | `xr_audit.json:176,181`; `huggingface_scan.json:133` (both checked 2026-08-25/26); cross-check 2026-09-21: 05035-3 resolves via doi.org, 03237-0 returned 404 |
+| Downloads 8.5K vs 11,131 | "~11k" sat in this note unsourced | Both figures are dated snapshots: 8.5K (APAC scan, 2026-08-25), 11,131 (record fetch, 2026-08-26). Use **11,131** as the current figure | `research/claim_verdicts.json:32`; `90 Archive/apac_scan.json:25` |

@@ -1,13 +1,13 @@
 # OrbitDeck — Issues & Required Fixes
 ## Evidence-graded remediation catalog · 17 September 2026
 
-This standalone catalog supersedes the **status and prioritization** in `ISSUES_CATALOG_2026-09-12.md`. It covers all 41 original IDs, the Git integrity incident, and known follow-up findings. It is an audit deliverable, not a statement that the project is complete. No application code was changed for this catalog refresh.
+This standalone catalog supersedes the **status and prioritization** in `ISSUES_CATALOG_2026-09-12.md`. It gives each of the 41 original active IDs — BUG-01 through BUG-06, PERF-01 through PERF-12, SEC-01 through SEC-10, QL-01 through QL-05, ARCH-01 through ARCH-04, TD-01 through TD-04 — a dedicated audited entry. A further 15 follow-up IDs (SEC-11 through SEC-19, PERF-13, QL-06, QL-07, BUG-07, BUG-10, BUG-11) appear in prior handoff context without recoverable evidence; §7 carries them as **unreconciled inventory, not confirmed findings**, and they are not counted among the 41. It is an audit deliverable, not a statement that the project is complete. No application code was changed for this catalog refresh.
 
 **ID coverage note:** the original register contains 41 active issue headings: BUG-01 through BUG-06, PERF-01 through PERF-12, SEC-01 through SEC-10, QL-01 through QL-05, ARCH-01 through ARCH-04, and TD-01 through TD-04. Each has a dedicated entry here. Its retirement footnote also refers to older IDs, including BUG-18 and ARCH-05; these are not additional active findings. Follow-up inventory is retained in §7, including the full SEC-11 through SEC-19 range and QL-06/QL-07. Entries without sufficient original evidence remain unreconciled, not confirmed findings.
 
 ## Executive assessment
 
-1. **Critical / P0: repository integrity and backup.** Git cannot read HEAD. The current integrity check reports **268 missing-blob lines**, **zero packfiles** under `.git/objects`, and an unreadable last reflog commit object. Recovery of the original history is not established.
+1. **Critical / P0: repository integrity and backup.** Git cannot read HEAD. The recorded integrity artifact (`outputs/git-integrity-check.txt`) reports the full tally: **268 missing-blob lines**, **1,434 `failed to load pack entry` lines**, **2 `failed to load pack` lines**, and an unreadable last reflog commit object. Recovery of the original history is not established. Git has since been restored (24 commits readable today); the artifact figures date from the 2026-09-17 incident.
 2. **High / P0: server-side relay authorization.** The host-command handler validates structure and membership but lacks the role policy used by the ordinary command route. Fix this before a shared-network deployment.
 3. **High / P1: room isolation, host ownership and AAR ownership.** Source inspection confirms missing membership enforcement in three ordinary socket handlers, unconditional host reassignment, and AAR routes that authenticate but do not scope reads by owner.
 4. **Performance work needs measured baselines.** Synchronous ESA-ADB reading remains in the request path. Prior bundle measurements are useful historical evidence, but old response-time, VRAM and throughput estimates are not fresh benchmarks.
@@ -38,7 +38,7 @@ This standalone catalog supersedes the **status and prioritization** in `ISSUES_
 | Web federated tests | V, earlier September 17: **8/8** |
 | Full web / Chromium E2E | Earlier pass only: **373/373** and **5/5**; not rerun for this document |
 | Git status and log | V, this refresh: both return **fatal: bad object HEAD** |
-| Git integrity | V: `fsck --full --no-reflogs` exit **42**; 268 missing-blob lines; zero `.pack` files under object directory; reflog tip cannot be read by `cat-file` |
+| Git integrity | V, recorded 2026-09-17: `fsck --full --no-reflogs` exit **42**; artifact `outputs/git-integrity-check.txt` holds **268 missing-blob lines** (:1–275), **1,434 `failed to load pack entry` lines** (:283–1716) and **2 `failed to load pack` lines** (:281–282); reflog tip cannot be read by `cat-file` |
 | Current source anchors | S: SEC-01 identity guard, SEC-02/03/04 handlers, AAR routes, JWT verification, synchronous reader and limiter implementation inspected |
 | Lint / browser profiling / load testing | Not rerun. Earlier warning counts, resource estimates and proposed targets are explicitly historical or estimated |
 
@@ -251,7 +251,7 @@ Each ticket below separates historical measurements from calculated estimates an
 
 ### QL-01 — Gateway responsibilities concentrated in one file
 **S · Medium · P2 · 16–24 h · Dependency:** stabilize SEC-02/03/04 interfaces first; **Timeline:** next two weeks.
-- **Location:** `src/server/src/server.ts` currently **3,316 lines**; routes, authorization, socket lifecycle, metrics and IO share the module.
+- **Location:** `src/server/src/server.ts` currently **3,892 lines** (`wc -l`, measured 2026-09-21); routes, authorization, socket lifecycle, metrics and IO share the module.
 - **Expected/actual:** bounded responsibility modules / a small domain change affects a large mixed-responsibility file.
 - **Reproduction/evidence:** line count and inspected handler/IO blocks; earlier route-count totals not remeasured.
 - **Business impact/fix:** review friction and regression exposure. Extract authorization, data serving and lifecycle seams in behavior-preserving slices; existing tests plus public export contracts remain green. Large size alone is not a runtime failure.
@@ -335,7 +335,7 @@ Each ticket below separates historical measurements from calculated estimates an
 
 ### TD-05 — Missing Git objects prevent history access
 **V · Critical · P0 · 2–8 h initial recovery assessment; recovery duration unknown · Dependency:** intact clone/backup or storage recovery; **Timeline:** today, before commit-dependent work.
-- **Location:** `.git/objects`, refs and index. Current exact checks: fsck exit 42, **268 missing-blob report lines**, **zero packfiles** under object directory, `git cat-file` cannot read reflog tip `461c16db0e2719bf0a99735cd7614ad1e5cf6966`. Both status and five-entry log fail with `fatal: bad object HEAD`. Raw integrity output is `outputs/git-integrity-check.txt`.
+- **Location:** `.git/objects`, refs and index. Recorded 2026-09-17 checks: fsck exit 42, **268 missing-blob lines**, **1,434 `failed to load pack entry` lines** and **2 `failed to load pack` lines**; `git cat-file` cannot read reflog tip `461c16db0e2719bf0a99735cd7614ad1e5cf6966`. Both status and five-entry log fail with `fatal: bad object HEAD`. Raw integrity output is `outputs/git-integrity-check.txt`. Git history has since been restored (24 commits readable today).
 - **Expected/actual:** readable HEAD and object graph / branch reference exists after an earlier attempted reconstruction but its object cannot be read. Reflog IDs are not recovered commits.
 - **Cause:** undetermined. The failed stash preceded discovery; that is not proof stash deleted data. Missing objects do not reveal how they were lost.
 - **Preservation:** earlier ZIP `.workbuddy-ai/sec08-preservation.zip` contains 39 entries of surviving metadata and four source/test files, verified at creation **before later limiter edits**. It is a partial local preservation copy, not full current source/history backup. Reference creation and ZIP creation were writes, not read-only operations.

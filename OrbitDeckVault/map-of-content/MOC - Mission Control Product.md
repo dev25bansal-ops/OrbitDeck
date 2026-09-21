@@ -18,7 +18,7 @@ Navigation hub for the OrbitDeck product spine: from the submitted StartupTN con
 ## Resources
 
 - [[OrbitDeck — Comprehensive System Analysis, Technical Remediation & Strategic Roadmap]] — the earlier v2.0-Enterprise audit (Aug 2026): architecture evaluation, remediation catalog, GTM roadmap.
-- [`MCC_FLEET.md`](../../MCC_FLEET.md) — live build ledger in the repo (outside the vault); authoritative for MCC work-package status.
+- [`GRAND_FLEET.md`](../../GRAND_FLEET.md) — live build ledger in the repo (outside the vault); authoritative for MCC work-package status. ([`MCC_FLEET.md`](../../MCC_FLEET.md) is the archived predecessor — superseded by GRAND_FLEET.md as of 2026-09-21.)
 - [[Archive Manifest]] — raw JSON evidence behind the market claims this product targets.
 
 ## Related MOCs

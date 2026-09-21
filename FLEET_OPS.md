@@ -40,8 +40,9 @@ plain `find .` exceeds a 2-minute command timeout, so scans are also serialised
 through the indexed search tools rather than the shell.
 
 Baseline at checkpoint `1f056e7`: web 87 files / 1460 tests, server 29 files /
-347 tests, both `tsc` clean, `build` exit 0. A green wave may only *raise* these
-counts.
+347 tests, both `tsc` clean, `build` exit 0. Counts measured as of 2026-09-21
+(`git ls-files`): web 100 test files / 1,730 tests, server 31 test files / 371
+tests, 10 e2e specs. A green wave may only *raise* these counts.
 
 ## Coordination
 

@@ -88,4 +88,16 @@ Three steps, in order of value:
 2. **Make the vault's numeric claims checkable.** Extend `validate_issue_catalog.py` from inventory to facts: for each `NN tests` / `KB` / `lines` pattern, compare against `health.json` and fail on mismatch. This is the only change that stops the rot recurring rather than cleaning it once.
 3. **Reconcile or retire the research conflicts in §4** in one pass, per the pattern [[Corrected Claims v2]] already established, and give `Constellation Fleet Specifications` an explicit "as-of" so orbit status cannot silently go stale.
 
+## 7 · Wave 37 outcome (2026-09-21)
+
+7 members verified every §3 claim against the tree and corrected them in place (README + health.json + src/web/README + salient-features, FLEET_TASKS/FLEET_OPS/SESSION_HANDOFF/ISSUES_AND_FIXES, both issue catalogs + the validator, ARCHITECTURE_REDESIGN/installation/technical-stack, the three market-research notes, Constellation Fleet Specifications, and the §5 supersession chain). High points:
+
+- **The validator now protects the chain:** `validate_issue_catalog.py` DEFAULT resolves to the ROOT catalog (not next to itself), names the `outputs/` orphan explicitly, prints missing sections, and the root catalog was repaired (a 15-row unreconciled-inventory definitions table, no invented findings) so it exits 0.
+- **The campaign stopped asserting a wrong identity:** `pslv-c59` title/description no longer claim Proba-3 formation flying; `aar_baseline` carries `basis: planning_estimate` through all three copies (parity intact), `DEFAULT_AAR_BASELINE` carries the same marker, and `CampaignRunner` renders "`(planning estimate)`".
+- **§4 research conflicts** reconciled per the Corrected Claims v2 table style (one canonical DOI each, verdicts quoted, ambiguity stated where evidence conflicts).
+- **GRAND_FLEET's three `Progress: NN/200` totals** are now marked HISTORICAL per-wave snapshots with a header reconciliation note; the live count lives in the per-wave Gates log.
+- **Stale-snapshot hazard:** the vault-snapshot copies of the corrected notes refresh via the prebuild copy (D-18 digest gate), which now also protects them from silently diverging.
+
+Still open by design: §6 step 1+2 (a CI step that GENERATES health.json from a real run, and fact-checking prose numbers against it) — the durable fix that stops this register from refilling; lead-owned CI territory, queued for the next lead wave.
+
 Related: [[MOC - Analysis & Issues]], [[Codebase Map — Testing And Gates]] §3, [[Codebase Map — Governance And Fleet]].

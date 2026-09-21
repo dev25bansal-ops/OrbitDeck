@@ -1,5 +1,10 @@
 # OrbitDeck — Issues & Required Fixes Catalog (v3)
 
+> **SUPERSEDED.** This v3 catalog is historical. The current issue register is
+> `ISSUES_CATALOG_2026-09-12.md`, itself superseded by
+> `ISSUES_CATALOG_v4_2026-09-17.md` (repo root). Read v4 for live status; this
+> file is kept for its verification evidence and history.
+
 **Date:** 2026-09-09 · **Scope:** entire repository (web, server, models, scenarios/campaigns, data, CI, infra, docs)
 **Deadline anchor:** GIEC incubator submission due **before Dec 25 2026** (~15 weeks from catalog date)
 **Supersedes:** ISSUES_AND_FIXES.md v2 (2026-09-06/07)
@@ -17,11 +22,11 @@
 
 **ID namespace.** Fresh IDs continue the v2 scheme (`BUG/PERF/SEC/QL/ARCH/TD-nn`). Where a v2 item was re-verified fixed, it is recorded compactly in §5 so it is not re-litigated.
 
-**Execution status (2026-09-09, later the same day):** every actionable item in this catalog has been **implemented and verified** — BUG-18, SEC-04, SEC-05, BUG-19, TD-04, QL-05, QL-06, QL-07, TD-07, PERF-03, ARCH-06, TD-05 are RESOLVED (see §7). Post-fix gates: web tsc 0, server tsc 0, web vitest 261/261, server vitest 128/128, vite build green, bundle budget 308 KB ≤ 700 KB, asset budget 760 KB ≤ 800 KB, dist-parity OK, campaign parity OK. The GLB was compressed 1.24 MB → **283 KB** with all 436 named contract nodes intact. 11.6 GB of zips deleted after green-gate verification. Work committed locally in two slices; **only TD-01 (add a git remote + push) remains open — it requires the owner's remote URL and credentials.**
+**Execution status (2026-09-09, later the same day):** every actionable item in this catalog has been **implemented and verified** — BUG-18, SEC-04, SEC-05, BUG-19, TD-04, QL-05, QL-06, QL-07, TD-07, PERF-03, ARCH-06, TD-05 are RESOLVED (see §7). Post-fix gates: web tsc 0, server tsc 0, web vitest 261/261, server vitest 128/128, vite build green, bundle budget 308 KB ≤ 700 KB, asset budget 760 KB ≤ 800 KB, dist-parity OK, campaign parity OK. The GLB was compressed 1.24 MB → **283 KB** with all 436 named contract nodes intact. 11.6 GB of zips deleted after green-gate verification. Work committed locally in two slices; **only TD-01 (add a git remote + push) remains open — it requires the owner's remote URL and credentials.** As of 2026-09-21 master carries 24 commits (up from 15) and still has no remote.
 
 1. **The server does not typecheck (BUG-18).** `tsc --noEmit` exits 2 on `server.ts:1673` — the PERF-01 row-counter's stream handler is typed `(chunk: Buffer)` but Node delivers `string | Buffer`. The CI `server` job runs exactly this step, so **CI would fail on the next push**. The v2 claim "all green" was tests-only; typecheck was not run. 30-minute fix.
 2. **CI has never run on the default branch (QL-05).** `.github/workflows/ci.yml` triggers on push to `main`/`develop`, but the repository branch is `master`. The entire CI safety net (typecheck, 383 tests, dist-parity, bundle budget, ML parity) has been green-by-absence. This also explains how BUG-18 shipped.
-3. **Push to a remote and commit the tree (TD-01, TD-02).** Still the top operational risk: 15 commits + ~53 dirty paths exist only on this disk.
+3. **Push to a remote and commit the tree (TD-01, TD-02).** Still the top operational risk: 15 commits + ~53 dirty paths exist only on this disk. (*As of 2026-09-21: 24 commits on `master`, tree committed; only the remote is still missing.*)
 4. **Two residual false claims survived the v2 honesty pass (TD-04, reopened).** `ScenarioAuthoringModal.tsx:289` still tells users the scenario DSL is "loaded by MATLAB Production Server" (no such integration exists), and `RealDataStreamingModal.tsx:404` still shows a "Zero Synthetic Hallucinations" marketing badge. Both are 5-minute text fixes in the diligence-critical claims class.
 
 ---
@@ -126,9 +131,9 @@ QL-01 (root reports moved to `_archive/reports/` — verified on disk; working-t
 
 ## 5. Architectural problems
 
-### ARCH-02 — `server.ts` monolith: 2,382 lines and growing
+### ARCH-02 — `server.ts` monolith: 2,382 lines and growing (3,892 lines as of 2026-09-21, `wc -l`)
 - **Severity:** Medium · **Priority:** P3 · **Effort:** 1–2 days · **Depends on:** none (post-submission window)
-- **Status (re-verified):** grew 2,287 → 2,382 lines since v2. The BUG-18 type failure is a direct cost of the monolith: the row-counter lives inline beside 27 route handlers instead of in a streamed-CSV module with its own types. Clean seams already exist (`rateLimiter.ts`, `persistence.ts`, `streams/*`) — the split is mechanical: extract CSV/ESA-ADB serving (≈300 lines), TLE/space-weather proxies (≈250), AAR routes, and the Socket.IO handlers into modules. Keep staged post-submission; do not destabilize before Dec 25.
+- **Status (re-verified):** grew 2,287 → 2,382 lines since v2 (and to 3,892 by 2026-09-21). The BUG-18 type failure is a direct cost of the monolith: the row-counter lives inline beside 27 route handlers instead of in a streamed-CSV module with its own types. Clean seams already exist (`rateLimiter.ts`, `persistence.ts`, `streams/*`) — the split is mechanical: extract CSV/ESA-ADB serving (≈300 lines), TLE/space-weather proxies (≈250), AAR routes, and the Socket.IO handlers into modules. Keep staged post-submission; do not destabilize before Dec 25.
 
 ### ARCH-05 — Session/room/federated state is process-local; multi-instance scaling blocked  **NEW (documents a known, honestly-labelled limit)**
 - **Severity:** Medium · **Priority:** P3 · **Effort:** 3–5 days · **Depends on:** ARCH-02 (extract state modules first)
@@ -149,7 +154,7 @@ ARCH-01 (`DEFAULT_AAR_BASELINE` exported in `types/satellite.ts`, consumed by bo
 
 ### TD-01 — Git has no remote — single-disk single-point-of-failure  **STILL OPEN (Critical)**
 - **Severity:** Critical · **Priority:** P0 · **Effort:** 0.25 h · **Depends on:** nothing
-- **Evidence:** `git remote -v` → empty (re-verified 2026-09-09). 15 commits, clean history (secrets/datasets/coverage verified ignored in v2 and re-checked via `.gitignore`), plus ~53 dirty paths exist only on this machine.
+- **Evidence:** `git remote -v` → empty (re-verified 2026-09-09; still empty as of 2026-09-21). 15 commits in Sep 2026, clean history (secrets/datasets/coverage verified ignored in v2 and re-checked via `.gitignore`) — 24 commits total on `master` as of 2026-09-21 — exist only on this machine.
 - **Fix:** `git remote add origin <private-repo> && git push -u origin master`. **Today.**
 
 ### TD-02 — Uncommitted verified work in the tree  **STILL OPEN (High), scope grown**
@@ -196,7 +201,7 @@ ARCH-01 (`DEFAULT_AAR_BASELINE` exported in `types/satellite.ts`, consumed by bo
 | SEC-04 | Non-constant-time secret comparison | Low | P3 | 0.25 h | **RESOLVED** (timingSafeEqual in both sites + 3 tests) | 2026-09-09 |
 | SEC-05 | trust-proxy topology assumption unenforced | Low | P3 | 0.5–1 h | **RESOLVED** (boot warning + ORBITDECK_BEHIND_PROXY flag in compose) | 2026-09-09 |
 | BUG-09 | Pause-window inject/tick ordering | Low | P3 | 1–2 h | **DEFERRED** | post-submission |
-| ARCH-02 | server.ts split (2,382 lines) | Medium | P3 | 1–2 d | **STAGED** | post-submission |
+| ARCH-02 | server.ts split (2,382 lines at the time; 3,892 as of 2026-09-21) | Medium | P3 | 1–2 d | **STAGED** | post-submission |
 | ARCH-05 | Process-local state blocks multi-instance | Medium | P3 | 3–5 d | **STAGED** | post-submission |
 | BUG-01..08,10..17 | v2 bug-fix set | — | — | — | **RESOLVED** (verified) | 2026-09-07 |
 | PERF-01/02, SEC-01..03, QL-01..04, ARCH-01/03/04, TD-03, TD-06 | v2 fix set | — | — | — | **RESOLVED** (verified) | 2026-09-07 |

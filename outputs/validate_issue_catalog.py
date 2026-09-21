@@ -1,7 +1,11 @@
 """Validate the OrbitDeck catalog's issue inventory, not its factual claims.
 Definitions are issue headings or IDs at the start of a table's first cell.
 Retired definitions must occur only under one RETIRED heading.
-Usage: python validate_issue_catalog.py [catalog-path]
+Usage: python outputs/validate_issue_catalog.py [catalog-path]
+
+The default target is the AUTHORITATIVE root catalog
+(ISSUES_CATALOG_v4_2026-09-17.md at the repository root), not the orphan
+near-copy that sits next to this script in outputs/.
 """
 from pathlib import Path
 from collections import defaultdict
@@ -9,7 +13,12 @@ import json
 import re
 import sys
 
-DEFAULT = Path(__file__).with_name('ISSUES_CATALOG_v4_2026-09-17.md')
+# Authoritative catalog: the root copy, not the orphan near-copy in outputs/.
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT_CATALOG = SCRIPT_DIR.parent / 'ISSUES_CATALOG_v4_2026-09-17.md'
+DEFAULT = ROOT_CATALOG
+# Unversioned near-copy parked next to this script; missing section-7 headings.
+ORPHAN_COPY = SCRIPT_DIR / 'ISSUES_CATALOG_v4_2026-09-17.md'
 ID = r'(?:BUG|PERF|SEC|QL|ARCH|TD)-\d{2}'
 HEADER = re.compile(r'^(#{1,6})\s+(.+?)\s*#*\s*$')
 TOKEN = re.compile(r'\b(' + ID + r')\b')
@@ -112,6 +121,13 @@ def validate(path):
         errors.append('ID both retired and unreconciled')
     if retired_ids & EXPECTED_ACTIVE:
         errors.append('Original active issue incorrectly retired')
+    if path.resolve() == ORPHAN_COPY.resolve():
+        errors.append(
+            'Orphan copy, NOT the authoritative catalog: this file is an unstaged '
+            'near-copy of the root catalog and its section 7 is missing the required '
+            '"Unreconciled inventory", "RETIRED" and "Closed behavioral fixes" '
+            f'headings. The authoritative catalog is {ROOT_CATALOG}. Do not edit or '
+            'trust this copy; outputs/ is gitignored and not version-controlled.')
     return {'catalog': str(path), 'passed': not errors,
             'headers': headers, 'definition_count': len(definitions),
             'reference_id_count': len(references), 'duplicate_ids': duplicates,
@@ -124,10 +140,43 @@ def validate(path):
             'scope': 'Structural inventory consistency only; not verification of security, performance, or runtime claims.'}
 
 
+def print_failure_summary(path, result):
+    """Report exactly which required sections/definitions are missing (stderr)."""
+    out = sys.stderr
+    if path.resolve() == ORPHAN_COPY.resolve():
+        print(f'ERROR: {path} is the ORPHAN COPY of the catalog and is NOT the '
+              'authoritative catalog.', file=out)
+        print(f'  Authoritative catalog: {ROOT_CATALOG}', file=out)
+        print('  This copy is missing required section-7 headings; do not validate '
+              'or edit it as truth.', file=out)
+    else:
+        print(f'FAILED validation: {path}', file=out)
+        print('Missing required sections / inventory:', file=out)
+        retired = result['retired_section_lines']
+        if retired:
+            print(f'  - RETIRED section: found {len(retired)}, expected exactly 1 '
+                  f'(heading lines {retired})', file=out)
+        else:
+            print('  - RETIRED section: heading not found; exactly 1 required', file=out)
+        if not result['unreconciled_section_lines']:
+            print('  - Unreconciled inventory section: heading not found; required',
+                  file=out)
+        if result['missing_unreconciled_ids']:
+            print('  - Unreconciled inventory definitions missing: '
+                  + ', '.join(result['missing_unreconciled_ids']), file=out)
+        if result['missing_active_ids']:
+            print('  - Active issue definitions missing: '
+                  + ', '.join(result['missing_active_ids']), file=out)
+    for err in result['errors']:
+        print(f'  - {err}', file=out)
+
+
 def main():
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT
     result = validate(path)
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    if not result['passed']:
+        print_failure_summary(path, result)
     return 0 if result['passed'] else 1
 
 

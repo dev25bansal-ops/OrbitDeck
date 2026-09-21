@@ -37,8 +37,9 @@ A 10-scenario campaign rehearses the PSLV-C59 / Proba-3 dual-satellite LEOP on a
 compressed 12-hour timeline (real-time mode behind a flag), chaining ADCS, EPS
 and propulsion drills with increasing pressure. After-action reviews use the
 operator's actual elapsed time, per-step timings and rejected-command counts,
-compared against the recorded baseline in the campaign file (expert 95 s vs
-average operator 165 s).
+compared against the baseline recorded in the campaign file (expert 95 s vs
+average operator 165 s — a planning estimate self-reported in the YAML; no
+measurement artifact in the repo backs the 95 s / 165 s figures).
 Where: `src/web/src/components/campaign/CampaignRunner.tsx`, `src/web/src/scenarios/campaignOrchestrator.ts`, `src/campaigns/pslv-c59.yaml`.
 
 ## 5. ML anomaly monitor with trained-model evidence and human-gated commands

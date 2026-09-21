@@ -7,7 +7,7 @@ import { test, expect } from '@playwright/test';
 //  - ModalLayer.tsx:218 — wraps CampaignRunner in <Modal title="PSLV-C59 Campaign
 //    Orchestrator"> (sr-only name).
 //  - CampaignRunner.tsx — renders campaign title (from data/pslv-c59.json:
-//    "PSLV-C59 Proba-3 Formation Flying — 12-Hour LEOP Rehearsal"), the 10-scenario
+//    "PSLV-C59 ISRO IMS-1 MicroSat — 12-Hour LEOP Rehearsal"), the 10-scenario
 //    list (SCN-ADCS-01 "RW-2 Bearing Friction — Separation Tip-Off" first), and a
 //    footer that names the source of truth campaigns/pslv-c59.yaml (A11 MINOR-3
 //    honest provenance: the runner executes the bundled JSON, parity pinned in CI).
@@ -38,12 +38,12 @@ test('campaign runner: renders scenario list, source-of-truth footer, start log,
   await page.getByRole('button', { name: 'Open PSLV-C59 campaign orchestrator' }).click();
   const runner = page
     .locator('div.fixed.inset-0.z-50')
-    .filter({ hasText: 'PSLV-C59 Proba-3 Formation Flying' });
+    .filter({ hasText: 'PSLV-C59 ISRO IMS-1 MicroSat' });
   await expect(runner).toBeVisible({ timeout: 10000 });
 
   // Campaign header + full scenario list render from the bundled JSON.
   await expect(
-    runner.getByText('PSLV-C59 Proba-3 Formation Flying — 12-Hour LEOP Rehearsal'),
+    runner.getByText('PSLV-C59 ISRO IMS-1 MicroSat — 12-Hour LEOP Rehearsal'),
   ).toBeVisible();
   await expect(runner.getByText('SCN-ADCS-01').first()).toBeVisible();
   await expect(runner.getByText('RW-2 Bearing Friction — Separation Tip-Off')).toBeVisible();

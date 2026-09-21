@@ -40,7 +40,7 @@ export interface Campaign {
   description: string;
   spacecraft: string;
   ground_stations: string[];
-  aar_baseline: { expert_time_seconds: number; average_operator_time_seconds: number };
+  aar_baseline: { expert_time_seconds: number; average_operator_time_seconds: number; basis?: string };
   scenarios: CampaignScenario[];
 }
 

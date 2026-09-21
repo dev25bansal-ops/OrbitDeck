@@ -1,6 +1,6 @@
 # OrbitDeck — Architecture Redesign Blueprint
 
-**Date:** 2026-09-20 · **Scope:** `src/web`, `src/server`, `src/shared`, `src/tools` · **Mode:** strangler-fig refactor, behavior-preserving, validated by `tsc` + full vitest at every step.
+**Date:** 2026-09-20 · **Scope:** `src/web`, `src/server`, `src/shared`, `src/models` · **Mode:** strangler-fig refactor, behavior-preserving, validated by `tsc` + full vitest at every step.
 
 ## 1. What this product is
 
@@ -78,22 +78,22 @@ Rules established this pass:
 4. **Finish the token migration:** ~600 `slate-*` lines remain in the 15 legacy modals; `ModalShell` + per-modal adoption retires the second design tier.
 5. **Replay-frame type rename:** telemetryStore's identically-named `TelemetrySnapshot` → `LiveTelemetrySnapshot`.
 6. **Campaign single-source:** YAML canonical, JSON copies generated at build (parity test stays until then).
-7. **Server monolith routing split:** `server.ts` (3.5k lines) → `routes/{auth,rooms,telemetry,ml,streams}.ts` + shared zod error envelope; zod schemas for the two hand-rolled federated validators; `host_state` payload size bound.
+7. **Server monolith routing split:** `server.ts` (3,892 lines — measured 2026-09-21) → `routes/{auth,rooms,telemetry,ml,streams}.ts` + shared zod error envelope; zod schemas for the two hand-rolled federated validators; `host_state` payload size bound.
 8. **Dev keypair hygiene:** `keys/jwt_private.pem` auto-load path deserves an explicit `ALLOW_DEV_KEYS` gate (prod currently aborts on fallback secret — good — but the README's "copy this file to prod" instruction contradicts it).
 
 ## 5. Validation gates
 
 - `tsc -p tsconfig.app.json --noEmit` — web
-- `npx vitest run` — web (86 files incl. physicsGolden determinism, packFlightTest, all MCC suites)
-- `npx tsc --noEmit` + `npx vitest run` — server (28 files)
+- `npx vitest run` — web (100 test files as of 2026-09-21, incl. physicsGolden determinism, packFlightTest, all MCC suites; 1,730 tests per the GRAND_FLEET Wave 36 gates log)
+- `npx tsc --noEmit` + `npx vitest run` — server (31 files as of 2026-09-21; 371 tests per the GRAND_FLEET Wave 35 gates log)
 - `vite build` — bundle integrity
 - Live smoke at http://localhost:5173/?view=mcc
 
 ## 6. 3D-twin audit pass (2026-09-21)
 
 Full two-track audit of `components/3d/**`, the sim/transport layer and the
-viewer HUD. Fixed in this pass (all gates re-run green: tsc 0, 86/86 files,
-build ✓):
+viewer HUD. Fixed in this pass (all gates re-run green: tsc 0,
+100/100 web test files, build ✓):
 
 **Crash class**
 - `GroundStationCones`: tier-0 `return null` sat ABOVE four hooks — a probe

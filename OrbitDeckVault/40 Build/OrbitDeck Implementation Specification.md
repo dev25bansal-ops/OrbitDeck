@@ -7,8 +7,8 @@ updated: 2026-09-21
 
 > Complete technical architecture and engineering specification for the OrbitDeck browser-native 3D satellite operations rehearsal platform.
 
-> [!warning] Written from intent, not from the tree — corrected 2026-09-21
-> This note was authored 2026-08-26 against the **concept/build-plan target**. Several load-bearing claims do not match shipped code. The corrections below are authoritative; the original text is kept for provenance. See [[OrbitDeck — Comprehensive System Analysis, Technical Remediation & Strategic Roadmap]] and [[MCC Transformation 2026-09-18]].
+> [!warning] Written from intent, not from the tree — corrections are authoritative as of the wave named in `GRAND_FLEET.md`
+> This note was authored 2026-08-26 against the **concept/build-plan target**. Several load-bearing claims do not match shipped code. The corrections below are the correction layer; the original text is kept for provenance. Verify against `GRAND_FLEET.md` (repo root) for current state — see also [[OrbitDeck — Comprehensive System Analysis, Technical Remediation & Strategic Roadmap]] and [[MCC Transformation 2026-09-18]].
 
 | Claim in this note | Reality in code (verified 2026-09-21) |
 |---|---|

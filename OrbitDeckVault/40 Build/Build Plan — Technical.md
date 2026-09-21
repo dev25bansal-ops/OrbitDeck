@@ -5,6 +5,8 @@ updated: 2026-08-26
 
 # Build Plan — Technical
 
+> **Superseded note:** the [[OrbitDeck Implementation Specification]] correction layer supersedes the factual claims in this plan (repo layout, paths, twin runtime) — verify against it before relying on this note.
+
 The engineering detail behind [[Build Plan]]. Stack decisions grounded in the verified research ([[Data Assets]], [[Concept Note v1 Extracts]]).
 
 ## System architecture (4 layers, from concept note §5 — unchanged in substance)

@@ -11,8 +11,8 @@
 > continued waves + orchestrator-direct (agent dispatch hit the account quota mid-session).
 > Every wave committed to git. DONE = implemented + verified this session.
 
-**Status: 60/100 DONE · 40 STAGED (with reasons, below) · Final: web 245/245 vitest + 3 e2e,
-server 117/117, twin 33 assertions, determinism certificate green, live site healthy (web :5173, API :4000)**
+**Status: 60/100 DONE · 40 STAGED (with reasons, below) · Final: web 245/245 vitest + 3 e2e at the time
+(10 e2e specs as of 2026-09-21), server 117/117, twin 33 assertions, determinism certificate green, live site healthy (web :5173, API :4000)**
 
 ## Session 2 additions — DONE
 | ID | Package | Notes |
@@ -40,13 +40,13 @@ server 117/117, twin 33 assertions, determinism certificate green, live site hea
 | ID | Package | Why staged |
 |---|---|---|
 | W41 | COMMS/THERMAL fault scenarios with real twin physics | needs new fault-physics branches in physicsEngine (~1 day); rulebook coverage shipped instead (W42) |
-| W43 | server.ts monolith split | 2–3 day refactor at ~2,300 lines; high regression risk without a dedicated session |
+| W43 | server.ts monolith split | 2–3 day refactor; server.ts measured 3,892 lines as of 2026-09-21 (`wc -l`) — high regression risk without a dedicated session |
 | W49 | Instructor live scoring/leaderboard | ~2 weeks UI feature (roadmap A2); needs product design pass |
 | W50 | Ghost Replay AAR scrubber | ~1.5 weeks (roadmap A3); prerequisite W47 persistence now exists |
 | W52 | Model cards UI in ML modal | modal heavily edited this session; wants a design pass over the evaluation schema |
 | W57 | Sun-vector eclipse geometry | 4–6 h physics change; documented simplification acceptable for now |
 | W60 | True multivariate ML retrain | 8 h + retrain; univariate evaluation only just established |
-| W63 | Coverage gate 55%→70% enforcement | needs UI-layer tests; gate documented as aspirational |
+| W63 | Coverage gate enforcement | as of 2026-09-21: ENFORCED by the CI `test:coverage` step at 68% lines / 58% branches — not aspirational |
 | W64/W66/W67/W69/W70 | Stryker, axe e2e, i18n, weather injects, Cesium eval | medium/low priority, sized in roadmap notes |
 | W71–W100 | Tier-2 features (HIL, cyber-range, spaced repetition, WebXR, marketplace) + pilot ops (billing, tenancy, deploy, registry, runbook) | product/business decisions (pricing, accounts, hardware) — not code-only |
 
@@ -107,7 +107,7 @@ server 117/117, twin 33 assertions, determinism certificate green, live site hea
 | ID | Package | Status |
 |---|---|---|
 | W31 | telemetryStore, ring-buffer edges, scenario-library contract, physics golden invariants, ground-pass planner (+38 tests) | DONE |
-| W32 | E2E honest: mandatory recovery walk, measured inject→alarm latency (176–212 ms, <500 ms gate), real CCSDS modal test; @vitest/coverage-v8 installed, real numbers (55% lines — gate honestly red, documented) | DONE |
+| W32 | E2E honest: mandatory recovery walk, measured inject→alarm latency (176–212 ms, <500 ms gate), real CCSDS modal test; @vitest/coverage-v8 installed, real numbers (55% lines at the time — gate honestly red, documented). As of 2026-09-21 the gate is enforced: CI `test:coverage` fails below 68% lines / 58% branches (vite.config.ts) | DONE |
 
 ## Wave H — CI & docs (agents, parallel) — DONE
 | ID | Package | Status |
@@ -147,7 +147,7 @@ server 117/117, twin 33 assertions, determinism certificate green, live site hea
 | W53 | Live Claude Proxy for SARASWATI | AI Flight Assistant | Wire live streaming Anthropic Claude tool-use when ANTHROPIC_API_KEY is present |
 | W52 | Model Cards UI | ML Anomaly Monitor | Interactive ROC/PR curves and training provenance viewer inside ML modal |
 | W57 | Sun-Vector Eclipse Transition | 3D Spacecraft View | Smooth penumbra lighting gradient on solar arrays entering Earth shadow |
-| W63 | Test Coverage Gate Ratchet | CI/CD Quality | Ratchet enforce coverage gate from 55% to 70% branch / line coverage |
+| W63 | Test Coverage Gate Ratchet | CI/CD Quality | Done as of 2026-09-21 — CI enforces 68% lines / 58% branches via `test:coverage` (the 55%→70% ratchet target was superseded) |
 | W66 | Axe-Core A11y & Screenreader Audit | Accessibility | Automated WCAG 2.1 AA audit across all 13 modals and console panels |
 | W43 | Server Modularization Planning | Architecture | Formalize route controller and service layer boundaries for post-submission split |
 

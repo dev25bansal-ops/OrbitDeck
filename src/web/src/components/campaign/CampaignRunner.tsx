@@ -124,7 +124,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">{campaign.title}</h2>
-              <p className="text-[11px] text-slate-500">{campaign.campaign_id} • {campaign.scenarios.length} scenarios • {campaign.spacecraft} • AAR expert {campaign.aar_baseline.expert_time_seconds}s vs avg {campaign.aar_baseline.average_operator_time_seconds}s</p>
+              <p className="text-[11px] text-slate-500">{campaign.campaign_id} • {campaign.scenarios.length} scenarios • {campaign.spacecraft} • AAR expert {campaign.aar_baseline.expert_time_seconds}s vs avg {campaign.aar_baseline.average_operator_time_seconds}s{campaign.aar_baseline.basis ? ' (planning estimate)' : ''}</p>
             </div>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1.5">

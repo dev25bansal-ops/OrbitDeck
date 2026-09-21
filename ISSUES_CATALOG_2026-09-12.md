@@ -196,8 +196,8 @@ Posture: JWT verifies pin `algorithms: [JWT_ALGO]`, zod on bodies, `timingSafeEq
 
 ## 4. Code quality issues
 
-### QL-01 — `server.ts` god file: 3,276 lines mixing ~34 routes + 7 socket handlers + crypto + CSV/ESA-ADB IO + federated aggregation + journaling + metrics · Medium · P2
-- **Evidence:** `wc -l` 3,276 (was 2,382 at v3 → +38% in 3 days); 34 `app.get/post/put/delete/patch`; 7 `socket.on` (join/disconnect/host_state/host_command/inject/clear/telecommand); sync fs (`readSync/openSync/readFileSync/statSync` at :106,:109,:1522,:1589,:2497,:2651,:2835,:2885,:3022,:3029); rate-limiter + prune block (:304-329); JWT/mint/verify (:1546-1623,:1989).
+### QL-01 — `server.ts` god file: 3,892 lines mixing ~34 routes + 7 socket handlers + crypto + CSV/ESA-ADB IO + federated aggregation + journaling + metrics · Medium · P2
+- **Evidence:** `wc -l` 3,892 (measured 2026-09-21; was 2,382 at v3 and 3,276 at the 2026-09-12 pass — growth continues); 34 `app.get/post/put/delete/patch`; 7 `socket.on` (join/disconnect/host_state/host_command/inject/clear/telecommand); sync fs (`readSync/openSync/readFileSync/statSync` at :106,:109,:1522,:1589,:2497,:2651,:2835,:2885,:3022,:3029); rate-limiter + prune block (:304-329); JWT/mint/verify (:1546-1623,:1989).
 - **Consequence:** every server change collides in one file; PERF-04/SEC-08/SEC-09 all live here partly because the seams are inline.
 - **Severity:** Medium · **Priority:** P2 · **Effort:** 1–2 days (extract CSV/ESA-ADB serving ~300 lines, TLE/space-weather ~250, AAR routes, socket handlers; keep behavior identical, tests green) · **Depends on:** none (do after SEC-01–SEC-04 so auth fixes land once) · **Timeline:** post-submission (do not destabilize before Dec 25).
 
@@ -292,7 +292,7 @@ Posture: JWT verifies pin `algorithms: [JWT_ALGO]`, zod on bodies, `timingSafeEq
 | PERF-08 | 10 Hz uncompressed mirror relay | Medium | P2 | 1–2 d | — | pre-multiroom |
 | SEC-07 | AAR no ownership; id shadowing | Medium | P2 | 1 d | SEC-01 | pre-qual use |
 | SEC-08 | 3 limiter maps never pruned | Medium | P2 | 0.5 h | — | this week |
-| QL-01 | server.ts 3,276-line god file | Medium | P2 | 1–2 d | post SEC-01–04 | post-sub |
+| QL-01 | server.ts 3,892-line god file (measured 2026-09-21) | Medium | P2 | 1–2 d | post SEC-01–04 | post-sub |
 | QL-02 | 78 lint warnings | Low | P2 | 0.5 d | — | cleanup |
 | QL-03 | Probe + audit-JSON residue | Low | P2 | 0.5 h | — | today |
 | TD-03 | README count drift | Low | P2 | 0.5 h | TD-02 | w/ TD-02 |

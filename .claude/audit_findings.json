@@ -1,5 +1,21 @@
 [
  {
+  "_reconciledNote": {
+    "status": "orphaned ledger: preserved for provenance only - not an active tracker",
+    "reconciledAgainst": "OrbitDeckVault/60 Codebase Map/Codebase Map - Doc Accuracy Register.md section 5",
+    "findingsCount": 43,
+    "pathNote": "All 43 findings carry file paths under apps/web/... that predate the src/ restructure; the apps/ directory no longer exists (repo root is src/, not apps/). Derivable mapping: replace the apps/ prefix with src/, i.e. apps/web/X -> src/web/X; verified on disk for representative files across components/, hooks/, sim/, services/ and App.tsx. Each finding's line/column evidence is otherwise preserved as written.",
+    "rediscoveredFindings": [
+      "Finding 1 (10 Hz effect churn): 'Campaign orchestrator destroyed and recreated 10x/sec - campaigns can never progress' (components/campaign/CampaignRunner.tsx)",
+      "Finding 2 (10 Hz effect churn): 'ML inference interval never fires while live - anomaly cards are permanently blank' (components/ml/MLAnomalyMonitorModal.tsx)",
+      "Finding 8 (fake-AAR scoring): 'AAR record is 100% hardcoded fake data - real scenario timing exists but is discarded' (hooks/useSatelliteState.ts)",
+      "Finding 34 (hardcoded fleet claims): 'Constellation fleet view presents a fully hardcoded demo fleet as live operational status' (components/fleet/ConstellationFleetView.tsx)"
+    ],
+    "rediscoveryContext": "The Register records that these four findings - the classes (10 Hz effect churn, fake-AAR scoring, hardcoded fleet claims) - were independently rediscovered roughly 24 waves later as the A18 honesty cluster, because this ledger was orphaned and never consulted.",
+    "activeTrackers": "Current findings are tracked in GRAND_FLEET.md and the vault Defect Register, not in this file."
+  }
+ },
+ {
   "detail": "CampaignRunner's init effect lists [twinRef, onAAR] as deps (line 59), but ModalLayer.tsx:64 passes onAAR as a fresh inline arrow every render: onAAR={(aar) => { p.setAarRecord(aar); }}. ModalLayer re-renders at 10 Hz because App's satelliteState changes every 100ms. Result: every 100ms the effect cleanup calls orch.destroy() and constructs a brand-new CampaignOrchestrator, then setProgress({...orch.getProgress()!}) resets progress to fresh. Clicking 'Start Campaign' calls start() on an instance that is destroyed within 100ms \u2014 no scenario ever injects, no AAR ever fires. The effect also re-runs the SGP4 predictPasses computation 10x/sec (lines 49-56), wasting CPU.",
   "file": "D:\\OrbitDeck\\apps\\web\\src\\components\\campaign\\CampaignRunner.tsx",
   "fix": "Stabilize onAAR: in ModalLayer wrap it in useCallback or pass p.setAarRecord directly (it already matches the (aar) => void signature). Alternatively drop onAAR from the effect deps and read it via a ref. Then the orchestrator is created once per modal mount.",

@@ -1,10 +1,11 @@
 {
-  "ts": "2026-09-19T01:48:52+08:00",
+  "ts": "2026-09-21T20:48:00+08:00",
   "webTsc": "pass",
-  "webTests": "pass (46 files, 541 tests)",
+  "webTests": "pass (100 files, 1,730 tests)",
   "webBuild": "pass",
   "entryChunkKB": 301.6,
   "serverTsc": "pass",
-  "serverTests": "pass (19 files, 173 tests)",
-  "status": "PASS"
+  "serverTests": "pass (31 files, 371 tests)",
+  "status": "PASS",
+  "_note": "Reconciled 2026-09-21 (doc-accuracy wave). File counts via `git ls-files` (web 100, server 31). Test totals from the 2026-09-21 Wave 33/35/36 gate runs recorded in GRAND_FLEET.md (web 1,730 tests, server 371 tests). entryChunkKB = largest dist/assets/index-*.js (308,863 B; the entry script itself is 59,999 B) from the 2026-09-21 20:48 build. tsc/build statuses carried from the most recent recorded gate runs (all exit 0 on 2026-09-21), not re-run for this reconciliation."
 }

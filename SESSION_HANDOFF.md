@@ -19,6 +19,8 @@
   64×64 + single-shader atmosphere −23k triangles, Zustand telemetry store,
   unified RateLimiter class, spaceWeatherParser dedup, per-route ErrorBoundary,
   tuning.ts constants, backend vitest suite — the full list is in ANALYSIS_REPORT.md §8).
+  This file no longer sits at the repo root: as of 2026-09-21 it lives in
+  `_archive/reports/ANALYSIS_REPORT.md` (moved with the other root reports).
 
 ### Repo restructured for GIEC submission (partial)
 - Old layout `apps/web` + `services/session` → new layout `src/web` + `src/server`
@@ -67,13 +69,24 @@ a one-level-off relative path looks identical to "the file is being excluded."**
 - **Build/tests:** `src/web` tsc -b exit 0 + vite build clean; `src/server`
   vitest 31/31 (`--no-file-parallelism` is required — parallel runs collide on port 4000);
   web vitest 69 pass + 2 skip. Entry chunk is 628 KB after the 3D-viewer lazy-split.
+  As of 2026-09-21: entry chunk 308,863 B (build output), web 100 test files /
+  1,730 tests, server 31 test files / 371 tests, 10 e2e specs.
 - **Machine:** no runaway process today. (The earlier Claude-Desktop-crash incident
   was a `9router` npm-global Node process at ~3500% CPU — unrelated to OrbitDeck,
   gone now. Root `debug.log` has fresh crashpad "crash server did not respond"
   lines from Sep 4 — that's Claude Desktop's own crash reporter, not OrbitDeck.)
 - **No git repository.** D:\OrbitDeck has no version control at all.
+  *(Corrected as of 2026-09-21: git was initialized after this handoff —
+  branch `master` carries 24 commits. There is still no remote configured;
+  that remains TD-01 in the issues catalog.)*
 
 ## 4. Remaining work (priority order)
+
+> *(Status check as of 2026-09-21: this section is the old session's backlog.
+> Most of it landed afterwards — root `README.md`, `docs/` and `ax.md` exist;
+> the scenario YAML library shipped at `src/web/src/scenarios/library/`;
+> AAR jsPDF export shipped (W26); git was initialized with 24 commits.
+> See `GRAND_FLEET.md` for the live work state.)*
 
 1. **Submission docs (blocks GIEC submission, due before Dec 25 2026):**
    root `README.md`, `docs/` folder with 4 markdown files (Technical Stack,
@@ -89,22 +102,25 @@ a one-level-off relative path looks identical to "the file is being excluded."**
    suites planned); `src/server/k6-load.js` exists but the 1000-replay
    deterministic hash runner and adversarial corpus are not built
    (only `scenarioYamlCompiler.test.ts` unit test landed).
+   As of 2026-09-21 the e2e suite has grown to 10 specs in `src/web/tests/e2e/`.
 4. **Cleanup:** empty duplicate nesting `src/models/models/ml/onnx/`; empty
    `src/scenarios/comms/` and `src/scenarios/thermal/`; stray root files
    (`.tmp_galaxia1/2/3.html`, `debug.log`, `orbitdeck_extracted.txt`);
    `src/web/playwright-report/` artifacts.
 5. **`git init`** and an initial commit — nothing is version-controlled.
+   Done as of 2026-09-21: git exists with 24 commits on `master`; only a
+   remote is missing (TD-01).
 
 ## 5. Key paths
 
 | Thing | Path |
 |---|---|
-| Web app | `src/web/` (Vite + React 19 + R3F; entry 628 KB) |
+| Web app | `src/web/` (Vite + React 19 + R3F; entry 628 KB at the time — 308,863 B as of 2026-09-21) |
 | Backend | `src/server/` (Express + Socket.IO; server.ts exports `__test__`, listen gated by `isTest`) |
 | Campaign data | `src/campaigns/pslv-c59.{yaml,json}` (canonical) + web copy `src/web/src/data/pslv-c59.json` |
 | ML models | `src/models/ml/` (4 joblib + 4 onnx) and C++ twin in `src/models/twin/` |
-| Scenario YAMLs | `src/scenarios/{adcs,eps,propulsion}/` (4 fault scenarios) |
-| Reports | `ANALYSIS_REPORT.md`, `report.json`, `ORBITDECK_COMPLETE_AUDIT.md`, `STRATEGIC_ANALYSIS_2026-08-29.md`, `CODE_REVIEW_2026-08-29.md` |
+| Scenario YAMLs | canonical library `src/web/src/scenarios/library/` (4 fault scenarios, 01–04); legacy copies remain under `src/scenarios/{adcs,eps,propulsion}/` (comms/thermal empty) |
+| Reports | `_archive/reports/` (as of 2026-09-21): `ANALYSIS_REPORT.md`, `report.json`, `ORBITDECK_COMPLETE_AUDIT.md`, `STRATEGIC_ANALYSIS_2026-08-29.md`, `CODE_REVIEW_2026-08-29.md` |
 | Guideline | `C:\Users\dev25\Downloads\Submission Guideline_Level 2.docx` |
 
 Test commands:

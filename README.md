@@ -134,10 +134,11 @@ software, and every run is measured and reviewed.
   seat-aware TCC console with gateway-routed uplinks.
   Fleet ledger: [`GRAND_FLEET.md`](GRAND_FLEET.md) (active) ·
   [`MCC_FLEET.md`](MCC_FLEET.md) (waves 1–6 archive).
-- Tests: web unit suite (vitest, 1,728 tests / 100 files — last verified
-  2026-09-21 via `npx vitest run`), server unit/integration suite (365 tests /
-  29 files, verified 2026-09-21), Playwright E2E (10 specs, chromium — runs as
-  a CI job with 1 retry). CI workflow (`.github/workflows/ci.yml`) runs:
+- Tests: web unit suite (vitest, 1,730 tests / 100 files — verified
+  2026-09-21 via `npx vitest run`), server unit/integration suite (371 tests /
+  31 files, verified 2026-09-21), Playwright E2E (10 specs / 15 tests,
+  chromium — runs as the CI `web-e2e` job with 1 retry). CI workflow
+  (`.github/workflows/ci.yml`) runs:
   app + test-project typecheck, oxlint, web/server unit suites, coverage
   thresholds (lines 68 / branches 58), campaign YAML compile parity
   (3-way, normalization-compared) plus JSON byte parity, build with
@@ -218,7 +219,11 @@ JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
   docker compose --profile full up
 ```
 
-Both secrets are mandatory; compose refuses to start without them.
+Only `TOKEN_REGISTRATION_SECRET` is hard-mandatory — compose fails fast
+without it (`${TOKEN_REGISTRATION_SECRET:?}`); `JWT_SECRET` is an optional
+pass-through (`${JWT_SECRET:-}`, so RS256-only deployments work) and the
+server itself refuses to boot in production when neither `JWT_SECRET` nor an
+RS256 keypair is set (fail-closed).
 
 ## Repository layout
 
@@ -232,7 +237,7 @@ Both secrets are mandatory; compose refuses to start without them.
 | `src/models/ml/` | Python training pipeline (`train_on_real_data.py`), joblib models, ONNX exports |
 | `src/models/twin/` | C++ twin library, `extern "C"` header, `verify_twin.cpp` harness, CMakeLists |
 | `datasets/` | Downloaded public datasets (OPSSAT-AD, Telemanom, ESA-ADB) — not committed; see `datasets/LICENSE_NOTE.md` |
-| `.github/workflows/ci.yml` | CI: typecheck, both unit suites, campaign-parity, builds, dist-parity, bundle + asset budgets, preload-set gate, ML parity, ONNX digest check, docker-smoke |
+| `.github/workflows/ci.yml` | CI: typecheck (app + tests), oxlint, both unit suites, coverage 68/58, campaign-parity, builds + vault-doc digest, dist-parity, bundle + per-class asset budgets, preload-set gate, ML parity, ONNX digest check, docker-smoke, Playwright E2E |
 | `Dockerfile`, `docker-compose.yml` | Production-shaped two-service deployment (+ optional Redis profile) |
 | `OrbitDeckVault/` | Design and research vault (concept note, build plan, claims register, analyses) |
 | `docs/` | Submission documentation: stack, licences, installation, salient features |
@@ -241,19 +246,24 @@ Both secrets are mandatory; compose refuses to start without them.
 
 | Suite | Command (from package root) | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 373 passed — historical, last verified 2026-09-17, not rerun for this catalog |
-| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 173 passed (19 files) — last verified 2026-09-17 |
-| Browser E2E (Playwright) | `cd src/web && npx playwright test` | 5 passed — historical, earlier 2026-09-17 pass, not rerun for this catalog |
+| Web unit (vitest) | `cd src/web && npx vitest run` | 1,730 passed / 100 files — verified 2026-09-21 (Wave 33/36 gate runs; the 2026-09-17 figure of 373 was pre-restructure, kept here as provenance only) |
+| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 371 passed / 31 files — verified 2026-09-21 (Wave 35 gate run; the 2026-09-17 figure of 173/19 was pre-restructure) |
+| Browser E2E (Playwright) | `cd src/web && npx playwright test` | 10 specs / 15 tests, chromium — the CI `web-e2e` job (1 worker, 1 retry); the 2026-09-17 "5/5" figure was pre-restructure |
 | C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | 33 assertions, non-zero exit on any violation |
 
 Server tests must run with `--no-file-parallelism` because parallel workers collide
-on port 4000. The CI workflow runs both typechecks, both unit suites, both builds,
-a campaign-parity check (the runtime pslv-c59.json must match the canonical
-compiled copy), a dist-parity grep (the privileged-token fix must be present in
-the built output), a 700 KB bundle-budget gate on the largest web JS chunk
-(entry chunk last measured 628 KB on 2026-09-04 — historical; see
-ISSUES_CATALOG_v4_2026-09-17.md), an 800 KB asset-budget gate on the largest
-public model file,
+on port 4000. The CI workflow runs both typechecks (app + tests project), oxlint,
+both unit suites, coverage thresholds (lines 68 / branches 58 — enforced since
+Wave 34; measured 68.37/58.98 on 2026-09-21), both builds, a campaign-parity
+check (authoritative: `tests/unit/campaignYamlParity.test.ts` compiles the
+canonical YAML and 3-way-normalization-compares it against both JSON copies,
+with a byte-compare between the two JSON files as the backup gate), a
+dist-parity grep (the privileged-token fix must be present in the built
+output), a 700 KB bundle-budget gate on the largest `dist/assets/index-*.js`
+chunk (largest chunk 301.6 KB = 308,863 B in the 2026-09-21 build; the 628 KB
+figure from 2026-09-04 is historical — see ISSUES_CATALOG_v4_2026-09-17.md),
+per-class asset-budget gates (largest GLB ≤ 300 KiB — current satellite.glb
+283 KiB; largest ONNX ≤ 800 KiB — current largest 713 KiB),
 a preload-set gate (no heavy lazy-only vendor chunk may sit in the entry's
 static-import closure), an ML parity job
 that verifies the training script exits cleanly when datasets are absent, an
@@ -266,7 +276,9 @@ image targets and probes `/api/health`.
   an FDIR checklist and scoring weights; `src/web/src/scenarios/faultRouting.ts`
   compiles the `inject:` block to runtime faults. The PSLV-C59 campaign chains 10
   scenarios across a compressed 12-hour LEOP timeline and records an
-  expert (95 s) vs average-operator (165 s) baseline for AAR comparison.
+  expert (95 s) vs average-operator (165 s) baseline for AAR comparison —
+  a planning estimate self-reported in the campaign YAML; no measurement
+  artifact in the repo backs the 95 s / 165 s figures.
 - The four IsolationForest detectors (ADCS, POWER_EPS, THERMAL, SENSOR_SOLAR) are
   trained on NASA Telemanom channels and ESA OPSSAT-AD segments (26-feature lag/
   diff/rolling window vector), exported to ONNX, and evaluated on the labeled
