@@ -93,7 +93,7 @@ Two findings this wave opened rather than closed:
 
 | id | finding |
 |---|---|
-| **D-48** | **The four flight-console strips do not advance.** GLOBAL HEALTH 65.0 %, ALTITUDE 632/633 km, VELOCITY 7.5 km/s, K-INDEX 1.0 Kp held identical pixel hashes for 18 s at ~4 fps of live rAF, while the same page's clocks, pass countdown and ground-track times advanced normally. Either the slice feeding these strips never changes, or `draw()` is producing byte-identical output while the head should sweep. Blocks any verdict on D-36 and is worth its own investigation. |
+| **D-48** | **The four flight-console strips do not advance.** GLOBAL HEALTH 65.0 %, ALTITUDE 632/633 km, VELOCITY 7.5 km/s, K-INDEX 1.0 Kp held identical pixel hashes for 18 s at ~4 fps of live rAF, while the same page's clocks, pass countdown and ground-track times advanced normally. Either the slice feeding these strips never changes, or `draw()` is producing byte-identical output while the head should sweep. Blocks any verdict on D-36 and is worth its own investigation. **CLOSED in Wave 39** — absent data producer, not a broken renderer; see the Wave 39 outcome below. |
 | **D-49** | **Scenario-pack DELETE has a TOCTOU window.** The route reads ownership (`getScenarioPackOwnership`) and then deletes as two separate queue entries, so a publish landing between them can delete a pack whose owner was never checked. Pre-existing, surfaced while serialising D-02. |
 
 ## Wave 33 outcome (2026-09-21)
@@ -178,10 +178,21 @@ The standing product decision (user: "do all") authorized closing D-03/D-04. Gat
 
 Loop note: `express-rate-limit` v8 does not expose its middleware store and RateLimiter keys are the IPv6-mapped `::ffff:127.0.0.1`, so suite-local budget resets needed explicit hooks (`RateLimiter.clear()`, `resetAuthRateLimitForTest()`) — added as test seams, and the jwt suite's 20/min assertion updated to pin the new (stricter) effective cap with its reason.
 
+## Wave 39 outcome (2026-09-22, lead-run) — D-48 closed: the windowed view owns the twin ticker
+
+Gates: app tsc 0, tests-project tsc 0, web serial vitest (`--no-file-parallelism`) exit 0 with **3 new ticker-lifecycle tests** on top of Wave 37's 1,730, production build 0. Parallel full-suite runs showed ONLY the known timing-heavy trio (scenarios/loader `loadScenarioPacks`, physicsGolden per-tick determinism, packFlightTest 200-tick run) failing under worker pressure while the same three files pass 40/40 in isolation — recorded as a test-hygiene ticket candidate; the serial run is the deterministic gate on this machine.
+
+| what | change |
+|---|---|
+| Root cause | The 10 Hz physics ticker is ref-counted, but the ONLY `startTicker()` caller was `useSatelliteState()` — the DOCKED console hook. The windowed MCC view reads `twinStore.history` through the slice hooks and never started the ticker, so in windows mode no snapshot was ever ingested. Wave 36's instrument had already narrowed it to "the sample slice itself was frozen… prime suspect: the data source" — confirmed: an absent producer, not a broken renderer. |
+| Fix | `useTwinTicker()` (new in `twinStoreHooks.ts`, effect-only mount/unmount lifecycle) mounted in `WindowManagerShell` — the windowed view now owns the same ticker lifecycle the docked console always had. Ref-counting keeps docked+windows coexistence at exactly ONE transport interval. Deliberate non-changes: the startup fault stays docked-only (scenario behavior preserved), and lead-owned `twinStore.ts` was not touched. |
+| Measurement | `twinStoreTicker.test.tsx` pins the lifecycle contract this bug broke: mount→start / unmount→stop; two surfaces → two starts but one stop after one unmount (ref-count); repeated remounts keep starts and stops paired (StrictMode). Together with Wave 36's `stripMath` discriminator the bug class can't silently return. |
+| Residual | D-36's hold is not lifted, only made reachable: its release condition is a live-browser pass on the repaired data path showing the heads move. The unit-level path is closed; the browser re-verification is its own follow-up. The strips showing '----' before Wave 39 was D-39's derivation behaving honestly against a history nothing was filling. |
+
 ## Notes on scope
 
 No new defects were invented for this register; every row came out of a full-file read and the seven VERIFIED rows were re-checked in the source. Not listed here but real: the doc-accuracy rot, which is a different class of problem and gets its own note — [[Codebase Map — Doc Accuracy Register]]. Several items are already tracked as fleet tickets; the mapping to those IDs is in [[Codebase Map — Governance And Fleet]] §5.
 
-**Still to decide first:** D-48 (diagnosis recorded in the Wave 34 outcome — instrument before touching render code; the Wave 36 instrument exists and the mount-freeze hypothesis was eliminated, so what remains is the data-path step: subscribe the windowed strips to live twin snapshots), and task #21 of the doc-accuracy register ([[Codebase Map — Doc Accuracy Register]] §6 steps 1–2: CI-generated health.json + prose fact-checking — the fix that stops the register from refilling). D-03/D-04 (the credential-trust pair) were decided and closed in Wave 38 — see the Wave 38 outcome table above.
+**Still to decide first:** only task #21 of the doc-accuracy register ([[Codebase Map — Doc Accuracy Register]] §6 steps 1–2: CI-generated health.json + prose fact-checking — the fix that stops the register from refilling). D-03/D-04 (the credential-trust pair) were decided and closed in Wave 38, and D-48 closed in Wave 39 (root cause: the windowed view never started the ref-counted twin ticker — see the Wave 39 outcome above; the D-36 live-browser re-verification is recorded there as the named follow-up).
 
 Related: [[Codebase Map — Server Gateway]] §4, [[Codebase Map — Data, Twin And ML]] §6, [[Codebase Map — Testing And Gates]] §3 §6.

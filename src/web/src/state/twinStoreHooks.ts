@@ -357,3 +357,26 @@ export function useTwinStateRef(): React.MutableRefObject<SatelliteState> {
   }, []);
   return ref;
 }
+
+/**
+ * D-48 (2026-09-22): OWN the twin ticker for a mounted live-data surface.
+ *
+ * Root cause this closes: the 10 Hz physics ticker was started exclusively by
+ * `useSatelliteState()` (the DOCKED console hook). The windowed MCC view
+ * (WindowManagerShell + panelRegistry bodies) only READS `twinStore.history`
+ * through the slice hooks — nothing ever called `startTicker()`, so no
+ * snapshot was ever ingested, `history` stayed empty, and every windowed
+ * strip honestly rendered the frozen '----' face (the D-48 observation).
+ * Slice subscriptions cannot fix that; the DATA PATH needs a live producer.
+ *
+ * The store's ticker is ref-counted (same contract `useSatelliteState`
+ * relies on), so docking + windowed mounting coexist with exactly one
+ * transport interval, and StrictMode double-mount is safe: each start is
+ * balanced by the cleanup's stop.
+ */
+export function useTwinTicker(): void {
+  useEffect(() => {
+    twinStore.startTicker();
+    return () => twinStore.stopTicker();
+  }, []);
+}

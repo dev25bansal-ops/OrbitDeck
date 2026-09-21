@@ -214,6 +214,26 @@ ephemeral per mint — full mint→session binding is auth-redesign scope, not a
 defect row. Gates in the log below; the register's lead-only backlog is now
 empty except D-48's data-path step and doc-register task #21.
 
+## Wave 39 (lead-run, 2026-09-22) — D-48 closed: the windowed MCC view owns the twin ticker
+
+The last data-path row on the board. Wave 36's instrument eliminated the
+mount-freeze hypothesis (the clock is stable; strips were honest) and pointed
+at the producer, and this wave confirmed it: the ref-counted 10 Hz twin ticker
+was started **exclusively** by `useSatelliteState()` — the DOCKED console hook.
+The windowed MCC view (`WindowManagerShell` + panelRegistry bodies) only ever
+READS `twinStore.history` through the slice hooks, so in windows mode nothing
+called `startTicker()`, no snapshot was ever ingested, and the strips froze at
+'----' exactly as designed. Fix: `useTwinTicker()` (new in `twinStoreHooks.ts`,
+the same effect-only lifecycle pattern the file already uses) mounted in
+`WindowManagerShell`; ref-counting keeps docked+windows coexisting at exactly
+one transport interval. Deliberately NOT armed in windowed mode: the startup
+fault (docked-only scenario behavior stays docked-only) and lead-only
+`twinStore.ts` was not touched. 3 new tests in `twinStoreTicker.test.tsx`
+pin the contract the bug broke: start-on-mount/stop-on-unmount, ref-count
+(2 mounts → 2 starts, 1 stop after one unmount), and StrictMode-style remount
+cycles (3 cycles → 3/3). Gates in the log below; the register's lead-only
+backlog is now task #21 only.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -947,3 +967,18 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   `resetAuthRateLimitForTest()`) because express-rate-limit v8 exposes no
   store and loopback keys are `::ffff:127.0.0.1`. Register lead-only backlog
   after this wave: D-48 data-path step + doc-register task #21 only.
+- Wave 39 (2026-09-22, lead-run, D-48 data-path, web-only): app `tsc -b`
+  exit 0 · tests `tsc --noEmit -p tsconfig.tests.json` exit 0 · web vitest
+  `--no-file-parallelism` exit 0 **~1733 tests (1730 + 3 new ticker tests)**
+  in 210.4 s · `npm run build` exit 0 (three-vendor 968.98 kB, react-vendor
+  192.16 kB; chunk-size warning is the known lazy-chunk notice). GREEN.
+  Parallel-scheduling note: three full-suite parallel runs each showed only
+  the known timing-heavy trio (scenarios/loader `loadScenarioPacks`,
+  physicsGolden per-tick determinism, packFlightTest 200-tick run) failing
+  under worker pressure — the three files pass 40/40 in isolation, so the
+  serial run is the deterministic gate. Two process lessons recurred and were
+  fixed mid-wave: pipe-through-`tail` and `&&` chains masked vitest's nonzero
+  exit (same class as Wave 33's grep lesson — gates now run to a log file
+  with an explicit `echo "exit $?"`), and the flake trio is a candidate for
+  its own test-hygiene ticket. Register lead-only backlog after this wave:
+  doc-register task #21 only.

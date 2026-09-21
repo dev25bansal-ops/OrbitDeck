@@ -39,6 +39,9 @@ import {
 } from '../../state/windowManager';
 import { showToast } from '../../utils/toast';
 import { PANEL_REGISTRY, setActiveConsolePosition } from './panelRegistry';
+// D-48: the windowed view must OWN the twin ticker (the docked console's
+// useSatelliteState was the only startTicker caller — see twinStoreHooks).
+import { useTwinTicker } from '../../state/twinStoreHooks';
 import { WindowFrame } from './WindowFrame';
 import {
   cycleTileIndex,
@@ -219,6 +222,14 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   // effect's cleanup can tell "snap changed" from "console switched".
   const renderPosRef = useRef(positionId);
   renderPosRef.current = positionId;
+
+  // D-48: windowed live panels (telemetry-strips, ground wall) read
+  // twinStore.history — but only the DOCKED console's useSatelliteState ever
+  // started the ref-counted 10 Hz ticker, so in this view no snapshot was
+  // ever ingested and the strips honestly froze at '----'. The windows view
+  // now owns the same lifecycle (start on mount, stop on unmount; ref-count
+  // keeps docking + windows coexisting at exactly one transport interval).
+  useTwinTicker();
 
   const snap = useSyncExternalStore(
     windowManager.subscribe,
