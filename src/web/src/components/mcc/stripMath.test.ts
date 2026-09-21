@@ -300,3 +300,27 @@ describe('isRedlineExceeded', () => {
     expect(isRedlineExceeded(Number.NaN, limits)).toBe(false);
   });
 });
+
+describe('wrapTimeToX — D-48 head-advance discriminator', () => {
+  const epoch = 1_700_000_000_000;
+  const windowMs = 60_000;
+  const plotW = 300;
+
+  it('advances monotonically with advancing sample time (until wrap)', () => {
+    const xs = [0, 1_000, 2_000, 3_000].map((dt) =>
+      wrapTimeToX(epoch + 10_000 + dt, epoch, windowMs, plotW),
+    );
+    expect(xs[1]).toBeGreaterThan(xs[0]);
+    expect(xs[2]).toBeGreaterThan(xs[1]);
+    expect(xs[3]).toBeGreaterThan(xs[2]);
+  });
+
+  it('a pinned latest timestamp maps to the identical head x every frame', () => {
+    const a = wrapTimeToX(epoch + 10_000, epoch, windowMs, plotW);
+    expect(wrapTimeToX(epoch + 10_000, epoch, windowMs, plotW)).toBe(a);
+    // the frozen-vs-live discrimination the browser pixel hashes could not
+    // make: an advancing clock moves the head, so byte-identical canvases
+    // imply a pinned clock, never a live one.
+    expect(wrapTimeToX(epoch + 11_000, epoch, windowMs, plotW)).not.toBe(a);
+  });
+});

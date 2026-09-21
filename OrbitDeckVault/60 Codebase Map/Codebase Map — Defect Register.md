@@ -154,6 +154,19 @@ All five rows live in `server.ts` (lead-owned, never dispatchable). Gates: serve
 | D-22 | **FIXED.** `loadFederatedStore` / `saveFederatedStore` in persistence.ts (data-dir `federated-global.json`, same convention as the AAR/pack stores); boot hydration with shape- and finite- validation (corrupt/older file → seeded priors); write-through on every accepted `weightUpdate`. Round-trip pinned by a new `federatedStorePersistence.test.ts`. |
 | D-23 | **FIXED.** `getTelemanomSlice()` — same TTL+mtime cache as the opssat slice — backs BOTH telemanom endpoints (were 2,000-row re-streams per request); `/api/telemetry/datasets` now uses the cached slices + mtime-cached row counts + a 30 s `getEsaZipLists()` cache (was four full CSV passes + two `readdirSync` per request); `/api/ml/models` `readdirSync` cached for 30 s. |
 
+## Wave 36 outcome (2026-09-21, lead-run) — D-48, first instrumented step
+
+Gates: app tsc 0, test-project tsc 0, web 1,730 tests pass (+2), production build 0.
+
+D-48 is now **OPEN-PARTIAL**: the mount-paint freeze hypothesis is structurally eliminated, and the measurement that blinded the earlier investigation now exists as a unit test.
+
+| what | change |
+|---|---|
+| StripChart loop gating | The rAF loop now STARTS at mount and only STOPS when the IntersectionObserver explicitly reports the panel off-screen. The old code painted exactly one frame at mount and waited for a "visible" callback to start — a layout that never produced that callback froze the chart on its mount paint forever. Hidden panels still cost zero frames (the first non-intersecting report stops the loop). This kills candidate 2 from the Wave 34 diagnosis. |
+| Instrument | `stripMath.test.ts` gains the D-48 discriminator: `wrapTimeToX` is monotonic under an advancing sample clock and maps a pinned timestamp to the identical head x — so byte-identical canvases imply a pinned CLOCK, never a live one. The instrument the browser hashes lacked. |
+
+**What the instrument now implies about the original observation:** the live pass ran the loop at ~4 fps for 18 s with byte-identical output. With the mount-freeze path gone, identical frames mean the *head x did not move* — i.e. the sample slice itself was frozen. The prime suspect moves to the **data source**: the windowed `telemetry-strips` (D-39 path) reads `twinStore.history`, which freezes when the observing tab has no live twin — values AND stamps static — while the missionClock-driven UI on the same page keeps advancing. Next step, following the D-42 precedent: subscribe the windowed strips slice to `twinStore.transport.onSnapshot` (or derive its `tMs` from the mission clock) instead of a possibly-static history. D-36 stays HELD until the live pass on the repaired data path shows the head move.
+
 ## Notes on scope
 
 No new defects were invented for this register; every row came out of a full-file read and the seven VERIFIED rows were re-checked in the source. Not listed here but real: the doc-accuracy rot, which is a different class of problem and gets its own note — [[Codebase Map — Doc Accuracy Register]]. Several items are already tracked as fleet tickets; the mapping to those IDs is in [[Codebase Map — Governance And Fleet]] §5.

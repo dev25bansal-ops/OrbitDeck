@@ -160,6 +160,18 @@ from the store (side-map deleted), shutdown closing pg/Redis, federated
 weights persisted with boot hydration, and the anonymous telemetry endpoints
 cached. Server gates: tsc 0, 31 files / 371 tests (+2 files / +6 tests).
 
+## Wave 36 (lead-run, 2026-09-21) — D-48 first instrumented step
+
+StripChart's loop now starts at mount and only stops on an explicit
+off-screen observer report (the mount-paint freeze path is gone), and
+stripMath gains the discriminator unit tests that show the head mapping is
+monotonic under an advancing clock and identical under a pinned one — so
+byte-identical frames now provably imply a frozen sample slice, not a dead
+loop. Remaining D-48 lead: the windowed strips slice reads twinStore.history
+and freezes when the tab has no live twin; the D-42 onSnapshot-subscription
+pattern is the recorded next step. D-36 stays held. Gates: app tsc 0, tests
+tsc 0, web 1,730 tests (+2), build 0.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from

@@ -17,9 +17,11 @@
  *
  * Performance contract:
  *  - devicePixelRatio-aware backing store (crisp on HiDPI, capped at 2×);
- *  - the rAF loop itself is STARTED/STOPPED by the IntersectionObserver
- *    (MINOR-5 fix: previously it rescheduled unconditionally and only skipped
- *    draw()) — off-screen consoles cost zero frames AND zero callbacks;
+ *  - the rAF loop STARTS at mount and is STOPPED by the IntersectionObserver
+ *    when the panel leaves the viewport (MINOR-5 base + D-48 fix: starting
+ *    only on a "visible" callback froze a mounted chart whenever that
+ *    callback never arrived) — off-screen consoles cost zero frames AND zero
+ *    callbacks;
  *  - zero React re-renders per frame: telemetry arrives via props into a
  *    ref the draw loop reads.
  */
@@ -258,6 +260,14 @@ export function StripChart({
     };
 
     // Only paint while on screen (acceptance: rAF gated by IntersectionObserver).
+    // D-48: the loop now STARTS at mount and only STOPS when the observer
+    // explicitly reports the panel off-screen. The old code painted exactly
+    // one frame at mount and waited for a "visible" callback before starting
+    // the loop — a layout that never produced that callback froze the chart
+    // on its mount paint while telemetry kept arriving (the strip canvases
+    // held identical pixel hashes for 18 s in the live pass). Hidden panels
+    // still cost zero frames: the first non-intersecting report stops it.
+    startLoop();
     let io: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined') {
       io = new IntersectionObserver(
@@ -270,11 +280,7 @@ export function StripChart({
         { threshold: 0 },
       );
       io.observe(wrap);
-    } else {
-      startLoop(); // jsdom / ancient browsers: assume visible
     }
-    // Paint one frame immediately so a mounted-but-not-yet-observed chart
-    // never shows a blank panel; the IO callback then gates the loop.
     draw();
 
     return () => {
