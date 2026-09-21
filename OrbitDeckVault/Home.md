@@ -1,6 +1,6 @@
 ---
 tags: [meta, home]
-updated: 2026-09-19
+updated: 2026-09-21
 ---
 
 # 🛰️ OrbitDeck Vault
@@ -9,7 +9,7 @@ updated: 2026-09-19
 
 A browser-native 3D-interactive **satellite FDIR (fault detection, isolation & recovery) mission-control rehearsal platform**. OrbitDeck Aerospace Technologies Pvt. Ltd. (pre-incorporation, DPIIT in process) · StartupTN XR Innovation Challenge '26 · Tamil Nadu. This vault holds the research evidence base, concept-note grounding, competitive intelligence, build engineering docs, and full-codebase analyses; the live build board is the repo's [`GRAND_FLEET.md`](../GRAND_FLEET.md) (200-mission fleet board), with the completed MCC transformation ledger archived at [`MCC_FLEET.md`](../MCC_FLEET.md).
 
-> **Start here:** [[Comprehensive Analysis 2026-09-05]] (codebase audit) · [[MCC Transformation 2026-09-18]] (mission-control build — waves 1–7 complete, grand fleet wave 8 in flight) · [[Global Landscape Report]] (market evidence) · [[Index]] (full note list)
+> **Start here:** [[Codebase Map — System Overview]] (what the tree actually is, verified 2026-09-21) · [[Comprehensive Analysis 2026-09-05]] (codebase audit) · [[MCC Transformation 2026-09-18]] (mission-control build — waves 1–7 complete, grand fleet wave 8 in flight) · [[Global Landscape Report]] (market evidence) · [[Index]] (full note list)
 
 ---
 
@@ -22,6 +22,7 @@ Topic-based navigation hubs in `map-of-content/` — cross-cutting by theme rath
 - [[MOC - Market & Competitors]] — landscape evidence, corrected claims, competitor matrix, Slingshot watch.
 - [[MOC - Analysis & Issues]] — the 2026-09-05 codebase audit family (8 notes) and issue catalog.
 - [[MOC - Operations Docs]] — FOD rulebook, CCSDS telemetry, space weather, constellation fleet specs.
+- [[MOC - Codebase Map]] — the shipped tree as it is now: modules, routes, contracts, gates, defects.
 
 Raw JSON evidence in `90 Archive/` is inventoried by [[Archive Manifest]].
 
@@ -71,6 +72,20 @@ Full-codebase analysis run 2026-09-05 (four independent deep audits + fresh buil
 - [[New Additions 2026-09-05]] — Category 5: new modules and integrations (git/CI, Docker, observability).
 - [[Verification & Testing Strategy 2026-09-05]] — Category 6: test pyramid, coverage gaps, CI gates.
 - [[Beyond the Brief 2026-09-05]] — what wasn't asked but matters: GIEC submission readiness, claims integrity, governance.
+
+## 60 Codebase Map
+
+Implementation truth for the current tree, produced 2026-09-21 by a 13-member read-only fleet that read all 443 tracked text files end to end. Every claim carries a `file:line`; unconfirmed ones are marked `(unverified)`. Enter via [[MOC - Codebase Map]].
+
+- [[Codebase Map — System Overview]] — layer diagram, directory responsibility, boot sequence, the 10 Hz → rAF data path, failure handling.
+- [[Codebase Map — Server Gateway]] — all 24 HTTP routes and 8 Socket.IO events with authz gates, the seat/RBAC boundary, persistence model.
+- [[Codebase Map — Shared Contracts]] — the `src/shared` anti-drift layer and the scenario/campaign DSLs, including the legacy dialect that fails its own validator.
+- [[Codebase Map — Data, Twin And ML]] — physics engine, store conventions, 3D scene, and the ONNX model ↔ metadata parity verdict (passes on bytes, fails on two channels).
+- [[Codebase Map — Console UI]] — 108 components, the registry-driven modal layer, and the two-coexisting design systems.
+- [[Codebase Map — Testing And Gates]] — measured test inventory (93/10+15/29) versus the five figures docs claim, and the gates that pass while their subject is broken.
+- [[Codebase Map — Defect Register]] — 47 defects with severity and `file:line`; the three to fix first are named.
+- [[Codebase Map — Doc Accuracy Register]] — the systematic prose rot across root docs, `docs/`, and this vault, plus the fix that would stop it recurring.
+- [[Codebase Map — Governance And Fleet]] — the 200-mission board, the ≤10 cap, the five gates, and the definition of every ID namespace in use.
 
 ## 90 Archive
 
