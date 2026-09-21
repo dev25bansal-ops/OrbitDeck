@@ -95,6 +95,13 @@ export class RateLimiter {
     this.map.delete(key);
   }
 
+  /** Forget every tracked key — test seam for per-case budget isolation
+   *  (D-04: suites share the loopback IP, so a single `reset` key would miss
+   *  the real req.ip form). Production code never calls this. */
+  clear(): void {
+    this.map.clear();
+  }
+
   /** Number of tracked keys. Useful for tests / metrics. */
   size(): number {
     return this.map.size;

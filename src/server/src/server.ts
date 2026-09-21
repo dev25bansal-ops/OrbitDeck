@@ -18,7 +18,7 @@ import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { MemoryStore } from 'express-rate-limit';
 import dotenv from 'dotenv';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
@@ -53,7 +53,7 @@ import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js'
 import { RateLimiter } from './rateLimiter.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
 // canonicalization mirrored from the client (see ./persistence.js).
-import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPackAsOwner, loadFederatedStore, saveFederatedStore } from './persistence.js';
+import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPackAsOwner, loadFederatedStore, saveFederatedStore, loadOperatorCredentials, saveOperatorCredentials, type OperatorCredential } from './persistence.js';
 
 dotenv.config();
 
@@ -350,7 +350,13 @@ app.use(
   })
 );
 // SRV-L15 fix: `max` -> `limit` (express-rate-limit v8 deprecation)
-const authRateLimit = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false });
+// D-03 tests: v8 does not expose the middleware's store, so we pass an
+// explicit MemoryStore and give suites a loopback-key reset hook.
+const authRateLimitStore = new MemoryStore();
+const authRateLimit = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, store: authRateLimitStore });
+function resetAuthRateLimitForTest(): void {
+  for (const key of ['::ffff:127.0.0.1', '127.0.0.1', '::1']) authRateLimitStore.resetKey(key);
+}
 // T-08: unify three per-socket rate-limit maps into a single RateLimiter class.
 // Per-connection semantics preserved (cap/window match the prior constants).
 // L-4 fix: bounded cleanup — attacker rotating socketIds (rapid connect without disconnect) could grow map unbounded.
@@ -380,6 +386,12 @@ const federatedUpdateRateLimiter = new RateLimiter({ cap: 12, windowMs: 60_000, 
 // callers before this limiter ever sees them; failures fall back to the
 // bundled element sets instead of hammering upstream (see the route below).
 const tleRateLimiter = new RateLimiter({ cap: 10, windowMs: 60_000, maxKeys: 5000 });
+// D-04: per-IP budget for ALL token mints (trainee identities are free to
+// mint, so every budget keyed on claims.operatorId was bypassable by rotating
+// identities ~20/min). 10 mints per 10 min per IP bounds identity rotation
+// while leaving demo re-entry comfortable; the per-operator limiters then
+// bind to a bounded identity set.
+const tokenMintRateLimiter = new RateLimiter({ cap: 10, windowMs: 10 * 60_000, maxKeys: 5000 });
 // D-19: the prune sweep derives its limiter list from this array, and the
 // sec08 test iterates the SAME exported list — adding a limiter and forgetting
 // to prune it is now impossible (the old hand-written sweep covered 6 of 9).
@@ -393,6 +405,7 @@ const PRUNED_RATE_LIMITERS = [
   hostStateRateLimiter,
   hostCommandRateLimiter,
   hostReleaseRateLimiter,
+  tokenMintRateLimiter,
 ] as const;
 // Periodic prune — 60s cadence, unref so it doesn't block shutdown.
 // SEC-08: extracted so tests can drive the exact sweep the interval runs and
@@ -409,7 +422,7 @@ function isJoinRateLimited(socketId: string): boolean {
 
 // MissionRole now comes from shared/roomEvents (was a local re-declaration —
 // a drift hazard against the web client's role union).
-interface JwtPayload { operatorId: string; role: MissionRole; callsign: string; iat?: number; exp?: number }
+interface JwtPayload { operatorId: string; role: MissionRole; callsign: string; jti?: string; iat?: number; exp?: number }
 
 /**
  * Q-03: typed Socket.IO handshake auth contract. Socket.IO types `handshake.auth`
@@ -1149,12 +1162,46 @@ const AuthBodySchema = z.object({
   // (env TOKEN_REGISTRATION_SECRET). Unauthenticated instructor issuance was
   // CVSS 8.1 — anyone could mint an instructor JWT with a single curl.
   registrationSecret: z.string().optional(),
+  // D-03: per-identity credential for privileged roles once the operator has
+  // been registered (the shared secret only bootstraps unregistered names).
+  credential: z.string().min(8).max(128).optional(),
 });
 
 // S-01: privileged roles require this shared secret. Set it in .env; if unset,
 // privileged-role issuance is disabled entirely (fail closed).
 const TOKEN_REGISTRATION_SECRET = process.env.TOKEN_REGISTRATION_SECRET || '';
 const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(['instructor', 'observer']);
+// ─── D-03: per-identity credential registry + token revocation ──────────────
+// The shared registration secret was ONE global credential (register defect
+// D-03): any holder could mint a token for ANY operatorId with ANY privileged
+// role — impersonating a real instructor granted journal read, round close
+// and pack delete. The registry gives every privileged identity its OWN
+// random credential (stored hashed, rotatable, revocable); the shared secret
+// only BOOTSTRAPs identities with no registry entry.
+let operatorCredentials: Record<string, OperatorCredential> = {};
+void loadOperatorCredentials()
+  .then((loaded) => {
+    if (loaded) {
+      operatorCredentials = loaded;
+      log.info({ identities: Object.keys(loaded).length }, '[Auth] Operator credential registry hydrated');
+    }
+  })
+  .catch(() => {});
+function hashCredential(credential: string): string {
+  return createHash('sha256').update(`orbitdeck-cred:${credential}`).digest('hex');
+}
+function persistCredentials(): void {
+  saveOperatorCredentials(operatorCredentials);
+}
+// Issued-token revocation: jti → exp. In-memory by design — tokens live 90 m,
+// so the set self-heals on restart and prunes on the 60 s sweeper below.
+const revokedTokenIds = new Map<string, number>();
+function pruneRevokedTokenIds(now: number = Date.now()): void {
+  for (const [jti, exp] of revokedTokenIds) {
+    if (exp <= now) revokedTokenIds.delete(jti);
+  }
+}
+setInterval(() => pruneRevokedTokenIds(), 60_000).unref();
 
 app.get('/api/health', (_req, res) => {
   // SRV-L5 fix: this endpoint used to disclose the full ALLOWED_ORIGINS list,
@@ -1895,6 +1942,8 @@ function verifyAuthHeader(authHeader: string | undefined): JwtPayload | null {
   try {
     const decoded = jwt.verify(token, getJwtVerifyKey() as string, getJwtVerifyOptions()) as JwtPayload;
     if (!decoded.operatorId || !decoded.role) return null;
+    // D-03: a revoked token id fails closed even while the signature is valid.
+    if (decoded.jti && revokedTokenIds.has(decoded.jti)) return null;
     return decoded;
   } catch {
     return null;
@@ -1950,12 +1999,18 @@ app.get('/api/admin/jwks-rotation-status', (req, res) => {
 });
 
 app.post('/api/auth/token', authRateLimit, (req, res) => {
+  // D-04: per-IP mint budget on EVERY issuance — trainee identities are free
+  // to mint, so identity rotation was a bypass for every per-operator budget.
+  if (!tokenMintRateLimiter.hit(req.ip ?? 'unknown')) {
+    return res.status(429).json({ error: 'Token mint rate limited: max 10 per 10 min per address' });
+  }
   const parsed = AuthBodySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid body', details: parsed.error.flatten() });
-  const { operatorId, role, callsign, registrationSecret } = parsed.data;
+  const { operatorId, role, callsign, registrationSecret, credential } = parsed.data;
   // S-01 fix: privileged roles (instructor/observer) can inject anomalies and
-  // uplink critical commands. Gate issuance behind a shared secret; fail closed
-  // when TOKEN_REGISTRATION_SECRET is not configured.
+  // uplink critical commands. Gate issuance behind authentication; fail closed
+  // when neither the per-identity registry nor the shared secret can
+  // authenticate the request.
   const requestedRole = role || 'trainee';
   // SEC-01 (CVSS 8.1): a client-supplied operatorId is an IDENTITY, and identity
   // is an AUTHORIZATION key — journal/federated/room ownership all key on
@@ -1964,22 +2019,43 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
   //   POST /api/auth/token {"operatorId":"ROOM-INSTRUCTOR","role":"trainee"}
   // mint a trainee token that read another instructor's mission journal and
   // closed their federated rounds. So the supplied name is only honored when the
-  // caller has AUTHENTICATED via the shared registration secret (the privileged
-  // gate below); that is the two-seat instructor/observer registration flow that
-  // legitimately mints a NAMED, secret-backed identity. Everyone else gets a
-  // server-minted identity.
+  // caller has AUTHENTICATED (per-identity credential or, for an unregistered
+  // name, the shared bootstrap secret); that is the two-seat
+  // instructor/observer registration flow that legitimately mints a NAMED,
+  // secret-backed identity. Everyone else gets a server-minted identity.
   let operatorIdTrusted = false;
   if (PRIVILEGED_ROLES.has(requestedRole)) {
-    if (!TOKEN_REGISTRATION_SECRET) {
-      return res.status(403).json({ error: 'Privileged role issuance disabled: TOKEN_REGISTRATION_SECRET not configured on server' });
+    const entry = operatorId ? operatorCredentials[operatorId] : undefined;
+    if (entry) {
+      // D-03: the identity is registered — the per-identity credential is the
+      // ONLY thing that authenticates it. The shared secret is no longer
+      // accepted for registered names (rotation/revocation must be
+      // meaningful).
+      if (entry.revokedAt) {
+        return res.status(403).json({ error: 'Identity revoked — ask an instructor to re-register this operator' });
+      }
+      if (!credential || !safeSecretEqual(hashCredential(credential), entry.credentialHash)) {
+        return res.status(403).json({ error: 'Invalid credential for this operator identity' });
+      }
+      if (entry.role !== requestedRole) {
+        return res.status(403).json({ error: `Identity ${operatorId} is registered as ${entry.role}, not ${requestedRole}` });
+      }
+    } else {
+      // D-03 bootstrap: an unregistered privileged name falls back to the
+      // shared secret — identical to the pre-registry flow, so existing
+      // deployments and tests keep working. Registering the identity
+      // (POST /api/auth/register) then moves it onto the per-identity
+      // credential path, at which point the shared secret stops working for
+      // it.
+      if (!TOKEN_REGISTRATION_SECRET) {
+        return res.status(403).json({ error: 'Privileged role issuance disabled: TOKEN_REGISTRATION_SECRET not configured on server' });
+      }
+      if (!safeSecretEqual(registrationSecret, TOKEN_REGISTRATION_SECRET)) {
+        return res.status(403).json({ error: 'Invalid registrationSecret for privileged role' });
+      }
     }
-    if (!safeSecretEqual(registrationSecret, TOKEN_REGISTRATION_SECRET)) {
-      return res.status(403).json({ error: 'Invalid registrationSecret for privileged role' });
-    }
-    // A valid registration secret authenticates the caller, so the named
-    // identity it supplies is trusted. Honor it (the instructor/observer seat
-    // relies on a stable, secret-backed operatorId for room ownership + journal
-    // readers + host seat).
+    // A valid credential (or bootstrap secret) authenticates the caller, so
+    // the named identity it supplies is trusted.
     operatorIdTrusted = true;
   }
   // SEC-01: mint a unique, unguessable server-side identity (randomUUID —
@@ -1998,8 +2074,92 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
     callsign: callsign || 'FLIGHT-1',
   };
   const key = JWT_ALGO === 'RS256' && JWT_PRIVATE_KEY ? JWT_PRIVATE_KEY : JWT_SECRET;
-  const token = jwt.sign(payload, key as string, getJwtSignOptions());
+  const token = jwt.sign(payload, key as string, { ...getJwtSignOptions(), jwtid: randomUUID() });
   res.json({ token, operatorId: payload.operatorId, role: payload.role, expiresInSeconds: JWT_TOKEN_EXPIRY_SECONDS, algo: JWT_ALGO });
+});
+
+// ─── D-03: per-identity credential lifecycle ────────────────────────────────
+// POST /api/auth/register — create or rotate a privileged identity's own
+// credential. Authorized by EITHER an authenticated instructor JWT (day-2
+// operation) OR the shared TOKEN_REGISTRATION_SECRET (first-ever bootstrap
+// when no instructor exists yet). The generated credential is returned ONCE
+// and only its sha256 hash is stored.
+const RegisterSchema = z.object({
+  operatorId: z.string().min(1).max(32).regex(/^[A-Z0-9-_]+$/),
+  role: z.enum(['instructor', 'observer']),
+});
+app.post('/api/auth/register', authRateLimit, (req, res) => {
+  const parsed = RegisterSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid body', details: parsed.error.flatten() });
+  const { operatorId, role } = parsed.data;
+  const claims = verifyAuthHeader(qStr(req.headers.authorization));
+  const bootstrapSecret = qStr(req.headers['x-registration-secret']);
+  const authorizedByJwt = !!claims && claims.role === 'instructor';
+  const authorizedByBootstrap =
+    !!TOKEN_REGISTRATION_SECRET && safeSecretEqual(bootstrapSecret, TOKEN_REGISTRATION_SECRET);
+  if (!authorizedByJwt && !authorizedByBootstrap) {
+    return res.status(401).json({ error: 'Registration requires an instructor token or the registration secret' });
+  }
+  const existing = operatorCredentials[operatorId];
+  // Rotation guard: an existing identity's credential can only be rotated by
+  // an instructor JWT (the shared secret must not be able to hijack a live
+  // registered instructor identity).
+  if (existing && !authorizedByJwt) {
+    return res.status(403).json({ error: 'Only an instructor token may rotate an existing identity credential' });
+  }
+  const credential = `cred-${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '')}`;
+  operatorCredentials[operatorId] = {
+    credentialHash: hashCredential(credential),
+    role,
+    createdAt: existing?.createdAt ?? Date.now(),
+    rotatedAt: existing ? Date.now() : undefined,
+    revokedAt: undefined,
+  };
+  persistCredentials();
+  log.info({ operatorId, role, rotated: !!existing }, '[Auth] Operator credential issued');
+  res.status(existing ? 200 : 201).json({
+    operatorId,
+    role,
+    credential, // shown ONCE — only the hash is stored
+    rotated: !!existing,
+  });
+});
+
+// POST /api/auth/revoke — instructor-gated revocation of a privileged
+// identity (blocks future mints) and/or a specific issued token (by jti —
+// blocks the LIVE token immediately).
+const RevokeSchema = z.object({
+  operatorId: z.string().min(1).max(32).regex(/^[A-Z0-9-_]+$/).optional(),
+  jti: z.string().min(8).max(64).optional(),
+});
+app.post('/api/auth/revoke', authRateLimit, (req, res) => {
+  const claims = verifyAuthHeader(qStr(req.headers.authorization));
+  if (!claims || claims.role !== 'instructor') {
+    return res.status(401).json({ error: 'Revocation requires an instructor token' });
+  }
+  const parsed = RevokeSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid body', details: parsed.error.flatten() });
+  const { operatorId, jti } = parsed.data;
+  if (!operatorId && !jti) {
+    return res.status(400).json({ error: 'Provide operatorId (block future mints) and/or jti (kill a live token)' });
+  }
+  const out: { operatorIdRevoked?: boolean; tokenRevoked?: boolean } = {};
+  if (operatorId) {
+    const entry = operatorCredentials[operatorId];
+    if (entry) {
+      entry.revokedAt = Date.now();
+      persistCredentials();
+      out.operatorIdRevoked = true;
+    } else {
+      return res.status(404).json({ error: `Identity ${operatorId} is not registered` });
+    }
+  }
+  if (jti) {
+    revokedTokenIds.set(jti, Date.now() + JWT_TOKEN_EXPIRY_SECONDS * 1000);
+    out.tokenRevoked = true;
+  }
+  log.info({ operatorId, jti, by: claims.operatorId }, '[Auth] Revocation applied');
+  res.json(out);
 });
 
 // S-04 fix: explicit room-creation endpoint. Previously join_room auto-created
@@ -2359,6 +2519,8 @@ io.use((socket, next) => {
   try {
     const decoded = jwt.verify(token, getJwtVerifyKey() as string, getJwtVerifyOptions()) as JwtPayload;
     if (!decoded.operatorId || !decoded.role) throw new Error('Invalid claims');
+    // D-03: revoked token ids fail closed on the socket path too.
+    if (decoded.jti && revokedTokenIds.has(decoded.jti)) throw new Error('Token revoked');
     socket.data.user = decoded;
     return next();
   } catch (err) {
@@ -3851,7 +4013,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
   res.status(status).json({ error: status >= 500 ? 'Internal server error' : err instanceof Error ? err.message : 'Request error' });
 });
 
-export const __test__ = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal };
+export const __test__ = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential };
 if (!isTest) {
   server.listen(PORT, () => {
     log.info(`OrbitDeck Session Gateway running on http://localhost:${PORT} (env=${process.env.NODE_ENV || 'development'} algo=${JWT_ALGO} expiry=${JWT_TOKEN_EXPIRY_SECONDS}s)`);

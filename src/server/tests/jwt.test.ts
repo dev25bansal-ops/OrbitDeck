@@ -151,18 +151,24 @@ describe('POST /api/auth/token — JWT issuance', () => {
 });
 
 describe('POST /api/auth/token — rate limit', () => {
-  it('enforces 20 req/min cap on the auth route', async () => {
-    // The auth rate limiter is module-level express-rate-limit middleware, so it
-    // shares state across the test file. We've issued ~7 other JWTs above; the
-    // cap is 20/min. We send 14 more valid requests (the remainder), then
-    // assert the next one is 429.
-    const remaining = 14;
-    for (let i = 0; i < remaining; i++) {
+  it('enforces the per-IP mint budget on the auth route (D-04 — replaces the legacy 20/min cap)', async () => {
+    // Wave 38 pinned-contract update: the old test exercised the legacy
+    // 20 req/min express-rate-limit on /api/auth/token. D-04 added a STRICTER
+    // per-IP mint budget (10 per 10 min) in front of it, so the effective cap
+    // this route enforces is now 10; the 20/min layer stays as a backstop for
+    // the sibling auth routes. Deterministic from a clean slate: clear both
+    // limiters, then 10 mints must pass and the 11th must be the 429 from the
+    // NEW budget (checked by message, so the old layer can't be what fired).
+    const { __test__ } = await import('../src/server.js');
+    __test__.tokenMintRateLimiter.clear();
+    __test__.resetAuthRateLimitForTest();
+    for (let i = 0; i < 10; i++) {
       const r = await request(app).post('/api/auth/token').send({ operatorId: `FC-RL-${i}` });
-      expect(r.status).toBe(200);
+      expect(r.status, `mint ${i + 1}`).toBe(200);
     }
     const blocked = await request(app).post('/api/auth/token').send({ operatorId: 'FC-RL-OVER' });
     expect(blocked.status).toBe(429);
+    expect(String(blocked.body?.error)).toMatch(/mint rate limited/i);
   });
 });
 

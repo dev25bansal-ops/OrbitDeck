@@ -424,3 +424,35 @@ export async function loadFederatedStore(): Promise<FederatedGlobalPayload | nul
 export function saveFederatedStore(payload: FederatedGlobalPayload): void {
   void fs.promises.writeFile(federatedStorePath(), JSON.stringify(payload) + '\n').catch(() => {});
 }
+
+// ─── D-03: per-identity operator credential registry ───────────────────────
+// The registration secret was ONE global credential: whoever held it could
+// mint a token for ANY operatorId with ANY privileged role (impersonating a
+// real instructor). The registry replaces that for day-2 operations: each
+// privileged identity gets its OWN random credential (stored hashed), with
+// rotation and revocation. The shared secret survives only as the BOOTSTRAP
+// path for identities with no registry entry (and as the gate for
+// /api/auth/register itself).
+export interface OperatorCredential {
+  credentialHash: string;
+  role: string;
+  createdAt: number;
+  rotatedAt?: number;
+  revokedAt?: number;
+}
+function credentialsPath(): string {
+  return path.join(getDataDir(), 'credentials.json');
+}
+export async function loadOperatorCredentials(): Promise<Record<string, OperatorCredential> | null> {
+  try {
+    const raw = await fs.promises.readFile(credentialsPath(), 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, OperatorCredential> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null; // no registry yet — shared-secret bootstrap stays authoritative
+  }
+}
+export function saveOperatorCredentials(registry: Record<string, OperatorCredential>): void {
+  void fs.promises.writeFile(credentialsPath(), JSON.stringify(registry, null, 2) + '\n').catch(() => {});
+}

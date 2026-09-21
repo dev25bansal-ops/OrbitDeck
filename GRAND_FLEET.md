@@ -192,6 +192,28 @@ snapshots with a header note — this file's docs were themselves wrong, which
 is the lesson). Still queued as the durable fix: CI-generated health.json +
 fact-checking prose numbers (register §6 steps 1-2, lead CI territory).
 
+## Wave 38 (lead-run, 2026-09-21) — credential trust closed (D-03/D-04)
+
+The product decision landed ("do all"), so the last lead-only register rows
+were implemented in `server.ts` + `persistence.ts`. D-03: per-identity
+credential registry — `POST /api/auth/register` mints a `cred-` 64-hex secret
+shown exactly once, stores only `sha256('orbitdeck-cred:'+cred)` in
+`credentials.json`; privileged mints against a registered name now require
+that identity's own credential and are role-pinned (the shared
+`TOKEN_REGISTRATION_SECRET` is demoted to bootstrap-only for unregistered
+names, rotation requires the incumbent JWT); `POST /api/auth/revoke` kills an
+identity (blocks future mints) or a single token by `jti`. D-04: every token
+now carries a random `jti`, and a revoked-`jti` set (pruned on token expiry)
+is checked in BOTH `verifyAuthHeader` and the socket `io.use` — a live
+stolen token dies at revoke, not at its 90-minute expiry; plus a per-IP mint
+budget (10/10 min, integrated into the SEC-08 prune sweep). 10 new tests in
+`operatorCredentials.test.ts`; the jwt suite's legacy 20/min assertion was
+updated to pin the new stricter budget (deliberate contract change, reason
+documented). Residual, recorded in the register: trainee identity is still
+ephemeral per mint — full mint→session binding is auth-redesign scope, not a
+defect row. Gates in the log below; the register's lead-only backlog is now
+empty except D-48's data-path step and doc-register task #21.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -913,3 +935,15 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   gate: vitest re-run took 71.6 s under parallel browser load, no flakes.
   GREEN. Files: ~25 docs/vault/code files; the issue-catalog validator now
   validates the ROOT catalog (exit 0) and names the outputs/ orphan.
+- Wave 38 (2026-09-21, lead-run, credential trust D-03/D-04, server-only):
+  server `tsc --noEmit` exit 0 · server vitest `--no-file-parallelism` exit 0
+  **32 files / 381 tests** (baseline 31/371 → +1 file / +10 tests, zero
+  regressions) · web untouched (no web source change; the vault-snapshot
+  prebuild picks up the register edit at the next web build). GREEN. One
+  pinned-contract update, documented in-place: the jwt suite's legacy
+  "20 req/min" assertion on `/api/auth/token` now pins the stricter D-04
+  per-IP mint budget (10/10 min → 429) because the new limiter intentionally
+  supersedes it; two test seams added (`RateLimiter.clear()`,
+  `resetAuthRateLimitForTest()`) because express-rate-limit v8 exposes no
+  store and loopback keys are `::ffff:127.0.0.1`. Register lead-only backlog
+  after this wave: D-48 data-path step + doc-register task #21 only.
