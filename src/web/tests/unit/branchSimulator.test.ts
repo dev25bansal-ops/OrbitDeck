@@ -10,10 +10,19 @@
  *   3. Store journal: mutations record at the mission clock with stable
  *      accessors and reset on scenario/spacecraft change.
  */
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
 import { SPACECRAFT_MODELS } from '../../src/sim/spacecraftModels';
-import { reconstructCheckpoint, runCounterfactual, type BranchEvent } from '../../src/sim/branchSimulator';
+import {
+  reconstructCheckpoint,
+  runCounterfactual,
+  runCounterfactualAsync,
+  BranchSimulationTimeoutError,
+  BRANCH_WORKER_TIMEOUT_MS,
+  type BranchEvent,
+  type BranchResult,
+  type CounterfactualRequest,
+} from '../../src/sim/branchSimulator';
 import { twinStore } from '../../src/state/twinStore';
 
 const MISSION_START_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
@@ -260,6 +269,203 @@ describe('ADV-01 regression: epoch sourcing (audit critical)', () => {
     t.update(0.1);
     expect(t.silent).toBe(true);
     t.destroy();
+  });
+});
+
+/**
+ * D-45 — the one-off physics worker's timeout must FAIL HONESTLY.
+ *
+ * The wrapper used to terminate the timed-out worker and then re-run the whole
+ * branch synchronously inside the catch — reproducing the ~20 s main-thread
+ * freeze the worker exists to prevent, only after the operator had also waited
+ * out the full 60 s budget. These tests stub Worker (jsdom has none) and drive
+ * the wrapper's own `window.setTimeout` guard by hand, so they pin:
+ *   1. a timeout rejects with BranchSimulationTimeoutError and NEVER touches
+ *      the twin on this thread (no inline physics at all);
+ *   2. the dead worker is terminated exactly once — a late reply after the
+ *      timeout cannot resurrect the run or double-clean-up;
+ *   3. the success path clears the guard and terminates once;
+ *   4. the deliberate contracts survive: no Worker in the environment and a
+ *      worker that never started (cold-spawn failure / module load error) both
+ *      still degrade to the synchronous run.
+ */
+
+type FakeWorkerHandler = ((ev: { data?: unknown; message?: string }) => void) | null;
+
+/** Minimal Web Worker stand-in: records requests, counts terminate() calls. */
+class FakePhysicsWorker {
+  static instances: FakePhysicsWorker[] = [];
+  static throwOnConstruct = false;
+
+  onmessage: FakeWorkerHandler = null;
+  onerror: FakeWorkerHandler = null;
+  posted: Array<Record<string, unknown>> = [];
+  terminateCalls = 0;
+
+  constructor() {
+    if (FakePhysicsWorker.throwOnConstruct) throw new Error('cold-start spawn failure');
+    FakePhysicsWorker.instances.push(this);
+  }
+
+  postMessage(msg: Record<string, unknown>): void {
+    this.posted.push(msg);
+  }
+
+  terminate(): void {
+    this.terminateCalls += 1;
+  }
+
+  /** Deliver the final reply exactly as physics.worker.ts posts it. */
+  reply(result: unknown): void {
+    this.onmessage?.({ data: { type: 'result', id: 1, ok: true, result } });
+  }
+
+  /** A worker module that failed to compile/load (the `error` event). */
+  failToStart(message: string): void {
+    this.onerror?.({ message });
+  }
+
+  static last(): FakePhysicsWorker {
+    const w = FakePhysicsWorker.instances[FakePhysicsWorker.instances.length - 1];
+    if (!w) throw new Error('expected the wrapper to have spawned a worker');
+    return w;
+  }
+}
+
+/** A cheap fork frame + short horizon: enough to prove a rerun happened. */
+function makeAsyncRequest(horizonSeconds = 20): CounterfactualRequest {
+  const twin = new SatelliteDigitalTwin(undefined, { missionStartMs: MISSION_START_MS, enableLiveFeeds: false });
+  twin.update(0.1);
+  const frameState = structuredClone(twin.getState());
+  twin.destroy();
+  return {
+    frameState,
+    missionStartMs: MISSION_START_MS,
+    baselineEvents: BASELINE_EVENTS,
+    branchEvents: BASELINE_EVENTS,
+    horizonSeconds,
+  };
+}
+
+/** Every inline simulation path funnels through the twin; if the wrapper
+ *  degrades, these spies light up. (A namespace spy on `runCounterfactual`
+ *  could not: ESM self-calls bind to the module-local function.) */
+function spyTwinEngine() {
+  return {
+    update: vi.spyOn(SatelliteDigitalTwin.prototype, 'update'),
+    restore: vi.spyOn(SatelliteDigitalTwin.prototype, 'restoreCheckpoint'),
+  };
+}
+
+describe('ADV-01 D-45: worker timeout fails honestly instead of re-running inline', () => {
+  let guard: (() => void) | null = null;
+  let clearedHandles: unknown[] = [];
+
+  beforeEach(() => {
+    guard = null;
+    clearedHandles = [];
+    FakePhysicsWorker.instances = [];
+    FakePhysicsWorker.throwOnConstruct = false;
+    vi.stubGlobal('Worker', FakePhysicsWorker as unknown as typeof Worker);
+    // Capture the wrapper's timeout guard (and its cancellation) directly —
+    // deterministic, no 60 s wait and no fake-timer coupling to `window`.
+    vi.spyOn(window, 'setTimeout').mockImplementation(((cb: () => void) => {
+      guard = cb;
+      return 11;
+    }) as unknown as typeof window.setTimeout);
+    vi.spyOn(window, 'clearTimeout').mockImplementation(((handle?: unknown) => {
+      clearedHandles.push(handle);
+    }) as unknown as typeof window.clearTimeout);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const fireTimeout = (): void => {
+    if (!guard) throw new Error('expected the wrapper to have armed a timeout guard');
+    guard();
+  };
+
+  it('rejects with the timeout error and runs no physics on this thread', async () => {
+    const req = makeAsyncRequest();
+    const engine = spyTwinEngine();
+
+    const pending = runCounterfactualAsync(req);
+    fireTimeout();
+
+    const err = await pending.then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(BranchSimulationTimeoutError);
+    expect((err as Error).message).toMatch(/timed out after 60 s/i);
+    expect((err as Error).message).toMatch(/not re-run on the main thread/i);
+    // The whole point of D-45: zero main-thread simulation.
+    expect(engine.update).not.toHaveBeenCalled();
+    expect(engine.restore).not.toHaveBeenCalled();
+  });
+
+  it('terminates the dead worker exactly once, and a late reply cannot revive the run', async () => {
+    const req = makeAsyncRequest();
+    const engine = spyTwinEngine();
+
+    const pending = runCounterfactualAsync(req);
+    const worker = FakePhysicsWorker.last();
+    expect(worker.posted[0]).toMatchObject({ type: 'branch', id: 1 });
+
+    fireTimeout();
+    await expect(pending).rejects.toThrow(BranchSimulationTimeoutError);
+    expect(worker.terminateCalls).toBe(1);
+
+    // The worker replies after its death certificate: ignored, no second terminate.
+    worker.reply({ fromMissionTimeSeconds: 0 } satisfies Partial<BranchResult>);
+    expect(worker.terminateCalls).toBe(1);
+    expect(engine.update).not.toHaveBeenCalled();
+  });
+
+  it('the guard budget is the exported constant (no magic number drift)', async () => {
+    const req = makeAsyncRequest();
+    const pending = runCounterfactualAsync(req);
+    expect(window.setTimeout).toHaveBeenCalledWith(expect.any(Function), BRANCH_WORKER_TIMEOUT_MS);
+    fireTimeout();
+    await expect(pending).rejects.toThrow(BranchSimulationTimeoutError);
+  });
+
+  it('a successful worker reply resolves with its result, clears the guard and terminates once', async () => {
+    const req = makeAsyncRequest();
+    const engine = spyTwinEngine();
+    const result = { fromMissionTimeSeconds: 0.1, horizonSeconds: 20 } as unknown as BranchResult;
+
+    const pending = runCounterfactualAsync(req);
+    const worker = FakePhysicsWorker.last();
+    worker.reply(result);
+
+    await expect(pending).resolves.toBe(result);
+    expect(clearedHandles).toEqual([11]);
+    expect(worker.terminateCalls).toBe(1);
+    expect(engine.update).not.toHaveBeenCalled();
+  });
+
+  it('contract kept: no Worker in the environment still runs the branch synchronously', async () => {
+    vi.unstubAllGlobals(); // jsdom has no Worker — the documented fallback path
+    const engine = spyTwinEngine();
+    const result = await runCounterfactualAsync(makeAsyncRequest());
+    expect(result.branch.length).toBeGreaterThan(0);
+    expect(engine.update).toHaveBeenCalled();
+  });
+
+  it('contract kept: a worker that never started (cold spawn / module load error) degrades to sync', async () => {
+    FakePhysicsWorker.throwOnConstruct = true;
+    const spawnFailed = await runCounterfactualAsync(makeAsyncRequest());
+    expect(spawnFailed.branch.length).toBeGreaterThan(0);
+
+    FakePhysicsWorker.throwOnConstruct = false;
+    const engine = spyTwinEngine();
+    const pending = runCounterfactualAsync(makeAsyncRequest());
+    FakePhysicsWorker.last().failToStart('physics.worker.ts: module not found');
+    const loadFailed = await pending;
+    expect(loadFailed.branch.length).toBeGreaterThan(0);
+    expect(engine.update).toHaveBeenCalled();
+    expect(FakePhysicsWorker.last().terminateCalls).toBe(1);
   });
 });
 

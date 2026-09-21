@@ -1,23 +1,26 @@
 /**
  * Off-main-thread generator for the 1024×1024 Kapton brushed-anisotropic
- * albedo (B-09). The per-pixel loop runs ~1M iterations of Math.sin/cos,
- * which previously blocked the main thread for ~80–150ms.
+ * albedo (B-09) and for the 1024×512 Earth albedo color-grade + noise
+ * composite (D-33). The per-pixel loops (~1M iterations of Math.sin/cos
+ * for Kapton; ~525K-pixel desaturate grade plus the 128×128 noise tile
+ * and 2×2 tiled multiply pass for Earth) previously blocked the main
+ * thread for ~80–150ms each.
  *
- * Protocol: parent sends { id, type: 'kapton_brushed_anisotropic' }; worker
- * fills the ImageData via OffscreenCanvas and posts back an ImageBitmap
- * (transferable, zero-copy).
+ * Protocol: parent sends
+ *   { id, type: 'kapton_brushed_anisotropic', width, height }
+ *   { id, type: 'earth_albedo_grade', img: ImageData, width, height }
+ * the worker builds on OffscreenCanvas and posts back an ImageBitmap or
+ * the graded ImageData (both transferable, zero-copy).
  */
 /// <reference lib="webworker" />
 
-type RequestMessage = {
-  id: number;
-  type: 'kapton_brushed_anisotropic';
-  width: number;
-  height: number;
-};
+type RequestMessage =
+  | { id: number; type: 'kapton_brushed_anisotropic'; width: number; height: number }
+  | { id: number; type: 'earth_albedo_grade'; img: ImageData; width: number; height: number };
 
 type ResponseMessage =
   | { id: number; ok: true; bitmap: ImageBitmap; width: number; height: number }
+  | { id: number; ok: true; graded: ImageData; width: number; height: number }
   | { id: number; ok: false; error: string };
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -112,6 +115,70 @@ async function handleKaptonBrushedAnisotropic(
   return createImageBitmap(canvas);
 }
 
+/**
+ * D-33: off-main-thread Earth albedo color grade + noise composite.
+ * Mirrors the synchronous main-thread block (proceduralTextures.ts
+ * getEarthTexture) exactly so the two paths produce the same output:
+ *  1. desaturate 45% toward luminance + shade S-curve, in place;
+ *  2. 128×128 random grey noise tile;
+ *  3. 2×2 tiled 'multiply' pass at 0.18 alpha over the graded pixels.
+ * The incoming `img.data.buffer` was transferred here; the graded result
+ * is transferred back as a fresh ImageData buffer.
+ */
+function handleEarthAlbedoGrade(
+  img: ImageData,
+  width: number,
+  height: number
+): ImageData {
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('OffscreenCanvas 2d context unavailable');
+
+  // 1. Grade pixels in place — same math as the sync path.
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // desaturate 45%: mix each channel toward luminance
+    const nr = lum + (r - lum) * 0.55;
+    const ng = lum + (g - lum) * 0.55;
+    const nb = lum + (b - lum) * 0.55;
+    // deepen oceans/vegetation slightly (S-curve toward shadow)
+    const shade = lum / 255;
+    const deepen = 0.88 + 0.12 * shade; // brights stay, darks deepen
+    d[i] = Math.max(0, Math.min(255, nr * deepen));
+    d[i + 1] = Math.max(0, Math.min(255, ng * deepen));
+    d[i + 2] = Math.max(0, Math.min(255, nb * deepen));
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // 2. Noise tile — same construction as the sync path (the "four noise
+  //    tiles" the defect register cites are this tile drawn 4× in step 3).
+  const noiseSize = 128;
+  const noise = new OffscreenCanvas(noiseSize, noiseSize);
+  const nctx = noise.getContext('2d');
+  if (!nctx) throw new Error('OffscreenCanvas 2d context unavailable');
+  const nimg = nctx.createImageData(noiseSize, noiseSize);
+  for (let i = 0; i < nimg.data.length; i += 4) {
+    const v = 200 + Math.floor(Math.random() * 55); // 200..255 grey
+    nimg.data[i] = v; nimg.data[i + 1] = v; nimg.data[i + 2] = v; nimg.data[i + 3] = 255;
+  }
+  nctx.putImageData(nimg, 0, 0);
+
+  // 3. Multiply pass — draw the noise tile scaled up in a 2x2 grid.
+  ctx.globalAlpha = 0.18;
+  ctx.globalCompositeOperation = 'multiply';
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      ctx.drawImage(noise, tx * width / 2, ty * height / 2, width / 2, height / 2);
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+
+  return ctx.getImageData(0, 0, width, height);
+}
+
 self.addEventListener('message', async (event: MessageEvent<RequestMessage>) => {
   const msg = event.data;
   let response: ResponseMessage;
@@ -125,6 +192,15 @@ self.addEventListener('message', async (event: MessageEvent<RequestMessage>) => 
         width: msg.width,
         height: msg.height,
       };
+    } else if (msg.type === 'earth_albedo_grade') {
+      const graded = handleEarthAlbedoGrade(msg.img, msg.width, msg.height);
+      response = {
+        id: msg.id,
+        ok: true,
+        graded,
+        width: msg.width,
+        height: msg.height,
+      };
     } else {
       response = { id: (msg as { id: number }).id, ok: false, error: `unknown type ${(msg as { type: string }).type}` };
     }
@@ -135,8 +211,14 @@ self.addEventListener('message', async (event: MessageEvent<RequestMessage>) => 
       error: err instanceof Error ? err.message : String(err),
     };
   }
-  // Transfer the bitmap (zero-copy); list the bitmap itself as transferable.
-  const transfer: Transferable[] = response.ok ? [response.bitmap] : [];
+  // Transfer the payload back (zero-copy): the Kapton bitmap itself, or the
+  // graded ImageData's buffer. Ownership moves to the receiver.
+  let transfer: Transferable[] = [];
+  if (response.ok && 'bitmap' in response) {
+    transfer = [response.bitmap];
+  } else if (response.ok && 'graded' in response) {
+    transfer = [response.graded.data.buffer as ArrayBuffer];
+  }
   (self as unknown as { postMessage: (m: ResponseMessage, t: Transferable[]) => void })
     .postMessage(response, transfer);
 });

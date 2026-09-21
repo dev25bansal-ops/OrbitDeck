@@ -106,6 +106,38 @@ Three things this wave proved about the loop itself:
    browser could not distinguish the patched build from the baseline. Held
    rather than shipped, and the ambiguity became D-48.
 
+## Wave 33 (fleet, 10 missions + lead) — 21 register rows closed
+
+Source of missions: [[Codebase Map — Defect Register]] rows not already decided
+in Wave 32, reselected for disjoint file ownership (web 3D viewer files were
+split across four owners so no two members touched the same component).
+
+Dispatched: D-10 · D-25 · D-26/27/28 · D-30/31 · D-32/33 · D-34/35 · D-38 ·
+D-42 · D-43 · D-45 · D-47 · D-49 (11 rows across 10 missions; one member
+self-claimed D-07 when their assigned row resolved to already-shipped work).
+Lead closed D-01 and D-05 in `server.ts` while members worked disjoint files,
+then wired the two lead-only follow-ups members correctly held back: the D-49
+route swap and the D-26 server-side validator adoption. Per-row verdicts are in
+the register's "Wave 33 outcome" table. **All 21 rows closed, none held.**
+
+Loop lessons, third wave running:
+
+1. **Re-dispatch with "diff first" recovers cleanly.** One mission's run was
+   truncated mid-work and one dispatch was lost to a platform interruption;
+   the re-dispatch prompts told the members to read `git diff` before
+   restarting, and both completed without double-applied edits.
+2. **The build gate caught what the unit gates could not.** A member authored
+   a new in-`src` test that imported node builtins; vitest ran it happily
+   (node env) but `tsc -b` — which does typecheck in-`src` test files, unlike
+   the `tests/` tree — failed the build. The suite moved to `tests/unit/`
+   (the house location for fs-touching tests) and re-anchored on CWD because
+   vitest serves `import.meta.url` as a non-file URL. This is the build gate
+   actually working; note it also reminds us tests/ code has no typechecker
+   (register D-12, Wave 34's job).
+3. **Members respecting lead-only ownership produced three clean handoffs**
+   (D-26 server adoption lines, D-49 route swap, D-45's out-of-scope sync
+   rerun flagged rather than "fixed"). Escalation culture held again.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -783,3 +815,16 @@ Progress: 62/200 dispatched → Wave 8 CLOSED (12/12: A09/A10/A11/A12/A13/A14/A1
   (playwright, `?view=mcc&console=flight`, :5199 + API :4000): 0 console errors,
   4 strip canvases drawn with live values; the frozen-sweep observation that
   became D-48 came from this pass, not from the unit gates.
+- Wave 33 (2026-09-21, 10 missions + lead, serial gates, defect-register
+  remediation): web `tsc --noEmit` exit 0 · server `tsc --noEmit` exit 0 · web
+  vitest exit 0 **100 files / 1728 tests** (28.0 s; baseline 93/1657 → **+7
+  files / +71 tests, zero regressions, no physics flake**) · server vitest
+  `--no-file-parallelism` exit 0 **29 files / 365 tests** (31.3 s; baseline
+  29/357 → **+8 tests**) · web `npm run build` exit 0 (2.12 s; vault-snapshot
+  prebuild synced 5/5; chunk-size warning is the known lazy-chunk notice).
+  GREEN — with one real catch: the first build run FAILED (exit 2) on node
+  imports in the new in-`src` loader.test.ts; fixed by moving the D-28 walk to
+  tests/unit/ + CWD anchoring, then all five gates re-ran from scratch (the
+  web suite was re-run three times total: fixed, relocated, and final). 21
+  rows closed; D-03/D-04 (credential-trust) remain explicitly unresolvable
+  without a product decision, and D-48 stays on the lead desk.

@@ -10,12 +10,18 @@
  *      low enough to never alarm fails honestly.
  *   4. Time-bounded: the sim cap aborts (never hangs the modal).
  *   5. Non-progress: a frozen simulation aborts.
+ *   6. D-45: the WORKER timeout fails honestly — it must never re-run the
+ *      flight test synchronously on the main thread (see the last suite).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
+import { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
 import {
   flightTestScenario,
   flightTestScenarioAsync,
+  FlightTestTimeoutError,
+  FLIGHT_TEST_WORKER_TIMEOUT_MS,
   parseCommandSnippet,
+  type FlightTestReport,
   type FlightTestScenario,
 } from '../../src/sim/packFlightTest';
 
@@ -116,5 +122,191 @@ describe('ADV-06 flight-test compiler', () => {
       isQueryOnly: false,
     });
     expect(parseCommandSnippet('TELEMETRY_QUERY_ADCS_SUBSYSTEM(subsystem=ADCS)').isQueryOnly).toBe(true);
+  });
+});
+
+/**
+ * D-45 — the ADV-06 worker timeout must FAIL HONESTLY.
+ *
+ * `flightTestScenarioAsync` used to terminate the timed-out worker and then
+ * re-run `flightTestScenario` inline inside the catch: the instructor waited
+ * the full 90 s budget AND THEN froze the authoring modal with the very
+ * simulation the worker exists to keep off the main thread. jsdom has no
+ * Worker, so the suite above can only reach the "no worker at all" branch;
+ * these tests stub one and drive the wrapper's own `window.setTimeout` guard
+ * by hand. They pin:
+ *   1. timeout → rejects with FlightTestTimeoutError, ZERO physics on this
+ *      thread (no twin tick, no fault injection);
+ *   2. the dead worker is terminated exactly once, and a late reply after the
+ *      timeout cannot revive the run;
+ *   3. the success path clears the guard, terminates once, and forwards the
+ *      full config across the boundary (A11 MINOR-9 stays fixed on this path);
+ *   4. the documented degradation contracts (no Worker / worker that never
+ *      started) still run synchronously.
+ */
+
+type FakeWorkerHandler = ((ev: { data?: unknown; message?: string }) => void) | null;
+
+/** Minimal Web Worker stand-in: records requests, counts terminate() calls. */
+class FakeFlightWorker {
+  static instances: FakeFlightWorker[] = [];
+  static throwOnConstruct = false;
+
+  onmessage: FakeWorkerHandler = null;
+  onerror: FakeWorkerHandler = null;
+  posted: Array<Record<string, unknown>> = [];
+  terminateCalls = 0;
+
+  constructor() {
+    if (FakeFlightWorker.throwOnConstruct) throw new Error('cold-start spawn failure');
+    FakeFlightWorker.instances.push(this);
+  }
+
+  postMessage(msg: Record<string, unknown>): void {
+    this.posted.push(msg);
+  }
+
+  terminate(): void {
+    this.terminateCalls += 1;
+  }
+
+  /** Deliver the final reply exactly as physics.worker.ts posts it. */
+  reply(report: unknown): void {
+    this.onmessage?.({ data: { type: 'result', id: 1, ok: true, result: report } });
+  }
+
+  /** A worker module that failed to compile/load (the `error` event). */
+  failToStart(message: string): void {
+    this.onerror?.({ message });
+  }
+
+  static last(): FakeFlightWorker {
+    const w = FakeFlightWorker.instances[FakeFlightWorker.instances.length - 1];
+    if (!w) throw new Error('expected the wrapper to have spawned a worker');
+    return w;
+  }
+}
+
+/** Every inline flight test drives a headless twin — if the wrapper degrades
+ *  after a timeout, these spies light up. (A namespace spy on
+ *  `flightTestScenario` cannot intercept a same-module call: ESM binds the
+ *  local function, so the engine itself is observed instead.) */
+function spyTwinEngine() {
+  return {
+    update: vi.spyOn(SatelliteDigitalTwin.prototype, 'update'),
+    injectFault: vi.spyOn(SatelliteDigitalTwin.prototype, 'injectFault'),
+  };
+}
+
+describe('ADV-06 D-45: flight-test worker timeout fails instead of freezing the modal', () => {
+  const CONFIG = { missionStartMs: EPOCH, maxSimSeconds: 12 } as const;
+  let guard: (() => void) | null = null;
+  let clearedHandles: unknown[] = [];
+
+  beforeEach(() => {
+    guard = null;
+    clearedHandles = [];
+    FakeFlightWorker.instances = [];
+    FakeFlightWorker.throwOnConstruct = false;
+    vi.stubGlobal('Worker', FakeFlightWorker as unknown as typeof Worker);
+    // Capture the guard the wrapper arms (and its cancellation) — no 90 s
+    // wait and no fake-timer coupling to `window`.
+    vi.spyOn(window, 'setTimeout').mockImplementation(((cb: () => void) => {
+      guard = cb;
+      return 11;
+    }) as unknown as typeof window.setTimeout);
+    vi.spyOn(window, 'clearTimeout').mockImplementation(((handle?: unknown) => {
+      clearedHandles.push(handle);
+    }) as unknown as typeof window.clearTimeout);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const fireTimeout = (): void => {
+    if (!guard) throw new Error('expected the wrapper to have armed a timeout guard');
+    guard();
+  };
+
+  it('rejects with the timeout error and runs no physics on this thread', async () => {
+    const engine = spyTwinEngine();
+
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    fireTimeout();
+
+    const err = await pending.then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(FlightTestTimeoutError);
+    expect((err as Error).message).toMatch(/timed out after 90 s/i);
+    expect((err as Error).message).toMatch(/not re-run on the main thread/i);
+    expect(engine.update).not.toHaveBeenCalled();
+    expect(engine.injectFault).not.toHaveBeenCalled();
+  });
+
+  it('terminates the dead worker exactly once, and a late reply cannot revive the run', async () => {
+    const engine = spyTwinEngine();
+
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    const worker = FakeFlightWorker.last();
+    expect(worker.posted[0]).toMatchObject({
+      type: 'flightTest',
+      id: 1,
+      scenario: { faultType: 'RW2_BEARING_DEGRADATION' },
+      // A11 MINOR-9: the whole config (incl. the model-under-test slot) crosses.
+      config: { missionStartMs: EPOCH, maxSimSeconds: 12 },
+    });
+
+    fireTimeout();
+    await expect(pending).rejects.toThrow(FlightTestTimeoutError);
+    expect(worker.terminateCalls).toBe(1);
+
+    worker.reply({ pass: true, verdict: 'late' } satisfies Partial<FlightTestReport>);
+    expect(worker.terminateCalls).toBe(1);
+    expect(engine.update).not.toHaveBeenCalled();
+  });
+
+  it('the guard budget is the exported constant (no magic number drift)', async () => {
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    expect(window.setTimeout).toHaveBeenCalledWith(expect.any(Function), FLIGHT_TEST_WORKER_TIMEOUT_MS);
+    fireTimeout();
+    await expect(pending).rejects.toThrow(FlightTestTimeoutError);
+  });
+
+  it('a successful worker reply resolves with its report, clears the guard and terminates once', async () => {
+    const engine = spyTwinEngine();
+    const report = { pass: true, verdict: 'FLIGHT-TESTED (from worker)' } as unknown as FlightTestReport;
+
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    const worker = FakeFlightWorker.last();
+    worker.reply(report);
+
+    await expect(pending).resolves.toBe(report);
+    expect(clearedHandles).toEqual([11]);
+    expect(worker.terminateCalls).toBe(1);
+    expect(engine.update).not.toHaveBeenCalled();
+  });
+
+  it('contract kept: no Worker in the environment still flight-tests synchronously', async () => {
+    vi.unstubAllGlobals(); // jsdom has no Worker — the documented fallback path
+    const engine = spyTwinEngine();
+    const report = await flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    expect(report.simulatedSeconds).toBeGreaterThan(0);
+    expect(engine.update).toHaveBeenCalled();
+  });
+
+  it('contract kept: a worker that never started (cold spawn / module load error) degrades to sync', async () => {
+    FakeFlightWorker.throwOnConstruct = true;
+    const spawnFailed = await flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    expect(spawnFailed.simulatedSeconds).toBeGreaterThan(0);
+
+    FakeFlightWorker.throwOnConstruct = false;
+    const engine = spyTwinEngine();
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    FakeFlightWorker.last().failToStart('physics.worker.ts: module not found');
+    const loadFailed = await pending;
+    expect(loadFailed.simulatedSeconds).toBeGreaterThan(0);
+    expect(engine.update).toHaveBeenCalled();
+    expect(FakeFlightWorker.last().terminateCalls).toBe(1);
   });
 });

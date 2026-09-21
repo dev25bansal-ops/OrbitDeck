@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { SatelliteState } from '../../types/satellite';
 import { Globe2, Radio } from 'lucide-react';
 import { OrbitPropagator } from '../../sim/orbitPropagator';
 import { groundTrackLatitudeDeg } from '../../utils/groundTrack';
+import { twinStore } from '../../state/twinStore';
 
 interface OrbitGroundTrackMapProps {
   state: SatelliteState;
@@ -10,72 +11,124 @@ interface OrbitGroundTrackMapProps {
 
 // Ground-track fix: tiny singleton holding the active twin so OrbitGroundTrackMap can
 // derive a single SGP4 epoch coherent with the live marker (which uses
-// missionStartMs + missionTimeSeconds*1000). Set once by useSatelliteState on mount.
+// missionStartMs + missionTimeSeconds*1000).
+// D-42 (defect register): this setter historically had NO call site, so _twinRef stayed
+// null forever and the Date.now() fallback below was the ONLY epoch path — reproducing
+// the ~2x polyline slide this header claims was fixed. The component's mount effect now
+// registers it from the twin store's transport snapshot stream (token-handle
+// subscription, same pattern as missionClock.subscribe): every tick carries the twin's
+// authoritative getMissionStartMs(). _twinRef stays null only while genuinely
+// unregistered (before mount / before the first snapshot / without a twin).
 let _twinRef: { getMissionStartMs(): number } | null = null;
 export function setOrbitGroundTrackTwinRef(twin: { getMissionStartMs(): number } | null): void {
   _twinRef = twin;
+}
+
+/**
+ * D-42: pure polyline derivation (extracted from the component memo so the
+ * epoch-anchoring contract is unit-testable). `twin` null → the legacy
+ * Date.now() fallback, reserved for the genuinely-unregistered state. The
+ * no-TLE model path is epoch-free and identical either way.
+ */
+export function buildGroundTrackPolylinePoints(
+  state: SatelliteState,
+  twin: { getMissionStartMs(): number } | null,
+): string {
+  // Use SGP4 if spacecraft model carries TLE (I2 fix for Kepler drift)
+  const m = state.spacecraftModel as { tleLine1?: string; tleLine2?: string };
+  if (m.tleLine1 && m.tleLine2) {
+    try {
+      const prop = new OrbitPropagator(m.tleLine1, m.tleLine2);
+      const pts: string[] = [];
+      // Sample ±45 min in 2-min steps (46 points)
+      // oxlint-disable-next-line react(purity) — Date.now is the fallback for the case where the
+      // twin hasn't been registered yet (no snapshot has delivered the authoritative
+      // missionStartMs); when the twin is registered, missionStartMs + missionTimeSeconds*1000
+      // anchors the epoch — the same derivation as the live marker in physicsEngine.update.
+      const baseTimeMs = twin
+        ? twin.getMissionStartMs() + state.missionTimeSeconds * 1000
+        : Date.now() + (state.missionTimeSeconds * 1000 - (Date.now() % 10000));
+      for (let offsetMin = -45; offsetMin <= 45; offsetMin += 2) {
+        const sampleDate = new Date(baseTimeMs + offsetMin * 60 * 1000);
+        const pos = prop.propagate(sampleDate);
+        if (!pos) continue;
+        const x = ((pos.longitudeDeg + 180) / 360) * 100;
+        // FEAT-17: map latitude onto the 60-unit-high viewBox (matches grid/stations);
+        // the prior ×100 clipped the track below −18° latitude and stretched it ~1.67×.
+        const y = ((90 - pos.latitudeDeg) / 180) * 60;
+        pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+      if (pts.length > 2) return pts.join(' ');
+    } catch { /* fallback */ }
+  }
+  // Fallback sine model (was legacy drift ~4.2°/48h, kept for buses without TLE)
+  const pts: string[] = [];
+  const periodMin = state.orbitalPeriodMin || 95.2;
+  for (let offsetMin = -45; offsetMin <= 45; offsetMin += 2) {
+    const timeSec = state.missionTimeSeconds + offsetMin * 60;
+    const earthRotDegPerSec = 360 / 86400;
+    const satOrbitalSpeedDegPerSec = 360 / (periodMin * 60);
+    const lng = ((state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * (offsetMin * 60)) % 360 + 360) % 360;
+    // FEAT-18: physically correct circular-orbit ground-track latitude — bounded
+    // within ±90° (±min(i, 180°−i)) and phased by the actual orbitalPeriodMin (the
+    // prior sin(timeSec * 0.0011) * inclinationDeg model exceeded ±90° for
+    // inclinations above 90° and implied a fixed ~95-minute period).
+    const lat = groundTrackLatitudeDeg(timeSec, state.inclinationDeg, periodMin);
+    const x = ((lng + 180) / 360) * 100;
+    // FEAT-17: ×60 to match the 60-unit-high viewBox (grid lines/stations), not ×100.
+    const y = ((90 - lat) / 180) * 60;
+    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  return pts.join(' ');
 }
 
 export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state }) => {
   const satX = ((state.longitudeDeg + 180) / 360) * 100;
   const satY = ((90 - state.latitudeDeg) / 180) * 100;
 
+  // D-42: latest authoritative mission epoch from the twin's snapshot stream.
+  // It exists to key the memo below — the memo itself reads the module `_twinRef`
+  // registered by the effect — so the twin-anchored polyline replaces the
+  // Date.now() fallback immediately on registration, not at the next memoKey flip.
+  const [twinEpochMs, setTwinEpochMs] = useState<number | null>(null);
+
+  // D-42: wire the singleton ref to the twin store's transport snapshot stream
+  // (token-handle unsubscribe, same pattern as missionClock.subscribe). The
+  // transport pushes the twin's getMissionStartMs() with every tick; unregistering
+  // on unmount returns _twinRef to null — the genuinely-unregistered state the
+  // Date.now() fallback covers.
+  useEffect(() => {
+    let epochMs: number | null = null;
+    let registered = false;
+    const unsubscribe = twinStore.transport.onSnapshot(({ missionStartMs }) => {
+      if (!Number.isFinite(missionStartMs)) return;
+      epochMs = missionStartMs;
+      if (!registered) {
+        registered = true;
+        setOrbitGroundTrackTwinRef({ getMissionStartMs: () => epochMs ?? Date.now() });
+        setTwinEpochMs(epochMs);
+      } else {
+        // Idempotent: only an epoch change (e.g. transport failover builds a fresh
+        // twin) re-renders; unchanged values bail out.
+        setTwinEpochMs((prev) => (prev === epochMs ? prev : epochMs));
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (registered) setOrbitGroundTrackTwinRef(null);
+    };
+  }, []);
+
   // I2/I16: Ground track via SGP4 when TLE available, with memo cache per 10s window to limit propagation cost
   // H-3 fix: deps narrowed to [memoKey, spacecraftModel.id] — previously included missionTimeSeconds/longitudeDeg/inclination
   // which change every 0.1s, defeating the 10s memo and forcing 46 SGP4 propagates ~30ms every tick (300ms/s waste).
   // Now recomputes 0.1×/s. Fallback sine uses stale longitude for ≤10s (≤0.6° error) — acceptable vs SGP4 path which is primary.
-  // Ground-track fix: epoch is now missionStartMs + missionTimeSeconds*1000 (same as the live marker
-  // computed in physicsEngine.update). Previously the polyline used
-  // Date.now() + (missionTimeSeconds*1000 - (Date.now() % 10000)), which mixed wall clock with sim
-  // time and made the polyline slide at ~2x the live marker.
+  // D-42: deps also key on twinEpochMs so the twin-registration flips the memo immediately (see effect above).
   const memoKey = Math.floor(state.missionTimeSeconds / 10);
-  const groundTrackPoints = useMemo(() => {
-    // Use SGP4 if spacecraft model carries TLE (I2 fix for Kepler drift)
-    const m = state.spacecraftModel as { tleLine1?: string; tleLine2?: string };
-    if (m.tleLine1 && m.tleLine2) {
-      try {
-        const prop = new OrbitPropagator(m.tleLine1, m.tleLine2);
-        const pts: string[] = [];
-        // Sample ±45 min in 2-min steps (46 points) — cached per memoKey (10s)
-        // oxlint-disable-next-line react(purity) — Date.now is the fallback for the case where the
-        // twin hasn't been registered yet (no TLE-driven marker, so this branch is rarely hit);
-        // when the twin is registered, missionStartMs + missionTimeSeconds*1000 anchors the epoch.
-        const baseTimeMs = _twinRef
-          ? _twinRef.getMissionStartMs() + state.missionTimeSeconds * 1000
-          : Date.now() + (state.missionTimeSeconds * 1000 - (Date.now() % 10000));
-        for (let offsetMin = -45; offsetMin <= 45; offsetMin += 2) {
-          const sampleDate = new Date(baseTimeMs + offsetMin * 60 * 1000);
-          const pos = prop.propagate(sampleDate);
-          if (!pos) continue;
-          const x = ((pos.longitudeDeg + 180) / 360) * 100;
-          // FEAT-17: map latitude onto the 60-unit-high viewBox (matches grid/stations);
-          // the prior ×100 clipped the track below −18° latitude and stretched it ~1.67×.
-          const y = ((90 - pos.latitudeDeg) / 180) * 60;
-          pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-        }
-        if (pts.length > 2) return pts.join(' ');
-      } catch { /* fallback */ }
-    }
-    // Fallback sine model (was legacy drift ~4.2°/48h, kept for buses without TLE)
-    const pts: string[] = [];
-    const periodMin = state.orbitalPeriodMin || 95.2;
-    for (let offsetMin = -45; offsetMin <= 45; offsetMin += 2) {
-      const timeSec = state.missionTimeSeconds + offsetMin * 60;
-      const earthRotDegPerSec = 360 / 86400;
-      const satOrbitalSpeedDegPerSec = 360 / (periodMin * 60);
-      const lng = ((state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * (offsetMin * 60)) % 360 + 360) % 360;
-      // FEAT-18: physically correct circular-orbit ground-track latitude — bounded
-      // within ±90° (±min(i, 180°−i)) and phased by the actual orbitalPeriodMin (the
-      // prior sin(timeSec * 0.0011) * inclinationDeg model exceeded ±90° for
-      // inclinations above 90° and implied a fixed ~95-minute period).
-      const lat = groundTrackLatitudeDeg(timeSec, state.inclinationDeg, periodMin);
-      const x = ((lng + 180) / 360) * 100;
-      // FEAT-17: ×60 to match the 60-unit-high viewBox (grid lines/stations), not ×100.
-      const y = ((90 - lat) / 180) * 60;
-      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-    }
-    return pts.join(' ');
-  }, [memoKey, state.spacecraftModel.id]);
+  const groundTrackPoints = useMemo(
+    () => buildGroundTrackPolylinePoints(state, _twinRef),
+    [memoKey, state.spacecraftModel.id, twinEpochMs],
+  );
 
   return (
     <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line rounded-xl overflow-hidden font-mono text-xs shadow-lg">

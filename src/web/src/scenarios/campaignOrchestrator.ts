@@ -114,11 +114,303 @@ export function clearCampaignFDIRTiming(): void {
   latestCampaignFDIRTiming = null;
 }
 
-function parseAtToSeconds(at: string): number {
+/**
+ * D-25: the campaign DSL is now validated at load time. `T+HH:MM` is the only accepted
+ * mission offset; anything else returns null (never 0) so a malformed `at` can no longer be
+ * silently scheduled at T+0.
+ */
+function parseAtToSeconds(at: unknown): number | null {
   // "T+00:00" or "T+12:00" → seconds
-  const m = at.match(/T\+(\d+):(\d+)/);
-  if (!m) return 0;
-  return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60;
+  if (typeof at !== 'string') return null;
+  const m = at.match(CAMPAIGN_AT_PATTERN);
+  if (!m) return null;
+  const seconds = parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60;
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+}
+
+// ── D-25: campaign DSL runtime validation ────────────────────────────────────
+// Hand-rolled required/type/finite subset in the same style as
+// scenarios/loader.ts::validateScenarioAgainstSchema — zod is not a src/web dependency.
+
+/** Top-level keys every campaign document must declare. */
+const CAMPAIGN_REQUIRED = [
+  'campaign_id',
+  'title',
+  'description',
+  'spacecraft',
+  'ground_stations',
+  'aar_baseline',
+  'scenarios',
+] as const;
+
+/**
+ * `scenario_id` is deliberately absent: runScenario() already handles a missing id through
+ * the FEAT-8 skip path (library[0] fallback, recorded in progress.skipped), so requiring it
+ * here would turn a reported skip into a dropped scenario.
+ */
+const CAMPAIGN_SCENARIO_REQUIRED = ['at', 'title', 'inject', 'fdir_phase', 'time_limit_s'] as const;
+const CAMPAIGN_INJECT_REQUIRED = ['fault', 'intensity', 'onset_s'] as const;
+const CAMPAIGN_BASELINE_REQUIRED = ['expert_time_seconds', 'average_operator_time_seconds'] as const;
+const CAMPAIGN_PASS_REQUIRED = ['station', 'aos', 'los', 'max_elevation_deg'] as const;
+
+/** Mission clock offset: "T+HH:MM" (hours 1-4 digits, minutes exactly two). */
+const CAMPAIGN_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})$/;
+
+/** Routes an error line back to the scenario entry that produced it. */
+const CAMPAIGN_ENTRY_ERROR_PATTERN = /^\/scenarios\/(\d+)(?:\/|:)/;
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v.trim() !== '';
+}
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function typeOfValue(v: unknown): string {
+  return v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+}
+
+/** One `<path>: <message>` line per violation; an empty array means the document is valid. */
+function checkRequiredStrings(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+  path: string,
+  errors: string[],
+): void {
+  for (const key of keys) {
+    if (obj[key] === undefined) errors.push(`${path}/${key}: required field missing`);
+  }
+}
+
+function checkNumber(
+  value: unknown,
+  path: string,
+  errors: string[],
+  { positive }: { positive: boolean },
+): void {
+  if (value === undefined) return;
+  if (!isFiniteNumber(value)) {
+    errors.push(`${path}: must be a finite number, got ${typeOfValue(value)}`);
+    return;
+  }
+  if (positive ? value <= 0 : value < 0) {
+    errors.push(`${path}: must be ${positive ? 'a positive' : 'a non-negative'} number, got ${value}`);
+  }
+}
+
+function validateCampaignScenarioEntry(rawScenario: unknown, index: number, errors: string[]): void {
+  const path = `/scenarios/${index}`;
+  if (!isPlainObject(rawScenario)) {
+    errors.push(`${path}: campaign scenario must be a mapping, got ${typeOfValue(rawScenario)}`);
+    return;
+  }
+  checkRequiredStrings(rawScenario, CAMPAIGN_SCENARIO_REQUIRED, path, errors);
+
+  if (rawScenario['at'] !== undefined && parseAtToSeconds(rawScenario['at']) === null) {
+    errors.push(
+      `${path}/at: "${String(rawScenario['at'])}" must be a "T+HH:MM" mission offset — a finite, non-negative time (refusing to schedule it at T+0)`,
+    );
+  }
+  if (rawScenario['title'] !== undefined && !isNonEmptyString(rawScenario['title'])) {
+    errors.push(`${path}/title: must be a non-empty string`);
+  }
+  if (rawScenario['scenario_id'] !== undefined && typeof rawScenario['scenario_id'] !== 'string') {
+    errors.push(`${path}/scenario_id: must be a string, got ${typeOfValue(rawScenario['scenario_id'])}`);
+  }
+  if (rawScenario['fdir_phase'] !== undefined && !isNonEmptyString(rawScenario['fdir_phase'])) {
+    errors.push(`${path}/fdir_phase: must be a non-empty string`);
+  }
+  checkNumber(rawScenario['time_limit_s'], `${path}/time_limit_s`, errors, { positive: true });
+
+  const inject = rawScenario['inject'];
+  if (inject !== undefined) {
+    if (!isPlainObject(inject)) {
+      errors.push(`${path}/inject: must be a mapping`);
+    } else {
+      checkRequiredStrings(inject, CAMPAIGN_INJECT_REQUIRED, `${path}/inject`, errors);
+      if (inject['fault'] !== undefined && !isNonEmptyString(inject['fault'])) {
+        errors.push(`${path}/inject/fault: must be a non-empty string`);
+      }
+      checkNumber(inject['intensity'], `${path}/inject/intensity`, errors, { positive: false });
+      checkNumber(inject['onset_s'], `${path}/inject/onset_s`, errors, { positive: false });
+    }
+  }
+
+  const pass = rawScenario['pass'];
+  if (pass !== undefined) {
+    if (!isPlainObject(pass)) {
+      errors.push(`${path}/pass: must be a mapping`);
+    } else {
+      checkRequiredStrings(pass, CAMPAIGN_PASS_REQUIRED, `${path}/pass`, errors);
+      if (pass['station'] !== undefined && !isNonEmptyString(pass['station'])) {
+        errors.push(`${path}/pass/station: must be a non-empty string`);
+      }
+      for (const key of ['aos', 'los'] as const) {
+        if (pass[key] !== undefined && !isNonEmptyString(pass[key])) {
+          errors.push(`${path}/pass/${key}: must be a non-empty string`);
+        }
+      }
+      checkNumber(pass['max_elevation_deg'], `${path}/pass/max_elevation_deg`, errors, { positive: false });
+    }
+  }
+
+  if (rawScenario['success_criteria'] !== undefined) {
+    const criteria = rawScenario['success_criteria'];
+    if (!Array.isArray(criteria)) {
+      errors.push(`${path}/success_criteria: must be an array of strings`);
+    } else {
+      criteria.forEach((c, i) => {
+        if (!isNonEmptyString(c)) errors.push(`${path}/success_criteria/${i}: must be a non-empty string`);
+      });
+    }
+  }
+  if (rawScenario['aar_briefing'] !== undefined && typeof rawScenario['aar_briefing'] !== 'boolean') {
+    errors.push(`${path}/aar_briefing: must be a boolean`);
+  }
+}
+
+/**
+ * D-25: runtime validation for the campaign DSL (previously `parseCampaign`/`loadCampaign`
+ * bare-cast any shape into `Campaign`). Mirrors the scenario-pack loader: path-qualified
+ * errors, no schema library, and a malformed `at` is an ERROR rather than a silent 0.
+ */
+export function validateCampaignAgainstSchema(raw: unknown): string[] {
+  const errors: string[] = [];
+  if (!isPlainObject(raw)) {
+    return ['/: campaign document must be a mapping'];
+  }
+  checkRequiredStrings(raw, CAMPAIGN_REQUIRED, '', errors);
+  if (errors.length) return errors; // required keys first — the entry checks assume they exist
+
+  for (const key of ['campaign_id', 'title', 'spacecraft'] as const) {
+    if (!isNonEmptyString(raw[key])) errors.push(`/${key}: must be a non-empty string`);
+  }
+  if (typeof raw['description'] !== 'string') {
+    errors.push(`/description: must be a string, got ${typeOfValue(raw['description'])}`);
+  }
+
+  const stations = raw['ground_stations'];
+  if (!Array.isArray(stations)) {
+    errors.push(`/ground_stations: must be an array of station ids`);
+  } else {
+    stations.forEach((s, i) => {
+      if (!isNonEmptyString(s)) errors.push(`/ground_stations/${i}: must be a non-empty string`);
+    });
+  }
+
+  const baseline = raw['aar_baseline'];
+  if (!isPlainObject(baseline)) {
+    errors.push(`/aar_baseline: must be a mapping`);
+  } else {
+    checkRequiredStrings(baseline, CAMPAIGN_BASELINE_REQUIRED, '/aar_baseline', errors);
+    for (const key of CAMPAIGN_BASELINE_REQUIRED) {
+      checkNumber(baseline[key], `/aar_baseline/${key}`, errors, { positive: true });
+    }
+  }
+
+  const scenarios = raw['scenarios'];
+  if (!Array.isArray(scenarios)) {
+    errors.push(`/scenarios: must be an array of campaign scenarios`);
+  } else {
+    // An empty scenario list stays VALID: the orchestrator completes it immediately, and a
+    // zero-inject rehearsal campaign is a legitimate document.
+    scenarios.forEach((entry, i) => validateCampaignScenarioEntry(entry, i, errors));
+  }
+  return errors;
+}
+
+/** A campaign scenario entry the validator refused to load. */
+export interface CampaignRejectedEntry {
+  index: number;
+  at: string | null;
+  scenarioId: string | null;
+  title: string;
+  errors: string[];
+}
+
+export interface CampaignDiagnostic {
+  source: string;
+  errors: string[];
+}
+
+/**
+ * Diagnostics for every campaign that failed D-25 validation — same "surfaced, never
+ * silent" contract as loader.ts::loaderDiagnostics.
+ */
+export const campaignDiagnostics: CampaignDiagnostic[] = [];
+
+/** Outcome of loadCampaign(): ok=false means nothing was loaded. */
+export interface CampaignLoadResult {
+  ok: boolean;
+  campaign: Campaign | null;
+  /** Document-level errors: the campaign itself was unusable. */
+  errors: string[];
+  /** Entry-level errors: these scenarios were dropped, the rest still runs. */
+  rejected: CampaignRejectedEntry[];
+}
+
+interface CampaignInspection {
+  documentErrors: string[];
+  rejected: CampaignRejectedEntry[];
+  /** Entries that passed validation, in document order (null when the document is unusable). */
+  validScenarios: CampaignScenario[] | null;
+  totalCount: number;
+}
+
+/** Split validation errors into document-level vs per-entry, and keep the valid entries. */
+function inspectCampaign(raw: unknown, source: string): CampaignInspection {
+  const errors = validateCampaignAgainstSchema(raw);
+  if (errors.some((e) => !CAMPAIGN_ENTRY_ERROR_PATTERN.test(e))) {
+    const documentErrors = errors.filter((e) => !CAMPAIGN_ENTRY_ERROR_PATTERN.test(e));
+    for (const line of documentErrors) console.error(`[Campaign] D-25 invalid document (${source}) ${line}`);
+    return { documentErrors, rejected: [], validScenarios: null, totalCount: 0 };
+  }
+  if (!errors.length) {
+    const scenarios = (raw as Campaign).scenarios;
+    return { documentErrors: [], rejected: [], validScenarios: scenarios, totalCount: scenarios.length };
+  }
+
+  const rawScenarios = (raw as { scenarios: unknown[] }).scenarios;
+  const byIndex = new Map<number, string[]>();
+  for (const line of errors) {
+    const m = CAMPAIGN_ENTRY_ERROR_PATTERN.exec(line);
+    if (!m) continue;
+    const index = Number(m[1]);
+    const bucket = byIndex.get(index);
+    if (bucket) bucket.push(line);
+    else byIndex.set(index, [line]);
+  }
+  const rejected: CampaignRejectedEntry[] = [];
+  const validScenarios: CampaignScenario[] = [];
+  rawScenarios.forEach((entry, index) => {
+    const entryErrors = byIndex.get(index);
+    if (!entryErrors) {
+      validScenarios.push(entry as CampaignScenario);
+      return;
+    }
+    const record = isPlainObject(entry) ? entry : {};
+    rejected.push({
+      index,
+      at: typeof record['at'] === 'string' ? (record['at'] as string) : null,
+      scenarioId: typeof record['scenario_id'] === 'string' && record['scenario_id'] ? (record['scenario_id'] as string) : null,
+      title: isNonEmptyString(record['title']) ? record['title'] : `scenarios[${index}]`,
+      errors: entryErrors,
+    });
+  });
+  for (const entry of rejected) {
+    for (const line of entry.errors) console.error(`[Campaign] D-25 rejected scenario (${source}) ${line}`);
+  }
+  return { documentErrors: [], rejected, validScenarios, totalCount: rawScenarios.length };
+}
+
+function recordCampaignDiagnostics(source: string, errors: string[]): void {
+  if (!errors.length) return;
+  campaignDiagnostics.push({ source, errors });
 }
 
 export class CampaignOrchestrator {
@@ -149,7 +441,7 @@ export class CampaignOrchestrator {
     this.scenarioLibrary = scenarioLibrary;
   }
 
-  loadCampaign(campaign: Campaign) {
+  loadCampaign(campaign: Campaign): CampaignLoadResult {
     // REVIEW-4 fix: a previous campaign may still have a pending scenario-advance timer
     // and/or fault-inject timer. Clear both (plus the wake state reset below) so loading
     // a new campaign cannot fire the old campaign's timers against the new run.
@@ -157,17 +449,6 @@ export class CampaignOrchestrator {
     this.timer = null;
     if (this.injectTimer) clearTimeout(this.injectTimer);
     this.injectTimer = null;
-    this.campaign = campaign;
-    this.progress = {
-      campaign,
-      currentIndex: -1,
-      currentScenario: null,
-      startedAt: Date.now(),
-      scenarioStartAt: null,
-      completed: [],
-      skipped: [], // W24 FEAT-8
-      isRunning: false,
-    };
     this.started = false;
     this.finished = false;
     // REVIEW-3 fix: drop any FDIR timing bridged by a previous campaign so the new run
@@ -178,7 +459,54 @@ export class CampaignOrchestrator {
     this.injectDueAt = null;
     this.pendingInjectScenario = null;
     this.pausedAt = null;
-    console.log(`[Campaign] Loaded ${campaign.campaign_id}: ${campaign.scenarios.length} scenarios, ${campaign.title}`);
+
+    // D-25: the campaign DSL is validated before anything is installed. A document that does
+    // not describe a campaign at all leaves the orchestrator empty (start() keeps throwing
+    // 'No campaign loaded'); invalid scenario ENTRIES are dropped the way invalid scenario
+    // packs are excluded from the library — reported, never silently scheduled at T+0.
+    const inspection = inspectCampaign(campaign, String(campaign?.campaign_id ?? '<unknown>'));
+    if (inspection.documentErrors.length) {
+      recordCampaignDiagnostics('loadCampaign', inspection.documentErrors);
+      this.campaign = null;
+      this.progress = null;
+      console.error(
+        `[Campaign] Rejected invalid campaign (${inspection.documentErrors.length} schema error(s)) — nothing loaded`,
+      );
+      return { ok: false, campaign: null, errors: inspection.documentErrors, rejected: [] };
+    }
+
+    const rejected = inspection.rejected;
+    recordCampaignDiagnostics(
+      'loadCampaign',
+      rejected.flatMap((r) => r.errors),
+    );
+    const validScenarios = inspection.validScenarios ?? [];
+    const loaded: Campaign =
+      rejected.length === 0 ? campaign : { ...campaign, scenarios: validScenarios };
+
+    this.campaign = loaded;
+    this.progress = {
+      campaign: loaded,
+      currentIndex: -1,
+      currentScenario: null,
+      startedAt: Date.now(),
+      scenarioStartAt: null,
+      completed: [],
+      skipped: [], // W24 FEAT-8
+      isRunning: false,
+    };
+    for (const entry of rejected) {
+      this.progress.skipped.push({
+        scenarioId: entry.scenarioId,
+        title: entry.title,
+        reason: `campaign validation rejected this entry (D-25): ${entry.errors.join('; ')}`,
+      });
+    }
+    console.log(
+      `[Campaign] Loaded ${loaded.campaign_id}: ${loaded.scenarios.length} scenarios, ${loaded.title}` +
+        (rejected.length ? ` — ${rejected.length} rejected by validation (D-25)` : ''),
+    );
+    return { ok: true, campaign: loaded, errors: [], rejected };
   }
 
   /**
@@ -187,15 +515,31 @@ export class CampaignOrchestrator {
    * defined, so every real YAML payload threw. JSON is still tried first (the build-time
    * campaigns/pslv-c59.json fallback keeps working), then the `yaml` package (a real
    * dependency, already used by ScenarioAuthoringModal) parses the document.
+   *
+   * D-25: the parse result is validated instead of bare-cast. Entries that fail validation
+   * are dropped (and reported through `campaignDiagnostics` + console.error) so a malformed
+   * `at` can never reach the scheduler; a document-level failure is reported here and then
+   * refused by loadCampaign(), which is the single gate that installs a campaign.
    */
   static parseYaml(yamlText: string): Campaign {
     const trimmed = yamlText.trim();
+    let raw: unknown;
     if (trimmed.startsWith('{')) {
       try {
-        return JSON.parse(trimmed) as Campaign;
-      } catch { /* fall through to YAML — malformed JSON may still be valid YAML */ }
+        raw = JSON.parse(trimmed);
+      } catch {
+        raw = parseYamlPackage(trimmed); // malformed JSON may still be valid YAML
+      }
+    } else {
+      raw = parseYamlPackage(trimmed);
     }
-    return parseYamlPackage(trimmed) as Campaign;
+
+    const campaign = raw as Campaign;
+    const inspection = inspectCampaign(raw, 'parseYaml');
+    const entryErrors = inspection.rejected.flatMap((r) => r.errors);
+    recordCampaignDiagnostics('parseYaml', entryErrors.length ? entryErrors : inspection.documentErrors);
+    if (inspection.documentErrors.length || !inspection.rejected.length) return campaign;
+    return { ...campaign, scenarios: inspection.validScenarios ?? [] };
   }
 
   on(event: 'scenarioStart', cb: (sc: CampaignScenario, fdir: FDIRScenario) => void): void;
@@ -239,7 +583,23 @@ export class CampaignOrchestrator {
       return;
     }
     const sc = this.campaign.scenarios[index];
-    const delayMs = index === 0 ? parseAtToSeconds(sc.at) * 1000 : (parseAtToSeconds(sc.at) - parseAtToSeconds(this.campaign.scenarios[index - 1].at)) * 1000;
+    // D-25: loadCampaign() rejects a malformed `at` before anything is scheduled, so reaching
+    // this guard means the campaign bypassed validation (a raw `progress.campaign` write).
+    // Skip the entry with a recorded reason instead of the old silent `0` → T+0 inject.
+    const atSeconds = parseAtToSeconds(sc.at);
+    const prevSeconds = index === 0 ? 0 : parseAtToSeconds(this.campaign.scenarios[index - 1].at);
+    if (atSeconds === null || prevSeconds === null) {
+      const reason = `invalid 'at' value "${String(sc.at)}" (D-25) — not scheduled`;
+      console.error(`[Campaign] ${reason} — skipping '${sc.title}'`);
+      this.progress.skipped.push({
+        scenarioId: sc.scenario_id || null,
+        title: sc.title,
+        reason,
+      });
+      this.scheduleNext(index + 1);
+      return;
+    }
+    const delayMs = (atSeconds - prevSeconds) * 1000;
     // For demo, compress 12h campaign into 12*10s = 120s (1h → 10s) unless VITE_CAMPAIGN_REALTIME=true
     const compress = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_CAMPAIGN_REALTIME === 'true' ? 1 : 0.0027; // 12h → 120s
     const compressedDelay = Math.max(3000, delayMs * compress);

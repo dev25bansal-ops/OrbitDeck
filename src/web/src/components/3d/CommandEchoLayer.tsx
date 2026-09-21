@@ -12,12 +12,16 @@
  * (commandConsoleLogic.commandEchoDetail gate), so a CMD REJ / gateway
  * rejection can never produce a twin-side "success" flash.
  *
- * Cost model: echoes are operator-rate events (not 10 Hz telemetry), the
- * list is capped at MAX_ECHOS, and each pulse self-removes after its
- * lifetime — zero steady-state cost, zero React renders between echoes
- * beyond the event itself.
+ * D-35 fix — cost model: the layer allocates its ring geometry, the
+ * MAX_ECHOS slot materials and ONE pooled point light ONCE at layer scope
+ * (per layer instance, not per echo, and no module-global id counter) and
+ * drives them imperatively from `useFrame` via ref-held slot bookkeeping.
+ * React state is never touched between echoes — no setState mid-frame, no
+ * remount-driven shader recompiles. The single persistent light idles at
+ * intensity 0; the old per-echo mount/unmount churn recompiled every lit
+ * material in the scene on each flash. Steady-state cost remains zero.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { COMMAND_ECHO_EVENT, type CommandEchoDetail } from '../mcc/commandConsoleLogic';
@@ -30,84 +34,143 @@ const MAX_ECHOS = 4;
 const RING_INNER = 0.5;
 const RING_OUTER = 0.56;
 const RING_SEGMENTS = 48;
+/** Pulse tint + spark color. */
+const ECHO_COLOR = '#34d399';
+/** Peak spark intensity and offset (brief emerald light off-nadir of the bus). */
+const ECHO_LIGHT_INTENSITY = 6;
+const ECHO_LIGHT_POSITION: [number, number, number] = [0.4, 0.5, 0.6];
+/** Ring scale/opacity animation envelope. */
+const RING_SCALE_FROM = 0.35;
+const RING_SCALE_TO = 2.0;
+const RING_OPACITY_START = 0.9;
 
-let nextEchoId = 1;
-
-/** One self-animating, self-removing pulse anchored at the satellite. */
-const EchoPulse: React.FC<{ id: number; onDone: (id: number) => void }> = ({ id, onDone }) => {
-  const ringRef = useRef<THREE.Mesh>(null);
-  const lightRef = useRef<THREE.PointLight>(null);
-  const startRef = useRef<number>(-1);
-  const doneRef = useRef(false);
-
-  useFrame(({ camera, clock }) => {
-    const nowMs = clock.elapsedTime * 1000;
-    if (startRef.current < 0) startRef.current = nowMs;
-    const p = Math.min(1, (nowMs - startRef.current) / ECHO_LIFE_MS);
-
-    const ring = ringRef.current;
-    if (ring) {
-      // Billboard: face the camera so the ring reads as a flash from any view.
-      ring.quaternion.copy(camera.quaternion);
-      ring.scale.setScalar(0.35 + 1.65 * p);
-      const mat = ring.material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.9 * (1 - p);
-    }
-    const light = lightRef.current;
-    if (light) light.intensity = 6 * (1 - p) * (1 - p);
-
-    if (p >= 1 && !doneRef.current) {
-      doneRef.current = true;
-      onDone(id);
-    }
-  });
-
-  return (
-    <group>
-      <mesh ref={ringRef} renderOrder={10}>
-        <ringGeometry args={[RING_INNER, RING_OUTER, RING_SEGMENTS]} />
-        <meshBasicMaterial
-          color="#34d399"
-          transparent
-          opacity={0.9}
-          side={THREE.DoubleSide}
-          depthWrite={false}
-          toneMapped={false}
-        />
-      </mesh>
-      {/* Brief emerald spark lighting the bus from just off-nadir. */}
-      <pointLight ref={lightRef} position={[0.4, 0.5, 0.6]} color="#34d399" intensity={6} distance={4} decay={2} />
-    </group>
-  );
-};
+/** One pooled pulse: a pre-built mesh whose lifetime is ref bookkeeping. */
+interface EchoSlot {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  active: boolean;
+  /** clock.elapsedTime*1000 of the pulse start; -1 = arm on next frame. */
+  startMs: number;
+  /** Monotonic per-pool spawn counter (replaces the old module global). */
+  seq: number;
+}
 
 /**
- * Listens for confirmed-OK command echoes and spawns pulses. Rendered as a
- * plain group inside the satellite's motion rig so every pulse rides with
- * the model through the orbit.
+ * Fixed pool of billboarded ring meshes sharing ONE geometry. `tick` mutates
+ * transforms/opacities only — it never allocates and never triggers a React
+ * render. Exported for unit tests; the component is its only runtime user.
+ */
+export interface EchoPool {
+  meshes: THREE.Mesh[];
+  /** Claim a slot for a new pulse (idle first, else recycle the oldest). */
+  spawn(): void;
+  /** Advance every active pulse; returns sum of (1-p)^2 over active echoes. */
+  tick(nowMs: number, cameraQuat: THREE.Quaternion): number;
+  activeCount(): number;
+  dispose(): void;
+}
+
+export function createEchoPool(max: number = MAX_ECHOS): EchoPool {
+  const geometry = new THREE.RingGeometry(RING_INNER, RING_OUTER, RING_SEGMENTS);
+  const slots: EchoSlot[] = Array.from({ length: max }, () => {
+    const material = new THREE.MeshBasicMaterial({
+      color: ECHO_COLOR,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.visible = false;
+    mesh.renderOrder = 10;
+    return { mesh, material, active: false, startMs: -1, seq: 0 };
+  });
+  let spawnSeq = 0;
+
+  return {
+    meshes: slots.map((s) => s.mesh),
+    spawn() {
+      let slot = slots.find((s) => !s.active);
+      if (!slot) slot = slots.reduce((a, b) => (a.seq < b.seq ? a : b));
+      slot.active = true;
+      slot.startMs = -1; // anchored to the first frame after the event
+      slot.seq = ++spawnSeq;
+      slot.mesh.visible = true;
+    },
+    tick(nowMs, cameraQuat) {
+      let lightEnergy = 0;
+      for (const slot of slots) {
+        if (!slot.active) continue;
+        if (slot.startMs < 0) slot.startMs = nowMs;
+        const p = Math.min(1, (nowMs - slot.startMs) / ECHO_LIFE_MS);
+
+        // Billboard: face the camera so the ring reads as a flash from any view.
+        slot.mesh.quaternion.copy(cameraQuat);
+        slot.mesh.scale.setScalar(RING_SCALE_FROM + (RING_SCALE_TO - RING_SCALE_FROM) * p);
+        slot.material.opacity = RING_OPACITY_START * (1 - p);
+        lightEnergy += (1 - p) * (1 - p);
+
+        if (p >= 1) {
+          slot.active = false;
+          slot.mesh.visible = false;
+          slot.material.opacity = 0;
+        }
+      }
+      return lightEnergy;
+    },
+    activeCount() {
+      return slots.filter((s) => s.active).length;
+    },
+    dispose() {
+      geometry.dispose();
+      slots.forEach((s) => s.material.dispose());
+    },
+  };
+}
+
+/**
+ * Listens for confirmed-OK command echoes and drives the pulse pool.
+ * Rendered as a plain group inside the satellite's motion rig so every
+ * pulse rides with the model through the orbit.
  */
 const CommandEchoLayer: React.FC = () => {
-  const [echoes, setEchoes] = useState<Array<{ id: number; detail: CommandEchoDetail }>>([]);
+  // Per-layer pool: geometry, slot materials and the id counter are owned by
+  // this instance only (D-35 — the old code shared a module-global counter).
+  const pool = useMemo(() => createEchoPool(), []);
+  const lightRef = useRef<THREE.PointLight>(null);
+
+  useEffect(() => () => pool.dispose(), [pool]);
 
   useEffect(() => {
     const onEcho = (e: Event) => {
       const detail = (e as CustomEvent<CommandEchoDetail>).detail;
       if (!detail || typeof detail.command !== 'string') return;
-      setEchoes((prev) => [...prev.slice(-(MAX_ECHOS - 1)), { id: nextEchoId++, detail }]);
+      pool.spawn(); // ref bookkeeping — no React state, no mid-frame render
     };
     window.addEventListener(COMMAND_ECHO_EVENT, onEcho);
     return () => window.removeEventListener(COMMAND_ECHO_EVENT, onEcho);
-  }, []);
+  }, [pool]);
 
-  const remove = useCallback((id: number) => {
-    setEchoes((prev) => (prev.some((x) => x.id === id) ? prev.filter((x) => x.id !== id) : prev));
-  }, []);
+  useFrame(({ camera, clock }) => {
+    const energy = pool.tick(clock.elapsedTime * 1000, camera.quaternion);
+    if (lightRef.current) lightRef.current.intensity = ECHO_LIGHT_INTENSITY * energy;
+  });
 
   return (
     <group>
-      {echoes.map((x) => (
-        <EchoPulse key={x.id} id={x.id} onDone={remove} />
+      {pool.meshes.map((mesh, i) => (
+        <primitive key={i} object={mesh} />
       ))}
+      {/* ONE pooled spark lighting the bus from just off-nadir; idles at 0. */}
+      <pointLight
+        ref={lightRef}
+        position={ECHO_LIGHT_POSITION}
+        color={ECHO_COLOR}
+        intensity={0}
+        distance={4}
+        decay={2}
+      />
     </group>
   );
 };

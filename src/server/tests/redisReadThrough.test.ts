@@ -176,4 +176,29 @@ describe('RedisSessionStore read-through (W44)', () => {
     expect(() => store.set('W44-G', session('W44-G'))).not.toThrow();
     expect(store.has('W44-G')).toBe(true); // local copy still authoritative
   });
+
+  // D-01: the write-through depends on set() being re-invoked after in-place
+  // session mutations (seats, faults, journal appends). A follow-up set() with
+  // the SAME mutated object must overwrite the durable copy — the local map
+  // holds the object by reference, so the re-persist must serialize the
+  // mutated state and not a stale snapshot taken at creation.
+  it('a re-persist after in-place mutation overwrites the durable copy (D-01 write-through)', async () => {
+    const stub = stubRedis();
+    const store = new RedisSessionStore(stub.client);
+    const s = session('W44-D01');
+
+    store.set('W44-D01', s);
+    s.activeFaults.push('BATTERY_LOW');
+    s.traineeSocketIds.push('sock-3');
+    store.set('W44-D01', s);
+
+    expect(stub.setMock).toHaveBeenCalledTimes(2);
+    const durable = JSON.parse(stub.setMock.mock.calls[1][1] as string) as {
+      activeFaults: string[];
+      traineeSocketIds: string[];
+    };
+    expect(durable.activeFaults).toContain('BATTERY_LOW');
+    expect(durable.traineeSocketIds).toContain('sock-3');
+    expect(stub.backing.get('orbitdeck:session:W44-D01')).toContain('BATTERY_LOW');
+  });
 });

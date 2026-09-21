@@ -188,6 +188,41 @@ describe('D15: thermal overlay', () => {
     ];
     await expect(webxrManager.enterAR(thermalNodes)).resolves.not.toThrow();
   });
+
+  it('D-47 part 2: renders hostile node id/name/status as inert text, never as HTML', async () => {
+    const mockSession = {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      end: vi.fn(),
+      requestReferenceSpace: vi.fn().mockResolvedValue({}),
+      requestHitTestSource: vi.fn().mockResolvedValue({ cancel: vi.fn() }),
+      cancelAnimationFrame: vi.fn(),
+      requestAnimationFrame: vi.fn().mockReturnValue(1),
+      renderState: { framebuffer: {} },
+      gl: null,
+    };
+    (navigator as Record<string, unknown>).xr = {
+      isSessionSupported: vi.fn().mockResolvedValue(true),
+      requestSession: vi.fn().mockResolvedValue(mockSession),
+    };
+    const hostile: ThermalOverlayData[] = [
+      {
+        id: '<img src=x onerror="window.__pwned=1">',
+        name: 'EVIL</span><script>window.__pwned=2</script>',
+        temperatureC: 21,
+        status: '<b>aloof</b>',
+      },
+    ];
+    await webxrManager.enterAR(hostile);
+    const overlay = document.getElementById('orbitdeck-xr-overlay');
+    expect(overlay).not.toBeNull();
+    // The hostile strings must exist only as inert text, not as parsed elements.
+    expect(overlay!.querySelector('img')).toBeNull();
+    expect(overlay!.querySelector('script')).toBeNull();
+    expect(overlay!.querySelector('b')).toBeNull();
+    expect(overlay!.textContent).toContain('<img src=x onerror="window.__pwned=1">');
+    expect(overlay!.textContent).toContain('EVIL</span><script>window.__pwned=2</script>');
+  });
 });
 
 describe('D15: session end cleanup', () => {

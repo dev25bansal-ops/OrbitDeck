@@ -9,9 +9,26 @@
  */
 
 import * as THREE from 'three';
-import { getKaptonBrushedAnisotropicInWorker } from './proceduralTexturesWorker';
+import {
+  getKaptonBrushedAnisotropicInWorker,
+  requestEarthAlbedoGrade,
+} from './proceduralTexturesWorker';
 
 const textureCache: Map<string, THREE.CanvasTexture> = new Map();
+
+/**
+ * D-33/B-09: single gate for off-main-thread texture builds. COI is NOT
+ * required (see the T3D-3 note on getKaptonBrushedAnisotropic) — only
+ * actual feature support is checked here; the sync fallback remains for
+ * environments without Worker/OffscreenCanvas.
+ */
+function isOffThreadCanvasAvailable(): boolean {
+  return (
+    typeof globalThis !== 'undefined' &&
+    typeof (globalThis as { Worker?: unknown }).Worker !== 'undefined' &&
+    typeof (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas !== 'undefined'
+  );
+}
 
 // Gold MLI diffuse with anisotropic brush gradient. colorSpace=SRGBColorSpace. Cache: gold_mli_diffuse_v4_aniso.
 /**
@@ -669,6 +686,84 @@ export function getEarthSpecularRoughness(): THREE.CanvasTexture {
 
 // Report 5: Earth — verified cache/colorSpace contract
 /**
+ * D-33: shared probe — does this 2D context support the full pixel path
+ * (getImageData / putImageData / drawImage)? jsdom's canvas stub lacks
+ * drawImage, so the suite degrades to the ungraded canvas there (the
+ * tests assert shape/colorSpace/caching, not pixels).
+ */
+function canvasSupportsPixelOps(ctx: CanvasRenderingContext2D): boolean {
+  const probe2d = document.createElement('canvas').getContext('2d') as
+    | CanvasRenderingContext2D
+    | null;
+  return (
+    typeof ctx.getImageData === 'function' &&
+    !!probe2d &&
+    typeof probe2d.putImageData === 'function' &&
+    typeof probe2d.drawImage === 'function'
+  );
+}
+
+/**
+ * D-33: synchronous W105 color-grade + noise composite — the unchanged
+ * pre-D-33 body, now the workerless/worker-failure fallback (mirrored
+ * bit-for-bit by the worker's 'earth_albedo_grade' job, so the off-thread
+ * and fallback outputs match).
+ */
+function applyEarthGradeSync(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): void {
+  const img = ctx.getImageData(0, 0, width, height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // desaturate 45%: mix each channel toward luminance
+    let nr = lum + (r - lum) * 0.55;
+    let ng = lum + (g - lum) * 0.55;
+    let nb = lum + (b - lum) * 0.55;
+    // deepen oceans/vegetation slightly (S-curve toward shadow)
+    const shade = lum / 255;
+    const deepen = 0.88 + 0.12 * shade; // brights stay, darks deepen
+    d[i] = Math.max(0, Math.min(255, nr * deepen));
+    d[i + 1] = Math.max(0, Math.min(255, ng * deepen));
+    d[i + 2] = Math.max(0, Math.min(255, nb * deepen));
+  }
+  // Terrain mottling: low-frequency value noise tiled from a small random field,
+  // overlaid at low alpha so land/ice gain texture without visible tiling.
+  const noiseSize = 128;
+  const noise = document.createElement('canvas');
+  noise.width = noiseSize;
+  noise.height = noiseSize;
+  const nctx = noise.getContext('2d')!;
+  const nimg = nctx.createImageData(noiseSize, noiseSize);
+  for (let i = 0; i < nimg.data.length; i += 4) {
+    const v = 200 + Math.floor(Math.random() * 55); // 200..255 grey
+    nimg.data[i] = v; nimg.data[i + 1] = v; nimg.data[i + 2] = v; nimg.data[i + 3] = 255;
+  }
+  nctx.putImageData(nimg, 0, 0);
+  // wipe + redraw with noise multiplied over the graded image
+  const graded = document.createElement('canvas');
+  graded.width = width;
+  graded.height = height;
+  const gctx = graded.getContext('2d')!;
+  gctx.putImageData(img, 0, 0);
+  gctx.globalAlpha = 0.18;
+  gctx.globalCompositeOperation = 'multiply';
+  // draw the noise tile scaled up 4x in a 2x2 grid (soft tiling at this scale is invisible)
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      gctx.drawImage(noise, tx * width / 2, ty * height / 2, width / 2, height / 2);
+    }
+  }
+  gctx.globalAlpha = 1;
+  gctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(graded, 0, 0);
+}
+
+/**
  * High-Resolution Earth Globe Texture (albedo: continents, oceans, ice, clouds).
  *
  * Coordinate convention (equirectangular, 1024x512):
@@ -993,72 +1088,56 @@ export function getEarthTexture(): THREE.CanvasTexture {
   // carries terrain mottling. Grade the finished canvas rather than re-authoring every
   // ellipse: desaturate ~45%, deepen shadows slightly, then overlay fbm-ish mottling so
   // land masses read as terrain instead of flat vector fills.
-  // Needs full ImageData support — jsdom's canvas stub lacks it, so degrade to the
-  // ungraded canvas there (the suite asserts shape/colorSpace, not pixels).
-  const probe2d = document.createElement('canvas').getContext('2d') as
-    | CanvasRenderingContext2D
-    | null;
-  const supportsPixelOps =
-    typeof ctx.getImageData === 'function' &&
-    !!probe2d &&
-    typeof probe2d.putImageData === 'function' &&
-    typeof probe2d.drawImage === 'function';
-  if (supportsPixelOps) {
-    const img = ctx.getImageData(0, 0, width, height);
-    const d = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const r = d[i], g = d[i + 1], b = d[i + 2];
-      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      // desaturate 45%: mix each channel toward luminance
-      let nr = lum + (r - lum) * 0.55;
-      let ng = lum + (g - lum) * 0.55;
-      let nb = lum + (b - lum) * 0.55;
-      // deepen oceans/vegetation slightly (S-curve toward shadow)
-      const shade = lum / 255;
-      const deepen = 0.88 + 0.12 * shade; // brights stay, darks deepen
-      d[i] = Math.max(0, Math.min(255, nr * deepen));
-      d[i + 1] = Math.max(0, Math.min(255, ng * deepen));
-      d[i + 2] = Math.max(0, Math.min(255, nb * deepen));
-      d[i + 3] = d[i + 3];
-    }
-    // Terrain mottling: low-frequency value noise tiled from a small random field,
-    // overlaid at low alpha so land/ice gain texture without visible tiling.
-    const noiseSize = 128;
-    const noise = document.createElement('canvas');
-    noise.width = noiseSize;
-    noise.height = noiseSize;
-    const nctx = noise.getContext('2d')!;
-    const nimg = nctx.createImageData(noiseSize, noiseSize);
-    for (let i = 0; i < nimg.data.length; i += 4) {
-      const v = 200 + Math.floor(Math.random() * 55); // 200..255 grey
-      nimg.data[i] = v; nimg.data[i + 1] = v; nimg.data[i + 2] = v; nimg.data[i + 3] = 255;
-    }
-    nctx.putImageData(nimg, 0, 0);
-    // wipe + redraw with noise multiplied over the graded image
-    const graded = document.createElement('canvas');
-    graded.width = width;
-    graded.height = height;
-    const gctx = graded.getContext('2d')!;
-    gctx.putImageData(img, 0, 0);
-    gctx.globalAlpha = 0.18;
-    gctx.globalCompositeOperation = 'multiply';
-    // draw the noise tile scaled up 4x in a 2x2 grid (soft tiling at this scale is invisible)
-    for (let ty = 0; ty < 2; ty++) {
-      for (let tx = 0; tx < 2; tx++) {
-        gctx.drawImage(noise, tx * width / 2, ty * height / 2, width / 2, height / 2);
-      }
-    }
-    gctx.globalAlpha = 1;
-    gctx.globalCompositeOperation = 'source-over';
-    ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(graded, 0, 0);
-  }
-
+  //
+  // D-33: this ~525K-pixel grade + noise composite used to block the main
+  // thread on every cold load. The texture is created first (ungraded base
+  // — fully usable, just pre-grade colors) and the grade now runs on the
+  // proceduralTextures worker with the synchronous body (applyEarthGradeSync)
+  // as the workerless/worker-failure fallback producing identical output.
+  // In jsdom the pixel-op probe fails and both paths are skipped, exactly
+  // as before (the suite asserts shape/colorSpace, not pixels).
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   texture.needsUpdate = true;
   textureCache.set(cacheKey, texture);
+
+  if (canvasSupportsPixelOps(ctx)) {
+    if (isOffThreadCanvasAvailable()) {
+      const img = ctx.getImageData(0, 0, width, height);
+      let gradePromise: Promise<ImageData> | null = null;
+      try {
+        gradePromise = requestEarthAlbedoGrade(img, width, height);
+      } catch {
+        // Worker construction can throw synchronously (bad URL/sandbox) —
+        // fall back to the synchronous grade below.
+        gradePromise = null;
+      }
+      if (!gradePromise) {
+        applyEarthGradeSync(ctx, width, height);
+        texture.needsUpdate = true;
+      } else {
+        gradePromise
+          .then((graded) => {
+            // The canvas pixels are untouched by the transfer (only the
+            // exported ImageData buffer moved), so this final write matches
+            // the sync path's `ctx.drawImage(graded, 0, 0)` result.
+            ctx.putImageData(graded, 0, 0);
+            texture.needsUpdate = true;
+          })
+          .catch(() => {
+            // Worker failed at runtime (bad module load, no OffscreenCanvas
+            // in the worker…) — fall through to the synchronous grade, the
+            // same cost the pre-D-33 code always paid.
+            applyEarthGradeSync(ctx, width, height);
+            texture.needsUpdate = true;
+          });
+      }
+    } else {
+      applyEarthGradeSync(ctx, width, height);
+    }
+  }
+
   return texture;
 }
 
@@ -1448,13 +1527,44 @@ export function getSpaceEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Tex
   pmrem.compileEquirectangularShader();
   const rt = pmrem.fromEquirectangular(tex);
   // Hold the render target itself, not just its texture view: the entry is
-  // what keeps the RT reachable for a future explicit dispose pass, and the
+  // what keeps the RT reachable for the explicit dispose pass below, and the
   // WeakMap guarantees it can never outlive the renderer that owns it.
   envCache.set(renderer, { rt, texture: rt.texture });
 
   tex.dispose();
   pmrem.dispose();
   return rt.texture;
+}
+
+/**
+ * D-33: release the PMREM render target (and its cubemap texture) for a
+ * renderer through the existing lifecycle hooks — the render target used to
+ * be stored forever, pinning its GPU framebuffers and mip chain for the
+ * tab's life. Ownership-guarded on the texture instance, mirroring the
+ * scene.environment ownership check in RealisticSpaceEnvironment: if the
+ * entry no longer holds `envMap` (another viewer already disposed it, or
+ * the environment map was replaced), this is a no-op. Deleting the entry
+ * means a later getSpaceEnvironmentMap call on the same (still-live)
+ * renderer rebuilds the map fresh.
+ */
+export function disposeSpaceEnvironmentMap(
+  renderer: THREE.WebGLRenderer,
+  envMap: THREE.Texture | null
+): void {
+  if (!envMap) return;
+  const entry = envCache.get(renderer);
+  if (!entry || entry.texture !== envMap) return; // not ours anymore
+  envCache.delete(renderer);
+  try {
+    entry.rt.dispose();
+  } catch {
+    /* context already torn down */
+  }
+  try {
+    envMap.dispose();
+  } catch {
+    /* already disposed */
+  }
 }
 
 // Report 4: Sun Glare Lens — owns this function. Do not edit from other agents.
@@ -1761,10 +1871,7 @@ export async function getKaptonBrushedAnisotropic(width = 1024, height = 1024): 
   // ImageBitmaps is exactly what proceduralTextures.worker.ts does on reply,
   // and it is a universally supported Transferable.) Only actual feature
   // support is checked now; the sync fallback remains for the no-Worker case.
-  const workerCapable =
-    typeof globalThis !== 'undefined' &&
-    typeof (globalThis as { Worker?: unknown }).Worker !== 'undefined' &&
-    typeof (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas !== 'undefined';
+  const workerCapable = isOffThreadCanvasAvailable();
 
   const promise = (async () => {
     if (workerCapable) {

@@ -11,12 +11,16 @@
  * Journal lifetime: in-memory v1 — a journal survives room teardown in a
  * bounded gateway-side archive (64 rooms, FIFO), and a gateway restart
  * clears both live journals and the archive.
+ *
+ * D-43: dialog chrome (role="dialog", aria-modal, accessible name, focus
+ * trap, Escape) comes from the shared <Modal> primitive that ModalSlot wraps
+ * around this component — this file owns its visual overlay root only. A
+ * second <Modal> here produced a twin dialog with the same name.
  */
 import React from 'react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
-import { Modal } from '../layout/Modal';
 import { getRoomScopedApiToken, getJoinedRoomId } from '../../services/socketService';
 import { verifyJournalChain, type RoomJournal, type JournalEvent } from '@shared/missionJournal';
 
@@ -129,8 +133,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
-        <Modal title="Mission Theater — Room Session Replay">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontSize: 13, opacity: 0.8 }}>
             The room's recorded session: journaled mutations + 1 Hz mirror samples, hash-chained for evidence.
@@ -250,8 +253,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
             </fieldset>
           </>
         )}
-          </div>
-        </Modal>
+        </div>
       </div>
     </div>
   );

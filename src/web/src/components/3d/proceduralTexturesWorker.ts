@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 
 type PendingRequest = {
-  resolve: (bitmap: ImageBitmap) => void;
+  resolve: (value: ImageBitmap | ImageData) => void;
   reject: (err: Error) => void;
 };
 
@@ -83,13 +83,18 @@ function ensureWorker(): Worker {
   );
   worker.addEventListener('message', (event: MessageEvent<unknown>) => {
     const data = event.data as
-      | { id: number; ok: true; bitmap: ImageBitmap; width?: number; height?: number }
+      | { id: number; ok: true; bitmap?: ImageBitmap; graded?: ImageData; width?: number; height?: number }
       | { id: number; ok: false; error: string };
     const req = pending.get(data.id);
     if (!req) return;
     pending.delete(data.id);
-    if (data.ok) req.resolve(data.bitmap);
-    else req.reject(new Error(data.error));
+    if (!data.ok) {
+      req.reject(new Error(data.error));
+      return;
+    }
+    // Kapton resolves with a bitmap; the D-33 Earth grade with ImageData.
+    const value: ImageBitmap | ImageData = data.graded ?? (data.bitmap as ImageBitmap);
+    req.resolve(value);
   });
   worker.addEventListener('error', (event) => {
     // Reject every in-flight request; the caller's .catch() will trigger the
@@ -106,11 +111,40 @@ function requestBitmap(width: number, height: number): Promise<ImageBitmap> {
   const worker = ensureWorker();
   const id = nextRequestId++;
   return new Promise<ImageBitmap>((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    pending.set(id, {
+      resolve: (value) => resolve(value as ImageBitmap),
+      reject,
+    });
     worker.postMessage(
       { id, type: 'kapton_brushed_anisotropic', width, height },
       // No transferable input — the worker owns its own OffscreenCanvas.
       []
+    );
+  });
+}
+
+/**
+ * D-33: run the Earth albedo color-grade + noise composite off the main
+ * thread. The base canvas pixels are sent as a transferable ImageData
+ * (zero-copy — the caller's buffer is detached on send, so the caller must
+ * not touch `img` afterwards); the worker grades in place and returns the
+ * finished ImageData.
+ */
+export function requestEarthAlbedoGrade(
+  img: ImageData,
+  width: number,
+  height: number
+): Promise<ImageData> {
+  const worker = ensureWorker();
+  const id = nextRequestId++;
+  return new Promise<ImageData>((resolve, reject) => {
+    pending.set(id, {
+      resolve: (value) => resolve(value as ImageData),
+      reject,
+    });
+    worker.postMessage(
+      { id, type: 'earth_albedo_grade', img, width, height },
+      [img.data.buffer as ArrayBuffer]
     );
   });
 }

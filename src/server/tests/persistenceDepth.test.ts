@@ -24,6 +24,7 @@ import {
   listScenarioPacks,
   getScenarioPackOwnership,
   deleteScenarioPack,
+  deleteScenarioPackAsOwner,
 } from '../src/persistence.js';
 
 afterAll(() => {
@@ -282,5 +283,140 @@ describe('D-02: scenario pack ops share the serialized write queue', () => {
     releaseHold();
     await Promise.all([aar, pending]);
     expect(appended).toBe(true);
+  });
+});
+
+/**
+ * D-49: the ownership-guarded DELETE must run as ONE queued task, so no pack
+ * write can interleave between the owner read and the unlink. Before this fix
+ * the route read ownership and deleted as two queue entries, and a publish
+ * landing between them swapped the pack being authorized for deletion. These
+ * cases hold the guarded delete's own unlink open and observe that nothing else
+ * enters the store in that window (same gated-observation technique as D-02).
+ */
+describe('D-49: deleteScenarioPackAsOwner is one atomic store task', () => {
+  const PACK_ID = 'guarded-pack';
+  const YAML_PATH = path.join(DATA_DIR, 'scenario-packs', `${PACK_ID}.yaml`);
+  const OWNER_PATH = path.join(DATA_DIR, 'scenario-packs', `${PACK_ID}.owner`);
+  const YAML_ALICE = 'scenario_id: SCN-ADCS-01\n# published by alice\n';
+  const YAML_BOB = 'scenario_id: SCN-ADCS-02\n# published by bob\n';
+  const RACE_WINDOW_MS = 150;
+  const ENTRY_DEADLINE_MS = 5000;
+
+  let events: string[] = [];
+  let hold: Promise<void> | null = null;
+  let releaseHold: () => void = () => undefined;
+
+  const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Arm the one-shot gate: the next unlink of a case is parked until released. */
+  const parkNextUnlink = () => {
+    hold = new Promise<void>((resolve) => { releaseHold = resolve; });
+  };
+
+  async function waitUntil(predicate: () => boolean): Promise<boolean> {
+    const deadline = Date.now() + ENTRY_DEADLINE_MS;
+    while (!predicate()) {
+      if (Date.now() >= deadline) return false;
+      await settle(10);
+    }
+    return true;
+  }
+
+  beforeEach(() => {
+    fs.rmSync(path.join(DATA_DIR, 'scenario-packs'), { recursive: true, force: true });
+    events = [];
+    hold = null;
+    releaseHold = () => undefined;
+    const realUnlink = fs.promises.unlink;
+    vi.spyOn(fs.promises, 'unlink').mockImplementation(async (file) => {
+      events.push(`unlink:${path.basename(String(file))}`);
+      const pendingHold = hold;
+      if (pendingHold) {
+        hold = null; // only the deliberately-parked unlink is held open
+        await pendingHold;
+      }
+      await realUnlink(file);
+    });
+    const realWriteFile = fs.promises.writeFile;
+    vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, data) => {
+      events.push(`write:${path.basename(String(file))}`);
+      await realWriteFile(file, data);
+    });
+  });
+
+  afterEach(async () => {
+    releaseHold(); // a failed assertion must not leave the queue parked forever
+    await listScenarioPacks(); // queued last, so it drains any straggler op
+    vi.restoreAllMocks();
+  });
+
+  it('deletes when the caller is the recorded owner', async () => {
+    await appendScenarioPack(PACK_ID, YAML_ALICE, 'ALICE');
+    const result = await deleteScenarioPackAsOwner(PACK_ID, 'ALICE');
+    expect(result).toEqual({ outcome: 'deleted', createdBy: 'ALICE' });
+    expect(fs.existsSync(YAML_PATH)).toBe(false);
+    expect(fs.existsSync(OWNER_PATH)).toBe(false);
+  });
+
+  it('refuses (forbidden) when the caller is not the recorded owner, and keeps the pack', async () => {
+    await appendScenarioPack(PACK_ID, YAML_ALICE, 'ALICE');
+    const result = await deleteScenarioPackAsOwner(PACK_ID, 'MALLORY');
+    expect(result).toEqual({ outcome: 'forbidden', createdBy: 'ALICE' });
+    expect(fs.readFileSync(YAML_PATH, 'utf8')).toBe(YAML_ALICE);
+    expect(fs.readFileSync(OWNER_PATH, 'utf8')).toBe('ALICE');
+  });
+
+  it('keeps the A-5 contract: an unowned pack is deletable by any caller', async () => {
+    await appendScenarioPack(PACK_ID, YAML_ALICE); // out-of-band: no owner sidecar
+    const result = await deleteScenarioPackAsOwner(PACK_ID, 'ANYONE');
+    expect(result).toEqual({ outcome: 'deleted', createdBy: null });
+    expect(fs.existsSync(YAML_PATH)).toBe(false);
+  });
+
+  it('fails closed for an owned pack when the caller has no operator id', async () => {
+    await appendScenarioPack(PACK_ID, YAML_ALICE, 'ALICE');
+    const result = await deleteScenarioPackAsOwner(PACK_ID, undefined);
+    expect(result.outcome).toBe('forbidden');
+    expect(fs.existsSync(YAML_PATH)).toBe(true);
+  });
+
+  it('reports not-found for a missing pack', async () => {
+    const result = await deleteScenarioPackAsOwner('ghost-pack', 'ALICE');
+    expect(result).toEqual({ outcome: 'not-found', createdBy: null });
+  });
+
+  it('checks the owner that exists when the QUEUE runs the task — a swap queued first is honored', async () => {
+    await appendScenarioPack(PACK_ID, YAML_ALICE, 'ALICE');
+    const swap = appendScenarioPack(PACK_ID, YAML_BOB, 'BOB'); // queued BEFORE the delete
+    const result = await deleteScenarioPackAsOwner(PACK_ID, 'ALICE');
+    expect(result.outcome).toBe('forbidden');
+    expect(result.createdBy).toBe('BOB'); // the check saw the NEW owner
+    expect(fs.readFileSync(YAML_PATH, 'utf8')).toBe(YAML_BOB);
+  });
+
+  it('lets nothing interleave between the owner read and the unlink (single queue entry)', async () => {
+    await appendScenarioPack(PACK_ID, YAML_ALICE, 'ALICE');
+    events.length = 0; // the setup publish's own writes are not part of this case
+    parkNextUnlink(); // the guarded delete's own unlink is held open
+    const del = deleteScenarioPackAsOwner(PACK_ID, 'ALICE');
+    expect(await waitUntil(() => events.length > 0)).toBe(true);
+    const swap = appendScenarioPack(PACK_ID, YAML_BOB, 'BOB'); // arrives mid-delete
+    await settle(RACE_WINDOW_MS);
+    // Two queue entries (old defect) would let this publish run between the
+    // ownership read and the delete. One entry: the write cannot start yet.
+    expect(events).toEqual([`unlink:${PACK_ID}.yaml`]);
+    releaseHold();
+    const result = await del;
+    expect(result).toEqual({ outcome: 'deleted', createdBy: 'ALICE' });
+    await swap; // the publish lands fully after the delete — a fresh, authorized publish
+    expect(fs.readFileSync(YAML_PATH, 'utf8')).toBe(YAML_BOB);
+    expect(fs.readFileSync(OWNER_PATH, 'utf8')).toBe('BOB');
+    expect(events).toEqual([
+      `unlink:${PACK_ID}.yaml`,
+      `unlink:${PACK_ID}.owner`,
+      `write:${PACK_ID}.yaml`,
+      `write:${PACK_ID}.owner`,
+    ]);
   });
 });

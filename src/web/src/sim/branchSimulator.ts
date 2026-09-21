@@ -307,32 +307,84 @@ export function runCounterfactual(req: CounterfactualRequest): BranchResult {
  * live: ~20 s frozen without this; the unit-test environment falls back to
  * the synchronous path since jsdom has no Worker).
  */
+
+/** Wall-clock budget for one off-thread branch run before it is declared lost. */
+export const BRANCH_WORKER_TIMEOUT_MS = 60_000;
+
+/**
+ * D-45: the worker WAS spawned but never returned a result inside the budget.
+ * A distinct, named rejection on purpose — such a run must NOT be retried on
+ * the main thread. Re-running `runCounterfactual` inline after a timeout
+ * reproduced exactly the freeze the worker exists to prevent, only after the
+ * operator had also waited out the whole budget, i.e. strictly worse than the
+ * thing it guarded. No partial series is recoverable either: the worker
+ * protocol (physics.worker.ts) posts a single final `result`, never progress,
+ * so the honest report is "timed out", and MissionDebriefModal.onRun already
+ * renders a rejection on its error surface.
+ */
+export class BranchSimulationTimeoutError extends Error {
+  constructor(timeoutMs: number = BRANCH_WORKER_TIMEOUT_MS) {
+    super(
+      `Branch simulation timed out after ${Math.round(timeoutMs / 1000)} s and was aborted ` +
+      '(not re-run on the main thread; no partial branch data exists). ' +
+      'Shorten the horizon or fork at a later frame.'
+    );
+    this.name = 'BranchSimulationTimeoutError';
+  }
+}
+
 export async function runCounterfactualAsync(req: CounterfactualRequest): Promise<BranchResult> {
+  // No Worker in this environment (jsdom, ancient browser): the synchronous
+  // run is the ONLY path, and it is the contract the unit tests pin.
   if (typeof Worker === 'undefined') return runCounterfactual(req);
+
+  let worker: Worker | null = null;
+  let terminated = false;
+  /** Cleanup guard: a dead worker is terminated exactly once. */
+  const terminateOnce = (w: Worker): void => {
+    if (terminated) return;
+    terminated = true;
+    w.terminate();
+  };
+
   try {
+    worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
+    const w = worker;
     return await new Promise<BranchResult>((resolve, reject) => {
-      const worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
-      const timeout = window.setTimeout(() => {
-        worker.terminate();
-        reject(new Error('Branch simulation timed out'));
-      }, 60_000);
-      worker.onmessage = (ev: MessageEvent) => {
+      let settled = false;
+      let timer: number | undefined;
+      /** First outcome wins: clear the guard, retire the worker, then settle. */
+      const settle = (fn: () => void): void => {
+        if (settled) return; // a late reply after timeout/error changes nothing
+        settled = true;
+        window.clearTimeout(timer);
+        terminateOnce(w);
+        fn();
+      };
+      timer = window.setTimeout(() => {
+        // D-45: fail explicitly instead of falling through to a sync rerun.
+        settle(() => reject(new BranchSimulationTimeoutError(BRANCH_WORKER_TIMEOUT_MS)));
+      }, BRANCH_WORKER_TIMEOUT_MS);
+      w.onmessage = (ev: MessageEvent) => {
         const msg = ev.data as { type: string; ok?: boolean; result?: BranchResult; error?: string };
-        if (msg.type === 'result') {
-          window.clearTimeout(timeout);
-          worker.terminate();
-          if (msg.ok && msg.result) resolve(msg.result);
-          else reject(new Error(msg.error ?? 'Branch simulation failed'));
+        if (msg.type !== 'result') return;
+        if (msg.ok && msg.result) {
+          const result = msg.result;
+          settle(() => resolve(result));
+        } else {
+          settle(() => reject(new Error(msg.error ?? 'Branch simulation failed')));
         }
       };
-      worker.onerror = (e) => {
-        window.clearTimeout(timeout);
-        worker.terminate();
-        reject(new Error(e.message || 'Branch worker failed to start'));
+      w.onerror = (e) => {
+        // Load/startup failure — nothing ever ran off-thread, so the
+        // documented degradation to the sync run below is honest here.
+        settle(() => reject(new Error(e.message || 'Branch worker failed to start')));
       };
-      worker.postMessage({ type: 'branch', id: 1, request: req });
+      w.postMessage({ type: 'branch', id: 1, request: req });
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof BranchSimulationTimeoutError) throw e;
+    if (worker) terminateOnce(worker);
     // Worker spawn failure (dev cold-start race etc.) — degrade to the sync
     // run rather than failing the debrief.
     return runCounterfactual(req);

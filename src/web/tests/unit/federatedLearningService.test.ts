@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { TelemetryRingBuffer } from '../../src/utils/telemetryRingBuffer';
 import {
   FederatedLearningService,
@@ -151,5 +151,42 @@ describe('privacy documentation (WEB-B15)', () => {
     const ring = makeRing(constantFrames(() => NOMINAL_FRAME, 49));
     const update = await svc.trainLocal(ring, 'adcs', 0);
     expect(update).toBeNull();
+  });
+});
+
+// --- D-47 part 3: the pseudonymous client id must never be persisted ------------
+
+describe('client id is memory-only (D-47 part 3)', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('issues a well-formed id without writing anything to localStorage', async () => {
+    const svc = new FederatedLearningService();
+    const update = await svc.trainLocal(makeRing(constantFrames(() => NOMINAL_FRAME)), 'adcs', 0);
+    expect(update!.clientId).toMatch(/^client_[0-9a-z]+_[0-9a-z]+$/);
+    expect(window.localStorage.getItem('orbitdeck_federated_client_id')).toBeNull();
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('removes the id persisted by a pre-fix build and does not reuse it', async () => {
+    window.localStorage.setItem('orbitdeck_federated_client_id', 'client_old_persisted');
+    const svc = new FederatedLearningService();
+    const update = await svc.trainLocal(makeRing(constantFrames(() => NOMINAL_FRAME)), 'adcs', 0);
+    expect(update!.clientId).not.toBe('client_old_persisted');
+    expect(window.localStorage.getItem('orbitdeck_federated_client_id')).toBeNull();
+  });
+
+  it('still issues a memory-only id when storage access throws', async () => {
+    const removeSpy = vi.spyOn(window.localStorage, 'removeItem').mockImplementation(() => {
+      throw new Error('Storage denied');
+    });
+    try {
+      const svc = new FederatedLearningService();
+      const update = await svc.trainLocal(makeRing(constantFrames(() => NOMINAL_FRAME)), 'adcs', 0);
+      expect(update!.clientId).toMatch(/^client_/);
+    } finally {
+      removeSpy.mockRestore();
+    }
   });
 });

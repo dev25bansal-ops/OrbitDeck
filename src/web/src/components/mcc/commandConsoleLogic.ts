@@ -200,7 +200,17 @@ export function formatEcho(entry: CommandLogEntry): string {
 
 import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 
-export type ConsoleAccessLabel = 'FLIGHT OPS' | 'READ-ONLY' | 'SOLO' | 'SEAT PENDING';
+export type ConsoleAccessLabel = 'FLIGHT OPS' | 'TRAINEE OPS' | 'READ-ONLY' | 'SOLO' | 'SEAT PENDING';
+
+/**
+ * D-38 (a) support: the locked-seat command set is ONE shared frozen array
+ * instead of a fresh `[]` literal per call. `access.allowedCommands` is the
+ * vocabulary the console memoizes `submit`/`handleTab` on, so an unstable
+ * identity would rebuild those callbacks on every render — which both defeats
+ * the memo and hides a missing dependency (a stale submit looks harmless when
+ * it is silently recreated every frame anyway).
+ */
+const NO_COMMANDS: readonly string[] = Object.freeze<string[]>([]);
 
 export interface ConsoleAccess {
   /** Whether the console may uplink commands to the twin at all. */
@@ -229,9 +239,14 @@ export interface ConsoleAccess {
  *
  * Decisions (documented, mirrored by the test suite):
  *  - instructor → FLIGHT OPS, uplink allowed, FULL flight vocabulary.
- *  - trainee    → FLIGHT OPS, uplink allowed, TRAINEE vocabulary only
+ *  - trainee    → TRAINEE OPS, uplink allowed, TRAINEE vocabulary only
  *    (B06/A07 MAJOR-1: the server permits exactly TRAINEE_ALLOWED_COMMANDS
  *    from this seat — chips, completions and parse must match that truth).
+ *    D-38 (b): the label is deliberately DISTINCT from the instructor's —
+ *    two seats with different authority must not render the same chrome, or a
+ *    promotion/demotion leaves the operator with no visible cue (and, because
+ *    the console's memoized `submit` lists `access.label` as a dependency, no
+ *    invalidation signal either).
  *  - observer   → READ-ONLY, uplink locked, empty set (mirrors the
  *    gateway's RBAC, which rejects observer telecommands server-side).
  *  - null role + connected → SEAT PENDING, FAIL CLOSED: the room socket is
@@ -255,13 +270,13 @@ export function consoleAccess(role: string | null, roomConnected = false): Conso
   if (role === null) {
     // A07 MINOR-1: connected-but-role-unasserted is a PENDING seat, not SOLO.
     return roomConnected
-      ? { canUplink: false, label: 'SEAT PENDING', allowedCommands: [] }
+      ? { canUplink: false, label: 'SEAT PENDING', allowedCommands: NO_COMMANDS }
       : { canUplink: true, label: 'SOLO', allowedCommands: FLIGHT_COMMANDS };
   }
   if (role === 'instructor') return { canUplink: true, label: 'FLIGHT OPS', allowedCommands: FLIGHT_COMMANDS };
-  if (role === 'trainee') return { canUplink: true, label: 'FLIGHT OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS };
+  if (role === 'trainee') return { canUplink: true, label: 'TRAINEE OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS };
   // 'observer' and any unrecognized role string land here: fail closed.
-  return { canUplink: false, label: 'READ-ONLY', allowedCommands: [] };
+  return { canUplink: false, label: 'READ-ONLY', allowedCommands: NO_COMMANDS };
 }
 
 /**

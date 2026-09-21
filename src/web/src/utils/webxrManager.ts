@@ -134,11 +134,45 @@ class WebXRManager {
     overlay.style.fontSize = '11px';
     overlay.style.boxShadow = '0 10px 15px -3px rgba(0,0,0,0.3)';
     overlay.style.maxWidth = '360px';
-    overlay.innerHTML = `
-      <div style="font-weight:800; color:#38bdf8; margin-bottom:6px;">CUBESAT THERMAL NODES — AR OVERLAY (hit-test anchored)</div>
-      ${nodes.map(n => `<div style="display:flex; justify-content:space-between; gap:12px;"><span>${n.id} — ${n.name}</span><span style="color:${n.temperatureC > 40 ? '#f87171' : '#4ade80'}; font-weight:700;">${n.temperatureC.toFixed(1)}°C ${n.status !== 'nominal' ? `(${n.status})` : ''}</span></div>`).join('')}
-      <div style="margin-top:6px; font-size:10px; color:#94a3b8;">Say "OrbitDeck, show thermal" or "OrbitDeck, isolate battery cell" (APPS-42)</div>
-    `;
+
+    // D-47 part 2: node id/name/status are external strings (device and session
+    // names can be hostile), and they used to be interpolated into an
+    // innerHTML template — a script-injection sink. Everything below is built
+    // with createElement + textContent, which renders hostile input as inert
+    // text, never as markup.
+    const header = document.createElement('div');
+    header.style.fontWeight = '800';
+    header.style.color = '#38bdf8';
+    header.style.marginBottom = '6px';
+    header.textContent = 'CUBESAT THERMAL NODES — AR OVERLAY (hit-test anchored)';
+    overlay.appendChild(header);
+
+    for (const n of nodes) {
+      const row = document.createElement('div');
+      row.style.display = 'flex';
+      row.style.justifyContent = 'space-between';
+      row.style.gap = '12px';
+
+      const label = document.createElement('span');
+      label.textContent = `${n.id} — ${n.name}`;
+
+      const value = document.createElement('span');
+      value.style.color = n.temperatureC > 40 ? '#f87171' : '#4ade80';
+      value.style.fontWeight = '700';
+      const tempText = Number.isFinite(n.temperatureC) ? n.temperatureC.toFixed(1) : '—';
+      value.textContent = n.status !== 'nominal' ? `${tempText}°C (${n.status})` : `${tempText}°C`;
+
+      row.append(label, value);
+      overlay.appendChild(row);
+    }
+
+    const hint = document.createElement('div');
+    hint.style.marginTop = '6px';
+    hint.style.fontSize = '10px';
+    hint.style.color = '#94a3b8';
+    hint.textContent = 'Say "OrbitDeck, show thermal" or "OrbitDeck, isolate battery cell" (APPS-42)';
+    overlay.appendChild(hint);
+
     document.body.appendChild(overlay);
   }
 

@@ -138,6 +138,58 @@ def decimate_chunk_mean(series: np.ndarray, target: int) -> np.ndarray:
     n_chunks = len(series) // stride
     return series[:n_chunks * stride].reshape(n_chunks, stride).mean(axis=1)
 
+def label_sequences(row) -> list:
+    """Parse one labels-CSV row's `anomaly_sequences` into (start, end) pairs.
+
+    D-07: the labels file previously carried two conflicting P-2 rows; malformed
+    or out-of-range intervals now fail fast instead of silently skewing the
+    published evaluation numbers.
+    """
+    chan = row["chan_id"]
+    try:
+        seqs = ast.literal_eval(str(row["anomaly_sequences"]))
+    except (ValueError, SyntaxError, TypeError) as exc:
+        raise ValueError(
+            f"labels CSV row {chan}: unparseable anomaly_sequences "
+            f"{row['anomaly_sequences']!r}"
+        ) from exc
+    out = [(int(s), int(e)) for s, e in seqs]
+    n = int(row["num_values"])
+    for s, e in out:
+        if not (0 <= s <= e < n):
+            raise ValueError(
+                f"labels CSV row {chan}: interval [{s}, {e}] outside [0, {n})"
+            )
+    return out
+
+def load_labels() -> pd.DataFrame:
+    """Load and validate the Telemanom labels CSV (D-07 remediation).
+
+    Fail-fast checks: file present, required columns exist, exactly ONE row per
+    channel, and every anomaly interval parses and lies inside the channel's
+    [0, num_values) range. This matters because `evaluate_subsystem` aggregates
+    point-level metrics by concatenating per-row predictions while `per_channel`
+    is keyed by chan_id — a duplicate row silently makes the two disagree (the
+    exact D-07 defect: two P-2 rows produced per-channel sums of 4,596 TP /
+    16,182 FP against a 5,822 / 17,952 point-level total).
+    """
+    if not os.path.exists(LABELS_CSV):
+        raise FileNotFoundError(f"Telemanom labels file missing: {LABELS_CSV}")
+    df = pd.read_csv(LABELS_CSV)
+    required = {"chan_id", "spacecraft", "anomaly_sequences", "class", "num_values"}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"labels CSV {LABELS_CSV} is missing columns {sorted(missing)}")
+    dupes = sorted(df.loc[df.duplicated(subset=["chan_id"], keep=False), "chan_id"].unique())
+    if dupes:
+        raise ValueError(
+            f"labels CSV {LABELS_CSV} has more than one row for channels {dupes} — "
+            "keep exactly one row per channel"
+        )
+    for _, row in df.iterrows():
+        label_sequences(row)
+    return df
+
 def load_telemanom(subsystem: str):
     """Load all Telemanom train channels mapped to a subsystem.
 
@@ -314,8 +366,13 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
     gaps <= 3 points merged, and count as true positives when they overlap any
     labeled event. Never fabricates: subsystems without labeled channels get
     status 'no-labeled-data'.
+
+    D-07: labels are loaded via `load_labels` (validated, one row per channel) and
+    the per-channel sums are asserted against the point/event-level aggregates
+    before anything is returned, so an inconsistent evaluation aborts the run
+    instead of shipping self-contradicting numbers.
     """
-    labels = pd.read_csv(LABELS_CSV)
+    labels = load_labels()
     rows = labels[labels["chan_id"].map(lambda c: CHANNEL_MAP.get(c.split("-")[0][0]) == name)]
     if rows.empty:
         return {"status": "no-labeled-data"}
@@ -329,7 +386,7 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
         if not os.path.exists(test_path):
             per_channel[chan] = {"error": "test npy missing"}
             continue
-        seqs = [(int(s), int(e)) for s, e in ast.literal_eval(row["anomaly_sequences"])]
+        seqs = label_sequences(row)
         arr = np.load(test_path)
         series = arr[:, 0].astype(np.float64)
         if chan in norms:
@@ -403,6 +460,29 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
         "tolerancePoints": 0,
         "predictionGapMergePoints": 3,
     }
+
+    # D-07: per_channel is keyed by chan_id while point/eventLevel concatenate
+    # every iterated row — the two must sum identically, or the published numbers
+    # are internally inconsistent. These are exact integer sums, so any mismatch
+    # is a defect, not a rounding matter.
+    scored = [v for v in per_channel.values() if "error" not in v]
+    pc_tp = sum(v["truePositives"] for v in scored)
+    pc_fp = sum(v["falsePositives"] for v in scored)
+    pc_fn = sum(v["falseNegatives"] for v in scored)
+    assert (pc_tp, pc_fp, pc_fn) == (
+        point["truePositives"], point["falsePositives"], point["falseNegatives"]
+    ), (
+        f"label-aggregation mismatch for {name}: per-channel TP/FP/FN "
+        f"({pc_tp}, {pc_fp}, {pc_fn}) != point-level "
+        f"({point['truePositives']}, {point['falsePositives']}, {point['falseNegatives']})"
+    )
+    pc_ev = sum(len(v.get("labeledEvents", [])) for v in scored)
+    pc_det = sum(v.get("labeledEventsDetected", 0) for v in scored)
+    assert (pc_ev, pc_det) == (event["labeledEvents"], event["labeledEventsDetected"]), (
+        f"label-aggregation mismatch for {name}: per-channel events "
+        f"({pc_ev} labeled, {pc_det} detected) != event-level "
+        f"({event['labeledEvents']}, {event['labeledEventsDetected']})"
+    )
     print(f"    eval point-level  P={point['precision']:.4f} R={point['recall']:.4f} "
           f"F1={point['f1']:.4f} PR-AUC={point['prAuc']:.4f} "
           f"(TP={point['truePositives']} FP={point['falsePositives']} FN={point['falseNegatives']})")
@@ -426,6 +506,12 @@ def main():
                     help="skip the labeled-test evaluation pass (MLF-2)")
     ap.add_argument("--subsystem", action="append", choices=["ADCS", "POWER_EPS", "THERMAL", "SENSOR_SOLAR"],
                     help="restrict the run to these subsystems (repeatable); default: all four")
+    ap.add_argument("--eval-only", action="store_true",
+                    help="D-07: do not retrain — re-run the labeled-test evaluation with the "
+                         "existing joblib bundles, stored thresholds and stored normalization "
+                         "constants, and re-merge the result into the metadata (used to refresh "
+                         "evaluation numbers after a labels-CSV correction without churning model "
+                         "artifacts)")
     args = ap.parse_args()
 
     metadata = {
@@ -450,9 +536,56 @@ def main():
             if isinstance(existing.get("onnx"), dict):
                 metadata["onnx"] = existing["onnx"]
         except (OSError, json.JSONDecodeError):
-            pass
+            existing = None
+    else:
+        existing = None
 
     targets = args.subsystem or ["ADCS", "POWER_EPS", "THERMAL", "SENSOR_SOLAR"]
+
+    if args.eval_only:
+        # D-07: refresh evaluation numbers against the existing trained artifacts.
+        # No retraining, no ONNX export, no deployed-copy sync — the bundles,
+        # thresholds and normalization constants already in the metadata are the
+        # deploy-time truth, so only the label-driven evaluation block changes.
+        # The existing top-level `metadata` block (retrainedOn, unmapped-channel
+        # list, ...) is preserved verbatim: an eval-only run retrains nothing, so
+        # none of its claims may move.
+        if not existing:
+            print(f"ERROR: --eval-only requires an existing metadata file at {META_OUT}")
+            return
+        metadata["metadata"] = existing.get("metadata", metadata["metadata"])
+        ran_eval = False
+        for subsystem in targets:
+            entry = metadata["subsystems"].get(subsystem)
+            if not entry:
+                print(f"  SKIP {subsystem} (eval-only): no existing metadata entry")
+                continue
+            bundle_path = os.path.join(MODELS_OUT, f"detector_{subsystem.lower()}.joblib")
+            if not os.path.exists(bundle_path):
+                print(f"  SKIP {subsystem} (eval-only): bundle missing {bundle_path}")
+                continue
+            try:
+                bundle = joblib.load(bundle_path)
+            except Exception as e:
+                print(f"  SKIP {subsystem} (eval-only): could not load bundle: {e}")
+                continue
+            norms = entry.get("normalization", {}).get("channels", {})
+            eval_result = evaluate_subsystem(
+                subsystem, bundle, float(entry["threshold"]), norms)
+            if eval_result.get("status") == "no-labeled-data":
+                print(f"  SKIP {subsystem} (eval-only): no labeled data to evaluate")
+                continue
+            entry["evaluation"] = eval_result
+            ran_eval = True
+            print(f"  eval-only {subsystem}: evaluation refreshed")
+        if not ran_eval:
+            print("No subsystems re-evaluated; metadata left unchanged.")
+            return
+        with open(META_OUT, 'w') as f:
+            json.dump(metadata, f, indent=2)
+        print(f"\nMetadata written: {META_OUT}")
+        return
+
     ran_eval = False
     for subsystem in targets:
         print(f"\n=== Training {subsystem} ===")

@@ -290,33 +290,81 @@ function fingerprint(state: ReturnType<SatelliteDigitalTwin['getState']>): strin
  * ADV-01 counterfactual runs — the multi-hundred-tick simulation must never
  * block the main thread; the unit-test environment falls back to sync).
  */
+
+/** Wall-clock budget for one off-thread flight test before it is declared lost. */
+export const FLIGHT_TEST_WORKER_TIMEOUT_MS = 90_000;
+
+/**
+ * D-45: the worker WAS spawned but never returned a report inside the budget.
+ * Named so the caller can tell it apart from a plain failure — and so the run
+ * is NOT retried on the main thread, which used to reproduce the freeze the
+ * worker exists to prevent (plus the wasted wait for the whole budget).
+ * A timeout carries no partial report: physics.worker.ts posts a single final
+ * `result`, never progress, so ScenarioAuthoringModal renders this message on
+ * its existing flight-test failure surface.
+ */
+export class FlightTestTimeoutError extends Error {
+  constructor(timeoutMs: number = FLIGHT_TEST_WORKER_TIMEOUT_MS) {
+    super(
+      `Flight test timed out after ${Math.round(timeoutMs / 1000)} s and was aborted ` +
+      '(not re-run on the main thread; no partial report exists). ' +
+      'Shorten the procedure or lower its step time limits.'
+    );
+    this.name = 'FlightTestTimeoutError';
+  }
+}
+
 export async function flightTestScenarioAsync(
   scenario: FlightTestScenario,
   config: FlightTestConfig
 ): Promise<FlightTestReport> {
+  // No Worker in this environment (jsdom, ancient browser): the synchronous
+  // run is the ONLY path, and it is the contract the unit tests pin.
   if (typeof Worker === 'undefined') return flightTestScenario(scenario, config);
+
+  let worker: Worker | null = null;
+  let terminated = false;
+  /** Cleanup guard: a dead worker is terminated exactly once. */
+  const terminateOnce = (w: Worker): void => {
+    if (terminated) return;
+    terminated = true;
+    w.terminate();
+  };
+
   try {
+    worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
+    const w = worker;
     return await new Promise<FlightTestReport>((resolve, reject) => {
-      const worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
-      const timeout = window.setTimeout(() => {
-        worker.terminate();
-        reject(new Error('Flight test timed out'));
-      }, 90_000);
-      worker.onmessage = (ev: MessageEvent) => {
+      let settled = false;
+      let timer: number | undefined;
+      /** First outcome wins: clear the guard, retire the worker, then settle. */
+      const settle = (fn: () => void): void => {
+        if (settled) return; // a late reply after timeout/error changes nothing
+        settled = true;
+        window.clearTimeout(timer);
+        terminateOnce(w);
+        fn();
+      };
+      timer = window.setTimeout(() => {
+        // D-45: fail explicitly instead of falling through to a sync rerun.
+        settle(() => reject(new FlightTestTimeoutError(FLIGHT_TEST_WORKER_TIMEOUT_MS)));
+      }, FLIGHT_TEST_WORKER_TIMEOUT_MS);
+      w.onmessage = (ev: MessageEvent) => {
         const msg = ev.data as { type: string; ok?: boolean; result?: FlightTestReport; error?: string };
-        if (msg.type === 'result') {
-          window.clearTimeout(timeout);
-          worker.terminate();
-          if (msg.ok && msg.result) resolve(msg.result);
-          else reject(new Error(msg.error ?? 'Flight test failed'));
+        if (msg.type !== 'result') return;
+        if (msg.ok && msg.result) {
+          const result = msg.result;
+          settle(() => resolve(result));
+        } else {
+          settle(() => reject(new Error(msg.error ?? 'Flight test failed')));
         }
       };
-      worker.onerror = (e) => {
-        window.clearTimeout(timeout);
-        worker.terminate();
-        reject(new Error(e.message || 'Flight-test worker failed to start'));
+      w.onerror = (e) => {
+        // Load/startup failure — nothing ever ran off-thread, so the
+        // documented degradation to the sync run below is honest here.
+        settle(() => reject(new Error(e.message || 'Flight-test worker failed to start')));
       };
-      worker.postMessage({
+      w.postMessage({
         type: 'flightTest',
         id: 1,
         scenario,
@@ -328,7 +376,11 @@ export async function flightTestScenarioAsync(
         config,
       });
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof FlightTestTimeoutError) throw e;
+    if (worker) terminateOnce(worker);
+    // Worker spawn failure (dev cold-start race etc.) — degrade rather than
+    // failing the authoring modal. D-45: a timeout never reaches this point.
     return flightTestScenario(scenario, config);
   }
 }

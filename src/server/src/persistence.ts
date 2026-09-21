@@ -24,6 +24,12 @@
  * `storedAt` ordering always matches file order. A failed operation rejects
  * only its own caller; the queue stays alive for the next writer.
  *
+ * D-49: the ownership-guarded DELETE runs as ONE queued task
+ * (`deleteScenarioPackAsOwner`): the owner read, the caller check and the
+ * unlink share a single queue entry, so a publish that lands between them can
+ * no longer swap the pack being authorized for deletion. The pack checked is
+ * always the pack deleted.
+ *
  * W54: the certificate-hash canonicalization below mirrors the client's
  * buildCertificateHashInput in
  * src/web/src/components/aar/QualificationCertificateModal.tsx — the
@@ -193,8 +199,10 @@ export function computeCertificateHash(
 // (same JSONL-style data-dir discipline as aar.jsonl; gitignored via data/).
 // GET /api/scenarios/packs lists every pack with server-side schema
 // validation status so invalid packs surface with errors instead of being
-// silently dropped. DELETE removes by filename. Every pack operation — write,
-// list, ownership read, delete — goes through the shared serialized queue, so
+// silently dropped. DELETE removes by filename through
+// `deleteScenarioPackAsOwner` (D-49: owner read + caller check + unlink are one
+// queued task, atomic with respect to publishes). Every pack operation — write,
+// list, guarded delete — goes through the shared serialized queue, so
 // concurrent POSTs never interleave and a read never sees a half-written file.
 
 export interface ScenarioPackFile {
@@ -324,7 +332,58 @@ async function readScenarioPackOwnership(id: string): Promise<{ exists: boolean;
   }
 }
 
-/** Delete one pack by id (and its ownership sidecar). Returns true when a file was removed. */
+/**
+ * D-49: outcome of an ownership-guarded delete. Maps 1:1 onto the DELETE
+ * route's responses: 'not-found' → 404, 'forbidden' → 403, 'deleted' → 204.
+ */
+export interface ScenarioPackDeleteResult {
+  outcome: 'deleted' | 'not-found' | 'forbidden';
+  /** Owner recorded at the moment of the check (null = unowned sidecar). */
+  createdBy: string | null;
+}
+
+/**
+ * D-49: read-owner → check-caller → delete as ONE queued task. Previously the
+ * route ran `getScenarioPackOwnership` and `deleteScenarioPack` as two queue
+ * entries, so a concurrent publish landing between them could replace the pack
+ * (and its `<id>.owner` sidecar) after the owner read — the delete then removed
+ * a pack whose owner the caller's role check NEVER saw. Inside a single queue
+ * entry nothing else can interleave between the read and the unlink, so the
+ * pack checked is the pack deleted.
+ *
+ * Ownership rule mirrors the A-5 route: only the recorded owner may delete an
+ * owned pack; packs persisted out-of-band with no sidecar stay deletable by any
+ * caller for backward compat. `operatorId` being undefined fails closed for
+ * owned packs (a missing caller can only remove unowned packs).
+ */
+export function deleteScenarioPackAsOwner(
+  id: string,
+  operatorId: string | undefined,
+): Promise<ScenarioPackDeleteResult> {
+  return enqueueStoreTask(async () => {
+    const { exists, createdBy } = await readScenarioPackOwnership(id);
+    if (!exists) return { outcome: 'not-found', createdBy };
+    if (createdBy !== null && createdBy !== operatorId) {
+      return { outcome: 'forbidden', createdBy };
+    }
+    let removed = false;
+    try {
+      await fs.promises.unlink(packYamlPath(id));
+      removed = true;
+    } catch { /* the pack vanished out-of-band between the read and the unlink */ }
+    // Best-effort sidecar cleanup; an orphan owner file is harmless because the
+    // listing only surfaces `.yaml` bodies.
+    await fs.promises.unlink(packOwnerPath(id)).catch(() => undefined);
+    return { outcome: removed ? 'deleted' : 'not-found', createdBy };
+  });
+}
+
+/**
+ * Delete one pack by id (and its ownership sidecar). Returns true when a file
+ * was removed. D-49: this is now the LOW-LEVEL unlink only — authorization
+ * flows must go through `deleteScenarioPackAsOwner`, which performs the
+ * ownership check and the unlink inside a single queue entry.
+ */
 export function deleteScenarioPack(id: string): Promise<boolean> {
   return enqueueStoreTask(async () => {
     try {

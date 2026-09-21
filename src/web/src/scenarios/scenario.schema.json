@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "orbitdeck-scenario.schema.json",
   "title": "OrbitDeck FDIR Scenario",
-  "description": "W40: canonical scenario DSL. The runtime validator (src/web/src/scenarios/loader.ts validateScenarioAgainstSchema) implements the required/type/enum subset of this schema by hand (no ajv dependency); this file is the formal spec for tooling and the future scenario marketplace.",
+  "description": "W40: canonical scenario DSL for the runtime pack pipeline. The runtime validator (src/web/src/scenarios/loader.ts validateScenarioAgainstSchema) implements the required/type/enum subset of this schema by hand (no ajv dependency); this file is the formal spec for tooling and the future scenario marketplace. D-28: the runtime validator additionally accepts the legacy flight-data template shape shipped under src/scenarios/** (fdir_checklist steps with consequence_if_delayed, acceptance_criteria, lowercase slug scenario_ids) — those files are historical reference templates and are NOT part of this marketplace schema.",
   "type": "object",
   "required": [
     "scenario_id",

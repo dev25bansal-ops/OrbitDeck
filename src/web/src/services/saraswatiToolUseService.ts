@@ -237,7 +237,20 @@ export async function executeTool(
         } else if (isPropFault) {
           explanation = `ROOT-CAUSE: RCS propellant manifold overpressure (P=${state.propulsion.tankPressureBar.toFixed(1)} bar vs nom 18.2 bar, chamber T=${state.propulsion.chamberTempC.toFixed(1)}°C). Physics: P*V = n*R*T thermal soak from adjacent solar array drive electronics. Burst relief threshold at 25 bar. FOD: PROPULSION_PURGE_VALVE to vent secondary nozzle below 21 bar.`;
         } else {
-          explanation = `NOMINAL: All 6DOF rates <0.005°/s, bus 28.12V, thermal nodes within NASA/ISRO envelopes. No active fault intensity.`;
+          // D-10: this branch used to print hardcoded readouts ("bus 28.12V",
+          // "<0.005°/s") as if they were live telemetry. The only values this
+          // deterministic router genuinely knows are the live values in `state`,
+          // so quote those — no invented precision, no fixed bus voltage.
+          const busVoltageV = state.battery.busVoltageV;
+          const liveRates = (state.attitude.ratesDegS ?? []).filter((r) => Number.isFinite(r));
+          const maxAbsRateDegS = liveRates.length > 0
+            ? Math.max(...liveRates.map((r) => Math.abs(r)))
+            : null;
+          const busText = Number.isFinite(busVoltageV) ? `${busVoltageV.toFixed(1)}V` : 'unavailable';
+          const ratesText = maxAbsRateDegS === null
+            ? 'attitude rates unavailable'
+            : `max |rate| ${maxAbsRateDegS.toFixed(4)}°/s`;
+          explanation = `NOMINAL: No active fault intensity on RW-2, battery cell 2, star tracker or tank pressure. Live readout: bus ${busText}, ${ratesText}, thermal nodes within configured envelopes.`;
         }
         return { tool_call_id: tool.id, name: tool.name, content: explanation };
       }
@@ -249,8 +262,10 @@ export async function executeTool(
   }
 }
 
-// Mock streaming — in production this would hit POST /api/ai/saraswati which proxies to Anthropic Claude
-// Here we simulate tool-use reasoning locally with 10x efficiency vs checklist
+// Simulated tool-use streaming. POST /api/ai/saraswati is ALSO a canned stream in this
+// build (server.ts labels it "simulated co-pilot tool-use"); no Anthropic proxy exists on
+// either path, so nothing below is model inference — it is keyword routing over the
+// deterministic tools above. D-10: never state a numeric model confidence here.
 export async function* streamSaraswatiResponse(
   query: string,
   context: { state: SatelliteState; twinRef?: { executeCommand: (cmd: string, params?: Record<string, unknown>) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string } }; onExecuteCommand?: (cmd: string, params?: Record<string, unknown>) => Promise<{ success: boolean; message: string }> | { success: boolean; message: string } },
@@ -260,27 +275,54 @@ export async function* streamSaraswatiResponse(
   const rw2 = state.reactionWheels.find(w => w.id === 2);
   const isRw2Fault = rw2 && (rw2.currentDrawAmps > 0.6 || rw2.temperatureC > 35);
 
-  // Decide tool calls based on query intent (mimics Claude tool-use decision)
+  // D-10 (honesty): this stream is a deterministic keyword router over live telemetry —
+  // no LLM is called on this path. The ONLY thing the code genuinely knows about the
+  // reliability of its own answer is (a) which intent route fired and (b) whether the
+  // query matched a route keyword as a whole word or merely as a stem/substring
+  // ('propagat' inside 'propagation', 'pass' inside 'bypass'). Confidence is stated in
+  // those terms; the previous `96.8% (CCSDS APID 0x102 verified)` and
+  // `97.5% (FOD + CCSDS 133.0-B-2 framing validated)` strings were fabricated precision
+  // asserting a protocol verification that never happens here, and are gone.
+  // Order matters: it is the same priority order the router has always used.
+  const INTENT_ROUTES = {
+    adcs: ['wheel', 'adcs', 'reaction', 'attitude'],
+    eps: ['battery', 'power', 'eps', 'voltage'],
+    orbit: ['propagat', 'orbit', 'pass', 'ground'],
+    thermal: ['thermal', 'temperature'],
+    propulsion: ['propulsion', 'pressure', 'tank'],
+  } as const;
+  const routeNames = Object.keys(INTENT_ROUTES) as Array<keyof typeof INTENT_ROUTES>;
+  const hitsFor = (route: keyof typeof INTENT_ROUTES) => INTENT_ROUTES[route].filter(k => q.includes(k));
+  const matchedRoute = routeNames.find(r => hitsFor(r).length > 0);
+  const routeKeywords = matchedRoute ? hitsFor(matchedRoute) : [];
+  const exactKeywords = routeKeywords.filter(k => new RegExp(`\\b${k}\\b`).test(q));
+  const confidenceNote = routeKeywords.length === 0
+    ? 'Confidence none — no intent keyword matched, the reply is the raw telemetry/rulebook read-out below'
+    : exactKeywords.length > 0
+      ? `Confidence high — exact intent keyword match (${exactKeywords.join(', ')}); every figure quoted is read directly from live telemetry`
+      : `Confidence low — only a stemmed/substring keyword match (${routeKeywords.join(', ')}), the intent may be misread`;
+
+  // Decide tool calls based on query intent (deterministic local routing)
   const toolCalls: ToolCall[] = [];
-  if (q.includes('wheel') || q.includes('adcs') || q.includes('reaction') || q.includes('attitude')) {
+  if (matchedRoute === 'adcs') {
     toolCalls.push({ id: `toolu_${Date.now()}_1`, name: 'query_telemetry', input: { subsystem: 'adcs' } });
     toolCalls.push({ id: `toolu_${Date.now()}_2`, name: 'explain_physicsAnomaly', input: {} });
     if (isRw2Fault) toolCalls.push({ id: `toolu_${Date.now()}_3`, name: 'check_fdir_rulebook', input: { query: 'RW2 bearing friction' } });
-  } else if (q.includes('battery') || q.includes('power') || q.includes('eps') || q.includes('voltage')) {
+  } else if (matchedRoute === 'eps') {
     toolCalls.push({ id: `toolu_${Date.now()}_1`, name: 'query_telemetry', input: { subsystem: 'eps' } });
     toolCalls.push({ id: `toolu_${Date.now()}_2`, name: 'check_fdir_rulebook', input: { query: 'battery thermal' } });
-  } else if (q.includes('propagat') || q.includes('orbit') || q.includes('pass') || q.includes('ground')) {
+  } else if (matchedRoute === 'orbit') {
     toolCalls.push({ id: `toolu_${Date.now()}_1`, name: 'predict_propagation', input: { minutes_ahead: 30 } });
     toolCalls.push({ id: `toolu_${Date.now()}_2`, name: 'query_telemetry', input: { subsystem: 'comms' } });
-  } else if (q.includes('thermal') || q.includes('temperature')) {
+  } else if (matchedRoute === 'thermal') {
     toolCalls.push({ id: `toolu_${Date.now()}_1`, name: 'query_telemetry', input: { subsystem: 'thermal' } });
-  } else if (q.includes('propulsion') || q.includes('pressure') || q.includes('tank')) {
+  } else if (matchedRoute === 'propulsion') {
     toolCalls.push({ id: `toolu_${Date.now()}_1`, name: 'query_telemetry', input: { subsystem: 'propulsion' } });
   } else {
     toolCalls.push({ id: `toolu_${Date.now()}_1`, name: 'explain_physicsAnomaly', input: {} });
   }
 
-  yield { type: 'text', content: 'SARASWATI reasoning over 128 telemetry params + FOD rulebook + CCSDS APIDs…\n' };
+  yield { type: 'text', content: '[SARASWATI simulated tool-use] Deterministic local router over live telemetry + the bundled FOD rule table — no model call is made on this path.\n' };
   // Stream tool calls
   for (const tc of toolCalls) {
     yield { type: 'tool_call', content: `→ ${tc.name}(${JSON.stringify(tc.input)})`, tool: tc };
@@ -290,14 +332,14 @@ export async function* streamSaraswatiResponse(
     await new Promise(r => setTimeout(r, 120));
   }
 
-  // Synthesize final answer (mimics Claude synthesis after tool results)
+  // Synthesize final answer from the tool results actually collected above
   let final = '';
   if (isRw2Fault && (q.includes('wheel') || q.includes('adcs') || q.includes('anomaly'))) {
-    final = `[SYNTHESIZED ROOT-CAUSE]: RW-2 bearing friction mu=${rw2?.frictionCoeff.toFixed(4)} (nom 0.011) → I=${rw2?.currentDrawAmps.toFixed(3)}A >0.55A, T=${rw2?.temperatureC.toFixed(1)}°C. FOD-ADCS-01 mandates ADCS_SWITCH_WHEEL_SPARE within 60s (momentum saturation 90s). Use execute_command to uplink. Confidence 96.8% (CCSDS APID 0x102 verified).`;
+    final = `[SYNTHESIZED ROOT-CAUSE]: RW-2 bearing friction mu=${rw2?.frictionCoeff.toFixed(4)} (nom 0.011) → I=${rw2?.currentDrawAmps.toFixed(3)}A >0.55A, T=${rw2?.temperatureC.toFixed(1)}°C. FOD-ADCS-01 (bundled rule table) prescribes ADCS_SWITCH_WHEEL_SPARE within 60s (momentum saturation 90s). Use execute_command to uplink. ${confidenceNote}.`;
   } else if (q.includes('status') || q.includes('health')) {
-    final = `Bus Health ${state.globalHealth}% | Alarms ${state.activeAlarmsCount} | GS ${state.activeGroundStation.name} (Az ${state.activeGroundStation.azimuthDeg}° El ${state.activeGroundStation.elevationDeg}°) | Solar ${(state.solarArrays[0].powerWatts + state.solarArrays[1].powerWatts).toFixed(0)}W | Battery ${state.battery.stateOfChargePct.toFixed(0)}% | Next pass ${state.activeGroundStation.nextPassInSeconds.toFixed(0)}s`;
+    final = `Bus Health ${state.globalHealth}% | Alarms ${state.activeAlarmsCount} | GS ${state.activeGroundStation.name} (Az ${state.activeGroundStation.azimuthDeg}° El ${state.activeGroundStation.elevationDeg}°) | Solar ${((state.solarArrays[0]?.powerWatts ?? 0) + (state.solarArrays[1]?.powerWatts ?? 0)).toFixed(0)}W | Battery ${state.battery.stateOfChargePct.toFixed(0)}% | Next pass ${state.activeGroundStation.nextPassInSeconds.toFixed(0)}s`;
   } else {
-    final = `Analysis complete over ${toolCalls.length} tool calls. Confidence 97.5% (FOD + CCSDS 133.0-B-2 framing validated). Suggested action available via execute_command.`;
+    final = `Analysis complete over ${toolCalls.length} local tool call(s) — telemetry snapshot and FOD rule-table lookups, no model inference. ${confidenceNote}. Suggested action available via execute_command.`;
   }
   // Stream final token-by-token
   for (const token of final.split(' ')) {

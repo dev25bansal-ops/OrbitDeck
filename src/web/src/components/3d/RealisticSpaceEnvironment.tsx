@@ -9,6 +9,7 @@ import {
   getEarthClouds,
   getSpaceEnvironmentMap,
   getSunGlareTexture,
+  disposeSpaceEnvironmentMap,
 } from './proceduralTextures';
 import { useQualityFeature } from './ViewerContext';
 import { FrameMode } from './OrbitalMotionRig';
@@ -40,9 +41,12 @@ const EARTH_NORMAL_SCALE = new THREE.Vector2(0.85, 0.85);
 
 /**
  * ARCHITECTURE PASS: three shared fixes for the Earth layer —
- *  1. THREE.Cache (OFF by default) enabled once at module scope: the five
- *     ~2.5 MB photo-Earth fetches are now held across viewer remounts
- *     (3d ⇄ mcc view switches re-uploaded the full set every time).
+ *  1. THREE.Cache is no longer enabled at module scope (D-33): that pinned
+ *     the decoded ~12 MB of 2K photo-Earth images for the tab's life. The
+ *     cache is now enabled only inside the photo-load effect below, and
+ *     every URL it loads is removed from THREE.Cache in that effect's
+ *     teardown, so texture memory is reclaimable on unmount/tier switches
+ *     while the browser HTTP cache still absorbs re-fetches.
  *  2. Atmosphere uniforms hoisted to a module constant. They used to be an
  *     inline object literal — a fresh uniforms object + 3 THREE.Colors on
  *     EVERY render of this component (eclipse flips + tier changes), which
@@ -51,7 +55,21 @@ const EARTH_NORMAL_SCALE = new THREE.Vector2(0.85, 0.85);
  *     tuning.ts COLOR_* exports verbatim behind a "keep in sync" comment —
  *     they now ARE the tuning constants (single source).
  */
-THREE.Cache.enabled = true;
+
+/**
+ * D-32: LIVE scene sun direction — the single source shared with the
+ * guidance arrows. Written every frame by this component's useFrame (the
+ * same vector that lights the globe and draws the terminator), so the
+ * GuidanceVectors sun arrow can never contradict the rendered scene.
+ * `live` flips true on the first frame write; before that, or when this
+ * environment is not mounted, consumers derive their own fallback from
+ * utils/sunGeometry (the same shared source). Seeded via the shared
+ * sunGeometry helpers — no magic constant to drift.
+ */
+export const sceneSunState: { dir: THREE.Vector3; live: boolean } = {
+  dir: new THREE.Vector3(...texUnitVector(solarDeclinationDeg(Date.now()), 0)),
+  live: false,
+};
 
 const ATMOSPHERE_UNIFORMS = {
   uHaze: { value: new THREE.Color(COLOR_SKY_BLUE) },
@@ -102,8 +120,10 @@ function setSceneEnvironment(scene: THREE.Scene, envMap: THREE.Texture | null) {
  *      deferred via requestIdleCallback so the first 3D frame paints
  *      immediately (the IBL upgrade applies on the next idle frame);
  *   2. attach — set scene.environment with an ownership guard;
- *   3. cleanup — release it on unmount, but only if still ours, so two
- *      simultaneous viewers never clobber each other's environment map.
+ *   3. cleanup — clear it on unmount (only if still ours, so two
+ *      simultaneous viewers never clobber each other's environment map)
+ *      and dispose the PMREM render target + cubemap texture (D-33: the
+ *      old hook dropped the reference and leaked the GPU resources).
  * Skipped on software rasterisers (PMREM shader fails and kills the canvas).
  *
  * Kept module-local (not exported) so this file stays fast-refresh-clean.
@@ -156,8 +176,15 @@ function useSpaceEnvironmentMap(supportsIbl: boolean): THREE.Texture | null {
       } catch {
         // no-op: scene disposal in flight
       }
+      // D-33: release the PMREM render target + cubemap texture through
+      // this hook's own unmount/replace cleanup (ownership-guarded inside).
+      try {
+        disposeSpaceEnvironmentMap(gl, envMap);
+      } catch {
+        // no-op: renderer disposal in flight
+      }
     };
-  }, [envMap, scene]);
+  }, [envMap, scene, gl]);
 
   return envMap;
 }
@@ -242,9 +269,16 @@ export default function RealisticSpaceEnvironment({
   // textures (GPU + Image memory). Each run now tracks the textures it
   // loaded and disposes them on replacement/unmount; loads that arrive
   // AFTER teardown are disposed in the cancelled branch instead.
+  //
+  // D-33: THREE.Cache is enabled for this load window only and every URL
+  // this effect loads is removed from it in teardown, so the decoded
+  // ~12 MB of 2K images are reclaimable (the old module-scope
+  // `THREE.Cache.enabled = true` pinned them for the tab's life).
   useEffect(() => {
     let cancelled = false;
     const loaded: THREE.Texture[] = [];
+    const loadedUrls: string[] = [];
+    THREE.Cache.enabled = true;
     const loader = new THREE.TextureLoader();
 
     const load = (
@@ -258,10 +292,12 @@ export default function RealisticSpaceEnvironment({
           if (cancelled) {
             // Late arrival after cleanup — release it right here.
             try { tex.dispose(); } catch { /* ignore */ }
+            try { THREE.Cache.remove(url); } catch { /* ignore */ }
             return;
           }
           configure(tex);
           loaded.push(tex);
+          loadedUrls.push(url);
           setter(tex);
         },
         undefined,
@@ -309,6 +345,12 @@ export default function RealisticSpaceEnvironment({
         try { tex.dispose(); } catch { /* already disposed */ }
       }
       loaded.length = 0;
+      // D-33: drop our URLs from THREE.Cache so the decoded Image elements
+      // are reclaimable (the cache entry outlives the disposed texture).
+      for (const url of loadedUrls) {
+        try { THREE.Cache.remove(url); } catch { /* already removed */ }
+      }
+      loadedUrls.length = 0;
       // Drop the disposed textures from state so no material keeps sampling
       // a released GPU resource; the procedural fallbacks take over until
       // the next run's loads land.
@@ -445,6 +487,10 @@ export default function RealisticSpaceEnvironment({
     const sunLon = subsolarLongitudeDeg(sunAnchorRef.current.lonDeg, tScene - sunAnchorRef.current.tSceneS);
     const [sx, sy, sz] = texUnitVector(decl, sunLon);
     scratch.vSub.set(sx, sy, sz).applyQuaternion(scratch.q).normalize();
+    // D-32: publish the live sun vector as the single source for the
+    // guidance arrows — same vector that lights the globe, zero drift.
+    sceneSunState.dir.copy(scratch.vSub);
+    sceneSunState.live = true;
     if (sunRef.current) sunRef.current.position.copy(scratch.vSub).multiplyScalar(220);
     if (fillRef.current) fillRef.current.position.copy(scratch.vSub).multiplyScalar(-120);
     if (glareRef.current) glareRef.current.position.copy(scratch.vSub).multiplyScalar(340);

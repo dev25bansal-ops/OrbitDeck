@@ -13,12 +13,16 @@
  * Audio is twin-scoped suppressed during headless runs; the live console's
  * alarms are never muted. Cancellation: closing the modal mid-run voids the
  * result so a stale run never touches an unmounted component.
+ *
+ * D-43: dialog chrome (role="dialog", aria-modal, accessible name, focus
+ * trap, Escape) comes from the shared <Modal> primitive that ModalSlot wraps
+ * around this component — this file owns its visual overlay root only. A
+ * second <Modal> here produced a twin dialog with the same name.
  */
 import React from 'react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
-import { Modal } from '../layout/Modal';
 import { twinStore } from '../../state/twinStore';
 import { runCounterfactualAsync, type BranchResult, type BranchEvent } from '../../sim/branchSimulator';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
@@ -166,8 +170,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
-        <Modal title="Mission Debrief — Counterfactual Branching">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button type="button" onClick={onClose} aria-label="Close mission debrief"
             style={{ border: '1px solid rgba(128,128,128,.4)', borderRadius: 6, padding: '2px 10px', fontSize: 12 }}>
@@ -326,8 +329,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
             </div>
           </fieldset>
         )}
-          </div>
-        </Modal>
+        </div>
       </div>
     </div>
   );

@@ -4,17 +4,12 @@ import { compileInjectBlock, normalizeFaultType, type SupportedFaultType } from 
 // A11 MINOR-4: the supported-fault error string is derived from the shared fault-name
 // table (read-only import) instead of a hand-maintained literal that could drift.
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
-// ENH-10: schema vocabulary single-sourced from src/shared — the server's
-// scenario-pack validator composes from the SAME constants.
-import {
-  SCHEMA_REQUIRED,
-  SCHEMA_SUBSYSTEMS,
-  SCHEMA_PHASES,
-  SCHEMA_DIFFICULTIES,
-  STEP_REQUIRED,
-  SCENARIO_ID_PATTERN,
-  SCENARIO_ID_PATTERN_HINT,
-} from '@shared/scenarioSchema';
+// ENH-10 / D-26: the schema VOCABULARY and the validation RULES both live in
+// src/shared/scenarioSchema.ts, and this loader is wired to the shared rules so
+// a rule can no longer be dropped on the web side only. The server's pack
+// validator (validateScenarioPack) still carries an inline mirror and is
+// lead-owned — the adoption swap is documented in src/shared/scenarioSchema.ts.
+import { validateScenarioDocument } from '@shared/scenarioSchema';
 
 /**
  * W39: scenario DSL runtime. The YAML files under ./library/ are now the CANONICAL source
@@ -28,80 +23,13 @@ import {
  * never silently dropped, never partially compiled.
  */
 
-/** W40: hand-rolled validation subset of scenario.schema.json (required/type/enum).
- *  ENH-10: constants single-sourced from src/shared/scenarioSchema.ts. */
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function isNonEmptyString(v: unknown): v is string {
-  return typeof v === 'string' && v.trim() !== '';
-}
-
-/** W40: returns human-readable, path-qualified errors; empty array = valid. */
+/**
+ * W40/D-26/D-27: human-readable, path-qualified schema errors; empty array = valid.
+ * Thin re-export of the shared rule set (kept under this name because the authoring
+ * modal and the tests import it from the loader).
+ */
 export function validateScenarioAgainstSchema(raw: unknown): string[] {
-  const errors: string[] = [];
-  if (!isPlainObject(raw)) {
-    return ['/: scenario document must be a mapping'];
-  }
-  for (const key of SCHEMA_REQUIRED) {
-    if (raw[key] === undefined) errors.push(`/${key}: required field missing`);
-  }
-  if (errors.length) return errors;
-
-  if (!SCENARIO_ID_PATTERN.test(String(raw['scenario_id']))) {
-    errors.push(SCENARIO_ID_PATTERN_HINT);
-  }
-  if (!SCHEMA_DIFFICULTIES.includes(String(raw['difficulty']) as never)) {
-    errors.push(`/difficulty: "${String(raw['difficulty'])}" not in ${SCHEMA_DIFFICULTIES.join('|')}`);
-  }
-  if (!SCHEMA_SUBSYSTEMS.includes(String(raw['subsystem']).toLowerCase() as never)) {
-    errors.push(`/subsystem: "${String(raw['subsystem'])}" not in ${SCHEMA_SUBSYSTEMS.join('|')}`);
-  }
-  const trigger = Number(raw['trigger_time_s']);
-  if (!Number.isFinite(trigger) || trigger < 0) {
-    errors.push('/trigger_time_s: must be a non-negative number');
-  }
-  const inject = raw['inject'];
-  if (!isPlainObject(inject)) {
-    errors.push('/inject: must be a mapping');
-  } else if (!isNonEmptyString(inject['fault_type'])) {
-    errors.push('/inject/fault_type: required non-empty string');
-  }
-  const steps = raw['steps'];
-  if (!Array.isArray(steps) || steps.length === 0) {
-    errors.push('/steps: must be a non-empty array');
-  } else {
-    const seen = new Set<string>();
-    steps.forEach((step, i) => {
-      const path = `/steps/${i}`;
-      if (!isPlainObject(step)) {
-        errors.push(`${path}: must be a mapping`);
-        return;
-      }
-      for (const key of STEP_REQUIRED) {
-        if (step[key] === undefined) errors.push(`${path}/${key}: required field missing`);
-      }
-      if (!isNonEmptyString(step['id'])) {
-        errors.push(`${path}/id: required non-empty string`);
-      } else if (seen.has(String(step['id']))) {
-        errors.push(`${path}/id: duplicate step id "${String(step['id'])}"`);
-      } else {
-        seen.add(String(step['id']));
-      }
-      if (step['phase'] !== undefined && !SCHEMA_PHASES.includes(String(step['phase']) as never)) {
-        errors.push(`${path}/phase: "${String(step['phase'])}" not in ${SCHEMA_PHASES.join('|')}`);
-      }
-      const limit = Number(step['time_limit_s']);
-      if (!Number.isFinite(limit) || limit <= 0) {
-        errors.push(`${path}/time_limit_s: must be a positive number`);
-      }
-    });
-  }
-  if (!Array.isArray(raw['success_criteria']) || raw['success_criteria'].length === 0) {
-    errors.push('/success_criteria: must be a non-empty array');
-  }
-  return errors;
+  return validateScenarioDocument(raw);
 }
 
 export interface ScenarioDiagnostic {
@@ -109,8 +37,33 @@ export interface ScenarioDiagnostic {
   errors: string[];
 }
 
+/**
+ * D-47: ring capacity for the diagnostics list. scenarioPackService compiles every
+ * server-supplied pack through compileScenario on each catalog refresh, so an
+ * attacker-controlled (or merely broken) pack store used to grow loaderDiagnostics
+ * forever — unbounded client-side memory. Oldest entries fall off past the cap,
+ * matching LOG_CAP / TTY_RING_CAP / TREND_RING_CAP elsewhere in the repo.
+ */
+export const LOADER_DIAGNOSTICS_CAP = 200;
+
 /** Diagnostics for every YAML that failed to compile (surfaced, never silent). */
 export const loaderDiagnostics: ScenarioDiagnostic[] = [];
+
+/** Bounded append (drop-oldest) — the only writer of loaderDiagnostics. */
+function recordDiagnostic(diagnostic: ScenarioDiagnostic): void {
+  loaderDiagnostics.push(diagnostic);
+  if (loaderDiagnostics.length > LOADER_DIAGNOSTICS_CAP) {
+    loaderDiagnostics.splice(0, loaderDiagnostics.length - LOADER_DIAGNOSTICS_CAP);
+  }
+  // D-28: LOUD, never a silent skip. The scalar library load path aggregates
+  // these once after eager import; logging here makes an invalid scenario
+  // visible on EVERY compile path (pack sync, authoring modal, tests) as soon
+  // as it fails.
+  console.warn(
+    `[scenarioLoader] ${diagnostic.source} failed validation:\n` +
+      diagnostic.errors.map((e) => `  - ${e}`).join('\n'),
+  );
+}
 
 /** Raw YAML sources keyed by filename — export/import payload for a future marketplace. */
 export const SCENARIO_LIBRARY_YAML_SOURCES: Record<string, string> = {};
@@ -125,7 +78,7 @@ export const SCENARIO_LIBRARY_YAML_SOURCES: Record<string, string> = {};
  */
 export function compileScenario(rawYaml: string, sourceName: string): FDIRScenario | null {
   const fail = (errors: string[]): null => {
-    loaderDiagnostics.push({ source: sourceName, errors });
+    recordDiagnostic({ source: sourceName, errors });
     return null;
   };
   let raw: unknown;
@@ -148,16 +101,25 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
     ]);
   }
 
-  const steps = (doc['steps'] as unknown[]).map((step) => {
-    const s = step as Record<string, unknown>;
+  // D-28: flight-data templates (src/scenarios/**) list their checkout steps
+  // under fdir_checklist with consequence_if_delayed, and acceptance_criteria
+  // instead of success_criteria. Normalize to the canonical step/criteria
+  // record so both shapes compile to the same FDIRScenario (the shared
+  // validator has already established which shape this document is).
+  const flightDataTemplate = !Array.isArray(doc['steps']);
+  const stepSource = (flightDataTemplate ? doc['fdir_checklist'] : doc['steps']) as Record<
+    string,
+    unknown
+  >[];
+  const steps = stepSource.map((s) => {
     return {
       id: String(s['id']),
       phase: String(s['phase']) as 'detect' | 'isolate' | 'recover' | 'verify',
       label: String(s['label']),
       description: String(s['description']),
       ...(s['command_snippet'] !== undefined ? { commandSnippet: String(s['command_snippet']) } : {}),
-      actionRequired: String(s['action_required']),
-      consequencesIfSkipped: String(s['consequences_if_skipped']),
+      actionRequired: String(s['action_required'] ?? ''),
+      consequencesIfSkipped: String(s['consequences_if_skipped'] ?? s['consequence_if_delayed'] ?? ''),
       completed: false,
       timeLimitSeconds: Number(s['time_limit_s']),
     };
@@ -169,14 +131,16 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
     title: String(doc['title']),
     subsystem: String(doc['subsystem']).toLowerCase() as FDIRScenario['subsystem'],
     difficulty: String(doc['difficulty']) as FDIRScenario['difficulty'],
-    summary: String(doc['summary']),
+    summary: String(doc['summary'] ?? ''),
     historicalAnalog: String(doc['historical_analog']),
-    triggerTimeSeconds: Number(doc['trigger_time_s']),
+    // Flight-data templates carry their timing in inject.onset_time_s;
+    // canonical packs in trigger_time_s (guaranteed present by the validator).
+    triggerTimeSeconds: Number(doc['trigger_time_s'] ?? inject['onset_time_s'] ?? 0),
     recommendedTelemetryLookups: Array.isArray(doc['recommended_telemetry_lookups'])
       ? (doc['recommended_telemetry_lookups'] as unknown[]).map(String)
       : [],
     steps,
-    successCriteria: (doc['success_criteria'] as unknown[]).map(String),
+    successCriteria: ((flightDataTemplate ? doc['acceptance_criteria'] : doc['success_criteria']) as unknown[]).map(String),
     // W39: library scenarios now carry their authored fault explicitly — same decision
     // path as authored scenarios (resolveScenarioFault honors faultType first).
     faultType: compiledInject.faultType,

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { executeTool, SARASWATI_TOOLS } from '../../src/services/saraswatiToolUseService';
+import { executeTool, streamSaraswatiResponse, SARASWATI_TOOLS } from '../../src/services/saraswatiToolUseService';
 import type { SatelliteState } from '../../src/types/satellite';
 
 // Minimal state covering the fields the tools under test touch.
@@ -143,5 +143,92 @@ describe('executeTool other tools unaffected (WEB-S1 regression)', () => {
     expect(executor).toHaveBeenCalledWith('ADCS_ENTER_SAFE_HOLD', undefined);
     expect(JSON.parse(res.content)).toEqual({ success: true, message: 'executed out of band' });
     expect(res.is_error).toBe(false);
+  });
+});
+
+// --- D-10: the simulated tool-use stream must not claim a fabricated model confidence --
+
+// Drains the async generator and collapses whitespace so assertions can match the
+// re-assembled final sentence (the stream emits one space-separated token at a time).
+async function streamText(query: string): Promise<string> {
+  let acc = '';
+  for await (const evt of streamSaraswatiResponse(query, { state })) {
+    if (evt.type === 'text') acc += evt.content;
+  }
+  return acc.replace(/\s+/g, ' ');
+}
+
+// The honesty invariant shared by every branch: no invented precision, and no claim that
+// a CCSDS protocol check happened (nothing in this path touches a model or a protocol).
+function expectNoFabricatedAssurance(text: string) {
+  expect(text).not.toMatch(/Confidence\s+\d+(\.\d+)?\s*%/);
+  expect(text).not.toMatch(/CCSDS APID 0x102 verified/);
+  expect(text).not.toMatch(/133\.0-B-2 framing validated/);
+}
+
+describe('streamSaraswatiResponse confidence basis is derived, not invented (D-10)', () => {
+  it('marks the stream as simulated and reports an exact keyword match as high', async () => {
+    const text = await streamText('wheel adcs');
+    expectNoFabricatedAssurance(text);
+    expect(text).toMatch(/simulated tool-use/);
+    expect(text).toMatch(/Confidence high — exact intent keyword match \(wheel, adcs\)/);
+  });
+
+  it('downgrades a stem-only match ("propagat" inside "propagation") to low', async () => {
+    const text = await streamText('propagation');
+    expectNoFabricatedAssurance(text);
+    expect(text).toMatch(/Confidence low — only a stemmed\/substring keyword match \(propagat\)/);
+  });
+
+  it('reports no confidence at all when no intent keyword matches', async () => {
+    const text = await streamText('tell me about the mission');
+    expectNoFabricatedAssurance(text);
+    expect(text).toMatch(/Confidence none — no intent keyword matched/);
+  });
+
+  it('survives an empty solar-array list instead of throwing', async () => {
+    const noArrays = { ...state, solarArrays: [] } as unknown as SatelliteState;
+    let acc = '';
+    for await (const evt of streamSaraswatiResponse('status', { state: noArrays })) {
+      if (evt.type === 'text') acc += evt.content;
+    }
+    expect(acc).toMatch(/Solar 0W/);
+    expectNoFabricatedAssurance(acc.replace(/\s+/g, ' '));
+  });
+});
+
+// --- D-10: explain_physicsAnomaly must quote live state, not hardcoded readouts ----
+
+describe('explain_physicsAnomaly honesty (D-10)', () => {
+  it('reports the live bus voltage instead of a hardcoded 28.12V', async () => {
+    const drifted = {
+      ...state,
+      battery: { ...state.battery, busVoltageV: 27.7 },
+    } as unknown as SatelliteState;
+    const res = await executeTool({ id: 'e1', name: 'explain_physicsAnomaly', input: {} }, { state: drifted });
+    expect(res.content).toContain('bus 27.7V');
+    expect(res.content).not.toMatch(/28\.12/);
+    expect(res.content).not.toMatch(/All 6DOF rates <0\.005/);
+  });
+
+  it('derives the nominal rate claim from the live attitude rates', async () => {
+    const drifted = {
+      ...state,
+      attitude: { ...state.attitude, ratesDegS: [0.004, -0.001, 0.002] },
+    } as unknown as SatelliteState;
+    const res = await executeTool({ id: 'e2', name: 'explain_physicsAnomaly', input: {} }, { state: drifted });
+    expect(res.content).toContain('max |rate| 0.0040°/s');
+    expect(res.content).not.toContain('<0.005°/s');
+  });
+
+  it('keeps the fault branches working with live RW-2 values', async () => {
+    const faulted = {
+      ...state,
+      reactionWheels: [{ id: 2, currentDrawAmps: 0.7, temperatureC: 40, frictionCoeff: 0.04, status: 'degraded' }],
+      battery: { ...state.battery, cells: [{}, { temperatureC: 25, voltageV: 4.1, status: 'nominal' }] },
+    } as unknown as SatelliteState;
+    const res = await executeTool({ id: 'e3', name: 'explain_physicsAnomaly', input: {} }, { state: faulted });
+    expect(res.content).toContain('ROOT-CAUSE: Reaction Wheel #2');
+    expect(res.content).toContain('I=0.700A');
   });
 });

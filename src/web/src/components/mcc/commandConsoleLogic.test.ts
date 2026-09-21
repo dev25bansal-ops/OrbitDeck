@@ -234,8 +234,24 @@ describe('consoleAccess — seat → uplink permission', () => {
     expect(consoleAccess('instructor')).toEqual({ canUplink: true, label: 'FLIGHT OPS', allowedCommands: FLIGHT_COMMANDS });
   });
 
-  it('trainee seat may uplink as FLIGHT OPS with the trainee whitelist only', () => {
-    expect(consoleAccess('trainee')).toEqual({ canUplink: true, label: 'FLIGHT OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS });
+  // D-38: the trainee label is DISTINCT from the instructor's — a shared
+  // 'FLIGHT OPS' label left a promotion/demotion with no visible cue and no
+  // memoized-callback invalidation (submit's deps include access.label).
+  it('trainee seat may uplink as TRAINEE OPS with the trainee whitelist only', () => {
+    expect(consoleAccess('trainee')).toEqual({ canUplink: true, label: 'TRAINEE OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS });
+  });
+
+  it('D-38: instructor and trainee render DISTINCT labels so a promotion is visible', () => {
+    const instructor = consoleAccess('instructor', true);
+    const trainee = consoleAccess('trainee', true);
+    expect(instructor.label).toBe('FLIGHT OPS');
+    expect(trainee.label).toBe('TRAINEE OPS');
+    expect(instructor.label).not.toBe(trainee.label);
+    // A promotion flips BOTH the label and the allowed set together — the
+    // label can never display stale authority over a command set it no
+    // longer holds.
+    expect(instructor.allowedCommands).not.toBe(trainee.allowedCommands);
+    expect(instructor.allowedCommands.length).toBeGreaterThan(trainee.allowedCommands.length);
   });
 
   it('observer seat is READ-ONLY with uplink locked', () => {
@@ -272,7 +288,7 @@ describe('consoleAccess — seat → uplink permission', () => {
   });
 
   it('an asserted role outranks the connection flag', () => {
-    expect(consoleAccess('trainee', true)).toEqual({ canUplink: true, label: 'FLIGHT OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS });
+    expect(consoleAccess('trainee', true)).toEqual({ canUplink: true, label: 'TRAINEE OPS', allowedCommands: TRAINEE_ALLOWED_COMMANDS });
     expect(consoleAccess('observer', true)).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
     expect(consoleAccess('fleet-captain', true)).toEqual({ canUplink: false, label: 'READ-ONLY', allowedCommands: [] });
   });

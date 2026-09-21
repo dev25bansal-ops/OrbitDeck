@@ -23,16 +23,10 @@ import dotenv from 'dotenv';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { parse as parseYaml } from 'yaml';
-// ENH-10: scenario schema constants shared with the web app's loader.
-import {
-  SCHEMA_REQUIRED as PACK_SCHEMA_REQUIRED,
-  SCHEMA_SUBSYSTEMS as PACK_SCHEMA_SUBSYSTEMS,
-  SCHEMA_PHASES as PACK_SCHEMA_PHASES,
-  SCHEMA_DIFFICULTIES as PACK_SCHEMA_DIFFICULTIES,
-  STEP_REQUIRED as PACK_STEP_REQUIRED,
-  SCENARIO_ID_PATTERN as PACK_SCENARIO_ID_PATTERN,
-  SCENARIO_ID_PATTERN_HINT as PACK_SCENARIO_ID_HINT,
-} from '../../shared/scenarioSchema.js';
+// ENH-10: scenario schema constants shared with the web app's loader. D-26:
+// the whole validation body now lives in validateScenarioDocument, so the
+// server imports it directly instead of re-declaring the rule list.
+import { validateScenarioDocument } from '../../shared/scenarioSchema.js';
 import { journalEntryCanonical, sampleChannels, type JournalEvent, type JournalMirrorSample, type RoomJournal } from '../../shared/missionJournal.js';
 import {
   aggregateRound,
@@ -59,7 +53,7 @@ import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js'
 import { RateLimiter } from './rateLimiter.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
 // canonicalization mirrored from the client (see ./persistence.js).
-import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPack, getScenarioPackOwnership } from './persistence.js';
+import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, appendScenarioPack, listScenarioPacks, deleteScenarioPackAsOwner } from './persistence.js';
 
 dotenv.config();
 
@@ -116,15 +110,36 @@ function resolveServerPackageDir(): string {
 const SERVER_PKG_DIR = resolveServerPackageDir();
 
 // I4: Auto-load RS256 keys from keys/ folder if env vars not set (for local dev/Mumbai prod)
+// D-05: fail closed. The previous code swallowed any load failure and fell
+// through to the dev HS256 fallback secret — a configured-but-broken RS256
+// deployment silently downgraded to a shared, guessable credential. Now:
+//   - one key file present without the other  → fatal (half-configured pair
+//     would otherwise downgrade to HS256 with no signal)
+//   - a read/parse failure on a present file → fatal
+//   - neither file present                      → dev default (unchanged)
 try {
   const keyDir = path.resolve(SERVER_PKG_DIR, 'keys');
-  if (!process.env.JWT_PRIVATE_KEY && fs.existsSync(path.join(keyDir, 'jwt_private.pem'))) {
-    process.env.JWT_PRIVATE_KEY = fs.readFileSync(path.join(keyDir, 'jwt_private.pem'), 'utf8');
+  const privateKeyPath = path.join(keyDir, 'jwt_private.pem');
+  const publicKeyPath = path.join(keyDir, 'jwt_public.pem');
+  const hasPrivateFile = fs.existsSync(privateKeyPath);
+  const hasPublicFile = fs.existsSync(publicKeyPath);
+  if (hasPrivateFile !== hasPublicFile) {
+    log.error(
+      `[FATAL] keys/ contains only one half of the RS256 pair (private=${hasPrivateFile}, public=${hasPublicFile}) — ` +
+      'refusing the silent RS256→HS256 downgrade. Provide both jwt_private.pem and jwt_public.pem, or neither.',
+    );
+    process.exit(1);
   }
-  if (!process.env.JWT_PUBLIC_KEY && fs.existsSync(path.join(keyDir, 'jwt_public.pem'))) {
-    process.env.JWT_PUBLIC_KEY = fs.readFileSync(path.join(keyDir, 'jwt_public.pem'), 'utf8');
+  if (!process.env.JWT_PRIVATE_KEY && hasPrivateFile) {
+    process.env.JWT_PRIVATE_KEY = fs.readFileSync(privateKeyPath, 'utf8');
   }
-} catch { /* ignore */ }
+  if (!process.env.JWT_PUBLIC_KEY && hasPublicFile) {
+    process.env.JWT_PUBLIC_KEY = fs.readFileSync(publicKeyPath, 'utf8');
+  }
+} catch (err) {
+  log.error({ err }, '[FATAL] Failed to read RS256 keys from keys/ — refusing to fall back to the dev signing secret. Fix or remove the unreadable key file.');
+  process.exit(1);
+}
 
 const app = express();
 
@@ -460,6 +475,17 @@ function journalSafeParameters(parameters: Record<string, unknown> | undefined):
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+// D-01 write-through: every in-place session mutation (seats, faults, host
+// seat, journal appends) used to live only in process memory — the durable
+// Redis/PG copy stayed the empty creation snapshot, so other instances never
+// saw seats or faults and their journal reads 403'd. journalRoomEvent funnels
+// 9 of the 11 mutation sites, so re-invoking the store's set() here (plus the
+// two non-journal paths below) re-persists through serializeSession → Redis
+// (24h TTL) → PG upsert after each mutation.
+function persistSession(session: RoomSession): void {
+  activeSessions.set(session.roomId, session);
+}
+
 /** Record an event in the room's session journal and reseal the hash chain.
  *  Never throws into the caller: a journaling failure must not fail the
  *  command that produced the event. When the event cap is reached the entry
@@ -480,6 +506,7 @@ function journalRoomEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | '
     session.journal.chainHead = createHash('sha256')
       .update(journalEntryCanonical(entry, 'event', session.journal.chainHead))
       .digest('hex');
+    persistSession(session); // D-01: re-persist the mutated session
   } catch {
     log.warn({ roomId: session.roomId }, 'journal write failed (chain not advanced)');
   }
@@ -2093,73 +2120,19 @@ app.get('/api/aar/:id', (req, res) => {
 // valid. ENH-10: the constants below are single-sourced from
 // src/shared/scenarioSchema.ts — the same file the web loader composes from,
 // so a schema change on one side without the other is a compile error.
-/** ENH-04: returns path-qualified schema errors for one raw scenario YAML. */
+/** ENH-04: returns path-qualified schema errors for one raw scenario YAML.
+ *  D-26: the ~65-line rule body that used to duplicate the web loader's
+ *  validation lives in validateScenarioDocument (shared) — this keeps only the
+ *  YAML parse, so a rule change on one side without the other is a compile
+ *  error for real. */
 function validateScenarioPack(rawYaml: string): string[] {
-  const errors: string[] = [];
   let raw: unknown;
   try {
     raw = parseYaml(rawYaml);
   } catch (e) {
     return [`yaml parse error: ${e instanceof Error ? e.message : String(e)}`];
   }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return ['/: scenario document must be a mapping'];
-  }
-  const doc = raw as Record<string, unknown>;
-  for (const key of PACK_SCHEMA_REQUIRED) {
-    if (doc[key] === undefined) errors.push(`/${key}: required field missing`);
-  }
-  if (errors.length) return errors;
-
-  if (!PACK_SCENARIO_ID_PATTERN.test(String(doc['scenario_id']))) {
-    errors.push(PACK_SCENARIO_ID_HINT);
-  }
-  if (!PACK_SCHEMA_DIFFICULTIES.includes(String(doc['difficulty']) as never)) {
-    errors.push(`/difficulty: "${String(doc['difficulty'])}" not in ${PACK_SCHEMA_DIFFICULTIES.join('|')}`);
-  }
-  if (!PACK_SCHEMA_SUBSYSTEMS.includes(String(doc['subsystem']).toLowerCase() as never)) {
-    errors.push(`/subsystem: "${String(doc['subsystem'])}" not in ${PACK_SCHEMA_SUBSYSTEMS.join('|')}`);
-  }
-  const trigger = Number(doc['trigger_time_s']);
-  if (!Number.isFinite(trigger) || trigger < 0) {
-    errors.push('/trigger_time_s: must be a non-negative number');
-  }
-  const inject = doc['inject'];
-  if (typeof inject !== 'object' || inject === null || Array.isArray(inject)) {
-    errors.push('/inject: must be a mapping');
-  } else if (typeof (inject as Record<string, unknown>)['fault_type'] !== 'string' || String((inject as Record<string, unknown>)['fault_type']).trim() === '') {
-    errors.push('/inject/fault_type: required non-empty string');
-  }
-  const steps = doc['steps'];
-  if (!Array.isArray(steps) || steps.length === 0) {
-    errors.push('/steps: must be a non-empty array');
-  } else {
-    const seen = new Set<string>();
-    steps.forEach((step, i) => {
-      const p = `/steps/${i}`;
-      if (typeof step !== 'object' || step === null || Array.isArray(step)) {
-        errors.push(`${p}: must be a mapping`);
-        return;
-      }
-      const s = step as Record<string, unknown>;
-      for (const key of PACK_STEP_REQUIRED) {
-        if (s[key] === undefined) errors.push(`${p}/${key}: required field missing`);
-      }
-      const sid = String(s['id']);
-      if (sid.trim() === '') errors.push(`${p}/id: required non-empty string`);
-      else if (seen.has(sid)) errors.push(`${p}/id: duplicate step id "${sid}"`);
-      else seen.add(sid);
-      if (s['phase'] !== undefined && !PACK_SCHEMA_PHASES.includes(String(s['phase']) as never)) {
-        errors.push(`${p}/phase: "${String(s['phase'])}" not in ${PACK_SCHEMA_PHASES.join('|')}`);
-      }
-      const limit = Number(s['time_limit_s']);
-      if (!Number.isFinite(limit) || limit <= 0) errors.push(`${p}/time_limit_s: must be a positive number`);
-    });
-  }
-  if (!Array.isArray(doc['success_criteria']) || (doc['success_criteria'] as unknown[]).length === 0) {
-    errors.push('/success_criteria: must be a non-empty array');
-  }
-  return errors;
+  return validateScenarioDocument(raw);
 }
 
 /** GET /api/scenarios/packs — list every persisted pack with validation status.
@@ -2234,17 +2207,18 @@ app.delete('/api/scenarios/packs/:id', (req, res) => {
   // ANY pack. Now an instructor may only delete a pack they published
   // (createdBy === claims.operatorId). Packs persisted out-of-band with no
   // owner sidecar remain deletable by any instructor for backward compat.
-  getScenarioPackOwnership(safeId)
-    .then(({ exists, createdBy }) => {
-      if (!exists) return res.status(404).json({ error: `Scenario pack ${safeId} not found` });
-      if (createdBy && createdBy !== claims.operatorId) {
+  // D-49: atomic queued delete — the ownership read and the unlink run inside
+  // ONE persistence-queue entry (deleteScenarioPackAsOwner), so a concurrent
+  // pack write cannot swap the file between the authorization check and the
+  // delete (the old getOwnership→delete chain was two queue entries).
+  deleteScenarioPackAsOwner(safeId, claims.operatorId)
+    .then((result) => {
+      if (result.outcome === 'not-found') return res.status(404).json({ error: `Scenario pack ${safeId} not found` });
+      if (result.outcome === 'forbidden') {
         return res.status(403).json({ error: 'Only the publishing instructor may delete this scenario pack' });
       }
-      return deleteScenarioPack(safeId).then((removed) => {
-        if (!removed) return res.status(404).json({ error: `Scenario pack ${safeId} not found` });
-        log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Deleted ${safeId}`);
-        res.status(204).end();
-      });
+      log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Deleted ${safeId}`);
+      res.status(204).end();
     })
     .catch((err: unknown) => {
       log.error({ err, id: safeId }, '[ScenarioPack] Failed to delete');
@@ -2425,6 +2399,7 @@ io.on('connection', (socket) => {
           log.info({ roomId: prevRoomId, rejoinRoomId: roomId }, `[Room GC] Deleted empty room ${prevRoomId} (socket re-joined ${roomId})`);
         } else {
           io.to(prevRoomId).emit('session_state_update', roomSessionBroadcast(prevSession));
+          persistSession(prevSession); // D-01: seat detach mutated the previous room's session
         }
       }
     }
@@ -2691,6 +2666,7 @@ io.on('connection', (socket) => {
           .update(journalEntryCanonical(sample, 'mirror', session.journal.chainHead))
           .digest('hex');
       }
+      persistSession(session); // D-01: mirror samples + sample clock mutate the session
     }
   });
 

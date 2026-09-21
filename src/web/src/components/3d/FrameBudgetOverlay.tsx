@@ -1,22 +1,32 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 
 /**
- * ENH-02: dev-only frame-budget probe + HUD chip — the objective measurement
+ * ENH-02: opt-in frame-budget probe + HUD chip — the objective measurement
  * the 3D layer never had (the same invisibility that let satellite.glb
  * silently regress 552 KB → 1.24 MB).
  *
  * Split in two parts because of the R3F reconciler boundary:
  *   - `FrameBudgetProbe`  — inside <Canvas>, samples per-frame costs in
  *     useFrame and publishes them (window.__orbitdeckPerf for tests/CI +
- *     throttled onStats callback). Renders null (R3F children are three
- *     objects, not DOM).
+ *     the module-level stats store below). Renders null (R3F children are
+ *     three objects, not DOM).
  *   - `FrameBudgetChip`   — a DOM overlay OUTSIDE the canvas, sibling of the
- *     canvas in the viewer layout.
+ *     canvas in the viewer layout. It SUBSCRIBES to the store itself
+ *     (self-subscribing leaf, same pattern as HotspotPins/RwStatusBar).
  *
- * Enablement: always in dev builds; in prod only with `?perf=1` (demo-day
- * diagnosis). When disabled the probe component short-circuits its useFrame
- * body and the chip renders nothing.
+ * D-34 fix: the probe only mounts when the overlay is actually shown (see
+ * `isPerfOverlayEnabled()` at the CanvasStage call site), and the 2 Hz stats
+ * stream travels through the tiny store below instead of viewer React state —
+ * the top-level viewer never re-renders for frame-budget updates, so the
+ * overlay can no longer distort the very budget it measures.
+ *
+ * Enablement (D-34): EXPLICIT opt-in via `?perf=1` in every build, dev
+ * included. The probe used to mount unconditionally in dev, taxing every
+ * dev session with a 2 Hz stats stream; it now stays OFF unless the URL
+ * carries `?perf=1` — the same opt-in the e2e perf gate already navigates
+ * with, and the same query-param convention the `?quality=` overrides use.
+ * When disabled neither the probe nor the chip is mounted/rendered.
  *
  * Metrics (rolling 300-frame window, recomputed at 2 Hz):
  *   - frame time p50 / p95 / max (ms) from rAF deltas
@@ -48,13 +58,50 @@ declare global {
 const WINDOW_SIZE = 300; // ~5 s of frames at 60 fps
 const RECOMPUTE_EVERY_MS = 500;
 
+/**
+ * D-34: the perf overlay is behind an EXPLICIT opt-in (`?perf=1`) in ALL
+ * builds. Dev sessions no longer pay a useFrame probe + 2 Hz stats stream
+ * by default. (Also avoids touching `import.meta.env.DEV` here, so the
+ * function stays testable under vitest/jsdom.)
+ */
 export function isPerfOverlayEnabled(): boolean {
-  return import.meta.env.DEV || new URLSearchParams(window.location.search).has('perf');
+  return new URLSearchParams(window.location.search).has('perf');
 }
 
-/** Inside-Canvas sampler. Renders null; publishes stats via callback + window. */
-export const FrameBudgetProbe: React.FC<{ onStats: (s: FrameBudgetStats) => void }> = ({ onStats }) => {
-  const enabled = useRef(isPerfOverlayEnabled());
+/* ------------------------------------------------------------------ *
+ * Tiny external store (D-34): probe writes at 2 Hz, chip subscribes.
+ * Lives OUTSIDE the React tree so neither the viewer nor CanvasStage
+ * ever re-renders because of frame-stats updates.
+ * ------------------------------------------------------------------ */
+let latestStats: FrameBudgetStats | null = null;
+const statsListeners = new Set<() => void>();
+
+/** Publish a fresh sample (or `null` to clear, e.g. on probe unmount). */
+export function publishFrameStats(stats: FrameBudgetStats | null): void {
+  latestStats = stats;
+  statsListeners.forEach((notify) => notify());
+}
+
+/** Subscribe the chip (or a test) to the probe stream. */
+export function subscribeFrameStats(listener: () => void): () => void {
+  statsListeners.add(listener);
+  return () => {
+    statsListeners.delete(listener);
+  };
+}
+
+/** Current snapshot for useSyncExternalStore (referentially stable). */
+export function getFrameStatsSnapshot(): FrameBudgetStats | null {
+  return latestStats;
+}
+
+/**
+ * Inside-Canvas sampler. Renders null; publishes stats to the window global
+ * + the store above. Only mounted when `isPerfOverlayEnabled()` is true
+ * (D-34: explicit opt-in), so sessions that did not opt in — dev included —
+ * never pay a useFrame subscription at all.
+ */
+export const FrameBudgetProbe: React.FC = () => {
   const { gl } = useThree();
 
   const framesRef = useRef<number[]>([]);
@@ -75,11 +122,11 @@ export const FrameBudgetProbe: React.FC<{ onStats: (s: FrameBudgetStats) => void
     return () => {
       window.removeEventListener('orbitdeck:perf-reset', reset);
       delete window.__orbitdeckPerf;
+      publishFrameStats(null);
     };
   }, []);
 
   useFrame(() => {
-    if (!enabled.current) return;
     const now = performance.now();
     if (lastFrameEndRef.current !== null) {
       framesRef.current.push(now - lastFrameEndRef.current);
@@ -113,18 +160,22 @@ export const FrameBudgetProbe: React.FC<{ onStats: (s: FrameBudgetStats) => void
     };
 
     window.__orbitdeckPerf = stats;
-    onStats(stats);
+    publishFrameStats(stats);
   });
 
   return null;
 };
 
-/** DOM chip rendered OUTSIDE the canvas (viewer overlay layer). */
+/**
+ * DOM chip rendered OUTSIDE the canvas (viewer overlay layer). Self-
+ * subscribing (D-34): it re-renders itself at 2 Hz while the viewer parent
+ * stays render-free.
+ */
 export const FrameBudgetChip: React.FC<{
-  stats: FrameBudgetStats | null;
   qualityLabel: string;
   tier: number;
-}> = ({ stats, qualityLabel, tier }) => {
+}> = ({ qualityLabel, tier }) => {
+  const stats = useSyncExternalStore(subscribeFrameStats, getFrameStatsSnapshot);
   if (!isPerfOverlayEnabled() || !stats) return null;
 
   const fpsColor =

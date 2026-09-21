@@ -159,6 +159,9 @@ export const SatelliteModel = React.memo(function SatelliteModel({
   const xrayBoostRef = useRef(1);
 
   // Report 1: Tetrahedral aluminum mount frame vertices (centroid ~[0.56, 0, 0])
+  // D-31: these are BUS-ABSOLUTE — each is exactly one wheel group's mount
+  // position — so the frame mesh that consumes them must be mounted at the bus
+  // root (see the RW_TetrahedralFrame sibling group), never inside a wheel.
   // Report 1: Solar Array Sun-Tracking refs
   const solarArrayPortRef = useRef<THREE.Group>(null);
   const solarArrayStarboardRef = useRef<THREE.Group>(null);
@@ -653,9 +656,19 @@ export const SatelliteModel = React.memo(function SatelliteModel({
               <meshStandardMaterial color={COLOR_SKY_BLUE} metalness={0.9} roughness={0.1} />
             </mesh>
           </mesh>
+        </group>
 
-          {/* Report 1: Tetrahedral aluminum mount frame connecting the 4 reaction wheels.
-              B-07 fix: transforms precomputed in tetraFrameEdges useMemo — no per-render allocation. */}
+        {/* Report 1 / D-31: Tetrahedral aluminum mount frame connecting the 4
+            reaction wheels. Its edge endpoints (`tetraFrameVertices`) are
+            authored in BUS-ABSOLUTE coordinates — they ARE the four wheel
+            positions above. It used to be mounted INSIDE RW-4's group, so it
+            inherited that group's [0.56,-0.2,-0.4] offset and its 45°/45°
+            rotation and connected nothing. It is now a sibling of the wheel
+            groups, under the untransformed ReactionWheelBay root, so the
+            authored coordinates apply unchanged.
+            B-07 fix: transforms precomputed in tetraFrameEdges useMemo — no
+            per-render allocation. */}
+        <group name="RW_TetrahedralFrame">
           {tetraFrameEdges.map((edge, idx) => (
             <mesh
               key={`tetra-edge-${idx}`}

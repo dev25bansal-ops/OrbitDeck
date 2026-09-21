@@ -15,6 +15,12 @@
  * followers render mirrored snapshots through the SAME store ingest path as
  * local physics (single render path — ENH-01). Non-host seats never apply
  * physics locally (single-writer).
+ *
+ * D-43: dialog chrome (role="dialog", aria-modal, accessible name, focus
+ * trap, Escape) comes from the shared <Modal> primitive that ModalSlot wraps
+ * around this component — this file owns its visual overlay root only. It
+ * previously had NO overlay root and rendered as an in-flow strip at the
+ * page bottom instead of a centered dialog.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert } from 'lucide-react';
@@ -185,7 +191,9 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   };
 
   return (
-    <div className="p-6 flex-1 overflow-y-auto space-y-4 bg-slate-50/50 text-slate-700">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="bg-slate-50 text-slate-700 border border-slate-300 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
+        <div className="p-6 space-y-4">
       {/* status row */}
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-2">
@@ -381,6 +389,8 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
           </button>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 };

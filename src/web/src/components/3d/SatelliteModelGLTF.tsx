@@ -90,6 +90,52 @@ export function isRw4Node(name: string): boolean {
   return /RW[_\-# ]?4(?!\d)/i.test(name);
 }
 
+/**
+ * D-30: the W102a dish sway must drive the antenna REFLECTOR, not one of the
+ * ~20 nodes the old `/DISH/i` test also matched. In the shipped asset the
+ * reflector is the contract node `DISH` (mesh "Cone", material DISH_MESH) and
+ * the antenna sub-assembly sits as FLAT siblings in the scene graph, so the
+ * regex picked whichever DISH-* node was traversed LAST — `DISH_TRIPOD_FOOT_240`
+ * (a floor pad) — because the tripods are the final DISH-* nodes in the file.
+ *
+ * Preference list, most canonical first. Index 0 is the node name pinned by
+ * `tests/unit/gltfPipeline.test.ts`; the rest are the export-pipeline variants
+ * seen elsewhere in this contract (Blender `.001` suffixes, `Parent/Child`
+ * paths). Deliberately EXCLUDES every `DISH_*` sub-part name.
+ */
+export const DISH_REFLECTOR_NODE_NAMES = [
+  'DISH',
+  'DISH_REFLECTOR',
+  'DISH_MAIN',
+  'DISH_ANTENNA',
+  'ANTENNA_DISH',
+  'SBAND_DISH',
+] as const;
+
+/**
+ * Preference rank of a node name for the dish reflector, or -1 when the node
+ * is not the reflector. Matching is on whole name segments (`DISH`, or the
+ * `DISH` segment of `Bus/DISH` / `DISH.001`) — never a substring, so
+ * DISH_FEED_STRUT / DISH_FEED_HORN / DISH_GIMBAL / DISH_TRIPOD_* / DISH_RIM /
+ * DISH_SUBREFLECTOR all return -1.
+ */
+export function dishReflectorNodeRank(name: string): number {
+  if (!name) return -1;
+  let best = -1;
+  for (const segment of name.toUpperCase().split(/[./\\/]+/)) {
+    const trimmed = segment.trim();
+    if (!trimmed) continue;
+    const idx = (DISH_REFLECTOR_NODE_NAMES as readonly string[]).indexOf(trimmed);
+    if (idx >= 0 && (best < 0 || idx < best)) best = idx;
+  }
+  return best;
+}
+
+/** True only for the dish reflector node (see `dishReflectorNodeRank`). */
+export function isDishReflectorNode(name: string): boolean {
+  return dishReflectorNodeRank(name) >= 0;
+}
+
 /** BUG-01 fix: GLTF node/material discoveries from the `prepared` traversal.
  *  Render-scoped values carried on the memo result (useFrame reads them via
  *  its re-registered closure) — replaces the ~16 refs previously written
@@ -114,6 +160,8 @@ interface GltfParts {
   beaconMat: THREE.MeshStandardMaterial | null;
   busMat: THREE.MeshStandardMaterial | null;
   radiatorMat: THREE.MeshStandardMaterial | null;
+  /** D-30: the antenna REFLECTOR node (`DISH`), resolved by
+   *  `dishReflectorNodeRank` — not by traversal order. */
   dishMesh: THREE.Object3D | null;
 }
 
@@ -183,6 +231,10 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       dishMesh: null,
     };
 
+    // D-30: best (lowest) reflector rank seen so far. The reflector is chosen
+    // by preference rank, never by which candidate the traversal reached last.
+    let dishReflectorRank = Number.POSITIVE_INFINITY;
+
     root.traverse((obj: THREE.Object3D) => {
       const name = obj.name;
 
@@ -190,8 +242,12 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
         parts.solarPort = obj;
       } else if (/SOLAR_ARRAY_STARBOARD/i.test(name)) {
         parts.solarStarboard = obj;
-      } else if (/DISH/i.test(name) || name === 'DISH') {
-        parts.dishMesh = obj;
+      } else {
+        const rank = dishReflectorNodeRank(name);
+        if (rank >= 0 && rank < dishReflectorRank) {
+          dishReflectorRank = rank;
+          parts.dishMesh = obj;
+        }
       }
 
       if (name === 'RW_1') parts.rw1Mesh = obj;
@@ -436,7 +492,8 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       }
     }
 
-    // 8. S-Band Dish Lissajous Sway (W102a)
+    // 8. S-Band Dish Lissajous Sway (W102a) — D-30: `prepared.dishMesh` is the
+    //    reflector node, resolved by name rank (see dishReflectorNodeRank).
     const dish = prepared.dishMesh;
     if (dish && s.rf.carrierLock) {
       dishPhaseRef.current += delta * DISH_SWAY_FREQ_HZ * Math.PI * 2;

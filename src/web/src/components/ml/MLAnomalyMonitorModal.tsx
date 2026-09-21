@@ -194,6 +194,14 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
     const interval = setInterval(async () => {
       if (cancelled || busyRef.current) return;
       const s = stateRef.current;
+      // D-44 remainder: solarArrays is a runtime-variable array, so `solarArrays[0].powerWatts`
+      // threw inside this async 400 ms callback (an unhandled rejection that lost the whole
+      // detection tick) whenever the array was momentarily empty. Same `?.` idiom used for the
+      // other vector members. Feeding a fabricated 0 W into the EPS model would mis-detect, so
+      // skip this tick cleanly and let the next one run once telemetry is populated — no
+      // catch-all, nothing swallowed.
+      const array1PowerW = s.solarArrays[0]?.powerWatts;
+      if (array1PowerW === undefined) return;
       busyRef.current = true;
       try {
         // PERF-02: ALL subsystem vectors of this detection tick in ONE worker RPC
@@ -216,7 +224,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
           cell2 ? cell2.voltageV : 4.12,
           cell2 ? cell2.temperatureC : 21.8,
           s.battery.stateOfChargePct,
-          s.solarArrays[0].powerWatts
+          array1PowerW
         ];
         const thermalVector = [
           s.thermalNodes[0]?.temperatureC || 28.5,

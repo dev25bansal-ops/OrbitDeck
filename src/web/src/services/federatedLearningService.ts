@@ -110,14 +110,31 @@ function gaussianNoise(sigma: number): number {
   return z * sigma;
 }
 
+// D-47 part 3: the client id is a per-session (memory-only) pseudonym. The
+// previous implementation persisted `orbitdeck_federated_client_id` in
+// localStorage — a permanent identifier surviving across sessions and browser
+// profiles, written with no disclosure or consent surface anywhere in the
+// product. A stable id is NOT functionally required: it only labels this
+// session's own weight deltas, nothing server-side keys off it, and round
+// accounting identifies participants by the operatorId from their seat token,
+// not by this id. So the id is regenerated per page load and never stored.
+// The legacy key, if a pre-fix build wrote one, is removed best-effort on
+// every service construction (idempotent), and never re-written.
+const LEGACY_CLIENT_ID_KEY = 'orbitdeck_federated_client_id';
+let sessionClientId: string | null = null;
+
 function getClientId(): string {
-  const key = 'orbitdeck_federated_client_id';
-  let id = localStorage.getItem(key);
-  if (!id) {
-    id = `client_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    localStorage.setItem(key, id);
+  // Best-effort AND idempotent: remove the id persisted by pre-fix builds.
+  // Repeated no-ops are cheap and also catch a key restored mid-session.
+  try {
+    localStorage.removeItem(LEGACY_CLIENT_ID_KEY);
+  } catch {
+    // Storage unavailable or blocked — the id is memory-only either way.
   }
-  return id;
+  if (!sessionClientId) {
+    sessionClientId = `client_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+  return sessionClientId;
 }
 
 export class FederatedLearningService {

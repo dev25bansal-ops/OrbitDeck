@@ -5,7 +5,13 @@
  * network, no twin.
  */
 import { describe, it, expect } from 'vitest';
-import { validateScenarioAgainstSchema, compileScenario } from './loader';
+import { parse } from 'yaml';
+import {
+  validateScenarioAgainstSchema,
+  compileScenario,
+  LOADER_DIAGNOSTICS_CAP,
+  loaderDiagnostics,
+} from './loader';
 
 const VALID_DOC = {
   scenario_id: 'SCN-ADCS-99',
@@ -174,5 +180,74 @@ success_criteria:
   it('returns null when the fault_type is unsupported', () => {
     const unsupported = yaml.replace('RW2_BEARING_DEGRADATION', 'NOT_A_REAL_FAULT');
     expect(compileScenario(unsupported, 'unsupported.yaml')).toBeNull();
+  });
+});
+
+describe('D-27: schema intensity bounds are enforced by the loader validator', () => {
+  const yaml = `
+scenario_id: SCN-ADCS-88
+code: ADCS-INT-88
+title: Intensity Bound Test
+subsystem: adcs
+difficulty: Standard
+summary: Exercises the inject.intensity bound.
+historical_analog: FOD-ADCS-01
+trigger_time_s: 60
+inject:
+  fault_type: RW2_BEARING_DEGRADATION
+  intensity: 99
+steps:
+  - id: s1
+    phase: detect
+    label: Detect
+    description: See it
+    action_required: Ack
+    consequences_if_skipped: Bad
+    time_limit_s: 30
+success_criteria:
+  - Nominal
+`;
+
+  it('rejects an out-of-range inject.intensity that used to pass and be clamped', () => {
+    const errors = validateScenarioAgainstSchema({
+      ...VALID_DOC,
+      inject: { fault_type: 'RW2_BEARING_DEGRADATION', intensity: 99 },
+    });
+    expect(errors.some((e) => e.includes('/inject/intensity'))).toBe(true);
+  });
+
+  it('rejects an out-of-range inject.parameters.intensity (the fallback path)', () => {
+    const errors = validateScenarioAgainstSchema({
+      ...VALID_DOC,
+      inject: { fault_type: 'RW2_BEARING_DEGRADATION', parameters: { intensity: 0.001 } },
+    });
+    expect(errors.some((e) => e.includes('/inject/parameters/intensity'))).toBe(true);
+  });
+
+  it('accepts intensity at the exact schema bounds [0.1, 2]', () => {
+    for (const intensity of [0.1, 2]) {
+      expect(
+        validateScenarioAgainstSchema({
+          ...VALID_DOC,
+          inject: { fault_type: 'RW2_BEARING_DEGRADATION', intensity },
+        }),
+      ).toEqual([]);
+    }
+  });
+
+  it('compileScenario rejects a document whose intensity is out of range', () => {
+    expect(compileScenario(yaml, 'intensity-99.yaml')).toBeNull();
+  });
+});
+
+describe('D-47: bounded loader diagnostics ring', () => {
+  it('caps loaderDiagnostics at LOADER_DIAGNOSTICS_CAP and drops the oldest entries', () => {
+    for (let i = 0; i < LOADER_DIAGNOSTICS_CAP + 3; i++) {
+      expect(compileScenario('scenario_id: [unclosed\n', `ring-${i}.yaml`)).toBeNull();
+    }
+    expect(loaderDiagnostics.length).toBe(LOADER_DIAGNOSTICS_CAP);
+    const sources = loaderDiagnostics.map((d) => d.source);
+    expect(sources).toContain(`ring-${LOADER_DIAGNOSTICS_CAP + 2}.yaml`);
+    expect(sources).not.toContain('ring-0.yaml');
   });
 });

@@ -4,6 +4,9 @@ import {
   isRw2Node,
   isRw3Node,
   isRw4Node,
+  dishReflectorNodeRank,
+  isDishReflectorNode,
+  DISH_REFLECTOR_NODE_NAMES,
 } from '../../src/components/3d/SatelliteModelGLTF';
 
 /**
@@ -49,6 +52,68 @@ describe('W104 glTF node-name contract', () => {
     expect(isRw4Node('RW_2')).toBe(false);
     expect(isRw4Node('RW_3')).toBe(false);
     expect(isRw4Node('RW_40')).toBe(false);
+  });
+});
+
+/**
+ * D-30: the W102a dish sway must drive the antenna REFLECTOR node only.
+ * These pin the exact-name matching contract — `/DISH/i` historically
+ * over-matched DISH_FEED_STRUT, DISH_FEED_HORN, DISH_GIMBAL,
+ * DISH_TRIPOD_* & every other DISH_* sub-part, so the sway rotated
+ * whichever sibling the traversal reached last instead of the reflector.
+ */
+describe('D-30 DISH reflector node-name contract', () => {
+  it('matches the reflector node DISH exactly (rank 0, the shipped asset node)', () => {
+    expect(dishReflectorNodeRank('DISH')).toBe(0);
+    expect(isDishReflectorNode('DISH')).toBe(true);
+    expect(DISH_REFLECTOR_NODE_NAMES[0]).toBe('DISH');
+  });
+
+  it('matches the DISH segment of hierarchy paths and Blender .001 suffixes, not substrings', () => {
+    expect(dishReflectorNodeRank('Bus/DISH')).toBe(0);
+    expect(dishReflectorNodeRank('DISH.001')).toBe(0);
+    expect(dishReflectorNodeRank('dish')).toBe(0); // case-insensitive
+    expect(dishReflectorNodeRank('SBAND_DISH')).toBeGreaterThanOrEqual(0);
+  });
+
+  it('rejects every DISH_* sub-part name present in the shipped satellite.glb', () => {
+    for (const name of [
+      'DISH_FEED_STRUT',
+      'DISH_FEED_HORN',
+      'DISH_GIMBAL',
+      'DISH_GIMBAL_AZ_DRIVE',
+      'DISH_HOOP_1',
+      'DISH_HOOP_2',
+      'DISH_HUB',
+      'DISH_MESH',
+      'DISH_RF_CABLE_1',
+      'DISH_RF_CABLE_5',
+      'DISH_RIB_1',
+      'DISH_RIB_8',
+      'DISH_RIM',
+      'DISH_SUBREFLECTOR',
+      'DISH_TRIPOD_0',
+      'DISH_TRIPOD_120',
+      'DISH_TRIPOD_240',
+      'DISH_TRIPOD_FOOT_0',
+      'DISH_TRIPOD_FOOT_120',
+      'DISH_TRIPOD_FOOT_240',
+      'DISH_WAVEGUIDE',
+    ]) {
+      expect(dishReflectorNodeRank(name), name).toBe(-1);
+      expect(isDishReflectorNode(name), name).toBe(false);
+    }
+  });
+
+  it('never matches plain substrings embedded in a single name segment', () => {
+    expect(dishReflectorNodeRank('MY_DISH_FEED_STRUT')).toBe(-1);
+    expect(dishReflectorNodeRank('XL_DISH_TRIPOD_FOOT_240_A')).toBe(-1);
+    expect(dishReflectorNodeRank('DISH_FEED_STRUT/DISH')).toBe(0); // last segment IS the reflector
+  });
+
+  it('rejects empty names', () => {
+    expect(dishReflectorNodeRank('')).toBe(-1);
+    expect(dishReflectorNodeRank('   ')).toBe(-1);
   });
 });
 

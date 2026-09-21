@@ -13,7 +13,7 @@ import { useTwinStateRef, useTwinOrbitStatic, useTwinRw2Telemetry, useTwinViewer
 import { getChannel } from '../../data/channelCatalog';
 import { GpuContext, QualityContext, GpuProbe, GpuCaps } from './ViewerContext';
 import { resolveQualityTier, ResolvedQuality } from './qualityTiers';
-import { FrameBudgetProbe, FrameBudgetChip, FrameBudgetStats } from './FrameBudgetOverlay';
+import { FrameBudgetProbe, FrameBudgetChip, isPerfOverlayEnabled } from './FrameBudgetOverlay';
 import { OrbitalMotionRig, FrameMode } from './OrbitalMotionRig';
 import RealisticSpaceEnvironment from './RealisticSpaceEnvironment';
 import GroundStationCones from './GroundStationCones';
@@ -257,8 +257,6 @@ const CanvasStage: React.FC<{
   gpu: GpuCaps | null;
   /** ENH-02: resolved quality tier (null until the GPU probe fires). */
   quality: ResolvedQuality | null;
-  /** ENH-02: frame-budget probe stream (2 Hz). */
-  onFrameStats: (s: FrameBudgetStats) => void;
   onProbe: (caps: GpuCaps) => void;
   /** LIVE store ref — canvas children read `.current` inside useFrame, so
    *  10 Hz telemetry never triggers a React render in this subtree. */
@@ -277,7 +275,7 @@ const CanvasStage: React.FC<{
    *  case but nothing ever listened for the event). */
   onContextLost: () => void;
 }> = React.memo(function CanvasStage({
-  orbitStatic, frameMode, timeCompression, followSatellite, shadingMode, showVectors, gpu, quality, onFrameStats, onProbe, stateRef, onSelectComponent, controlsRef, satelliteWorldPosRef, earthSpinRef, onOrbitStart, onContextLost,
+  orbitStatic, frameMode, timeCompression, followSatellite, shadingMode, showVectors, gpu, quality, onProbe, stateRef, onSelectComponent, controlsRef, satelliteWorldPosRef, earthSpinRef, onOrbitStart, onContextLost,
 }) {
   // AUDIT FIX: `alpha` defaulted true → the opaque scene composited against
   // the page for nothing; stencil is unused. Both off is a free win. The
@@ -301,7 +299,10 @@ const CanvasStage: React.FC<{
         }}
       >
         <GpuProbe onProbe={onProbe} />
-        <FrameBudgetProbe onStats={onFrameStats} />
+        {/* D-34: explicit opt-in (`?perf=1`) — the probe is NOT mounted in
+            dev by default; when it is, its 2 Hz stream goes to the external
+            store, never into viewer React state. */}
+        {isPerfOverlayEnabled() && <FrameBudgetProbe />}
 
         <GpuContext.Provider value={gpu}>
         {/* A16-M1: publish the resolved quality tier so the mesh/environment
@@ -414,7 +415,6 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   // ENH-02: quality tier resolved once the GPU probe fires (probe → tier 0/2,
   // or user override via ?quality= / localStorage).
   const [quality, setQuality] = useState<ResolvedQuality | null>(null);
-  const [frameStats, setFrameStats] = useState<FrameBudgetStats | null>(null);
   // AUDIT FIX: the camera physically STARTS at the 'default' pose, so the
   // highlight must begin there too (was null — the Free chip read dim while
   // describing the live view). Manual grabs clear it via OrbitControls
@@ -723,9 +723,13 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
 
         {/* Three.js R3F WebGL Canvas — memoized stage; 10 Hz data flows via
             stateRef into the useFrame loops, never through React props. */}
-        {/* ENH-02: frame-budget HUD chip (dev builds / ?perf=1 only) — sits
+        {/* ENH-02/D-34: frame-budget HUD chip — mounted only behind the
+            explicit `?perf=1` opt-in, and it self-subscribes to the probe's
+            external store, so the viewer never re-renders for stats. Sits
             above the RW pills row so it never overlaps the status bar. */}
-        <FrameBudgetChip stats={frameStats} qualityLabel={quality?.label ?? 'probing'} tier={quality?.tier ?? -1} />
+        {isPerfOverlayEnabled() && (
+          <FrameBudgetChip qualityLabel={quality?.label ?? 'probing'} tier={quality?.tier ?? -1} />
+        )}
 
         {/* Context lost → unmount the dead canvas, show the honest fallback
             with a one-click restore (fresh mount = fresh GL context). */}
@@ -741,7 +745,6 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             showVectors={showVectors}
             gpu={gpu}
             quality={quality}
-            onFrameStats={setFrameStats}
             onProbe={handleProbe}
             stateRef={stateRef}
             onSelectComponent={onSelectComponent}

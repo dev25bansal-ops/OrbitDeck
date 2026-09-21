@@ -315,7 +315,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
       busyRef.current = false;
       setBusy(false);
     }
-  }, [draft, clock.metSeconds, pushEntry, uplinkAvailable, readOnly, access.label]);
+  }, [draft, clock.metSeconds, pushEntry, uplinkAvailable, readOnly, access.label, vocabulary]);
 
   // A07 MAJOR-5 / NIT-1 — Tab autocomplete as a proper combobox:
   //  * Tab with ZERO matches never preventDefaults: focus escapes the
