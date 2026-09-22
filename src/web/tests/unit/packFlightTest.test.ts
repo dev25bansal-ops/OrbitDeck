@@ -137,6 +137,25 @@ describe('ADV-06 flight-test compiler', () => {
     });
     expect(parseCommandSnippet('TELEMETRY_QUERY_ADCS_SUBSYSTEM(subsystem=ADCS)').isQueryOnly).toBe(true);
   });
+
+  // D-56: the harness used its own lenient parser, so a snippet the checklist
+  // rejects (positional arg on an uplinking command) flew through as a silent
+  // success. Converged on the one parser: the step is unreachable, with the
+  // rejection as the message, and the pack fails honestly.
+  it('a snippet the checklist would reject makes the step unreachable, not silently reachable', () => {
+    const report = flightTestScenario({
+      faultType: 'RW2_BEARING_DEGRADATION',
+      intensity: 1.0,
+      onsetTimeS: 5,
+      steps: [
+        { id: 'malformed-step', phase: 'isolate', commandSnippet: 'ADCS_SWITCH_WHEEL_SPARE(positional)', timeLimitS: 60 },
+      ],
+    }, { missionStartMs: EPOCH, maxSimSeconds: 120 });
+    expect(report.pass).toBe(false);
+    const step = report.steps.find((s) => s.id === 'malformed-step');
+    expect(step?.reachable).toBe(false);
+    expect(step?.message).toMatch(/CMD REJ — Malformed parameter/);
+  });
 });
 
 /**

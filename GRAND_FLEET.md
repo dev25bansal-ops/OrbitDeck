@@ -381,6 +381,26 @@ in the same file) and D-52 (`parseFloat(String(v)) || 0` in the ESA/OPSSAT reade
 a non-numeric field becomes a plausible zero; no twin state feeds from it, so it is
 latent). A 599-line file against a 400-line guideline is noted in the register too.
 
+## Wave 45 (lead-run, 2026-09-22) — D-54 attributed by reverting candidates; D-56 converges the parsers
+
+- **D-54 — CLOSED with the attribution measured, not argued.** Three revert probes
+  against `strip-motion.spec.ts`: the pre-Wave-36 `StripChart` (`402ce9c^`, "start the
+  loop only on a visible observer callback") still travels green once the panel is on
+  screen, so the paint gating was never the fix; `panelRegistry`'s `samples` value is
+  dead code for the live desk (the measured strips render through
+  `ConsoleLayout.tsx:84,152`'s own resolver); emptying **that** resolver turns both spec
+  cases red (`canvases:0`). With Wave 43's ticker probes (App-level hook since baseline;
+  removing the shell hook changes nothing), the effective D-48 fix is `bcd9c2e` —
+  Wave 32's D-39 data path, not Wave 36's gating and not Wave 39's hook.
+- **D-56 — CLOSED.** `packFlightTest.ts` now imports the one
+  `parseCommandSnippet` from `commandConsoleLogic` (a pure module; the worker bundle is
+  unaffected) and records a rejected step as unreachable with the `CMD REJ` message.
+  New harness case pins it; disabling the rejection path turns exactly that case red
+  (1 of 18). The packs are no longer "flight-tested" against a parser the product does
+  not use.
+- Remaining open row on the register: D-55's `perf` half (e2e timing flake no gate
+  observes). Gates: see the Wave 45 entry in the Gates log.
+
 ## Wave 44 (fleet, 1 member + lead, 2026-09-22) — the FDIR recovery path works, and D-36 closes on a measurement
 
 F1 triaged the red e2e declaration D-55 named; the lead took that verdict apart, fixed the
@@ -1324,3 +1344,19 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   and `tests/e2e/` is back to 11 committed specs (`ls` verified). Fix probe:
   disabling the query exemption returns `fdir.spec.ts:72` to red, and the
   pre-existing "REJECTS a token without =" case keeps non-query commands strict.
+- Wave 45 (2026-09-22, lead-run, D-54 attribution / D-56 convergence): app
+  `tsc -b` exit 0 · tests `tsc --noEmit -p tsconfig.tests.json` exit 0 ·
+  `npm run lint` exit 0, **0 errors / 98 warnings** (unchanged) · web serial
+  coverage+json run exit 0 **104 files / 1,894 tests** (baseline 104/1,893 →
+  **+1 harness case**), lines **69.76** / branches **60.69** (down 0.03 / 0.03
+  from Wave 44 — the new unreachable-step branch is honest uncovered territory,
+  floor 68/58 holds) · `npm run build` exit 0 (1.97 s; entry chunk unchanged) ·
+  e2e `fdir.spec.ts` + `strip-motion.spec.ts` exit 0 **5/5 in 31.1 s**. Three
+  revert probes, all restored (`git diff --stat` confirmed only this wave's 3
+  files at close): pre-Wave-36 `StripChart` (`402ce9c^`) still travels; emptying
+  `ConsoleLayout`'s strip resolver turns both spec cases red (the no-data face);
+  `panelRegistry`'s `samples` value is dead code on the live desk. Disabling
+  `packFlightTest`'s new rejection path turns exactly its new case red (1/18),
+  so the convergence is pinned. Server gates not re-run: no file under
+  `src/server` changed. `health.json` untouched by these edits, regenerated
+  anyway to keep `check` honest.

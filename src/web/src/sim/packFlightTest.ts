@@ -83,24 +83,14 @@ export interface FlightTestReport {
   completed: boolean;
 }
 
-/** Parse a command snippet exactly like the checklist does. */
-export function parseCommandSnippet(snippet: string): { name: string; params: Record<string, unknown>; isQueryOnly: boolean } {
-  const match = snippet.match(/^([A-Z0-9_]+)\s*(?:\((.*)\))?$/);
-  if (!match) return { name: snippet.trim(), params: {}, isQueryOnly: false };
-  const name = match[1];
-  const params: Record<string, unknown> = {};
-  if (match[2]) {
-    for (const pair of match[2].split(',')) {
-      const kv = pair.split('=');
-      if (kv.length === 2) {
-        const raw = kv[1].trim();
-        const num = Number(raw);
-        params[kv[0].trim()] = Number.isFinite(num) && raw !== '' ? num : raw;
-      }
-    }
-  }
-  return { name, params, isQueryOnly: name.startsWith('TELEMETRY_QUERY_') };
-}
+// D-56: the flight test used to carry its own lenient copy of this parser (a
+// `kv.length === 2` filter, no `error` field), so the packs were "flight-tested"
+// against a parser the product does not use — a snippet the checklist rejects
+// passed the harness silently, which is how D-55 stayed invisible to unit tests.
+// There is now exactly one parser, and a rejected step is recorded as
+// unreachable instead of silently succeeding.
+import { parseCommandSnippet } from '../components/mcc/commandConsoleLogic';
+export { parseCommandSnippet };
 
 const DEFAULT_TICK_S = 0.1;
 const DEFAULT_MAX_SIM_S = 600;
@@ -174,12 +164,19 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
     const current = steps.find((st, i) => st.executedAt === undefined && (i === 0 || steps[i - 1].executedAt !== undefined));
     if (current && injected && faultManifested) {
       if (current.snippet) {
-        const { name, params, isQueryOnly } = parseCommandSnippet(current.snippet);
-        const res = isQueryOnly
-          ? { success: true, message: 'Read-only diagnostic captured (no uplink)' }
-          : twin.executeCommand(name, params);
-        current.reachable = res.success;
-        current.message = res.message;
+        const parsed = parseCommandSnippet(current.snippet);
+        // D-56: a snippet the checklist would reject is a step the pack's own
+        // harness must report as unreachable — never a silent success.
+        if (parsed.error) {
+          current.reachable = false;
+          current.message = `CMD REJ — ${parsed.error}`;
+        } else {
+          const res = parsed.isQueryOnly
+            ? { success: true, message: 'Read-only diagnostic captured (no uplink)' }
+            : twin.executeCommand(parsed.name, parsed.params);
+          current.reachable = res.success;
+          current.message = res.message;
+        }
       } else {
         // No command snippet = a telemetry-observation step. Its "reachable"
         // property is observability: the fault exists (injected) and the
