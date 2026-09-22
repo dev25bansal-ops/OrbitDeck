@@ -190,4 +190,8 @@ The mitigation is the link-only policy, which keeps live docs from restating
 numbers in the first place, plus the rule that a new measurable claim class means
 a new `CLAIM_PATTERNS` entry **and** a `--self-test` fixture proving it can fail.
 
+## 9 · Wave 47 sweep (2026-09-22) — clean
+
+After the Defect Register closed out (Wave 46), the unscanned-doc frontier was swept by hand so the machine's blind spots could not hide rot: `README.md` carries only policy numbers (the 700 KB bundle budget, the 95 s/165 s AAR baselines), `GRAND_FLEET.md`'s only counts are per-wave historical gates entries with the `Progress: NN/200` lines already declared historical by the Wave 37 reconciliation note, and every vault count claim is dated per-wave gates prose rather than present state — including the old warning here that "GRAND_FLEET.md and the README still carry older totals", which had already been redirected to `health.json`. Verdict: **no live numeric claim outside the `LIVE_DOCS` scan disagrees with the tree**, so the current blind spot is exactly the one D-55 left on the record — `health.json` records e2e declarations but not e2e status — and it closes only when a CI remote exists to upload run results.
+
 Related: [[Codebase Map — Defect Register]], [[Codebase Map — Testing And Gates]] §3 §6.

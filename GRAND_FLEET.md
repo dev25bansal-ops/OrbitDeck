@@ -1392,3 +1392,17 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   datapoint recorded, not a defect: `scenario-authoring:25` timed out with a
   renderer `session closed` in a full run after ~5 h of suites on this 16 GB
   machine; passes in isolation (18.9 s) and inside the final full run.
+
+## Wave 47 (lead-run, 2026-09-22) — doc-accuracy sweep: the unscanned-doc frontier is clean
+
+No code changes; documentation-only closeout after the Defect Register reached zero open rows in
+Wave 46. Swept every number-carrying doc the `--facts` machine deliberately does NOT scan
+(README, GRAND_FLEET header/board, vault codebase-map notes): README holds only policy values
+(700 KB budget, 95 s/165 s AAR baselines), GRAND_FLEET's counts are per-wave historical gates
+entries, and the vault's own "older totals" warning had already been redirected to `health.json`.
+Result recorded as §9 of [[OrbitDeckVault]]'s Doc Accuracy Register: **no live numeric claim
+outside the scan disagrees with the tree**. The single open item remains the one the Defect
+Register already names: e2e *status* is not recorded in `health.json` (declarations only), and
+its closure waits on a CI remote. Gates (documentation-only wave): validator trio
+inventory/`--self-test`/`--facts` all exit 0 — the only gates this wave could affect, since no
+code, test, or manifest file changed.
