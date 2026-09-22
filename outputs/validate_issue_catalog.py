@@ -353,8 +353,8 @@ def check_facts(health_path=HEALTH_PATH, live_docs=LIVE_DOCS, root=REPO_ROOT):
         health = json.loads(Path(health_path).read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
         return [f'health.json unreadable ({exc}) — run node tools/generate_health.cjs']
-    if health.get('schema') != 2:
-        return ['health.json is not the GENERATED schema 2 — regenerate with '
+    if health.get('schema') != 3:
+        return ['health.json is not the GENERATED schema 3 — regenerate with '
                 'tools/generate_health.cjs (old hand-maintained copies are '
                 'exactly what --facts exists to catch)']
     errors = []
@@ -388,7 +388,7 @@ def self_test_facts():
     quotes/link/policy/history forms pass. (Project memory: a regression
     claim needs a measurement that can see the regression.)"""
     health = {
-        'schema': 2,
+        'schema': 3,
         'web': {'tests': 1833, 'testFilesCollected': 101,
                 'artifacts': {'entryChunkBytes': 308863}},
         'server': {'tests': 392, 'testFilesTracked': 32},

@@ -137,6 +137,23 @@ function e2eCounts() {
   return { specFiles: specs.length, testDeclarations: decls };
 }
 
+/** Playwright's own record of the most recent local run; null when none exists. */
+function e2eLastRun() {
+  const lr = p('src', 'web', 'test-results', '.last-run.json');
+  try {
+    const data = JSON.parse(fs.readFileSync(lr, 'utf8'));
+    const failed = Array.isArray(data.failedTests) ? data.failedTests.length : 0;
+    const st = fs.statSync(lr);
+    return {
+      status: failed > 0 ? 'FAIL' : 'PASS',
+      failedTests: failed,
+      at: st.mtime.toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function largestUnder(dirRel, ext) {
   const root = p(...dirRel.split('/'));
   if (!fs.existsSync(root)) return null;
@@ -165,6 +182,7 @@ function generate() {
   const dist = distChunks();
   const cov = coveragePcts();
   const e2e = e2eCounts();
+  const e2eRun = e2eLastRun();
   const tracked = gitLines(['ls-files']);
   const webTestFilesTracked = tracked.filter(
     (f) => f.startsWith('src/web/') && /\.test\.tsx?$/.test(f)).length;
@@ -173,9 +191,9 @@ function generate() {
   let commit = 'unknown';
   try { commit = git(['rev-parse', 'HEAD']).trim(); } catch { /* no git (shouldn't happen) */ }
   return {
-    schema: 2,
+    schema: 3,
     generatedBy: 'tools/generate_health.cjs — NEVER edit by hand; regenerate with `node tools/generate_health.cjs` after the gate runs that refresh outputs/health/',
-    policy: 'Docs may LINK to this file, not quote it. outputs/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6).',
+    policy: 'Docs may LINK to this file, not quote it. outputs/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6). e2e.lastLocalRun mirrors playwright\'s own test-results/.last-run.json and is advisory: it records whatever the most recent local e2e run measured, probe runs included.',
     ts: new Date().toISOString(),
     gitCommit: commit,
     web: {
@@ -196,7 +214,7 @@ function generate() {
       ...server,
       testFilesTracked: serverTestFilesTracked,
     },
-    e2e,
+    e2e: { ...e2e, lastLocalRun: e2eRun },
     repo: {
       trackedFiles: tracked.length,
       serverTsLines: fs.readFileSync(p('src', 'server', 'src', 'server.ts'), 'utf8').split('\n').length,

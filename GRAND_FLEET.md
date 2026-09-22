@@ -1393,6 +1393,18 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   renderer `session closed` in a full run after ~5 h of suites on this 16 GB
   machine; passes in isolation (18.9 s) and inside the final full run.
 
+## Wave 48 (lead-run, 2026-09-22) — the last named gap closes: e2e status is in health.json
+
+- `generate_health.cjs` now reads Playwright's own `test-results/.last-run.json` and records
+  `e2e.lastLocalRun` = { status, failedTests, at } in `health.json` (schema 2 → 3; the policy
+  field states it is advisory — it mirrors whatever the most recent local run measured, probe
+  runs included). Both directions proven before commit: a crafted FAIL file regenerates as
+  `status: "FAIL", failedTests: 3`, and a real full-suite run (17/17, playwright exit 0)
+  regenerates as `status: "PASS", failedTests: 0`. A future `web-e2e` CI job closes the remote
+  half by uploading that same file. This was the single remaining item on both registers;
+  with it, the Defect Register row table is empty and the doc-accuracy machine's blind spot
+  is gone locally.
+
 ## Wave 47 (lead-run, 2026-09-22) — doc-accuracy sweep: the unscanned-doc frontier is clean
 
 No code changes; documentation-only closeout after the Defect Register reached zero open rows in
@@ -1406,3 +1418,15 @@ Register already names: e2e *status* is not recorded in `health.json` (declarati
 its closure waits on a CI remote. Gates (documentation-only wave): validator trio
 inventory/`--self-test`/`--facts` all exit 0 — the only gates this wave could affect, since no
 code, test, or manifest file changed.
+- Wave 48 (2026-09-22, lead-run, e2e-status into health.json): full e2e run
+  `npx playwright test` **17/17, playwright exit 0** (1.2 m) — the honest
+  `lastLocalRun` evidence recorded at regenerate time, not quoted from memory.
+  Sensitivity both directions measured before commit: crafted FAIL
+  `.last-run.json` regenerates health as `e2e.lastLocalRun` `{status:"FAIL",
+  failedTests:3}`, and the real run above regenerates as `{status:"PASS",
+  failedTests:0}`. `generate_health.cjs --check` exit 0 · validator trio
+  inventory/`--self-test`/`--facts` exit 0/0/0 (`--facts` rescans the updated
+  registers). NOT re-run and why: unit suites/coverage, app tsc/build, server
+  gates — no code, unit-test, manifest, or app file changed; only
+  `tools/generate_health.cjs` (leaf tooling exercised directly) plus the two
+  registers and `health.json` were touched.
