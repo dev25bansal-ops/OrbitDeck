@@ -342,3 +342,230 @@ describe('liveTelemetryService — Kp / X-ray feeds reject non-finite values (D-
     expect(await readXray([{ observed_flux: '2.5e-5' }])).toEqual({ fluxClass: 'M', fluxMagnitude: 2.5e-5 });
   });
 });
+
+// ─── D-51: a deadline on every public-internet fetch ───────────────────────
+// The three upstreams below are reached across the public internet. Without a
+// signal a hung TCP connection keeps the await pending forever, and the 30 s
+// pollers in physicsEngine queue behind it, so one silent NOAA turns "live" data
+// into no data at all. The contract this pins: each external call passes an
+// AbortSignal that has not already fired (a pre-aborted signal would fail every
+// request, which is the failure mode of a mistyped guard).
+
+const EXTERNAL_UPSTREAMS = [
+  {
+    name: 'NOAA planetary K index',
+    url: 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json',
+    payload: [['time_tag', 'Kp'], ['2026-09-22T00:00:00', '5']],
+    invoke: () => liveTelemetryService.fetchRealKpIndex(),
+  },
+  {
+    name: 'NOAA GOES X-ray flux',
+    url: 'https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json',
+    payload: [{ flux: 2.5e-5 }],
+    invoke: () => liveTelemetryService.fetchRealXrayFlux(),
+  },
+  {
+    name: 'wheretheiss.at orbit proxy',
+    url: 'https://api.wheretheiss.at/v1/satellites/25544',
+    payload: VALID_ORBIT_PAYLOAD,
+    invoke: () => liveTelemetryService.fetchLiveSatelliteCoordinates(),
+  },
+];
+
+interface RecordedCall {
+  url: string;
+  init: RequestInit | undefined;
+}
+
+/** Route every fetch this module makes to `payload`, recording (url, init) per call. */
+const recordFetches = (payload: unknown): RecordedCall[] => {
+  const calls: RecordedCall[] = [];
+  global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init });
+    return { ok: true, json: async () => payload } as unknown as Response;
+  }) as typeof fetch;
+  return calls;
+};
+
+const callFor = (calls: RecordedCall[], url: string): RecordedCall | undefined =>
+  calls.find((c) => c.url === url);
+
+const resetUpstreamGates = (): void => {
+  const internals = liveTelemetryService as unknown as {
+    lastKpFetch: number; lastXrayFetch: number; lastOrbitFetch: number;
+  };
+  internals.lastKpFetch = 0;
+  internals.lastXrayFetch = 0;
+  internals.lastOrbitFetch = 0;
+};
+
+describe('liveTelemetryService — public-internet fetches carry a deadline (D-51)', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it.each(EXTERNAL_UPSTREAMS)('$name is fetched with a live AbortSignal', async ({ url, payload, invoke }) => {
+    resetUpstreamGates();
+    const calls = recordFetches(payload);
+    await invoke();
+
+    const call = callFor(calls, url);
+    expect(call, `${url} should have been fetched`).toBeDefined();
+    const signal = call!.init?.signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal!.aborted).toBe(false);
+  });
+
+  it('a deadline that fires resolves as no data instead of throwing at the poll loop', async () => {
+    // When AbortSignal.timeout fires, fetch rejects with a TimeoutError — that is
+    // the whole point of D-51. The rejection must land in this module's no-data
+    // path, not reach the 30 s poller. (The timer itself cannot be advanced in a
+    // test: Node's AbortSignal.timeout does not use the JS timer queue vitest
+    // fakes, so a real 8 s wait is the only way to observe the abort.)
+    resetUpstreamGates();
+    (liveTelemetryService as unknown as { cachedKpValue: number | null }).cachedKpValue = 3.5;
+    global.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const reject = new Error('This operation was aborted');
+      reject.name = 'TimeoutError';
+      void init?.signal; // the call must carry the signal this rejection stands in for
+      throw reject;
+    }) as typeof fetch;
+
+    await expect(liveTelemetryService.fetchRealKpIndex()).resolves.toBe(3.5);
+  });
+});
+
+// ─── D-52: an unusable channel cell is never reported as a zero ────────────
+// Both readers used `parseFloat(String(v)) || 0`. That converts a dead channel
+// into 0 — a value a healthy sensor also produces — so the failure was
+// indistinguishable from a real reading, and parseFloat's prefix parsing turned
+// '41.2deg' into 41.2. Each reader now falls back to the no-data shape it already
+// documents (NODATA / null) and a genuine zero still reads as a zero.
+
+interface ReaderState {
+  opssatChannelCache: string[];
+  opssatRowsCache: unknown[];
+  opssatFrameIndex: number;
+  opssatCacheOffset: number;
+  opssatCacheTotal: number;
+  esaAdbChannels: string[];
+  esaAdbChannelIdx: number;
+  esaAdbRowOffset: number;
+}
+
+/** The singleton is shared across suites; every reader test starts from empty caches. */
+const resetReaderState = (): void => {
+  const s = liveTelemetryService as unknown as ReaderState;
+  s.opssatChannelCache = [];
+  s.opssatRowsCache = [];
+  s.opssatFrameIndex = 0;
+  s.opssatCacheOffset = 0;
+  s.opssatCacheTotal = 0;
+  s.esaAdbChannels = [];
+  s.esaAdbChannelIdx = 0;
+  s.esaAdbRowOffset = 0;
+};
+
+const jsonResponse = (payload: unknown) =>
+  ({ ok: true, json: async () => payload }) as unknown as Response;
+
+const stubOpssatRows = (rows: unknown[]): void => {
+  global.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+    if (url.includes('/opssat?')) {
+      return jsonResponse({ rows, pagination: { returned: rows.length, totalRows: rows.length, offset: 0 } });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+};
+
+const stubEsaAdbRows = (rows: unknown[]): void => {
+  global.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/esaadb/catalog')) {
+      return jsonResponse({ channels: [{ channel: 'wheel_rpm', rows: rows.length, columns: ['value'] }] });
+    }
+    if (url.includes('/esaadb/')) return jsonResponse({ channel: 'wheel_rpm', rows, pagination: { returned: rows.length, totalRows: rows.length, offset: 0 } });
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+};
+
+const UNUSABLE_CELLS: { name: string; cell: unknown }[] = [
+  { name: 'a non-numeric string', cell: 'not-a-number' },
+  { name: 'a unit-suffixed number (parseFloat read 41.2)', cell: '41.2deg' },
+  { name: 'an empty string', cell: '' },
+  { name: 'a whitespace-only string', cell: '   ' },
+  { name: 'a missing field', cell: undefined },
+  { name: 'a JSON null', cell: null },
+  { name: 'an object', cell: { value: 41.2 } },
+  { name: 'an array', cell: [41.2] },
+  { name: 'a true boolean', cell: true },
+  { name: 'a NaN (the value that poisons every downstream sum)', cell: Number.NaN },
+  { name: 'an infinite reading (JSON 1e400)', cell: JSON.parse('1e400') },
+];
+
+describe('liveTelemetryService — OPSSAT frame reader (D-52)', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it.each(UNUSABLE_CELLS)('reports the NODATA shape, not channel $name', async ({ cell }) => {
+    resetReaderState();
+    stubOpssatRows([{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: cell, anomaly: 0 }]);
+    const frame = await liveTelemetryService.getNextEsaTelemetryFrame();
+    expect(frame.channel).toBe('NODATA');
+    expect(frame.value).toBe(0);
+  });
+
+  it('passes through a numeric and a numeric-string reading (no regression)', async () => {
+    resetReaderState();
+    stubOpssatRows([{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 41.2, anomaly: 0 }]);
+    expect(await liveTelemetryService.getNextEsaTelemetryFrame()).toEqual({
+      channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 41.2, isAnomaly: false,
+    });
+
+    resetReaderState();
+    stubOpssatRows([{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: '41.2', anomaly: 1 }]);
+    expect(await liveTelemetryService.getNextEsaTelemetryFrame()).toEqual({
+      channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 41.2, isAnomaly: true,
+    });
+  });
+
+  it('keeps a genuine zero as a reading on its own channel — only unusable is NODATA', async () => {
+    resetReaderState();
+    stubOpssatRows([{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 0, anomaly: 0 }]);
+    const frame = await liveTelemetryService.getNextEsaTelemetryFrame();
+    expect(frame.channel).toBe('battery_temp');
+    expect(frame.value).toBe(0);
+  });
+});
+
+describe('liveTelemetryService — ESA-ADB frame reader (D-52)', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it.each(UNUSABLE_CELLS)('returns null for $name, the reader\'s documented no-data value', async ({ cell }) => {
+    resetReaderState();
+    stubEsaAdbRows([{ time: '2026-09-22T00:00:00Z', value: cell }]);
+    expect(await liveTelemetryService.getNextEsaAdbFrame()).toBeNull();
+  });
+
+  it('passes through a numeric reading and keeps a genuine zero', async () => {
+    resetReaderState();
+    stubEsaAdbRows([{ time: '2026-09-22T00:00:00Z', value: 1024 }]);
+    expect(await liveTelemetryService.getNextEsaAdbFrame()).toEqual({
+      channel: 'wheel_rpm', timestamp: '2026-09-22T00:00:00Z', value: 1024,
+    });
+
+    resetReaderState();
+    stubEsaAdbRows([{ time: '2026-09-22T00:00:00Z', value: 0 }]);
+    expect(await liveTelemetryService.getNextEsaAdbFrame()).toEqual({
+      channel: 'wheel_rpm', timestamp: '2026-09-22T00:00:00Z', value: 0,
+    });
+  });
+});

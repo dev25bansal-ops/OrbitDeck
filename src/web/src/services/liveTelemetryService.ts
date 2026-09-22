@@ -36,6 +36,15 @@ export interface LiveSatelliteFrame {
 
 const API_BASE = '/api/telemetry';
 
+/**
+ * D-51: a deadline for every public-internet fetch in this module. `/api/streams/live`
+ * already carried one (8 s) while NOAA and wheretheiss.at did not, so a hung
+ * upstream left the request open indefinitely and the 30 s poller queued behind
+ * it. Local proxy calls are excluded: the server owns its own upstream backoff
+ * and negative cache (see the /api/spaceweather failure path in server.ts).
+ */
+const UPSTREAM_TIMEOUT_MS = 8_000;
+
 // ─── D-09 sibling site: validate untrusted upstream JSON at the boundary ─────
 // physicsEngine.pollLiveExternalFeeds() writes these returns straight into the
 // twin — `kpIndex` / `solarXrayMagnitude`, and `latitudeDeg` / `longitudeDeg`
@@ -105,6 +114,21 @@ function readFluxWatts(source: Record<string, unknown>, key: string): number | n
 /** Kp, string-tolerant like readFluxWatts and gated on the same 0..9 domain. */
 function readKpValue(raw: unknown): number | null {
   return boundedFinite(typeof raw === 'string' ? parseFloat(raw) : raw, PLANETARY_KP_LIMITS);
+}
+
+/**
+ * D-52: a channel reading. The readers used `parseFloat(String(v)) || 0`, which
+ * turns a non-numeric field into a plausible ZERO — the one value a real sensor
+ * also produces, so a dead channel looked like a healthy one reading nil.
+ * Numeric strings are still accepted (these upstreams serve them), but via
+ * `Number`, not `parseFloat`: `parseFloat('41.2deg')` yields 41.2 and
+ * `parseFloat('')` yields NaN while `Number('')` is 0 — so blanks are excluded
+ * explicitly. Anything not finite is no data, and each caller's own documented
+ * no-data shape decides what that means.
+ */
+function readChannelValue(raw: unknown): number | null {
+  const parsed = typeof raw === 'string' ? (raw.trim() === '' ? Number.NaN : Number(raw)) : raw;
+  return isFiniteNumber(parsed) ? parsed : null;
 }
 
 /**
@@ -251,7 +275,7 @@ class LiveTelemetryService {
       if (now - this.lastKpFetch < 30000) return this.cachedKpValue;
       this.lastKpFetch = now;
 
-      const res = await fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json');
+      const res = await fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (!res.ok) return this.cachedKpValue;
       const data = await res.json();
       // B-08: dispatch to a pure helper so both NOAA shapes (string-tuple and
@@ -279,7 +303,7 @@ class LiveTelemetryService {
       if (now - this.lastXrayFetch < 30000) return this.cachedXrayValue;
       this.lastXrayFetch = now;
 
-      const res = await fetch('https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json');
+      const res = await fetch('https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (!res.ok) return this.cachedXrayValue;
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
@@ -322,7 +346,7 @@ class LiveTelemetryService {
       if (now - this.lastOrbitFetch < 4000) return null; // 4s cadence
       this.lastOrbitFetch = now;
 
-      const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544');
+      const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (!res.ok) return null;
       // D-09 sibling: the only gate physicsEngine has on this value is
       // `liveCoords !== null`, so nothing unusable may come back from here.
@@ -362,10 +386,16 @@ class LiveTelemetryService {
       if (this.opssatFrameIndex > 0 && this.opssatFrameIndex % this.opssatRowsCache.length === 0) {
         await this.refreshOpssatCache();
       }
+      const value = readChannelValue(frame.value);
+      if (value === null) {
+        // Unusable is not zero: report the file's own no-data shape (the same
+        // one an empty cache returns) instead of a fabricated nil reading.
+        return { channel: 'NODATA', timestamp: new Date().toISOString(), value: 0, isAnomaly: false };
+      }
       return {
         channel: frame.channel,
         timestamp: frame.timestamp,
-        value: typeof frame.value === 'number' ? frame.value : parseFloat(String(frame.value)) || 0,
+        value,
         isAnomaly: Boolean(frame.anomaly),
       };
     } catch {
@@ -483,10 +513,14 @@ class LiveTelemetryService {
         this.esaAdbRowOffset = 0;
       }
       const row = page.rows[0];
+      const value = readChannelValue(row.value);
+      // This reader's documented no-data value is null (see its catch); a
+      // non-numeric cell is exactly that, not a zero.
+      if (value === null) return null;
       return {
         channel: page.channel,
         timestamp: String(row.time ?? row.timestamp ?? ''),
-        value: typeof row.value === 'number' ? row.value : parseFloat(String(row.value)) || 0,
+        value,
       };
     } catch { return null; }
   }

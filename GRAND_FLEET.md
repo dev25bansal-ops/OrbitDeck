@@ -381,6 +381,38 @@ in the same file) and D-52 (`parseFloat(String(v)) || 0` in the ESA/OPSSAT reade
 a non-numeric field becomes a plausible zero; no twin state feeds from it, so it is
 latent). A 599-line file against a 400-line guideline is noted in the register too.
 
+## Wave 43 (lead-run, 2026-09-22) — D-36 measured in a browser, D-51/D-52 closed, two causal rows filed
+
+No members dispatched: every row in scope either sits on a lead-only file or is a
+measurement only the lead can take — a live browser against a committed build.
+Ship list:
+
+- **D-36, motion half — RELEASED.** `tests/e2e/strip-motion.spec.ts` wraps
+  `HTMLCanvasElement.getContext` from an init script and records the pen's
+  `moveTo`/`lineTo` between `clip()` and `restore()`: four strip canvases, heads
+  travelling, ~145 frames painted in 4.5 s against 3 distinct head positions. The
+  18 s of identical pixel hashes that held this row is now explained: the paint loop
+  is visibility-gated and at the default 1280×720 MCC desk the strips window sits
+  below the fold (`y=501`, four observers `isIntersecting:false`), so an off-screen
+  strip hashes identically **by design** — 12 strokes per 2.5 s off-screen, 707
+  after scrolling in. The frame-loop removal stays HELD, but with a measured
+  ~32 fps-vs-1 Hz cadence instead of the assumed ~60.
+- **D-51 — CLOSED.** `AbortSignal.timeout(8 s)` on all three public-internet
+  fetches in `liveTelemetryService.ts` (the row named one of three); local proxy
+  calls stay out of scope because the server owns that backoff.
+- **D-52 — CLOSED.** `readChannelValue()` replaces `parseFloat(String(v)) || 0` at
+  both ESA/OPSSAT readers: unusable cells return each reader's own documented
+  no-data shape, a real `0` stays a `0`.
+- **D-53 — filed and closed with the spec above**, including its two "no"
+  measurements (frozen rAF → 0 new frames; both ticker producers removed → the
+  panel paints nothing).
+- **D-54, D-55 — filed, not fixed.** Wave 39's D-48 root cause is contradicted by
+  `App.tsx:67` (the ticker-owning hook has been mounted in every view mode since
+  the first commit; removing `useTwinTicker()` leaves the windowed strips
+  travelling, twice), and the full e2e run measured 15/17 locally with two
+  pre-existing failures no gate can see, because `health.json` counts e2e
+  declarations rather than their status.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -1213,3 +1245,36 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   uncommitted build rather than measuring an unstable target. New rows opened
   from member findings, not fixed: **D-51** (no timeout on the live-coordinates
   fetch), **D-52** (`parseFloat(…) || 0` in the ESA/OPSSAT readers, latent).
+- Wave 43 (2026-09-22, lead-run, D-36-browser / D-51 / D-52 / D-53): server
+  `tsc --noEmit` exit 0 · server `npm run test:json` (`--no-file-parallelism`)
+  exit 0 **32 files / 381 tests** (30.4 s, unchanged) · server `npm run build`
+  exit 0 · app `tsc -b` exit 0 · tests `tsc --noEmit -p tsconfig.tests.json`
+  exit 0 (the new e2e spec typechecks in the project that CI enforces) ·
+  `npm run lint` exit 0, **0 errors / 98 warnings** (same 98 as Wave 42 — the new
+  spec first added a `no-this-alias` warning, fixed by reading the canvas off
+  `ctx.canvas` instead of aliasing `this`, not by accepting the 99th) · web
+  serial coverage+json run exit 0 **104 files / 1,890 tests** in 167.6 s
+  (baseline 104/1,861 → **+29 tests**, all in `liveTelemetryService.test.ts`),
+  lines **69.79** / branches **60.71** (both up; floor 68/58) · `npm run build`
+  exit 0 (1.68 s; entry `index-P7eGmCgp.js` 308.86 kB unchanged) · **full e2e run
+  `npx playwright test`: 15 passed / 2 failed** — `fdir.spec.ts:23` red with AND
+  without the backend, `perf.spec.ts:30` green standalone (17.2 s) and red
+  in-suite; both reproduce with the new spec removed, so neither is this wave's,
+  and the pair is filed as D-55 · new `strip-motion.spec.ts` 2/2 green standalone
+  (12.0 s) and inside the full run, with and without :4000 ·
+  `generate_health.cjs --write` exit 0 (web 104f/1,890, coverage 69.79/60.71,
+  server 32f/381, **e2e 11 specs / 23 declarations**, entry chunk unchanged) ·
+  `--check` exit 0 · validator trio (inventory / `--self-test` / `--facts`) exit
+  0/0/0. GREEN on every gate this change set touches — **and only those**: the
+  `web-e2e` job is NOT green locally (15/17, D-55), and CI's dist-parity and
+  bundle-budget greps were not re-run here, so "green" stops at the list above.
+  Four probes, all run by the lead and reverted: D-52 — `readChannelValue` back to
+  `parseFloat(String(v)) || 0` fails **22 of the 29 new cases** (11 per reader);
+  D-51 — dropping the x-ray signal fails exactly that upstream's case; D-36 spec —
+  removing **both** ticker producers leaves the panel painting nothing
+  (`canvases:0`, spec red), and killing rAF mid-run yields 0 new frames and 0 new
+  head positions; the intermediate state of that pair is the finding, not a
+  footnote — removing only `useTwinTicker()` keeps the windowed strips travelling
+  (verified twice), which is what opened D-54. `useSatelliteState.ts` and
+  `WindowManagerShell.tsx` are byte-identical to HEAD after the probes
+  (`git diff --stat` showed only this wave's three files).
