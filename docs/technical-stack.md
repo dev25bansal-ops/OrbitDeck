@@ -25,8 +25,8 @@ the installed lockfiles are given where they differ from the declared range).
 | clsx + tailwind-merge | ^2.1.1 / ^3.6.0 | Conditional class composition for the component library. |
 | vite | ^8.2.2 | Dev server and bundler; native ESM keeps HMR fast on the large 3D dependency tree. |
 | typescript | ~6.0.2 | Type safety across scenario DSL, telemetry schemas and the physics layer. |
-| vitest | ^4.1.11 | Unit runner sharing the Vite pipeline; 100 test files (`git ls-files 'src/web/**/*.test.ts*'`) and 1,730 passing tests per the GRAND_FLEET Wave 36 gates log, both as of 2026-09-21. |
-| @playwright/test | ^1.62.1 | Real-browser E2E for the FDIR loop and console workflows — 10 specs / 15 tests (counted 2026-09-21), run as a real chromium CI job with 1 retry (Wave 34). |
+| vitest | ^4.1.11 | Unit runner sharing the Vite pipeline; suite size and pass counts: `docs/continuous-build/health.json` `web` fields (generated — link, don't restate). |
+| @playwright/test | ^1.62.1 | Real-browser E2E for the FDIR loop and console workflows — specs/tests: `health.json` `e2e` fields; run as a real chromium CI job with 1 retry (Wave 34). |
 | oxlint | ^1.79.0 | Fast lint feedback in development. |
 | @testing-library/react + jsdom | ^16.3.2 / ^30.0.1 | DOM-level component tests for console behaviour. |
 
@@ -47,7 +47,7 @@ the installed lockfiles are given where they differ from the declared range).
 | pino | ^10.3.1 | Structured JSON logging with request IDs and `LOG_LEVEL` control (W45). |
 | dotenv | ^16.4.5 | Environment configuration for secrets and topology. |
 | tsx | ^4.15.0 | TypeScript execution for `npm run dev` without a separate watch-compile loop. |
-| vitest | ^4.1.11 | 371 unit/integration tests across 31 files (GRAND_FLEET Wave 35 gates log; file count via `git ls-files 'src/server/tests/*.test.ts'`, 2026-09-21); run with `--no-file-parallelism` (port 4000 collision). |
+| vitest | ^4.1.11 | Server unit/integration suite — counts: `docs/continuous-build/health.json` `server` fields; run with `--no-file-parallelism` (port 4000 collision). |
 | supertest + msw | ^7.2.2 / ^2.15.0 | HTTP integration tests and mocked upstream feeds for deterministic CI. |
 
 ## L3 — Digital twin engine
@@ -80,11 +80,10 @@ the installed lockfiles are given where they differ from the declared range).
 2. Web: `tsc -b` → vitest suite → `vite build` → preload-set gate (no
    heavy lazy-only vendor chunk — three-vendor, recharts, jspdf/html2canvas,
    ORT — may sit in the entry's static-import closure or modulepreload set) →
-   bundle-budget gate (largest `dist/assets/index-*.js` ≤ 700 KB; the entry
-   chunk measured 308,863 B as of 2026-09-21 — accuracy note: the earlier
-   628 KB figure from 2026-09-04 was stale) → asset-budget gate,
-   split by file class since A14/L9: GLB ≤ 300 KiB / ONNX ≤ 800 KiB (largest
-   GLB 289,656 B, largest ONNX 730,199 B, as of 2026-09-21).
+   bundle-budget gate (largest `dist/assets/index-*.js` ≤ 700 KB; current
+   entry-chunk bytes: `docs/continuous-build/health.json` `web.artifacts`) →
+   asset-budget gate, split by file class since A14/L9: GLB ≤ 300 KiB /
+   ONNX ≤ 800 KiB (current largest sizes: `health.json` `assets`).
 3. ML: the training script must take the graceful dataset-absent path
    (`SKIP <name>: no training data`) and exit 0 on a fresh clone.
 4. Docker-smoke job (build the compose stack and probe `/api/health`):

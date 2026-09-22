@@ -1,6 +1,6 @@
 ---
 tags: [codebase-map, documentation, governance, diligence, issues]
-updated: 2026-09-21
+updated: 2026-09-22
 ---
 
 # Codebase Map — Doc Accuracy Register
@@ -14,6 +14,12 @@ updated: 2026-09-21
 The fleet ledger compounds it: [`GRAND_FLEET.md`](../../GRAND_FLEET.md) is append-only and carries **three** different "Progress" totals at `:694` (24/200), `:259` (70/200) and `:733` (62/200), none equal to a count of the actual IDs, and appearing out of order in the file.
 
 ## 2 · Measured truth, 2026-09-21
+
+> **Snapshot.** This table is what the tree measured on 2026-09-21, kept as the
+> evidence behind §3. Current numbers are in
+> [`docs/continuous-build/health.json`](../../docs/continuous-build/health.json)
+> — generated, never restated (Wave 40, §8). Do not copy figures from here into
+> a live doc; `--facts` would catch it.
 
 | quantity | measured | how |
 |---|---|---|
@@ -84,9 +90,9 @@ The market-evidence base has the same shape, and this vault already did one roun
 
 Three steps, in order of value:
 
-1. **Generate the numbers, don't restate them.** One CI step writes `docs/continuous-build/health.json` from a real run — test counts with `--reporter=json`, the entry-chunk bytes from `dist/`, coverage from `--coverage` — and docs are only allowed to link it, not quote it.
-2. **Make the vault's numeric claims checkable.** Extend `validate_issue_catalog.py` from inventory to facts: for each `NN tests` / `KB` / `lines` pattern, compare against `health.json` and fail on mismatch. This is the only change that stops the rot recurring rather than cleaning it once.
-3. **Reconcile or retire the research conflicts in §4** in one pass, per the pattern [[Corrected Claims v2]] already established, and give `Constellation Fleet Specifications` an explicit "as-of" so orbit status cannot silently go stale.
+1. **Generate the numbers, don't restate them.** One CI step writes `docs/continuous-build/health.json` from a real run — test counts with `--reporter=json`, the entry-chunk bytes from `dist/`, coverage from `--coverage` — and docs are only allowed to link it, not quote it. → **DONE Wave 40, see §8.**
+2. **Make the vault's numeric claims checkable.** Extend `validate_issue_catalog.py` from inventory to facts: for each `NN tests` / `KB` / `lines` pattern, compare against `health.json` and fail on mismatch. This is the only change that stops the rot recurring rather than cleaning it once. → **DONE Wave 40, see §8.**
+3. **Reconcile or retire the research conflicts in §4** in one pass, per the pattern [[Corrected Claims v2]] already established, and give `Constellation Fleet Specifications` an explicit "as-of" so orbit status cannot silently go stale. → DONE in Wave 37 (§7).
 
 ## 7 · Wave 37 outcome (2026-09-21)
 
@@ -98,6 +104,90 @@ Three steps, in order of value:
 - **GRAND_FLEET's three `Progress: NN/200` totals** are now marked HISTORICAL per-wave snapshots with a header reconciliation note; the live count lives in the per-wave Gates log.
 - **Stale-snapshot hazard:** the vault-snapshot copies of the corrected notes refresh via the prebuild copy (D-18 digest gate), which now also protects them from silently diverging.
 
-Still open by design: §6 step 1+2 (a CI step that GENERATES health.json from a real run, and fact-checking prose numbers against it) — the durable fix that stops this register from refilling; lead-owned CI territory, queued for the next lead wave.
+Still open by design at that time: §6 step 1+2 (a CI step that GENERATES health.json from a real run, and fact-checking prose numbers against it) — the durable fix that stops this register from refilling; lead-owned CI territory, queued for the next lead wave. **Delivered by Wave 40; see §8.**
 
 Related: [[MOC - Analysis & Issues]], [[Codebase Map — Testing And Gates]] §3, [[Codebase Map — Governance And Fleet]].
+
+## 8 · Wave 40 outcome (2026-09-22) — steps 1–2 built, and the register's own number caught rotting
+
+§6 steps 1 and 2 are live. Steps 1–2 together are worth more than either: a
+generated file nobody checks is just a machine-written stale claim, and a checker
+with nothing machine-readable to check against has to fall back on prose.
+
+- **Step 1 — generation.** `docs/continuous-build/health.json` is now `schema: 2`
+  and written by `node tools/generate_health.cjs`, which reads only run artifacts:
+  the vitest JSON reports (`npm run test:json`, both packages), the v8
+  `coverage-summary.json`, `dist/assets` sizes, `git ls-files`, e2e spec and
+  `test()` counts, server.ts lines, and the largest GLB/ONNX under
+  `src/web/public/models`. Its header carries `generatedBy` + `policy` + `ts` +
+  `gitCommit`, and says *NEVER edit by hand*. `--check` re-measures and compares
+  field-by-field so freshness survives the provenance churn; `--dist-only` and
+  `--stdout` let CI stage partial evidence.
+- **Step 2 — fact-checking.** `python outputs/validate_issue_catalog.py --facts`
+  scans the five live docs (`README.md`, `src/web/README.md`,
+  `docs/installation.md`, `docs/technical-stack.md`, `docs/salient-features.md`)
+  and fails on (a) any measurable number that disagrees with `health.json` or
+  cannot be resolved, and (b) a missing/foreign-schema `health.json`. Links are
+  free; budget language (a policy word in the ≤24 chars *before* the number —
+  `budget`, `limit`, `≤`, `threshold`, `max`…) is a rule, not a measurement, and
+  is skipped; prose meaning a past run opts out explicitly with `health:history`.
+  **No date-based exemption**, because "verified 2026-09-21" is exactly the
+  phrasing that rotted here. Historical ledgers (`GRAND_FLEET`, `FLEET_TASKS`,
+  `SESSION_HANDOFF`, the ISSUES catalogs) stay out of scope on purpose — they
+  record what was true when written, and rewriting them would destroy the audit
+  trail §2 exists to provide.
+- **Sensitivity, proven before trust.** `--self-test` runs 24 assertions — 19
+  doc lines and 5 driven through the real `check_facts` entry point — and asserts
+  that planted stale web/server/e2e/asset/line counts all **fail** while fresh
+  quotes, bare links, budget leads, `283 KiB` measured beside `≤ 300 KiB` policy,
+  fence contents, and `health:history` all pass. A gate blind to its own target
+  class is this repo's founding failure mode, so the checker is held to the same
+  rule as the docs.
+- **The measurement found three bugs in the checker itself.** Beyond the
+  fixtures, `--facts` was run against the README *as it stood before this wave*
+  — a doc known to be wrong — and it reported **10 findings: 9 stale numbers plus
+  1 unverifiable**, every one correctly attributed. Getting to that required
+  three fixes the fixtures alone never would have surfaced:
+  1. **Subject attribution was position-blind.** Whole-line search matched
+     `server`/`playwright`/`glb`/`onnx` anywhere on the line, so a line naming two
+     assets (`… satellite.glb 283 KiB; largest ONNX … 713 KiB`) resolved both
+     numbers to ONNX, and a server file count on a wrapped bullet resolved to the
+     web suite. Now each claim binds to the subject named *closest before it*
+     (`_nearest`), which reports the true field instead of firing a confident
+     wrong error — a gate that cries wolf on correct numbers is trained to be
+     ignored, which is this repo's other founding failure mode.
+  2. **A year in the lead read as a budget.** `POLICY_LEAD` included `\b\d{4}\b`,
+     so `the 628 KB figure from 2026-09-04` skipped the policy check and vanished:
+     the stalest claim in the doc was invisible because it sat near a date.
+     Dropped from the pattern (live docs and the full suite stayed green, so it
+     protected nothing), and a fixture now pins both halves of it: the same
+     sentence with the *correct* chunk size passes, the `628 KB` one fails.
+  3. **The fixtures tested the function, not the wiring.** They called
+     `check_line(pre=…)` directly, so the wrap-back fix was green while
+     `check_facts` still never passed a `pre`. The 5 integration cases write temp
+     docs and drive the entry point; the first one failed on arrival and caught a
+     second design error (excluding `- ` lines as context, which is precisely
+     where a multi-line bullet keeps its subject).
+- **CI.** `.github/workflows/ci.yml`: both test jobs emit JSON, the web job
+  stages its coverage summary and dist sizes, all four artifacts upload, and the
+  new `health-report` job (`needs: [server, web]`) runs `--check`, the catalog
+  inventory, `--self-test`, and `--facts`. There is still no git remote, so the
+  fleet convention carries the weight today: **a wave that changes a measured
+  quantity re-runs `test:json` (both), build, `generate_health.cjs`, and the
+  validator trio before committing.**
+- **First catch, before it shipped:** the pre-wave README claimed web **1,730
+  tests / 100 files**, server **371 / 31**, E2E **15 tests**, and a **628 KB**
+  largest chunk. The tree measures web **1,733 / 101**, server **381 / 32**, E2E
+  **21** `test()` declarations, largest chunk **301.6 KB**. Nothing had been
+  wrong with the docs' arithmetic — the suites grew and the build shrank, and no
+  mechanism invalidated the old numbers. That is the entire class of bug §6 was
+  written to end, and it is now a failing exit code instead of a wave.
+
+Residual, deliberately not hidden: the checker matches *patterns*, not meaning.
+A claim phrased in words it doesn't recognise (a duration, a percentage outside
+the coverage fields, a per-file count in a doc it doesn't scan) passes silently.
+The mitigation is the link-only policy, which keeps live docs from restating
+numbers in the first place, plus the rule that a new measurable claim class means
+a new `CLAIM_PATTERNS` entry **and** a `--self-test` fixture proving it can fail.
+
+Related: [[Codebase Map — Defect Register]], [[Codebase Map — Testing And Gates]] §3 §6.

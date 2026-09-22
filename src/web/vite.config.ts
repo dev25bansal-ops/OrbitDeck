@@ -107,7 +107,10 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'html'],
+      // Task #21 (Wave 40): 'json-summary' lets tools/generate_health.cjs read
+      // real measured coverage into docs/continuous-build/health.json — prose
+      // docs link that file instead of restating numbers that then rot.
+      reporter: ['text', 'html', 'json-summary'],
       // D-14: thresholds are a REAL CI gate now (web job runs test:coverage).
       // Measured 2026-09-21: lines 68.37 % / branches 58.98 % — the aspirational
       // 70/60 never passed, so the floor is set just below measured; any

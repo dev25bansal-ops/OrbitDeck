@@ -44,8 +44,18 @@ jobs:
       - name: Typecheck (tsc --noEmit)
         run: npx tsc --noEmit
 
-      - name: Unit tests (vitest run --no-file-parallelism)
-        run: npm test
+      # Task #21 (Wave 40): test:json = the same vitest run PLUS a JSON
+      # reporter artifact in gitignored outputs/health/ — the evidence the
+      # health-report job feeds tools/generate_health.cjs (§6 step 1).
+      - name: Unit tests (vitest run --no-file-parallelism, + JSON reporter)
+        run: npm run test:json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: health-server
+          path: outputs/health/server-vitest.json
+          if-no-files-found: warn
 
       # dist/ is gitignored and package.json only builds via prestart — CI must
       # build explicitly so type errors surface here, not at first deploy.
@@ -114,14 +124,22 @@ jobs:
       - name: Lint (oxlint)
         run: npm run lint
 
-      - name: Unit tests (vitest run)
-        run: npx vitest run
+      # Task #21 (Wave 40): test:json runs the same suite and writes the
+      # vitest JSON reporter artifact (outputs/health/web-vitest.json) the
+      # health-report job turns into docs/continuous-build/health.json.
+      - name: Unit tests (vitest run, + JSON reporter)
+        run: npm run test:json
 
       # D-14: coverage thresholds exist in vite.config.ts (lines 70 /
       # branches 60) but were never evaluated. Run them for real; keep the
       # numbers honest by failing when measured coverage drops below them.
       - name: Coverage thresholds (vitest --coverage)
         run: npm run test:coverage
+
+      # Wave 40: ship the coverage json-summary (vite.config.ts reports now
+      # include json-summary) as part of the health evidence bundle.
+      - name: Stage coverage summary for the health report
+        run: cp -f coverage/coverage-summary.json ../../outputs/health/web-coverage-summary.json
 
       # ARCH-06 (2026-09-09): the runtime campaign JSON (src/web/src/data/) is a
       # compiled copy of the canonical YAML in src/campaigns/. Nothing
@@ -157,6 +175,13 @@ jobs:
       # the prebuild copied into the product snapshot.
       - name: Vault snapshot digest gate (sources match copied docs)
         run: node scripts/copy-vault-docs.mjs --check
+
+      # Wave 40 (§6 step 1): snapshot the fresh dist chunk sizes into
+      # outputs/health/web-dist.json BEFORE dist is left behind — the
+      # health-report job runs on a different runner and consumes the
+      # uploaded artifact instead of dist/.
+      - name: Stage dist size evidence for the health report
+        run: node ../../tools/generate_health.cjs --dist-only
 
       # PERF-01 (2026-09-13): gate the PRELOAD SET, not just chunk size. The eager
       # entry must stay free of the heavy vendor libraries — three.js/R3F
@@ -270,6 +295,64 @@ jobs:
           }
           check_budget "*.glb" $((300 * 1024)) "GLB model"
           check_budget "*.onnx" $((800 * 1024)) "ONNX model"
+
+      # Wave 40: hand the health evidence (vitest json, dist sizes, coverage
+      # summary) to the health-report job. outputs/ is gitignored — the
+      # artifact is the transport, docs/continuous-build/health.json in git
+      # is the committed result it validates.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: health-web
+          path: outputs/health/web-*.json
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # (b4) Task #21 / Wave 40 (Doc Accuracy Register §6): the numbers gate.
+  #      health.json is GENERATED from this run's real evidence (§6 step 1);
+  #      the committed copy must match it (freshness), and live docs may only
+  #      LINK it — any restated number must equal it (§6 step 2, --facts).
+  #      --self-test proves the fact-checker can actually see a planted stale
+  #      number (this repo's own lesson: a gate blind to its target class is
+  #      how "green CI" shipped false claims for months).
+  # ---------------------------------------------------------------------------
+  health-report:
+    name: Health report — generate, freshness-check, fact-check docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [server, web]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: health-server
+          path: outputs/health
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: health-web
+          path: outputs/health
+
+      - name: Freshness gate — committed health.json matches the measured run
+        run: node tools/generate_health.cjs --check
+
+      - name: Issue-catalog inventory validation (root catalog)
+        run: python outputs/validate_issue_catalog.py
+
+      - name: Doc-fact self-test — the checker must see planted stale numbers
+        run: python outputs/validate_issue_catalog.py --self-test
+
+      - name: Doc-fact gate — live docs link health.json, never misquote it
+        run: python outputs/validate_issue_catalog.py --facts
 
   # ---------------------------------------------------------------------------
   # (b3) D-15: Playwright E2E — the 10-spec suite was claimed as a gate in the

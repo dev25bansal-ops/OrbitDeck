@@ -134,10 +134,13 @@ software, and every run is measured and reviewed.
   seat-aware TCC console with gateway-routed uplinks.
   Fleet ledger: [`GRAND_FLEET.md`](GRAND_FLEET.md) (active) ·
   [`MCC_FLEET.md`](MCC_FLEET.md) (waves 1–6 archive).
-- Tests: web unit suite (vitest, 1,730 tests / 100 files — verified
-  2026-09-21 via `npx vitest run`), server unit/integration suite (371 tests /
-  31 files, verified 2026-09-21), Playwright E2E (10 specs / 15 tests,
-  chromium — runs as the CI `web-e2e` job with 1 retry). CI workflow
+- Tests: web unit suite (vitest), server unit/integration suite (vitest),
+  Playwright E2E (chromium — runs as the CI `web-e2e` job). Current pass
+  counts, suite sizes, coverage and bundle bytes live in
+  [`docs/continuous-build/health.json`](docs/continuous-build/health.json)
+  — GENERATED from a real run by `tools/generate_health.cjs`; prose links
+  that file, never restates it (Doc Accuracy Register §6, enforced by
+  `python outputs/validate_issue_catalog.py --facts`). CI workflow
   (`.github/workflows/ci.yml`) runs:
   app + test-project typecheck, oxlint, web/server unit suites, coverage
   thresholds (lines 68 / branches 58), campaign YAML compile parity
@@ -246,24 +249,23 @@ RS256 keypair is set (fail-closed).
 
 | Suite | Command (from package root) | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 1,730 passed / 100 files — verified 2026-09-21 (Wave 33/36 gate runs; the 2026-09-17 figure of 373 was pre-restructure, kept here as provenance only) |
-| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 371 passed / 31 files — verified 2026-09-21 (Wave 35 gate run; the 2026-09-17 figure of 173/19 was pre-restructure) |
-| Browser E2E (Playwright) | `cd src/web && npx playwright test` | 10 specs / 15 tests, chromium — the CI `web-e2e` job (1 worker, 1 retry); the 2026-09-17 "5/5" figure was pre-restructure |
+| Web unit (vitest) | `cd src/web && npx vitest run` (or `npm run test:json` to refresh the evidence) | counts: `docs/continuous-build/health.json` `web` fields — generated, never restated |
+| Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` (or `npm run test:json`) | counts: `health.json` `server` fields |
+| Browser E2E (Playwright) | `cd src/web && npx playwright test` | specs/tests: `health.json` `e2e` fields; chromium — the CI `web-e2e` job (1 worker, 1 retry) |
 | C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | 33 assertions, non-zero exit on any violation |
 
 Server tests must run with `--no-file-parallelism` because parallel workers collide
 on port 4000. The CI workflow runs both typechecks (app + tests project), oxlint,
 both unit suites, coverage thresholds (lines 68 / branches 58 — enforced since
-Wave 34; measured 68.37/58.98 on 2026-09-21), both builds, a campaign-parity
+Wave 34; current measured coverage: `health.json`), both builds, a campaign-parity
 check (authoritative: `tests/unit/campaignYamlParity.test.ts` compiles the
 canonical YAML and 3-way-normalization-compares it against both JSON copies,
 with a byte-compare between the two JSON files as the backup gate), a
 dist-parity grep (the privileged-token fix must be present in the built
-output), a 700 KB bundle-budget gate on the largest `dist/assets/index-*.js`
-chunk (largest chunk 301.6 KB = 308,863 B in the 2026-09-21 build; the 628 KB
-figure from 2026-09-04 is historical — see ISSUES_CATALOG_v4_2026-09-17.md),
-per-class asset-budget gates (largest GLB ≤ 300 KiB — current satellite.glb
-283 KiB; largest ONNX ≤ 800 KiB — current largest 713 KiB),
+output), a bundle-budget gate (budget: 700 KB max on the largest
+`dist/assets/index-*.js` chunk; current entry size: `health.json`
+`web.artifacts`), per-class asset-budget gates (budgets: GLB ≤ 300 KiB,
+ONNX ≤ 800 KiB; current largest sizes: `health.json` `assets`),
 a preload-set gate (no heavy lazy-only vendor chunk may sit in the entry's
 static-import closure), an ML parity job
 that verifies the training script exits cleanly when datasets are absent, an

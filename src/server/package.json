@@ -9,7 +9,8 @@
     "prestart": "npm run build",
     "start": "node dist/server/src/server.js",
     "dev": "tsx src/server.ts",
-    "test": "vitest run --no-file-parallelism"
+    "test": "vitest run --no-file-parallelism",
+    "test:json": "node ../../tools/ensure_health_dir.cjs && vitest run --no-file-parallelism --reporter=default --reporter=json --outputFile.json=../../outputs/health/server-vitest.json"
   },
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",

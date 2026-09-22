@@ -234,6 +234,68 @@ pin the contract the bug broke: start-on-mount/stop-on-unmount, ref-count
 cycles (3 cycles → 3/3). Gates in the log below; the register's lead-only
 backlog is now task #21 only.
 
+## Wave 40 (lead-run, 2026-09-22) — task #21 closed: measured truth, not quoted truth
+
+Every earlier wave in this repo fixed a claim. This one fixed the machine that
+let the claims rot. The Doc Accuracy Register's §6 asked for two things —
+generate `health.json` from a real run, and fact-check prose against it — because
+the alternative is a register that refills itself: a suite grows by ten tests,
+five docs keep saying the old number, and the next reader spends a wave
+re-discovering what `git ls-files` would have answered in a second.
+
+**Generation.** `tools/generate_health.cjs` (schema 2) reads only artifacts a
+run left behind: the vitest JSON reporters (`npm run test:json` in both
+packages, via `tools/ensure_health_dir.cjs`), `src/web/coverage/
+coverage-summary.json` from the existing coverage run, `dist/assets` file sizes,
+`git ls-files` counts, and the public model assets. Nothing is typed by hand.
+`--check` is the freshness gate: it re-measures and field-compares against the
+committed copy, ignoring provenance (`ts`, `gitCommit`, `generatedBy`, `policy`)
+because those change every run by definition — the first draft compared the whole
+file with `git diff`, which would have been red forever, and a permanently-red
+gate is the fake-green gate wearing a different hat.
+
+**Fact-checking.** `outputs/validate_issue_catalog.py --facts` scans the five
+LIVE docs and fails on any restated measurable number that doesn't equal
+`health.json`, or on any number it cannot resolve. Links stay free. Two escapes
+are deliberate and narrow: a number whose ≤24-character lead is a policy word
+(`budget`, `limit`, `≤`, `threshold`, …) is a *rule*, not a measurement, so the
+700 KB bundle budget is never compared to the 301.6 KB actual; and prose that
+means a past run opts out explicitly with `health:history`. There is no
+date-based exemption — "verified 2026-09-21" is precisely the phrasing that
+went stale here. Historical ledgers (GRAND_FLEET, FLEET_TASKS, SESSION_HANDOFF,
+the ISSUES catalog body) are out of scope by design: they record what was true
+when written.
+
+**Sensitivity.** Per this project's own memory rule, the checker was tested
+before it was trusted — two ways. `--self-test` (24 assertions: 19 doc lines plus
+5 driven through the real `check_facts` entry point) asserts that stale
+web/server/e2e/asset/line counts all *fail* while fresh quotes, bare links, budget
+leads, `283 KiB` measured beside `≤ 300 KiB` policy, fenced contents, and
+`health:history` all *pass*. And `--facts` was pointed at the pre-Wave-40 README:
+a doc known to be wrong, where "no findings" would have meant the gate was blind
+rather than the doc clean. It reported **10**, and the three checker bugs that
+measurement exposed — position-blind subject attribution, a `\b\d{4}\b` policy
+clause that hid stale numbers sitting near a date, and fixtures that tested
+`check_line` while `check_facts` never passed `pre` — are written up in the gates
+log below and in Doc Accuracy Register §8. A gate that fires confident *wrong*
+errors is no better than a gate that stays silent: both train the reader to
+ignore it, which is how the fake-CI history in this repo worked.
+
+**CI.** `.github/workflows/ci.yml` now stages all four evidence artifacts
+(server vitest JSON, web vitest JSON, coverage summary, dist sizes) and a new
+`health-report` job — `needs: [server, web]` — runs `--check`, the catalog
+inventory, `--self-test`, and `--facts`. With no git remote configured, the job
+is wiring for a future remote; locally the fleet convention is now: **any wave
+that changes a measured quantity re-runs `test:json` in both packages, the
+build, `generate_health.cjs`, and the validator trio before it commits.**
+
+**First catch, before it shipped:** the pre-wave docs claimed web 1,730 tests /
+100 files, server 371 / 31, E2E 15 tests and a 628 KB chunk; the tree measures
+1,733 / 101, 381 / 32, 21 declarations and 301.6 KB. The docs' arithmetic was
+never wrong — the numbers simply outlived their measurement, which is the whole
+class §6 exists to end. Gates in the log below; the register's lead-only backlog
+is now empty.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -982,3 +1044,39 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   with an explicit `echo "exit $?"`), and the flake trio is a candidate for
   its own test-hygiene ticket. Register lead-only backlog after this wave:
   doc-register task #21 only.
+- Wave 40 (2026-09-22, lead-run, task #21, tooling + docs): `node
+  tools/generate_health.cjs` exit 0 (wrote schema-2 `health.json`: web 101 files
+  / 1,733 tests, coverage lines 68.38 / branches 58.98, entry chunk
+  index-P7eGmCgp.js 308,863 B, three-vendor 968,980 B, react-vendor 192,160 B,
+  ORT wasm 27,797,172 B; server 32 files / 381 tests; e2e 10 specs / 21 `test()`
+  declarations; repo 493 tracked files, server.ts 4,055 lines; GLB 289,656 B,
+  ONNX 730,199 B) · `--check` freshness exit 0 · `npm run test:json`
+  (src/server, `--no-file-parallelism`) exit 0 **32 files / 381 tests** (62.2 s;
+  the suite had grown 31/371 → 32/381 since Wave 35's entry, so every doc still
+  quoting 31/371 was verifiably stale — exactly the class this gate now catches) ·
+  web `npx vitest run --no-file-parallelism --coverage --reporter=json` exit 0
+  **101 files / 1,733 tests** in 221.7 s (thresholds lines 68 / branches 58
+  passed) · `npm run build` exit 0. GREEN. Validator trio: catalog inventory
+  `passed: true`, 62 definitions, 0 errors · `--facts` 0 errors ·
+  `--self-test` OK (24 assertions: 19 doc lines + 5 driven through
+  `check_facts`). **Sensitivity measured the honest way:** `--facts` was also
+  pointed at the pre-Wave-40 README — a doc known to be wrong — and returned
+  **10 findings (9 stale + 1 unverifiable), every one correctly attributed**:
+  1,730→1,733 tests, 100→101 web files, 371→381 server tests, 31→32 server
+  files, E2E 15→21 declarations, 628→301.6 KB largest chunk, plus the `700 KB`
+  budget phrasing the policy-lead rule cannot see. Getting there needed
+  **three fixes to the checker itself** (register §8): subject attribution was
+  position-blind (a line naming GLB then ONNX resolved both numbers to ONNX, and
+  a wrapped bullet's server file count resolved to the web suite),
+  `POLICY_LEAD`'s `\b\d{4}\b` clause hid any stale number sitting within 24 chars
+  of a date (`the 628 KB figure from 2026-09-04` passed silently), and the
+  fixtures called `check_line(pre=…)` directly so they stayed green while
+  `check_facts` never threaded `pre` through — the 5 integration cases exist
+  because of that, and the first one failed on arrival by excluding `- ` lines
+  from the wrap-back window, which is exactly where a multi-line bullet keeps its
+  subject. Two further generator bugs: a `git diff --exit-code` freshness check
+  would have been permanently red, because the generated `ts`/`gitCommit` churn
+  every run, so `--check` compares every OTHER field; and `largestUnder()`
+  scanned only the top level of `public/models`, where the GLB/ONNX live one
+  directory down, so it reported `null` until made recursive (CI measures with
+  `find -type f`).

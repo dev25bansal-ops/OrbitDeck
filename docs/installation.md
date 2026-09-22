@@ -98,11 +98,11 @@ already covered by `.gitignore`.
 
 | Suite | Command | Expected |
 |---|---|---|
-| Web unit (vitest) | `cd src/web && npx vitest run` | 100 test files (`git ls-files 'src/web/**/*.test.ts*'`) as of 2026-09-21; 1,730 tests passed per the GRAND_FLEET Wave 36 gates log (2026-09-21) — file count measured for this catalog, case count not rerun |
-| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` | 31 test files (`git ls-files 'src/server/tests/*.test.ts'`) as of 2026-09-21; 371 tests per the GRAND_FLEET Wave 35 gates log (2026-09-21) — file count measured for this catalog, case count not rerun |
+| Web unit (vitest) | `cd src/web && npx vitest run` (or `npm run test:json` to refresh the evidence) | counts and sizes: `docs/continuous-build/health.json` `web` fields — generated from a real run, never restated here |
+| Server (vitest) | `cd src/server && npx vitest run --no-file-parallelism` (or `npm run test:json`) | counts: `health.json` `server` fields |
 | Typecheck web | `cd src/web && npx tsc -b` | exit 0 |
 | Typecheck server | `cd src/server && npx tsc --noEmit` | exit 0 |
-| E2E (Playwright) | `cd src/web && npx playwright test` | 10 specs / 15 tests (counted via `git ls-files` + `test(` declarations, 2026-09-21); runs as a real chromium CI job with 1 retry (`ci.yml` web-e2e job, landed Wave 34) |
+| E2E (Playwright) | `cd src/web && npx playwright test` | specs/tests: `health.json` `e2e` fields; runs as a real chromium CI job with 1 retry (`ci.yml` web-e2e job, landed Wave 34) |
 | C++ twin harness | `cd src/models/twin && cmake -S . -B build && cmake --build build --config Release && ctest --test-dir build` | 33 assertions pass |
 
 Notes:

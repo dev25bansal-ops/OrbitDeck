@@ -1,6 +1,6 @@
 ---
 tags: [codebase-map, issues, security, risks, audit]
-updated: 2026-09-21
+updated: 2026-09-22
 ---
 
 # Codebase Map — Defect Register
@@ -193,6 +193,6 @@ Gates: app tsc 0, tests-project tsc 0, web serial vitest (`--no-file-parallelism
 
 No new defects were invented for this register; every row came out of a full-file read and the seven VERIFIED rows were re-checked in the source. Not listed here but real: the doc-accuracy rot, which is a different class of problem and gets its own note — [[Codebase Map — Doc Accuracy Register]]. Several items are already tracked as fleet tickets; the mapping to those IDs is in [[Codebase Map — Governance And Fleet]] §5.
 
-**Still to decide first:** only task #21 of the doc-accuracy register ([[Codebase Map — Doc Accuracy Register]] §6 steps 1–2: CI-generated health.json + prose fact-checking — the fix that stops the register from refilling). D-03/D-04 (the credential-trust pair) were decided and closed in Wave 38, and D-48 closed in Wave 39 (root cause: the windowed view never started the ref-counted twin ticker — see the Wave 39 outcome above; the D-36 live-browser re-verification is recorded there as the named follow-up).
+**Still to decide first:** nothing — the lead-only backlog is empty. Task #21 (CI-generated `health.json` + prose fact-checking, [[Codebase Map — Doc Accuracy Register]] §6 steps 1–2) closed in Wave 40, so the register now has a machine that notices when a doc rots instead of waiting for a wave to rediscover it. D-03/D-04 (the credential-trust pair) were decided and closed in Wave 38, and D-48 closed in Wave 39 (root cause: the windowed view never started the ref-counted twin ticker — see the Wave 39 outcome above). What is left is ordinary work, not decisions: the dispatchable rows (D-49 TOCTOU on delete, D-29 residual twinStore listener collapse, D-40/D-44 caveats, D-47), and the D-36 live-browser re-verification recorded as Wave 39's named follow-up.
 
 Related: [[Codebase Map — Server Gateway]] §4, [[Codebase Map — Data, Twin And ML]] §6, [[Codebase Map — Testing And Gates]] §3 §6.

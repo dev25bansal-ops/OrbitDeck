@@ -1,11 +1,58 @@
 {
-  "ts": "2026-09-21T20:48:00+08:00",
-  "webTsc": "pass",
-  "webTests": "pass (100 files, 1,730 tests)",
-  "webBuild": "pass",
-  "entryChunkKB": 301.6,
-  "serverTsc": "pass",
-  "serverTests": "pass (31 files, 371 tests)",
-  "status": "PASS",
-  "_note": "Reconciled 2026-09-21 (doc-accuracy wave). File counts via `git ls-files` (web 100, server 31). Test totals from the 2026-09-21 Wave 33/35/36 gate runs recorded in GRAND_FLEET.md (web 1,730 tests, server 371 tests). entryChunkKB = largest dist/assets/index-*.js (308,863 B; the entry script itself is 59,999 B) from the 2026-09-21 20:48 build. tsc/build statuses carried from the most recent recorded gate runs (all exit 0 on 2026-09-21), not re-run for this reconciliation."
+  "schema": 2,
+  "generatedBy": "tools/generate_health.cjs — NEVER edit by hand; regenerate with `node tools/generate_health.cjs` after the gate runs that refresh outputs/health/",
+  "policy": "Docs may LINK to this file, not quote it. outputs/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6).",
+  "ts": "2026-09-22T05:49:37.228Z",
+  "gitCommit": "b3142d5aa507f1b47eff3cc00a7ac9c3f66bce69",
+  "web": {
+    "testFilesCollected": 101,
+    "tests": 1733,
+    "passed": 1733,
+    "failed": 0,
+    "pending": 0,
+    "success": true,
+    "testFilesTracked": 101,
+    "coverage": {
+      "linesPct": 68.38,
+      "branchesPct": 58.98,
+      "source": "src/web/coverage/coverage-summary.json"
+    },
+    "artifacts": {
+      "entryChunkFile": "index-P7eGmCgp.js",
+      "entryChunkBytes": 308863,
+      "entryChunkKB": 301.6,
+      "indexChunkCount": 2,
+      "threeVendorBytes": 968980,
+      "reactVendorBytes": 192160,
+      "ortWasmBytes": 27797172
+    }
+  },
+  "server": {
+    "testFilesCollected": 32,
+    "tests": 381,
+    "passed": 381,
+    "failed": 0,
+    "pending": 0,
+    "success": true,
+    "testFilesTracked": 32
+  },
+  "e2e": {
+    "specFiles": 10,
+    "testDeclarations": 21
+  },
+  "repo": {
+    "trackedFiles": 495,
+    "serverTsLines": 4055
+  },
+  "assets": {
+    "largestGlb": {
+      "file": "satellite/satellite.glb",
+      "bytes": 289656
+    },
+    "largestOnnx": {
+      "file": "onnx/detector_power_eps.onnx",
+      "bytes": 730199
+    }
+  },
+  "status": "PASS"
 }
