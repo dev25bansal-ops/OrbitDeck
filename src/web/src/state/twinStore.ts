@@ -467,11 +467,18 @@ class TwinStore {
    *  fan-out and silently freeze every downstream slice hook. */
   private commit(patch: Partial<TwinSnapshot>): void {
     this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 };
-    for (const sub of this.listeners) {
+    this.notify(this.listeners, 'snapshot');
+  }
+
+  /** D-50: the A08 isolation rule belongs to every fan-out, not just `commit`.
+   *  One throwing scenario or AAR subscriber used to abort the rest of its set,
+   *  leaving the remaining hooks on stale data with nothing logged. */
+  private notify(set: Set<Subscription>, surface: string): void {
+    for (const sub of set) {
       try {
         sub.fn(this.snap);
       } catch (e) {
-        console.error('[twinStore] snapshot listener failed', e);
+        console.error(`[twinStore] ${surface} listener failed`, e);
       }
     }
   }
@@ -700,7 +707,7 @@ class TwinStore {
   subscribeScenario = (listener: Listener): (() => void) =>
     this.addSubscription(this.scenarioListeners, listener);
   private notifyScenario(): void {
-    for (const sub of this.scenarioListeners) sub.fn(this.snap);
+    this.notify(this.scenarioListeners, 'scenario');
   }
 
   // ── AAR record (rare mutation, own listener set) ─────────────────────────
@@ -770,7 +777,7 @@ class TwinStore {
 
   setAarRecord = (record: AARRecord | null): void => {
     this.aarRecord = record;
-    for (const sub of this.aarListeners) sub.fn(this.snap);
+    this.notify(this.aarListeners, 'AAR');
   };
   getAarRecord = () => this.aarRecord;
 }

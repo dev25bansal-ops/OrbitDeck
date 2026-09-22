@@ -210,6 +210,42 @@ describe('twinStore subscriptions — D-29 repeated listener identities stay ind
   });
 });
 
+/**
+ * D-50 (found while migrating D-29): `commit` has isolated a throwing subscriber
+ * since N2/A08, but the scenario and AAR fan-outs had no isolation at all — one
+ * hostile subscriber aborted the loop, so every hook registered after it kept
+ * rendering stale data with nothing logged.
+ */
+describe('twinStore fan-out isolation (D-50)', () => {
+  it('a throwing scenario subscriber cannot silence the ones behind it', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let good = 0;
+    const offBad = twinStore.subscribeScenario(() => { throw new Error('panel blew up'); });
+    const offGood = twinStore.subscribeScenario(() => { good += 1; });
+
+    twinStore.handleSelectScenario(SCENARIO_LIBRARY[0]);
+
+    expect(good).toBeGreaterThan(0);
+    expect(err).toHaveBeenCalled();
+    offBad();
+    offGood();
+  });
+
+  it('a throwing AAR subscriber cannot silence the ones behind it', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let good = 0;
+    const offBad = twinStore.subscribeAar(() => { throw new Error('export blew up'); });
+    const offGood = twinStore.subscribeAar(() => { good += 1; });
+
+    twinStore.setAarRecord(twinStore.getAarRecord());
+
+    expect(good).toBeGreaterThan(0);
+    expect(err).toHaveBeenCalled();
+    offBad();
+    offGood();
+  });
+});
+
 describe('twinStore scenario lifecycle', () => {
   it('selecting a scenario bumps runId, clears and injects faults', async () => {
     twinStore.startTicker();

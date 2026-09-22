@@ -26,7 +26,128 @@ interface TelemanomChannel {
   num_values: number;
 }
 
+/** One validated sub-satellite fix — the shape physicsEngine writes into the twin. */
+export interface LiveSatelliteFrame {
+  lat: number;
+  lng: number;
+  altKm: number;
+  velKmS: number;
+}
+
 const API_BASE = '/api/telemetry';
+
+// ─── D-09 sibling site: validate untrusted upstream JSON at the boundary ─────
+// physicsEngine.pollLiveExternalFeeds() writes these returns straight into the
+// twin — `kpIndex` / `solarXrayMagnitude`, and `latitudeDeg` / `longitudeDeg`
+// behind a gate that is only `liveCoords !== null` plus
+// `Math.abs(altKm - modelAlt) < 150`. The twin is not owned here, so this file
+// owns the assumption those callers make: non-null means every field is usable.
+// Absence-only guards leaked two ways, both live in this file:
+//   * `typeof x === 'number'` and `!Number.isNaN(x)` both accept Infinity, and
+//     `1e400` is valid JSON that decodes to Infinity (the parser never throws),
+//     so `{"latitude":1e400}` used to read back as a clean fix.
+//   * unchecked fields were poisoned by this file's own arithmetic:
+//     `(undefined + 360) % 360` → NaN, `'abc' / 3600` → NaN, and a flux-less row
+//     `?? 1e-7` → a quiet-sun reading that never happened.
+// Fail closed to the documented "no data" value, naming only the offending
+// fields — an upstream body can echo tokens, so values are never logged.
+
+/** Degrees north — the only latitude the twin can render. */
+const LATITUDE_LIMIT_DEG = { min: -90, max: 90 } as const;
+// Upstream (wheretheiss.at) publishes -180..180; the twin stores the 0..360 form
+// normaliseLongitudeDeg() produces. Accept the union; reject what is neither.
+const LONGITUDE_LIMIT_DEG = { min: -180, max: 360 } as const;
+/** Planetary K index domain — see types/satellite.ts: `kpIndex: number; // 0 to 9`. */
+const PLANETARY_KP_LIMITS = { min: 0, max: 9 } as const;
+
+/** A JSON number that survives arithmetic: a real number, finite, so not NaN. */
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** A magnitude (altitude, orbital speed, flux): finite and strictly above zero. */
+const isPositiveFiniteNumber = (v: unknown): v is number => isFiniteNumber(v) && v > 0;
+
+/**
+ * A finite number inside `limits`, read from a parsed JSON value. No coercion:
+ * `'41.2'`, `[41.2]` and `{ km: 420 }` are rejections, not numbers in disguise.
+ * null means "unusable" — callers throw the whole frame away so a
+ * partially-populated object can never leave this module.
+ */
+function boundedFinite(value: unknown, limits: { min: number; max: number }): number | null {
+  if (!isFiniteNumber(value)) return null;
+  return value >= limits.min && value <= limits.max ? value : null;
+}
+
+function readBoundedNumber(
+  source: Record<string, unknown>,
+  key: string,
+  limits: { min: number; max: number },
+): number | null {
+  return boundedFinite(source[key], limits);
+}
+
+function readPositiveNumber(source: Record<string, unknown>, key: string): number | null {
+  const raw = source[key];
+  return isPositiveFiniteNumber(raw) ? raw : null;
+}
+
+/**
+ * GOES X-ray flux in W/m² — positive and finite, but tolerant of the numeric
+ * string form SWPC mirrors serve, as Kp is. That tolerance is what made the
+ * field dangerous: `parseFloat('abc')` is NaN and `parseFloat('1e999')` is
+ * Infinity, so parseFloat cannot be the whole check.
+ */
+function readFluxWatts(source: Record<string, unknown>, key: string): number | null {
+  const raw = source[key];
+  const parsed = typeof raw === 'string' ? parseFloat(raw) : raw;
+  return isPositiveFiniteNumber(parsed) ? parsed : null;
+}
+
+/** Kp, string-tolerant like readFluxWatts and gated on the same 0..9 domain. */
+function readKpValue(raw: unknown): number | null {
+  return boundedFinite(typeof raw === 'string' ? parseFloat(raw) : raw, PLANETARY_KP_LIMITS);
+}
+
+/**
+ * Validate one sub-satellite fix. `frame` is non-null only when every field the
+ * twin consumes is a finite, in-domain number (so the caller's `!== null` check
+ * keeps meaning "usable numbers"); `rejectedFields` names what was wrong.
+ */
+function parseLiveSatelliteFrame(data: unknown): { frame: LiveSatelliteFrame | null; rejectedFields: string[] } {
+  // `{}`, `null` and an array body carry no fields at all. Rejecting the shape
+  // here is what stops absent values from becoming NaN in the arithmetic below.
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    return { frame: null, rejectedFields: ['payload'] };
+  }
+  const src = data as Record<string, unknown>;
+  const lat = readBoundedNumber(src, 'latitude', LATITUDE_LIMIT_DEG);
+  const rawLng = readBoundedNumber(src, 'longitude', LONGITUDE_LIMIT_DEG);
+  // A non-positive altitude is not an orbit, and `altKm` is the value the
+  // caller's LEO window check trusts before it writes lat/lng into the twin.
+  const altKm = readPositiveNumber(src, 'altitude');
+  const velKmH = readPositiveNumber(src, 'velocity');
+  if (lat === null || rawLng === null || altKm === null || velKmH === null) {
+    const rejectedFields: string[] = [];
+    if (lat === null) rejectedFields.push('latitude');
+    if (rawLng === null) rejectedFields.push('longitude');
+    if (altKm === null) rejectedFields.push('altitude');
+    if (velKmH === null) rejectedFields.push('velocity');
+    return { frame: null, rejectedFields };
+  }
+  return {
+    frame: {
+      lat,
+      lng: normaliseLongitudeDeg(rawLng),
+      altKm,
+      velKmS: velKmH / 3600, // km/h → km/s
+    },
+    rejectedFields: [],
+  };
+}
+
+/** The 0..360 form the twin stores; identity for a value already normalised. */
+function normaliseLongitudeDeg(lng: number): number {
+  return (lng + 360) % 360;
+}
 
 // B-08: Pure Kp parsing helper — exported for unit tests. NOAA SWPC has served
 // the planetary-K-index response in TWO different shapes over the years:
@@ -46,18 +167,13 @@ export function parseKpFromNoaa(data: unknown): number | null {
       (h) => typeof h === 'string' && h.toLowerCase() === 'kp',
     );
     const colIdx = headerIdx >= 0 ? headerIdx : 1; // default to index 1 (legacy NOAA order)
-    const raw = (latest as unknown[])[colIdx];
-    const parsed = typeof raw === 'string' ? parseFloat(raw) : (raw as number | undefined);
-    if (typeof parsed === 'number' && !Number.isNaN(parsed)) return parsed;
-    return null;
+    return readKpValue((latest as unknown[])[colIdx]);
   }
   // Form 2: object — rows are {Kp, time_tag, a_running, ...}
   if (latest && typeof latest === 'object') {
     const obj = latest as Record<string, unknown>;
     if ('Kp' in obj || 'kp' in obj) {
-      const raw = ('Kp' in obj ? obj.Kp : obj.kp) as unknown;
-      const parsed = typeof raw === 'string' ? parseFloat(raw) : (raw as number | undefined);
-      if (typeof parsed === 'number' && !Number.isNaN(parsed)) return parsed;
+      return readKpValue('Kp' in obj ? obj.Kp : obj.kp);
     }
     return null;
   }
@@ -167,9 +283,20 @@ class LiveTelemetryService {
       if (!res.ok) return this.cachedXrayValue;
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
-        const latest = data[data.length - 1] as Record<string, unknown>;
-        const raw = (latest.flux ?? latest.observed_flux ?? 1e-7) as unknown;
-        const val = typeof raw === 'string' ? parseFloat(raw) : (raw as number);
+        const latest: unknown = data[data.length - 1];
+        // A row that is not an object (a bare string from an HTML error page
+        // served as JSON, a nested array) has no flux key, and the old
+        // `?? 1e-7` tail converted that absence into a reading the spacecraft
+        // never had. Reject the row; keep serving the last real cache.
+        if (latest === null || typeof latest !== 'object' || Array.isArray(latest)) {
+          return this.cachedXrayValue;
+        }
+        const row = latest as Record<string, unknown>;
+        // Upstream serves flux as a number or a numeric string; either way it has
+        // to end up a positive finite number before it may classify. The old
+        // `(raw as number)` cast accepted NaN, Infinity and `{}` alike.
+        const val = readFluxWatts(row, 'flux') ?? readFluxWatts(row, 'observed_flux');
+        if (val === null) return this.cachedXrayValue;
         let fluxClass: 'A' | 'B' | 'C' | 'M' | 'X' = 'B';
         if (val >= 1e-4) fluxClass = 'X';
         else if (val >= 1e-5) fluxClass = 'M';
@@ -189,7 +316,7 @@ class LiveTelemetryService {
   }
 
   // 3. Fetch Live Sub-Satellite Coordinates from Real-Time Orbit Tracker (ISS / LEO Proxy)
-  public async fetchLiveSatelliteCoordinates(): Promise<{ lat: number; lng: number; altKm: number; velKmS: number } | null> {
+  public async fetchLiveSatelliteCoordinates(): Promise<LiveSatelliteFrame | null> {
     try {
       const now = Date.now();
       if (now - this.lastOrbitFetch < 4000) return null; // 4s cadence
@@ -197,15 +324,15 @@ class LiveTelemetryService {
 
       const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544');
       if (!res.ok) return null;
-      const data = await res.json();
-      if (data && typeof data.latitude === 'number') {
-        return {
-          lat: data.latitude,
-          lng: (data.longitude + 360) % 360,
-          altKm: data.altitude,
-          velKmS: data.velocity / 3600, // convert km/h to km/s
-        };
+      // D-09 sibling: the only gate physicsEngine has on this value is
+      // `liveCoords !== null`, so nothing unusable may come back from here.
+      const { frame, rejectedFields } = parseLiveSatelliteFrame(await res.json());
+      if (frame === null) {
+        // Field names only — an upstream body can echo tokens or user data.
+        console.warn(`[LiveTelemetry] ISS proxy frame rejected (unusable ${rejectedFields.join(', ')}) — keeping synthetic twin`);
+        return null;
       }
+      return frame;
     } catch {
       // Fallback gracefully — ISS proxy offline
     }

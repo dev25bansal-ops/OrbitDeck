@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { SatelliteDigitalTwin, THRESHOLDS, ORBITDECK_BASE_LOAD_W } from '../../src/sim/physicsEngine';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { SatelliteDigitalTwin, THRESHOLDS, ORBITDECK_BASE_LOAD_W, parseLiveSpaceWeather } from '../../src/sim/physicsEngine';
 import { SPACECRAFT_MODELS } from '../../src/sim/spacecraftModels';
 
 describe('SatelliteDigitalTwin (I1/I2/I16)', () => {
@@ -553,6 +553,95 @@ describe('Division 1 Hardening & FDIR Telecommands', () => {
     twin.executeCommand('PROPULSION_PURGE_VALVE');
     expect(twin.getState().propulsion.tankPressureBar).toBeLessThanOrEqual(21.0);
     expect(twin.getState().propulsion.status).toBe('nominal');
+    twin.destroy();
+  });
+});
+
+/**
+ * D-09: the `/api/spaceweather` payload used to be CAST (`res.json() as {…}`), so a
+ * 200-OK `{}` passed the `!== null` checks and reached the state as `undefined` —
+ * NaN physics feeding the aurora and atmospheric-density consumers. This suite
+ * exists because the file had ZERO fetch/live-feed coverage at all before it.
+ */
+describe('parseLiveSpaceWeather (D-09)', () => {
+  it('accepts a well-formed reading unchanged', () => {
+    expect(parseLiveSpaceWeather({ kpIndex: 5, xray: { fluxClass: 'M', fluxMagnitude: 1e-5 } }))
+      .toEqual({ kp: 5, xray: { fluxClass: 'M', fluxMagnitude: 1e-5 } });
+  });
+
+  it('accepts both ends of the legal Kp band', () => {
+    expect(parseLiveSpaceWeather({ kpIndex: 0 }).kp).toBe(0);
+    expect(parseLiveSpaceWeather({ kpIndex: 9 }).kp).toBe(9);
+  });
+
+  it.each([
+    ['an empty object', {}],
+    ['null', null],
+    ['a bare string', '5'],
+    ['an array', [5]],
+    ['a null kpIndex', { kpIndex: null }],
+    ['a string kpIndex', { kpIndex: '5' }],
+    ['a NaN kpIndex', { kpIndex: Number.NaN }],
+    ['an infinite kpIndex', { kpIndex: Number.POSITIVE_INFINITY }],
+    ['an out-of-range kpIndex', { kpIndex: 42 }],
+    ['a negative kpIndex', { kpIndex: -1 }],
+  ])('reports %s as no data', (_label, raw) => {
+    expect(parseLiveSpaceWeather(raw)).toEqual({ kp: null, xray: null });
+  });
+
+  it('drops a malformed xray while keeping a valid Kp', () => {
+    const unknownClass = { kpIndex: 3, xray: { fluxClass: 'Z', fluxMagnitude: 1 } };
+    expect(parseLiveSpaceWeather(unknownClass)).toEqual({ kp: 3, xray: null });
+    const badMagnitude = { kpIndex: 3, xray: { fluxClass: 'X', fluxMagnitude: Number.NaN } };
+    expect(parseLiveSpaceWeather(badMagnitude)).toEqual({ kp: 3, xray: null });
+    expect(parseLiveSpaceWeather({ kpIndex: 3, xray: 'xray' })).toEqual({ kp: 3, xray: null });
+    const negative = { kpIndex: 3, xray: { fluxClass: 'C', fluxMagnitude: -1 } };
+    expect(parseLiveSpaceWeather(negative)).toEqual({ kp: 3, xray: null });
+  });
+});
+
+describe('twin live-feed ingestion (D-09)', () => {
+  const realFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  /** The constructor fires the poll without awaiting it; flush the microtasks it
+   *  chains through, then let the timer-free path settle. */
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  const stubJson = (body: unknown): void => {
+    global.fetch = (async () => ({
+      ok: true, status: 200, json: async () => body,
+    })) as unknown as typeof fetch;
+  };
+
+  it('an empty upstream object leaves kpIndex at the seeded nominal, never undefined', async () => {
+    stubJson({});
+    const twin = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: true });
+    await settle();
+    twin.update(0.1);
+    const kp = twin.getState().spaceWeather.kpIndex;
+    // Pre-D-09 this landed as `undefined`, and every consumer downstream of it
+    // (aurora intensity, atmospheric density) went NaN from there.
+    expect(Number.isFinite(kp)).toBe(true);
+    expect(kp).toBe(1.0);
+    twin.destroy();
+  });
+
+  it('a well-formed reading lands (the validator is not a blanket reject)', async () => {
+    stubJson({ kpIndex: 5, xray: { fluxClass: 'M', fluxMagnitude: 1e-5 } });
+    const twin = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: true });
+    await settle();
+    twin.update(0.1);
+    const weather = twin.getState().spaceWeather;
+    expect(weather.kpIndex).toBe(5);
+    expect(weather.solarXrayFlux).toBe('M');
+    expect(weather.solarXrayMagnitude).toBe(1e-5);
     twin.destroy();
   });
 });

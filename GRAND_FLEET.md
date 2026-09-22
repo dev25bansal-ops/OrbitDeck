@@ -345,6 +345,42 @@ settled the question at the gate: the full parallel suite ran **4/4 green, 103
 files each**. `--no-file-parallelism` is no longer load-bearing for determinism,
 though it stays the form this repo's logs are compared against.
 
+## Wave 42 (fleet, 2 members + lead, 2026-09-22) — D-09 on both sides, D-50, and the D-36 instrument
+
+Three rows left after Wave 41: D-09, D-36 and D-50. All three moved, and the
+register gained two honest rows out of the work.
+
+- **D-09** was a cast, not a bug hunt: `res.json() as { kpIndex: number | null … }`
+  meant a 200-OK `{}` walked past `!== null` and became `undefined` telemetry two
+  writes later. `parseLiveSpaceWeather` now checks type, finiteness and range and
+  fails closed to the no-data the callers already handle. The file had *zero*
+  fetch/live-feed coverage before, which is the real finding: an untested path
+  cannot fail, so a defect that "shipped verified" was never observable.
+- **The same class, wider.** N1 took the sibling boundary (`liveTelemetryService`,
+  non-lead file) and found worse: only `latitude` was type-checked, so a valid-JSON
+  `1e400` reached the twin as `Infinity` behind its own plausibility guard, a
+  missing `longitude` became `NaN`, and `?? 1e-7` **invented** an X-ray reading from
+  a flux-less row. 30 cases red before, 57/57 after, no new dependency.
+- **D-50** took `commit`'s A08 error isolation and applied it to the scenario and
+  AAR fan-outs. Reverting one of them fails not only the isolation test but an
+  unrelated lifecycle test too — the old blast radius, demonstrated rather than
+  described.
+- **D-36 is unblocked, not released.** It was held in Wave 31 because a browser
+  could not distinguish static data from a frozen loop. `stripChartMotion.test.tsx`
+  now records only the pen's path between `clip()` and `restore()`, pumps rAF by
+  hand, and asserts the write-head advances strictly each frame — while a
+  `STRIPCHART_FREEZE=1` run makes Case A go red, proving the detector is not
+  decorative. Verified by my own runs, not its report: 4/4 green, exit 1 with
+  exactly Case A red under the freeze. The row's release condition still names the
+  live-browser pass, which needs a committed build — so it is Wave 43's first act,
+  and jsdom deliberately cannot answer whether the ~60 Hz repaint is *costly*.
+
+N1 also reported two things it correctly refused to fix outside its scope, now
+filed as D-51 (no timeout on the live-coordinates fetch, unlike `/api/streams/live`
+in the same file) and D-52 (`parseFloat(String(v)) || 0` in the ESA/OPSSAT readers —
+a non-numeric field becomes a plausible zero; no twin state feeds from it, so it is
+latent). A 599-line file against a 400-line guideline is noted in the register too.
+
 ## Wave 31 (dispatched) — component render coverage + audits to allocate C11+/B11+
 The board's Wave-31 pointer named "class C features (C11+) / B polish (B11+)", but
 no C11+/B11+ scope rows existed, and the class-C rule allocates new IDs "from
@@ -1156,3 +1192,24 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   contract now requires reports to paste `grep -H` output from their own logs
   plus `git status --short`, with the lead diffing and re-running before any
   claim is recorded.
+- Wave 42 (2026-09-22, 2 members + lead, D-09/D-50/D-36-instrument): app
+  `tsc -b` exit 0 · tests `tsc --noEmit -p tsconfig.tests.json` exit 0 (empty
+  log) · `npm run lint` exit 0, 0 errors / 98 warnings — the three warnings in
+  `liveTelemetryService.ts` verified pre-existing at HEAD · web serial coverage
+  run exit 0 **104 files / 1,861 tests** (baseline 103/1,793 → **+1 file / +68
+  tests**), lines **69.26** / branches **60.07** (both up; floor 68/58) ·
+  `npm run test:json` (src/server) exit 0 **32 / 381** (unchanged) · `npm run
+  build` exit 0 (1.61 s; entry `index-P7eGmCgp.js` 308.86 kB unchanged) ·
+  **parallel suite 2/2 exit 0 at 104 files** (6/6 cumulative since Wave 41's
+  trio fix) · `generate_health.cjs` exit 0 + `--check` exit 0 · validator trio
+  inventory / `--self-test` / `--facts` all exit 0. GREEN.
+  Four sensitivity probes, all run by the lead and reverted: D-09 — restoring the
+  pre-fix cast fails exactly the empty-payload ingestion test; liveTelemetry —
+  30 cases red pre-fix per `outputs/n1-before.log`; D-50 — reverting
+  `notifyScenario`'s isolation fails the new test plus an unrelated lifecycle
+  test; D-36 — `STRIPCHART_FREEZE=1` makes Case A red. N1 and N2 each stayed
+  inside their declared files (`git status` confirmed: `StripChart.tsx` untouched,
+  no member edits in lead-owned files), and N2 declined the browser pass on an
+  uncommitted build rather than measuring an unstable target. New rows opened
+  from member findings, not fixed: **D-51** (no timeout on the live-coordinates
+  fetch), **D-52** (`parseFloat(…) || 0` in the ESA/OPSSAT readers, latent).

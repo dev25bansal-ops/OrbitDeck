@@ -54,6 +54,58 @@ const wrap180 = (deg: number): number => ((deg % 360) + 540) % 360 - 180;
  *  steer back to these angles (matches getInitialNominalState's seed). */
 const ATT_NOMINAL_DEG: readonly [number, number, number] = [0.08, -0.04, 0.15];
 
+/** A usable GOES X-ray reading, in the shape the state consumes. */
+type LiveXray = {
+  fluxClass: SatelliteState['spaceWeather']['solarXrayFlux'];
+  fluxMagnitude: number;
+};
+
+/** A parsed live space-weather feed: usable numbers, or explicitly no data. */
+interface LiveSpaceWeather {
+  kp: number | null;
+  xray: LiveXray | null;
+}
+
+const FLUX_CLASSES: readonly string[] = ['A', 'B', 'C', 'M', 'X'];
+
+/**
+ * D-09: this payload used to be CAST (`res.json() as { kpIndex: number | null … }`),
+ * so a 200-OK `{}` sailed through the `!== null` checks and two writes later the
+ * twin was integrating `undefined` as `state.spaceWeather.kpIndex` — NaN into the
+ * aurora and atmospheric-density consumers. Every field is now checked for type,
+ * finiteness and range, and anything that fails is reported as NO DATA, which is
+ * the one value the callers already treat as "keep the synthetic twin". Kp is a
+ * 0–9 index; the flux class is one of five letters; magnitude is a non-negative
+ * W/m² reading. Exported so the payload contract is testable without driving a
+ * fetch through a live twin (the same move D-42 made for the LOS pathfinder).
+ */
+export function parseLiveSpaceWeather(raw: unknown): LiveSpaceWeather {
+  const o: Record<string, unknown> =
+    typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  const kp =
+    typeof o.kpIndex === 'number' && Number.isFinite(o.kpIndex) &&
+    o.kpIndex >= 0 && o.kpIndex <= 9
+      ? o.kpIndex
+      : null;
+  const x: Record<string, unknown> | null =
+    typeof o.xray === 'object' && o.xray !== null
+      ? (o.xray as Record<string, unknown>)
+      : null;
+  const fluxClass =
+    x !== null && typeof x.fluxClass === 'string' && FLUX_CLASSES.includes(x.fluxClass)
+      ? (x.fluxClass as LiveXray['fluxClass'])
+      : null;
+  const fluxMagnitude =
+    x !== null && typeof x.fluxMagnitude === 'number' &&
+    Number.isFinite(x.fluxMagnitude) && x.fluxMagnitude >= 0
+      ? x.fluxMagnitude
+      : null;
+  return {
+    kp,
+    xray: fluxClass !== null && fluxMagnitude !== null ? { fluxClass, fluxMagnitude } : null,
+  };
+}
+
 export class SatelliteDigitalTwin {
   private state: SatelliteState;
   private alarms: AlarmItem[] = [];
@@ -63,7 +115,7 @@ export class SatelliteDigitalTwin {
   private orbitPropagator: OrbitPropagator | null = null;
   // I9/I10: cached live external data (updated via external 30s poll, not hot loop)
   private cachedLiveKp: number | null = null;
-  private cachedLiveXray: { fluxClass: 'A'|'B'|'C'|'M'|'X'; fluxMagnitude: number } | null = null;
+  private cachedLiveXray: LiveXray | null = null;
   private livePollTimer: ReturnType<typeof setInterval> | null = null;
   // H-2 fix: latched load-shedding state — EPS_ENABLE_EMERGENCY_SHEDDING must persist across ticks
   private loadSheddingActive = false;
@@ -140,17 +192,11 @@ export class SatelliteDigitalTwin {
     } catch { /* graceful degrade to synthetic twin */ }
   }
 
-  private async fetchViaProxyOrDirect(): Promise<{ kp: number | null; xray: { fluxClass: 'A'|'B'|'C'|'M'|'X'; fluxMagnitude: number } | null }> {
+  private async fetchViaProxyOrDirect(): Promise<LiveSpaceWeather> {
     // Try backend proxy first (avoids CORS, respects rate limits)
     try {
       const res = await fetch('/api/spaceweather', { signal: AbortSignal.timeout(4000) });
-      if (res.ok) {
-        const data = await res.json() as { kpIndex: number | null; xray: { fluxClass: string; fluxMagnitude: number } | null };
-        return {
-          kp: data.kpIndex,
-          xray: data.xray ? { fluxClass: data.xray.fluxClass as 'A'|'B'|'C'|'M'|'X', fluxMagnitude: data.xray.fluxMagnitude } : null,
-        };
-      }
+      if (res.ok) return parseLiveSpaceWeather(await res.json());
     } catch { /* fall through to direct */ }
     // Direct fallback (I9: with timeout semantics handled in liveTelemetryService which rate-limits 30s)
     const [kp, xray] = await Promise.all([
