@@ -314,6 +314,106 @@ export class FlightTestTimeoutError extends Error {
   }
 }
 
+/**
+ * D-45 (deferred remainder): the worker TOOK the pack and the flight test
+ * failed — its reply carried `ok:false` (the headless twin threw inside
+ * `flightTestScenario` off-thread) or the worker died after it had already
+ * started replying (a mid-run `error` event). Named for the same reason as the
+ * timeout class: the physics already failed once off-thread, so handing the
+ * same multi-hundred-tick job to the main thread either rethrows on the UI or
+ * burns the whole budget there — the freeze this guard exists to stop. The
+ * worker's message is carried through verbatim (it names the failing
+ * criterion); ScenarioAuthoringModal renders the rejection on its existing
+ * flight-test failure surface.
+ */
+export class FlightTestRuntimeError extends Error {
+  constructor(detail: string) {
+    super(
+      `Flight test failed in the physics worker: ${detail} ` +
+      '(NOT re-run on the main thread — the twin already failed once off-thread, ' +
+      'and repeating it inline is the freeze this guard exists to stop.) ' +
+      'Correct the pack and flight-test it again.'
+    );
+    this.name = 'FlightTestRuntimeError';
+  }
+}
+
+/**
+ * Rejections that must escape `flightTestScenarioAsync`'s degrade-to-sync path
+ * (D-45): every way the run can fail AFTER the worker got the pack. A spawn
+ * throw or a pre-start `error` is deliberately NOT here — nothing has been
+ * simulated anywhere yet, so the sync flight test stays the honest fallback.
+ */
+const mustNotRerunOnMainThread = (e: unknown): boolean =>
+  e instanceof FlightTestTimeoutError || e instanceof FlightTestRuntimeError;
+
+/**
+ * Await ONE one-off physics-worker flight test. The TYPE of the rejection is
+ * the contract with `flightTestScenarioAsync`: the two named errors mean "the
+ * worker had the run" (budget expired, failed reply, or death after it started
+ * replying) and must not be retried inline; any other error means "the worker
+ * never got the pack", where degrading is still honest.
+ */
+function awaitFlightTestRun(
+  w: Worker,
+  scenario: FlightTestScenario,
+  config: FlightTestConfig,
+  terminateOnce: (worker: Worker) => void
+): Promise<FlightTestReport> {
+  return new Promise<FlightTestReport>((resolve, reject) => {
+    let settled = false;
+    let workerResponded = false;
+    let timer: number | undefined;
+    /** First outcome wins: clear the guard, retire the worker, then settle. */
+    const settle = (fn: () => void): void => {
+      if (settled) return; // a late reply after timeout/error changes nothing
+      settled = true;
+      window.clearTimeout(timer);
+      terminateOnce(w);
+      fn();
+    };
+    timer = window.setTimeout(() => {
+      // D-45: fail explicitly instead of falling through to a sync rerun.
+      settle(() => reject(new FlightTestTimeoutError(FLIGHT_TEST_WORKER_TIMEOUT_MS)));
+    }, FLIGHT_TEST_WORKER_TIMEOUT_MS);
+    w.onmessage = (ev: MessageEvent) => {
+      // ANY message proves the module loaded and its handler ran — so a later
+      // `error` event is a mid-run death, not a startup failure.
+      workerResponded = true;
+      const msg = ev.data as { type: string; ok?: boolean; result?: FlightTestReport; error?: string };
+      if (msg.type !== 'result') return;
+      if (msg.ok && msg.result) {
+        const result = msg.result;
+        settle(() => resolve(result));
+      } else {
+        // D-45 remainder: the twin threw INSIDE the worker — never give the
+        // authoring modal's thread the same job.
+        settle(() => reject(new FlightTestRuntimeError(msg.error ?? 'the worker reported a failed run')));
+      }
+    };
+    w.onerror = (e) => {
+      if (workerResponded) {
+        settle(() => reject(new FlightTestRuntimeError(e.message || 'the worker died mid-run')));
+        return;
+      }
+      // Load/startup failure — nothing ever ran off-thread, so the documented
+      // degradation to the sync run is honest here.
+      settle(() => reject(new Error(e.message || 'Flight-test worker failed to start')));
+    };
+    w.postMessage({
+      type: 'flightTest',
+      id: 1,
+      scenario,
+      // A11 MINOR-9: forward spacecraftModel through the worker path. It used to be
+      // stripped here (`spacecraftModel: undefined`), so the "model under test"
+      // config field silently flight-tested the default ship instead of the
+      // requested one. SpacecraftModel is a plain serializable record — structured
+      // clone safe — and physics.worker.ts now passes it to flightTestScenario.
+      config,
+    });
+  });
+}
+
 export async function flightTestScenarioAsync(
   scenario: FlightTestScenario,
   config: FlightTestConfig
@@ -333,51 +433,12 @@ export async function flightTestScenarioAsync(
 
   try {
     worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
-    const w = worker;
-    return await new Promise<FlightTestReport>((resolve, reject) => {
-      let settled = false;
-      let timer: number | undefined;
-      /** First outcome wins: clear the guard, retire the worker, then settle. */
-      const settle = (fn: () => void): void => {
-        if (settled) return; // a late reply after timeout/error changes nothing
-        settled = true;
-        window.clearTimeout(timer);
-        terminateOnce(w);
-        fn();
-      };
-      timer = window.setTimeout(() => {
-        // D-45: fail explicitly instead of falling through to a sync rerun.
-        settle(() => reject(new FlightTestTimeoutError(FLIGHT_TEST_WORKER_TIMEOUT_MS)));
-      }, FLIGHT_TEST_WORKER_TIMEOUT_MS);
-      w.onmessage = (ev: MessageEvent) => {
-        const msg = ev.data as { type: string; ok?: boolean; result?: FlightTestReport; error?: string };
-        if (msg.type !== 'result') return;
-        if (msg.ok && msg.result) {
-          const result = msg.result;
-          settle(() => resolve(result));
-        } else {
-          settle(() => reject(new Error(msg.error ?? 'Flight test failed')));
-        }
-      };
-      w.onerror = (e) => {
-        // Load/startup failure — nothing ever ran off-thread, so the
-        // documented degradation to the sync run below is honest here.
-        settle(() => reject(new Error(e.message || 'Flight-test worker failed to start')));
-      };
-      w.postMessage({
-        type: 'flightTest',
-        id: 1,
-        scenario,
-        // A11 MINOR-9: forward spacecraftModel through the worker path. It used to be
-        // stripped here (`spacecraftModel: undefined`), so the "model under test"
-        // config field silently flight-tested the default ship instead of the
-        // requested one. SpacecraftModel is a plain serializable record — structured
-        // clone safe — and physics.worker.ts now passes it to flightTestScenario.
-        config,
-      });
-    });
+    return await awaitFlightTestRun(worker, scenario, config, terminateOnce);
   } catch (e) {
-    if (e instanceof FlightTestTimeoutError) throw e;
+    // A run the worker already took must NOT be retried here (D-45); only a
+    // spawn/startup failure — where nothing has been simulated anywhere — may
+    // degrade to the synchronous run.
+    if (mustNotRerunOnMainThread(e)) throw e;
     if (worker) terminateOnce(worker);
     // Worker spawn failure (dev cold-start race etc.) — degrade rather than
     // failing the authoring modal. D-45: a timeout never reaches this point.

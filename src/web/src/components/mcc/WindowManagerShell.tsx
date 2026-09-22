@@ -161,26 +161,47 @@ const HELP_ROWS: ReadonlyArray<{ keys: string; what: string }> = [
   { keys: 'CTRL+ALT+M', what: 'MINIMIZE FOCUSED WINDOW' },
 ];
 
+/** D-40: an id is actionable for the keyboard WM only while it names a window
+ *  that is open AND visible on this desk (a minimized one lives in the taskbar
+ *  strip; a stale `focusedId` from a legacy payload names nothing at all). */
+function liveWindowId(
+  windows: readonly WindowState[],
+  id: string | null | undefined,
+): string | null {
+  if (id === null || id === undefined) return null;
+  return windows.some((w) => w.id === id && !w.minimized) ? id : null;
+}
+
+/** The window a DOM node sits inside, per the frame's own `data-window-id`, or
+ *  null when it is outside every frame (shell chrome, desktop, body). */
+export function windowIdFromNode(node: Element | null | undefined): string | null {
+  const holder = node?.closest('[data-window-id]')?.getAttribute('data-window-id');
+  return typeof holder === 'string' && holder !== '' ? holder : null;
+}
+
 /**
- * Which window a keyboard WM action acts on (D-40). The store models focus AS
- * z-order — `focusWindow` only raises — so the topmost window is the best it
- * can answer, and that is the fallback. But a keyboard user who has tabbed
- * into a background panel is still working in THAT window, and only the DOM
- * knows it; resolving through the frame's own `data-window-id` keeps the
- * shortcut from acting on a window the user never touched.
+ * Which window a keyboard WM action acts on (D-40). Resolution order:
+ *  1. the store's `focusedId` — the window that was opened / raised / clicked
+ *     into last, and the only answer that survives keyboard focus landing on
+ *     the taskbar chrome or somewhere outside any frame. Focus arriving by Tab
+ *     is fed into it by the shell's `focusin` listener, which is what makes it
+ *     safe for this path to come FIRST: a keyboard operator who has tabbed into
+ *     a background panel has already updated the record;
+ *  2. the `[data-window-id]` ancestor of `document.activeElement` — kept as the
+ *     next step for focus the store has not been told about yet (a portal
+ *     rendering outside the frame, or a listener wired after the event);
+ *  3. `topmostWindowId` — what the store used to be limited to answering.
+ * An id is actionable only while it names an open, non-minimized window.
  */
 export function keyboardTargetId(
   windows: readonly WindowState[],
   focusedElement: Element | null,
+  focusedId: string | undefined,
 ): string | null {
-  const holder = focusedElement?.closest('[data-window-id]');
-  const holderId = holder?.getAttribute('data-window-id');
-  if (
-    typeof holderId === 'string' &&
-    windows.some((w) => w.id === holderId && !w.minimized)
-  ) {
-    return holderId;
-  }
+  const focused = liveWindowId(windows, focusedId);
+  if (focused !== null) return focused;
+  const holder = liveWindowId(windows, windowIdFromNode(focusedElement));
+  if (holder !== null) return holder;
   return topmostWindowId(windows);
 }
 
@@ -389,10 +410,27 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     tilePresses.current += 1;
   }, [runTile]);
 
+  // D-40: keep the store's focus record truthful for keyboard-only operators.
+  // Frames raise on POINTERDOWN, so without this the record would name the last
+  // clicked window while Tab moved the real focus elsewhere — and a field that
+  // can go stale is worse than the z-order fallback it replaced. Recording only
+  // (no restack): tabbing must never rearrange the desk the operator set up, and
+  // `apply` skips the publish when the layout reference is unchanged, so focus
+  // moving inside one window costs nothing.
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent): void => {
+      const holder = windowIdFromNode(e.target as Element | null);
+      if (holder !== null) windowManager.noteFocusedWindow(holder);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+
   // ── W5: global keyboard window-management ────────────────────────────────
   // keymapFor (pure) resolves Ctrl+Alt bindings; typing inside inputs and
   // contentEditable is excluded HERE (shell-side) so editors keep their keys.
-  // The action target is resolved by keyboardTargetId, not by z alone.
+  // The action target is resolved by keyboardTargetId: stored focus first,
+  // then the DOM ancestor, then z-order — never by z alone.
   useEffect(() => {
     const onKeydown = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
@@ -404,7 +442,11 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
       }
       const binding = keymapFor(e);
       if (binding === null) return; // plain keys / app shortcuts untouched
-      const target = keyboardTargetId(snapRef.current.windows, document.activeElement);
+      const target = keyboardTargetId(
+        snapRef.current.windows,
+        document.activeElement,
+        snapRef.current.focusedId,
+      );
       if (binding.needsFocused && target === null) return; // empty desktop
       e.preventDefault();
       const zone = SNAP_ACTION_ZONE[binding.action];

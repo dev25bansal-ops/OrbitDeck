@@ -17,6 +17,7 @@ import {
   reconstructCheckpoint,
   runCounterfactual,
   runCounterfactualAsync,
+  BranchSimulationRuntimeError,
   BranchSimulationTimeoutError,
   BRANCH_WORKER_TIMEOUT_MS,
   type BranchEvent,
@@ -287,7 +288,12 @@ describe('ADV-01 regression: epoch sourcing (audit critical)', () => {
  *   3. the success path clears the guard and terminates once;
  *   4. the deliberate contracts survive: no Worker in the environment and a
  *      worker that never started (cold-spawn failure / module load error) both
- *      still degrade to the synchronous run.
+ *      still degrade to the synchronous run;
+ *   5. D-45's deferred remainder: a worker-reported runtime failure (an
+ *      `ok:false` reply, or the `error` event AFTER the worker started
+ *      replying) rejects with BranchSimulationRuntimeError and likewise never
+ *      touches this thread — degrading is reserved for "the worker never got
+ *      the request".
  */
 
 type FakeWorkerHandler = ((ev: { data?: unknown; message?: string }) => void) | null;
@@ -320,8 +326,27 @@ class FakePhysicsWorker {
     this.onmessage?.({ data: { type: 'result', id: 1, ok: true, result } });
   }
 
+  /** The worker's own failure path: the physics threw, so it posts `ok:false`. */
+  failReply(error: string): void {
+    this.onmessage?.({ data: { type: 'result', id: 1, ok: false, error } });
+  }
+
+  /** Liveness signal: the module loaded and its handler ran (a message that is
+   *  NOT this run's reply), so a later `error` event is a mid-run death. The
+   *  one-off protocol never actually sends this — it exists to isolate the
+   *  "took the request" half of the wrapper's classification. */
+  announce(): void {
+    this.onmessage?.({ data: { type: 'ready' } });
+  }
+
   /** A worker module that failed to compile/load (the `error` event). */
   failToStart(message: string): void {
+    this.onerror?.({ message });
+  }
+
+  /** The SAME `error` event after `announce()`: the wrapper's liveness flag is
+   *  what tells a mid-run death from a startup failure, not the event. */
+  dieMidRun(message: string): void {
     this.onerror?.({ message });
   }
 
@@ -442,6 +467,67 @@ describe('ADV-01 D-45: worker timeout fails honestly instead of re-running inlin
     await expect(pending).resolves.toBe(result);
     expect(clearedHandles).toEqual([11]);
     expect(worker.terminateCalls).toBe(1);
+    expect(engine.update).not.toHaveBeenCalled();
+  });
+
+  it('a worker reply with ok:false rejects with BranchSimulationRuntimeError and never re-runs inline', async () => {
+    const req = makeAsyncRequest();
+    const engine = spyTwinEngine();
+
+    const pending = runCounterfactualAsync(req);
+    const worker = FakePhysicsWorker.last();
+    // The physics threw INSIDE the worker (physics.worker.ts posts ok:false +
+    // the engine message): the pre-fix remainder handed that same
+    // multi-thousand-tick job back to this thread.
+    worker.failReply('TypeError: cannot read ramp of undefined');
+
+    const err = await pending.then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(BranchSimulationRuntimeError);
+    expect((err as Error).message).toContain('cannot read ramp of undefined');
+    expect((err as Error).message).toMatch(/not re-run on the main thread/i);
+    expect(engine.update).not.toHaveBeenCalled();
+    expect(engine.restore).not.toHaveBeenCalled();
+    expect(worker.terminateCalls).toBe(1);
+    expect(clearedHandles).toEqual([11]);
+  });
+
+  it('onerror AFTER the worker started rejects with BranchSimulationRuntimeError, not a sync rerun', async () => {
+    const req = makeAsyncRequest();
+    const engine = spyTwinEngine();
+
+    const pending = runCounterfactualAsync(req);
+    const worker = FakePhysicsWorker.last();
+    worker.announce(); // the worker is live: the request is in play off-thread
+    worker.dieMidRun('ScriptError: worker died while simulating');
+
+    const err = await pending.then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(BranchSimulationRuntimeError);
+    expect(err).not.toBeInstanceOf(BranchSimulationTimeoutError);
+    expect(engine.update).not.toHaveBeenCalled();
+    expect(worker.terminateCalls).toBe(1);
+    // Mirror case (the pre-start half of the same event): an identical `error`
+    // event with NO prior message still degrades to the sync run — pinned by
+    // the existing "contract kept: a worker that never started (cold spawn /
+    // module load error) degrades to sync" case below.
+  });
+
+  it('a late reply or second error after a mid-run failure cannot revive or re-terminate the run', async () => {
+    const req = makeAsyncRequest();
+    const engine = spyTwinEngine();
+
+    const pending = runCounterfactualAsync(req);
+    const worker = FakePhysicsWorker.last();
+    worker.announce();
+    worker.dieMidRun('boom');
+    await expect(pending).rejects.toThrow(BranchSimulationRuntimeError);
+    expect(worker.terminateCalls).toBe(1);
+
+    // Death certificate already issued: the run stays rejected, the worker
+    // stays dead — no second terminate(), no late resolve, no inline rerun.
+    worker.reply({ fromMissionTimeSeconds: 0 } satisfies Partial<BranchResult>);
+    worker.dieMidRun('boom again');
+    expect(worker.terminateCalls).toBe(1);
+    expect(clearedHandles).toEqual([11]);
     expect(engine.update).not.toHaveBeenCalled();
   });
 

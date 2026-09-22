@@ -98,6 +98,118 @@ describe('twinStore subscriptions', () => {
   });
 });
 
+/**
+ * D-29: twinStore was the last store still keeping raw functions in its
+ * listener Sets (missionClock/pollSequencer/trendRecorder/windowManager already
+ * migrated). The observable failure: two components subscribing with the SAME
+ * function identity collapsed into one Set entry, and the first unsubscribe
+ * deleted the other subscriber's feed. The tests below are written so a
+ * collapsed Set cannot pass them — the two-subscriber counts must be exactly
+ * double the one-subscriber count, whatever the tick cadence turns out to be.
+ */
+describe('twinStore subscriptions — D-29 repeated listener identities stay independent', () => {
+  it('notifies BOTH plain subscribers of one shared function, and A\'s teardown leaves B fed', async () => {
+    twinStore.startTicker();
+    let calls = 0;
+    const shared = () => { calls += 1; };
+    const offA = twinStore.subscribe(shared);
+    const offB = twinStore.subscribe(shared);
+
+    await advanceTicks(10);
+    const withTwo = calls;
+    expect(withTwo).toBeGreaterThanOrEqual(16); // ≥8 commits × 2 subscribers
+
+    offA();
+    calls = 0;
+    await advanceTicks(10);
+    const withOne = calls;
+    expect(withOne).toBeGreaterThanOrEqual(8);  // B survives
+    expect(withOne * 2).toBe(withTwo);          // exactly half, not zero
+
+    offB();
+    calls = 0;
+    await advanceTicks(10);
+    expect(calls).toBe(0);                      // and nothing leaks past both
+  });
+
+  it('a double unsubscribe is a no-op, not a second subscriber\'s death', async () => {
+    twinStore.startTicker();
+    let calls = 0;
+    const shared = () => { calls += 1; };
+    const offA = twinStore.subscribe(shared);
+    const offB = twinStore.subscribe(shared);
+
+    offA();
+    offA(); // React can call a cleanup twice (StrictMode); the second must not
+            // remove B's subscription — under the old raw-Set code the FIRST
+            // call already did.
+    calls = 0;
+    await advanceTicks(10);
+    expect(calls).toBeGreaterThanOrEqual(8);
+    offB();
+  });
+
+  it('two throttled subscriptions of one shared function stay independent too', async () => {
+    twinStore.startTicker();
+    let calls = 0;
+    const shared = () => { calls += 1; };
+    const offA = twinStore.subscribeThrottled(shared, 500);
+    const offB = twinStore.subscribeThrottled(shared, 500);
+    await advanceTicks(10); // 1 s at 100 ms/tick → each tier fires ~1-2×
+    expect(calls).toBeGreaterThanOrEqual(2);
+    offA();
+    offA();
+    calls = 0;
+    await advanceTicks(10);
+    expect(calls).toBeGreaterThanOrEqual(1);
+    offB();
+  });
+
+  it('scenario tier: counts scale with subscriber count and survive idempotent teardown', () => {
+    let calls = 0;
+    const shared = () => { calls += 1; };
+    const countAfter = (scenarioIndex: number): number => {
+      calls = 0;
+      twinStore.handleSelectScenario(SCENARIO_LIBRARY[scenarioIndex]);
+      return calls;
+    };
+    const off1 = twinStore.subscribeScenario(shared);
+    const off2 = twinStore.subscribeScenario(shared);
+    const withTwo = countAfter(0);
+    expect(withTwo).toBeGreaterThanOrEqual(2);
+
+    off1();
+    off1();
+    const withOne = countAfter(1);
+    expect(withOne * 2).toBe(withTwo);
+
+    off2();
+    expect(countAfter(0)).toBe(0);
+  });
+
+  it('AAR tier: counts scale with subscriber count and survive idempotent teardown', () => {
+    let calls = 0;
+    const shared = () => { calls += 1; };
+    const countAfter = (): number => {
+      calls = 0;
+      twinStore.setAarRecord(twinStore.getAarRecord());
+      return calls;
+    };
+    const off1 = twinStore.subscribeAar(shared);
+    const off2 = twinStore.subscribeAar(shared);
+    const withTwo = countAfter();
+    expect(withTwo).toBeGreaterThanOrEqual(2);
+
+    off1();
+    off1();
+    const withOne = countAfter();
+    expect(withOne * 2).toBe(withTwo);
+
+    off2();
+    expect(countAfter()).toBe(0);
+  });
+});
+
 describe('twinStore scenario lifecycle', () => {
   it('selecting a scenario bumps runId, clears and injects faults', async () => {
     twinStore.startTicker();

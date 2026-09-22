@@ -7,13 +7,52 @@
  *
  * global.fetch is stubbed throughout — the network is never hit. Each test
  * restores the stub and calls clearApiToken() so module state never leaks
- * between cases.
+ * between cases. The heavy pack-service module graph is warmed once at file
+ * scope (see `packServiceGraphReady`) so no timed test pays for it.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import type { FDIRScenario, SatelliteState } from '../../src/types/satellite';
-// The pack service imports apiAuth (which mints on demand); stub fetch for both.
+
 const realFetch = global.fetch;
+
+/**
+ * FLAKE FIX (Wave 41, timing-heavy-trio ticket): ONE-TIME MODULE-GRAPH WARM-UP.
+ *
+ * What drifts under parallel scheduling: this suite pulls `scenarioPackService`
+ * in with a *dynamic* import inside each test (so `vi.resetModules()` can hand
+ * every case a fresh instance), and the first such import also pays the whole
+ * transform/source-fetch cost of the graph it drags in — `yaml`,
+ * `scenarios/loader`, `@shared/scenarioSchema`, `faultRouting`, `apiAuth`.
+ * Measured on an idle 28-core box that is 139 ms; with 10 vitest workers sharing
+ * the cores it is 1.6–2.5 s, with 20 workers 2.9–5.1 s, because every worker's
+ * module requests funnel through the single main-process Vite server. It used to
+ * be paid INSIDE `loadScenarioPacks` — i.e. a machine-scheduling-dependent
+ * quantity was being measured against vitest's 5 s default per-test timeout, and
+ * under 20-way contention that test really did fail with
+ * `Error: Test timed out in 5000ms.` while the assertions themselves never did.
+ *
+ * The import below starts that one-time work at FILE scope, which is outside
+ * every per-test and per-hook clock; `beforeAll` only waits for work already in
+ * flight. It is deliberately NOT a raised timeout: the per-test budget stays at
+ * the 5 s default, and each test's own `await import()` now costs only what its
+ * sibling cases already cost (4–60 ms under load — re-evaluating an
+ * already-transformed graph is cheap, which is exactly why only the first test
+ * ever flaked). If wall-clock work is ever put back into a timed path here the
+ * unchanged 5 s budget fails loudly instead of flaking.
+ */
+const packServiceGraphReady: Promise<void> =
+  import('../../src/services/scenarioPackService').then(() => undefined);
+
+beforeAll(async () => {
+  // Warms the transform cache only. `vi.resetModules()` in each describe's
+  // beforeEach still runs afterwards, so module-level state (apiAuth's cached
+  // token and mint-failure counter, the loader's diagnostics array) is still
+  // discarded between cases — isolation is unchanged.
+  await packServiceGraphReady;
+});
+
+// The pack service imports apiAuth (which mints on demand); stub fetch for both.
 function stubFetch(handler: (url: string, init?: RequestInit) => { status: number; body: unknown }): void {
   global.fetch = (async (url: unknown, init?: RequestInit) => {
     const res = handler(String(url), init);

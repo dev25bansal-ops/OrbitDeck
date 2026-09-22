@@ -10,14 +10,16 @@
  *      low enough to never alarm fails honestly.
  *   4. Time-bounded: the sim cap aborts (never hangs the modal).
  *   5. Non-progress: a frozen simulation aborts.
- *   6. D-45: the WORKER timeout fails honestly — it must never re-run the
- *      flight test synchronously on the main thread (see the last suite).
+ *   6. D-45: the WORKER timeout AND a worker-reported failure both fail
+ *      honestly — neither may re-run the flight test synchronously on the main
+ *      thread (see the last suite).
  */
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
 import {
   flightTestScenario,
   flightTestScenarioAsync,
+  FlightTestRuntimeError,
   FlightTestTimeoutError,
   FLIGHT_TEST_WORKER_TIMEOUT_MS,
   parseCommandSnippet,
@@ -86,18 +88,30 @@ describe('ADV-06 flight-test compiler', () => {
   });
 
   it('the sim cap aborts instead of hanging (time-bounded guarantee)', () => {
-    const t0 = Date.now();
+    const MAX_SIM_S = 60;
+    const TICK_S = 0.1;
     const report = flightTestScenario({
       faultType: 'STAR_TRACKER_LOCK_LOSS',
       intensity: 1.0,
       onsetTimeS: 40000, // onset far beyond the cap — never injected
       steps: [{ id: 'reset-st', phase: 'recover', commandSnippet: 'ADCS_RESET_STAR_TRACKER()', timeLimitS: 60 }],
-    }, { missionStartMs: EPOCH, maxSimSeconds: 60 });
+    }, { missionStartMs: EPOCH, maxSimSeconds: MAX_SIM_S, tickSeconds: TICK_S });
     expect(report.pass).toBe(false);
     expect(report.completed).toBe(false);
     expect(report.verdict).toContain('never injected');
-    expect(Date.now() - t0).toBeLessThan(5000); // bounded execution, not a hang
-  });
+    // "Aborted instead of hung" is a statement about the TICK budget, so that is
+    // the unit this bounds: the loop stops at exactly ceil(maxSim/tick) = 600
+    // ticks and can never report more simulated time than the cap. The previous
+    // `Date.now() - t0 < 5000` assert could not catch a hang at all (it is only
+    // evaluated once the call returns, and a true hang never returns) — it could
+    // only flake under parallel CPU pressure, which is how this suite landed in
+    // GRAND_FLEET Wave 39's timing-heavy trio. A wall-clock ceiling DOES belong
+    // here, but only where the runner can enforce it mid-flight: the 30 s
+    // per-test timeout below fails a hang instead of racing a slow pass.
+    expect(report.simulatedSeconds).toBeLessThanOrEqual(MAX_SIM_S);
+    expect(report.simulatedSeconds / TICK_S).toBeCloseTo(Math.ceil(MAX_SIM_S / TICK_S), 6);
+    expect(report.verdict).toContain(`${MAX_SIM_S}s flight-test cap`);
+  }, 30_000);
 
   it('alarm timings bound the declared trigger time (first alarm observed)', () => {
     const report = flightTestScenario(GOOD_ADCS_PACK, { missionStartMs: EPOCH, maxSimSeconds: 120 });
@@ -142,7 +156,11 @@ describe('ADV-06 flight-test compiler', () => {
  *   3. the success path clears the guard, terminates once, and forwards the
  *      full config across the boundary (A11 MINOR-9 stays fixed on this path);
  *   4. the documented degradation contracts (no Worker / worker that never
- *      started) still run synchronously.
+ *      started) still run synchronously;
+ *   5. D-45's deferred remainder: a worker-reported runtime failure (`ok:false`
+ *      reply, or the `error` event AFTER the worker started replying) rejects
+ *      with FlightTestRuntimeError and likewise never touches this thread —
+ *      degrade is reserved for "the worker never got the pack".
  */
 
 type FakeWorkerHandler = ((ev: { data?: unknown; message?: string }) => void) | null;
@@ -175,8 +193,27 @@ class FakeFlightWorker {
     this.onmessage?.({ data: { type: 'result', id: 1, ok: true, result: report } });
   }
 
+  /** The worker's own failure path: the twin threw, so it posts `ok:false`. */
+  failReply(error: string): void {
+    this.onmessage?.({ data: { type: 'result', id: 1, ok: false, error } });
+  }
+
+  /** Liveness signal: the module loaded and its handler ran (a message that is
+   *  NOT this run's reply), so a later `error` event is a mid-run death. The
+   *  one-off protocol never actually sends this — it exists to isolate the
+   *  "had the work" half of the wrapper's classification. */
+  announce(): void {
+    this.onmessage?.({ data: { type: 'ready' } });
+  }
+
   /** A worker module that failed to compile/load (the `error` event). */
   failToStart(message: string): void {
+    this.onerror?.({ message });
+  }
+
+  /** The SAME `error` event after `announce()`: the wrapper's liveness flag is
+   *  what tells a mid-run death from a startup failure, not the event. */
+  dieMidRun(message: string): void {
     this.onerror?.({ message });
   }
 
@@ -284,6 +321,62 @@ describe('ADV-06 D-45: flight-test worker timeout fails instead of freezing the 
     await expect(pending).resolves.toBe(report);
     expect(clearedHandles).toEqual([11]);
     expect(worker.terminateCalls).toBe(1);
+    expect(engine.update).not.toHaveBeenCalled();
+  });
+
+  it('a worker reply with ok:false rejects with FlightTestRuntimeError and never re-runs inline', async () => {
+    const engine = spyTwinEngine();
+
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    const worker = FakeFlightWorker.last();
+    // The twin threw INSIDE the worker (physics.worker.ts posts ok:false + the
+    // engine message): the pre-D-45 remainder re-ran the whole flight test on
+    // this thread from here.
+    worker.failReply('TypeError: cannot read ramp of undefined');
+
+    const err = await pending.then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(FlightTestRuntimeError);
+    expect((err as Error).message).toContain('cannot read ramp of undefined');
+    expect((err as Error).message).toMatch(/not re-run on the main thread/i);
+    expect(engine.update).not.toHaveBeenCalled();
+    expect(worker.terminateCalls).toBe(1);
+    expect(clearedHandles).toEqual([11]);
+  });
+
+  it('onerror AFTER the worker started rejects with FlightTestRuntimeError, not a sync rerun', async () => {
+    const engine = spyTwinEngine();
+
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    const worker = FakeFlightWorker.last();
+    worker.announce(); // the worker is live: the pack is in play off-thread
+    worker.dieMidRun('ScriptError: worker self.globalThis reset');
+
+    const err = await pending.then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(FlightTestRuntimeError);
+    expect(engine.update).not.toHaveBeenCalled();
+    expect(worker.terminateCalls).toBe(1);
+    // Mirror case (the pre-start half of the same event): identical `error`
+    // event with NO prior message still degrades — pinned by the existing
+    // "contract kept: a worker that never started (cold spawn / module load
+    // error) degrades to sync" case below.
+  });
+
+  it('a late reply or second error after a mid-run failure cannot revive or re-terminate the run', async () => {
+    const engine = spyTwinEngine();
+
+    const pending = flightTestScenarioAsync(GOOD_ADCS_PACK, CONFIG);
+    const worker = FakeFlightWorker.last();
+    worker.announce();
+    worker.dieMidRun('boom');
+    await expect(pending).rejects.toThrow(FlightTestRuntimeError);
+    expect(worker.terminateCalls).toBe(1);
+
+    // Death certificate already issued: the run stays rejected and the worker
+    // stays dead — no second terminate(), no late resolve, no inline rerun.
+    worker.reply({ pass: true, verdict: 'late' } satisfies Partial<FlightTestReport>);
+    worker.dieMidRun('boom again');
+    expect(worker.terminateCalls).toBe(1);
+    expect(clearedHandles).toEqual([11]);
     expect(engine.update).not.toHaveBeenCalled();
   });
 

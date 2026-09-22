@@ -2,19 +2,19 @@
   "schema": 2,
   "generatedBy": "tools/generate_health.cjs — NEVER edit by hand; regenerate with `node tools/generate_health.cjs` after the gate runs that refresh outputs/health/",
   "policy": "Docs may LINK to this file, not quote it. outputs/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6).",
-  "ts": "2026-09-22T05:49:37.228Z",
-  "gitCommit": "b3142d5aa507f1b47eff3cc00a7ac9c3f66bce69",
+  "ts": "2026-09-22T07:47:28.893Z",
+  "gitCommit": "f8a31fac533a1018cd61b5b5af477f77381d933a",
   "web": {
-    "testFilesCollected": 101,
-    "tests": 1733,
-    "passed": 1733,
+    "testFilesCollected": 103,
+    "tests": 1793,
+    "passed": 1793,
     "failed": 0,
     "pending": 0,
     "success": true,
-    "testFilesTracked": 101,
+    "testFilesTracked": 103,
     "coverage": {
-      "linesPct": 68.38,
-      "branchesPct": 58.98,
+      "linesPct": 68.54,
+      "branchesPct": 59.1,
       "source": "src/web/coverage/coverage-summary.json"
     },
     "artifacts": {
@@ -41,7 +41,7 @@
     "testDeclarations": 21
   },
   "repo": {
-    "trackedFiles": 495,
+    "trackedFiles": 497,
     "serverTsLines": 4055
   },
   "assets": {

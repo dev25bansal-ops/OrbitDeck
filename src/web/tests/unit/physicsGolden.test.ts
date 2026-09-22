@@ -18,21 +18,64 @@ import { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
 // mission time and fault ramps are dt-driven. Only SGP4's absolute epoch and the
 // `timestamp` field derive from Date.now(); the invariants below are chosen to be
 // date-independent, and `timestamp` is never asserted on.
-
+//
+// M3 (Wave 41 flake hunt) — what was MEASURED here, not assumed:
+//  a) The date-independence claim above holds. A sweep of 2 920 run epochs (every
+//     day of 2026 x 8 hours of day, this same 200 x 0.1 s window and wrap-unwrap)
+//     put the worst per-tick longitude step at -0.0486° against the -0.2° bound,
+//     the worst 20 s drift at -9.63° against the -15° bound, and the worst
+//     eastward excursion at -1.2e-3° (still strictly westward): zero violations.
+//     So the epoch stays live — pinning `missionStartMs` would trade the "holds
+//     for ANY run date" property for determinism that is already measured.
+//  b) The environment did NOT belong here. Built with no options the twin takes
+//     `shouldPoll = enableLiveFeeds ?? (missionStartMs === undefined)`
+//     (physicsEngine.ts:99) = true, so each construction fired real async work
+//     inside a pure-physics test: an immediate `pollLiveExternalFeeds()` plus a
+//     30 s interval. Census: 5 live HTTPS requests per file (services.swpc.noaa.gov
+//     x2, api.wheretheiss.at, /api/spaceweather) and 2 interval handles, whose DNS/
+//     TLS/JSON work then overlaps the timed window on an already starved worker.
+//     `enableLiveFeeds: false` — the quarantine `flightTestScenario` and
+//     `branchSimulator` already use — removes that input without touching a bound.
+//  c) The flake is a wall-clock class, not a physics class. The 200-tick case fails
+//     as `Test timed out in 5000ms` under oversubscribed workers (observed 5.5 s
+//     and 8.3 s blocks against 0.35 s idle) while every invariant below stays
+//     true. The block's cost was assertion plumbing (~0.34 s of telemetry walk vs
+//     ~0.005 s of physics), so the walk got ~10x cheaper at identical coverage (see
+//     its comment): ~140x starvation headroom on the default timeout instead of
+//     ~14x. No bound, tick count, threshold or invariant was relaxed for that.
 const TICKS = 200;
 const DT = 0.1;
 
-/** Recursively assert every reachable finite numeric telemetry field is finite. */
-function expectAllNumbersFinite(node: unknown, path = 'state'): void {
+/**
+ * Recursively assert every reachable finite numeric telemetry field is finite.
+ *
+ * M3: coverage is unchanged (same keys, same order, every tick), but the walk
+ * reports the FIRST offending path instead of raising one `expect()` per numeric
+ * leaf, and builds the dotted path lazily — only when something is wrong — rather
+ * than concatenating a growing prefix for all ~100k visited nodes. That plumbing,
+ * not the physics, was what made this case the most wall-clock-expensive of the
+ * timing-heavy trio, i.e. the one a starved worker times out on (header note c).
+ * The negative control at the bottom of this file is what proves the cheaper walk
+ * still sees a poisoned value instead of just running faster.
+ */
+function scanNonFinite(node: unknown, keys: string[]): string | null {
   if (typeof node === 'number') {
-    expect(Number.isFinite(node), `${path} must be finite, got ${node}`).toBe(true);
-    return;
+    return Number.isFinite(node) ? null : `${keys.join('.')} must be finite, got ${node}`;
   }
-  if (node === null || node === undefined || typeof node !== 'object') return;
-  if (node instanceof Date) return;
-  for (const [key, value] of Object.entries(node)) {
-    expectAllNumbersFinite(value, `${path}.${key}`);
+  if (node === null || node === undefined || typeof node !== 'object') return null;
+  if (node instanceof Date) return null;
+  for (const key in node) {
+    const value = (node as Record<string, unknown>)[key];
+    keys.push(key);
+    const bad = scanNonFinite(value, keys);
+    if (bad) return bad;
+    keys.pop();
   }
+  return null;
+}
+
+function expectAllNumbersFinite(node: unknown, path = 'state'): void {
+  expect(scanNonFinite(node, [path]) ?? '').toBe('');
 }
 
 function unwrapDelta(deltaDeg: number): number {
@@ -43,7 +86,7 @@ function unwrapDelta(deltaDeg: number): number {
 
 describe('SatelliteDigitalTwin — golden-file smoke (W31)', () => {
   it('200-tick nominal run: finite telemetry, nominal RW currents, 20 s mission clock, monotonic westward ground track', () => {
-    const twin = new SatelliteDigitalTwin();
+    const twin = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: false });
     try {
       let prevLng: number | null = null;
       let unwrappedLng = 0;
@@ -114,7 +157,7 @@ describe('SatelliteDigitalTwin — golden-file smoke (W31)', () => {
   });
 
   it('injected RW2_BEARING_DEGRADATION: rw2 current crosses the 0.55 A warn threshold within 200 ticks', () => {
-    const twin = new SatelliteDigitalTwin();
+    const twin = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: false });
     try {
       twin.injectFault('RW2_BEARING_DEGRADATION', 1.0);
       let warnCrossTick = -1;
@@ -138,5 +181,58 @@ describe('SatelliteDigitalTwin — golden-file smoke (W31)', () => {
     } finally {
       twin.destroy();
     }
+  });
+
+  // M3 negative control for invariant (1): the finiteness walk must still SEE a
+  // poisoned telemetry number and say where it is. Cheapening the walk (see the
+  // helper comment) must not turn invariant (1) into a no-op — a walker that
+  // quietly stops recursing would otherwise keep the suite green straight through
+  // a real NaN/Infinity regression, which is the whole point of the invariant.
+  it('invariant (1) control: a non-finite telemetry value is caught and located', () => {
+    const twin = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: false });
+    try {
+      twin.update(DT);
+
+      const deep = twin.getState();
+      deep.battery.cells[1].voltageV = Number.NaN;
+      // Path-only patterns: vitest truncates the assertion diff, so matching the
+      // whole message would make this control depend on message length.
+      expect(() => expectAllNumbersFinite(deep)).toThrow(/state\.battery\.cells\.1\.volt/);
+
+      const shallow = twin.getState();
+      shallow.velocityKmS = Number.POSITIVE_INFINITY;
+      expect(() => expectAllNumbersFinite(shallow)).toThrow(/state\.velocityKmS must be/);
+
+      // The control is not permanently red: the untouched snapshot still passes.
+      expect(() => expectAllNumbersFinite(twin.getState())).not.toThrow();
+    } finally {
+      twin.destroy();
+    }
+  });
+
+  // Review addition (lead, Wave 41): M3's rewrite moved the walk from
+  // Object.entries to `for…in`, which is a SUPERSET for telemetry state — it also
+  // visits inherited enumerable properties. This pins that choice in both
+  // directions so a future refactor cannot quietly change what invariant (1)
+  // looks at: an inherited enumerable NaN is caught, a non-enumerable one is not.
+  it('invariant (1) contract: the walk covers own AND inherited enumerable numbers', () => {
+    const proto = { inheritedVolts: Number.NaN, fineOwnSibling: 1 };
+    Object.defineProperty(proto, 'hiddenOnProto', {
+      value: Number.NaN,
+      enumerable: false,
+    });
+    const withInherited = Object.create(proto) as Record<string, unknown>;
+    withInherited.own = 3.2;
+    expect(() => expectAllNumbersFinite(withInherited)).toThrow(/inheritedVolts must be/);
+
+    const nonEnumerable = { visible: 1 } as Record<string, unknown>;
+    Object.defineProperty(nonEnumerable, 'hidden', {
+      value: Number.NaN,
+      enumerable: false,
+    });
+    expect(() => expectAllNumbersFinite(nonEnumerable)).not.toThrow();
+
+    // Dates are skipped by design (their epoch is wall-clock, not telemetry).
+    expect(() => expectAllNumbersFinite({ at: new Date(Date.UTC(2026, 0, 1)) })).not.toThrow();
   });
 });

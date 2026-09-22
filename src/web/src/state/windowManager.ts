@@ -31,6 +31,16 @@
  * on the target desk is dropped so the moved one survives; z is reassigned to
  * the target desk's nextZ. Undo = move back. The v2 envelope already covers
  * byDesk, so moves persist automatically.
+ *
+ * D-40 (2026-09-22): REAL FOCUS, not just z-order — `WindowLayout.focusedId`.
+ * The store modelled "focused" as "frontmost" (`focusWindow` only raised), so
+ * the keyboard WM had to read the DOM to learn which window the user is in.
+ * Every focus/raise/open now records the id and a close clears it, so the
+ * answer survives focus landing on the taskbar chrome or a panel body. It is
+ * a POINTER, not an authority: an id is only trusted while it names a window
+ * the layout still holds, so a legacy payload (no `focusedId`) and a
+ * hand-edited one (dead id) both load cleanly and fall back to the DOM /
+ * z-order path.
  */
 
 // ── types ───────────────────────────────────────────────────────────────────
@@ -64,6 +74,11 @@ export interface WindowLayout {
   windows: WindowState[];
   /** Monotonic z counter: the next window/focus gets `nextZ`, then it bumps. */
   nextZ: number;
+  /** D-40: the window the keyboard WM acts on — written by open/focus/raise and
+   *  cleared when that window closes. ABSENT means "no focus recorded" (a cold
+   *  or legacy-persisted layout), which is why the DOM / topmost-z fallbacks
+   *  still have to exist behind it. */
+  focusedId?: string;
 }
 
 /** Edge a dragged window is hovering over, or null when free-floating. */
@@ -134,6 +149,19 @@ const findWin = (l: WindowLayout, id: string): WindowState | undefined =>
 const isDesk = (v: unknown): v is DeskName =>
   (DESKS as readonly unknown[]).includes(v);
 
+/**
+ * D-40: `focusedId` is a LIVE-WINDOW invariant — a layout must never carry a
+ * focus pointing at a window it no longer holds (closed, moved to another
+ * desk, or hand-edited into the payload). Returns the SAME reference while the
+ * field is absent or still resolves, so the pure ops' no-op contract holds.
+ */
+function withoutStaleFocus(l: WindowLayout): WindowLayout {
+  const id = l.focusedId;
+  if (id === undefined || findWin(l, id)) return l;
+  const { focusedId: _drop, ...rest } = l;
+  return rest;
+}
+
 /** Replace one window in the layout (pure); identity-preserving elsewhere. */
 function mapWindow(
   l: WindowLayout,
@@ -172,6 +200,9 @@ function nextWindowId(l: WindowLayout): string {
  * id — when a window for the same panel already exists it is restored (if
  * minimized) and raised to the front INSTEAD of opening a duplicate (which
  * used to double-speak tones/transcripts and stopAll() each other).
+ *
+ * D-40: opening a window activates it, so the new (or dedup-raised) id also
+ * becomes the stored `focusedId`.
  */
 export function openWindow(
   l: WindowLayout,
@@ -193,16 +224,22 @@ export function openWindow(
     minimized: false,
     maximized: false,
   };
-  return { windows: [...l.windows, win], nextZ: l.nextZ + 1 };
+  return { windows: [...l.windows, win], nextZ: l.nextZ + 1, focusedId: win.id };
 }
 
-/** Close a window. Unknown id → SAME layout reference (no-op). */
+/**
+ * Close a window. Unknown id → SAME layout reference (no-op). D-40: closing the
+ * focused window clears `focusedId`; closing any other leaves it untouched.
+ */
 export function closeWindow(l: WindowLayout, id: string): WindowLayout {
   if (!findWin(l, id)) return l;
-  return { ...l, windows: l.windows.filter((w) => w.id !== id) };
+  return withoutStaleFocus({ ...l, windows: l.windows.filter((w) => w.id !== id) });
 }
 
-/** Raise a window to the top of the z-order (focus). Others keep their z. */
+/**
+ * Raise a window to the top of the z-order (focus) AND record it as the
+ * layout's `focusedId` (D-40). Others keep their z.
+ */
 export function focusWindow(l: WindowLayout, id: string): WindowLayout {
   const target = findWin(l, id);
   if (!target) return l;
@@ -211,12 +248,31 @@ export function focusWindow(l: WindowLayout, id: string): WindowLayout {
   // layout can carry a stale nextZ where the two disagree.
   let maxOtherZ = Number.NEGATIVE_INFINITY;
   for (const w of l.windows) if (w !== target && w.z > maxOtherZ) maxOtherZ = w.z;
-  if (target.z > maxOtherZ) return l; // already frontmost → no-op
+  const frontmost = target.z > maxOtherZ;
+  // D-40: focus is now a stored field, so "nothing to do" needs BOTH halves to
+  // already hold — on top AND recorded. An UNRECORDED layout (legacy payload)
+  // counts its front window as focused, which is what the wm-ui topmost
+  // fallback answers with anyway, so the m1 reference-no-op still holds.
+  if (frontmost && (l.focusedId === id || l.focusedId === undefined)) return l;
+  if (frontmost) return { ...l, focusedId: id }; // already on top: only the record moves
   const z = Math.max(l.nextZ, maxOtherZ + 1); // defensive: always land on top
   return {
     windows: l.windows.map((w) => (w.id === id ? { ...w, z } : w)),
     nextZ: z + 1,
+    focusedId: id,
   };
+}
+
+/**
+ * Record which window holds keyboard focus WITHOUT restacking (D-40).
+ * `focusWindow` is a POINTER action — raise and record; a keyboard operator
+ * moving with Tab must update the record without disturbing the z-order they
+ * arranged. Unknown ids are a deliberate no-op: `focusedId` may only ever name a
+ * live window, so a stale or hostile id can never enter the layout here.
+ */
+export function noteFocusedWindow(l: WindowLayout, id: string): WindowLayout {
+  if (!findWin(l, id) || l.focusedId === id) return l;
+  return { ...l, focusedId: id };
 }
 
 /**
@@ -597,6 +653,10 @@ export interface MoveToDeskResult {
  *    unique per desk, not across desks), the moved window is re-issued a
  *    fresh nextWindowId(target) — duplicate ids would break lookups and are
  *    rejected outright by deserialize().
+ *
+ * D-40: a desk keeps its OWN focus — the source layout drops a `focusedId`
+ * that named the window that just left, and the target keeps its own (the
+ * user is not working there), so an id never outlives the window it points at.
  */
 export function moveToDesk(
   active: WindowLayout,
@@ -605,10 +665,10 @@ export function moveToDesk(
 ): MoveToDeskResult | null {
   const moved = findWin(active, id);
   if (!moved) return null;
-  const nextActive: WindowLayout = {
+  const nextActive: WindowLayout = withoutStaleFocus({
     ...active,
     windows: active.windows.filter((w) => w.id !== id),
-  };
+  });
   let tgt = target ?? emptyLayout();
   const dup = tgt.windows.find((w) => w.panel === moved.panel);
   if (dup) tgt = { ...tgt, windows: tgt.windows.filter((w) => w.id !== dup.id) };
@@ -616,10 +676,11 @@ export function moveToDesk(
   if (tgt.windows.some((w) => w.id === carried.id)) {
     carried = { ...carried, id: nextWindowId(tgt) };
   }
-  const nextTarget: WindowLayout = {
+  const nextTarget: WindowLayout = withoutStaleFocus({
+    ...tgt,
     windows: [...tgt.windows, carried],
     nextZ: tgt.nextZ + 1,
-  };
+  });
   return { active: nextActive, target: nextTarget };
 }
 
@@ -659,6 +720,10 @@ export function deserialize(raw: string): WindowLayout | null {
     const l = parsed as Record<string, unknown>;
     if (!Array.isArray(l.windows)) return null;
     if (!isNum(l.nextZ)) return null;
+    // D-40: an OLD payload simply has no focusedId — that must keep loading.
+    // A present one has to be a string (same rule as the optional restoreRect
+    // below); whether it names a live window is checked once the ids are known.
+    if (l.focusedId !== undefined && typeof l.focusedId !== 'string') return null;
     const ids = new Set<string>();
     for (const w of l.windows) {
       if (!isWindow(w)) return null;
@@ -675,7 +740,12 @@ export function deserialize(raw: string): WindowLayout | null {
     // open UNDER existing ones and break the focus no-op comparison.
     let maxZ = 0;
     for (const w of windows) maxZ = Math.max(maxZ, w.z);
-    return { windows, nextZ: Math.max(l.nextZ, maxZ + 1) };
+    // D-40: a stored focus is never trusted to name a live window — a window
+    // closed in another session (or an invented id) loads as "no focus", and
+    // the keyboard WM falls back to the DOM / topmost path.
+    const focusedId =
+      typeof l.focusedId === 'string' && ids.has(l.focusedId) ? l.focusedId : undefined;
+    return { windows, nextZ: Math.max(l.nextZ, maxZ + 1), focusedId };
   } catch {
     return null;
   }
@@ -839,9 +909,15 @@ class WindowManagerStore {
     return { windowId: opened.id, alreadyOpen: false };
   };
 
+  /** D-40: closing the FOCUSED window also clears the stored focus. */
   closeWindow = (id: string): void => this.apply(closeWindow(this.state, id));
 
+  /** Raise `id` to the top AND record it as this desk's `focusedId` (D-40). */
   focusWindow = (id: string): void => this.apply(focusWindow(this.state, id));
+
+  /** Record keyboard focus on `id` without restacking (D-40). */
+  noteFocusedWindow = (id: string): void =>
+    this.apply(noteFocusedWindow(this.state, id));
 
   moveWindow = (id: string, x: number, y: number): void =>
     this.apply(moveWindow(this.state, id, x, y, this.viewport));
@@ -883,6 +959,8 @@ class WindowManagerStore {
    * the target desk's layout is restored (an unseen desk seeds an EMPTY
    * layout, which then stays stashed). Unknown/same desk → no-op (no
    * notification). Every window op above keeps acting on the ACTIVE desk.
+   * D-40: focus travels with the layout, so each desk keeps its OWN
+   * `focusedId` — switching back restores the window the operator left there.
    */
   switchDesk = (desk: DeskName): void => {
     if (!isDesk(desk) || desk === this.desk) return;

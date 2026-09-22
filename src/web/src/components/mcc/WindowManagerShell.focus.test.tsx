@@ -1,0 +1,158 @@
+/**
+ * D-40 (Wave 41, lead): the wiring that keeps the store's `focusedId` truthful.
+ *
+ * `WindowManagerShell.test.ts` covers the pure resolver and deliberately does NOT
+ * render the shell — that would boot every lazy panel to assert a lookup. This
+ * file renders it with the frame and the panel registry reduced to markers,
+ * because two claims from this wave are only observable through the mount:
+ *  1. Tab (focus, no click) into a BACKGROUND window must change which window a
+ *     Ctrl+Alt binding acts on — the store is consulted first, so if nothing
+ *     kept it current the keyboard operator would be acting on the last window
+ *     they CLICKED;
+ *  2. that focus move must not restack the desk the operator arranged.
+ *
+ * House rules: plain DOM queries, zero jest-dom matchers.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render } from '@testing-library/react';
+
+vi.mock('../../state/twinStoreHooks', () => ({
+  // D-48: the windowed view owns the twin ticker; count mounts so this file
+  // cannot accidentally pass while that wiring is gone.
+  useTwinTicker: vi.fn(),
+}));
+
+// The shell measures its own viewport with a ResizeObserver, which jsdom does
+// not implement. Never firing is fine: these tests assert focus and z-order, not
+// geometry.
+class ResizeObserverStub {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+
+vi.mock('./panelRegistry', () => ({
+  setActiveConsolePosition: vi.fn(),
+  getActiveConsolePosition: () => 'pos-1',
+  getPanelComponent: () => null,
+  PANEL_REGISTRY: {
+    alpha: { title: 'ALPHA', size: { w: 300, h: 200 }, minSize: { w: 200, h: 120 }, load: async () => ({ default: () => null }) },
+    beta: { title: 'BETA', size: { w: 300, h: 200 }, minSize: { w: 200, h: 120 }, load: async () => ({ default: () => null }) },
+  },
+}));
+
+// The frame is reduced to the contract this test is about: a `[data-window-id]`
+// ancestor with one focusable control inside. Its real chrome (and its
+// ResizeObserver use) is WindowFrame.test.tsx's job.
+vi.mock('./WindowFrame', async () => {
+  const { createElement } = await import('react');
+  return {
+    WindowFrame: ({ win }: { win: { id: string } }) =>
+      createElement(
+        'section',
+        { 'data-window-id': win.id },
+        createElement('button', { type: 'button' }, 'ctl'),
+      ),
+  };
+});
+
+import { useTwinTicker } from '../../state/twinStoreHooks';
+import { windowManager } from '../../state/windowManager';
+import { WindowManagerShell } from './WindowManagerShell';
+
+const zOf = (id: string): number | undefined =>
+  windowManager.getSnapshot().windows.find((w) => w.id === id)?.z;
+
+const openTwo = (): { back: string; front: string } => {
+  const back = windowManager.openWindow({ panel: 'alpha', title: 'ALPHA' }).windowId;
+  const front = windowManager.openWindow({ panel: 'beta', title: 'BETA' }).windowId;
+  return { back, front };
+};
+
+/**
+ * Mount first, THEN open the windows: the shell loads (or lays out) its own desk
+ * on mount, so windows created before `render` are not necessarily still there
+ * after it. Opening inside `act` keeps React's update accounting honest.
+ */
+const mountWithTwoWindows = (): { back: string; front: string } => {
+  render(<WindowManagerShell positionId="pos-1" />);
+  // React 19's `act` returns a thenable, not the callback's value, so the ids
+  // are captured rather than returned through it.
+  let opened!: { back: string; front: string };
+  act(() => {
+    opened = openTwo();
+  });
+  return opened;
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  windowManager.reset();
+  windowManager.setViewport({ w: 1600, h: 900 });
+});
+
+afterEach(() => {
+  windowManager.reset();
+  localStorage.clear();
+});
+
+describe('D-40 focusin wiring (windowed shell)', () => {
+  it('mounts the twin ticker this view owns (D-48 regression guard)', () => {
+    render(<WindowManagerShell positionId="pos-1" />);
+    expect(useTwinTicker).toHaveBeenCalled();
+  });
+
+  it('tabbing into a background window retargets the shortcut with no click', () => {
+    const { back, front } = mountWithTwoWindows();
+    expect(windowManager.getSnapshot().focusedId).toBe(front);
+
+    // Focus only — no pointerdown anywhere: the keyboard-only case.
+    const ctl = document.querySelector(`[data-window-id="${back}"] button`) as HTMLElement;
+    expect(ctl).not.toBeNull();
+    act(() => {
+      ctl.focus();
+    });
+    expect(windowManager.getSnapshot().focusedId).toBe(back);
+  });
+
+  it('a focus move never restacks: z and nextZ are untouched', () => {
+    const { back, front } = mountWithTwoWindows();
+    const zBack = zOf(back);
+    const zFront = zOf(front);
+    const nextZ = windowManager.getSnapshot().nextZ;
+
+    act(() => {
+      (document.querySelector(`[data-window-id="${back}"] button`) as HTMLElement).focus();
+    });
+
+    expect(zOf(back)).toBe(zBack);
+    expect(zOf(front)).toBe(zFront);
+    expect(windowManager.getSnapshot().nextZ).toBe(nextZ);
+  });
+
+  it('the keyboard action then closes the window the operator tabbed INTO', () => {
+    const { back, front } = mountWithTwoWindows();
+    act(() => {
+      (document.querySelector(`[data-window-id="${back}"] button`) as HTMLElement).focus();
+    });
+
+    fireEvent.keyDown(window, { key: 'w', ctrlKey: true, altKey: true });
+
+    const ids = windowManager.getSnapshot().windows.map((w) => w.id);
+    expect(ids).not.toContain(back); // the tabbed-into window took the action
+    expect(ids).toContain(front); // the topmost one it was NOT
+  });
+
+  it('focus moving onto shell chrome leaves the recorded window alone', () => {
+    const { front } = mountWithTwoWindows();
+    const taskbar = document.querySelector('[data-testid="wm-taskbar"]') as HTMLElement;
+    expect(taskbar).not.toBeNull();
+
+    act(() => {
+      fireEvent.focusIn(taskbar); // no [data-window-id] ancestor
+    });
+
+    expect(windowManager.getSnapshot().focusedId).toBe(front);
+  });
+});

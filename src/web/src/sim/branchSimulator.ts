@@ -333,6 +333,98 @@ export class BranchSimulationTimeoutError extends Error {
   }
 }
 
+/**
+ * D-45 (deferred remainder): the worker TOOK the request and the run failed —
+ * its reply carried `ok:false` (the physics threw inside `runCounterfactual`
+ * off-thread) or the worker died after it had already posted (a mid-run `error`
+ * event). Named on the same principle as the timeout class: the worker had the
+ * work, so re-running it inline is not a second chance but a second crash —
+ * either the same throw lands on the UI thread or the whole multi-thousand-tick
+ * budget burns there, which is the freeze this row exists to prevent. The
+ * worker's own message is carried through verbatim because it names the
+ * criterion the operator has to fix; MissionDebriefModal.onRun already renders
+ * a rejection on its error surface.
+ */
+export class BranchSimulationRuntimeError extends Error {
+  constructor(detail: string) {
+    super(
+      `Branch simulation failed in the physics worker: ${detail} ` +
+      '(NOT re-run on the main thread — the physics already failed once off-thread, ' +
+      'and repeating it inline is the freeze this guard exists to stop.) ' +
+      'Correct the fork frame or the timelines, then run again.'
+    );
+    this.name = 'BranchSimulationRuntimeError';
+  }
+}
+
+/**
+ * Rejections that must escape `runCounterfactualAsync`'s degrade-to-sync path
+ * (D-45): every way the run can fail AFTER the worker got the request. A spawn
+ * throw or a pre-start `error` is deliberately NOT here — nothing has been
+ * simulated anywhere yet, so the sync run stays the honest fallback.
+ */
+const mustNotRerunOnMainThread = (e: unknown): boolean =>
+  e instanceof BranchSimulationTimeoutError || e instanceof BranchSimulationRuntimeError;
+
+/**
+ * Await ONE one-off physics-worker branch run. The TYPE of the rejection is the
+ * contract with `runCounterfactualAsync`: the two named errors mean "the worker
+ * had the run" (budget expired, failed reply, or death after it started
+ * replying) and must not be retried inline; any other error means "the worker
+ * never got the request", where degrading is still honest.
+ */
+function awaitBranchRun(
+  w: Worker,
+  req: CounterfactualRequest,
+  terminateOnce: (worker: Worker) => void
+): Promise<BranchResult> {
+  return new Promise<BranchResult>((resolve, reject) => {
+    let settled = false;
+    let workerResponded = false;
+    let timer: number | undefined;
+    /** First outcome wins: clear the guard, retire the worker, then settle. */
+    const settle = (fn: () => void): void => {
+      if (settled) return; // a late reply after timeout/error changes nothing
+      settled = true;
+      window.clearTimeout(timer);
+      terminateOnce(w);
+      fn();
+    };
+    timer = window.setTimeout(() => {
+      // D-45: fail explicitly instead of falling through to a sync rerun.
+      settle(() => reject(new BranchSimulationTimeoutError(BRANCH_WORKER_TIMEOUT_MS)));
+    }, BRANCH_WORKER_TIMEOUT_MS);
+    w.onmessage = (ev: MessageEvent) => {
+      // ANY message proves the module loaded and its handler ran — so a later
+      // `error` event is a mid-run death, not a startup failure. (The one-off
+      // protocol posts exactly once, but a non-`result` message still counts:
+      // the distinction being made is "took the work" vs "never got it".)
+      workerResponded = true;
+      const msg = ev.data as { type: string; ok?: boolean; result?: BranchResult; error?: string };
+      if (msg.type !== 'result') return;
+      if (msg.ok && msg.result) {
+        const result = msg.result;
+        settle(() => resolve(result));
+      } else {
+        // D-45 remainder: the physics threw INSIDE the worker. Handing the same
+        // job to the main thread would repeat the failure there, or burn the
+        // whole tick budget on the UI.
+        settle(() => reject(new BranchSimulationRuntimeError(msg.error ?? 'the worker reported a failed run')));
+      }
+    };
+    w.onerror = (e) => {
+      if (workerResponded) {
+        settle(() => reject(new BranchSimulationRuntimeError(e.message || 'the worker died mid-run')));
+        return;
+      }
+      // Load/startup failure — nothing ever ran off-thread, so the documented
+      // degradation to the sync run is honest here.
+      settle(() => reject(new Error(e.message || 'Branch worker failed to start')));
+    };
+    w.postMessage({ type: 'branch', id: 1, request: req });
+  });
+}
+
 export async function runCounterfactualAsync(req: CounterfactualRequest): Promise<BranchResult> {
   // No Worker in this environment (jsdom, ancient browser): the synchronous
   // run is the ONLY path, and it is the contract the unit tests pin.
@@ -349,41 +441,12 @@ export async function runCounterfactualAsync(req: CounterfactualRequest): Promis
 
   try {
     worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
-    const w = worker;
-    return await new Promise<BranchResult>((resolve, reject) => {
-      let settled = false;
-      let timer: number | undefined;
-      /** First outcome wins: clear the guard, retire the worker, then settle. */
-      const settle = (fn: () => void): void => {
-        if (settled) return; // a late reply after timeout/error changes nothing
-        settled = true;
-        window.clearTimeout(timer);
-        terminateOnce(w);
-        fn();
-      };
-      timer = window.setTimeout(() => {
-        // D-45: fail explicitly instead of falling through to a sync rerun.
-        settle(() => reject(new BranchSimulationTimeoutError(BRANCH_WORKER_TIMEOUT_MS)));
-      }, BRANCH_WORKER_TIMEOUT_MS);
-      w.onmessage = (ev: MessageEvent) => {
-        const msg = ev.data as { type: string; ok?: boolean; result?: BranchResult; error?: string };
-        if (msg.type !== 'result') return;
-        if (msg.ok && msg.result) {
-          const result = msg.result;
-          settle(() => resolve(result));
-        } else {
-          settle(() => reject(new Error(msg.error ?? 'Branch simulation failed')));
-        }
-      };
-      w.onerror = (e) => {
-        // Load/startup failure — nothing ever ran off-thread, so the
-        // documented degradation to the sync run below is honest here.
-        settle(() => reject(new Error(e.message || 'Branch worker failed to start')));
-      };
-      w.postMessage({ type: 'branch', id: 1, request: req });
-    });
+    return await awaitBranchRun(worker, req, terminateOnce);
   } catch (e) {
-    if (e instanceof BranchSimulationTimeoutError) throw e;
+    // A run the worker already took must NOT be retried here (D-45); only a
+    // spawn/startup failure — where nothing has been simulated anywhere — may
+    // degrade to the synchronous run.
+    if (mustNotRerunOnMainThread(e)) throw e;
     if (worker) terminateOnce(worker);
     // Worker spawn failure (dev cold-start race etc.) — degrade to the sync
     // run rather than failing the debrief.

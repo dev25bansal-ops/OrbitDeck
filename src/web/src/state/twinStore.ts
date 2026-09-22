@@ -88,6 +88,18 @@ export interface TwinSnapshot {
 
 type Listener = (snap: TwinSnapshot) => void;
 
+/**
+ * D-29 (same class as A05 MINOR-6, already fixed in missionClock,
+ * pollSequencer, trendRecorder and windowManager): subscriptions are wrapped in
+ * a unique token instead of being stored raw in a Set. Two subscribers handing
+ * in the SAME function identity — a module-level callback, or one arrow passed
+ * to two components — collapsed into a single Set entry, and the first
+ * unsubscribe silently killed the other subscriber's 10 Hz feed.
+ */
+interface Subscription {
+  readonly fn: Listener;
+}
+
 class TwinStore {
   readonly ringBuffer: TelemetryRingBuffer;
   /** Underlying transport (worker or main-thread twin). */
@@ -107,7 +119,7 @@ class TwinStore {
   };
 
   private snap: TwinSnapshot;
-  private listeners = new Set<Listener>();
+  private listeners = new Set<Subscription>();
   private tickerCount = 0;
   private lastState: SatelliteState;
   private tickCounter = 0;
@@ -116,8 +128,8 @@ class TwinStore {
   private scenarioRunId = 0;
   private aarRecord: AARRecord | null = null;
   private missionEventSeq = 0;
-  private aarListeners = new Set<Listener>();
-  private scenarioListeners = new Set<Listener>();
+  private aarListeners = new Set<Subscription>();
+  private scenarioListeners = new Set<Subscription>();
   private startupFaultTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeSnapshots: () => void;
   // ── ADV-01: mission-event journal (deterministic branching) ─────────────
@@ -299,7 +311,7 @@ class TwinStore {
     this.following = false;
     // Session-state listener is registered by the room modal; mirrors use the
     // subscription core so each push also carries the current snapshot.
-    this._mirrorPush = (snap: TwinSnapshot): void => {
+    const mirrorPush: Listener = (snap: TwinSnapshot): void => {
       if (!this.hosting) return;
       sendHostState({
         state: snap.state as unknown,
@@ -309,9 +321,17 @@ class TwinStore {
         ts: Date.now(),
       });
     };
-    this.listeners.add(this._mirrorPush);
+    this.mirrorUnsub = this.subscribe(mirrorPush);
   };
-  private _mirrorPush: Listener | null = null;
+  private mirrorUnsub: (() => void) | null = null;
+
+  /** Retire the host mirror subscription. Held as a teardown handle rather than
+   *  deleted by function identity (D-29): a raw `listeners.delete(fn)` also
+   *  dropped any *other* subscriber registered with the same function. */
+  private clearMirror = (): void => {
+    this.mirrorUnsub?.();
+    this.mirrorUnsub = null;
+  };
 
   /** Disable HOST mode. S1 M-3: emits host_release so the gateway frees the
    *  seat immediately (the old disconnect-only release left a stale seat
@@ -319,10 +339,7 @@ class TwinStore {
   stopHosting = (): void => {
     const wasHosting = this.hosting;
     this.hosting = false;
-    if (this._mirrorPush) {
-      this.listeners.delete(this._mirrorPush);
-      this._mirrorPush = null;
-    }
+    this.clearMirror();
     if (wasHosting) {
       const roomId = getJoinedRoomId();
       if (roomId) sendHostRelease(roomId);
@@ -334,10 +351,7 @@ class TwinStore {
   startFollowing = (): void => {
     this.following = true;
     this.hosting = false;
-    if (this._mirrorPush) {
-      this.listeners.delete(this._mirrorPush);
-      this._mirrorPush = null;
-    }
+    this.clearMirror();
   };
 
   /** Disable FOLLOW mode: back to local physics. */
@@ -402,10 +416,21 @@ class TwinStore {
   };
 
   // ── subscription core ─────────────────────────────────────────────────────
-  subscribe = (listener: Listener): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  /** Register `fn` in `set` as a private token and return its independent,
+   *  idempotent teardown. */
+  private addSubscription(set: Set<Subscription>, fn: Listener): () => void {
+    const sub: Subscription = { fn };
+    set.add(sub);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      set.delete(sub);
+    };
+  }
+
+  subscribe = (listener: Listener): (() => void) =>
+    this.addSubscription(this.listeners, listener);
 
   /** Coarse surfaces (viewer HUD): notify at most every `minIntervalMs`. */
   subscribeThrottled = (listener: Listener, minIntervalMs: number): (() => void) => {
@@ -424,10 +449,13 @@ class TwinStore {
         }, minIntervalMs - (now - lastSent));
       }
     };
-    this.listeners.add(wrapped);
+    const detach = this.addSubscription(this.listeners, wrapped);
     return () => {
-      if (pending !== null) window.clearTimeout(pending);
-      this.listeners.delete(wrapped);
+      if (pending !== null) {
+        window.clearTimeout(pending);
+        pending = null;
+      }
+      detach();
     };
   };
 
@@ -439,9 +467,9 @@ class TwinStore {
    *  fan-out and silently freeze every downstream slice hook. */
   private commit(patch: Partial<TwinSnapshot>): void {
     this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 };
-    for (const l of this.listeners) {
+    for (const sub of this.listeners) {
       try {
-        l(this.snap);
+        sub.fn(this.snap);
       } catch (e) {
         console.error('[twinStore] snapshot listener failed', e);
       }
@@ -669,12 +697,10 @@ class TwinStore {
   /** Latest twin state (last snapshot). For imperative readers. */
   getLastState = (): SatelliteState => this.lastState;
 
-  subscribeScenario = (listener: Listener): (() => void) => {
-    this.scenarioListeners.add(listener);
-    return () => this.scenarioListeners.delete(listener);
-  };
+  subscribeScenario = (listener: Listener): (() => void) =>
+    this.addSubscription(this.scenarioListeners, listener);
   private notifyScenario(): void {
-    for (const l of this.scenarioListeners) l(this.snap);
+    for (const sub of this.scenarioListeners) sub.fn(this.snap);
   }
 
   // ── AAR record (rare mutation, own listener set) ─────────────────────────
@@ -739,14 +765,12 @@ class TwinStore {
     this.setAarRecord(record);
   };
 
-  subscribeAar = (listener: Listener): (() => void) => {
-    this.aarListeners.add(listener);
-    return () => this.aarListeners.delete(listener);
-  };
+  subscribeAar = (listener: Listener): (() => void) =>
+    this.addSubscription(this.aarListeners, listener);
 
   setAarRecord = (record: AARRecord | null): void => {
     this.aarRecord = record;
-    for (const l of this.aarListeners) l(this.snap);
+    for (const sub of this.aarListeners) sub.fn(this.snap);
   };
   getAarRecord = () => this.aarRecord;
 }

@@ -26,12 +26,13 @@ updated: 2026-09-21
 | **Commit only on green gates** | A red commit is worse than none: it poisons every later bisect |
 | **Halt and report on red** | Do not retry destructively; do not weaken a test to make it pass |
 | **No new dependencies** | `renovate.json` owns dependency policy; a member choosing a library is an unreviewed supply-chain event |
+| **A report is not evidence** | Wave 41: one member's interim report invented files, line numbers and failed attempts that its own exit ledger disproved, while its final report and shipped fix were sound. Same member, same file, both outcomes. Reports now must paste `grep -H` output from their own log files and `git status --short`, and the lead diffs and re-runs before any claim reaches a register |
 
 ## 3 · File ownership
 
 Write missions declare a **disjoint** file set before dispatch. Shared files — `server.ts`, `physicsEngine.ts`, `twinStore.ts`, `ModalLayer.tsx`, `commandVocabulary.ts`, `index.css` — are **lead-only**: single owner by construction, so parallel edits merge-conflict every time. A mission that needs one files a ticket instead of editing.
 
-This rule has a measurable cost. `server.ts` is now 3,763 lines, three tickets sit permanently blocked behind it, and the split (W43, "2–3 day refactor at ~2,300 lines; high regression risk") has been deferred three weeks. The rule that prevents collisions is now the ceiling on throughput — see [[Codebase Map — Server Gateway]] §7.
+This rule has a measurable cost. `server.ts` has outgrown the 3,763 lines this note first recorded — read `repo.serverTsLines` in [`docs/continuous-build/health.json`](../../docs/continuous-build/health.json) rather than trusting a number typed into prose — three tickets sit permanently blocked behind it, and the split (W43, "2–3 day refactor at ~2,300 lines; high regression risk") has been deferred three weeks. The rule that prevents collisions is now the ceiling on throughput — see [[Codebase Map — Server Gateway]] §7.
 
 ## 4 · The five gates, run sequentially
 
@@ -45,7 +46,9 @@ cd src/web    && npm run build
 
 Parallel test runs contend on the same disk. The tree is large enough that a plain `find .` exceeds a 2-minute command timeout, so scans go through the indexed search tools rather than the shell — this is not a style preference, both limits were hit in practice.
 
-Baseline at checkpoint `1f056e7`: web 87 files / 1,460 tests, server 29 files / 347 tests, both `tsc` clean, build exit 0. A green wave may only **raise** these counts. Note that `GRAND_FLEET.md` and the README still carry older totals; see [[Codebase Map — Doc Accuracy Register]].
+Baseline at checkpoint `1f056e7`: web 87 files / 1,460 tests, server 29 files / 347 tests, both `tsc` clean, build exit 0. A green wave may only **raise** these counts — the current measured values live in [`docs/continuous-build/health.json`](../../docs/continuous-build/health.json), which is generated from a real run and never retyped; live docs link it (Doc Accuracy Register §6/§8).
+
+The five above are the floor, not the whole gate set. Since Wave 34/40 the authoritative list is `.github/workflows/ci.yml`: tests-project `tsc`, `oxlint` (errors fail, warnings advisory), **coverage thresholds** as a real gate (lines 68 / branches 58), campaign YAML-compile parity, the vault-doc digest check, Playwright E2E, and the `health-report` job (`generate_health.cjs --check` freshness + the catalog inventory + `--self-test` + `--facts`). With no git remote configured, CI is wiring for a future remote, so the lead runs the same set serially before every commit. Wave 41 measured the parallel form green 4/4 at 103 files, so `--no-file-parallelism` is no longer required for determinism — it remains the comparison form for historical logs.
 
 ## 5 · Mission-class ID namespaces
 

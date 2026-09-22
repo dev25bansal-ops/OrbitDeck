@@ -100,6 +100,26 @@ describe('ENH-07 twinStore room integration', () => {
     expect(sendHostState).toHaveBeenCalledTimes(1);
   });
 
+  it('D-29: hosting teardown retires ONLY the mirror push', () => {
+    // The mirror used to be deleted from `listeners` by function identity, so a
+    // teardown could drop whatever else shared that identity. It is now a
+    // subscription handle, so an unrelated plain subscriber must keep its feed
+    // across a full host start/stop cycle.
+    let calls = 0;
+    const off = twinStore.subscribe(() => { calls += 1; });
+    twinStore.startHosting();
+    twinStore.overrideAlarms([]);
+    const withMirror = calls;
+    expect(withMirror).toBe(1);
+
+    twinStore.stopHosting();
+    twinStore.startFollowing(); // the other path that used to delete by identity
+    twinStore.overrideAlarms([]);
+    expect(calls).toBe(withMirror + 1);
+    twinStore.stopFollowing();
+    off();
+  });
+
   it('applies host_command intents: inject normalizes, clear clears, command executes', async () => {
     // Unknown fault vocabulary falls back (normalizeFaultType → null → default).
     captured.hostCommand[0]({ kind: 'inject', faultType: 'TOTALLY_UNKNOWN_FAULT', intensity: 1.2, from: 'x', role: 'trainee', ts: 0 });

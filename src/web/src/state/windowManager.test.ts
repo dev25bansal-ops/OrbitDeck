@@ -12,6 +12,12 @@
  * desks (MAIN/REDUNDANT/BACKUP switch semantics, per-desk nextZ, reset
  * clearing every stash) and the upgraded v2 persistence envelope (legacy v1
  * bare-layout compat, strict deserializeV2 validation).
+ *
+ * D-40 (2026-09-22) adds the store's OWN focus: `focusedId` is written by
+ * open/focus/raise, cleared when that window closes (or leaves the desk),
+ * persisted inside the layout, and dropped by deserialize() whenever the stored
+ * value names no live window — so a payload written before the field existed
+ * still loads.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -26,6 +32,7 @@ import {
   focusWindow,
   moveToDesk,
   moveWindow,
+  noteFocusedWindow,
   openWindow,
   refitViewport,
   resizeWindow,
@@ -48,6 +55,7 @@ import {
   type WinRect,
   type WindowLayout,
   type WindowSnapshot,
+  type WindowState,
 } from './windowManager';
 
 const VP: Viewport = { w: 1200, h: 800 };
@@ -1351,3 +1359,271 @@ describe('D-29 windowManager subscriptions', () => {
     un(); // safe to call again after the store already dropped the token
   });
 });
+
+// ── D-40: a real focusedId (set on focus/raise/open, cleared on close) ─────
+
+/** A window literal for the layouts openWindow cannot build (stale nextZ,
+ *  cross-desk id collisions, payloads with a hand-written focus). */
+const winOf = (id: string, z: number, over: Partial<WindowState> = {}): WindowState => ({
+  id,
+  panel: id,
+  title: id.toUpperCase(),
+  rect: R(0, 0, 300, 200),
+  z,
+  minimized: false,
+  maximized: false,
+  ...over,
+});
+
+const twoStacked = (): WindowLayout => ({
+  windows: [winOf('w1', 5), winOf('w2', 2)],
+  nextZ: 3, // STALE on purpose (m1 shape): the real front is w1
+});
+
+describe('D-40 focusedId (pure ops)', () => {
+  it('openWindow records the window it opened as focused (newest wins)', () => {
+    expect(openN(1).focusedId).toBe('w1');
+    expect(openN(2).focusedId).toBe('w2');
+  });
+
+  it('a dedup open records the PRE-EXISTING window it re-focused, not a new id', () => {
+    let l = openN(2); // w1=p0, w2=p1 (focused)
+    l = focusWindow(l, 'w1');
+    const again = openWindow(l, {
+      panel: 'p1',
+      title: 'P1',
+      rect: R(0, 0, 300, 200),
+      dedup: true,
+    });
+    expect(again.windows).toHaveLength(2); // no duplicate
+    expect(again.focusedId).toBe('w2'); // the surviving p1 window took the focus
+  });
+
+  it('focusWindow records the raised id alongside the raise', () => {
+    const raised = focusWindow(openN(3), 'w1');
+    expect(raised.focusedId).toBe('w1');
+    expect(bringToFrontOrder(raised)[0]).toBe('w1');
+  });
+
+  it('a focus that only moves the record leaves the windows array and nextZ alone', () => {
+    const l: WindowLayout = { ...twoStacked(), focusedId: 'w2' };
+    const r = focusWindow(l, 'w1'); // w1 is already on top
+    expect(r).not.toBe(l);
+    expect(r.focusedId).toBe('w1');
+    expect(r.windows).toBe(l.windows); // no z churn for a window already frontmost
+    expect(r.nextZ).toBe(3);
+  });
+
+  it('re-focusing the front window of an UNRECORDED (legacy) layout is still a reference no-op', () => {
+    const legacy = twoStacked(); // no focusedId at all → the m1 contract survives D-40
+    expect(legacy.focusedId).toBeUndefined();
+    expect(focusWindow(legacy, 'w1')).toBe(legacy);
+    expect(focusWindow(legacy, 'w2').focusedId).toBe('w2'); // a real raise does record
+  });
+
+  it('closing a NON-focused window keeps the focus; closing the focused one drops the key', () => {
+    const l = openN(2); // focusedId 'w2'
+    expect(closeWindow(l, 'w1').focusedId).toBe('w2');
+    const closed = closeWindow(l, 'w2');
+    expect(closed.windows.map((w) => w.id)).toEqual(['w1']);
+    expect(closed.focusedId).toBeUndefined();
+    // The KEY must go (not become null) so the persisted payload stays old-shaped.
+    expect('focusedId' in closed).toBe(false);
+  });
+
+  it('moveToDesk drops the source focus and never borrows the arrival as the target desk focus', () => {
+    const active: WindowLayout = { ...twoStacked(), focusedId: 'w2' };
+    const res = moveToDesk(active, undefined, 'w2');
+    expect(res).not.toBeNull();
+    expect(res!.active.focusedId).toBeUndefined(); // w2 is gone from this desk
+    expect(res!.target.focusedId).toBeUndefined(); // seeded desk has no focus
+  });
+
+  it('moveToDesk drops a target-desk focus whose window the dedup collapsed', () => {
+    const active: WindowLayout = {
+      windows: [winOf('w5', 5, { panel: 'dup' })],
+      nextZ: 6,
+      focusedId: 'w5',
+    };
+    const target: WindowLayout = {
+      windows: [winOf('w9', 1, { panel: 'dup' })],
+      nextZ: 2,
+      focusedId: 'w9',
+    };
+    const res = moveToDesk(active, target, 'w5')!;
+    expect(res.active.focusedId).toBeUndefined();
+    expect(res.target.windows.map((w) => w.id)).toEqual(['w5']); // w9 collapsed away
+    expect(res.target.focusedId).toBeUndefined(); // its focus named the dropped w9
+  });
+
+  it('no pure op mutates the focus it was handed (purity of the new field)', () => {
+    const base = openN(3);
+    const frozen = structuredClone(base);
+    closeWindow(base, 'w3');
+    focusWindow(base, 'w1');
+    moveToDesk(base, undefined, 'w1');
+    tileLayout(base, VP, 'grid');
+    expect(base).toEqual(frozen);
+  });
+});
+
+describe('D-40 noteFocusedWindow (record keyboard focus without restacking)', () => {
+  it('moves the focus record while every z and nextZ stay exactly as they were', () => {
+    const l = openN(2); // w1 z1, w2 z2, focused w2
+    const after = noteFocusedWindow(l, 'w1');
+    expect(after.focusedId).toBe('w1');
+    expect(after.windows.map((w) => w.z)).toEqual(l.windows.map((w) => w.z));
+    expect(after.nextZ).toBe(l.nextZ);
+  });
+
+  it('an id already recorded, and an unknown id, are the SAME reference', () => {
+    const l = openN(2);
+    expect(noteFocusedWindow(l, 'w2')).toBe(l); // already the record
+    expect(noteFocusedWindow(l, 'nope')).toBe(l); // never names a dead window
+  });
+
+  it('does not mutate the layout it was handed', () => {
+    const base = openN(3);
+    const frozen = structuredClone(base);
+    noteFocusedWindow(base, 'w1');
+    expect(base).toEqual(frozen);
+  });
+});
+
+describe('D-40 focusedId (persistence)', () => {
+  it("a legacy payload with NO focusedId loads cleanly, fields intact", () => {
+    const back = deserialize(JSON.stringify({ windows: [winOf('w1', 1)], nextZ: 2 }));
+    expect(back).not.toBeNull();
+    expect(back!.focusedId).toBeUndefined();
+    expect(back!.windows.map((w) => w.id)).toEqual(['w1']);
+    expect(back!.nextZ).toBe(2);
+  });
+
+  it('a stored focusedId naming a live window round-trips', () => {
+    let l = openN(2);
+    l = focusWindow(l, 'w1');
+    expect(deserialize(serialize(l))!.focusedId).toBe('w1');
+  });
+
+  it('a stored focusedId naming NO window is dropped, not rejected', () => {
+    const raw = serialize({ windows: [winOf('w1', 1)], nextZ: 2, focusedId: 'ghost' });
+    const back = deserialize(raw);
+    expect(back).not.toBeNull();
+    expect(back!.windows).toHaveLength(1);
+    expect(back!.focusedId).toBeUndefined();
+  });
+
+  it('an empty-string focusedId is dropped the same way (no window has that id)', () => {
+    const raw = serialize({ windows: [winOf('w1', 1)], nextZ: 2, focusedId: '' });
+    expect(deserialize(raw)!.focusedId).toBeUndefined();
+  });
+
+  it('a non-string focusedId is malformed input → null (never a silent guess)', () => {
+    expect(deserialize(JSON.stringify({ windows: [], nextZ: 1, focusedId: 42 }))).toBeNull();
+    expect(deserialize(JSON.stringify({ windows: [], nextZ: 1, focusedId: null }))).toBeNull();
+  });
+
+  it('serialize writes no focus key at all when nothing is focused', () => {
+    const empty = closeWindow(openN(1), 'w1');
+    expect(JSON.parse(serialize(empty))).toEqual({ windows: [], nextZ: 2 });
+  });
+});
+
+describe('D-40 focusedId (store singleton)', () => {
+  beforeEach(() => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    windowManager.reset();
+  });
+
+  it('the published snapshot tracks the focus through open / raise / close', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    expect(windowManager.getSnapshot().focusedId).toBe('w2');
+    windowManager.focusWindow('w1');
+    expect(windowManager.getSnapshot().focusedId).toBe('w1');
+    windowManager.closeWindow('w1');
+    expect(windowManager.getSnapshot().focusedId).toBeUndefined();
+  });
+
+  it('noteFocusedWindow records the move in one publish and never restacks', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    const zBefore = windowManager.getSnapshot().windows.map((w) => w.z);
+    const seen: WindowSnapshot[] = [];
+    const un = windowManager.subscribe((s) => seen.push(s));
+
+    windowManager.noteFocusedWindow('w1'); // Tab into the background window
+    windowManager.noteFocusedWindow('w1'); // …then tab within it: no re-publish
+    windowManager.noteFocusedWindow('ghost'); // an id the desk does not have
+    un();
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].focusedId).toBe('w1');
+    expect(windowManager.getSnapshot().windows.map((w) => w.z)).toEqual(zBefore);
+  });
+
+  it('raising the front window of a restored layout is still one notified transition', () => {
+    localStorage.setItem(
+      WM_STORAGE_PREFIX + 'restored',
+      // v1-style bare layout: two windows, focus recorded on the BACK one.
+      serialize({ ...twoStacked(), focusedId: 'w2' }),
+    );
+    expect(windowManager.loadFromStorage('restored')).toBe(true);
+    const seen: WindowSnapshot[] = [];
+    const un = windowManager.subscribe((s) => seen.push(s));
+    windowManager.focusWindow('w1'); // already frontmost → only the record moves
+    un();
+    expect(seen).toHaveLength(1);
+    expect(seen[0].focusedId).toBe('w1');
+    expect(seen[0].windows.map((w) => w.z)).toEqual([5, 2]); // z untouched
+  });
+
+  it('each desk keeps its own focus; switchDesk restores the one the operator left', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'b', title: 'B' }); // MAIN focus = w2
+    windowManager.switchDesk('REDUNDANT');
+    expect(windowManager.getSnapshot().focusedId).toBeUndefined();
+    windowManager.openWindow({ panel: 'c', title: 'C' });
+    expect(windowManager.getSnapshot().focusedId).toBe('w1'); // REDUNDANT's own
+    windowManager.switchDesk('MAIN');
+    expect(windowManager.getSnapshot().focusedId).toBe('w2');
+  });
+
+  it('a cross-desk move clears the focus only on the desk the window left', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'b', title: 'B' }); // MAIN focus = w2
+    expect(windowManager.moveWindowToDesk('w2', 'REDUNDANT')).toBe(true);
+    expect(windowManager.getSnapshot().focusedId).toBeUndefined();
+    expect(windowManager.getSnapshot().byDesk.REDUNDANT?.focusedId).toBeUndefined();
+  });
+
+  it('reset drops the focus along with every window', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.reset();
+    expect(windowManager.getSnapshot().focusedId).toBeUndefined();
+  });
+
+  it('save/load round-trips the focus, and a dead stored focus does not survive the load', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.openWindow({ panel: 'b', title: 'B' });
+    windowManager.focusWindow('w1');
+    windowManager.saveToStorage('d40');
+    windowManager.reset();
+    expect(windowManager.loadFromStorage('d40')).toBe(true);
+    expect(windowManager.getSnapshot().focusedId).toBe('w1');
+
+    localStorage.setItem(
+      WM_STORAGE_PREFIX + 'deadfocus',
+      JSON.stringify({ windows: [winOf('w1', 1)], nextZ: 2, focusedId: 'w9' }),
+    );
+    expect(windowManager.loadFromStorage('deadfocus')).toBe(true);
+    expect(windowManager.getSnapshot().windows).toHaveLength(1);
+    expect(windowManager.getSnapshot().focusedId).toBeUndefined();
+  });
+});
+
