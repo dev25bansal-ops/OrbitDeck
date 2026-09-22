@@ -359,20 +359,23 @@ export function useTwinStateRef(): React.MutableRefObject<SatelliteState> {
 }
 
 /**
- * D-48 (2026-09-22): OWN the twin ticker for a mounted live-data surface.
+ * D-48 (2026-09-22): OWN the twin ticker for a mounted live-data surface, so a
+ * view that reads `twinStore.history` keeps the producer alive for exactly as
+ * long as it renders.
  *
- * Root cause this closes: the 10 Hz physics ticker was started exclusively by
- * `useSatelliteState()` (the DOCKED console hook). The windowed MCC view
- * (WindowManagerShell + panelRegistry bodies) only READS `twinStore.history`
- * through the slice hooks — nothing ever called `startTicker()`, so no
- * snapshot was ever ingested, `history` stayed empty, and every windowed
- * strip honestly rendered the frozen '----' face (the D-48 observation).
- * Slice subscriptions cannot fix that; the DATA PATH needs a live producer.
+ * D-54 correction (Wave 43): the original text here claimed the ticker "was
+ * started exclusively by `useSatelliteState()`, the DOCKED console hook", so the
+ * windowed view ingested nothing. That is not what the tree says — `App.tsx` has
+ * called `useSatelliteState()` at its top level, in every view mode, since the
+ * first commit. Measured with `tests/e2e/strip-motion.spec.ts`: commenting this
+ * hook out of `WindowManagerShell` leaves the windowed strips' write-heads
+ * travelling, while commenting out BOTH producers starves the panel. So this
+ * hook is an explicit ownership statement, not the thing that ended D-48.
  *
- * The store's ticker is ref-counted (same contract `useSatelliteState`
- * relies on), so docking + windowed mounting coexist with exactly one
- * transport interval, and StrictMode double-mount is safe: each start is
- * balanced by the cleanup's stop.
+ * The store's ticker is ref-counted (same contract `useSatelliteState` relies
+ * on), so docking + windowed mounting coexist with exactly one transport
+ * interval, and StrictMode double-mount is safe: each start is balanced by the
+ * cleanup's stop.
  */
 export function useTwinTicker(): void {
   useEffect(() => {

@@ -409,7 +409,9 @@ export interface ParsedSnippet {
  * A07 NIT-4 hardening over the old inline copy:
  *  - Malformed k=v tokens (no '=', empty key, empty value) now REJECT the
  *    whole snippet via `error` instead of being silently dropped — half a
- *    flight command executing is exactly what a TCC must never do.
+ *    flight command executing is exactly what a TCC must never do. Read-only
+ *    `TELEMETRY_QUERY_*` steps are exempt: they uplink nothing, their params
+ *    are unused, and strictness there aborted a bundled recovery procedure.
  *  - Hex literals ("0x1F") are rejected: Number() would silently coerce
  *    them to 31, which is not what the procedure author wrote.
  *  - Values containing '=' keep their remainder ("sig=a=b" → "a=b") via a
@@ -426,6 +428,14 @@ export function parseCommandSnippet(snippet: string): ParsedSnippet {
     for (const pair of match[2].split(',')) {
       const eq = pair.indexOf('=');
       if (eq <= 0) {
+        // A07 NIT-4 exists so a flight command can never execute half its
+        // parameters. A `TELEMETRY_QUERY_*` step uplinks nothing at all — the
+        // checklist's query branch reports a snapshot and ignores `params` — so
+        // rejecting one aborted a bundled procedure over a token that could not
+        // have hurt anything (D-55: `TELEMETRY_QUERY_ADCS_SUBSYSTEM(RW_BAY)`
+        // froze the RW-2 recovery walk). Positional diagnostic arguments are
+        // dropped, and still never become a fabricated parameter.
+        if (isQueryOnly) continue;
         return { name, params: {}, isQueryOnly, error: `Malformed parameter "${pair.trim()}" — expected name=value.` };
       }
       const key = pair.slice(0, eq).trim();

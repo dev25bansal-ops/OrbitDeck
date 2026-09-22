@@ -498,6 +498,27 @@ describe('parseCommandSnippet — hardened grammar (no silent drops)', () => {
     expect(r.params).toEqual({});
   });
 
+  // D-55: the strictness above aborted READ-ONLY diagnostic steps too, and a
+  // bundled pack writes `TELEMETRY_QUERY_ADCS_SUBSYSTEM(RW_BAY)` — so the FDIR
+  // recovery checklist stopped at its diagnostic step and never uplinked the
+  // recovery command. Query steps uplink nothing and their params are unused.
+  it('accepts a positional argument on a read-only query step (no abort)', () => {
+    const r = parseCommandSnippet('TELEMETRY_QUERY_ADCS_SUBSYSTEM(RW_BAY)');
+    expect(r.error).toBeUndefined();
+    expect(r.isQueryOnly).toBe(true);
+    expect(r.params).toEqual({});
+  });
+
+  it('still parses the well-formed params of a mixed query and drops only the positional', () => {
+    const r = parseCommandSnippet('TELEMETRY_QUERY_ADCS_SUBSYSTEM(RW_BAY, subsystem=ADCS)');
+    expect(r.error).toBeUndefined();
+    expect(r.params).toEqual({ subsystem: 'ADCS' });
+  });
+
+  it('does not exempt an uplinking command that merely looks positional', () => {
+    expect(parseCommandSnippet('ADCS_RESET_STAR_TRACKER(1)').error).toMatch(/malformed/i);
+  });
+
   it('REJECTS an empty key', () => {
     expect(parseCommandSnippet('EPS_ISOLATE_BATTERY_CELL(=5)').error).toMatch(/malformed/i);
   });

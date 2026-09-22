@@ -244,12 +244,15 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   const renderPosRef = useRef(positionId);
   renderPosRef.current = positionId;
 
-  // D-48: windowed live panels (telemetry-strips, ground wall) read
-  // twinStore.history — but only the DOCKED console's useSatelliteState ever
-  // started the ref-counted 10 Hz ticker, so in this view no snapshot was
-  // ever ingested and the strips honestly froze at '----'. The windows view
-  // now owns the same lifecycle (start on mount, stop on unmount; ref-count
-  // keeps docking + windows coexisting at exactly one transport interval).
+  // D-48: this view reads `twinStore.history` through the slice hooks, so it
+  // declares the ticker lifecycle it depends on (start on mount, stop on
+  // unmount; the store's ref count keeps docked + windows at one interval).
+  // D-54: this is NOT what un-froze the strips. The comment here used to say the
+  // docked console's `useSatelliteState` was the only `startTicker()` caller, so
+  // windows mode ingested nothing — but `App.tsx:67` has called that hook at the
+  // top level, in every view mode, since the first commit, and removing this line
+  // leaves the windowed strips' heads travelling (measured by
+  // tests/e2e/strip-motion.spec.ts).
   useTwinTicker();
 
   const snap = useSyncExternalStore(

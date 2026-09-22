@@ -381,6 +381,34 @@ in the same file) and D-52 (`parseFloat(String(v)) || 0` in the ESA/OPSSAT reade
 a non-numeric field becomes a plausible zero; no twin state feeds from it, so it is
 latent). A 599-line file against a 400-line guideline is noted in the register too.
 
+## Wave 44 (fleet, 1 member + lead, 2026-09-22) — the FDIR recovery path works, and D-36 closes on a measurement
+
+F1 triaged the red e2e declaration D-55 named; the lead took that verdict apart, fixed the
+defect, corrected F1's regression window against `git show`, and took F2's measurement after F2
+died mid-run. Ship list:
+
+- **D-55 (`fdir` half) — FIXED, and it was a live defect, not a stale test.** The FDIR
+  checklist aborts on any parser error, and `parseCommandSnippet` rejects a parameter without
+  `name=value` — so the read-only diagnostic step `TELEMETRY_QUERY_ADCS_SUBSYSTEM(RW_BAY)`
+  (bundled pack, baseline-era) stopped ADCS-RW-001 before its recovery uplink. Query steps now
+  drop a positional token instead of aborting; 3 new parser cases; `fdir.spec.ts` 3/3 green,
+  and disabling the exemption reproduces the original red at the same assertion.
+- **D-36 — CLOSED as "do not ship".** A/B through the chart's own visibility gate: the four
+  visible strips are the page's entire 2D canvas workload (≈11-13 k calls/s, 5.7-7.7 ms/s of
+  main-thread canvas time), and with them hidden — 0 calls, 0 ms — median/p95 frame time is
+  identical (16.70 / 33.30 ms). ~30 repaints per second per strip for 1 Hz of data is real and
+  costs under 1 % of a core, so the reverted patch stays reverted.
+- **D-54 — records corrected** (Wave 39's root-cause row, plus the two code comments that
+  repeated it); the hook stays, and what actually ended D-48 is still open.
+- **D-56 filed** — `packFlightTest.ts` keeps a second, lenient copy of the checklist parser
+  with no `error` field, which is exactly why four packs "flight-tested" green while the
+  product rejected the same snippet.
+
+Process: F1 dated the regression to Wave 33 from a docstring; `git show <commit>:file | grep -c
+"Malformed parameter"` says 0× at baseline, 1× at `e41277d` (the commit that created the file),
+2× from `b44a577` on and unchanged by `3e07f28` — a prose claim is not a bisect. Gates: see the
+Wave 44 entry in the Gates log.
+
 ## Wave 43 (lead-run, 2026-09-22) — D-36 measured in a browser, D-51/D-52 closed, two causal rows filed
 
 No members dispatched: every row in scope either sits on a lead-only file or is a
@@ -1278,3 +1306,21 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   (verified twice), which is what opened D-54. `useSatelliteState.ts` and
   `WindowManagerShell.tsx` are byte-identical to HEAD after the probes
   (`git diff --stat` showed only this wave's three files).
+- Wave 44 (2026-09-22, 1 member + lead, D-55 fdir / D-36 frame cost / D-54 records):
+  app `tsc -b` exit 0 · tests `tsc --noEmit -p tsconfig.tests.json` exit 0 ·
+  `npm run lint` exit 0, **0 errors / 98 warnings** (unchanged) · web serial
+  coverage+json run exit 0 **104 files / 1,893 tests** in 168 s (baseline
+  104/1,890 → **+3 cases**, all parser cases), lines **69.79** / branches
+  **60.72** (lines held, branches +0.01) · `npm run build` exit 0 (1.68 s, entry
+  `index-P7eGmCgp.js` 308.86 kB unchanged) · targeted e2e `fdir.spec.ts` +
+  `strip-motion.spec.ts` exit 0 **5/5 in 32.0 s** — the fdir declaration that was
+  red since before this wave is now green · `generate_health.cjs --write`/`--check`
+  exit 0 · validator trio exit 0/0/0. Server gates NOT re-run: no file under
+  `src/server` changed, and `health.json`'s server numbers are Wave 43's.
+  F1's report verified line by line (its `fdir` mechanism and probe output are
+  sound; its Wave-33 regression window was wrong, corrected to `e41277d` by
+  `git show <commit>:… | grep -c "Malformed parameter"`). F2 died mid-run with no
+  logs, so the lead took the frame-cost measurement; the probe spec was deleted
+  and `tests/e2e/` is back to 11 committed specs (`ls` verified). Fix probe:
+  disabling the query exemption returns `fdir.spec.ts:72` to red, and the
+  pre-existing "REJECTS a token without =" case keeps non-query commands strict.
