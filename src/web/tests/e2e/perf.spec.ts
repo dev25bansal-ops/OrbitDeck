@@ -77,10 +77,34 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
   // regime this simply times out and the regime gate below makes the honest
   // skip-vs-assert decision — the wait never hard-fails the test.
   const warmupDeadline = Date.now() + 45_000;
+  let warmedUp = false;
   while (Date.now() < warmupDeadline) {
     await page.waitForTimeout(2000);
     const fps = await page.evaluate(() => window.__orbitdeckPerf?.fps ?? 0).catch(() => 0);
-    if (fps > 5) break;
+    if (fps > 5) {
+      warmedUp = true;
+      break;
+    }
+  }
+
+  // D-55 perf half (Wave 46): the degraded-regime skip used to run only AFTER
+  // the perf-reset dispatch, but on a degraded runner the dispatch itself
+  // starves — the test timed out at 120 s with the skip decision never
+  // reached. When the renderer cannot hold even 5 fps across the whole warmup
+  // window, that IS the degraded regime: skip here, before the dispatch, with
+  // the numbers attached for trend tracking.
+  if (!warmedUp) {
+    const snap = await page.evaluate(() => window.__orbitdeckPerf).catch(() => null);
+    const msg =
+      `[frame budget] SKIPPED: renderer never held >5 fps within the warmup window ` +
+      `(fps=${snap?.fps?.toFixed(1) ?? 'unpublished'} p50=${snap?.p50Ms?.toFixed(1) ?? '-'}ms) — ` +
+      `in this regime a p95 read measures the environment, not the app.`;
+    console.log(msg);
+    await test.info().attach('frame-budget-skipped', {
+      body: msg + '\n' + JSON.stringify(snap ?? {}, null, 2),
+      contentType: 'text/plain',
+    });
+    return;
   }
 
   // 2c. Drop the cold-start frames from the window entirely, then let one

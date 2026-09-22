@@ -381,6 +381,23 @@ in the same file) and D-52 (`parseFloat(String(v)) || 0` in the ESA/OPSSAT reade
 a non-numeric field becomes a plausible zero; no twin state feeds from it, so it is
 latent). A 599-line file against a 400-line guideline is noted in the register too.
 
+## Wave 46 (lead-run, 2026-09-22) — the last open row (D-55's perf half) closes; the full e2e suite measures green
+
+- **D-55 closed.** `perf.spec.ts:30` had a second in-suite failure mode: on a degraded
+  runner the warmup never reaches 5 fps and the spec's own degraded-regime skip sat AFTER
+  the `orbitdeck:perf-reset` dispatch — the dispatch starves, so the test timed out at
+  120 s with the skip never reached (measured at 2.1 m). The skip decision now runs first
+  when warmup fails, with the snapshot attached; the budget assertion itself is untouched.
+  Both directions measured: standalone the assertion runs and passes (fps 13.0, p95 164.7),
+  and `PERF_P95_BUDGET_MS=1` fails exactly at the budget line. **First fully-green full-suite
+  run: 17/17, playwright exit 0** — with the budget asserted, not skipped (fps 13.6,
+  p95 167.5). One environmental caveat recorded under D-55: `scenario-authoring:25` timed
+  out with a renderer `session closed` in an earlier full run after hours of suites on this
+  16 GB machine; it passes in isolation and inside the final run. **The register now has no
+  open rows.** Remaining process gap (not filed as a row): `health.json` counts e2e
+  declarations but never e2e status — a CI job uploading e2e results closes it once a remote
+  exists. Gates: see the Wave 46 entry in the Gates log.
+
 ## Wave 45 (lead-run, 2026-09-22) — D-54 attributed by reverting candidates; D-56 converges the parsers
 
 - **D-54 — CLOSED with the attribution measured, not argued.** Three revert probes
@@ -1360,3 +1377,18 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   so the convergence is pinned. Server gates not re-run: no file under
   `src/server` changed. `health.json` untouched by these edits, regenerated
   anyway to keep `check` honest.
+- Wave 46 (2026-09-22, lead-run, D-55 perf half): **full e2e suite `npx playwright
+  test`: 17/17 red-green, playwright exit code 0** — the first fully-green
+  full-suite measurement on this repo (1.2 m; perf.spec budget ASSERTED in-suite:
+  fps 13.6, p50 73.6 ms, p95 167.5 ms < 200; strip-motion, fdir, and every other
+  spec green). Standalone perf run 2/2 (budget asserted: fps 13.0, p95 164.7);
+  **sensitivity `PERF_P95_BUDGET_MS=1` fails exactly at the budget line** — the
+  gate is live, not decorative. tests-project `tsc -p tsconfig.tests.json` exit 0 ·
+  `npm run lint` exit 0 (0 errors / 98 warnings, unchanged). NOT re-run and why:
+  web serial coverage (no vitest-included file changed — `tests/e2e` is outside
+  vitest's include), app `tsc -b`/build (no app code), server gates (no server
+  file). `generate_health.cjs --write`/`--check` exit 0 (e2e counts unchanged
+  11 specs / 23 declarations) · validator trio exit 0/0/0. One environmental
+  datapoint recorded, not a defect: `scenario-authoring:25` timed out with a
+  renderer `session closed` in a full run after ~5 h of suites on this 16 GB
+  machine; passes in isolation (18.9 s) and inside the final full run.
