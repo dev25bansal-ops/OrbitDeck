@@ -11,7 +11,7 @@ import {
   getSunGlareTexture,
   disposeSpaceEnvironmentMap,
 } from './proceduralTextures';
-import { useQualityFeature } from './ViewerContext';
+import { useQualityFeature, useQuality } from './ViewerContext';
 import { FrameMode } from './OrbitalMotionRig';
 import type { SatelliteState } from '../../types/satellite';
 import {
@@ -80,6 +80,32 @@ const ATMOSPHERE_UNIFORMS = {
   uSunFactor: { value: 1.0 },
 };
 
+/** Key for the five photo-Earth texture layers in the 2.1(b) registry. */
+type PhotoLayerKey = 'earth' | 'clouds' | 'roughness' | 'normal' | 'lights';
+
+// A6b 3.4 — instanced debris field (tier 2 only): static shell of tiny
+// tetra specks around the Earth group; constants stay out of tuning.ts.
+const DEBRIS_COUNT = 3500; // specks per InstancedMesh — 2–5 K envelope, one draw call
+const DEBRIS_ALT_MIN_KM = 300; // LEO lower bound; lands above the 1.035 atmo shell
+const DEBRIS_ALT_MAX_KM = 2000; // LEO upper bound
+const DEBRIS_RING_CLEARANCE_UNITS = 0.6; // radial gap each side of the orbit ring (±0.2 drawn)
+const DEBRIS_SIZE_MIN_UNITS = 0.03;
+const DEBRIS_SIZE_MAX_UNITS = 0.09;
+const DEBRIS_COLOR = 0x9db4c8; // pale grey — reads against space and day-side
+const DEBRIS_SEED = 0xdeb015;
+
+/** Deterministic speck PRNG (mulberry32): static field renders bit-
+ *  stable across re-renders/StrictMode remounts (no Math.random). */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 interface RealisticSpaceEnvironmentProps {
   orbitalPeriodMin: number;
   frameMode: FrameMode;
@@ -114,6 +140,10 @@ interface RealisticSpaceEnvironmentProps {
 function setSceneEnvironment(scene: THREE.Scene, envMap: THREE.Texture | null) {
   scene.environment = envMap;
 }
+
+/** 1.11 residual: the rIC fallback used to silently switch IBL off —
+ *  warn once per session (parity with the software-rasteriser warn). */
+let warnedIblIdleFallback = false;
 
 /**
  * BUG-05 fix: dedicated hook that owns the IBL env-map lifecycle:
@@ -154,6 +184,13 @@ function useSpaceEnvironmentMap(supportsIbl: boolean): THREE.Texture | null {
         { timeout: 1500 }
       ) as number | undefined;
     } catch {
+      if (!warnedIblIdleFallback) {
+        warnedIblIdleFallback = true;
+        console.warn(
+          '[OrbitDeck] requestIdleCallback threw while scheduling the space environment map. ' +
+            'Image-based lighting is disabled for this session (standard PBR lighting only).'
+        );
+      }
       // Fall back to a microtask so we still set state even if the host lacks rIC.
       setEnvMap(null);
     }
@@ -256,6 +293,9 @@ export default function RealisticSpaceEnvironment({
   // ENH-02 tier 0 skips heavy procedural texture generation entirely.
   const earthNight = useMemo(() => (nightLights ? getEarthNightLights() : null), [nightLights]);
   const earthClouds = useMemo(() => (cloudLayer ? getEarthClouds() : null), [cloudLayer]);
+  // 1.9: getSunGlareTexture() cache-mutates — no render-scope calls; hoist
+  // into a memo like the other procedural textures above.
+  const sunGlare = useMemo(() => getSunGlareTexture(), []);
 
   // Photorealistic NASA Blue Marble 2K Earth textures pipeline
   const [photoEarthMap, setPhotoEarthMap] = useState<THREE.Texture | null>(null);
@@ -264,41 +304,69 @@ export default function RealisticSpaceEnvironment({
   const [photoNormalMap, setPhotoNormalMap] = useState<THREE.Texture | null>(null);
   const [photoLightsMap, setPhotoLightsMap] = useState<THREE.Texture | null>(null);
 
-  // A16-H4 fix: the photo-Earth textures were loaded and then leaked — the
-  // effect only flipped a `cancelled` flag, so every quality-tier switch
-  // (cloudLayer/nightLights) and every unmount orphaned up to five 2K
-  // textures (GPU + Image memory). Each run now tracks the textures it
-  // loaded and disposes them on replacement/unmount; loads that arrive
-  // AFTER teardown are disposed in the cancelled branch instead.
-  //
-  // D-33: THREE.Cache is enabled for this load window only and every URL
-  // this effect loads is removed from it in teardown, so the decoded
-  // ~12 MB of 2K images are reclaimable (the old module-scope
-  // `THREE.Cache.enabled = true` pinned them for the tab's life).
+  // A16-H4 (leak fix) + D-33 (cache reclaim) + 2.1(b) (no tier-switch flash).
+  // Every loaded photo texture is registered as {kind, tex, url} in
+  // `livePhotosRef`, which outlives individual effect runs, and is disposed
+  // exactly once through one of three paths — each also evicting its URL
+  // from THREE.Cache (D-33: a cache entry never outlives its texture):
+  //   1. prune (effect body, on tier change) — layers the NEW tier drops
+  //      are disposed + evicted + unbound; layers it still renders are KEPT
+  //      alive, so a tier-2→1 switch no longer nulls the globe maps and
+  //      flashes the procedural Earth while the 2K photos re-fetch;
+  //   2. final teardown (unmount-only effect below) — disposes everything
+  //      the registry holds and evicts every URL;
+  //   3. late arrival — post-cancellation loads self-dispose/self-evict
+  //      (never registered, so never double-disposed).
+  const livePhotosRef = useRef<Array<{ kind: PhotoLayerKey; tex: THREE.Texture; url: string }>>([]);
+
   useEffect(() => {
+    const keepKinds = new Set<PhotoLayerKey>(['earth', 'roughness']);
+    if (cloudLayer) keepKinds.add('clouds');
+    if (normalMapsEnabled) keepKinds.add('normal');
+    if (nightLights) keepKinds.add('lights');
+
+    const clearPhoto: Record<PhotoLayerKey, () => void> = {
+      earth: () => setPhotoEarthMap(null),
+      clouds: () => setPhotoCloudsMap(null),
+      roughness: () => setPhotoRoughMap(null),
+      normal: () => setPhotoNormalMap(null),
+      lights: () => setPhotoLightsMap(null),
+    };
+
+    // 2.1(b): prune ONLY the layers this tier drops — survivors stay bound
+    // (no flash) and registered for the final-unmount teardown. Dropped
+    // textures are disposed here, once, with their cache entries (D-33).
+    livePhotosRef.current = livePhotosRef.current.filter((entry) => {
+      if (keepKinds.has(entry.kind)) return true;
+      try { entry.tex.dispose(); } catch { /* already disposed */ }
+      try { THREE.Cache.remove(entry.url); } catch { /* already removed */ }
+      clearPhoto[entry.kind]();
+      return false;
+    });
+
     let cancelled = false;
-    const loaded: THREE.Texture[] = [];
-    const loadedUrls: string[] = [];
     THREE.Cache.enabled = true;
     const loader = new THREE.TextureLoader();
 
     const load = (
       url: string,
+      kind: PhotoLayerKey,
       configure: (tex: THREE.Texture) => void,
       setter: (tex: THREE.Texture) => void
     ) => {
+      // Already alive from a previous run (kept across the switch) — skip re-fetch.
+      if (livePhotosRef.current.some((e) => e.kind === kind)) return;
       loader.load(
         url,
         (tex) => {
           if (cancelled) {
-            // Late arrival after cleanup — release it right here.
+            // Late arrival after cleanup — free it with its cache entry (D-33).
             try { tex.dispose(); } catch { /* ignore */ }
             try { THREE.Cache.remove(url); } catch { /* ignore */ }
             return;
           }
           configure(tex);
-          loaded.push(tex);
-          loadedUrls.push(url);
+          livePhotosRef.current.push({ kind, tex, url });
           setter(tex);
         },
         undefined,
@@ -307,61 +375,63 @@ export default function RealisticSpaceEnvironment({
     };
 
     load(
-      '/textures/earth/earth_atmos_2048.jpg',
+      '/textures/earth/earth_atmos_2048.jpg', 'earth',
       (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
       setPhotoEarthMap
     );
 
     // ENH-02: skip fetching textures for layers the tier does not render.
     if (cloudLayer) load(
-      '/textures/earth/earth_clouds_2048.png',
+      '/textures/earth/earth_clouds_2048.png', 'clouds',
       (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
       setPhotoCloudsMap
     );
 
     load(
-      '/textures/earth/earth_roughness_2048.jpg',
+      '/textures/earth/earth_roughness_2048.jpg', 'roughness',
       (t) => { t.anisotropy = 8; },
       setPhotoRoughMap
     );
 
     // AUDIT FIX: the 329 KB normal map was fetched at EVERY tier — provably
     // never bound when normalMapsEnabled is false (the material nulls the
-    // slot at :332+). Gate it and add the flag to the effect deps.
+    // slot below). Gate it and add the flag to the effect deps.
     if (normalMapsEnabled) load(
-      '/textures/earth/earth_normal_2048.jpg',
+      '/textures/earth/earth_normal_2048.jpg', 'normal',
       (t) => { t.anisotropy = 8; },
       setPhotoNormalMap
     );
 
     if (nightLights) load(
-      '/textures/earth/earth_lights_2048.png',
+      '/textures/earth/earth_lights_2048.png', 'lights',
       (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
       setPhotoLightsMap
     );
 
     return () => {
       cancelled = true;
-      for (const tex of loaded) {
-        try { tex.dispose(); } catch { /* already disposed */ }
+    };
+  }, [cloudLayer, nightLights, normalMapsEnabled]);
+
+  // Final ownership teardown — unmount only; declared after the tier effect
+  // so its cleanup runs after `cancelled` is set for in-flight loads. It
+  // disposes every live photo texture, evicts every URL from THREE.Cache
+  // (D-33), and unbinds state (setters stable → never re-runs mounted).
+  useEffect(
+    () => () => {
+      for (const entry of livePhotosRef.current) {
+        try { entry.tex.dispose(); } catch { /* already disposed */ }
+        try { THREE.Cache.remove(entry.url); } catch { /* already removed */ }
       }
-      loaded.length = 0;
-      // D-33: drop our URLs from THREE.Cache so the decoded Image elements
-      // are reclaimable (the cache entry outlives the disposed texture).
-      for (const url of loadedUrls) {
-        try { THREE.Cache.remove(url); } catch { /* already removed */ }
-      }
-      loadedUrls.length = 0;
-      // Drop the disposed textures from state so no material keeps sampling
-      // a released GPU resource; the procedural fallbacks take over until
-      // the next run's loads land.
+      livePhotosRef.current = [];
       setPhotoEarthMap(null);
       setPhotoCloudsMap(null);
       setPhotoRoughMap(null);
       setPhotoNormalMap(null);
       setPhotoLightsMap(null);
-    };
-  }, [cloudLayer, nightLights, normalMapsEnabled]);
+    },
+    [setPhotoEarthMap, setPhotoCloudsMap, setPhotoRoughMap, setPhotoNormalMap, setPhotoLightsMap]
+  );
 
   // ARCHITECTURE PASS ("make it real"): the old open-loop earthSpinRate
   // accumulator is gone — the globe is now ORIENTED every frame from the
@@ -386,6 +456,75 @@ export default function RealisticSpaceEnvironment({
     () => Math.PI / 2 - THREE.MathUtils.degToRad(inclinationDeg ?? 0),
     [inclinationDeg]
   );
+
+  // A6b 3.4: instanced LEO debris shell, tier 2 only (tier read from the
+  // same QualityContext the component already uses, not re-derived).
+  const isTier2 = useQuality()?.tier === 2;
+
+  // Quantised shell key: the drifting orbit altitude nudges orbitRingRadius;
+  // 0.25-unit (~44 km) steps keep rebuilds one-time, not per-tick.
+  const debrisShellR = useMemo(
+    () => Math.round(orbitRingRadius * 4) / 4,
+    [orbitRingRadius]
+  );
+
+  const debrisMesh = useMemo(() => {
+    if (!isTier2) return null;
+    const kmPerUnit = EARTH_RADIUS_KM / SCENE_EARTH_RADIUS;
+    const rMin = SCENE_EARTH_RADIUS + DEBRIS_ALT_MIN_KM / kmPerUnit;
+    const rMax = SCENE_EARTH_RADIUS + DEBRIS_ALT_MAX_KM / kmPerUnit;
+    // Radial band cleared around the orbit ring so no speck ever intersects
+    // the drawn annulus (ringRadius ± 0.2), whatever the inclination tilt.
+    const bandLo = debrisShellR - DEBRIS_RING_CLEARANCE_UNITS;
+    const bandHi = debrisShellR + DEBRIS_RING_CLEARANCE_UNITS;
+    const spans: Array<[number, number]> = [];
+    if (rMin < bandLo) spans.push([rMin, Math.min(bandLo, rMax)]);
+    if (rMax > bandHi) spans.push([Math.max(bandHi, rMin), rMax]);
+    if (spans.length === 0) return null; // degenerate: whole shell cleared
+
+    const geometry = new THREE.TetrahedronGeometry(1, 0);
+    const material = new THREE.MeshBasicMaterial({ color: DEBRIS_COLOR });
+    const mesh = new THREE.InstancedMesh(geometry, material, DEBRIS_COUNT);
+    const rand = mulberry32(DEBRIS_SEED);
+    const dummy = new THREE.Object3D();
+    const dir = new THREE.Vector3();
+    const weights = spans.map(([a, b]) => b - a);
+    const total = weights.reduce((sum, w) => sum + w, 0);
+    for (let i = 0; i < DEBRIS_COUNT; i++) {
+      // Weighted span pick, uniform radius inside it, uniform direction
+      // on the sphere (Marsaglia pair).
+      let pick = rand() * total;
+      let span = spans[0];
+      for (let sIdx = 0; sIdx < spans.length; sIdx++) {
+        if (pick < weights[sIdx]) { span = spans[sIdx]; break; }
+        pick -= weights[sIdx];
+      }
+      const r = span[0] + rand() * (span[1] - span[0]);
+      const z = 1 - 2 * rand();
+      const phi = 2 * Math.PI * rand();
+      const radial = Math.sqrt(Math.max(0, 1 - z * z));
+      dir.set(radial * Math.cos(phi), radial * Math.sin(phi), z);
+      dummy.position.copy(dir).multiplyScalar(r);
+      dummy.rotation.set(rand() * Math.PI * 2, rand() * Math.PI * 2, rand() * Math.PI * 2);
+      dummy.scale.setScalar(
+        DEBRIS_SIZE_MIN_UNITS + rand() * (DEBRIS_SIZE_MAX_UNITS - DEBRIS_SIZE_MIN_UNITS)
+      );
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    // The source geometry bounds are the unit tetra only; bounding-sphere
+    // culling over the tens-of-units shell would pop the field in/out.
+    mesh.frustumCulled = false;
+    return mesh;
+  }, [isTier2, debrisShellR]);
+
+  // Dispose on unmount/rebuild (mirrors GroundStationCones' audited pattern).
+  useEffect(() => () => {
+    if (!debrisMesh) return;
+    try { debrisMesh.geometry.dispose(); } catch { /* already freed */ }
+    try { (debrisMesh.material as THREE.Material).dispose(); } catch { /* already freed */ }
+  }, [debrisMesh]);
 
   // Build the IBL environment once per renderer and attach to the scene.
   // BUG-05 fix: env-map ownership (acquire → attach with ownership-guard →
@@ -546,7 +685,7 @@ export default function RealisticSpaceEnvironment({
           toggled imperatively in the umbra branch. */}
       <sprite ref={glareRef} position={[15, 12, 18]} scale={[7, 7, 1]}>
         <spriteMaterial
-          map={getSunGlareTexture()}
+          map={sunGlare}
           blending={THREE.AdditiveBlending}
           transparent
           depthWrite={false}
@@ -652,6 +791,11 @@ export default function RealisticSpaceEnvironment({
           />
         </mesh>
       </group>
+
+      {/* A6b 3.4: instanced LEO debris shell around the Earth group — tier 2
+          only, static, one draw call; the clearance band computed in the
+          debrisMesh memo keeps specks off the orbit ring above. */}
+      {debrisMesh && <primitive object={debrisMesh} position={EARTH_GROUP_POSITION} />}
     </group>
   );
 }

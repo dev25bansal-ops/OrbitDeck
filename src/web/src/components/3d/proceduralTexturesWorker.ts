@@ -22,7 +22,33 @@ type PendingRequest = {
 let workerInstance: Worker | null = null;
 let nextRequestId = 1;
 const pending: Map<number, PendingRequest> = new Map();
+/** Per-request reply timers (Wave 52, audit 1.2): a worker that stops
+ *  replying must not leave promises pending forever. */
+const REQUEST_TIMEOUT_MS = 5000;
+const timeouts: Map<number, ReturnType<typeof setTimeout>> = new Map();
 let cachedBitmapPromise: Promise<ImageBitmap> | null = null;
+
+/**
+ * Reject every in-flight request and drop the dead/failed worker so the next
+ * ensureWorker() buildS a fresh one (Wave 52, audit 1.1: the error handler
+ * used to leave workerInstance set, poisoning every later off-thread request
+ * — postMessage on a dead worker is a silent no-op and the sync fallback
+ * could never fire).
+ */
+function failWorker(err: Error): void {
+  pending.forEach((req) => req.reject(err));
+  pending.clear();
+  timeouts.forEach((t) => clearTimeout(t));
+  timeouts.clear();
+  if (workerInstance) {
+    try {
+      workerInstance.terminate();
+    } catch {
+      /* already dead */
+    }
+    workerInstance = null;
+  }
+}
 /** The ImageBitmap the cached promise resolved to (null until it resolves).
  *  Tracked so it can be `.close()`d — ImageBitmaps hold GPU-backed memory
  *  that GC does not reclaim promptly (A16-H1). */
@@ -67,6 +93,8 @@ export function __resetKaptonWorkerCache(): void {
     workerInstance = null;
   }
   pending.clear();
+  timeouts.forEach((t) => clearTimeout(t));
+  timeouts.clear();
 }
 
 /**
@@ -88,6 +116,11 @@ function ensureWorker(): Worker {
     const req = pending.get(data.id);
     if (!req) return;
     pending.delete(data.id);
+    const timer = timeouts.get(data.id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timeouts.delete(data.id);
+    }
     if (!data.ok) {
       req.reject(new Error(data.error));
       return;
@@ -97,14 +130,28 @@ function ensureWorker(): Worker {
     req.resolve(value);
   });
   worker.addEventListener('error', (event) => {
-    // Reject every in-flight request; the caller's .catch() will trigger the
-    // synchronous fallback in proceduralTextures.ts.
-    const err = new Error(event.message || 'proceduralTextures worker error');
-    pending.forEach((req) => req.reject(err));
-    pending.clear();
+    // Reject every in-flight request AND drop the dead worker (Wave 52,
+    // audit 1.1): with workerInstance left set, every later postMessage
+    // was a silent no-op and the caller's .catch() fallback never fired.
+    failWorker(new Error(event.message || 'proceduralTextures worker error'));
   });
   workerInstance = worker;
   return worker;
+}
+
+/**
+ * Arm the reply watchdog for a just-queued request (Wave 52, audit 1.2).
+ * On timeout the request (and its siblings) reject into the caller's
+ * synchronous fallback instead of hanging the texture pipeline forever.
+ */
+function armRequestTimeout(id: number): void {
+  const timer = setTimeout(() => {
+    if (!pending.has(id)) return; // settled in the meantime
+    failWorker(
+      new Error(`proceduralTextures worker request #${id} timed out after ${REQUEST_TIMEOUT_MS}ms`)
+    );
+  }, REQUEST_TIMEOUT_MS);
+  timeouts.set(id, timer);
 }
 
 function requestBitmap(width: number, height: number): Promise<ImageBitmap> {
@@ -115,6 +162,7 @@ function requestBitmap(width: number, height: number): Promise<ImageBitmap> {
       resolve: (value) => resolve(value as ImageBitmap),
       reject,
     });
+    armRequestTimeout(id);
     worker.postMessage(
       { id, type: 'kapton_brushed_anisotropic', width, height },
       // No transferable input — the worker owns its own OffscreenCanvas.
@@ -142,6 +190,7 @@ export function requestEarthAlbedoGrade(
       resolve: (value) => resolve(value as ImageData),
       reject,
     });
+    armRequestTimeout(id);
     worker.postMessage(
       { id, type: 'earth_albedo_grade', img, width, height },
       [img.data.buffer as ArrayBuffer]

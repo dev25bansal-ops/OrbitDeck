@@ -59,6 +59,25 @@ const WINDOW_SIZE = 300; // ~5 s of frames at 60 fps
 const RECOMPUTE_EVERY_MS = 500;
 
 /**
+ * Frame-time quantile over a rolling window of rAF deltas (audit item 1.5:
+ * exported so the probe and the unit tests exercise the SAME implementation —
+ * the old qualityTiers.test.ts re-implemented this inline and compared it to
+ * itself, which could never catch a bug in the overlay's own math).
+ *
+ * Nearest-rank-style, capped: sorts a copy of `samples` ascending (the input
+ * array is never mutated), then returns the element at
+ * `min(samples.length - 1, floor(q * samples.length))`. Empty input returns
+ * 0 — the probe publishes 0 (and 0 fps) before the first window fills rather
+ * than NaN. `q < 0` therefore reads the minimum and `q >= 1` the maximum;
+ * this is NOT an extrapolated quantile.
+ */
+export function frameTimeQuantile(samples: readonly number[], q: number): number {
+  if (samples.length === 0) return 0;
+  const sorted = [...samples].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+}
+
+/**
  * D-34: the perf overlay is behind an EXPLICIT opt-in (`?perf=1`) in ALL
  * builds. Dev sessions no longer pay a useFrame probe + 2 Hz stats stream
  * by default. (Also avoids touching `import.meta.env.DEV` here, so the
@@ -138,9 +157,8 @@ export const FrameBudgetProbe: React.FC = () => {
     lastRecomputeRef.current = now;
 
     const arr = [...framesRef.current].sort((a, b) => a - b);
-    const quantile = (q: number) =>
-      arr.length ? arr[Math.min(arr.length - 1, Math.floor(q * arr.length))] : 0;
-    const p50 = quantile(0.5);
+    // Same exported implementation the unit tests pin (audit item 1.5).
+    const p50 = frameTimeQuantile(framesRef.current, 0.5);
     const heap =
       typeof performance !== 'undefined' &&
       (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory
@@ -151,7 +169,7 @@ export const FrameBudgetProbe: React.FC = () => {
     const stats: FrameBudgetStats = {
       fps: p50 > 0 ? 1000 / p50 : 0,
       p50Ms: p50,
-      p95Ms: quantile(0.95),
+      p95Ms: frameTimeQuantile(framesRef.current, 0.95),
       maxMs: arr.length ? arr[arr.length - 1] : 0,
       drawCalls: gl.info.render.calls,
       triangles: gl.info.render.triangles,

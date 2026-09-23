@@ -45,7 +45,14 @@ await document.transform(
 // Filters degenerate/pruned leftovers so the writer doesn't reserve their bytes.
 await document.transform(prune({ keepAttributes: false, keepLeaves: false }));
 
-io.registerExtensions([EXTMeshoptCompression]);
-await io.write(output, document);
+// AUDIT FIX (Wave 52): the PERF-03 write path below registered
+// EXTMeshoptCompression, which gltf-transform applies on write — producing a
+// meshopt-compressed GLB. The viewer wires NO meshopt decoder into GLTFLoader
+// (no setMeshoptDecoder anywhere in src/), so that output FAILED TO PARSE in
+// the app. The shipped satellite.glb is plain (no extensionsUsed) for exactly
+// this reason. Write with a plain writer so the default in-place mode can
+// never break the only production asset the viewer can actually load.
+const writer = new NodeIO().registerExtensions([EXTTextureWebP, KHRMaterialsSpecular, KHRMaterialsVolume]);
+await writer.write(output, document);
 
 console.log(`optimized: ${input} -> ${output}`);

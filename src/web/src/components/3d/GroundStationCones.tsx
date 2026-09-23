@@ -125,6 +125,10 @@ const DSN_COLOR = COLOR_NAVY_INDIGO; // deep-space network sites
 const OTHER_COLOR = COLOR_SKY_BLUE; // LEO/ISTRAC/backup sites
 const DSN_OPACITY = 0.22;
 const OTHER_OPACITY = 0.16;
+/** Audit 2.1(f): explicit transparent-pass order — draws after default-order
+ *  transparent surfaces (cloud sphere) and before GroundStationBeams (3) and
+ *  the CommandEchoLayer rings (10), so tier-transition composites are stable. */
+const DISC_RENDER_ORDER = 1;
 
 export interface GroundStationConesProps {
   /** Twin-state altitude in km; undefined/null falls back to the documented 550 km default. */
@@ -177,7 +181,22 @@ export const GroundStationCones: React.FC<GroundStationConesProps> = ({
   // EARTH_GROUP_POSITION and synced to the Earth's live orientation, so
   // the footprint discs ride the rotating globe (they are geographic
   // features — they must spin with the geography, not sit inertially
-  // fixed while the Earth turns under them).
+  // fixed while the Earth turns under them). GroundStationBeams shares
+  // this exact wrapper (audit 4.2).
+  //
+  // Audit 2.1(f) — z-fight tuning during tier transitions:
+  //  * renderOrder = DISC_RENDER_ORDER (1) lifts the discs above every
+  //    transparent surface with the default order 0 — during a tier switch
+  //    the 24-segment discs and the cloud-sphere remnant (scale 1.008,
+  //    depthWrite off) sit close enough in depth that three's distance-sorted
+  //    transparent pass flips between them frame to frame. An explicit order
+  //    makes the composite deterministic (CommandEchoLayer's rings use 10).
+  //  * depthTest stays TRUE (stated explicitly here so it is a reviewed
+  //    decision, not an accident): the discs must still be occluded by the
+  //    opaque globe — depthTest=false would paint far-side cones straight
+  //    through the planet. depthWrite stays false (nothing the disc draws
+  //    should hide later transparent layers).
+  // The existing disposal effect and the frame-free contract are untouched.
   return (
     <group>
       {placements.map((p) => (
@@ -186,6 +205,7 @@ export const GroundStationCones: React.FC<GroundStationConesProps> = ({
           position={p.position}
           quaternion={p.quaternion}
           geometry={discGeometry}
+          renderOrder={DISC_RENDER_ORDER}
         >
           <meshBasicMaterial
             color={p.isDsn ? DSN_COLOR : OTHER_COLOR}
@@ -193,6 +213,7 @@ export const GroundStationCones: React.FC<GroundStationConesProps> = ({
             opacity={p.isDsn ? DSN_OPACITY : OTHER_OPACITY}
             side={THREE.DoubleSide}
             depthWrite={false}
+            depthTest={true}
           />
         </mesh>
       ))}

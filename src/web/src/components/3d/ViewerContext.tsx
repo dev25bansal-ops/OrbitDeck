@@ -2,7 +2,7 @@ import React, { createContext, useContext } from 'react';
 import { useThree } from '@react-three/fiber';
 import { useMemo, useLayoutEffect } from 'react';
 import { getGpuCapabilities, GpuCapabilities } from './gpuCapabilities';
-import type { ResolvedQuality } from './qualityTiers';
+import { applyXrGating, type ResolvedQuality } from './qualityTiers';
 
 /**
  * Re-exported GPU capability types so consumers can import them from a single
@@ -46,6 +46,24 @@ export function useQualityFeature(): { ibl: boolean; normalMaps: boolean } {
     ibl: quality?.ibl ?? gpu.supportsIbl,
     normalMaps: quality?.normalMaps ?? gpu.supportsNormalMaps,
   };
+}
+
+/**
+ * A52 / audit 2.2: consumes the viewer's `xrActive` signal so the whole
+ * canvas subtree (Canvas `dpr` + `QualityContext` consumers) sees the
+ * XR-gated tier while an immersive-VR session presents. When XR is off it
+ * returns the input unchanged — reference-equal, so the memoized canvas
+ * stage and every context consumer skip their re-render and the desktop
+ * experience stays byte-identical.
+ */
+export function useXrGatedQuality(
+  quality: ResolvedQuality | null,
+  xrActive: boolean
+): ResolvedQuality | null {
+  return useMemo(
+    () => (quality && xrActive ? applyXrGating(quality, true) : quality),
+    [quality, xrActive]
+  );
 }
 
 /** Publishes the probe result (measured inside the Canvas) to the whole subtree. */

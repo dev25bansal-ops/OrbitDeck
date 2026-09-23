@@ -192,3 +192,15 @@ RW node contract against the optimized binary.
   RW-2 bearing-fault thermal tint, RW-4 active spare indicator, sun-tracking solar wings rotation,
   photovoltaic power emissive ramp with X-flare boost, star-tracker lock loss alerts, and carrier-lock beacon blink.
 - Keep the GLB under ~5 MB — it is served eagerly once detected.
+
+### Memory & VRAM (tier 2) — documented pinning
+
+The procedural `textureCache` (`proceduralTextures.ts`) is a module-level
+`Map<string, THREE.CanvasTexture>` that is **never evicted by design**
+(Wave 52 audit item 1.7): cache keys are versioned, and re-generation would
+re-block the main thread that D-33 removed. At tier 2 the pinned set is
+~35–45 MB GPU (MLI/normal/Kapton/glare/flare ≈ 8 MB each at 1024² RGBA, Earth
+albedo/night/clouds, roughness) plus a transient ~12 MB photo-Earth window
+(reclaimable, D-33) and ~2–4 MB PMREM. Total scene VRAM stays well under
+100 MB on a 16 GB machine — comfortable; do not add eviction without
+re-running the D-33 regression rationale.

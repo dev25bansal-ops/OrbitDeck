@@ -59,6 +59,36 @@ export const FOLLOW_TARGET_LERP_K = 4;
  *  globe itself is 36 units, so 0.4 reads as a soft dot, not a moon. */
 export const SUBSATELLITE_DOT_RADIUS = 0.4;
 
+// ---------------------------------------------------------------------------
+// CAMERA PRESETS / orbit-control clamps
+// ---------------------------------------------------------------------------
+
+/** Canonical camera positions for the toolbar presets (audit 2.1c: moved
+ *  out of the setCameraPreset branches so tuning constants live in one file
+ *  and the cinematic rig can reuse the same vectors as keyframes). */
+export const CAMERA_PRESET_POSITIONS: Record<
+  'default' | 'nadir' | 'solar' | 'adcs',
+  [number, number, number]
+> = {
+  default: [3.8, 2.4, 4.2],
+  nadir: [0.8, 4.2, 3.2],
+  solar: [-4.2, 1.8, 0],
+  adcs: [2.4, 0.4, 1.5],
+};
+
+/** W101 ECI full-orbit overview pose (pull-back to watch the satellite orbit). */
+export const CAMERA_ECI_OVERVIEW_POSITION: [number, number, number] = [58, 22, 74];
+
+/** OrbitControls maxDistance per frame mode — LVLH keeps the user inside the
+ *  satellite diorama, ECI lets them pull back to the whole orbit. */
+export const LVLH_MAX_DISTANCE = 14;
+export const ECI_MAX_DISTANCE = 130;
+
+/** Audit 2.1a: returning from ECI to LVLH while zoomed beyond LVLH_MAX_DISTANCE
+ *  used to snap (OrbitControls clamps on its first update). The clamp is now
+ *  animated over this duration (smoothstep-eased distance lerp). */
+export const FRAME_CLAMP_LERP_MS = 600;
+
 /** Reference velocity for the guidance velocity arrow (km/s). 7.5 km/s is
  *  nominal LEO prograde velocity; arrow length scales ±50% around this. */
 export const VELOCITY_REF_KMS = 7.5;
@@ -207,3 +237,60 @@ export const COLOR_GREEN_ACTIVE = 0x10b981; // RW-4 active, star-tracker locked,
 export const COLOR_X_AXIS_RED = 0xef4444;
 export const COLOR_Y_AXIS_GREEN = 0x10b981;
 export const COLOR_Z_AXIS_BLUE = 0x3b82f6;
+
+// ---------------------------------------------------------------------------
+// WEBXR immersive-VR session (audit 2.2)
+// ---------------------------------------------------------------------------
+
+/** Foveation for the immersive-VR session: 1 = maximum (Quest-class GPUs
+ *  render the periphery cheaply; the twin sits in the foveal region anyway). */
+export const XR_FOVEATION = 1;
+
+/** Framebuffer render scale applied via session.updateRenderScale() once the
+ *  immersive-VR session starts. The session owns the framebuffer size — the
+ *  canvas dpr must NOT also scale it (applyXrGating pins dpr to [1,1]). */
+export const XR_RENDER_SCALE = 0.8;
+
+// ---------------------------------------------------------------------------
+// CINEMATIC RIG (audit 3.2) — scripted ~20 s camera dolly
+// ---------------------------------------------------------------------------
+
+/** One keyframe of the orbital cinematography dolly. `flare` is the sun
+ *  lens-flare intensity (0..1) for the money shot at that moment. */
+export interface CinematicKeyframe {
+  /** Seconds from rig start. */
+  at: number;
+  /** Camera position (world units) at this keyframe. */
+  position: [number, number, number];
+  /** Look-at target (world units) at this keyframe. */
+  target: [number, number, number];
+  /** getSunLensFlare() intensity at this keyframe (0..1). */
+  flare?: number;
+}
+
+/** Total duration of the cinematic dolly (last keyframe time). */
+export const CINEMATIC_TOTAL_DURATION_S = 20;
+
+/** The dolly: solar-wing close-up -> nadir Earth reveal -> ECI pull-back.
+ *  Positions are the same scene units as CAMERA_PRESET_POSITIONS; the final
+ *  segment lands exactly on CAMERA_ECI_OVERVIEW_POSITION so the shot dovetails
+ *  with the manual ECI overview. The flare ramps in on the pull-back for the
+ *  money shot (getSunLensFlare, additive sprite on the live sun ray). */
+export const CINEMATIC_KEYFRAMES: readonly CinematicKeyframe[] = [
+  { at: 0, position: [-4.6, 1.0, 1.2], target: [-2.0, 0.5, 0.2], flare: 0 },
+  { at: 6, position: [4.8, 3.6, 9.5], target: [0, -17, -9], flare: 0 },
+  { at: 12, position: [24, 15, 46], target: EARTH_GROUP_POSITION, flare: 0.35 },
+  { at: 20, position: CAMERA_ECI_OVERVIEW_POSITION, target: EARTH_GROUP_POSITION, flare: 0.9 },
+];
+
+/** The lens-flare sprite sits this far from the camera along the live sun
+ *  direction while the money shot plays — on the same screen ray as the real
+ *  sun (sceneSunState.dir), so it overlays the sun's disk when the sun is in
+ *  frame and stays honest (invisible) when the sun is behind the camera. */
+export const CINEMATIC_FLARE_DISTANCE = 55;
+
+/** World scale of the flare sprite (the texture is 1024x1024). */
+export const CINEMATIC_FLARE_SCALE = 16;
+
+/** Master opacity multiplier for the flare sprite (keyframe flare 0..1 × this). */
+export const CINEMATIC_FLARE_MAX_OPACITY = 0.85;

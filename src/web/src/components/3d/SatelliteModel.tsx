@@ -69,6 +69,26 @@ const BUS_NORMAL_SCALE = new THREE.Vector2(0.7, 0.7);
 const RADIATOR_NORMAL_SCALE = new THREE.Vector2(0.55, 0.55);
 const SOLAR_PANEL_NORMAL_SCALE = new THREE.Vector2(0.5, 0.5);
 
+// 2.1(d) folder-audit fix: shared MODULE-LEVEL geometries for the parts the
+// JSX used to rebuild per instance. These are attached via the mesh
+// `geometry` prop, which R3F treats as externally-owned and never
+// auto-disposes (only <primitive> geometries declared as JSX children get
+// disposed on unmount) — same ownership pattern as the GroundStationCones
+// shared disc (GroundStationCones.tsx:166-170). Because they are module
+// singletons they must NEVER be disposed per-component; they live for the
+// module's life, exactly like the BUS_NORMAL_SCALE constants above.
+
+/** RW-1..4 rotor hub disc — r 0.13, 0.005 thick, 16 segments. All four
+ *  wheels use this one instance (4 fewer geometry allocs/4 fewer disposals). */
+const RW_HUB_DISC_GEOMETRY = new THREE.CylinderGeometry(0.13, 0.13, 0.005, 16);
+
+/** Tetra frame edge — the SAME cylinder every edge used (r 0.012, 8 segments)
+ *  authored at unit height; each edge's distinct `edge.len` is applied via
+ *  mesh scale [1, len, 1]. Scaling a unit cylinder by len along its axis
+ *  lands the vertices at exactly ±len/2 — bit-identical output to authoring
+ *  the cylinder at that height — so the rendered frame is unchanged. */
+const TETRA_FRAME_EDGE_GEOMETRY = new THREE.CylinderGeometry(0.012, 0.012, 1, 8);
+
 /** Narrow store selector for the SatelliteModel bus-geometry subscription:
  *  returns the primitive bus-type string, so `useSyncExternalStore` sees a
  *  referentially stable snapshot and only re-renders on a spacecraft switch. */
@@ -600,8 +620,7 @@ export const SatelliteModel = React.memo(function SatelliteModel({
             <cylinderGeometry args={[0.15, 0.15, 0.02, 16]} />
             <meshStandardMaterial ref={rw1RotorMatRef} color={COLOR_SKY_BLUE} metalness={0.95} roughness={0.1} />
             {/* Report 1: RW-1 hub disc on rotor face */}
-            <mesh position={[0, 0.07, 0]}>
-              <cylinderGeometry args={[0.13, 0.13, 0.005, 16]} />
+            <mesh position={[0, 0.07, 0]} geometry={RW_HUB_DISC_GEOMETRY}>
               <meshStandardMaterial color={COLOR_SKY_BLUE} metalness={0.9} roughness={0.1} />
             </mesh>
           </mesh>
@@ -617,8 +636,7 @@ export const SatelliteModel = React.memo(function SatelliteModel({
             <cylinderGeometry args={[0.15, 0.15, 0.02, 16]} />
             <meshStandardMaterial ref={rw2RotorMatRef} color={COLOR_SLATE_500} metalness={0.95} roughness={0.1} />
             {/* Report 1: RW-2 hub disc on rotor face */}
-            <mesh position={[0, 0.07, 0]}>
-              <cylinderGeometry args={[0.13, 0.13, 0.005, 16]} />
+            <mesh position={[0, 0.07, 0]} geometry={RW_HUB_DISC_GEOMETRY}>
               <meshStandardMaterial color={COLOR_SKY_BLUE} metalness={0.9} roughness={0.1} />
             </mesh>
           </mesh>
@@ -634,8 +652,7 @@ export const SatelliteModel = React.memo(function SatelliteModel({
             <cylinderGeometry args={[0.15, 0.15, 0.02, 16]} />
             <meshStandardMaterial ref={rw3RotorMatRef} color={COLOR_SKY_BLUE} metalness={0.95} roughness={0.1} />
             {/* Report 1: RW-3 hub disc on rotor face */}
-            <mesh position={[0, 0.07, 0]}>
-              <cylinderGeometry args={[0.13, 0.13, 0.005, 16]} />
+            <mesh position={[0, 0.07, 0]} geometry={RW_HUB_DISC_GEOMETRY}>
               <meshStandardMaterial color={COLOR_SKY_BLUE} metalness={0.9} roughness={0.1} />
             </mesh>
           </mesh>
@@ -651,8 +668,7 @@ export const SatelliteModel = React.memo(function SatelliteModel({
             <cylinderGeometry args={[0.15, 0.15, 0.02, 16]} />
             <meshStandardMaterial ref={rw4RotorMatRef} color={COLOR_GREEN_ACTIVE} metalness={0.95} roughness={0.1} />
             {/* Report 1: RW-4 hub disc on rotor face */}
-            <mesh position={[0, 0.07, 0]}>
-              <cylinderGeometry args={[0.13, 0.13, 0.005, 16]} />
+            <mesh position={[0, 0.07, 0]} geometry={RW_HUB_DISC_GEOMETRY}>
               <meshStandardMaterial color={COLOR_SKY_BLUE} metalness={0.9} roughness={0.1} />
             </mesh>
           </mesh>
@@ -667,15 +683,19 @@ export const SatelliteModel = React.memo(function SatelliteModel({
             groups, under the untransformed ReactionWheelBay root, so the
             authored coordinates apply unchanged.
             B-07 fix: transforms precomputed in tetraFrameEdges useMemo — no
-            per-render allocation. */}
+            per-render allocation.
+            2.1(d) audit fix: all six edges share TETRA_FRAME_EDGE_GEOMETRY
+            (unit height) with per-edge length via scale [1, len, 1] — see
+            the module-level constant for the bit-identical argument. */}
         <group name="RW_TetrahedralFrame">
           {tetraFrameEdges.map((edge, idx) => (
             <mesh
               key={`tetra-edge-${idx}`}
               position={edge.mid}
               quaternion={edge.quat}
+              scale={[1, edge.len, 1]}
+              geometry={TETRA_FRAME_EDGE_GEOMETRY}
             >
-              <cylinderGeometry args={[0.012, 0.012, edge.len, 8]} />
               <meshStandardMaterial color={COLOR_RW2_HEX_SLATE} metalness={0.9} roughness={0.2} wireframe={wireframe} />
             </mesh>
           ))}

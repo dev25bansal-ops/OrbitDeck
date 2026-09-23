@@ -39,6 +39,13 @@ const ECHO_COLOR = '#34d399';
 /** Peak spark intensity and offset (brief emerald light off-nadir of the bus). */
 const ECHO_LIGHT_INTENSITY = 6;
 const ECHO_LIGHT_POSITION: [number, number, number] = [0.4, 0.5, 0.6];
+/** Audit 2.1(g): mount-time prewarm intensity for the pooled light. The first
+ *  time the light's intensity exceeds 0 the renderer has to compile the
+ *  lit-material shader variant that INCLUDES this point light — if that first
+ *  moment is a command pulse, the pulse is the frame that hitches (the D-35
+ *  enemy). Holding 0.0001 for exactly the layer's first rendered frame pays
+ *  the compile at mount instead; visually indistinguishable from the idle 0. */
+const ECHO_LIGHT_PREWARM_INTENSITY = 0.0001;
 /** Ring scale/opacity animation envelope. */
 const RING_SCALE_FROM = 0.35;
 const RING_SCALE_TO = 2.0;
@@ -139,6 +146,11 @@ const CommandEchoLayer: React.FC = () => {
   // this instance only (D-35 — the old code shared a module-global counter).
   const pool = useMemo(() => createEchoPool(), []);
   const lightRef = useRef<THREE.PointLight>(null);
+  // Audit 2.1(g): 2 → 1 on the first frame (render it at the prewarm
+  // intensity), 1 → 0 on the second (restore the intended energy-driven
+  // value). Exactly ONE rendered frame carries 0.0001 — the lit-material
+  // shader variant with this point light compiles at mount, not mid-pulse.
+  const prewarmFramesRef = useRef(2);
 
   useEffect(() => () => pool.dispose(), [pool]);
 
@@ -154,7 +166,16 @@ const CommandEchoLayer: React.FC = () => {
 
   useFrame(({ camera, clock }) => {
     const energy = pool.tick(clock.elapsedTime * 1000, camera.quaternion);
-    if (lightRef.current) lightRef.current.intensity = ECHO_LIGHT_INTENSITY * energy;
+    if (!lightRef.current) return;
+    if (prewarmFramesRef.current > 0) {
+      prewarmFramesRef.current -= 1;
+      lightRef.current.intensity =
+        prewarmFramesRef.current === 0
+          ? ECHO_LIGHT_INTENSITY * energy // restore the intended value
+          : ECHO_LIGHT_PREWARM_INTENSITY; // first rendered frame: force the variant on
+      return;
+    }
+    lightRef.current.intensity = ECHO_LIGHT_INTENSITY * energy;
   });
 
   return (

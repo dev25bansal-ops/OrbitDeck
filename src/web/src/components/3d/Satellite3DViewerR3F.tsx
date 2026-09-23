@@ -1,25 +1,27 @@
-import React, { useRef, useState, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { XR, createXRStore, type XRStore } from '@react-three/xr';
 import { SatelliteState } from '../../types/satellite';
 import {
   Eye, Zap, AlertTriangle, Layers, RotateCcw, Crosshair, Sun,
-  Thermometer, Navigation, Compass, Activity, Orbit
+  Thermometer, Navigation, Compass, Activity, Orbit, Glasses, Play
 } from 'lucide-react';
 import { webxrManager } from '../../utils/webxrManager';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { useTwinStateRef, useTwinOrbitStatic, useTwinRw2Telemetry, useTwinViewerPins, useTwinHealth, useTwinReactionWheels, useTwinAttitude } from '../../state/twinStoreHooks';
 import { getChannel } from '../../data/channelCatalog';
-import { GpuContext, QualityContext, GpuProbe, GpuCaps } from './ViewerContext';
+import { GpuContext, QualityContext, GpuProbe, GpuCaps, useXrGatedQuality } from './ViewerContext';
 import { resolveQualityTier, ResolvedQuality } from './qualityTiers';
 import { FrameBudgetProbe, FrameBudgetChip, isPerfOverlayEnabled } from './FrameBudgetOverlay';
 import { OrbitalMotionRig, FrameMode } from './OrbitalMotionRig';
-import RealisticSpaceEnvironment from './RealisticSpaceEnvironment';
+import RealisticSpaceEnvironment, { sceneSunState } from './RealisticSpaceEnvironment';
 import GroundStationCones from './GroundStationCones';
 import CommandEchoLayer from './CommandEchoLayer';
 import { ViewShading } from './SatelliteModel';
 import SatelliteModelGltfOrProcedural from './SatelliteModelGLTF';
+import { getSunLensFlare } from './proceduralTextures';
 import {
   ORBIT_TIME_COMPRESSION_DEFAULT,
   ORBIT_TIME_COMPRESSION_OPTIONS,
@@ -27,6 +29,18 @@ import {
   FOLLOW_MIN_DISTANCE,
   FOLLOW_TARGET_LERP_K,
   EARTH_GROUP_POSITION,
+  CAMERA_PRESET_POSITIONS,
+  CAMERA_ECI_OVERVIEW_POSITION,
+  LVLH_MAX_DISTANCE,
+  ECI_MAX_DISTANCE,
+  FRAME_CLAMP_LERP_MS,
+  XR_FOVEATION,
+  XR_RENDER_SCALE,
+  CINEMATIC_KEYFRAMES,
+  CINEMATIC_TOTAL_DURATION_S,
+  CINEMATIC_FLARE_DISTANCE,
+  CINEMATIC_FLARE_SCALE,
+  CINEMATIC_FLARE_MAX_OPACITY,
 } from './tuning';
 
 /**
@@ -62,14 +76,193 @@ function FollowCamRig({
 }
 
 interface Props {
-  /** Ignored since ENH-01 — the viewer subscribes to twinStore directly
-   *  (orbit-static slice + state ref). Kept optional so WorkspaceGrid's call
-   *  site needs no coordinated change. */
+  /** Initial-state seed for the satellite model. NOT ignored: SatelliteModel
+   *  and SatelliteModelGLTF both declare and consume it (it seeds their
+   *  first render before the live `stateRef` store ref takes over the frame
+   *  loop). The viewer itself deliberately never reads it — per-tick data
+   *  flows through `useTwinStateRef()` so the canvas never re-renders on the
+   *  10 Hz tick. Kept optional so WorkspaceGrid's call site needs no
+   *  coordinated change. */
   state?: SatelliteState;
   onSelectComponent: (id: string) => void;
 }
 
 type CameraPreset = 'default' | 'nadir' | 'solar' | 'adcs';
+
+/** Audit 2.1a: pending ECI->LVLH zoom re-clamp request. When the user
+ *  returns to LVLH while zoomed past LVLH_MAX_DISTANCE, the clamp is
+ *  animated (smoothstep distance lerp) instead of OrbitControls' hard snap. */
+interface FrameClampRequest {
+  startDist: number;
+  startAt: number;
+  /** Completion flag — cleared each request so a later request re-arms. */
+  done?: boolean;
+}
+
+/** Rig that executes the animated zoom re-clamp. It owns the camera distance
+ *  while a request is pending; maxDistance stays at ECI_MAX_DISTANCE until it
+ *  reports done, so OrbitControls' per-frame clamp (which WOULD snap) never
+ *  fires mid-animation. */
+function FrameClampRig({
+  controlsRef,
+  clampRef,
+  onDone,
+}: {
+  controlsRef: React.MutableRefObject<any>;
+  clampRef: React.MutableRefObject<FrameClampRequest | null>;
+  onDone: () => void;
+}) {
+  useFrame(() => {
+    const controls = controlsRef.current;
+    const req = clampRef.current;
+    if (!req || !controls || req.done) return;
+    const cam = controls.object;
+    const elapsed = performance.now() - req.startAt;
+    const t = Math.min(elapsed / FRAME_CLAMP_LERP_MS, 1);
+    const eased = t * t * (3 - 2 * t); // smoothstep: zero velocity at both ends
+    const dir = cam.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-8) {
+      req.done = true;
+      clampRef.current = null;
+      onDone();
+      return;
+    }
+    dir.normalize();
+    const dist = req.startDist + (LVLH_MAX_DISTANCE - req.startDist) * eased;
+    cam.position.copy(controls.target).addScaledVector(dir, dist);
+    if (t >= 1) {
+      req.done = true;
+      clampRef.current = null;
+      onDone();
+    }
+  });
+  return null;
+}
+
+/**
+ * A52 / audit 3.2 orbital cinematography rig: a scripted ~20 s camera dolly
+ * through CINEMATIC_KEYFRAMES (solar-wing close-up -> nadir Earth reveal ->
+ * ECI pull-back). While active it owns OrbitControls' position/target
+ * (user control is paused: <OrbitControls enabled={false}/>), and it mounts
+ * the getSunLensFlare() sprite on the live sun ray for the money shot.
+ * Fires onComplete when the dolly lands on the last keyframe.
+ */
+// Module-scope scratch: written in useFrame, never rendered from.
+const FLARE_SCRATCH = new THREE.Vector3();
+
+function CinematicRig({
+  active,
+  controlsRef,
+  onComplete,
+}: {
+  active: boolean;
+  controlsRef: React.MutableRefObject<any>;
+  onComplete: () => void;
+}) {
+  const startTimeRef = useRef(0);
+  const wasActiveRef = useRef(false);
+  // Sprite/mat refs are written imperatively in useFrame — no per-frame
+  // React state, so the parent never re-renders during the dolly.
+  const flareSpriteRef = useRef<THREE.Sprite | null>(null);
+  const flareMatRef = useRef<THREE.SpriteMaterial | null>(null);
+  // Cache-mutating generator, memoized per mount (folder convention: never
+  // call texture generators in render scope un-memoized).
+  const flareTex = useMemo(() => getSunLensFlare(), []);
+
+  useFrame(({ clock }) => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    if (!active) {
+      if (wasActiveRef.current && flareMatRef.current) {
+        flareMatRef.current.visible = false;
+        flareMatRef.current.opacity = 0;
+      }
+      wasActiveRef.current = false;
+      startTimeRef.current = 0;
+      return;
+    }
+    if (!wasActiveRef.current) {
+      // Activation frame: latch the clock so the dolly is wall-clock exact.
+      startTimeRef.current = clock.getElapsedTime();
+      wasActiveRef.current = true;
+    }
+    const elapsed = clock.getElapsedTime() - startTimeRef.current;
+    if (elapsed >= CINEMATIC_TOTAL_DURATION_S) {
+      // Land exactly on the final keyframe, then hand control back.
+      const last = CINEMATIC_KEYFRAMES[CINEMATIC_KEYFRAMES.length - 1];
+      controls.object.position.set(...last.position);
+      controls.target.set(...last.target);
+      controls.update();
+      startTimeRef.current = 0;
+      wasActiveRef.current = false;
+      if (flareMatRef.current) {
+        flareMatRef.current.visible = false;
+        flareMatRef.current.opacity = 0;
+      }
+      onComplete();
+      return;
+    }
+    // Find the bracketing keyframe pair and ease between them.
+    let i = 0;
+    while (i < CINEMATIC_KEYFRAMES.length - 2 && elapsed > CINEMATIC_KEYFRAMES[i + 1].at) i++;
+    const a = CINEMATIC_KEYFRAMES[i];
+    const b = CINEMATIC_KEYFRAMES[i + 1];
+    const seg = Math.max(b.at - a.at, 1e-3);
+    const t = Math.min(Math.max((elapsed - a.at) / seg, 0), 1);
+    const k = t * t * (3 - 2 * t);
+    const cam = controls.object;
+    cam.position.set(
+      a.position[0] + (b.position[0] - a.position[0]) * k,
+      a.position[1] + (b.position[1] - a.position[1]) * k,
+      a.position[2] + (b.position[2] - a.position[2]) * k,
+    );
+    controls.target.set(
+      a.target[0] + (b.target[0] - a.target[0]) * k,
+      a.target[1] + (b.target[1] - a.target[1]) * k,
+      a.target[2] + (b.target[2] - a.target[2]) * k,
+    );
+    controls.update();
+
+    // Money shot: the lens-flare sprite rides the live sun direction from the
+    // camera (same screen ray as the real sun), fading with the keyframes.
+    if (!flareMatRef.current && flareSpriteRef.current) {
+      // Lazy material capture on first use — the child <spriteMaterial/>
+      // is attached by the time the first frame runs.
+      flareMatRef.current = flareSpriteRef.current.material as THREE.SpriteMaterial | null;
+    }
+    const flareA = a.flare ?? 0;
+    const flareB = b.flare ?? 0;
+    const flareK = flareA + (flareB - flareA) * k;
+    if (flareMatRef.current) {
+      flareMatRef.current.visible = flareK > 0.01;
+      flareMatRef.current.opacity = flareK * CINEMATIC_FLARE_MAX_OPACITY;
+    }
+    if (flareSpriteRef.current && flareK > 0.01) {
+      FLARE_SCRATCH.set(0, 0, 0)
+        .addScaledVector(sceneSunState.dir, CINEMATIC_FLARE_DISTANCE)
+        .add(cam.position);
+      flareSpriteRef.current.position.copy(FLARE_SCRATCH);
+    }
+  });
+
+  return active ? (
+    <sprite
+      ref={flareSpriteRef}
+      scale={[CINEMATIC_FLARE_SCALE, CINEMATIC_FLARE_SCALE, 1]}
+      position={[0, -1000, 0]}
+      renderOrder={2}
+    >
+      <spriteMaterial
+        map={flareTex}
+        blending={THREE.AdditiveBlending}
+        transparent
+        depthWrite={false}
+        opacity={0}
+        visible={false}
+      />
+    </sprite>
+  ) : null;
+}
 
 // ── ENH-01: self-subscribing HUD leaves + memoized canvas stage ──────────
 // These leaves subscribe to twinStore slices THEMSELVES, so per-tick updates
@@ -274,8 +467,27 @@ const CanvasStage: React.FC<{
    *  with a restore action (audit: the ErrorBoundary text promised this
    *  case but nothing ever listened for the event). */
   onContextLost: () => void;
+  /** AUDIT 2.1a: true while the ECI->LVLH zoom re-clamp animation runs —
+   *  maxDistance stays at ECI_MAX_DISTANCE so OrbitControls' per-frame
+   *  clamp does not snap mid-lerp. */
+  clampAnimating: boolean;
+  /** Pending re-clamp request (ref) consumed by <FrameClampRig/>. */
+  clampRef: React.MutableRefObject<FrameClampRequest | null>;
+  /** FrameClampRig fires this when the lerp lands at LVLH_MAX_DISTANCE —
+   *  only then does maxDistance flip back to the LVLH clamp. */
+  onClampDone: () => void;
+  /** A52 / audit 3.2: cinematic dolly active — pauses user camera control. */
+  cinematicActive: boolean;
+  /** CinematicRig fires this when the dolly lands on the final keyframe. */
+  onCinematicComplete: () => void;
+  /** AUDIT 2.2: shared immersive-VR store; <XR> wraps the whole subtree so a
+   *  session renders the same three objects. When no session presents the
+   *  wrapper only provides context — no extra objects, no loop changes, so
+   *  the desktop render stays byte-identical to pre-XR. */
+  xrStore: XRStore;
 }> = React.memo(function CanvasStage({
   orbitStatic, frameMode, timeCompression, followSatellite, shadingMode, showVectors, gpu, quality, onProbe, stateRef, onSelectComponent, controlsRef, satelliteWorldPosRef, earthSpinRef, onOrbitStart, onContextLost,
+  clampAnimating, clampRef, onClampDone, cinematicActive, onCinematicComplete, xrStore,
 }) {
   // AUDIT FIX: `alpha` defaulted true → the opaque scene composited against
   // the page for nothing; stencil is unused. Both off is a free win. The
@@ -296,8 +508,21 @@ const CanvasStage: React.FC<{
             e.preventDefault();
             onContextLost();
           }, { once: true });
+          // AUDIT 1.6: drivers that *spontaneously restore* the context
+          // (VRAM-pressure blip) leave three.js attached to a restored GL
+          // context with every GPU resource wiped (textures, PMREM RTs,
+          // compiled programs) — renders black until a manual restore.
+          // three does not reliably re-upload disposed state, so a fresh
+          // mount is the only safe recovery — hence the same setContextLost
+          // path instead of letting the restored context limp along.
+          canvas.addEventListener('webglcontextrestored', () => {
+            onContextLost();
+          }, { once: true });
         }}
       >
+        {/* AUDIT 2.2: immersive-VR wrapper. With no session presenting this
+            only provides context — no extra objects, no loop changes. */}
+        <XR store={xrStore}>
         <GpuProbe onProbe={onProbe} />
         {/* D-34: explicit opt-in (`?perf=1`) — the probe is NOT mounted in
             dev by default; when it is, its 2 Hz stream goes to the external
@@ -361,9 +586,23 @@ const CanvasStage: React.FC<{
           </group>
 
           <FollowCamRig
-            enabled={frameMode === 'eci' && followSatellite}
+            enabled={frameMode === 'eci' && followSatellite && !cinematicActive}
             satellitePosRef={satelliteWorldPosRef}
             controlsRef={controlsRef}
+          />
+
+          {/* AUDIT 2.1a: animated ECI->LVLH zoom re-clamp (was a hard snap). */}
+          <FrameClampRig
+            controlsRef={controlsRef}
+            clampRef={clampRef}
+            onDone={onClampDone}
+          />
+
+          {/* A52 / audit 3.2: orbital cinematography dolly + sun-flare shot. */}
+          <CinematicRig
+            active={cinematicActive}
+            controlsRef={controlsRef}
+            onComplete={onCinematicComplete}
           />
         </QualityContext.Provider>
         </GpuContext.Provider>
@@ -373,10 +612,18 @@ const CanvasStage: React.FC<{
           enableDamping
           dampingFactor={0.05}
           minDistance={2.0}
-          maxDistance={frameMode === 'eci' ? 130 : 14.0}
+          maxDistance={
+            frameMode === 'eci' || clampAnimating || cinematicActive
+              ? ECI_MAX_DISTANCE
+              : LVLH_MAX_DISTANCE
+          }
           maxPolarAngle={Math.PI - 0.1}
           onStart={onOrbitStart}
+          // Cinematic rig owns position/target for the dolly — user control
+          // is paused (audit 3.2 trade-off), restored on completion/cancel.
+          enabled={!cinematicActive}
         />
+        </XR>
       </Canvas>
     </div>
   );
@@ -447,11 +694,93 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     return () => { cancelled = true; };
   }, []);
 
+  // ── A52 / audit 2.2: immersive-VR store for THIS R3F canvas ─────────────
+  // Single store for the component lifetime (useState lazy init — no render
+  // ref reads): <XR store> in CanvasStage and the toolbar button share it.
+  // offerSession/emulate are off so the library injects NOTHING on a desktop
+  // mount (byte-identical rendering): only our gated button can request a
+  // session.
+  const [xrStore] = useState<XRStore>(() => createXRStore({
+    offerSession: false,
+    emulate: false,
+    foveation: XR_FOVEATION, // maximum foveation: Quest-class periphery cost
+    domOverlay: false, // the AR dom-overlay path belongs to webxrManager
+  }));
+
+  // Gate for the immersive-VR button, per audit 2.2: probe
+  // navigator.xr.isSessionSupported('immersive-vr') once on mount.
+  const [xrVrSupported, setXrVrSupported] = useState<boolean | null>(null);
+  const [xrVrActive, setXrVrActive] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const xrNav = navigator as Navigator & {
+      xr?: { isSessionSupported?: (mode: string) => Promise<boolean> };
+    };
+    if (!xrNav.xr?.isSessionSupported) {
+      setXrVrSupported(false);
+      return () => { cancelled = true; };
+    }
+    xrNav.xr
+      .isSessionSupported('immersive-vr')
+      .then((ok) => { if (!cancelled) setXrVrSupported(ok); })
+      .catch(() => { if (!cancelled) setXrVrSupported(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  // xrVrActive mirrors the store's session lifecycle (covers sessionend from
+  // the headset side, which audit 2.2 requires the recovery path to tolerate).
+  useEffect(() => {
+    const unsubscribe = xrStore.subscribe((state) => {
+      setXrVrActive(state.session != null);
+    });
+    return unsubscribe;
+  }, [xrStore]);
+
+  // ── A52 / audit 3.2: orbital cinematography + animated re-clamp ─────────
+  const [cinematicActive, setCinematicActive] = useState(false);
+  const [clampAnimating, setClampAnimating] = useState(false);
+  const clampRef = useRef<FrameClampRequest | null>(null);
+
+  const handleClampDone = useCallback(() => setClampAnimating(false), []);
+  const handleCinematicComplete = useCallback(() => setCinematicActive(false), []);
+  const startCinematic = useCallback(() => {
+    // The dolly owns the camera: clear any pending clamp + preset highlight.
+    clampRef.current = null;
+    setClampAnimating(false);
+    setActivePreset(null);
+    setCinematicActive(true);
+  }, []);
+  const handleEnterVr = useCallback(async () => {
+    const { session } = xrStore.getState();
+    if (session) {
+      try { await session.end(); } catch (e) { console.warn('[WebXR immersive-vr] end failed', e); }
+      return;
+    }
+    try {
+      const newSession = await xrStore.enterVR();
+      if (newSession) {
+        // Audit 2.2: the XR session owns the framebuffer. Render scale 0.8
+        // keeps Quest-class GPUs at 72 Hz; the dpr is already pinned to
+        // [1,1] by the XR quality gating so the canvas cannot double-scale.
+        (newSession as XRSession & { updateRenderScale?: (scale: number) => void })
+          .updateRenderScale?.(XR_RENDER_SCALE);
+      }
+    } catch (e) {
+      console.warn('[WebXR immersive-vr] enter failed', e);
+    }
+  }, [xrStore]);
+
   // Stable callback so <GpuProbe/> doesn't re-run its layout effect every render.
   const handleProbe = useCallback((caps: GpuCaps) => {
     setGpu(caps);
     setQuality(resolveQualityTier(caps));
   }, []);
+
+  // A52 / audit 2.2: inside an immersive-VR session the tier is overlaid with
+  // XR gating (dpr pinned, IBL/clouds off) via the xrActive signal. Outside
+  // XR this is reference-equal to `quality`, so the memoized canvas stage
+  // and the quality context consumers do not re-render at all.
+  const effectiveQuality = useXrGatedQuality(quality, xrVrActive);
 
   // Publish the resolved tier for the perf gate + console introspection.
   useEffect(() => {
@@ -464,28 +793,46 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   // target so the camera doesn't keep staring at the last ECI position.
   useEffect(() => {
     if (!controlsRef.current) return;
+    if (cinematicActive) return; // the dolly owns position/target
     if (frameMode === 'lvlh') {
       controlsRef.current.target.set(0, 0, 0);
     } else {
       // ECI: pull back to a full-orbit overview (Earth center + offset).
       controlsRef.current.target.set(...EARTH_GROUP_POSITION);
-      controlsRef.current.object.position.set(58, 22, 74);
+      controlsRef.current.object.position.set(...CAMERA_ECI_OVERVIEW_POSITION);
+    }
+    // AUDIT 2.1a: previously OrbitControls' per-frame clamp hard-snapped the
+    // camera inward when returning to LVLH zoomed past LVLH_MAX_DISTANCE.
+    // Now the clamp is animated (FrameClampRig) while maxDistance stays wide.
+    if (frameMode === 'lvlh') {
+      const cam = controlsRef.current.object;
+      const dist = cam.position.distanceTo(controlsRef.current.target);
+      if (dist > LVLH_MAX_DISTANCE + 1e-3) {
+        clampRef.current = { startDist: dist, startAt: performance.now() };
+        setClampAnimating(true);
+      } else {
+        clampRef.current = null;
+        setClampAnimating(false);
+      }
+    } else {
+      clampRef.current = null;
+      setClampAnimating(false);
     }
     controlsRef.current.update();
-  }, [frameMode]);
+  }, [frameMode, cinematicActive]);
 
   const setCameraPreset = (preset: CameraPreset) => {
     if (!controlsRef.current) return;
+    // Any manual camera grab cancels the cinematic dolly (audit 3.2: the
+    // dolly pauses user control; clicking a control hands it back) and a
+    // pending re-clamp lerp.
+    setCinematicActive(false);
+    clampRef.current = null;
+    setClampAnimating(false);
     const cam = controlsRef.current.object;
-    if (preset === 'default') {
-      cam.position.set(3.8, 2.4, 4.2);
-    } else if (preset === 'nadir') {
-      cam.position.set(0.8, 4.2, 3.2);
-    } else if (preset === 'solar') {
-      cam.position.set(-4.2, 1.8, 0);
-    } else if (preset === 'adcs') {
-      cam.position.set(2.4, 0.4, 1.5);
-    }
+    // AUDIT 2.1c: preset vectors live in tuning.ts (single source of truth,
+    // also reused as cinematic keyframes).
+    cam.position.set(...CAMERA_PRESET_POSITIONS[preset]);
     controlsRef.current.target.set(0, 0, 0);
     controlsRef.current.update();
     setActivePreset(preset);
@@ -499,7 +846,17 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   // Stable identities — CanvasStage is React.memo'd and the parent
   // re-renders at 2 Hz (frame stats); fresh arrows would defeat the memo.
   const handleOrbitStart = useCallback(() => setActivePreset(null), []);
-  const handleContextLost = useCallback(() => setContextLost(true), []);
+  const handleContextLost = useCallback(() => {
+    // Audit 2.2 trade-off: the recovery path must tolerate sessionend. An
+    // immersive session holds this same WebGL context; a context loss ends
+    // it out of order. Ending it here (safe to call twice) keeps the XR
+    // store flag truthful before the canvas unmounts for the fresh mount.
+    const session = xrStore.getState().session;
+    if (session) {
+      try { void session.end(); } catch { /* driver already ended it */ }
+    }
+    setContextLost(true);
+  }, [xrStore]);
 
   return (
     <ErrorBoundary fallback={<ViewerUnavailable />}>
@@ -575,7 +932,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
           {/* Reference-frame & Speed Controls */}
           <div className="flex items-center space-x-1.5 pointer-events-auto">
             <button
-              onClick={() => setFrameMode(frameMode === 'lvlh' ? 'eci' : 'lvlh')}
+              onClick={() => { setCinematicActive(false); setFrameMode(frameMode === 'lvlh' ? 'eci' : 'lvlh'); }}
               className={`px-2 py-1 rounded-lg border text-xs shadow transition font-bold flex items-center space-x-1 ${
                 frameMode === 'eci'
                   ? 'bg-amber-600 text-white border-amber-600'
@@ -715,6 +1072,50 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
           >
             <Eye className="w-3.5 h-3.5" />
           </button>
+
+          {/* WebXR immersive-VR — A52 / audit 2.2: renders THIS R3F twin in
+              the headset via @react-three/xr (the AR button above stays on
+              the legacy dom-overlay path). Gated behind the mount-time
+              navigator.xr.isSessionSupported('immersive-vr') probe. */}
+          <button
+            onClick={handleEnterVr}
+            disabled={xrVrSupported !== true}
+            className={`p-1.5 text-white rounded-lg text-xs font-mono font-bold flex items-center justify-center shadow transition ${
+              xrVrSupported !== true
+                ? 'bg-slate-600 opacity-40 cursor-not-allowed'
+                : xrVrActive
+                ? 'bg-violet-700 hover:bg-violet-600 active:scale-95'
+                : 'bg-violet-600 hover:bg-violet-500 active:scale-95'
+            }`}
+            title={
+              xrVrSupported !== true
+                ? 'Immersive VR needs a WebXR headset (Quest 3) over HTTPS — this device/browser reports no immersive-vr session support'
+                : xrVrActive
+                ? 'Exit Immersive VR (this 3D twin in the headset)'
+                : 'Enter Immersive VR — the LVLH diorama rendered in your headset'
+            }
+            aria-label={xrVrActive ? 'Exit immersive VR' : 'Enter immersive VR'}
+          >
+            <Glasses className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Orbital cinematography — A52 / audit 3.2: a scripted ~20 s dolly
+              (solar-wing close-up → nadir Earth reveal → ECI pull-back) with
+              the sun lens-flare money shot. Pauses user control while active
+              (OrbitControls disabled); any camera control cancels it. */}
+          <button
+            onClick={() => (cinematicActive ? setCinematicActive(false) : startCinematic())}
+            aria-label="Toggle orbital cinematography"
+            aria-pressed={cinematicActive}
+            className={`p-1.5 rounded-lg border text-xs shadow transition ${
+              cinematicActive
+                ? 'bg-amber-600 text-white border-amber-600 font-bold animate-pulse'
+                : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-white hover:text-amber-600'
+            }`}
+            title="20-second orbital cinematography dolly (wing close-up → nadir Earth reveal → ECI pull-back, with a sun lens flare)"
+          >
+            <Play className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         {/* 3D Telemetry Overlay Badges (Interactive 2D HUD Tags, Left Side) —
@@ -744,7 +1145,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             shadingMode={shadingMode}
             showVectors={showVectors}
             gpu={gpu}
-            quality={quality}
+            quality={effectiveQuality}
             onProbe={handleProbe}
             stateRef={stateRef}
             onSelectComponent={onSelectComponent}
@@ -753,6 +1154,12 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             earthSpinRef={earthSpinRef}
             onOrbitStart={handleOrbitStart}
             onContextLost={handleContextLost}
+            clampAnimating={clampAnimating}
+            clampRef={clampRef}
+            onClampDone={handleClampDone}
+            cinematicActive={cinematicActive}
+            onCinematicComplete={handleCinematicComplete}
+            xrStore={xrStore}
           />
         )}
 

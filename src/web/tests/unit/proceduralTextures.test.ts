@@ -33,6 +33,7 @@ import {
   getThermalColor,
   getThermalColorFromString,
   getAnisotropicNormalMap,
+  getKaptonBrushedAnisotropic,
 } from '../../src/components/3d/proceduralTextures';
 
 /* ---------- Minimal Canvas2D stub for JSDOM ---------- */
@@ -437,5 +438,28 @@ describe('proceduralTextures — T-04 thermal color ramp', () => {
     // We don't read pixels here (the Canvas2D stub used by jsdom is not
     // inspectable for ImageData). Instead we assert that the texture exists
     // and has the contract's documented resolution.
+  });
+});
+
+// Audit 1.3 regression: getKaptonBrushedAnisotropic must parameterise its
+// cache key by width/height (mirroring getCarbonFiberTwillTexture) so a
+// later (2048, 2048) caller cannot receive a previously cached 1024x1024
+// texture. In jsdom there is no Worker, so this exercises the sync-fallback
+// path, which shares the same per-dimension keying.
+describe('getKaptonBrushedAnisotropic — audit 1.3 dimension-parameterised cache key', () => {
+  it('produces two distinct textures for (1024) then (2048) requests', async () => {
+    const small = await getKaptonBrushedAnisotropic(1024, 1024);
+    const large = await getKaptonBrushedAnisotropic(2048, 2048);
+    expect(small).not.toBe(large);
+    expect(small.image.width).toBe(1024);
+    expect(small.image.height).toBe(1024);
+    expect(large.image.width).toBe(2048);
+    expect(large.image.height).toBe(2048);
+  });
+
+  it('still memoises per size: same-dimension calls share one instance', async () => {
+    const a = await getKaptonBrushedAnisotropic(1024, 1024);
+    const b = await getKaptonBrushedAnisotropic(1024, 1024);
+    expect(a).toBe(b);
   });
 });

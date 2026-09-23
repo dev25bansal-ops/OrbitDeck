@@ -48,10 +48,13 @@ class FakeWorker {
   static lastBitmap: ImageBitmap | null = null;
   /** Flip to true to make every request die via the worker 'error' event. */
   static failMode = false;
+  /** Flip to true to make every request hang forever (no reply at all). */
+  static hangMode = false;
 
   messageHandler: MessageHandler | null = null;
   errorHandler: ErrorHandler | null = null;
   posted: Array<{ id: number; type: string; width: number; height: number }> = [];
+  terminate = vi.fn();
 
   constructor() {
     FakeWorker.instances.push(this);
@@ -64,6 +67,7 @@ class FakeWorker {
 
   postMessage(msg: { id: number; type: string; width: number; height: number }): void {
     this.posted.push(msg);
+    if (FakeWorker.hangMode) return; // simulated dead worker: no reply, ever
     if (FakeWorker.failMode) {
       queueMicrotask(() => this.errorHandler?.({ message: 'fake worker error' }));
       return;
@@ -82,6 +86,7 @@ beforeEach(() => {
   FakeWorker.instances = [];
   FakeWorker.lastBitmap = null;
   FakeWorker.failMode = false;
+  FakeWorker.hangMode = false;
   vi.stubGlobal('Worker', FakeWorker as unknown as typeof Worker);
   __resetKaptonWorkerCache();
 });
@@ -149,6 +154,62 @@ describe('proceduralTexturesWorker — A16-H1 worker message path', () => {
 
     FakeWorker.failMode = false;
     const tex = await getKaptonBrushedAnisotropicInWorker(1024, 1024);
+    expect(tex).toBeInstanceOf(THREE.CanvasTexture);
+    expect(tex.image).toBe(FakeWorker.lastBitmap);
+  });
+
+  // ---- Wave 52 (audit 1.1/1.2): dead-worker + hung-worker resilience ----
+
+  it('drops the dead worker on error: a retry spawns a FRESH worker, never reuses the dead one', async () => {
+    FakeWorker.failMode = true;
+    await expect(getKaptonBrushedAnisotropicInWorker(1024, 1024)).rejects.toThrow(/worker error/);
+    expect(FakeWorker.instances.length).toBe(1);
+    const dead = FakeWorker.instances[0];
+    expect(dead.terminate).toHaveBeenCalledTimes(1);
+    expect(dead.posted.length).toBe(1);
+
+    // Before the fix, workerInstance stayed set and the retry postMessage'd
+    // into the dead instance — silently, forever. The retry must construct
+    // a brand-new Worker instead.
+    FakeWorker.failMode = false;
+    const tex = await getKaptonBrushedAnisotropicInWorker(1024, 1024);
+    expect(FakeWorker.instances.length).toBe(2);
+    expect(FakeWorker.instances[1]).not.toBe(dead);
+    expect(FakeWorker.instances[1].posted.length).toBe(1);
+    expect(tex).toBeInstanceOf(THREE.CanvasTexture);
+  });
+
+  it('rejects a hung worker via the reply timeout (promise never hangs)', async () => {
+    vi.useFakeTimers();
+    try {
+      FakeWorker.hangMode = true;
+      const p = getKaptonBrushedAnisotropicInWorker(1024, 1024);
+      // Attach the rejection handler BEFORE the watchdog fires: under fake
+      // timers a rejection raised inside advanceTimersByTimeAsync() with no
+      // handler yet is flagged as unhandled (vitest treats that as an error).
+      const assertion = expect(p).rejects.toThrow(/timed out/);
+      await vi.advanceTimersByTimeAsync(5001);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('replaces the hung worker after timeout: the next request succeeds on a fresh worker', async () => {
+    vi.useFakeTimers();
+    try {
+      FakeWorker.hangMode = true;
+      const p = getKaptonBrushedAnisotropicInWorker(1024, 1024);
+      const assertion = expect(p).rejects.toThrow(/timed out/);
+      await vi.advanceTimersByTimeAsync(5001);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    FakeWorker.hangMode = false;
+    const tex = await getKaptonBrushedAnisotropicInWorker(1024, 1024);
+    expect(FakeWorker.instances.length).toBe(2);
     expect(tex).toBeInstanceOf(THREE.CanvasTexture);
     expect(tex.image).toBe(FakeWorker.lastBitmap);
   });

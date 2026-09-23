@@ -125,7 +125,7 @@ async function handleKaptonBrushedAnisotropic(
  * The incoming `img.data.buffer` was transferred here; the graded result
  * is transferred back as a fresh ImageData buffer.
  */
-function handleEarthAlbedoGrade(
+export function handleEarthAlbedoGrade(
   img: ImageData,
   width: number,
   height: number

@@ -1526,3 +1526,80 @@ code, test, or manifest file changed.
   units (Svalbard/ESOC region) can still nearly touch — acceptable at demo
   scale; (c) ~20 modals keep the hardcoded light "paper" tier (known, recorded
   in Wave 49 — untouched here by design).
+
+## Wave 51 (lead-orchestrated, 2026-09-24) — nine-folder audit fleet: the full Issue Catalog commission
+
+- **Commission:** the owner asked for comprehensive Issues/Enhancements/Advanced-features/
+  New-additions/Verification catalogs (plus beyond-category findings) for nine folders,
+  one agent per folder with full tool access and permission to spawn subagents.
+- **Fleet:** F1 sim · F2 state · F3 services · F4 mcc · F5 3d · F6 server · F7 shared ·
+  F8 models · F9 scenarios — read-only, every claim file:line-verified against HEAD 52824ac,
+  prior-audit claims re-verified not carried. 5 landed on the first attempt; 4 died to
+  infrastructure (network/service outages) with NO output and were re-run to completion.
+  Lead spot-verified the top claims at their cited lines before synthesis (the
+  "member reports are not evidence" rule).
+- **Yield:** 9 vault catalogs + `Wave 51 Master Catalog 2026-09-24.md` (~250 KB total).
+  Master rollup: **9 High** (server null-body crash, cross-instructor room seizure via
+  canJoinRoom-createdBy gap, FOLLOW mirror-tear, failover wipes mission state, all 10 TLEs
+  checksum-invalid, unkeyed forgeable journal chain, cherry-picked ML headline,
+  threshold three-way drift EPS/PROP/RW, SAA structurally dead on the default model),
+  ~15 Medium, ~40 Low/debt. Scheduled as Waves 52 (High/demo), 53 (Medium), 54 (enhancements).
+- **Gates:** read-only wave — no code, test or manifest changed; the only files are the
+  10 vault notes. Validator trio exit 0 (inventory / --self-test / --facts).
+
+## Wave 52 (lead-orchestrated + 9-agent implementation fleet, 2026-09-24) — implement the entire 3D-folder audit
+
+- **Commission:** "start doing the 3D Folder Audit, use as many agents as you can, stop
+  only when it is fully finished." Nine implementation agents with DISJOINT file ownership:
+  A1 worker resilience (A1+A1b died with empty results and zero file changes — lead took
+  the item over after two strikes), A2 viewer/WebXR/cinema, A3 textures, A4 perf family,
+  A5 new specs, A6 environment (A6 died mid-read; A6b finished), A7 rig/cones/echo/beams,
+  A8 GLTF, A9 model/fleet-view. Every completion tree-verified, not taken on the report.
+- **Shipped (item map from `3D Folder Audit 2026-09-23.md`):** 1.1 dead-worker rebuild +
+  1.2 5 s reply watchdog (lead, +3 tests incl. fresh-worker regression detector) · 1.3
+  Kapton cache key by dimensions (sync path too) · 1.4 perf skip decision fails closed
+  (software-GL-only skips, 1 000 ms ceiling assertion keeps a tripwire) · 1.5
+  self-referential percentile test killed (real `frameTimeQuantile` exported + pinned to
+  hand-computed values) · 1.6 `webglcontextrestored` fresh-mount recovery · 1.7 VRAM
+  pinning documented in 3d README · 1.8 `getSunLensFlare` wired into the CinematicRig ·
+  1.9 glare hoisted out of render · 1.11 IBL silent-disable now warned · 2.1(a) 600 ms
+  camera re-clamp + stale prop doc fixed + preset vectors → tuning.ts · 2.1(b) tier-switch
+  photo-flash fixed with D-33-safe selective teardown (invariant: evict exactly on dispose) ·
+  2.1(c) GLB material-clone dedupe with per-mesh-state exemption (RW fault hot path safe) ·
+  2.1(d) shared rotor/tetra geometries · 2.1(e) thetaRef LVLH→ECI reseed · 2.1(f) cones
+  renderOrder/depthTest · 2.1(g) CommandEchoLayer shader prewarm · 2.1(h) 2 099-line
+  proceduralTextures split into facade + earth + thermalPalette (surface-preserving,
+  single cache instance) · 2.2/3.1 WebXR immersive-VR (@react-three/xr 6.6.30, zero peer
+  conflicts, gated button, XR tier via pure applyXrGating, desktop unchanged when off) ·
+  3.2 CinematicRig keyframe dolly · 3.3 LOD swap logic dormant (asset export honestly
+  aborted — flat-shade fragments are not simplifiable; optimize-script drift fixed) ·
+  3.4 3 500-spec instanced debris (tier-2, 1 draw call) · 4.1 ConstellationFleetView ·
+  4.2 GroundStationBeams · 4.3 eclipse-driven panel shading via existing inEclipse truth ·
+  §5.1 visual-regression spec (deterministic in-page pixel stats after the golden-diff
+  approach hit toHaveScreenshot's stability timeout on the 10 Hz canvas — lead fix) ·
+  §5.2 20-cycle remount soak (heap < 20 MB) · §5.3 sync-vs-worker byte-parity test.
+- **Lead closeout fixes:** A8's added test used a captured-`let` pattern that TS
+  control-flow analysis narrows to `null` inside `it()` (12 tsc-tests errors) — fixed with
+  push-into-array; visual spec rewritten from golden diff to pixel-stat assertions; lint
+  delta recorded (98 → 108 warnings, all `no-unused-vars` in new code, 0 errors — Wave 53
+  cleanup candidates, honest not hidden).
+- **Gates (all REAL exit codes):** `tsc -b` 0 · `tsc --noEmit -p tsconfig.tests.json` 0 ·
+  `npm run lint` 0 (108w/0e) · serial coverage vitest 0 — **106 files / 1 924 passed +
+  1 skipped (jsdom parity case), up from 1 894** · `npm run build` 0 (new chunk-size
+  warning from @react-three/xr, recorded) · full playwright **19/19, exit 0** (1.5 m;
+  17 existing + visual-regression + remount-soak; single-spec seeds removed, no goldens
+  shipped) · `generate_health.cjs --write/--check` 0 (web 1 925/106f) · validator trio
+  0/0/0. Server gates SKIPPED: git status shows no src/server files changed.
+- **Four-point closeout:** (1) disjointness — 9 members, disjoint file lists, two lead
+  takeovers (A1 worker set, gltfPipeline findMesh fix) and one lead-spec rewrite all in
+  lead-owned scope; (2) lead-only files untouched by members (index.css, ci.yml, server.ts,
+  physicsEngine.ts, twinStore.ts, commandVocabulary.ts, ModalLayer.tsx — zero diffs);
+  (3) test diffs justified: every changed test file strengthens or adds (perf skip
+  fail-closed, real-quantile pinning, worker dead/hang negatives, parity, dedupe contracts,
+  soak/visual) — none edited to pass; (4) gate wording above reproduces the commands run
+  with their exit codes (vitest/playwright never piped through tail).
+- **Residuals for Wave 53:** 10 new lint warnings (unused imports/params in new code);
+  proceduralTextures facade still 1 277 lines (>800 ceiling — remaining bulk flagged by
+  A3); viewer wiring of ConstellationFleetView/GroundStationBeams/CinematicRig button
+  documented in A2's report as the only cross-agent seams the lead must smoke-test in a
+  live browser before the demo; LOD1 asset export needs a Blender source (blocked, honest).

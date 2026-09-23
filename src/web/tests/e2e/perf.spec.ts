@@ -25,7 +25,19 @@ type StatsWithQuality = FrameBudgetStats & { quality: { tier: number; label: str
 
 // CI software-GL budget. Calibrate after the first few CI runs (see spec
 // tail); generous by design — catches 2x regressions, ignores runner noise.
+// NOTE (audit 1.4): the 200 ms default is intentional and is NOT loosened.
 const P95_BUDGET_MS = Number(process.env.PERF_P95_BUDGET_MS ?? 200);
+
+// Absolute ceiling (audit 1.4b): when a degraded software-GL runner is
+// honestly allowed to skip the strict p95 budget, the gate must degrade to a
+// hard ceiling instead of vanishing — the skip branch still asserts
+// `p95 < P95_ABS_CEILING_MS` so a catastrophic regression cannot ride through
+// a skip. Default 1000 ms; overridable like the main budget.
+const P95_ABS_CEILING_MS = Number(process.env.PERF_ABS_CEILING_MS ?? 1000);
+
+// Audit 1.4a: pinning the budget explicitly is an operator instruction that
+// the gate MUST run — a pinned-budget environment may never skip.
+const P95_BUDGET_EXPLICITLY_SET = process.env.PERF_P95_BUDGET_MS !== undefined;
 
 test('3D frame budget: probe publishes, tier resolves, p95 under budget', async ({ page }) => {
   test.setTimeout(120_000); // cold start + warmup gate + fresh window on software GL
@@ -65,6 +77,24 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
     // The mapping itself is unit-tested in qualityTiers.test.ts.)
   }
 
+  // Audit 1.4: make the skip decision itself auditable. The warmup skip
+  // below and the degraded-regime skip further down are ONLY legal when BOTH
+  // hold:
+  //   - PERF_P95_BUDGET_MS was NOT explicitly pinned (an operator who pins
+  //     the budget is asking for the gate, not for a skip), and
+  //   - the GPU probe ITSELF proved software GL: source === 'probe' and
+  //     label === 'safe' (a query-param/localStorage override or any
+  //     'reduced'/'full' tier is NOT proof and can never hide behind a skip —
+  //     a previously-asserting environment may not start skipping).
+  // Any other environment that degrades now falls through to the strict p95
+  // assertion below (i.e. FAILS) instead of silently converting a fail into
+  // a skip. And even the honest skip still asserts the hard ceiling
+  // (P95_ABS_CEILING_MS), so the gate degrades instead of vanishing.
+  const skipPermitted =
+    stats!.quality.source === 'probe' &&
+    stats!.quality.label === 'safe' &&
+    !P95_BUDGET_EXPLICITLY_SET;
+
   // 2. The frame loop is alive and publishing (stats updated within 5 s).
   const first = stats!.updatedAt;
   await page.waitForTimeout(2500);
@@ -95,15 +125,40 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
   // the numbers attached for trend tracking.
   if (!warmedUp) {
     const snap = await page.evaluate(() => window.__orbitdeckPerf).catch(() => null);
+    if (!skipPermitted) {
+      // Audit 1.4a: an environment that previously asserted the budget may
+      // not start skipping. A renderer that cannot hold >5 fps on a
+      // hardware tier (or under an explicitly pinned budget) is a REAL
+      // regression — fail with the evidence attached.
+      const msg =
+        `[frame budget] FAILED: renderer never held >5 fps within the warmup window ` +
+        `(fps=${snap?.fps?.toFixed(1) ?? 'unpublished'} tier=${stats!.quality.label}(${stats!.quality.source}) ` +
+        `budget-pinned=${P95_BUDGET_EXPLICITLY_SET}) — the skip is not permitted here, so the ` +
+        `warmup starvation is a hard failure, not a skip`;
+      console.log(msg);
+      await test.info().attach('frame-budget-skip-rejected', {
+        body: msg + '\n' + JSON.stringify(snap ?? {}, null, 2),
+        contentType: 'text/plain',
+      });
+      throw new Error(msg);
+    }
     const msg =
       `[frame budget] SKIPPED: renderer never held >5 fps within the warmup window ` +
       `(fps=${snap?.fps?.toFixed(1) ?? 'unpublished'} p50=${snap?.p50Ms?.toFixed(1) ?? '-'}ms) — ` +
-      `in this regime a p95 read measures the environment, not the app.`;
+      `in this regime a p95 read measures the environment, not the app. ` +
+      `Skip is honest here (probe proved software GL, no pinned budget); the hard ceiling ` +
+      `${P95_ABS_CEILING_MS} ms is still asserted below`;
     console.log(msg);
     await test.info().attach('frame-budget-skipped', {
       body: msg + '\n' + JSON.stringify(snap ?? {}, null, 2),
       contentType: 'text/plain',
     });
+    // Audit 1.4b: the honest degraded-runner skip still asserts the absolute
+    // ceiling, so the gate degrades to a coarse tripwire instead of
+    // vanishing. Stats were published moments ago (the liveness check above),
+    // so a null snapshot here is a page crash, not a warmup regime: fail.
+    expect(snap).not.toBeNull();
+    expect(snap!.p95Ms).toBeLessThan(P95_ABS_CEILING_MS);
     return;
   }
 
@@ -123,16 +178,34 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
     contentType: 'application/json',
   });
 
-  // Budget assertion, environment-gated: some software-GL runs settle into a
-  // persistent degraded mode (~300 ms p50 → 3 fps) that no app-side tier can
-  // fix — there a p95 assertion measures the ENVIRONMENT, not the app. Enforce
-  // the budget only when the runner is in a sane regime (p50 < 150 ms); in the
-  // degraded mode, log + attach the numbers for trend tracking instead.
-  if ((warm!.p50Ms ?? 0) > 150) {
-    const msg = `[frame budget] SKIPPED: software-GL runner degraded (p50=${warm!.p50Ms.toFixed(1)}ms fps=${warm!.fps.toFixed(1)}) — numbers attached for trend tracking; p95 budget not asserted`;
+  // Budget assertion, environment-gated (audit 1.4 — the skip itself is now
+  // auditable). The skip branch is only reachable when the skip is honest:
+  // p50 > 150 ms AND the GPU probe proved software GL AND no explicit budget
+  // was pinned. Every other environment — hardware tier ('reduced'/'full'),
+  // override-sourced tier, or a pinned PERF_P95_BUDGET_MS — falls through to
+  // the strict p95 assertion below, so a previously-asserting environment can
+  // never convert a fail into a skip. The honest skip still asserts the hard
+  // ceiling (P95_ABS_CEILING_MS): the gate degrades, it never vanishes.
+  if ((warm!.p50Ms ?? 0) > 150 && skipPermitted) {
+    const msg =
+      `[frame budget] SKIPPED: software-GL runner degraded (p50=${warm!.p50Ms.toFixed(1)}ms fps=${warm!.fps.toFixed(1)}) — ` +
+      `numbers attached for trend tracking; strict p95 budget not asserted, hard ceiling of ` +
+      `${P95_ABS_CEILING_MS} ms asserted instead`;
     console.log(msg);
     await test.info().attach('frame-budget-skipped', { body: msg, contentType: 'text/plain' });
+    // Audit 1.4b: the degraded-regime skip degrades to a hard ceiling.
+    expect(warm!.p95Ms).toBeLessThan(P95_ABS_CEILING_MS);
   } else {
+    if ((warm!.p50Ms ?? 0) > 150) {
+      // Degraded, but the skip is NOT legal here — the gate asserts strictly,
+      // exactly as it would have before this environment ever degraded.
+      const msg =
+        `[frame budget] skip rejected: p50=${warm!.p50Ms.toFixed(1)}ms is degraded but the skip is not ` +
+        `permitted (tier=${stats!.quality.label}/${stats!.quality.source}, budget-pinned=${P95_BUDGET_EXPLICITLY_SET}) — ` +
+        `asserting the strict p95 budget as before`;
+      console.log(msg);
+      await test.info().attach('frame-budget-skip-rejected', { body: msg, contentType: 'text/plain' });
+    }
     expect(warm!.p95Ms).toBeLessThan(P95_BUDGET_MS);
   }
 });

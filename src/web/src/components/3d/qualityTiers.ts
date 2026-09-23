@@ -122,3 +122,29 @@ export function resolveQualityTier(caps: Pick<GpuCapabilities, 'isSoftware'>): R
   }
   return tierToQuality(caps.isSoftware ? 0 : 2, { isSoftware: caps.isSoftware, source: 'probe' });
 }
+
+/**
+ * A52 / audit 2.2 XR gating: overlay applied to the resolved tier while an
+ * immersive session presents. Returns the SAME object when xrActive is false
+ * (reference-stable, so memoized canvas stages skip re-render); inside XR it
+ * returns a new object with:
+ *   * dpr -> [1, 1]   — the XR session owns framebuffer scaling via
+ *     session.updateRenderScale(); the canvas dpr must not double-apply it.
+ *   * ibl -> false    — Quest-class Adreno GPUs skip the PMREM/IBL cost
+ *     (tier-0/1 semantics; the desktop probe result is still GPU-valid).
+ *   * cloudLayer -> false — the 64x64 transparent overdraw sphere goes.
+ * The tier/label/starCount/nightLights math is deliberately unchanged — this
+ * is a pure signal overlay, not a tier re-derivation.
+ */
+export function applyXrGating(
+  quality: ResolvedQuality,
+  xrActive: boolean
+): ResolvedQuality {
+  if (!xrActive) return quality;
+  return {
+    ...quality,
+    dpr: [1, 1],
+    ibl: false,
+    cloudLayer: false,
+  };
+}

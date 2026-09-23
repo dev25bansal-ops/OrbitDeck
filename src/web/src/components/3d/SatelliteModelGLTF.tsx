@@ -53,15 +53,27 @@ import { useTelemetryStore, selectXray } from '../../state/telemetryStore';
 import { GuidanceVectors } from './GuidanceVectors';
 
 const GLB_URL = '/models/satellite/satellite.glb';
-let glbCheckCache: Promise<boolean> | null = null;
+/** Audit 3.3 (Wave 52): distant-view LOD. The asset is NOT shipped yet (the
+ *  export pipeline cannot reduce the flat-shaded source — see
+ *  scripts/export-satellite-lod1-glb.mjs). Everything below degrades to
+ *  LOD0-only when the file is absent, exactly like today. */
+const GLB_LOD1_URL = '/models/satellite/satellite-lod1.glb';
 
-function checkGlbAvailable(): Promise<boolean> {
-  if (!glbCheckCache) {
-    glbCheckCache = fetch(GLB_URL, { method: 'HEAD' })
+/** Audit 3.3: camera-to-satellite distance at/above which the LOD1 model is
+ *  shown (LVLH closeups sit at ~6-14 units, the ECI pullback at ~96). */
+export const GLTF_LOD_SWAP_DISTANCE = 25;
+
+const assetProbeCache = new Map<string, Promise<boolean>>();
+
+function checkAssetAvailable(url: string): Promise<boolean> {
+  let probe = assetProbeCache.get(url);
+  if (!probe) {
+    probe = fetch(url, { method: 'HEAD' })
       .then((res) => res.ok)
       .catch(() => false);
+    assetProbeCache.set(url, probe);
   }
-  return glbCheckCache;
+  return probe;
 }
 
 interface SatelliteModelProps {
@@ -141,7 +153,7 @@ export function isDishReflectorNode(name: string): boolean {
  *  its re-registered closure) — replaces the ~16 refs previously written
  *  during render. Not-found nodes stay `null`, so the frame loop's existing
  *  `if (x && rw)` guards keep applying unchanged. */
-interface GltfParts {
+export interface GltfParts {
   root: THREE.Object3D;
   rw1Mesh: THREE.Object3D | null;
   rw2Mesh: THREE.Object3D | null;
@@ -164,6 +176,267 @@ interface GltfParts {
    *  `dishReflectorNodeRank` — not by traversal order. */
   dishMesh: THREE.Object3D | null;
 }
+
+/**
+ * Audit 2.1(c) (Wave 52): nodes whose material clone carries PER-MESH runtime
+ * state. The frame loop rewrites these clones' color/emissive every frame
+ * (RW fault shaders, BUS/RADIATOR thermal tints, star-tracker lock blink,
+ * carrier LED, solar power ramp), so their clones can never be shared with
+ * another mesh — even when the glTF source material is shared (in the shipped
+ * asset RW_1..RW_4 all share the MLI_SILVER material with several static
+ * meshes, and RW_2/RW_3 even reference the same mesh). Everything NOT in this
+ * set is deduplicated to one clone per source material.
+ */
+export function hasPerMeshMaterialState(nodeName: string): boolean {
+  if (!nodeName) return false;
+  const name = nodeName.toUpperCase();
+  return (
+    name === 'BUS' ||
+    name === 'RADIATOR' ||
+    /^RW_[1-4]$/.test(name) ||
+    /^ST_[12](_LENS)?$/.test(name) ||
+    /^PANEL_(PORT|STARBOARD)_[123]$/.test(name) ||
+    /LED_BEACON/.test(name)
+  );
+}
+
+/**
+ * Audit 4.3 (Wave 52): solar panels honestly dark in the Earth's umbra. The
+ * engine's `inEclipse` flag (types/satellite.ts — written every tick by
+ * physicsEngine.ts) is the same eclipse truth the scene's geometric umbra
+ * agrees with (RealisticSpaceEnvironment.tsx:515-519). Extracted pure so the
+ * sunlit ramp and the umbra override are unit-testable without a canvas.
+ */
+export interface WingPowerVisual {
+  /** emissiveIntensity to apply. */
+  intensity: number;
+  /** emissive color to apply. */
+  emissiveHex: number;
+  /** albedo (color) to apply — the panel tint. */
+  albedoHex: number;
+}
+
+/** Audit 4.3: cool blue earthshine tint for panel albedo while in the umbra. */
+export const COLOR_ECLIPSE_PANEL_ALBEDO = 0x8fa8c9;
+
+/**
+ * Pure mapping from wing watts + umbra flag to panel visuals.
+ * In umbra the wings see no sun: power -> ~0 (emissive killed), and the
+ * albedo takes a slight blue earthshine shift. Sunlit behavior is identical
+ * to the pre-Wave-52 ramp.
+ */
+export function computeWingPower(watts: number, inEclipse: boolean, xrayBoost: number): WingPowerVisual {
+  if (inEclipse) {
+    return { intensity: 0, emissiveHex: COLOR_HEX_BLACK, albedoHex: COLOR_ECLIPSE_PANEL_ALBEDO };
+  }
+  const t = THREE.MathUtils.clamp(
+    (watts - SOLAR_POWER_LOW_W) / (SOLAR_POWER_HIGH_W - SOLAR_POWER_LOW_W),
+    0,
+    1,
+  );
+  return {
+    intensity: SOLAR_POWER_BASE_INTENSITY * t * xrayBoost,
+    emissiveHex: t > 0 ? COLOR_SOLAR_PANEL_EMISSIVE : COLOR_HEX_BLACK,
+    albedoHex: COLOR_HEX_WHITE,
+  };
+}
+
+/**
+ * Audit 2.1(c) (Wave 52): clone + prepare the materials of a cloned GLTF scene,
+ * DEDUPLICATING clones per SOURCE material (a Map<THREE.Material,
+ * THREE.Material>, as the audit prescribes) so the ~45 meshes sharing
+ * BOOM_ROD, the ~22 sharing DARK_CARBON, etc. all bind ONE material — one
+ * texture upload and one uniform block instead of one per mesh. Meshes with
+ * per-mesh runtime state (see `hasPerMeshMaterialState`) deliberately bypass
+ * the cache so the fault-shader hot path stays bound per mesh.
+ */
+export function prepareGltfScene(sourceScene: THREE.Object3D): GltfParts {
+  const root = sourceScene.clone(true);
+  const parts: GltfParts = {
+    root,
+    rw1Mesh: null,
+    rw2Mesh: null,
+    rw3Mesh: null,
+    rw4Mesh: null,
+    rw1Mat: null,
+    rw2Mat: null,
+    rw3Mat: null,
+    rw4Mat: null,
+    st1Mat: null,
+    st2Mat: null,
+    solarPort: null,
+    solarStarboard: null,
+    portPanelMats: [],
+    starboardPanelMats: [],
+    beaconMat: null,
+    busMat: null,
+    radiatorMat: null,
+    dishMesh: null,
+  };
+
+  // D-30: best (lowest) reflector rank seen so far. The reflector is chosen
+  // by preference rank, never by which candidate the traversal reached last.
+  let dishReflectorRank = Number.POSITIVE_INFINITY;
+
+  // Audit 2.1(c): one prepared clone per SOURCE material, shared across all
+  // static meshes that use it. Stateful contract nodes bypass this cache.
+  const sharedCloneCache = new Map<THREE.Material, THREE.Material>();
+
+  root.traverse((obj: THREE.Object3D) => {
+    const name = obj.name;
+
+    if (/SOLAR_ARRAY_PORT/i.test(name)) {
+      parts.solarPort = obj;
+    } else if (/SOLAR_ARRAY_STARBOARD/i.test(name)) {
+      parts.solarStarboard = obj;
+    } else {
+      const rank = dishReflectorNodeRank(name);
+      if (rank >= 0 && rank < dishReflectorRank) {
+        dishReflectorRank = rank;
+        parts.dishMesh = obj;
+      }
+    }
+
+    if (name === 'RW_1') parts.rw1Mesh = obj;
+    else if (name === 'RW_2') parts.rw2Mesh = obj;
+    else if (name === 'RW_3') parts.rw3Mesh = obj;
+    else if (name === 'RW_4') parts.rw4Mesh = obj;
+
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+
+    const apply = (mat: THREE.Material) => {
+      const stateful = hasPerMeshMaterialState(name);
+      if (!stateful && sharedCloneCache.has(mat)) {
+        return sharedCloneCache.get(mat) as THREE.MeshStandardMaterial;
+      }
+      const m = mat.clone() as THREE.MeshStandardMaterial;
+      const matName = m.name.toUpperCase();
+      if (matName.startsWith('MLI_GOLD')) {
+        m.map = getGoldMLITexture();
+        // "Make it real" pass: the GLB shipped with FLAT foil — the
+        // procedural model's wrinkled-Kapton normal map was never applied
+        // here. Tangent-space relief + IBL response is what turns the
+        // painted box into crinkled gold MLI under the sun.
+        m.normalMap = getMLINormalMap();
+        m.normalScale = new THREE.Vector2(0.85, 0.85);
+        m.envMapIntensity = 1.35;
+        // Kapton is a warm AMBER film, not a dark mirror: the Blender
+        // export's metalness 0.88 made the bus read dark olive against
+        // the (mostly black) space IBL. Dielectric-ish foil + a warm
+        // multiplier on the map restores the gold-leaf look.
+        m.metalness = 0.55;
+        m.roughness = 0.42;
+        m.color = new THREE.Color(0xffe9c4);
+        m.needsUpdate = true;
+      } else if (matName.startsWith('MLI_SILVER')) {
+        m.map = getSilverMLITexture();
+        m.normalMap = getMLINormalMap();
+        m.normalScale = new THREE.Vector2(0.7, 0.7);
+        m.envMapIntensity = 1.5;
+        m.roughness = 0.26;
+      } else if (matName.startsWith('SOLAR_CELL')) {
+        m.map = getSolarCellTexture();
+        // Glossy coverglass: strong IBL glint, low roughness.
+        m.envMapIntensity = 1.15;
+        m.roughness = 0.18;
+      } else if (matName.startsWith('DARK_CARBON')) {
+        m.map = getCarbonFiberTexture();
+        m.envMapIntensity = 0.8;
+      } else if (matName.startsWith('DISH_MESH')) {
+        // Bare aluminium dish picks up the space IBL — subtle but it is
+        // what separates "matte sticker" from "hardware in vacuum".
+        m.envMapIntensity = 1.2;
+      }
+
+      if (m.map) {
+        m.color = new THREE.Color(COLOR_HEX_WHITE);
+        m.needsUpdate = true;
+      }
+      if (!stateful) sharedCloneCache.set(mat, m);
+      return m;
+    };
+
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(apply);
+    } else if (mesh.material) {
+      mesh.material = apply(mesh.material);
+    }
+
+    const activeMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+
+    if (name === 'BUS') parts.busMat = activeMat;
+    else if (name === 'RADIATOR') parts.radiatorMat = activeMat;
+    else if (name === 'RW_1') parts.rw1Mat = activeMat;
+    else if (name === 'RW_2') parts.rw2Mat = activeMat;
+    else if (name === 'RW_3') parts.rw3Mat = activeMat;
+    else if (name === 'RW_4') parts.rw4Mat = activeMat;
+    else if (/ST_1_LENS/i.test(name) || name === 'ST_1') parts.st1Mat = activeMat;
+    else if (/ST_2_LENS/i.test(name) || name === 'ST_2') parts.st2Mat = activeMat;
+    else if (/PANEL_PORT_[123]$/i.test(name)) parts.portPanelMats.push(activeMat);
+    else if (/PANEL_STARBOARD_[123]$/i.test(name)) parts.starboardPanelMats.push(activeMat);
+    else if (/LED_BEACON/i.test(name)) parts.beaconMat = activeMat;
+
+    mesh.castShadow = false;
+  });
+
+  return parts;
+}
+
+/**
+ * A16-H2: release CLONED MATERIALS once per unique resource when the clone set
+ * is replaced or unmounted. R3F does NOT auto-dispose objects handed to
+ * <primitive>, so without this every remount leaked a full set of
+ * MeshStandardMaterials. Geometries are deliberately NOT disposed — see the
+ * cleanup effect below (Object3D.clone() shares geometry with drei's cached
+ * source; disposing it would tear down the loader cache's GPU buffers).
+ */
+export function disposePreparedMaterials(parts: GltfParts): void {
+  const seenMaterials = new Set<THREE.Material>();
+  parts.root.traverse((obj: THREE.Object3D) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      if (m && !seenMaterials.has(m)) {
+        seenMaterials.add(m);
+        m.dispose();
+      }
+    }
+  });
+}
+
+/**
+ * Audit 3.3 (Wave 52): the distant-view LOD. Mounted only after a successful
+ * HEAD probe of the LOD1 asset (see GltfSatellite), and wrapped in its own
+ * boundary + Suspense there, so a missing/corrupt LOD1 degrades to LOD0-only
+ * — never to a blank canvas. Prepares a clone of its own with the same
+ * material pipeline as LOD0 and toggles its visibility by camera distance.
+ */
+const GltfLod1Layer: React.FC = () => {
+  const { scene } = useGLTF(GLB_LOD1_URL);
+  const prepared = useMemo<GltfParts>(() => prepareGltfScene(scene), [scene]);
+  const layerRef = useRef<THREE.Group>(null);
+  const worldPosScratch = useMemo(() => new THREE.Vector3(), []);
+
+  useEffect(() => () => disposePreparedMaterials(prepared), [prepared]);
+
+  useFrame((state) => {
+    if (!layerRef.current) return;
+    // updateWorldMatrix: the group's matrix may be stale on its first frame
+    // (it mounts hidden), so compute the world position explicitly.
+    layerRef.current.updateWorldMatrix(false, false);
+    layerRef.current.getWorldPosition(worldPosScratch);
+    const dist = state.camera.position.distanceTo(worldPosScratch);
+    layerRef.current.visible = dist >= GLTF_LOD_SWAP_DISTANCE;
+  });
+
+  return (
+    <group ref={layerRef} visible={false}>
+      <primitive object={prepared.root} />
+    </group>
+  );
+};
 
 // AUDIT FIX: `showVectors` used to be accepted in the props type and then
 // silently dropped here — with the shipped GLB (the production path) the
@@ -193,6 +466,23 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   const dishPhaseRef = useRef(0);
   const xrayBoostRef = useRef(1);
 
+  // Audit 3.3: probe the LOD1 asset once — the swap machinery stays dormant
+  // (LOD0 always visible) until the file actually exists. The probe only
+  // ever flips false->true (asset appearing), so no flicker from re-probes.
+  const [lod1Available, setLod1Available] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    checkAssetAvailable(GLB_LOD1_URL).then((ok) => {
+      if (!cancelled) setLod1Available(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const lod0GroupRef = useRef<THREE.Group>(null);
+  const lodDistanceScratch = useMemo(() => new THREE.Vector3(), []);
+
   useEffect(() => {
     return useTelemetryStore.subscribe((snap) => {
       const xray = selectXray(snap);
@@ -207,134 +497,12 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   const isThermal = shadingMode === 'thermal';
   const wireframe = shadingMode === 'wireframe';
 
-  const prepared = useMemo<GltfParts>(() => {
-    const root = scene.clone(true);
-    const parts: GltfParts = {
-      root,
-      rw1Mesh: null,
-      rw2Mesh: null,
-      rw3Mesh: null,
-      rw4Mesh: null,
-      rw1Mat: null,
-      rw2Mat: null,
-      rw3Mat: null,
-      rw4Mat: null,
-      st1Mat: null,
-      st2Mat: null,
-      solarPort: null,
-      solarStarboard: null,
-      portPanelMats: [],
-      starboardPanelMats: [],
-      beaconMat: null,
-      busMat: null,
-      radiatorMat: null,
-      dishMesh: null,
-    };
-
-    // D-30: best (lowest) reflector rank seen so far. The reflector is chosen
-    // by preference rank, never by which candidate the traversal reached last.
-    let dishReflectorRank = Number.POSITIVE_INFINITY;
-
-    root.traverse((obj: THREE.Object3D) => {
-      const name = obj.name;
-
-      if (/SOLAR_ARRAY_PORT/i.test(name)) {
-        parts.solarPort = obj;
-      } else if (/SOLAR_ARRAY_STARBOARD/i.test(name)) {
-        parts.solarStarboard = obj;
-      } else {
-        const rank = dishReflectorNodeRank(name);
-        if (rank >= 0 && rank < dishReflectorRank) {
-          dishReflectorRank = rank;
-          parts.dishMesh = obj;
-        }
-      }
-
-      if (name === 'RW_1') parts.rw1Mesh = obj;
-      else if (name === 'RW_2') parts.rw2Mesh = obj;
-      else if (name === 'RW_3') parts.rw3Mesh = obj;
-      else if (name === 'RW_4') parts.rw4Mesh = obj;
-
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) return;
-
-      const apply = (mat: THREE.Material) => {
-        const m = mat.clone() as THREE.MeshStandardMaterial;
-        const matName = m.name.toUpperCase();
-        if (matName.startsWith('MLI_GOLD')) {
-          m.map = getGoldMLITexture();
-          // "Make it real" pass: the GLB shipped with FLAT foil — the
-          // procedural model's wrinkled-Kapton normal map was never applied
-          // here. Tangent-space relief + IBL response is what turns the
-          // painted box into crinkled gold MLI under the sun.
-          m.normalMap = getMLINormalMap();
-          m.normalScale = new THREE.Vector2(0.85, 0.85);
-          m.envMapIntensity = 1.35;
-          // Kapton is a warm AMBER film, not a dark mirror: the Blender
-          // export's metalness 0.88 made the bus read dark olive against
-          // the (mostly black) space IBL. Dielectric-ish foil + a warm
-          // multiplier on the map restores the gold-leaf look.
-          m.metalness = 0.55;
-          m.roughness = 0.42;
-          m.color = new THREE.Color(0xffe9c4);
-          m.needsUpdate = true;
-        } else if (matName.startsWith('MLI_SILVER')) {
-          m.map = getSilverMLITexture();
-          m.normalMap = getMLINormalMap();
-          m.normalScale = new THREE.Vector2(0.7, 0.7);
-          m.envMapIntensity = 1.5;
-          m.roughness = 0.26;
-        } else if (matName.startsWith('SOLAR_CELL')) {
-          m.map = getSolarCellTexture();
-          // Glossy coverglass: strong IBL glint, low roughness.
-          m.envMapIntensity = 1.15;
-          m.roughness = 0.18;
-        } else if (matName.startsWith('DARK_CARBON')) {
-          m.map = getCarbonFiberTexture();
-          m.envMapIntensity = 0.8;
-        } else if (matName.startsWith('DISH_MESH')) {
-          // Bare aluminium dish picks up the space IBL — subtle but it is
-          // what separates "matte sticker" from "hardware in vacuum".
-          m.envMapIntensity = 1.2;
-        }
-
-        if (m.map) {
-          m.color = new THREE.Color(COLOR_HEX_WHITE);
-          m.needsUpdate = true;
-        }
-        return m;
-      };
-
-      if (Array.isArray(mesh.material)) {
-        mesh.material = mesh.material.map(apply);
-      } else if (mesh.material) {
-        mesh.material = apply(mesh.material);
-      }
-
-      const activeMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
-
-      if (name === 'BUS') parts.busMat = activeMat;
-      else if (name === 'RADIATOR') parts.radiatorMat = activeMat;
-      else if (name === 'RW_1') parts.rw1Mat = activeMat;
-      else if (name === 'RW_2') parts.rw2Mat = activeMat;
-      else if (name === 'RW_3') parts.rw3Mat = activeMat;
-      else if (name === 'RW_4') parts.rw4Mat = activeMat;
-      else if (/ST_1_LENS/i.test(name) || name === 'ST_1') parts.st1Mat = activeMat;
-      else if (/ST_2_LENS/i.test(name) || name === 'ST_2') parts.st2Mat = activeMat;
-      else if (/PANEL_PORT_[123]$/i.test(name)) parts.portPanelMats.push(activeMat);
-      else if (/PANEL_STARBOARD_[123]$/i.test(name)) parts.starboardPanelMats.push(activeMat);
-      else if (/LED_BEACON/i.test(name)) parts.beaconMat = activeMat;
-
-      mesh.castShadow = false;
-    });
-
-    return parts;
-    // A16-H2 fix: the memo must NOT depend on `wireframe`. Re-cloning the
-    // whole GLTF scene (materials + node discovery) on every wireframe
-    // toggle leaked every previous clone's materials — the old clones were
-    // never disposed. Wireframe is now applied imperatively over the stable
-    // clone set in the effect below.
-  }, [scene]);
+  const prepared = useMemo<GltfParts>(() => prepareGltfScene(scene), [scene]);
+  // A16-H2 fix: the memo must NOT depend on `wireframe`. Re-cloning the
+  // whole GLTF scene (materials + node discovery) on every wireframe
+  // toggle leaked every previous clone's materials — the old clones were
+  // never disposed. Wireframe is now applied imperatively over the stable
+  // clone set in the effect below.
 
   // A16-H2: wireframe is a per-material flag — toggle it on the stable clone
   // set instead of rebuilding the set.
@@ -364,23 +532,10 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   // remount; blank twin if two viewers ever coexist). Geometries belong to
   // the loader cache — this component must not touch them.
   useEffect(() => {
-    return () => {
-      const seenMaterials = new Set<THREE.Material>();
-      prepared.root.traverse((obj: THREE.Object3D) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
-          if (m && !seenMaterials.has(m)) {
-            seenMaterials.add(m);
-            m.dispose();
-          }
-        }
-      });
-    };
+    return () => disposePreparedMaterials(prepared);
   }, [prepared]);
 
-  useFrame((_state, delta) => {
+  useFrame((state, delta) => {
     // BUG-01 fix: read the live store ref directly. The per-frame sync line
     // (`if (liveStateRef) stateRef.current = ...`) wrote a ref outside an
     // event/effect — that write is now a READ of the single source of truth.
@@ -412,16 +567,21 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       if (prepared.solarStarboard) prepared.solarStarboard.rotation.y = Math.PI - sunRad;
     }
 
-    // 4. Solar panel power ramp
+    // 4. Solar panel power ramp — audit 4.3: in the Earth's umbra the wings
+    // see no sun. The engine's `inEclipse` (types/satellite.ts, written each
+    // tick by physicsEngine.ts) is the same eclipse truth the scene's
+    // geometric umbra agrees with. `computeWingPower` kills the emissive and
+    // shifts the albedo to a cool earthshine blue while occluded.
+    const inEclipse = s.inEclipse === true;
     const portWing = s.solarArrays.find(w => w.panel === 'Port');
     const stbdWing = s.solarArrays.find(w => w.panel === 'Starboard');
     const applyWingPower = (mats: THREE.MeshStandardMaterial[], watts: number | undefined) => {
       if (!mats.length || watts === undefined) return;
-      const t = THREE.MathUtils.clamp((watts - SOLAR_POWER_LOW_W) / (SOLAR_POWER_HIGH_W - SOLAR_POWER_LOW_W), 0, 1);
-      const intensity = SOLAR_POWER_BASE_INTENSITY * t * xrayBoostRef.current;
+      const visual = computeWingPower(watts, inEclipse, xrayBoostRef.current);
       for (const m of mats) {
-        m.emissiveIntensity = intensity;
-        m.emissive.setHex(t > 0 ? COLOR_SOLAR_PANEL_EMISSIVE : COLOR_HEX_BLACK);
+        m.emissiveIntensity = visual.intensity;
+        m.emissive.setHex(visual.emissiveHex);
+        m.color.setHex(visual.albedoHex);
       }
     };
     applyWingPower(prepared.portPanelMats, portWing?.powerWatts);
@@ -559,11 +719,32 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
         prepared.rw2Mat.emissiveIntensity = 0.45;
       }
     }
+
+    // 10. Audit 3.3: distance-based LOD swap. LOD0 hides only when the LOD1
+    //     asset actually exists AND this camera is at/over the swap distance;
+    //     GltfLod1Layer toggles its own visibility with the same threshold.
+    if (lod0GroupRef.current && groupRef.current) {
+      groupRef.current.updateWorldMatrix(false, false);
+      groupRef.current.getWorldPosition(lodDistanceScratch);
+      const dist = state.camera.position.distanceTo(lodDistanceScratch);
+      lod0GroupRef.current.visible = !lod1Available || dist < GLTF_LOD_SWAP_DISTANCE;
+    }
   });
 
   return (
     <group ref={groupRef} onClick={(e) => { e.stopPropagation(); onSelect('Satellite'); }}>
-      <primitive object={prepared.root} />
+      <group ref={lod0GroupRef}>
+        <primitive object={prepared.root} />
+      </group>
+      {lod1Available && (
+        <GltfLoadBoundary fallback={null}>
+          {/* Inner Suspense: a LOD1 (re)load suspends ONLY this layer — the
+              already-resolved LOD0 above keeps rendering. */}
+          <Suspense fallback={null}>
+            <GltfLod1Layer />
+          </Suspense>
+        </GltfLoadBoundary>
+      )}
       {/* Guidance arrows + body axes — the shared component the GLB path
           used to omit entirely (the dead-toggle bug). Sits inside the
           attitude group so the arrows ride the same rotation as the model. */}
@@ -575,7 +756,7 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
 /**
  * A16-L6 fix: GLB-load failures used to bubble all the way to the
  * viewer-wide ErrorBoundary (killing the whole 3D twin) whenever
- * `checkGlbAvailable`'s HEAD probe lied about — or raced — the actual
+ * `checkAssetAvailable`'s HEAD probe lied about — or raced — the actual
  * parse. This narrow boundary sits ABOVE the Suspense so it also catches
  * `useGLTF` promise rejections, logs at info level, and falls back to the
  * procedural model instead of the blank-canvas boundary state.
@@ -603,7 +784,7 @@ export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (pr
   const [glbOk, setGlbOk] = useState<boolean | null>(null);
   useEffect(() => {
     let cancelled = false;
-    checkGlbAvailable().then((ok) => {
+    checkAssetAvailable(GLB_URL).then((ok) => {
       if (!cancelled) setGlbOk(ok);
     });
     return () => {
