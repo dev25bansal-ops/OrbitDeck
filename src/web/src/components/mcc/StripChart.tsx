@@ -63,9 +63,9 @@ export interface StripChartProps {
 /* Canvas can't read Tailwind tokens, so the MCC palette is mirrored here.
  * Keep in sync with the @theme block in index.css (M01). */
 const C = {
-  void: '#05070d',
-  line: '#1e2a3a',
-  gridText: '#64748b',
+  void: '#0b1220',
+  line: '#2e4568',
+  gridText: '#9fb1c8',
   trace: '#22d3ee',
   nominal: '#22c55e',
   caution: 'rgba(245, 158, 11, 0.12)',

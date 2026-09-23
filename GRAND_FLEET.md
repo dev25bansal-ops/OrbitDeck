@@ -1393,6 +1393,28 @@ Progress: 62/200 dispatched (HISTORICAL wave snapshot — see header note) → W
   renderer `session closed` in a full run after ~5 h of suites on this 16 GB
   machine; passes in isolation (18.9 s) and inside the final full run.
 
+## Wave 49 (lead-run, 2026-09-23) — user-directed redesign: the near-black void becomes a visible navy console
+
+- **The read first (the user's standing "nothing should be left" rule):** an exhaustive
+  read-only inventory of all of `src/web` — 309 tracked files / 157,182 lines, reconciled
+  against `git ls-files` with 0 untracked and only the standard build/artifact dirs excluded —
+  plus pixel-sampled before-screenshots of all four views. Evidence of the complaint: every
+  view's top colors were `#010102`-class near-black; the theme was `--color-mcc-void: #030711`.
+- **The retint (chosen direction: tinted dark, token-level):** `index.css`'s surface ramp
+  moved to a visible navy hierarchy — void `#030711 → #0b1220`, panel `#0a1220 → #13233c`,
+  panel2 `#142032 → #1c3152`, line `#1f2d42 → #2e4568`, dim text brightened `#7285a1 → #9fb1c8`.
+  Flight-rule semantics (nominal/caution/critical/info/accent/crew) unchanged. The
+  `index.html` meta theme-color and the scrollbar rgba values follow the same ramp.
+- **The drift fix the inventory demanded:** the four canvases that had silently diverged from
+  the tokens (StripChart, TrendRecorder, ReactionWheelChart tooltip/grid/tool-area,
+  OrbitGroundTrackMap ocean/grid/stations) were aligned to the new ramp so embedded charts no
+  longer sit darker than their panels; the leftover `bg-slate-950` 3D fallback now uses
+  `bg-mcc-void`. The 3D scene's own space-sky palette (`tuning.ts`) stays untouched - it is a
+  light source, not a surface - recorded here as deliberate.
+- **Measured, not asserted:** pixel sampling before/after gives mcc view top colors
+  `0A1220/030711 → 13233C/0B1220` with the new `1C3152/2E4568` tones visible, average RGB
+  `15,23,37 → 24,38,61`. Gates: see the Wave 49 entry in the Gates log.
+
 ## Wave 48 (lead-run, 2026-09-22) — the last named gap closes: e2e status is in health.json
 
 - `generate_health.cjs` now reads Playwright's own `test-results/.last-run.json` and records
@@ -1430,3 +1452,18 @@ code, test, or manifest file changed.
   gates — no code, unit-test, manifest, or app file changed; only
   `tools/generate_health.cjs` (leaf tooling exercised directly) plus the two
   registers and `health.json` were touched.
+- Wave 49 (2026-09-23, lead-run, user-directed redesign: navy retint): app
+  `tsc -b` exit 0 · tests `tsc --noEmit -p tsconfig.tests.json` exit 0 ·
+  `npm run lint` exit 0, **0 errors / 98 warnings** (unchanged) · web serial
+  coverage+json run exit 0 **104 files / 1,894 tests** (unchanged — no test or
+  behaviour change; coverage lines 69.76 / branches 60.69 hold) · `npm run
+  build` exit 0 (14.15 s; entry chunk unchanged) · **full e2e 17/17, playwright
+  exit 0** with the perf budget ASSERTED in-suite (fps 11.4, p95 184.8 < 200).
+  Retint evidence, both directions pixel-sampled at 5 px stride: mcc view top
+  colors `0A1220/030711` (average RGB 15,23,37) BEFORE vs `13233C/0B1220` with
+  `1C3152/2E4568` tones (average RGB 24,38,61) AFTER; groundtrack average
+  16,26,39 → 25,40,63. `generate_health.cjs --write`/`--check` exit 0 · validator
+  trio exit 0/0/0. No server files, no unit-test files, no measured quantities
+  changed — the only files are the 7 touched surfaces plus the board/policy docs.
+  Also verified by grep: zero occurrences left of the old canvas trio
+  (`05070d`/`0b1018`/`1e2a3a`/`131c2a`) in application source.

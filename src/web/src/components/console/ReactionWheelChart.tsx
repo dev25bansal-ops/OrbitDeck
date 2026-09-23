@@ -30,8 +30,8 @@ interface ReactionWheelChartProps {
 export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history }) => {
   // A07 MAJOR-6: dark MCC conversion. The chart used to render a light-theme
   // island (bg-white / slate text / #e2e8f0 grid) inside the dark console.
-  // Surfaces now use the mcc tokens (panel #0b1018, line #1e2a3a, panel2
-  // #131c2a); the recharts API, series colors, names and layout are
+  // Surfaces now use the mcc tokens (panel #0b1220, line #2e4568, panel2
+  // #1c3152); the recharts API, series colors, names and layout are
   // otherwise untouched.
   return (
     <div className="bg-mcc-panel p-3 rounded-xl border border-mcc-line shadow-sm">
@@ -45,10 +45,10 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
       <div className="h-44 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={history}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#1e2a3a" />
-            <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 10 }} />
-            <YAxis domain={[0, 1.2]} stroke="#64748b" tick={{ fontSize: 10 }} />
-            <Tooltip contentStyle={{ backgroundColor: '#0b1018', borderColor: '#1e2a3a', color: '#cfe3f5', fontSize: '11px', borderRadius: '8px', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.4)' }} />
+            <CartesianGrid strokeDasharray="3 3" stroke="#2e4568" />
+            <XAxis dataKey="time" stroke="#9fb1c8" tick={{ fontSize: 10 }} />
+            <YAxis domain={[0, 1.2]} stroke="#9fb1c8" tick={{ fontSize: 10 }} />
+            <Tooltip contentStyle={{ backgroundColor: '#13233c', borderColor: '#2e4568', color: '#cfe3f5', fontSize: '11px', borderRadius: '8px', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.4)' }} />
             <Line type="monotone" dataKey="rw1_amps" stroke="#059669" strokeWidth={2} dot={false} name="RW-1 (Nominal)" />
             <Line type="monotone" dataKey="rw2_amps" stroke="#dc2626" strokeWidth={2.5} dot={false} name="RW-2 (Fault)" />
             <Line type="monotone" dataKey="rw3_amps" stroke="#0284c7" strokeWidth={2} dot={false} name="RW-3 (Nominal)" />
@@ -60,7 +60,7 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
               height={22}
               travellerWidth={8}
               stroke="#0284c7"
-              fill="#131c2a"
+              fill="#1c3152"
               tickFormatter={() => ''}
             />
           </LineChart>

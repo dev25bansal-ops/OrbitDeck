@@ -2,16 +2,20 @@
 
 /* M01 — MCC (mission-control-center) dark theme token layer.
    Tailwind v4 @theme: each --color-mcc-* token generates the matching
-   utility classes (bg-mcc-void, text-mcc-text, border-mcc-line, …). */
+   utility classes (bg-mcc-void, text-mcc-text, border-mcc-line, …).
+   W49 retint: the old near-black family (#030711-class) read as a flat void on
+   screen (pixel-sampled: top colors #010102/#000000 across every view), so the
+   surface ramp moved up to a visible dark navy with clearly distinct elevation
+   tones. Flight-rule semantics (nominal/caution/critical/info) are unchanged. */
 @theme {
-  /* ── surfaces: blue-black console void → panel hierarchy ── */
-  --color-mcc-void: #030711;
-  --color-mcc-panel: #0a1220;
-  --color-mcc-panel2: #142032;
-  --color-mcc-line: #1f2d42;
+  /* ── surfaces: navy console void → elevated panel hierarchy ── */
+  --color-mcc-void: #0b1220;
+  --color-mcc-panel: #13233c;
+  --color-mcc-panel2: #1c3152;
+  --color-mcc-line: #2e4568;
   /* ── text: near-white hierarchy on dim slate-blue ── */
-  --color-mcc-text: #e2ecf7;
-  --color-mcc-dim: #7285a1;
+  --color-mcc-text: #eaf2fc;
+  --color-mcc-dim: #9fb1c8;
   /* ── flight-rule semantics: nominal/caution/critical + comms cyan ── */
   --color-mcc-nominal: #2ee06e;
   --color-mcc-caution: #fbbf24;
@@ -45,14 +49,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(5, 7, 13, 0.9);
+  background: rgba(11, 18, 32, 0.9);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(30, 42, 58, 0.9);
+  background: rgba(46, 69, 104, 0.9);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 1);
+  background: rgba(159, 177, 200, 1);
 }
 
 /* MCC console primitives */

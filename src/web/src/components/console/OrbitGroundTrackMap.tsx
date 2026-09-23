@@ -154,24 +154,24 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
         <svg viewBox="0 0 100 60" className="w-full h-full border border-mcc-line rounded-lg bg-mcc-void shadow-inner">
           {/* Latitude & Longitude Grid Lines */}
           {[10, 20, 30, 40, 50].map(y => (
-            <line key={`lat-${y}`} x1="0" y1={y} x2="100" y2={y} stroke="#1e2a3a" strokeWidth="0.3" strokeDasharray="1 1" />
+            <line key={`lat-${y}`} x1="0" y1={y} x2="100" y2={y} stroke="#2e4568" strokeWidth="0.3" strokeDasharray="1 1" />
           ))}
           {[16.6, 33.3, 50, 66.6, 83.3].map(x => (
-            <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="60" stroke="#1e2a3a" strokeWidth="0.3" strokeDasharray="1 1" />
+            <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="60" stroke="#2e4568" strokeWidth="0.3" strokeDasharray="1 1" />
           ))}
 
           {/* Continents Outline */}
           <path
             d="M 12 18 Q 18 12 25 15 Q 32 20 28 32 Q 22 42 16 30 Z"
-            fill="#0b1018"
-            stroke="#1e2a3a"
+            fill="#0b1220"
+            stroke="#2e4568"
             strokeWidth="0.4"
           />
           {/* Eurasia + Africa */}
           <path
             d="M 45 10 Q 60 8 75 14 Q 85 22 75 35 Q 65 30 55 25 Q 48 38 46 22 Z"
-            fill="#0b1018"
-            stroke="#1e2a3a"
+            fill="#0b1220"
+            stroke="#2e4568"
             strokeWidth="0.4"
           />
           {/* India Subcontinent Focus */}
@@ -184,8 +184,8 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
           {/* Australia */}
           <path
             d="M 78 40 Q 86 42 85 49 Q 80 52 75 46 Z"
-            fill="#0b1018"
-            stroke="#1e2a3a"
+            fill="#0b1220"
+            stroke="#2e4568"
             strokeWidth="0.4"
           />
 
@@ -215,7 +215,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   cy={gy}
                   r="6"
                   fill={gs.isInPass ? 'rgba(34, 211, 238, 0.15)' : 'rgba(100, 116, 139, 0.15)'}
-                  stroke={gs.isInPass ? '#22d3ee' : '#64748b'}
+                  stroke={gs.isInPass ? '#22d3ee' : '#9fb1c8'}
                   strokeWidth="0.3"
                 />
                 {/* Center Pin */}
@@ -223,7 +223,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   cx={gx}
                   cy={gy}
                   r="1.0"
-                  fill={gs.isInPass ? '#22d3ee' : '#64748b'}
+                  fill={gs.isInPass ? '#22d3ee' : '#9fb1c8'}
                 />
                 <text
                   x={gx + 1.3}

@@ -52,7 +52,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
         {viewMode === '3d' ? (
           <React.Suspense
             fallback={
-              <div className="w-full h-full bg-slate-950 border border-slate-300 rounded-xl flex items-center justify-center font-mono text-xs text-sky-400 animate-pulse">
+              <div className="w-full h-full bg-mcc-void border border-slate-300 rounded-xl flex items-center justify-center font-mono text-xs text-sky-400 animate-pulse">
                 Initializing 3D Digital Twin…
               </div>
             }
