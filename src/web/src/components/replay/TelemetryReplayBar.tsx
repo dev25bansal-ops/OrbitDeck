@@ -173,8 +173,12 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
         {/* A07 MINOR-2: the T+ label shows the PLAYHEAD position (what the
             operator is looking at), not the buffer length; MINOR-3:
             slate-400 for the 10px label contrast. */}
-        <span className="text-[10px] text-slate-400 font-semibold shrink-0">
-          T+{Math.max(0, playheadIndex).toString().padStart(2, '0')}s
+        {/* W50: "T+" here once lied — this number is the BUFFER FRAME INDEX
+            (1 snapshot = 1 s), not the MET the header chip shows. Label it
+            what it is so the header MET and this readout can never again
+            read as one clock contradicting the other. */}
+        <span className="text-[10px] text-slate-400 font-semibold shrink-0" title="Replay buffer frame (1 frame = 1 s snapshot)">
+          BUF #{Math.max(0, playheadIndex).toString().padStart(3, '0')}
         </span>
 
         <div className="relative flex-1 flex items-center">

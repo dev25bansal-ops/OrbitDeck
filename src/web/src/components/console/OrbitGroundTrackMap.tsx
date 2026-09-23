@@ -160,18 +160,20 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
             <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="60" stroke="#2e4568" strokeWidth="0.3" strokeDasharray="1 1" />
           ))}
 
-          {/* Continents Outline */}
+          {/* Continents Outline — W50: land fill was #0b1220, identical to the
+              ocean void, so the map read as bare line-art. Panel tone + a
+              brighter stroke gives real land/ocean separation. */}
           <path
             d="M 12 18 Q 18 12 25 15 Q 32 20 28 32 Q 22 42 16 30 Z"
-            fill="#0b1220"
-            stroke="#2e4568"
+            fill="#1c3152"
+            stroke="#3d5a85"
             strokeWidth="0.4"
           />
           {/* Eurasia + Africa */}
           <path
             d="M 45 10 Q 60 8 75 14 Q 85 22 75 35 Q 65 30 55 25 Q 48 38 46 22 Z"
-            fill="#0b1220"
-            stroke="#2e4568"
+            fill="#1c3152"
+            stroke="#3d5a85"
             strokeWidth="0.4"
           />
           {/* India Subcontinent Focus */}
@@ -184,8 +186,8 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
           {/* Australia */}
           <path
             d="M 78 40 Q 86 42 85 49 Q 80 52 75 46 Z"
-            fill="#0b1220"
-            stroke="#2e4568"
+            fill="#1c3152"
+            stroke="#3d5a85"
             strokeWidth="0.4"
           />
 
@@ -226,12 +228,19 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   fill={gs.isInPass ? '#22d3ee' : '#9fb1c8'}
                 />
                 <text
-                  x={gx + 1.3}
-                  y={gy + 0.5}
-                  fill="#cfe3f5"
+                  x={gx + 1.6}
+                  y={gy - 1.2}
+                  fill="#eaf2fc"
                   fontSize="2"
                   fontWeight="bold"
                   fontFamily="monospace"
+                  /* W50: labels used to collide with the footprint ring and
+                     with neighbouring stations; paint-order halo keeps them
+                     legible over any layer underneath. */
+                  stroke="#0b1220"
+                  strokeWidth="0.7"
+                  paintOrder="stroke"
+                  strokeLinejoin="round"
                 >
                   {gs.name.split(' ')[0]}
                 </text>

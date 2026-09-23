@@ -395,7 +395,7 @@ export interface KpOverlayInfo {
   tintFill: string;
 }
 
-/** Readings older than this are presented as UNKNOWN / "Kp data stale". */
+/** Readings older than this are presented as UNKNOWN / "Kp · OFFLINE". */
 export const KP_STALE_MS = 30 * 60 * 1000;
 
 /** Effective band for display: a stale reading demotes to UNKNOWN. */
@@ -420,7 +420,7 @@ export function kpEffectiveBand(reading: KpReading, nowMs?: number): {
 /**
  * Compose the full overlay state from a raw reading. Stale or missing data
  * is demoted to UNKNOWN: the numeric value is withheld (valueLabel null) and
- * the caller is expected to show "Kp data stale" / "Kp — NO DATA" instead.
+ * the caller is expected to show "Kp · OFFLINE" / "Kp · NO DATA" instead.
  */
 export function kpOverlayInfo(reading: KpReading, nowMs?: number): KpOverlayInfo {
   const eff = kpEffectiveBand(reading, nowMs);

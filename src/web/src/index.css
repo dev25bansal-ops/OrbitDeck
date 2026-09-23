@@ -88,6 +88,16 @@
   color: var(--color-mcc-text);
 }
 
+/* W50: header tool rail — thin scroll affordance, never a visible bar. The
+   overflow container must still be reachable (focus-within + shift-wheel). */
+.mcc-hscroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.mcc-hscroll::-webkit-scrollbar {
+  display: none;
+}
+
 @keyframes pulse-glow {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.6; transform: scale(1.05); }

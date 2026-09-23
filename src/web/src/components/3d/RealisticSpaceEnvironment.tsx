@@ -28,6 +28,7 @@ import {
   COLOR_SKY_BLUE,
   COLOR_OCEAN_BLUE,
   COLOR_DEEP_BLUE,
+  COLOR_DEEP_SPACE_BG,
 } from './tuning';
 
 /**
@@ -392,6 +393,18 @@ export default function RealisticSpaceEnvironment({
   // this component no longer mutates `scene.environment` from render scope.
   // The map itself is not consumed here — the hook attaches it to the scene.
   useSpaceEnvironmentMap(iblEnabled);
+
+  // W50: deep-space background lift. The canvas cleared to pure WebGL black
+  // (alpha:false, no clear colour) which clashed with the navy MCC surfaces
+  // around it; one imperative clear-colour set on mount, restored on unmount.
+  const { gl: bgGl } = useThree();
+  useEffect(() => {
+    const prev = bgGl.getClearColor(new THREE.Color());
+    bgGl.setClearColor(new THREE.Color(COLOR_DEEP_SPACE_BG));
+    return () => {
+      bgGl.setClearColor(prev);
+    };
+  }, [bgGl]);
 
   /**
    * LIVE SUN & GEOGRAPHY (the "make it real" pass).

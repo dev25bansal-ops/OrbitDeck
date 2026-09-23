@@ -18,7 +18,7 @@
  * C09 — Kp storm-watch overlay: a corner badge (band + Kp value + data age)
  * plus a subtle full-wall tint whose opacity scales with the NOAA storm band.
  * Staleness honesty: data older than 30 min (or missing timestamps) renders as
- * UNKNOWN with "Kp data stale" / "Kp — NO DATA" — never a stale value shown
+ * UNKNOWN with "Kp · OFFLINE" / "Kp · NO DATA" — never a stale value shown
  * as if live. The tint sits just above the ocean/coastline layers and below
  * every interactive layer (footprint/track/stations/subsat), so it can never
  * obscure them.
@@ -162,12 +162,14 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
     () => (kpReading !== undefined ? kpOverlayInfo(kpReading, nowMs) : null),
     [kpReading, nowMs],
   );
-  // Badge status line: honest about missing vs stale vs live data.
+  // Badge status line: honest about missing vs stale vs live data. W50: a
+  // bare "Kp data stale · 11h" read as a broken app on a demo screen — the
+  // wording now leads with a deliberate state word (LIVE / OFFLINE / NO DATA).
   const kpStatus = useMemo(() => {
     if (!kpInfo) return null;
-    if (kpInfo.noData) return 'Kp — NO DATA';
+    if (kpInfo.noData) return 'Kp · NO DATA';
     if (kpInfo.stale) {
-      return kpInfo.ageLabel ? `Kp data stale · ${kpInfo.ageLabel}` : 'Kp data stale';
+      return kpInfo.ageLabel ? `Kp · OFFLINE — last fix ${kpInfo.ageLabel} ago` : 'Kp · OFFLINE';
     }
     const val = kpInfo.valueLabel ?? '—';
     return kpInfo.ageLabel ? `Kp ${val} · ${kpInfo.ageLabel}` : `Kp ${val}`;
@@ -365,7 +367,20 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
                   : 'border-mcc-line bg-mcc-panel/85 text-mcc-nominal'
           } ${compact ? '' : 'text-[10px]'}`}
         >
-          <span data-testid="kp-band-label">{kpInfo.label}</span>
+          <span data-testid="kp-band-label" className="flex items-center gap-1">
+            {/* W50: availability dot — amber for stale/offline, red for no
+                data, green for a live reading. Colour alone never carries the
+                state (the status line says it in words too). */}
+            <span
+              aria-hidden
+              className={`inline-block w-1.5 h-1.5 rounded-full ${
+                kpInfo.stale || kpInfo.noData
+                  ? kpInfo.noData ? 'bg-mcc-critical' : 'bg-mcc-caution'
+                  : 'bg-mcc-nominal'
+              } ${!kpInfo.stale && !kpInfo.noData ? 'animate-pulse' : ''}`}
+            />
+            {kpInfo.label}
+          </span>
           {kpStatus && <span data-testid="kp-status-line" className="opacity-80">{kpStatus}</span>}
         </div>
       )}

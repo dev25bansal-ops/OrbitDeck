@@ -1467,3 +1467,62 @@ code, test, or manifest file changed.
   changed — the only files are the 7 touched surfaces plus the board/policy docs.
   Also verified by grep: zero occurrences left of the old canvas trio
   (`05070d`/`0b1018`/`1e2a3a`/`131c2a`) in application source.
+
+## Wave 50 (lead-run, 2026-09-23) — user-commissioned UX pass: the five demo-blockers
+
+- **The commission:** after the honest screenshot review, the user quoted all five
+  weaknesses back and said "i want you to work on all of them": (1) the header
+  MET vs bottom-bar "T+275s" contradiction, (2) header nav clipping at
+  1366×768, (3) ground-track land/ocean contrast + colliding station labels,
+  (4) "Kp data stale · 11h" reading as broken, (5) the 3D scene's near-black
+  space clashing with the navy theme.
+- **F1 (clock) — the diagnosis changed the fix.** The bottom bar's "T+" was
+  NEVER mission time: `TelemetryReplayBar.tsx` renders the replay BUFFER FRAME
+  INDEX (`T+{playheadIndex}s`, 1 frame = 1 s snapshot) while the header chip
+  shows the real M02 mission clock ("MET —" pre-countdown). Two different
+  quantities wearing one label. The honest fix was a relabel, not a fake MET:
+  the readout now reads `BUF #003` (3-digit, tooltip explains 1 frame = 1 s).
+  Grepped `T+{` across src/: only this one instance mislabeled a frame index.
+- **F2 (header clipping):** the right tool cluster keeps `overflow-x-auto`
+  but the silent cut is now signalled — right-edge fade (`from-mcc-panel`)
+  plus a hidden-scrollbar helper `.mcc-hscroll` (index.css). Verified live at
+  1366×768: all pills incl. the last (NASA ML) fully visible.
+- **F3 (ground-track contrast):** `OrbitGroundTrackMap.tsx` land fills were
+  `#0b1220` — byte-identical to the ocean void, so the map was bare line-art.
+  Land now `#1c3152` (panel2 tone) with `#3d5a85` strokes; station labels get
+  a `paint-order: stroke` navy halo and moved above the pin (was overlapping
+  the footprint ring).
+- **F4 (Kp badge):** wording leads with the state word now — `Kp · OFFLINE —
+  last fix 9h ago` (was "Kp data stale · 11h"), `Kp · NO DATA` (was "Kp — NO
+  DATA"), plus an availability dot (amber stale / red no-data / pulsing green
+  live) — colour never carries the state alone. Verified live via
+  `[data-testid="kp-status-line"]` in the MCC map tile: exact rendered text
+  captured. Docstring/comment mentions in `groundWallMath.ts` updated to match.
+- **F5 (3D sky):** the WebGL canvas cleared to pure black (`alpha:false`, no
+  clear colour). New `tuning.ts` constant `COLOR_DEEP_SPACE_BG = 0x060d1c` —
+  same hue family as `--color-mcc-void` (#0b1220) but darker, so space still
+  reads as space — set imperatively on mount with restore-on-unmount in
+  `RealisticSpaceEnvironment.tsx`. EXACT pixel proof (Wave 49 lesson: no /16
+  binning): canvas corner at (150,150) = R6 G13 B28 = 0x060d1c precisely.
+- **Gates:** app `tsc -b` exit 0 · tests `tsc --noEmit -p tsconfig.tests.json`
+  exit 0 · `npm run lint` exit 0, **0 errors / 98 warnings (unchanged)** · web
+  serial coverage+json run exit 0 **104 files / 1,894 tests, 0 failed** ·
+  `npm run build` exit 0 · **full e2e 17/17, playwright exit 0** (1.2 m).
+  Server gates SKIPPED and why: `git status` shows only `src/web/**` +
+  `docs/continuous-build/health.json` — no server file changed.
+  `generate_health.cjs --write`/`--check` exit 0 · validator trio
+  inventory/`--self-test`/`--facts` exit 0. No unit-test file was touched, so
+  no test-diff justification is owed; the e2e suite exercised every touched
+  surface (groundtrack/mcc/wall/3d/replay views all covered by the 17 specs).
+- **Evidence:** `outputs/w50-shots/` — groundtrack.png (land fills + haloed
+  labels + BUF #003 visible at 1366×768), mcc-map.png, 3d-twin.png (navy-lifted
+  space), video-wall.png, kp-badge.png (the OFFLINE badge crop). Scratch
+  screenshot harnesses deleted after use; only the PNGs and this board entry
+  record the wave.
+- **Honest residuals:** (a) the MCC workspace's own mission-clock panel still
+  shows `T+000:00:00` pre-countdown — that is the REAL clock's correct
+  pre-launch state, no longer contradicted by anything; (b) station label
+  overlap is mitigated by halo + reposition, but two stations within ~4 map
+  units (Svalbard/ESOC region) can still nearly touch — acceptable at demo
+  scale; (c) ~20 modals keep the hardcoded light "paper" tier (known, recorded
+  in Wave 49 — untouched here by design).

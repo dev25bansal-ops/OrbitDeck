@@ -197,66 +197,72 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
 
       {/* Right cluster: min-w-0 + overflow-x-auto — at very narrow widths the
           tools scroll horizontally instead of stacking buttons into two
-          lines (the inner groups are shrink-0 so they never wrap). */}
-      <div className="flex items-center space-x-2 min-w-0 overflow-x-auto">
-        <SessionExpiryChip />
-        <div className="bg-mcc-void rounded-lg p-0.5 border border-mcc-line flex items-center shadow-sm shrink-0">
-          <button
-            onClick={() => setViewMode('3d')}
-            aria-label="Switch to 3D digital twin view"
-            aria-pressed={viewMode === '3d'}
-            className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === '3d' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
-          >
-            <Layers className="w-3 h-3" />
-            <span>3D Twin</span>
+          lines (the inner groups are shrink-0 so they never wrap). W50: the
+          bare overflow used to silently cut the last pill mid-glyph; a right
+          edge-fade now signals "more tools to the right" and the container
+          stays keyboard-scrollable (shift+wheel). */}
+      <div className="relative min-w-0 shrink">
+        <div className="flex items-center space-x-2 min-w-0 overflow-x-auto mcc-hscroll">
+          <SessionExpiryChip />
+          <div className="bg-mcc-void rounded-lg p-0.5 border border-mcc-line flex items-center shadow-sm shrink-0">
+            <button
+              onClick={() => setViewMode('3d')}
+              aria-label="Switch to 3D digital twin view"
+              aria-pressed={viewMode === '3d'}
+              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === '3d' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+            >
+              <Layers className="w-3 h-3" />
+              <span>3D Twin</span>
+            </button>
+            <button
+              onClick={() => setViewMode('groundtrack')}
+              aria-label="Switch to ground-track map view"
+              aria-pressed={viewMode === 'groundtrack'}
+              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'groundtrack' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+            >
+              <Globe2 className="w-3 h-3" />
+              <span>Ground Track</span>
+            </button>
+            {/* M10: mission-control-center workspace + video-wall big-screen modes */}
+            <button
+              onClick={() => setViewMode('mcc')}
+              aria-label="Switch to MCC console workspace"
+              aria-pressed={viewMode === 'mcc'}
+              title="Mission Control Center — console positions, sequencer, poll, voice loop"
+              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'mcc' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+            >
+              <LayoutDashboard className="w-3 h-3" />
+              <span>MCC</span>
+            </button>
+            <button
+              onClick={() => setViewMode('wall')}
+              aria-label="Switch to video wall big-screen mode"
+              aria-pressed={viewMode === 'wall'}
+              title="Video wall — control-room big screen (clock, alarms, ground track, sequencer)"
+              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'wall' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+            >
+              <MonitorPlay className="w-3 h-3" />
+              <span>Wall</span>
+            </button>
+          </div>
+          {/* Registry-driven tool nav (architecture pass): label, icon, exact
+              classes and aria text for every trigger live in its modalRegistry
+              entry — adding a modal no longer touches this file. Group A sits
+              before the audio/voice controls, group B after them (the
+              historical visual order, preserved). */}
+          {NAV_GROUP_A.map((id) => (
+            <ModalNavButton key={id} def={getModalDef(id)} />
+          ))}
+          <button onClick={onToggleAudio} aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'} aria-pressed={isAudioMuted} className="p-1.5 bg-mcc-panel2 hover:bg-mcc-line text-mcc-dim hover:text-mcc-text rounded-lg border border-mcc-line transition shadow-sm shrink-0" title={isAudioMuted ? 'Unmute Audio Cues' : 'Mute Audio'}>
+            {!isAudioMuted ? <Volume2 className="w-3.5 h-3.5 text-mcc-info" /> : <VolumeX className="w-3.5 h-3.5 text-mcc-dim" />}
           </button>
-          <button
-            onClick={() => setViewMode('groundtrack')}
-            aria-label="Switch to ground-track map view"
-            aria-pressed={viewMode === 'groundtrack'}
-            className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'groundtrack' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
-          >
-            <Globe2 className="w-3 h-3" />
-            <span>Ground Track</span>
-          </button>
-          {/* M10: mission-control-center workspace + video-wall big-screen modes */}
-          <button
-            onClick={() => setViewMode('mcc')}
-            aria-label="Switch to MCC console workspace"
-            aria-pressed={viewMode === 'mcc'}
-            title="Mission Control Center — console positions, sequencer, poll, voice loop"
-            className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'mcc' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
-          >
-            <LayoutDashboard className="w-3 h-3" />
-            <span>MCC</span>
-          </button>
-          <button
-            onClick={() => setViewMode('wall')}
-            aria-label="Switch to video wall big-screen mode"
-            aria-pressed={viewMode === 'wall'}
-            title="Video wall — control-room big screen (clock, alarms, ground track, sequencer)"
-            className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'wall' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
-          >
-            <MonitorPlay className="w-3 h-3" />
-            <span>Wall</span>
-          </button>
+          {/* ADV-03: voice I/O — spoken alarm callouts toggle + push-to-talk uplink. */}
+          <VoiceIOButton />
+          {NAV_GROUP_B.map((id) => (
+            <ModalNavButton key={id} def={getModalDef(id)} />
+          ))}
         </div>
-        {/* Registry-driven tool nav (architecture pass): label, icon, exact
-            classes and aria text for every trigger live in its modalRegistry
-            entry — adding a modal no longer touches this file. Group A sits
-            before the audio/voice controls, group B after them (the
-            historical visual order, preserved). */}
-        {NAV_GROUP_A.map((id) => (
-          <ModalNavButton key={id} def={getModalDef(id)} />
-        ))}
-        <button onClick={onToggleAudio} aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'} aria-pressed={isAudioMuted} className="p-1.5 bg-mcc-panel2 hover:bg-mcc-line text-mcc-dim hover:text-mcc-text rounded-lg border border-mcc-line transition shadow-sm" title={isAudioMuted ? 'Unmute Audio Cues' : 'Mute Audio'}>
-          {!isAudioMuted ? <Volume2 className="w-3.5 h-3.5 text-mcc-info" /> : <VolumeX className="w-3.5 h-3.5 text-mcc-dim" />}
-        </button>
-        {/* ADV-03: voice I/O — spoken alarm callouts toggle + push-to-talk uplink. */}
-        <VoiceIOButton />
-        {NAV_GROUP_B.map((id) => (
-          <ModalNavButton key={id} def={getModalDef(id)} />
-        ))}
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-mcc-panel to-transparent" />
       </div>
     </header>
   );

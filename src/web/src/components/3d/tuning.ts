@@ -169,6 +169,11 @@ export const COLOR_SKY_BLUE = 0x38bdf8; // rotor idle glow, satellite cyan trim
 export const COLOR_OCEAN_BLUE = 0x0ea5e9; // atmosphere mid shell
 export const COLOR_DEEP_BLUE = 0x0284c7; // star-tracker lens base, ambient fill
 export const COLOR_NAVY_INDIGO = 0x1e3a8a; // solar-panel emissive at peak power
+// W50: deep-space background. The canvas was pure WebGL black (alpha:false,
+// no clear colour), which clashed with the navy MCC theme around it. This is
+// a navy-lifted near-black — darker than --color-mcc-void (#0b1220) so space
+// still reads as space, but the same hue family.
+export const COLOR_DEEP_SPACE_BG = 0x060d1c; // scene background (space void)
 export const COLOR_SUN_VEC_AMBER = 0xfbbf24; // sun-vector arrow
 export const COLOR_NADIR_VEC_SKY = 0x38bdf8; // nadir-vector arrow (sky)
 export const COLOR_VEL_VEC_GREEN = 0x22c55e; // velocity-vector arrow / LED locked
