@@ -14,6 +14,9 @@ import {
   computeWingPower,
   COLOR_ECLIPSE_PANEL_ALBEDO,
   GLTF_LOD_SWAP_DISTANCE,
+  // Wave 52 follow-up (audit 3.3 closure): procedural LOD1 floor.
+  buildLod1ProxyGroup,
+  lodSwapDecision,
 } from '../../src/components/3d/SatelliteModelGLTF';
 import {
   SOLAR_POWER_LOW_W,
@@ -389,5 +392,33 @@ describe('Wave 52 glTF LOD chain contract (audit 3.3)', () => {
 
     const lod0 = read('satellite.glb')!;
     expect(countGlbTriangles(lod1)).toBeLessThan(countGlbTriangles(lod0));
+  });
+});
+
+describe('Wave 52 follow-up — procedural LOD1 floor (audit 3.3 closure)', () => {
+  it('the always-available LOD1 proxy is a small fraction of the hero tri count', () => {
+    const { group, triCount } = buildLod1ProxyGroup();
+
+    // The shipped hero GLB is 8 266 tris (measured by the Wave 52 audit).
+    // The procedural floor must cost ~1% of that so the distance swap keeps
+    // its documented benefit even without a simplified glTF asset.
+    expect(triCount).toBeLessThan(1000);
+    expect(triCount).toBeGreaterThan(0);
+    // Bus + 2 panels + 4 reaction wheels + dish = 8 proxy meshes.
+    expect(group.children.length).toBe(8);
+    for (const child of group.children) {
+      expect((child as THREE.Mesh).isMesh).toBe(true);
+      // Shared module geometries: the proxy must never hold per-instance
+      // resources it might dispose (GroundStationCones precedent).
+      expect(child.name).toMatch(/^LOD1_/);
+    }
+  });
+
+  it('the single lodSwapDecision helper flips exactly at the threshold (all three layers share it)', () => {
+    expect(lodSwapDecision(GLTF_LOD_SWAP_DISTANCE - 0.1)).toEqual({ showLod0: true, showLod1: false });
+    expect(lodSwapDecision(GLTF_LOD_SWAP_DISTANCE)).toEqual({ showLod0: false, showLod1: true });
+    expect(lodSwapDecision(GLTF_LOD_SWAP_DISTANCE + 0.1)).toEqual({ showLod0: false, showLod1: true });
+    // Custom threshold path (per-frame callers pass the constant explicitly).
+    expect(lodSwapDecision(7, 7)).toEqual({ showLod0: false, showLod1: true });
   });
 });

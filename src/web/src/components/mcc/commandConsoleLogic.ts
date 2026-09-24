@@ -18,9 +18,13 @@
  *    not just say "no".
  *  - Parameters are `k=v` tokens. A value that is a numeric literal is
  *    coerced to a number and must be finite (1e999 → Infinity → reject);
- *    anything else passes through as a string. A token without '=' is a
- *    malformed parameter and rejects the whole line — silently dropping
- *    half of a flight command is exactly what a real TCC must not do.
+ *    a numeric NEAR-MISS (comma decimal, trailing dot, multiple dots,
+ *    duplicated leading sign) is REJECTED naming the parameter and the
+ *    expected form — it never silently uplinks as a string with an OK ACK
+ *    (W54, audit 1.5); anything else passes through as a string. A token
+ *    without '=' is a malformed parameter and rejects the whole line —
+ *    silently dropping half of a flight command is exactly what a real
+ *    TCC must not do.
  *  - The log is a fixed-capacity ring buffer (appendLog): oldest entries
  *    fall off past the cap, arrays stay immutable so React state updates
  *    are cheap identity checks.
@@ -65,6 +69,82 @@ function editDistance(a: string, b: string): number {
 /** A value is coerced to a number ONLY when it is a plain numeric literal. */
 const NUMERIC_LITERAL = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
 
+// ── numeric near-miss detection (W54, audit 1.5) ────────────────────────────
+
+/** Malformation class of a value that is numeric-shaped but not a literal. */
+export type NumericNearMissKind = 'comma' | 'trailing-dot' | 'multiple-dots' | 'sign-duplication';
+
+/**
+ * A k=v value that FAILED `NUMERIC_LITERAL` but is still shaped like a number
+ * someone typed under a different locale convention (or with a malformed
+ * literal). The caller MUST reject such a pair: silently uplinking `v=1,5` as
+ * the STRING "1,5" with an OK ACK is a type-safety hole, not locale tolerance.
+ */
+export interface NumericNearMiss {
+  /** The parameter name from the k=v token, exactly as typed. */
+  key: string;
+  /** The raw value, exactly as typed. */
+  value: string;
+  kind: NumericNearMissKind;
+  /** A concrete valid literal to show the operator instead of the raw value. */
+  expected: string;
+}
+
+/** Human phrasing per malformation class, embedded in the rejection line. */
+const NEAR_MISS_HINT: Record<NumericNearMissKind, string> = {
+  comma: 'ambiguous numeric — commas are locale separators; use dot decimal',
+  'trailing-dot': 'a trailing decimal point needs a fraction digit',
+  'multiple-dots': 'exactly one decimal point is allowed',
+  'sign-duplication': 'one leading sign or none',
+};
+
+/**
+ * W54 (audit 1.5): classify a k=v pair whose value FAILED `NUMERIC_LITERAL`.
+ * Returns null when the value is a valid literal (including exponents such as
+ * "1e5" — never reclassify an accepted form) and null when the value is
+ * unambiguously TEXTUAL ("NORMAL", "yes", "a=b"), so genuine string parameters
+ * keep passing through untouched. Only numeric-shaped malformations are
+ * flagged: comma decimals ("1,5"), thousands separators ("1,000"), trailing
+ * dots ("1."), multiple dots ("1.2.3", "25..5") and duplicated leading signs
+ * ("+-1", "--3"). Pure: no locale APIs, no Number() coercion — the regex
+ * grammar stays the single source of what "numeric" means here.
+ */
+export function describeNumericNearMiss(pair: { key: string; value: string }): NumericNearMiss | null {
+  const { key, value } = pair;
+  if (NUMERIC_LITERAL.test(value)) return null; // accepted form, never a near miss
+  if (!/[0-9]/.test(value)) return null; // no digit → not numeric-shaped at all
+  // Duplicated leading signs come first: the sign run eats the start, then
+  // only number-shape characters may follow us to the end.
+  if (/^[+-]{2,}[0-9.,]+$/.test(value)) {
+    return { key, value, kind: 'sign-duplication', expected: value.replace(/^[+-]+/, '') };
+  }
+  if (value.includes(',')) {
+    // Digits/dots/commas with at most ONE leading sign and a comma anywhere:
+    // "1,5" (European decimal), "1,000" (thousands), "1.000,5" (mixed) — all
+    // ambiguous here because the literal grammar is strictly ASCII dot-based.
+    if (/^[+-]?[0-9.,]+$/.test(value)) {
+      return { key, value, kind: 'comma', expected: value.replace(/,/g, '.') };
+    }
+    return null;
+  }
+  if (/^[+-]?[0-9.]+$/.test(value)) {
+    const dots = value.split('.').length - 1;
+    if (dots > 1) {
+      // Collapse to ONE decimal point: keep everything before the first dot,
+      // drop the rest of the dots, re-join the remaining digits ("1.2.3" →
+      // "1.23", "25..5" → "25.5", "1.5." → "1.5").
+      const sign = /^[+-]/.test(value) ? value[0] : '';
+      const parts = value.slice(sign.length).split('.');
+      const head = parts[0] || '0';
+      return { key, value, kind: 'multiple-dots', expected: `${sign}${head}.${parts.slice(1).join('')}` };
+    }
+    if (value.endsWith('.')) {
+      return { key, value, kind: 'trailing-dot', expected: value.replace(/\.+$/, '') };
+    }
+  }
+  return null;
+}
+
 /** Rank vocabulary names against an unknown token: distance ≤ 3 or prefix. */
 export function suggestCommands(token: string, vocabulary: readonly string[]): string[] {
   const t = token.toLowerCase();
@@ -78,6 +158,9 @@ export function suggestCommands(token: string, vocabulary: readonly string[]): s
 /**
  * Parse a raw terminal line against the closed flight vocabulary.
  * Pure: never throws, never mutates, always returns a discriminated result.
+ * W54 (audit 1.5): numeric near-miss values (comma decimal, trailing dot,
+ * multiple dots, duplicated leading sign) are REJECTED with the parameter
+ * and expected form named — they never silently uplink as strings.
  */
 export function parseCommand(raw: string, vocabulary: readonly string[]): ParsedCommand {
   // Trim + collapse interior whitespace so "RW  STOP" tokenizes like "RW STOP".
@@ -113,6 +196,20 @@ export function parseCommand(raw: string, vocabulary: readonly string[]): Parsed
       }
       params[key] = num;
     } else {
+      // W54 (audit 1.5): a numeric NEAR-MISS must not silently wire-up as
+      // text. Reject the whole line naming the parameter and the expected
+      // form — the console renders it as an amber typed warning, and the
+      // raw string never reaches the twin.
+      const nearMiss = describeNumericNearMiss({ key, value });
+      if (nearMiss) {
+        return {
+          ok: false,
+          error:
+            `Ambiguous numeric parameter "${nearMiss.key}" ("${nearMiss.value}") — ` +
+            `${NEAR_MISS_HINT[nearMiss.kind]}. Expected form: "${nearMiss.expected}". ` +
+            `Uplink NOT sent; re-enter as a dot-decimal literal or quoted text.`,
+        };
+      }
       params[key] = value;
     }
   }

@@ -39,6 +39,7 @@ import {
 } from '../../state/windowManager';
 import { showToast } from '../../utils/toast';
 import { PANEL_REGISTRY, setActiveConsolePosition } from './panelRegistry';
+import { nextFlyoutFocus } from './flyoutFocus';
 // D-48: the windowed view must OWN the twin ticker (the docked console's
 // useSatelliteState was the only startTicker caller — see twinStoreHooks).
 import { useTwinTicker } from '../../state/twinStoreHooks';
@@ -361,13 +362,32 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   // flyouts; a pointerdown outside the open chip's anchor AND outside the
   // popover itself closes the move menu (the ▸ toggle button lives inside
   // its chip anchor, so its own click still reaches the toggle handler).
+  // Wave 54 (MCC audit): Escape now also RETURNS focus to whichever trigger
+  // opened the flyout, and Tab is TRAPPED inside the open flyout
+  // (getFlyoutFocusables / nextFlyoutFocus in flyoutFocus.ts — the same
+  // contract the SPLIT flyout in WindowFrame.tsx always had).
+  const flyoutTriggerRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!menuOpen && !helpOpen && moveMenu === null) return;
+    const openContainer = menuOpen
+      ? (startRef.current?.querySelector<HTMLElement>('[data-testid="wm-start-menu"]') ?? null)
+      : helpOpen
+        ? (helpRef.current?.querySelector<HTMLElement>('[data-testid="wm-help-flyout"]') ?? null)
+        : moveRef.current;
     const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Tab' && openContainer) {
+        const next = nextFlyoutFocus(openContainer, !e.shiftKey);
+        if (next !== null) {
+          e.preventDefault();
+          next.focus();
+        }
+        return;
+      }
       if (e.key !== 'Escape') return;
       setMenuOpen(false);
       setHelpOpen(false);
       setMoveMenu(null);
+      flyoutTriggerRef.current?.focus();
     };
     const onDown = (e: PointerEvent): void => {
       const t = e.target as Node | null;
@@ -497,6 +517,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   /** Open (or toggle-close) the MOVE popover anchored above `w`'s chip. */
   const toggleMoveMenu = useCallback(
     (w: WindowState, btn: HTMLButtonElement): void => {
+      flyoutTriggerRef.current = btn;
       setMoveMenu((prev) => {
         if (prev !== null && prev.winId === w.id) return null;
         const footer = footerRef.current;
@@ -615,7 +636,10 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
             data-testid="wm-start"
             aria-expanded={menuOpen}
             aria-controls="wm-start-menu"
-            onClick={() => setMenuOpen((o) => !o)}
+            onClick={(e) => {
+              flyoutTriggerRef.current = e.currentTarget;
+              setMenuOpen((o) => !o);
+            }}
             className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${FOCUS_RING} ${
               menuOpen
                 ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
@@ -787,7 +811,10 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
             aria-expanded={helpOpen}
             aria-controls="wm-help-flyout"
             aria-label="Window manager keyboard shortcuts"
-            onClick={() => setHelpOpen((o) => !o)}
+            onClick={(e) => {
+              flyoutTriggerRef.current = e.currentTarget;
+              setHelpOpen((o) => !o);
+            }}
             className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${FOCUS_RING} ${
               helpOpen
                 ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'

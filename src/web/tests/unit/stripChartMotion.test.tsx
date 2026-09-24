@@ -337,3 +337,24 @@ describe('D-36 (observer half) — intersection reduced to ANY, not "last wins"'
     expect(pump()).toBe(0);
   });
 });
+
+describe('Wave 54 — strip paper cache + annotation layer (MCC audit)', () => {
+  it('paper cache keys change exactly when size or range changes', async () => {
+    const { stripPaperCacheKey } = await import('../../src/components/mcc/stripPaperCache');
+    const base = { cssW: 120, cssH: 40, rangeMax: 10, rangeMin: 0, nominal: 5, hasLimits: true };
+    expect(stripPaperCacheKey(base)).toBe(stripPaperCacheKey({ ...base }));
+    expect(stripPaperCacheKey(base)).not.toBe(stripPaperCacheKey({ ...base, cssW: 121 }));
+    expect(stripPaperCacheKey(base)).not.toBe(stripPaperCacheKey({ ...base, rangeMax: 11 }));
+    expect(stripPaperCacheKey(base)).not.toBe(stripPaperCacheKey({ ...base, hasLimits: false }));
+  });
+
+  it('annotation point mapping clamps-free, monotone down as values rise', async () => {
+    const { annotationPointY } = await import('../../src/components/mcc/StripAnnotationLayer');
+    const top = annotationPointY(100, 100, 0, 100);
+    const mid = annotationPointY(50, 100, 0, 100);
+    const bottom = annotationPointY(0, 100, 0, 100);
+    expect(top).toBeLessThan(mid);
+    expect(mid).toBeLessThan(bottom);
+    expect(Number.isFinite(top)).toBe(true);
+  });
+});

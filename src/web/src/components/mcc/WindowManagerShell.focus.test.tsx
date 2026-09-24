@@ -156,3 +156,44 @@ describe('D-40 focusin wiring (windowed shell)', () => {
     expect(windowManager.getSnapshot().focusedId).toBe(front);
   });
 });
+
+describe('Wave 54 flyout focus chrome (MCC audit)', () => {
+  it('Tab is trapped inside the open START menu, wrapping at both ends', () => {
+    render(<WindowManagerShell positionId="pos-1" />);
+    const trigger = document.querySelector('[data-testid="wm-start"]') as HTMLButtonElement;
+    fireEvent.click(trigger);
+    const menu = document.querySelector('[data-testid="wm-start-menu"]') as HTMLElement;
+    expect(menu).not.toBeNull();
+
+    const buttons = Array.from(menu.querySelectorAll('button'));
+    expect(buttons.length).toBeGreaterThan(1);
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+
+    // Backwards from the first item wraps to the last (the trap, not escape).
+    act(() => { first.focus(); });
+    fireEvent.keyDown(document.activeElement ?? first, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    // Forward from the last item wraps to the first.
+    fireEvent.keyDown(document.activeElement ?? last, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it('Escape closes the START menu and returns focus to its trigger', () => {
+    render(<WindowManagerShell positionId="pos-1" />);
+    const trigger = document.querySelector('[data-testid="wm-start"]') as HTMLButtonElement;
+    fireEvent.click(trigger);
+    expect(document.querySelector('[data-testid="wm-start-menu"]')).not.toBeNull();
+
+    const menu = document.querySelector('[data-testid="wm-start-menu"]') as HTMLElement;
+    expect(menu).not.toBeNull();
+    const firstMenuButton = menu.querySelector('button') as HTMLButtonElement;
+    act(() => {
+      firstMenuButton.focus();
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(document.querySelector('[data-testid="wm-start-menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+});

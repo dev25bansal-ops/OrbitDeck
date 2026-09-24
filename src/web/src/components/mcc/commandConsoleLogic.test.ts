@@ -13,6 +13,7 @@ import {
   consoleAccess,
   cycleCompletionIndex,
   decideUplinkRoute,
+  describeNumericNearMiss,
   emitCommandEcho,
   filterCompletions,
   formatEcho,
@@ -131,6 +132,139 @@ describe('parseCommand — rejections', () => {
     const r = parseCommand('EPS_ISOLATE_BATTERY_CELL =5', VOCAB);
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/malformed/i);
+  });
+});
+
+// ── W54 (audit 1.5): numeric near-miss detection — locale dark patterns ────
+// A comma-decimal (`v=1,5`) used to fail NUMERIC_LITERAL and silently uplink
+// as the STRING "1,5" with an OK ACK. These tests pin the classifier and the
+// parse-level rejection so a near-miss numeric can never pass silently again.
+describe('describeNumericNearMiss — locale/malformed numeric classifier', () => {
+  it('returns null for valid literals in every accepted form', () => {
+    expect(describeNumericNearMiss({ key: 'v', value: '1' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'v', value: '-2.5' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'v', value: '1.5' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'v', value: '1e5' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'v', value: '-1.5e-3' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'v', value: '1e999' })).toBeNull(); // finite check, not near-miss, owns that one
+  });
+
+  it('returns null for ordinary text values (strings keep passing)', () => {
+    expect(describeNumericNearMiss({ key: 'm', value: 'NORMAL' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'f', value: 'yes' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 's', value: 'a=b' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'p', value: 'v2' })).toBeNull();
+  });
+
+  it('flags a comma decimal (European locale) with a dot-decimal rewrite', () => {
+    expect(describeNumericNearMiss({ key: 'v', value: '1,5' })).toEqual({
+      key: 'v',
+      value: '1,5',
+      kind: 'comma',
+      expected: '1.5',
+    });
+    expect(describeNumericNearMiss({ key: 'v', value: '-2,75' })).toMatchObject({
+      kind: 'comma',
+      expected: '-2.75',
+    });
+  });
+
+  it('flags a comma thousands separator too (locale commas are never accepted)', () => {
+    expect(describeNumericNearMiss({ key: 'n', value: '1,000' })).toMatchObject({
+      kind: 'comma',
+      expected: '1.000',
+    });
+  });
+
+  it('flags mixed dot-comma separator forms (e.g. German "1.000,5")', () => {
+    expect(describeNumericNearMiss({ key: 'v', value: '1.000,5' })).toMatchObject({
+      kind: 'comma',
+      expected: '1.000.5',
+    });
+  });
+
+  it('flags a trailing dot ("1.")', () => {
+    expect(describeNumericNearMiss({ key: 'v', value: '1.' })).toMatchObject({
+      kind: 'trailing-dot',
+      expected: '1',
+    });
+    expect(describeNumericNearMiss({ key: 'v', value: '-2.' })).toMatchObject({ kind: 'trailing-dot' });
+  });
+
+  it('flags multiple dots ("1.2.3", "25..5", "1.5.")', () => {
+    expect(describeNumericNearMiss({ key: 'v', value: '1.2.3' })).toMatchObject({
+      kind: 'multiple-dots',
+      expected: '1.23',
+    });
+    expect(describeNumericNearMiss({ key: 'v', value: '25..5' })).toMatchObject({
+      kind: 'multiple-dots',
+      expected: '25.5',
+    });
+    expect(describeNumericNearMiss({ key: 'v', value: '1.5.' })).toMatchObject({
+      kind: 'multiple-dots',
+      expected: '1.5',
+    });
+  });
+
+  it('flags duplicated leading signs ("+-1", "-+2.5", "--3", "++1,5")', () => {
+    expect(describeNumericNearMiss({ key: 'v', value: '+-1' })).toMatchObject({
+      kind: 'sign-duplication',
+      expected: '1',
+    });
+    expect(describeNumericNearMiss({ key: 'v', value: '-+2.5' })).toMatchObject({ kind: 'sign-duplication' });
+    expect(describeNumericNearMiss({ key: 'v', value: '--3' })).toMatchObject({ kind: 'sign-duplication' });
+    expect(describeNumericNearMiss({ key: 'v', value: '++1,5' })).toMatchObject({ kind: 'sign-duplication' });
+  });
+
+  it('dot vs comma locale forms: dot is accepted, comma is flagged', () => {
+    expect(describeNumericNearMiss({ key: 'v', value: '1.5' })).toBeNull();
+    expect(describeNumericNearMiss({ key: 'v', value: '1,5' })).not.toBeNull();
+  });
+});
+
+describe('parseCommand — numeric near-miss rejects honestly (W54)', () => {
+  it('rejects v=1,5 naming the parameter and the expected form', () => {
+    const r = parseCommand('EPS_ISOLATE_BATTERY_CELL v=1,5', VOCAB);
+    expect(r.ok).toBe(false);
+    expect(r.command).toBeUndefined();
+    expect(r.params).toBeUndefined();
+    expect(r.error).toContain('"v"');
+    expect(r.error).toContain('1,5');
+    expect(r.error).toMatch(/dot decimal/i);
+    expect(r.error).toContain('"1.5"');
+  });
+
+  it('rejects a thousands-separator value instead of uplinking text', () => {
+    const r = parseCommand('EPS_ISOLATE_BATTERY_CELL cell=1,000', VOCAB);
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/Ambiguous numeric parameter "cell"/);
+  });
+
+  it('rejects trailing-dot, multiple-dot and duplicated-sign values', () => {
+    for (const bad of ['1.', '1.2.3', '+-1', '--2', '25..5']) {
+      const r = parseCommand(`PROPULSION_PURGE_VALVE pressure=${bad}`, VOCAB);
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain('"pressure"');
+      expect(r.error).toMatch(/Uplink NOT sent/);
+    }
+  });
+
+  it('a near-miss later in the line rejects the WHOLE line (no half uplink)', () => {
+    const r = parseCommand('PROPULSION_PURGE_VALVE delta=-2.5 pressure=1,5', VOCAB);
+    expect(r.ok).toBe(false);
+    expect(r.params).toBeUndefined();
+  });
+
+  it('still coerces exponent literals: 1e5 is numeric per NUMERIC_LITERAL', () => {
+    const r = parseCommand('PROPULSION_PURGE_VALVE pressure=1e5', VOCAB);
+    expect(r.ok).toBe(true);
+    expect(r.params).toEqual({ pressure: 100000 });
+  });
+
+  it('still passes genuine text values through as strings (W4C contract intact)', () => {
+    const r = parseCommand('EPS_ISOLATE_BATTERY_CELL mode=NORMAL cell=2', VOCAB);
+    expect(r.ok).toBe(true);
+    expect(r.params).toEqual({ mode: 'NORMAL', cell: 2 });
   });
 });
 

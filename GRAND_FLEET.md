@@ -1603,3 +1603,45 @@ code, test, or manifest file changed.
   A3); viewer wiring of ConstellationFleetView/GroundStationBeams/CinematicRig button
   documented in A2's report as the only cross-agent seams the lead must smoke-test in a
   live browser before the demo; LOD1 asset export needs a Blender source (blocked, honest).
+
+## Wave 54 (lead-orchestrated + 8-agent fleet, 2026-09-25) — implement the MCC-folder audit + close 3.3
+
+- **Commission:** "start doing MCC Folder Audit 2026-09-23, use as many agents, stop only when
+  fully finished." Eight implementation agents with disjoint ownership (M1 WM focus, M2 console,
+  M3 panelRegistry, M4 strips, M5 e2e specs, M6 timeline, M7 wall, M8 seats). M1/M4/M7 died with
+  EMPTY results (M1 twice) — lead took all three over per the two-strikes rule.
+- **Shipped (item map):** 1.5 numeric near-miss echo — `describeNumericNearMiss` rejects the whole
+  line with a typed "use dot decimal" message; raw near-miss strings can no longer silently uplink
+  (9 locale cases, M2) · 1.7 flyout focus containment + Escape refocus (START/HELP/MOVE, mirroring
+  the WindowFrame SPLIT pattern; `flyoutFocus.ts` extracted; 2 new tests, 7/7 — LEAD after two
+  strikes) · 1.9+1.12 `panelSampling.ts` extraction closes the D-39 untestable-factory gap (18
+  tests + real-factory wiring proof, M3) · 1.2 MissionTimeline 773→684 via timelineMath extraction
+  + GO/NO-GO correlation cues (24 additive tests, M6) · 1.3(a) strip paper cache (offscreen paper +
+  drawImage blit + labeled time ticks; motion contract 6/6 + instrumented e2e 2/2 green — the 15 Hz
+  cap was DECLINED: the deployed D-36 Case B/C control pins one paint per rAF, deployed contract
+  beats the audit) · enhancements: GroundTrackWall day/night terminator + next-pass projection
+  (pure spherical math, 90° pins, 37/37 — LEAD) · advanced: StripAnnotationLayer (pure mapping +
+  sibling SVG, pinned) · seat-handover machine + per-position window persistence (182 tests, M8) ·
+  MCC visual pixel-stat spec + keyboard-only e2e (M5) · LOD1 floor (audit 3.3 closure): procedural
+  proxy LOD at swap distance + shared `lodSwapDecision`, since the flat-shade GLB cannot simplify
+  without a Blender source; the gated LOD1 asset script waits for one.
+- **Lead-closeout fixes during the wave:** Edit-mid-token hazard repaired in StripChart (paper
+  blit fragment); jsdom offsetParent filter removed from the focus trap; recording-canvas guard
+  around drawImage (motion harness); test harness focus-scope corrected to the popup element.
+- **Gates (quiet machine, all REAL exit codes):** `tsc -b` 0 · `tsc --noEmit -p
+  tsconfig.tests.json` 0 · `npm run lint` 0 errors / 113 warnings (+3 new code, recorded) · serial
+  coverage vitest 0 — **107 files / 2 015 passed + 1 skipped** (+89) · `npm run build` 0 · full
+  playwright **22/22, exit 0** (3.0 m; prior 2-spec failure reproduced under 8-agent parallel load
+  and recovered on the quiet machine — env-sensitive sequencing is now the standing rule) ·
+  `generate_health.cjs --write/--check` 0 (web 2 016/107f) · validator trio 0/0/0. Server gates
+  SKIPPED: no src/server files changed (M8 touched only state/windowManager.ts).
+- **Four-point closeout:** (1) disjointness — 5 verified members + 3 lead takeovers, no file
+  overlaps (tree-verified per completion); (2) lead-only files untouched (index.css, ci.yml,
+  server.ts, twinStore.ts, physicsEngine.ts, commandVocabulary.ts, ModalLayer.tsx zero diffs);
+  (3) test diffs justified — every changed/added test strengthens or pins new behavior; none edited
+  to pass (the two repaired expectations were MY new tests, pre-commit); (4) gate wording above
+  reproduces the commands run with their exit codes.
+- **Residuals (honest, queued):** 1.1 WindowManagerShell now 859 lines (the a11y fix grew it; the
+  wmDefaults extraction is unshipped) · 1.2b CommandConsole gatewayUplink extraction · 1.8
+  activeConsolePosition observable · 1.10 snap-timer debounce · 1.6 gateway nonce (cross-folder) ·
+  1.4 optional Float64 trendRecorder ring. All Low/P3-P4 or cross-folder.

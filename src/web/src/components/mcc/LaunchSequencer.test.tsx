@@ -27,8 +27,19 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { missionClock } from '../../state/missionClock';
-import { holdCoordinator, type Milestone } from './launchSequence';
-import { LaunchSequencer } from './LaunchSequencer';
+import {
+  pollSequencer,
+  type PollConsole,
+  type PollResponse,
+  type PollState,
+} from '../../state/pollSequencer';
+import {
+  DEFAULT_PSLV_SEQUENCE,
+  computeSequenceView,
+  holdCoordinator,
+  type Milestone,
+} from './launchSequence';
+import { LaunchSequencer, correlateGoNoGoConflicts } from './LaunchSequencer';
 
 const E = 1_700_000_000_000; // fixed fake wall clock for the whole suite
 
@@ -275,5 +286,168 @@ describe('a11y pins (MINOR-7/8, NIT-11/12)', () => {
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+// ── W54-M6: GO/NO-GO poll correlation (audit 2.4 enhancement) ───────────────
+
+const POLL_ROSTER: PollConsole[] = [
+  { id: 'flight', callsign: 'FLIGHT', role: 'Flight Director' },
+  { id: 'ttc', callsign: 'TTC', role: 'Tracking, Telemetry & Command' },
+];
+
+/** A POLLING state with the given NO-GO console ids (structural, pure). */
+const pollingWithNogo = (
+  ...ids: string[]
+): Pick<PollState, 'phase' | 'consoles' | 'responses'> => {
+  const responses: Record<string, PollResponse> = {};
+  for (const c of POLL_ROSTER) responses[c.id] = ids.includes(c.id) ? 'NOGO' : 'GO';
+  return { phase: 'POLLING', consoles: POLL_ROSTER, responses };
+};
+
+type PollSlice = Pick<PollState, 'phase' | 'consoles' | 'responses'>;
+
+describe('correlateGoNoGoConflicts (W54-M6 pure derivation)', () => {
+  const rows = () => computeSequenceView(DEFAULT_PSLV_SEQUENCE, Number.NEGATIVE_INFINITY).rows;
+
+  it('returns [] when the poll is not POLLING', () => {
+    const idle: PollSlice = { phase: 'IDLE', consoles: POLL_ROSTER, responses: {} };
+    expect(correlateGoNoGoConflicts(rows(), idle)).toEqual([]);
+    const complete: PollSlice = {
+      phase: 'COMPLETE',
+      consoles: POLL_ROSTER,
+      responses: { flight: 'GO' },
+    };
+    expect(correlateGoNoGoConflicts(rows(), complete)).toEqual([]);
+    const aborted: PollSlice = {
+      phase: 'ABORTED',
+      consoles: POLL_ROSTER,
+      responses: { flight: 'NOGO' },
+    };
+    expect(correlateGoNoGoConflicts(rows(), aborted)).toEqual([]);
+  });
+
+  it('returns [] when POLLING with no NO-GO answers', () => {
+    expect(correlateGoNoGoConflicts(rows(), pollingWithNogo())).toEqual([]);
+  });
+
+  it('flags rows whose owner matches the NO-GO console id (case-insensitive)', () => {
+    // owner 'FLIGHT' vs console id 'flight' → conflict on EVERY FLIGHT-owned
+    // step; position names the console.
+    const out = correlateGoNoGoConflicts(rows(), pollingWithNogo('flight'));
+    expect(out).toEqual([
+      { milestoneId: 'seq-start', position: 'FLIGHT (Flight Director)' },
+      { milestoneId: 'liftoff', position: 'FLIGHT (Flight Director)' },
+      { milestoneId: 'sc-sep', position: 'FLIGHT (Flight Director)' },
+    ]);
+  });
+
+  it('flags rows whose owner matches the NO-GO callsign (alternate key)', () => {
+    // console id 'ttc' with callsign 'TTC' vs owner 'TTC' → conflict.
+    const out = correlateGoNoGoConflicts(rows(), pollingWithNogo('ttc'));
+    expect(out).toEqual([
+      { milestoneId: 'ttc-acq', position: 'TTC (Tracking, Telemetry & Command)' },
+    ]);
+  });
+
+  it('excludes DONE rows (the cue is about steps still ahead)', () => {
+    const done = computeSequenceView(DEFAULT_PSLV_SEQUENCE, 1e9).rows; // everything DONE
+    expect(correlateGoNoGoConflicts(done, pollingWithNogo('flight', 'ttc'))).toEqual([]);
+  });
+
+  it('flags every matching row when several consoles are NO-GO', () => {
+    const out = correlateGoNoGoConflicts(rows(), pollingWithNogo('flight', 'ttc'));
+    expect(out.map((c) => c.milestoneId)).toEqual([
+      'seq-start',
+      'liftoff',
+      'sc-sep',
+      'ttc-acq',
+    ]);
+  });
+
+  it('clears when the NO-GO answer is overridden back to GO', () => {
+    const cleared: PollSlice = {
+      phase: 'POLLING',
+      consoles: POLL_ROSTER,
+      responses: { flight: 'GO', ttc: 'NOGO' },
+    };
+    expect(correlateGoNoGoConflicts(rows(), cleared).map((c) => c.milestoneId)).toEqual([
+      'ttc-acq',
+    ]);
+  });
+});
+
+describe('W54-M6 render wiring: amber cue on conflicted rows', () => {
+  beforeEach(() => {
+    act(() => {
+      pollSequencer.resetPoll();
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      pollSequencer.resetPoll();
+    });
+  });
+
+  it('a NO-GO console dots its owned step with a tooltip naming the position', () => {
+    act(() => {
+      pollSequencer.startPoll(POLL_ROSTER, 'LIFTOFF');
+      pollSequencer.respond('ttc', 'NOGO');
+    });
+    render(<LaunchSequencer />);
+
+    const dot = screen.getByTestId('milestone-conflict-ttc-acq');
+    expect(dot.getAttribute('title')).toBe(
+      'GO/NO-GO conflict — TTC (Tracking, Telemetry & Command) is NO-GO',
+    );
+    // sr-only sentence for assistive tech names the same conflict.
+    expect(screen.getByTestId('milestone-conflict-sr-ttc-acq').textContent).toContain(
+      'TTC (Tracking, Telemetry & Command) is NO-GO',
+    );
+    // The FLIGHT-owned step is not NO-GO → no dot.
+    expect(screen.queryByTestId('milestone-conflict-seq-start')).toBeNull();
+  });
+
+  it('clearing the NO-GO to GO removes the cue', () => {
+    act(() => {
+      pollSequencer.startPoll(POLL_ROSTER, 'LIFTOFF');
+      pollSequencer.respond('ttc', 'NOGO');
+    });
+    render(<LaunchSequencer />);
+    expect(screen.getByTestId('milestone-conflict-ttc-acq')).toBeTruthy();
+
+    act(() => {
+      pollSequencer.respond('ttc', 'GO');
+    });
+    expect(screen.queryByTestId('milestone-conflict-ttc-acq')).toBeNull();
+  });
+
+  it('no cues while the poll is idle', () => {
+    render(<LaunchSequencer />);
+    expect(screen.queryByTestId('milestone-conflict-seq-start')).toBeNull();
+    expect(screen.queryByTestId('milestone-conflict-ttc-acq')).toBeNull();
+  });
+
+  it('the compact tile shows the cue too (display path only)', () => {
+    act(() => {
+      pollSequencer.startPoll(POLL_ROSTER, 'LIFTOFF');
+      pollSequencer.respond('flight', 'NOGO');
+    });
+    render(<LaunchSequencer compact />);
+    // seq-start (FLIGHT) is in the next-3 list on the compact tile.
+    expect(screen.getByTestId('milestone-conflict-seq-start')).toBeTruthy();
+  });
+
+  it('the poll is never actuated by the sequencer (read-only wiring)', () => {
+    act(() => {
+      pollSequencer.startPoll(POLL_ROSTER, 'LIFTOFF');
+      pollSequencer.respond('ttc', 'NOGO');
+    });
+    render(<LaunchSequencer />);
+    // Rendering + a clock tick must not change the poll store's phase/answers.
+    tick(3_000);
+    expect(pollSequencer.getSnapshot().phase).toBe('POLLING');
+    expect(pollSequencer.getSnapshot().responses['ttc']).toBe('NOGO');
   });
 });

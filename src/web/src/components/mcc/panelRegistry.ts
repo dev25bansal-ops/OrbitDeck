@@ -18,7 +18,6 @@
  * FLIGHT; the shell (and MccWorkspace) feed the position on mount/switch.
  */
 import React, { lazy, type ComponentType, type LazyExoticComponent } from 'react';
-import type { ChannelDef, StripSample } from '../../types/channels';
 import type { TelemetrySnapshot } from '../../types/replay';
 
 // ── contract ─────────────────────────────────────────────────────────────────
@@ -106,14 +105,16 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
     // pass-LUT pattern the VideoWall docked tile uses (created inside the
     // lazy boundary; getPanelComponent caches per id, so the component
     // identity is stable across opens).
+    // M3 (Wave 54, audit 1.12): the track/pass derivation was duplicated
+    // inside this factory where no import could test it (D-39 regression
+    // class). The data now comes from the pure panelSampling module — same
+    // expressions, same memo keys, byte-identical outputs.
     load: async () => {
-      const [{ GroundTrackWall }, { PassLutTable }, hooks, track, passLut, gs] = await Promise.all([
+      const [{ GroundTrackWall }, { PassLutTable }, hooks, sampling] = await Promise.all([
         import('./GroundTrackWall'),
         import('./PassLutTable'),
         import('../../state/twinStoreHooks'),
-        import('../../utils/mccTrack'),
-        import('../../utils/passLut'),
-        import('../../data/groundStations'),
+        import('./panelSampling'),
       ]);
       const LiveGroundWall: ComponentType<PanelBodyProps> = ({ className = '' }) => {
         const state = hooks.useTwinSlice(
@@ -122,15 +123,12 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
         );
         const memoKey = Math.floor(state.missionTimeSeconds / 10);
         const samples = React.useMemo(
-          () => track.deriveTrackSamples(state),
+          () => sampling.sampleWallTrackSamples(state),
           // eslint-disable-next-line react-hooks/exhaustive-deps
           [memoKey, state.spacecraftModel.id],
         );
         const passes = React.useMemo(
-          () =>
-            passLut.computePasses(samples, gs.GROUND_STATIONS, {
-              altitudeKm: state.altitudeKm || 550,
-            }),
+          () => sampling.sampleWallPasses(samples, state.altitudeKm),
           [samples, state.altitudeKm],
         );
         return React.createElement(
@@ -179,49 +177,18 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
     // over the twinStore 1 Hz history. A channel the twin does not telemeter
     // (or one with no frame yet) still yields empty samples — StripChart's own
     // honest '----' face, never a fabricated trace.
+    // M3 (Wave 54, audit 1.12): that derivation moved to the pure
+    // panelSampling module (buildPanelChannels/samplesForChannel) so the
+    // D-39 class is unit-testable; this factory only wires store → sampler.
     load: async () => {
-      const [strips, roster, hooks, catalog] = await Promise.all([
+      const [strips, hooks, sampling] = await Promise.all([
         import('./StackedStripPanel'),
-        import('./consolePositions'),
         import('../../state/twinStoreHooks'),
-        import('../../data/channelCatalog'),
+        import('./panelSampling'),
       ]);
-      const samplesForChannel = (def: ChannelDef, history: TelemetrySnapshot[]): StripSample[] => {
-        const extract = catalog.CHANNEL_EXTRACTORS[def.id];
-        if (!extract) return [];
-        const out: StripSample[] = [];
-        for (const frame of history) {
-          const v = extract(frame.state);
-          if (v !== null && Number.isFinite(v)) out.push({ tMs: frame.state.timestamp, value: v });
-        }
-        return out;
-      };
       // m9 (A01 audit): resolve the ACTIVE console position's docked strip
       // channels against CHANNEL_CATALOG AT RENDER TIME (was hardcoded FLIGHT,
       // captured once at load). Unknown ids fall back to FLIGHT.
-      const buildChannels = (posId: string, history: TelemetrySnapshot[]) => {
-        const pos =
-          roster.getConsolePosition(posId) ??
-          roster.CONSOLE_POSITIONS.find((p) => p.id === 'FLIGHT');
-        return (pos?.panels ?? [])
-          .flatMap((p) => p.channelIds ?? [])
-          .flatMap((id) => {
-            const ch = roster.getChannel(id);
-            return ch
-              ? [
-                  {
-                    id: ch.id,
-                    title: ch.title,
-                    unit: ch.unit,
-                    samples: samplesForChannel(ch, history),
-                    range: ch.range,
-                    limits: ch.limits,
-                    nominalValue: ch.nominalValue,
-                  },
-                ]
-              : [];
-          });
-      };
       const LiveStrips: ComponentType<PanelBodyProps> = (props) => {
         const posId = getActiveConsolePosition();
         // ~1 Hz history slice: keyed on length + newest frame timestamp so the
@@ -232,7 +199,7 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
         );
         // memo per position and per history frame: strips advance at 1 Hz.
         const channels = React.useMemo(
-          () => buildChannels(posId, history),
+          () => sampling.buildPanelChannels(posId, history),
           [posId, history],
         );
         return React.createElement(strips.StackedStripPanel, {

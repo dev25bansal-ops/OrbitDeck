@@ -54,6 +54,12 @@
  * FLIGHT_COMMANDS vocabulary, and a genuine flight command outside the
  * seat's authority is rejected with an honest NOT AUTHORIZED message rather
  * than a misleading "Unknown command".
+ *
+ * W54 (2026-09-24, audit 1.5): numeric near-miss parameter values (`v=1,5`,
+ * `v=1.`, `v=1.2.3`, `v=+-1`) now REJECT in parseCommand with an amber
+ * typed warning naming the parameter and the expected dot-decimal form —
+ * a near-miss numeric never silently uplinks as a STRING with an OK ACK.
+ * `1e5` remains an accepted numeric literal (NUMERIC_LITERAL exponent).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Lock, Terminal } from 'lucide-react';

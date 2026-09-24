@@ -1,0 +1,119 @@
+/**
+ * M3 (Wave 54 · 2026-09-24): panelSampling — pure data derivation for the
+ * panelRegistry windowed panels ('ground-wall' + 'telemetry-strips').
+ *
+ * Why this module exists: the D-39 bug class is "a sampled value reads
+ * NO DATA forever because the wired source never updates". After D-39 the
+ * registry's lazy factories re-derived their samples correctly — but the
+ * derivation lived INSIDE `load()` closures (panelRegistry.ts old:118-157
+ * wall factory, old:189-198 `samplesForChannel`, old:202-224 `buildChannels`),
+ * where no import path could unit-test it, so a regression there re-created
+ * the D-39 class with no failing test (audit finding 1.12). These functions
+ * are that logic, extracted byte-for-byte: panelRegistry keeps its lazy
+ * dynamic-imports for the COMPONENTS and imports this module for the DATA.
+ *
+ * Contract:
+ * - PURE: no React, no store subscription, no DOM, no timers, no component
+ *   imports (the StripChannel type import is type-only, erased at build).
+ * - TOTAL: a frozen or absent source (empty history, no extractor, non-finite
+ *   state) returns the documented no-data state — [] — and never throws,
+ *   never hangs, and never fabricates a trace.
+ * - Byte-compatible with the pre-extraction factories: same cadence keys and
+ *   same `altitudeKm || 550` fallback the wall tile has always used.
+ */
+import type { ChannelDef, StripSample } from '../../types/channels';
+import type { TelemetrySnapshot } from '../../types/replay';
+import type { SatelliteState } from '../../types/satellite';
+import type { GroundTrackSample, PassRow } from '../../utils/passLut';
+import { computePasses } from '../../utils/passLut';
+import { deriveTrackSamples } from '../../utils/mccTrack';
+import { GROUND_STATIONS } from '../../data/groundStations';
+import { CHANNEL_EXTRACTORS, getChannel } from '../../data/channelCatalog';
+import { CONSOLE_POSITIONS, getConsolePosition } from './consolePositions';
+import type { StripChannel } from './StackedStripPanel';
+
+/** Wall pass-LUT altitude when the twin reports no altitude (the registry
+ *  factory's `state.altitudeKm || 550` fallback, named once). */
+const WALL_DEFAULT_ALTITUDE_KM = 550;
+
+/**
+ * Live ground-track samples for the windowed GROUND TRACK WALL.
+ * Same call the docked MapTile makes (`deriveTrackSamples(state)` with the
+ * default ±45 min @ 2 min window); the registry keys re-derivation on 10 s
+ * mission-time buckets exactly as before.
+ */
+export function sampleWallTrackSamples(state: SatelliteState): GroundTrackSample[] {
+  return deriveTrackSamples(state);
+}
+
+/**
+ * Pass LUT rows for the windowed wall: `computePasses(track, GROUND_STATIONS,
+ * { altitudeKm: altitudeKm || 550 })` — the exact expression the registry
+ * factory used. An empty or all-non-finite track returns [] (the honest
+ * AWAITING TRACK face), never a fabricated row.
+ */
+export function sampleWallPasses(
+  track: readonly GroundTrackSample[],
+  altitudeKm: number | undefined,
+): PassRow[] {
+  return computePasses(track, GROUND_STATIONS, {
+    altitudeKm: altitudeKm || WALL_DEFAULT_ALTITUDE_KM,
+  });
+}
+
+/**
+ * History frames → sweep-chart samples for one channel. Absent extractor
+ * (deliberately untelemetered ids) → [] and frames whose value is null /
+ * non-finite are skipped — the D-39 honesty contract: [] renders the
+ * StripChart '----' face, never a fabricated trace.
+ */
+export function samplesForChannel(
+  def: ChannelDef,
+  history: TelemetrySnapshot[],
+): StripSample[] {
+  const extract = CHANNEL_EXTRACTORS[def.id];
+  if (!extract) return [];
+  const out: StripSample[] = [];
+  for (const frame of history) {
+    const v = extract(frame.state);
+    if (v !== null && Number.isFinite(v)) {
+      out.push({ tMs: frame.state.timestamp, value: v });
+    }
+  }
+  return out;
+}
+
+/**
+ * The windowed TELEMETRY STRIPS channel bank: resolve the console position's
+ * docked strip channel ids against the channel catalog and run
+ * `samplesForChannel` over the 1 Hz twin history. Unknown position ids fall
+ * back to FLIGHT (m9 contract). Channels with no data yet stay PRESENT with
+ * `samples: []` — the registry ships the whole bank to StackedStripPanel,
+ * whose StripChart renders the honest '----' face; this function must not
+ * drop or fabricate them.
+ */
+export function buildPanelChannels(
+  posId: string,
+  history: TelemetrySnapshot[],
+): StripChannel[] {
+  const pos =
+    getConsolePosition(posId) ?? CONSOLE_POSITIONS.find((p) => p.id === 'FLIGHT');
+  return (pos?.panels ?? [])
+    .flatMap((p) => p.channelIds ?? [])
+    .flatMap((id) => {
+      const ch = getChannel(id);
+      return ch
+        ? [
+            {
+              id: ch.id,
+              title: ch.title,
+              unit: ch.unit,
+              samples: samplesForChannel(ch, history),
+              range: ch.range,
+              limits: ch.limits,
+              nominalValue: ch.nominalValue,
+            },
+          ]
+        : [];
+    });
+}

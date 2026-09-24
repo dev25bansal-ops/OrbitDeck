@@ -22,19 +22,27 @@ import { describe, it, expect } from 'vitest';
 import type { GroundTrackSample } from '../../utils/passLut';
 import {
   axisToTwinSec,
+  autoWindow,
   buildRevSegments,
+  extendTimeline,
   laneY,
   nearestHistoryIndex,
   resolveLiftoffEpochMs,
+  seekFlashText,
   seekTargetFromClick,
+  selectLanes,
+  signedNowSeconds,
   twinAxisOffsetSec,
   twinSecToAxis,
+  visibleSegments,
   xToTime,
   timeToX,
   formatMetClock,
   formatTickLabel,
   LANE_ORDER,
   LANE_ORDER_WITH_REV,
+  type HoldMarker,
+  type Timeline,
   type TimelineLane,
 } from './timelineMath';
 
@@ -482,5 +490,133 @@ describe('formatTickLabel (NIT-11: 2-digit hours)', () => {
     expect(formatTickLabel(0)).toBe('TLO');
     expect(formatTickLabel(3600)).toBe('T+01:00');
     expect(formatTickLabel(43200)).toBe('T+12:00'); // wide hours unchanged
+  });
+});
+
+// ── W54-M6: derivations extracted from MissionTimeline.tsx ──────────────────
+// Behaviour-neutral moves (the panel's contract is unchanged); pinned here so
+// a future regression in the extraction is caught by the pure suite.
+
+const mkHold = (startS: number): HoldMarker => ({
+  id: `h${startS}`,
+  lane: 'LAUNCH',
+  label: 'HOLD',
+  fullLabel: 'HOLD',
+  startS,
+  endS: null,
+  kind: 'hold',
+  released: false,
+  tMs: 0,
+});
+
+const mkBase = (tMin: number, tMax: number): Timeline => ({
+  segments: [
+    { id: 'ms-a', lane: 'LAUNCH', startS: 100, endS: null, kind: 'milestone', label: 'A' },
+  ],
+  tMin,
+  tMax,
+});
+
+describe('extendTimeline (W54-M6 hold/REV composition)', () => {
+  it('returns the SAME base object when nothing extends it (no holds, no REV)', () => {
+    const base = mkBase(-600, 3600);
+    expect(extendTimeline(base, [], [])).toBe(base);
+  });
+
+  it('widens the window for an outside hold without touching segments', () => {
+    const base = mkBase(-600, 3600);
+    const out = extendTimeline(base, [mkHold(-700)], []);
+    expect(out).toMatchObject({ tMin: -700, tMax: 3600 });
+    expect(out.segments).toBe(base.segments);
+  });
+
+  it('hold extension EARLY-RETURNS: REV bars are NOT merged (original quirk preserved)', () => {
+    const base = mkBase(-600, 3600);
+    const rev = [{ id: 'rev-1', lane: 'REV' as TimelineLane, label: 'REV 1', startS: 10_000, endS: 20_000, kind: 'rev' as const }];
+    const out = extendTimeline(base, [mkHold(-700)], rev);
+    expect(out).toMatchObject({ tMin: -700, tMax: 3600 });
+    expect(out.segments).toBe(base.segments); // no REV merged on the early return
+  });
+
+  it('merges REV bars sorted by startS and re-derives the extent', () => {
+    const base = mkBase(0, 1000);
+    const rev = [
+      { id: 'rev-2', lane: 'REV' as TimelineLane, label: 'REV 2', startS: 5000, endS: 7000, kind: 'rev' as const },
+      { id: 'rev-1', lane: 'REV' as TimelineLane, label: 'REV 1', startS: -1000, endS: 300, kind: 'rev' as const },
+    ];
+    const out = extendTimeline(base, [], rev);
+    expect(out.segments.map((s) => s.id)).toEqual(['rev-1', 'ms-a', 'rev-2']);
+    expect(out.tMin).toBe(-1000);
+    expect(out.tMax).toBe(7000);
+  });
+
+  it('widens a degenerate merged span to at least 1 s', () => {
+    const base: Timeline = { segments: [], tMin: 0, tMax: 0.5 }; // empty base span
+    const rev = [
+      { id: 'rev-1', lane: 'REV' as TimelineLane, label: 'REV 1', startS: 0, endS: 0, kind: 'rev' as const },
+    ];
+    const out = extendTimeline(base, [], rev);
+    expect(out.tMax - out.tMin).toBeGreaterThanOrEqual(1);
+  });
+
+  it('hold markers inside the base span never trigger the early return', () => {
+    const base = mkBase(-600, 3600);
+    const rev = [{ id: 'rev-1', lane: 'REV' as TimelineLane, label: 'REV 1', startS: 10_000, endS: 20_000, kind: 'rev' as const }];
+    const out = extendTimeline(base, [mkHold(-100)], rev);
+    expect(out.segments).toHaveLength(2); // REV merged: hold was inside the span
+    expect(out.tMax).toBe(20_000);
+  });
+});
+
+describe('signedNowSeconds / autoWindow (W54-M6 NOW + AUTO window)', () => {
+  it('signedNow: MET once liftoff is in, −T- during countdown, null while cold', () => {
+    expect(signedNowSeconds({ liftoffReached: true, metSeconds: 3723, tMinusSeconds: 600 })).toBe(3723);
+    expect(signedNowSeconds({ liftoffReached: false, metSeconds: 0, tMinusSeconds: 600 })).toBe(-600);
+    expect(signedNowSeconds({ liftoffReached: false, metSeconds: 0, tMinusSeconds: null })).toBeNull();
+  });
+
+  it('autoWindow: T-15 min … T+2 h around now; full extent while cold', () => {
+    const tl = mkBase(-1800, 5400);
+    expect(autoWindow(1200, tl)).toEqual({ min: 300, max: 8400 });
+    expect(autoWindow(null, tl)).toEqual({ min: -1800, max: 5400 });
+  });
+
+  it('selectLanes: compact is LAUNCH+GS; REV joins only when wired on the full panel', () => {
+    expect(selectLanes(true, true)).toEqual(['LAUNCH', 'GS']);
+    expect(selectLanes(true, false)).toEqual(['LAUNCH', 'GS']);
+    expect(selectLanes(false, false)).toEqual(['LAUNCH', 'LEOP', 'OPS', 'GS']);
+    expect(selectLanes(false, true)).toEqual(['LAUNCH', 'LEOP', 'OPS', 'GS', 'REV']);
+  });
+
+  it('visibleSegments: lane membership AND window intersection, points inside', () => {
+    const tl = mkBase(-600, 3600);
+    const segs = [
+      tl.segments[0]!, // LAUNCH point at 100
+      { id: 'gs-in', lane: 'GS' as TimelineLane, label: 'G', startS: 0, endS: 500, kind: 'pass' as const },
+      { id: 'gs-out', lane: 'GS' as TimelineLane, label: 'GOUT', startS: 0, endS: -50, kind: 'pass' as const },
+      { id: 'rev-before', lane: 'REV' as TimelineLane, label: 'RB', startS: -5000, endS: -4000, kind: 'rev' as const },
+    ];
+    const lanes = selectLanes(false, false); // LAUNCH..GS — no REV lane
+    const out = visibleSegments(segs, lanes, { min: -10, max: 1000 });
+    expect(out.map((s) => s.id)).toEqual(['ms-a', 'gs-in']);
+  });
+});
+
+describe('seekFlashText (W54-M6 flash chip derivation)', () => {
+  it('SEEK prints the landed frame in axis time', () => {
+    const res = { outcome: 'SEEK' as const, index: 0, targetMs: 150_000, snappedMs: 150_000 };
+    // Identical anchors: axis time IS twin time (offset 0).
+    expect(seekFlashText(res, [{ timeSec: 150 }], 1000, 1000)).toBe('SEEK → T+00:02:30');
+  });
+
+  it('OUT_OF_BUFFER prints the ACTUAL retained span (NIT-14, no hardcoded cap)', () => {
+    const res = { outcome: 'OUT_OF_BUFFER' as const, index: -1, targetMs: 0, snappedMs: 0 };
+    const live = [{ timeSec: 10 }, { timeSec: 130 }];
+    expect(seekFlashText(res, live, 1000, 1000)).toBe('OUT OF BUFFER (T+00:00:10…T+00:02:10)');
+  });
+
+  it('empty history → "no frames" message', () => {
+    const res = { outcome: 'OUT_OF_BUFFER' as const, index: -1, targetMs: 0, snappedMs: 0 };
+    expect(seekFlashText(res, [], 1000, 1000)).toBe('OUT OF BUFFER (no frames)');
   });
 });

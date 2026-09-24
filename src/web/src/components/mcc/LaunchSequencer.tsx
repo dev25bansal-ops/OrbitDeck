@@ -24,11 +24,18 @@
  *
  * All sequencing rules live in launchSequence.ts (unit-tested); this file is
  * markup, clock actions and the hold effect only.
+ *
+ * W54-M6 (2026-09-24): GO/NO-GO poll correlation (audit 2.4) — READ-ONLY
+ * wiring of the poll sequencer: when a poll is POLLING and a not-yet-DONE
+ * step's station is NO-GO, the row gets an amber cue naming the position
+ * (see correlateGoNoGoConflicts, unit-pinned).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Check, Circle, Flag, Pause, Play, RotateCcw, Star } from 'lucide-react';
 import { missionClock, type MissionPhase } from '../../state/missionClock';
 import { useMissionClock } from '../../hooks/useMissionClock';
+import { usePollSequencer } from '../../hooks/usePollSequencer';
+import type { PollConsole, PollState } from '../../state/pollSequencer';
 import {
   DEFAULT_COUNTDOWN_S,
   DEFAULT_PSLV_SEQUENCE,
@@ -93,7 +100,56 @@ const ROW_SR_STATUS: Record<MilestoneStatus, string> = {
   PENDING: 'pending',
 };
 
-const MilestoneRow: React.FC<{ row: MilestoneViewRow }> = ({ row }) => {
+// ── W54-M6: GO/NO-GO poll correlation (audit 2.4 enhancement) ───────────────
+
+/**
+ * One correlation cue: a not-yet-DONE sequencer step whose owning station is
+ * NO-GO in the active GO/NO-GO poll. The panel renders an amber pulse dot
+ * with a tooltip naming the conflicting position.
+ */
+export interface GoNoGoConflict {
+  /** Milestone id (rows are keyed by it). */
+  milestoneId: string;
+  /** Human position label — "CALLSIGN (Role)" — for the tooltip. */
+  position: string;
+}
+
+/**
+ * Pure derivation (W54-M6): which of the board's rows conflict with a NO-GO
+ * answer in the live poll. Read-only wiring — the sequencer never actuates
+ * the poll. Rules:
+ * - Only while the poll is POLLING. IDLE / COMPLETE / ABORTED → [] (COMPLETE
+ *   means every NO-GO was cleared; the panel's own banner covers the hold).
+ * - A row conflicts when its milestone.owner matches (case-insensitively)
+ *   the NO-GO console's id OR callsign (FLIGHT↔flight, TTC↔ttc, GUID↔guid).
+ * - DONE rows are excluded: the cue is about steps still ahead.
+ */
+export function correlateGoNoGoConflicts(
+  rows: readonly MilestoneViewRow[],
+  poll: Pick<PollState, 'phase' | 'consoles' | 'responses'>,
+): GoNoGoConflict[] {
+  if (poll.phase !== 'POLLING') return [];
+  const nogo = poll.consoles.filter((c) => poll.responses[c.id] === 'NOGO');
+  if (nogo.length === 0) return [];
+  const byOwner = new Map<string, PollConsole>();
+  for (const c of nogo) {
+    byOwner.set(c.id.toUpperCase(), c);
+    byOwner.set(c.callsign.toUpperCase(), c);
+  }
+  const conflicts: GoNoGoConflict[] = [];
+  for (const row of rows) {
+    if (row.status === 'DONE') continue;
+    const c = byOwner.get(row.milestone.owner.toUpperCase());
+    if (c === undefined) continue;
+    conflicts.push({ milestoneId: row.milestone.id, position: `${c.callsign} (${c.role})` });
+  }
+  return conflicts;
+}
+
+const MilestoneRow: React.FC<{ row: MilestoneViewRow; conflict?: GoNoGoConflict }> = ({
+  row,
+  conflict,
+}) => {
   const { milestone: m, status, deltaS } = row;
   const isActive = status === 'ACTIVE' || status === 'HOLDABLE';
   return (
@@ -117,6 +173,15 @@ const MilestoneRow: React.FC<{ row: MilestoneViewRow }> = ({ row }) => {
         {m.label}
       </span>
       <span className="shrink-0 uppercase text-mcc-dim">{m.owner}</span>
+      {/* W54-M6: amber correlation cue when this step's station is NO-GO. */}
+      {conflict && (
+        <span
+          data-testid={`milestone-conflict-${m.id}`}
+          title={`GO/NO-GO conflict — ${conflict.position} is NO-GO`}
+          className="w-1.5 h-1.5 rounded-full shrink-0 bg-mcc-caution animate-pulse"
+          aria-hidden="true"
+        />
+      )}
       <span className={`shrink-0 w-14 text-right tabular-nums ${ROW_TEXT[status]}`}>
         {status === 'DONE' ? 'PASS' : status === 'PENDING' ? '—' : `T-${Math.max(0, Math.ceil(deltaS))}s`}
       </span>
@@ -125,6 +190,11 @@ const MilestoneRow: React.FC<{ row: MilestoneViewRow }> = ({ row }) => {
       <span data-testid={`milestone-status-${m.id}`} className="sr-only">
         {`Status: ${ROW_SR_STATUS[status]}.`}
       </span>
+      {conflict && (
+        <span data-testid={`milestone-conflict-sr-${m.id}`} className="sr-only">
+          {`GO/NO-GO conflict: ${conflict.position} is NO-GO.`}
+        </span>
+      )}
     </li>
   );
 };
@@ -150,6 +220,19 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
   const view = useMemo(
     () => computeSequenceView(seq, tSec ?? Number.NEGATIVE_INFINITY),
     [seq, tSec],
+  );
+
+  // W54-M6: GO/NO-GO correlation — read-only wiring of the poll sequencer
+  // (audit 2.4). Conflicts are pure-derivation (correlateGoNoGoConflicts)
+  // over the rendered rows; the sequencer never actuates the poll.
+  const poll = usePollSequencer();
+  const conflicts = useMemo(
+    () => correlateGoNoGoConflicts(view.rows, poll),
+    [view.rows, poll],
+  );
+  const conflictById = useMemo(
+    () => new Map(conflicts.map((c) => [c.milestoneId, c] as const)),
+    [conflicts],
   );
 
   // A05 BLOCKER-1b: released ids + the crew "keep hold" latch live in the
@@ -304,7 +387,11 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
         {hero}
         <ul data-testid="compact-milestones" className="space-y-1 overflow-hidden">
           {upcoming.slice(0, 3).map((r) => (
-            <MilestoneRow key={r.milestone.id} row={r} />
+            <MilestoneRow
+              key={r.milestone.id}
+              row={r}
+              conflict={conflictById.get(r.milestone.id)}
+            />
           ))}
           {upcoming.length === 0 && (
             <li className="px-2 py-1 text-[10px] text-mcc-nominal tracking-widest">
@@ -420,7 +507,11 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
       >
         <ul className="space-y-1">
           {view.rows.map((r) => (
-            <MilestoneRow key={r.milestone.id} row={r} />
+            <MilestoneRow
+              key={r.milestone.id}
+              row={r}
+              conflict={conflictById.get(r.milestone.id)}
+            />
           ))}
         </ul>
       </div>

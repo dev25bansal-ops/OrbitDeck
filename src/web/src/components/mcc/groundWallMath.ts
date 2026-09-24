@@ -444,3 +444,79 @@ export function kpOverlayInfo(reading: KpReading, nowMs?: number): KpOverlayInfo
     tintFill: kpTintFill(eff.band),
   };
 }
+
+// ── Wave 54 (MCC audit, lead-executed): terminator + next-pass preview ──
+
+/**
+ * W54: approximate subsolar point for a wall-clock epoch. Solar declination
+ * uses the standard day-of-year sinusoid (23.44° max); the subsolar
+ * longitude advances ~15°/hour, anchored at noon on the prime meridian.
+ * Display-grade only (the 3D scene uses the full sunGeometry path).
+ */
+export function subsolarLatLonDeg(epochMs: number): LatLon {
+  const d = new Date(epochMs);
+  const startOfYear = Date.UTC(d.getUTCFullYear(), 0, 0);
+  const dayOfYear = (d.getTime() - startOfYear) / 86_400_000;
+  const declination = 23.44 * Math.sin((2 * Math.PI * (284 + dayOfYear)) / 365.25);
+  const utcHours = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+  const lon = 180 - utcHours * 15; // noon at 0° lon; east-positive convention
+  return { latDeg: declination, lonDeg: normalizeLonDeg(lon) };
+}
+
+/**
+ * W54: terminator great circle — points exactly 90° of angular distance from
+ * the subsolar point, sampled at `steps` azimuths. Pure spherical trig; the
+ * caller maps them through lonLatToXY and splits at the antimeridian.
+ */
+export function terminatorPointsDeg(epochMs: number, steps = 36): LatLon[] {
+  const sub = subsolarLatLonDeg(epochMs);
+  const phi0 = sub.latDeg * DEG;
+  const lambda0 = sub.lonDeg * DEG;
+  const pts: LatLon[] = [];
+  for (let i = 0; i < steps; i++) {
+    const theta = (i / steps) * 2 * Math.PI;
+    const phi1 = Math.asin(Math.cos(phi0) * Math.cos(theta));
+    const dLon = Math.atan2(
+      Math.sin(theta) * Math.cos(phi0),
+      -Math.sin(phi0) * Math.sin(phi1)
+    );
+    pts.push({ latDeg: phi1 / DEG, lonDeg: normalizeLonDeg((lambda0 + dLon) / DEG) });
+  }
+  pts.push({ latDeg: pts[0].latDeg, lonDeg: pts[0].lonDeg });
+  return pts;
+}
+
+/**
+ * W54: next-pass anticipation — linearly extrapolate the last `lookback`
+ * samples of a ground track by `ahead` more, using the mean lat/lon delta
+ * per sample. Display-grade preview only; the caller splits antimeridian-
+ * safe with splitPolylineAtAntimeridian.
+ */
+export function extendTrackProjection(
+  samples: readonly LatLon[],
+  lookback = 6,
+  ahead = 12
+): LatLon[] {
+  if (samples.length < 2) return [];
+  const tail = samples.slice(-Math.max(2, lookback));
+  let dLat = 0;
+  let dLon = 0;
+  for (let i = 1; i < tail.length; i++) {
+    // Longitude delta must unwrap across the antimeridian.
+    let d = tail[i].lonDeg - tail[i - 1].lonDeg;
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    dLat += tail[i].latDeg - tail[i - 1].latDeg;
+    dLon += d;
+  }
+  const n = tail.length - 1;
+  dLat /= n;
+  dLon /= n;
+  const last = tail[tail.length - 1];
+  const out: LatLon[] = [];
+  for (let i = 1; i <= ahead; i++) {
+    const lat = Math.max(-72, Math.min(72, last.latDeg + dLat * i));
+    out.push({ latDeg: lat, lonDeg: normalizeLonDeg(last.lonDeg + dLon * i) });
+  }
+  return out;
+}

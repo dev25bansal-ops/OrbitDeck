@@ -641,3 +641,150 @@ export function formatMetClock(tS: number): string {
   const s = a % 60;
   return `${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
+
+// ── W54-M6: composited derivation for the MissionTimeline panel ─────────────
+// Extracted (behaviour-neutral) from MissionTimeline.tsx to bring the panel
+// back under the file ceiling; every function below is pure and unit-pinned.
+
+/** A signed-MET window on the axis ([min, max] seconds). */
+export interface TimelineWindow {
+  min: number;
+  max: number;
+}
+
+/** Lane label colours (CSS variables the panel's theme resolves). */
+export const LANE_COLOR: Record<TimelineLane, string> = {
+  LAUNCH: 'var(--color-mcc-info)',
+  LEOP: 'var(--color-mcc-accent)',
+  OPS: 'var(--color-mcc-nominal)',
+  GS: 'var(--color-mcc-caution)',
+  REV: 'var(--color-mcc-dim)', // W6C: quiet structural strip, not an alert
+};
+
+/** Empty-lane placeholder text. */
+export const LANE_EMPTY: Record<TimelineLane, string> = {
+  LAUNCH: 'NO LAUNCH NODES',
+  LEOP: 'NO LEOP NODES',
+  OPS: 'NO CAMPAIGN SCENARIOS',
+  GS: 'NO PASSES COMPUTED',
+  REV: 'NO ORBIT REVOLUTIONS',
+};
+
+/**
+ * W54-M6: merge the C08 hold markers and W6C REV segments onto a base
+ * timeline from buildTimeline() — the exact composition the panel's tl memo
+ * performed, moved here verbatim in behaviour.
+ *
+ * - Hold markers ride the LAUNCH lane; their extents merge only when they
+ *   fall OUTSIDE the existing span (FIT then shows the upcoming hold without
+ *   wasting window on nothing new).
+ * - When holds extend the span the base returns with the widened window and
+ *   NO REV merge — the original component's early return, preserved so the
+ *   render contract is unchanged.
+ * - Otherwise REV segments join the base set (sorted by startS) and the
+ *   extent is re-derived over the merged list; the degenerate-span guard
+ *   widens tMax to tMin + 1 s.
+ */
+export function extendTimeline(
+  base: Timeline,
+  holdMarkers: readonly HoldMarker[],
+  revSegs: readonly TimelineSegment[],
+): Timeline {
+  let tMin = base.tMin;
+  let tMax = base.tMax;
+  for (const m of holdMarkers) {
+    if (m.startS < tMin) tMin = m.startS;
+    if (m.startS > tMax) tMax = m.startS;
+  }
+  if (tMin !== base.tMin || tMax !== base.tMax) {
+    if (tMax - tMin < 1) tMax = tMin + 1;
+    return { ...base, tMin, tMax };
+  }
+  if (revSegs.length === 0) return base;
+  const segments = [...base.segments, ...revSegs].sort((a, b) => a.startS - b.startS);
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  for (const s of segments) {
+    if (s.startS < lo) lo = s.startS;
+    const end = s.endS ?? s.startS;
+    if (end > hi) hi = end;
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return base;
+  if (hi - lo < 1) hi = lo + 1;
+  return { segments, tMin: lo, tMax: hi };
+}
+
+/** Clock fields the signed-NOW derivation reads (structural, like LiftoffEpochInput). */
+export interface NowClockInput {
+  liftoffReached: boolean;
+  metSeconds: number;
+  tMinusSeconds: number | null;
+}
+
+/**
+ * Signed console time driving the NOW line: MET once liftoff is in, −T-
+ * through the count, null while the clock is cold.
+ */
+export function signedNowSeconds(clock: NowClockInput): number | null {
+  return clock.liftoffReached
+    ? clock.metSeconds
+    : clock.tMinusSeconds !== null
+      ? -clock.tMinusSeconds
+      : null;
+}
+
+/**
+ * The AUTO follow window: T-15 min … T+2 h around now (the DEFAULT_T_MIN_S /
+ * DEFAULT_T_MAX_S constants hold those offsets); falls back to the full
+ * timeline extent while the clock is cold (nowS null).
+ */
+export function autoWindow(nowS: number | null, tl: Timeline): TimelineWindow {
+  if (nowS === null) return { min: tl.tMin, max: tl.tMax };
+  return { min: nowS + DEFAULT_T_MIN_S, max: nowS + DEFAULT_T_MAX_S };
+}
+
+/**
+ * Rendered lane stack: compact video-wall tiles are LAUNCH + GS only; the
+ * full panel appends REV only when ground-track samples are wired.
+ */
+export function selectLanes(compact: boolean, revActive: boolean): TimelineLane[] {
+  if (compact) return ['LAUNCH', 'GS'];
+  return revActive ? [...LANE_ORDER_WITH_REV] : [...LANE_ORDER];
+}
+
+/**
+ * Segments whose lane is rendered AND whose span intersects the window
+ * (point events need only their start inside it).
+ */
+export function visibleSegments(
+  segments: readonly TimelineSegment[],
+  lanes: readonly TimelineLane[],
+  win: TimelineWindow,
+): TimelineSegment[] {
+  return segments.filter(
+    (s) =>
+      lanes.includes(s.lane) &&
+      (s.endS ?? s.startS) >= win.min &&
+      s.startS <= win.max,
+  );
+}
+
+/**
+ * Seek-flash text for the click handler (W6B): the SEEK stamp, or the honest
+ * OUT-OF-BUFFER message printing the ACTUAL retained span in axis time
+ * (NIT-14 — no hardcoded buffer cap).
+ */
+export function seekFlashText(
+  res: SeekResult,
+  live: readonly HistoryFrameLike[],
+  axisEpochMs: number,
+  twinStartEpochMs: number,
+): string {
+  const toAxis = (twinS: number): string =>
+    formatMetClock(twinSecToAxis(twinS, axisEpochMs, twinStartEpochMs));
+  if (res.outcome === 'SEEK') return `SEEK → ${toAxis(res.snappedMs / 1000)}`;
+  if (live.length === 0) return 'OUT OF BUFFER (no frames)';
+  const first = live[0]?.timeSec ?? 0;
+  const last = live[live.length - 1]?.timeSec ?? 0;
+  return `OUT OF BUFFER (${toAxis(first)}…${toAxis(last)})`;
+}

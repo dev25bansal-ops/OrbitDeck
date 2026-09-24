@@ -48,7 +48,9 @@ import {
   CASCADE_STEP_PX,
   MIN_WIN_H,
   MIN_WIN_W,
+  WM_STORAGE_GLOBAL_KEY,
   WM_STORAGE_PREFIX,
+  wmStorageKey,
   type DeskName,
   type TileMode,
   type Viewport,
@@ -57,6 +59,7 @@ import {
   type WindowSnapshot,
   type WindowState,
 } from './windowManager';
+import { POSITION_IDENTITY_KEYS, CONSOLE_POSITIONS } from '../components/mcc/consolePositions';
 
 const VP: Viewport = { w: 1200, h: 800 };
 
@@ -1624,6 +1627,128 @@ describe('D-40 focusedId (store singleton)', () => {
     expect(windowManager.loadFromStorage('deadfocus')).toBe(true);
     expect(windowManager.getSnapshot().windows).toHaveLength(1);
     expect(windowManager.getSnapshot().focusedId).toBeUndefined();
+  });
+});
+
+// ══ W54-M8 (2026-09-24): per-position persistence (layout follows the seat) ═
+// Additive suite: the persisted desktop is keyed by the console POSITION
+// identity key from consolePositions, with the legacy GLOBAL key as the
+// no-position fallback. All pre-existing assertions above are untouched.
+
+describe('W54-M8 wmStorageKey (pure keying)', () => {
+  it('position keys derive from the prefix; no position → the bare global key', () => {
+    expect(WM_STORAGE_GLOBAL_KEY).toBe('orbitdeck.wm');
+    expect(wmStorageKey()).toBe(WM_STORAGE_GLOBAL_KEY);
+    expect(wmStorageKey('FLIGHT')).toBe(WM_STORAGE_PREFIX + 'FLIGHT');
+  });
+
+  it('every consolePositions identity key maps to exactly ONE store key', () => {
+    expect(CONSOLE_POSITIONS).toHaveLength(6);
+    for (const p of CONSOLE_POSITIONS) {
+      // the seat ↔ window-position mapping is the canonical position id
+      expect(POSITION_IDENTITY_KEYS[p.id]).toBe(p.id);
+      expect(wmStorageKey(POSITION_IDENTITY_KEYS[p.id])).toBe(WM_STORAGE_PREFIX + p.id);
+    }
+    // and no two positions can ever collide
+    const keys = CONSOLE_POSITIONS.map((p) => wmStorageKey(POSITION_IDENTITY_KEYS[p.id]));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe('W54-M8 per-position persistence (store singleton)', () => {
+  beforeEach(() => {
+    windowManager.reset();
+    windowManager.setViewport(VP);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    windowManager.reset();
+  });
+
+  it('the layout follows the SEAT: two positions persist independently and each reloads its own desktop', () => {
+    windowManager.openWindow({ panel: 'flight-panel', title: 'FLIGHT PANEL' });
+    windowManager.savePositionLayout('FLIGHT');
+    expect(localStorage.getItem(WM_STORAGE_PREFIX + 'FLIGHT')).toBeTruthy();
+
+    windowManager.reset();
+    windowManager.openWindow({ panel: 'gnc-panel', title: 'GNC PANEL' });
+    windowManager.openWindow({ panel: 'gnc-panel-2', title: 'GNC PANEL 2' });
+    windowManager.savePositionLayout('GNC');
+    expect(localStorage.getItem(WM_STORAGE_PREFIX + 'GNC')).toBeTruthy();
+
+    windowManager.reset(); // operator walks to the next seat
+    expect(windowManager.loadPositionLayout('FLIGHT')).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['flight-panel']);
+    expect(windowManager.loadPositionLayout('GNC')).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual([
+      'gnc-panel',
+      'gnc-panel-2',
+    ]);
+    // the two desktops never bled into each other
+    expect(localStorage.getItem(WM_STORAGE_PREFIX + 'FLIGHT')).not.toBe(
+      localStorage.getItem(WM_STORAGE_PREFIX + 'GNC'),
+    );
+  });
+
+  it('the position-typed API accepts the consolePositions identity keys verbatim', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.savePositionLayout('SCIENCE');
+    windowManager.reset();
+    windowManager.openWindow({ panel: 'x', title: 'X' });
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['a']);
+    // and each roster id routes through the SAME key the raw API uses
+    for (const p of CONSOLE_POSITIONS) {
+      expect(wmStorageKey(POSITION_IDENTITY_KEYS[p.id])).toBe(WM_STORAGE_PREFIX + p.id);
+    }
+  });
+
+  it('no position provided → the legacy GLOBAL key (behaviour-neutral fallback)', () => {
+    windowManager.openWindow({ panel: 'g', title: 'G' });
+    windowManager.saveToStorage(); // no position id at all
+    expect(localStorage.getItem(WM_STORAGE_GLOBAL_KEY)).toBeTruthy();
+    expect(localStorage.getItem(WM_STORAGE_PREFIX + 'GNC')).toBeNull(); // untouched
+
+    windowManager.reset();
+    expect(windowManager.getSnapshot().windows).toHaveLength(0);
+    expect(windowManager.loadFromStorage()).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['g']);
+
+    windowManager.clearStorage();
+    expect(localStorage.getItem(WM_STORAGE_GLOBAL_KEY)).toBeNull();
+    expect(windowManager.loadFromStorage()).toBe(false); // gone for good
+  });
+
+  it('the global key never shadows or leaks a position key', () => {
+    windowManager.openWindow({ panel: 'flight-a', title: 'FLIGHT A' });
+    windowManager.savePositionLayout('FLIGHT');
+    windowManager.reset();
+    windowManager.openWindow({ panel: 'global-b', title: 'GLOBAL B' });
+    windowManager.saveToStorage();
+    windowManager.reset();
+    expect(windowManager.loadPositionLayout('FLIGHT')).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['flight-a']);
+    expect(windowManager.loadFromStorage()).toBe(true);
+    expect(windowManager.getSnapshot().windows.map((w) => w.panel)).toEqual(['global-b']);
+  });
+
+  it('clearPositionLayout removes exactly the position key', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    windowManager.savePositionLayout('COMMS');
+    expect(localStorage.getItem(WM_STORAGE_PREFIX + 'COMMS')).toBeTruthy();
+    windowManager.clearPositionLayout('COMMS');
+    expect(localStorage.getItem(WM_STORAGE_PREFIX + 'COMMS')).toBeNull();
+    expect(windowManager.loadPositionLayout('COMMS')).toBe(false);
+  });
+
+  it('garbage under a position key → loadPositionLayout false, state untouched', () => {
+    windowManager.openWindow({ panel: 'a', title: 'A' });
+    localStorage.setItem(WM_STORAGE_PREFIX + 'SCIENCE', '{{{');
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(false);
+    const snap = windowManager.getSnapshot();
+    expect(snap.windows.map((w) => w.panel)).toEqual(['a']); // unchanged
+    expect(snap.version).toBe(windowManager.getSnapshot().version);
   });
 });
 

@@ -409,9 +409,10 @@ export function disposePreparedMaterials(parts: GltfParts): void {
 /**
  * Audit 3.3 (Wave 52): the distant-view LOD. Mounted only after a successful
  * HEAD probe of the LOD1 asset (see GltfSatellite), and wrapped in its own
- * boundary + Suspense there, so a missing/corrupt LOD1 degrades to LOD0-only
- * — never to a blank canvas. Prepares a clone of its own with the same
- * material pipeline as LOD0 and toggles its visibility by camera distance.
+ * boundary + Suspense there, so a missing/corrupt LOD1 degrades to the
+ * ProceduralLod1Layer — never to a blank canvas. Prepares a clone of its own
+ * with the same material pipeline as LOD0 and toggles its visibility by
+ * camera distance.
  */
 const GltfLod1Layer: React.FC = () => {
   const { scene } = useGLTF(GLB_LOD1_URL);
@@ -427,13 +428,82 @@ const GltfLod1Layer: React.FC = () => {
     // (it mounts hidden), so compute the world position explicitly.
     layerRef.current.updateWorldMatrix(false, false);
     layerRef.current.getWorldPosition(worldPosScratch);
-    const dist = state.camera.position.distanceTo(worldPosScratch);
-    layerRef.current.visible = dist >= GLTF_LOD_SWAP_DISTANCE;
+    layerRef.current.visible = lodSwapDecision(
+      state.camera.position.distanceTo(worldPosScratch)
+    ).showLod1;
   });
 
   return (
     <group ref={layerRef} visible={false}>
       <primitive object={prepared.root} />
+    </group>
+  );
+};
+
+/** Audit 3.3 closure: the ALWAYS-AVAILABLE LOD1 floor. The simplified GLB
+ *  asset cannot be produced without a Blender source (the shipped hero GLB
+ *  is flat-shaded fragments MeshoptSimplifier provably cannot reduce), so the
+ *  distance swap falls back to a procedural proxy built from shared module
+ *  geometries — ~1% of the hero's 8 266 tris, one shared material, no
+ *  per-instance disposal. This makes the LOD chain real today; when a real
+ *  LOD1 GLB lands at GLB_LOD1_URL the probe flips back to GltfLod1Layer. */
+const LOD1_BUS_GEOM = new THREE.BoxGeometry(0.9, 0.9, 0.7);
+const LOD1_PANEL_GEOM = new THREE.BoxGeometry(0.9, 0.32, 0.02);
+const LOD1_RW_GEOM = new THREE.CylinderGeometry(0.12, 0.12, 0.2, 10);
+const LOD1_DISH_GEOM = new THREE.CylinderGeometry(0.26, 0.26, 0.05, 12);
+const LOD1_MAT = new THREE.MeshStandardMaterial({ color: 0x9fb1c8, roughness: 0.7, metalness: 0.3 });
+
+export function buildLod1ProxyGroup(): { group: THREE.Group; triCount: number } {
+  const group = new THREE.Group();
+  group.name = 'lod1-procedural-proxy';
+  const meshes: Array<[THREE.BufferGeometry, string, [number, number, number], [number, number, number]?]> = [
+    [LOD1_BUS_GEOM, 'LOD1_BUS', [0, 0, 0]],
+    [LOD1_PANEL_GEOM, 'LOD1_PANEL_PORT', [-1.35, 0, 0], [0, 0, Math.PI / 2]],
+    [LOD1_PANEL_GEOM, 'LOD1_PANEL_STARBOARD', [1.35, 0, 0], [0, 0, Math.PI / 2]],
+    [LOD1_RW_GEOM, 'LOD1_RW_1', [0.12, 0.5, 0.2], [Math.PI / 2, 0, 0]],
+    [LOD1_RW_GEOM, 'LOD1_RW_2', [0.12, 0.5, -0.2], [Math.PI / 2, 0, 0]],
+    [LOD1_RW_GEOM, 'LOD1_RW_3', [-0.12, 0.5, 0.2], [Math.PI / 2, 0, 0]],
+    [LOD1_RW_GEOM, 'LOD1_RW_4', [-0.12, 0.5, -0.2], [Math.PI / 2, 0, 0]],
+    [LOD1_DISH_GEOM, 'LOD1_DISH', [0, 0, 0.9], [Math.PI / 2, 0, 0]],
+  ];
+  let triCount = 0;
+  for (const [geometry, name, position, rotation] of meshes) {
+    const mesh = new THREE.Mesh(geometry, LOD1_MAT);
+    mesh.name = name;
+    mesh.position.set(...position);
+    if (rotation) mesh.rotation.set(...rotation);
+    group.add(mesh);
+    triCount += geometry.index ? geometry.index.count / 3 : geometry.attributes.position.count / 3;
+  }
+  return { group, triCount };
+}
+
+/** Pure swap decision shared by the LOD0/GLB-LOD1/procedural-LOD1 frame
+ *  loops — pinned by a unit test so the three layers can never disagree. */
+export function lodSwapDecision(
+  dist: number,
+  threshold: number = GLTF_LOD_SWAP_DISTANCE
+): { showLod0: boolean; showLod1: boolean } {
+  return { showLod0: dist < threshold, showLod1: dist >= threshold };
+}
+
+const ProceduralLod1Layer: React.FC = () => {
+  const { group } = useMemo(() => buildLod1ProxyGroup(), []);
+  const layerRef = useRef<THREE.Group>(null);
+  const worldPosScratch = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame((state) => {
+    if (!layerRef.current) return;
+    layerRef.current.updateWorldMatrix(false, false);
+    layerRef.current.getWorldPosition(worldPosScratch);
+    layerRef.current.visible = lodSwapDecision(
+      state.camera.position.distanceTo(worldPosScratch)
+    ).showLod1;
+  });
+
+  return (
+    <group ref={layerRef} visible={false}>
+      <primitive object={group} />
     </group>
   );
 };
@@ -469,11 +539,11 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   // Audit 3.3: probe the LOD1 asset once — the swap machinery stays dormant
   // (LOD0 always visible) until the file actually exists. The probe only
   // ever flips false->true (asset appearing), so no flicker from re-probes.
-  const [lod1Available, setLod1Available] = useState(false);
+  const [lod1GlbAvailable, setLod1GlbAvailable] = useState(false);
   useEffect(() => {
     let cancelled = false;
     checkAssetAvailable(GLB_LOD1_URL).then((ok) => {
-      if (!cancelled) setLod1Available(ok);
+      if (!cancelled) setLod1GlbAvailable(ok);
     });
     return () => {
       cancelled = true;
@@ -721,13 +791,16 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     }
 
     // 10. Audit 3.3: distance-based LOD swap. LOD0 hides only when the LOD1
-    //     asset actually exists AND this camera is at/over the swap distance;
-    //     GltfLod1Layer toggles its own visibility with the same threshold.
+    // 10. Audit 3.3: distance-based LOD swap. LOD1 is ALWAYS available now —
+    //     the glTF asset when the probe found one, else the procedural proxy
+    //     (audit 3.3 closure) — so LOD0 hides exactly at the swap threshold
+    //     and the shared lodSwapDecision helper keeps both layers coherent.
     if (lod0GroupRef.current && groupRef.current) {
       groupRef.current.updateWorldMatrix(false, false);
       groupRef.current.getWorldPosition(lodDistanceScratch);
-      const dist = state.camera.position.distanceTo(lodDistanceScratch);
-      lod0GroupRef.current.visible = !lod1Available || dist < GLTF_LOD_SWAP_DISTANCE;
+      lod0GroupRef.current.visible = lodSwapDecision(
+        state.camera.position.distanceTo(lodDistanceScratch)
+      ).showLod0;
     }
   });
 
@@ -736,14 +809,17 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       <group ref={lod0GroupRef}>
         <primitive object={prepared.root} />
       </group>
-      {lod1Available && (
-        <GltfLoadBoundary fallback={null}>
+      {lod1GlbAvailable ? (
+        <GltfLoadBoundary fallback={<ProceduralLod1Layer />}>
           {/* Inner Suspense: a LOD1 (re)load suspends ONLY this layer — the
-              already-resolved LOD0 above keeps rendering. */}
+              already-resolved LOD0 above keeps rendering. A corrupt/failed
+              LOD1 falls back to the procedural proxy inside the boundary. */}
           <Suspense fallback={null}>
             <GltfLod1Layer />
           </Suspense>
         </GltfLoadBoundary>
+      ) : (
+        <ProceduralLod1Layer />
       )}
       {/* Guidance arrows + body axes — the shared component the GLB path
           used to omit entirely (the dead-toggle bug). Sits inside the

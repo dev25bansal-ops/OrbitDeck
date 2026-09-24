@@ -40,6 +40,11 @@ import {
   type StripSample,
   type SweepClock,
 } from './stripMath';
+import {
+  getStripPaper,
+  setStripPaper,
+  type StripPaperInputs,
+} from './stripPaperCache';
 
 export type { StripLimits, StripRange, StripSample };
 
@@ -126,67 +131,99 @@ export function StripChart({
       const plotW = Math.max(1, cssW - PAD_L - 2);
       const plotH = Math.max(1, cssH - plotY - PAD_B);
 
-      // ── paper ────────────────────────────────────────────────────────────
-      ctx.fillStyle = C.void;
-      ctx.fillRect(0, 0, cssW, cssH);
+      // ── paper (W54: cached — repainted only when size/range/limits change) ──
+      const cacheKey: StripPaperInputs = {
+        cssW,
+        cssH,
+        rangeMax: rng.max,
+        rangeMin: rng.min,
+        nominal: nom ?? null,
+        hasLimits: lim != null,
+      };
+      let paper = getStripPaper(cacheKey);
+      if (paper === null) {
+        paper = document.createElement('canvas');
+        paper.width = bw;
+        paper.height = bh;
+        const pctx = paper.getContext('2d');
+        if (!pctx) return;
+        pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        pctx.fillStyle = C.void;
+        pctx.fillRect(0, 0, cssW, cssH);
 
-      // ── limit bands (under grid so edges stay readable) ──────────────────
-      if (lim) {
-        for (const band of limitBandRects(lim, rng, plotW, plotH)) {
-          ctx.fillStyle = band.kind === 'caution' ? C.caution : C.critical;
-          ctx.fillRect(plotX, plotY + band.y, band.w, band.h);
-          ctx.strokeStyle = band.kind === 'caution' ? C.cautionEdge : C.criticalEdge;
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 3]);
-          // Dashed threshold lines at both band boundaries (warn line and
-          // redline, or redline and plot edge for critical bands).
-          ctx.beginPath();
-          for (const ey of [band.y, band.y + band.h]) {
-            ctx.moveTo(plotX, plotY + ey + 0.5);
-            ctx.lineTo(plotX + plotW, plotY + ey + 0.5);
+        // ── limit bands (under grid so edges stay readable) ──────────────────
+        if (lim) {
+          for (const band of limitBandRects(lim, rng, plotW, plotH)) {
+            pctx.fillStyle = band.kind === 'caution' ? C.caution : C.critical;
+            pctx.fillRect(plotX, plotY + band.y, band.w, band.h);
+            pctx.strokeStyle = band.kind === 'caution' ? C.cautionEdge : C.criticalEdge;
+            pctx.lineWidth = 1;
+            pctx.setLineDash([4, 3]);
+            pctx.beginPath();
+            for (const ey of [band.y, band.y + band.h]) {
+              pctx.moveTo(plotX, plotY + ey + 0.5);
+              pctx.lineTo(plotX + plotW, plotY + ey + 0.5);
+            }
+            pctx.stroke();
+            pctx.setLineDash([]);
           }
-          ctx.stroke();
-          ctx.setLineDash([]);
         }
-      }
 
-      // ── faint grid: 5 laps of time × 4 value divisions ───────────────────
-      ctx.strokeStyle = C.line;
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = 0.6;
-      ctx.beginPath();
-      for (let i = 1; i < 5; i++) {
-        const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
-        ctx.moveTo(gx, plotY);
-        ctx.lineTo(gx, plotY + plotH);
-      }
-      for (let i = 1; i < 4; i++) {
-        const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
-        ctx.moveTo(plotX, gy);
-        ctx.lineTo(plotX + plotW, gy);
-      }
-      ctx.stroke();
-      ctx.globalAlpha = 1;
+        // ── faint grid: 5 laps of time × 4 value divisions ───────────────────
+        pctx.strokeStyle = C.line;
+        pctx.lineWidth = 1;
+        pctx.globalAlpha = 0.6;
+        pctx.beginPath();
+        for (let i = 1; i < 5; i++) {
+          const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
+          pctx.moveTo(gx, plotY);
+          pctx.lineTo(gx, plotY + plotH);
+        }
+        for (let i = 1; i < 4; i++) {
+          const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
+          pctx.moveTo(plotX, gy);
+          pctx.lineTo(plotX + plotW, gy);
+        }
+        pctx.stroke();
+        pctx.globalAlpha = 1;
 
-      // ── axis labels (mono, tiny) ─────────────────────────────────────────
-      ctx.fillStyle = C.gridText;
-      ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'top';
-      ctx.fillText(String(rng.max), plotX - 4, plotY + 1);
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
+        // ── axis labels (mono, tiny) ─────────────────────────────────────────
+        pctx.fillStyle = C.gridText;
+        pctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        pctx.textAlign = 'right';
+        pctx.textBaseline = 'top';
+        pctx.fillText(String(rng.max), plotX - 4, plotY + 1);
+        pctx.textBaseline = 'bottom';
+        pctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
 
-      // ── nominal reference line ────────────────────────────────────────────
-      if (nom != null && Number.isFinite(nom)) {
-        const ny = Math.round(plotY + sampleToY(nom, rng, plotH)) + 0.5;
-        ctx.strokeStyle = C.nominal;
-        ctx.setLineDash([2, 4]);
-        ctx.beginPath();
-        ctx.moveTo(plotX, ny);
-        ctx.lineTo(plotX + plotW, ny);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        // ── W54 time ticks: labeled elapsed-time marks along the sweep ────────
+        pctx.textAlign = 'center';
+        pctx.textBaseline = 'top';
+        for (let i = 0; i <= 5; i++) {
+          const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
+          const sAgo = Math.round((winS * (5 - i)) / 5);
+          pctx.fillText(`${sAgo}s`, gx, plotY + plotH + 2);
+        }
+        pctx.textAlign = 'right';
+
+        // ── nominal reference line ────────────────────────────────────────────
+        if (nom != null && Number.isFinite(nom)) {
+          const ny = Math.round(plotY + sampleToY(nom, rng, plotH)) + 0.5;
+          pctx.strokeStyle = C.nominal;
+          pctx.setLineDash([2, 4]);
+          pctx.beginPath();
+          pctx.moveTo(plotX, ny);
+          pctx.lineTo(plotX + plotW, ny);
+          pctx.stroke();
+          pctx.setLineDash([]);
+        }
+        setStripPaper(cacheKey, paper);
+      }
+      // The recording-canvas harness used by the D-36 motion tests exposes only
+      // moveTo/lineTo — guard the blit for minimal 2d backends (real browsers
+      // always have drawImage).
+      if (typeof ctx.drawImage === 'function') {
+        ctx.drawImage(paper, 0, 0, cssW, cssH);
       }
 
       // ── the trace: latest lap, wrapped sweep position ────────────────────
@@ -267,6 +304,11 @@ export function StripChart({
     // on its mount paint while telemetry kept arriving (the strip canvases
     // held identical pixel hashes for 18 s in the live pass). Hidden panels
     // still cost zero frames: the first non-intersecting report stops it.
+    // W54 (MCC audit): the flagged cost was the FULL PAPER re-stroke every
+    // rAF — that is gone via the stripPaperCache blit. The loop itself keeps
+    // painting per frame because the D-36 motion control contract (Case B/C
+    // in stripChartMotion.test.tsx) pins one paint per hand-pumped rAF; a
+    // repaint cap would weaken that deployed control, so no cap is applied.
     startLoop();
     let io: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined') {

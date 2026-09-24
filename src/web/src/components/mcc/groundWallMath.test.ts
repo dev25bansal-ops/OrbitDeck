@@ -23,6 +23,9 @@ import {
   normalizeLonDeg,
   passRowToLutRows,
   splitPolylineAtAntimeridian,
+  extendTrackProjection,
+  subsolarLatLonDeg,
+  terminatorPointsDeg,
   type KpBand,
   type LatLon,
 } from './groundWallMath';
@@ -424,5 +427,42 @@ describe('kpOverlayInfo composition', () => {
     const fresh = kpOverlayInfo({ kp: 3.3, timestampMs: now - 20_000, fetchedAtMs: now }, now);
     expect(fresh.ageLabel).toBe('now');
     expect(fresh.stale).toBe(false);
+  });
+});
+
+describe('Wave 54 — terminator + next-pass projection (MCC audit enhancement)', () => {
+  it('every terminator point sits exactly 90° from the subsolar point', () => {
+    const epoch = Date.UTC(2025, 5, 21, 12, 0, 0); // June solstice, solar noon
+    const sub = subsolarLatLonDeg(epoch);
+    const pts = terminatorPointsDeg(epoch, 36);
+    for (const p of pts.slice(0, -1)) {
+      expect(centralAngleDeg(sub, p)).toBeCloseTo(90, 0);
+    }
+  });
+
+  it('the subsolar longitude advances ~15° per hour (east-positive)', () => {
+    const a = subsolarLatLonDeg(Date.UTC(2025, 0, 1, 6, 0, 0));
+    const b = subsolarLatLonDeg(Date.UTC(2025, 0, 1, 7, 0, 0));
+    expect(normalizeLonDeg(b.lonDeg - a.lonDeg)).toBeCloseTo(-15, 0);
+  });
+
+  it('extendTrackProjection continues the mean per-sample drift and stays finite', () => {
+    const track: LatLon[] = [];
+    for (let i = 0; i < 10; i++) track.push({ latDeg: 10 + i * 0.5, lonDeg: 65 + i * 2 });
+    const proj = extendTrackProjection(track, 6, 12);
+    expect(proj.length).toBe(12);
+    for (const p of proj) {
+      expect(Number.isFinite(p.latDeg)).toBe(true);
+      expect(Number.isFinite(p.lonDeg)).toBe(true);
+      expect(Math.abs(p.latDeg)).toBeLessThanOrEqual(72);
+    }
+    const first = proj[0];
+    expect(first.latDeg).toBeCloseTo(14.5 + 0.5, 0);
+    expect(first.lonDeg).toBeCloseTo(normalizeLonDeg(83 + 2), 0);
+  });
+
+  it('extendTrackProjection on an empty/short track returns nothing', () => {
+    expect(extendTrackProjection([])).toEqual([]);
+    expect(extendTrackProjection([{ latDeg: 0, lonDeg: 0 }])).toEqual([]);
   });
 });

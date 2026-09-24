@@ -1,0 +1,470 @@
+/**
+ * M3 (Wave 54 · 2026-09-24): panelSampling suite — makes the D-39 bug class
+ * unit-testable.
+ *
+ * D-39 shipped windowed strips with a hardcoded empty `samples` array (NO
+ * DATA forever). The fix lived inside panelRegistry's lazy `load()`
+ * factories, where no import path could test it (audit finding 1.12) — a
+ * regression there would silently re-open the bug. The derivation now lives
+ * in panelSampling.ts; this suite pins:
+ *
+ *   1. every exported sampler returns non-NO-DATA values for a HEALTHY twin
+ *      snapshot (live wall track + pass LUT, per-channel sweep samples, the
+ *      position channel bank);
+ *   2. the map-tile (wall) sampler consumes the SAME inputs the registry
+ *      feeds it: rendering the real registry factories (heavy components +
+ *      twin hooks mocked, panelSampling NOT mocked) shows the store slice
+ *      flows unmodified into the pure samplers, and the windowed wall
+ *      derives exactly what the docked tile's deriveTrackSamples produces;
+ *   3. a frozen/absent source yields the documented no-data state ([] →
+ *      StripChart '----' / AWAITING TRACK), and a non-finite source returns
+ *      that state instead of hanging (a sampler that loops forever would
+ *      time this suite out).
+ *
+ * House gate policy (mirrors ConsoleLayout.test.tsx): plain assertions, no
+ * jest-dom matchers.
+ */
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import type { SatelliteState } from '../../types/satellite';
+import type { TelemetrySnapshot } from '../../types/replay';
+import { deriveTrackSamples } from '../../utils/mccTrack';
+import { groundTrackLatitudeDeg } from '../../utils/groundTrack';
+import { CHANNEL_CATALOG, getChannel, isTelemetered } from '../../data/channelCatalog';
+import {
+  buildPanelChannels,
+  sampleWallPasses,
+  sampleWallTrackSamples,
+  samplesForChannel,
+} from './panelSampling';
+import {
+  PANEL_REGISTRY,
+  getPanelComponent,
+  setActiveConsolePosition,
+} from './panelRegistry';
+
+/** Full twin frame — every subsystem the catalog extractors read, seeded with
+ *  physicsEngine nominal values (only the fields the samplers read are
+ *  load-bearing; the rest are honest shape). */
+const makeHealthyState = (over: Partial<SatelliteState> = {}): SatelliteState => ({
+  timestamp: 1_700_000_000_000,
+  missionTimeSeconds: 1_234.5,
+  spacecraftModel: {
+    id: 'm3-test-bus',
+    name: 'M3 Test Bus',
+    category: '16U CubeSat',
+    busType: 'Pixxel Firefly Class',
+    massKg: 16,
+    orbitAltitudeKm: 550,
+    inclinationDeg: 28.5,
+    primaryMission: 'panelSampling test',
+    payloadType: 'camera',
+    orbitalPeriodMin: 95.2,
+  },
+  spaceWeather: {
+    solarXrayFlux: 'B',
+    solarXrayMagnitude: 2.8e-7,
+    kpIndex: 1.2,
+    solarWindSpeedKmS: 418,
+    protonFluxPfu: 0.18,
+    isInSaaRegion: false,
+    seuRiskLevel: 'NOMINAL',
+    atmosphericDensityKgM3: 4.8e-13,
+  },
+  altitudeKm: 550,
+  velocityKmS: 7.61,
+  latitudeDeg: 12.9716,
+  longitudeDeg: 77.5946,
+  inclinationDeg: 28.5,
+  inEclipse: false,
+  orbitalPeriodMin: 95.2,
+  apogeeKm: 554.5,
+  perigeeKm: 546.2,
+  groundStations: [],
+  activeGroundStation: {
+    id: 'istrac-blr',
+    name: 'ISTRAC Bangalore',
+    country: 'IN',
+    latitude: 12.9716,
+    longitude: 77.5946,
+    elevationM: 850,
+    frequencyBand: 'S-Band',
+    minElevationDeg: 5,
+    isInPass: false,
+    azimuthDeg: 0,
+    elevationDeg: 0,
+    slantRangeKm: 600,
+    nextPassInSeconds: 0,
+    passDurationSeconds: 0,
+    maxElevationDeg: 0,
+  },
+  attitude: {
+    rollDeg: 0.08,
+    pitchDeg: -0.04,
+    yawDeg: 0.15,
+    ratesDegS: [0.002, -0.001, 0.003],
+    mode: 'NadirPointing',
+    targetQuat: [0, 0, 0, 1],
+    estimatedQuat: [0.001, -0.001, 0.002, 0.999],
+  },
+  reactionWheels: [
+    { id: 1, serialNumber: 'RW-1', speedRpm: 2450, targetSpeedRpm: 2400, currentDrawAmps: 0.42, temperatureC: 23.5, frictionCoeff: 0.012, health: 98, status: 'nominal', isActive: true },
+    { id: 2, serialNumber: 'RW-2', speedRpm: 1820, targetSpeedRpm: 1800, currentDrawAmps: 0.38, temperatureC: 24.1, frictionCoeff: 0.011, health: 99, status: 'nominal', isActive: true },
+    { id: 3, serialNumber: 'RW-3', speedRpm: 2100, targetSpeedRpm: 2150, currentDrawAmps: 0.4, temperatureC: 22.8, frictionCoeff: 0.013, health: 97, status: 'nominal', isActive: true },
+    { id: 4, serialNumber: 'RW-4', speedRpm: 0, targetSpeedRpm: 0, currentDrawAmps: 0.02, temperatureC: 19.5, frictionCoeff: 0.01, health: 100, status: 'nominal', isActive: false },
+  ],
+  magnetorquers: [
+    { axis: 'X', dipoleMomentAm2: 0.15, currentAmps: 0.08, isActive: true },
+    { axis: 'Y', dipoleMomentAm2: -0.12, currentAmps: 0.07, isActive: true },
+    { axis: 'Z', dipoleMomentAm2: 0.05, currentAmps: 0.03, isActive: true },
+  ],
+  starTrackers: [
+    { id: 1, serialNumber: 'ST-1', locked: true, trackedStars: 18, quaternion: [0, 0, 0, 1], validRate: true, status: 'nominal' },
+    { id: 2, serialNumber: 'ST-2', locked: true, trackedStars: 14, quaternion: [0, 0, 0, 1], validRate: true, status: 'nominal' },
+  ],
+  propulsion: {
+    propellantMassKg: 3.45,
+    tankPressureBar: 18.2,
+    chamberTempC: 21.0,
+    valveState: 'Closed',
+    thrustN: 0.0,
+    specificImpulseS: 220,
+    status: 'nominal',
+  },
+  battery: {
+    cells: [
+      { id: 1, voltageV: 4.12, temperatureC: 21.4, stateOfChargePct: 91.2, currentDrawAmps: 0.93, status: 'nominal' },
+      { id: 2, voltageV: 4.11, temperatureC: 21.8, stateOfChargePct: 91.0, currentDrawAmps: 0.92, status: 'nominal' },
+      { id: 3, voltageV: 4.13, temperatureC: 21.2, stateOfChargePct: 91.5, currentDrawAmps: 0.94, status: 'nominal' },
+      { id: 4, voltageV: 4.12, temperatureC: 22.0, stateOfChargePct: 91.3, currentDrawAmps: 0.93, status: 'nominal' },
+    ],
+    totalVoltageV: 16.48,
+    busVoltageV: 28.12,
+    totalCurrentAmps: 3.72,
+    stateOfChargePct: 91.25,
+    netPowerWatts: 25.1,
+    capacityAh: 20.0,
+    status: 'nominal',
+  },
+  solarArrays: [
+    { panel: 'Port', sunAngleDeg: 12, voltageV: 30.1, currentAmps: 2.1, powerWatts: 63, isDeployed: true, temperatureC: 28 },
+    { panel: 'Starboard', sunAngleDeg: 12, voltageV: 30.1, currentAmps: 2.2, powerWatts: 66, isDeployed: true, temperatureC: 28 },
+  ],
+  thermalNodes: [
+    { id: 'OBC', name: 'OBC', temperatureC: 21.0, minTempLimitC: -10, maxTempLimitC: 45, heaterActive: false, status: 'nominal' },
+  ],
+  rf: {
+    txPowerDbm: 33,
+    rxSignalDbm: -85,
+    snrDb: 14,
+    bitErrorRate: 0,
+    downlinkDataRateKbps: 256,
+    uplinkDataRateKbps: 32,
+    carrierLock: true,
+    frequencyMhz: 2250,
+    polarization: 'RHCP',
+    dopplerShiftHz: 1000,
+  },
+  globalHealth: 95,
+  activeAlarmsCount: 0,
+  ...over,
+});
+
+/** One 1 Hz presentation-history frame. */
+const makeFrame = (i: number, state: SatelliteState = makeHealthyState()): TelemetrySnapshot => {
+  const ts = state.timestamp + i * 1000;
+  return {
+    timeSec: i,
+    timestamp: new Date(ts).toISOString(),
+    state: { ...state, timestamp: ts },
+    isAlarmActive: false,
+  };
+};
+
+const makeHistory = (n: number, state: SatelliteState = makeHealthyState()): TelemetrySnapshot[] =>
+  Array.from({ length: n }, (_, i) => makeFrame(i, state));
+
+/** State whose subsatellite point at m = 0 sits exactly over ISTRAC-BLR
+ *  (same proven trick as mccTrack.test's "now sample" case), so the pass LUT
+ *  is guaranteed a visibility window in the health test. */
+const overflightState = (): SatelliteState => {
+  const inclinationDeg = 28.5;
+  const orbitalPeriodMin = 95.2;
+  const missionTimeSeconds = 1_234.5;
+  return makeHealthyState({
+    latitudeDeg: groundTrackLatitudeDeg(missionTimeSeconds, inclinationDeg, orbitalPeriodMin),
+    longitudeDeg: 77.5946,
+    missionTimeSeconds,
+    inclinationDeg,
+    orbitalPeriodMin,
+  });
+};
+
+// ── registry mocks: heavy components + twin hooks only ──────────────────────
+// panelSampling itself is NEVER mocked: the rendered-factory tests below must
+// prove the real pure samplers receive exactly the inputs the registry wires.
+
+type WallProps = {
+  trackSamples?: unknown[];
+  scLat?: number;
+  scLon?: number;
+  altitudeKm?: number;
+  compact?: boolean;
+};
+type StripProps = { subsystem?: string; channels?: unknown[] };
+interface SnapShape {
+  state: SatelliteState;
+  history: TelemetrySnapshot[];
+}
+
+const h = vi.hoisted(() => ({
+  snap: { state: undefined as unknown as SatelliteState, history: [] as TelemetrySnapshot[] },
+  wallProps: undefined as WallProps | undefined,
+  passes: undefined as unknown[] | undefined,
+  stripProps: undefined as StripProps | undefined,
+}));
+
+vi.mock('../../state/twinStoreHooks', () => ({
+  // Mirrors ConsoleLayout.test.tsx's mock: apply the selector to our snapshot.
+  useTwinSlice: (getSlice: (snap: SnapShape) => unknown): unknown => getSlice(h.snap),
+  useTwinState: (): SatelliteState => h.snap.state,
+  useTwinAlarms: (): [] => [],
+}));
+
+vi.mock('./GroundTrackWall', () => ({
+  GroundTrackWall: (props: WallProps): null => {
+    h.wallProps = props;
+    return null;
+  },
+}));
+
+vi.mock('./PassLutTable', () => ({
+  PassLutTable: (props: { passes?: unknown[] }): null => {
+    h.passes = props.passes;
+    return null;
+  },
+}));
+
+vi.mock('./StackedStripPanel', () => ({
+  StackedStripPanel: (props: StripProps): null => {
+    h.stripProps = props;
+    return null;
+  },
+}));
+
+afterEach(() => {
+  cleanup();
+  h.wallProps = undefined;
+  h.passes = undefined;
+  h.stripProps = undefined;
+  setActiveConsolePosition('FLIGHT');
+});
+
+// ── 1. healthy snapshot → every sampler returns live (non-NO-DATA) data ─────
+
+describe('panelSampling — healthy snapshot yields non-NO-DATA values', () => {
+  it('sampleWallTrackSamples: 46-sample finite track for a healthy twin state', () => {
+    const track = sampleWallTrackSamples(makeHealthyState());
+    expect(track).toHaveLength(46);
+    for (const x of track) {
+      expect(Number.isFinite(x.tMs)).toBe(true);
+      expect(Number.isFinite(x.latDeg)).toBe(true);
+      expect(Number.isFinite(x.lonDeg)).toBe(true);
+    }
+  });
+
+  it('sampleWallPasses: at least one real pass row over ISTRAC-BLR on an overflight', () => {
+    const state = overflightState();
+    const passes = sampleWallPasses(sampleWallTrackSamples(state), state.altitudeKm);
+    expect(passes.length).toBeGreaterThanOrEqual(1);
+    expect(passes.some((p) => p.stationId === 'istrac-blr')).toBe(true);
+    for (const p of passes) {
+      expect(p.losMs).toBeGreaterThanOrEqual(p.aosMs);
+      expect(p.durationS).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('samplesForChannel: every telemetered catalog channel draws a sample per frame', () => {
+    const history = makeHistory(3);
+    for (const def of CHANNEL_CATALOG) {
+      if (!isTelemetered(def.id)) continue;
+      const samples = samplesForChannel(def, history);
+      expect(samples, `channel ${def.id}`).toHaveLength(history.length);
+      for (let i = 0; i < samples.length; i += 1) {
+        expect(samples[i]!.tMs).toBe(history[i]!.state.timestamp);
+        expect(Number.isFinite(samples[i]!.value)).toBe(true);
+      }
+    }
+  });
+
+  it('buildPanelChannels: FLIGHT bank resolves in roster order, all live', () => {
+    const history = makeHistory(3);
+    const channels = buildPanelChannels('FLIGHT', history);
+    expect(channels.map((c) => c.id)).toEqual(['flt-health', 'flt-alt', 'flt-vel', 'flt-kp']);
+    for (const ch of channels) {
+      expect(ch.samples.length).toBeGreaterThan(0);
+      expect(ch.range).toBeTruthy();
+    }
+  });
+
+  it('buildPanelChannels: SCIENCE keeps telemetered live + untelemetered present-but-empty', () => {
+    const channels = buildPanelChannels('SCIENCE', makeHistory(2));
+    expect(channels.map((c) => c.id)).toEqual([
+      'sci-bay-temp',
+      'sci-cam-current',
+      'sci-data-rate',
+      'sci-nadir-error',
+    ]);
+    const bay = channels.find((c) => c.id === 'sci-bay-temp');
+    expect(bay!.samples).toHaveLength(2); // telemetered → live
+    for (const id of ['sci-cam-current', 'sci-data-rate', 'sci-nadir-error']) {
+      const ch = channels.find((c) => c.id === id);
+      expect(ch).toBeDefined(); // present: StripChart renders the '----' face
+      expect(ch!.samples).toEqual([]); // honest NO DATA, never fabricated
+    }
+  });
+});
+
+// ── 2. the map-tile sampler consumes the same inputs the registry feeds it ──
+
+describe('panelSampling — map-tile (wall) sampler input wiring', () => {
+  it('derives exactly what the docked tile primitive derives for the same state', () => {
+    // No TLE: the model path the docked ConsoleLayout MapTile also takes.
+    const model = makeHealthyState();
+    expect(sampleWallTrackSamples(model)).toEqual(deriveTrackSamples(model));
+    // With a real public ISS TLE: the SGP4 path must agree too.
+    const tle: SatelliteState = makeHealthyState({
+      timestamp: 1_221_912_000_000, // 2008-09-20T12:00:00Z, near the TLE epoch
+      spacecraftModel: {
+        ...makeHealthyState().spacecraftModel,
+        id: 'tle-test',
+        tleLine1: '1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927',
+        tleLine2: '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.4981554441302',
+      },
+    });
+    const sgp4 = sampleWallTrackSamples(tle);
+    expect(sgp4).toEqual(deriveTrackSamples(tle));
+    expect(sgp4.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('renders the registry wall factory: the twin state slice feeds the sampler unmodified', async () => {
+    const state = overflightState();
+    h.snap = { state, history: [] };
+    const { default: LiveGroundWall } = await PANEL_REGISTRY['ground-wall']!.load();
+    render(React.createElement(LiveGroundWall));
+    // Registry markup still present (its own container, not a mocked child).
+    expect(screen.getByTestId('wm-ground-wall')).toBeTruthy();
+    // The hook slice `(s) => s.state` is handed to the pure sampler as-is;
+    // the docked tile's own derive output for the SAME state object.
+    const expected = sampleWallTrackSamples(state);
+    expect(h.wallProps?.trackSamples).toEqual(expected);
+    expect(h.wallProps?.scLat).toBe(state.latitudeDeg);
+    expect(h.wallProps?.scLon).toBe(state.longitudeDeg);
+    expect(h.wallProps?.altitudeKm).toBe(state.altitudeKm);
+    expect(h.wallProps?.compact).toBe(true);
+    // Pass LUT built from the SAME track + the `altitudeKm || 550` rule.
+    expect(h.passes).toEqual(sampleWallPasses(expected, state.altitudeKm));
+  });
+
+  it('renders the registry strips factory: position + 1 Hz history feed buildPanelChannels', async () => {
+    setActiveConsolePosition('EPS');
+    const history = makeHistory(3);
+    h.snap = { state: history[history.length - 1]!.state, history };
+    const { default: LiveStrips } = await PANEL_REGISTRY['telemetry-strips']!.load();
+    render(React.createElement(LiveStrips));
+    expect(h.stripProps?.subsystem).toBe('EPS');
+    expect(h.stripProps?.channels).toEqual(buildPanelChannels('EPS', history));
+  });
+});
+
+// ── 3. frozen / absent source → documented no-data state, never a hang ──────
+
+describe('panelSampling — frozen or absent sources yield documented no-data', () => {
+  it('samplesForChannel: empty history → [] (the D-39 NO DATA face), no hang', () => {
+    const def = getChannel('eps-bus-v')!;
+    expect(samplesForChannel(def, [])).toEqual([]);
+  });
+
+  it('samplesForChannel: untelemetered ids → [] even with healthy frames', () => {
+    const def = getChannel('sci-cam-current')!; // in catalog, NO extractor
+    expect(isTelemetered(def.id)).toBe(false);
+    expect(samplesForChannel(def, makeHistory(3))).toEqual([]);
+  });
+
+  it('samplesForChannel: null / non-finite frames are skipped, never fabricated', () => {
+    const history = makeHistory(2);
+    // Frame 2 loses the Port array and poisons SNR: those channels must
+    // draw ONE sample (frame 1), not a fake or zero.
+    history[1] = makeFrame(1, {
+      ...makeHealthyState(),
+      solarArrays: [],
+      rf: { ...makeHealthyState().rf, snrDb: Number.NaN },
+    });
+    const port = samplesForChannel(getChannel('eps-sa-cur-p')!, history);
+    expect(port).toHaveLength(1);
+    expect(port[0]!.tMs).toBe(history[0]!.state.timestamp);
+    expect(port[0]!.value).toBe(2.1);
+    const snr = samplesForChannel(getChannel('ttc-snr')!, history);
+    expect(snr).toHaveLength(1);
+    expect(snr[0]!.value).toBe(14);
+    // A wheel the frame does not carry → [] (was D-39's crash-worthy spot).
+    const noWheelHistory = [makeFrame(0, { ...makeHealthyState(), reactionWheels: [] })];
+    expect(samplesForChannel(getChannel('gnc-rw2-current')!, noWheelHistory)).toEqual([]);
+  });
+
+  it('buildPanelChannels: empty history keeps every FLIGHT channel present with samples: []', () => {
+    const channels = buildPanelChannels('FLIGHT', []);
+    expect(channels.map((c) => c.id)).toEqual(['flt-health', 'flt-alt', 'flt-vel', 'flt-kp']);
+    for (const ch of channels) expect(ch.samples).toEqual([]);
+  });
+
+  it('buildPanelChannels: unknown position falls back to FLIGHT (m9 contract)', () => {
+    const history = makeHistory(2);
+    expect(buildPanelChannels('NOT-A-CONSOLE', history)).toEqual(buildPanelChannels('FLIGHT', history));
+  });
+
+  it('sampleWallPasses: empty or non-finite track → [] without hanging', () => {
+    expect(sampleWallPasses([], 550)).toEqual([]);
+    expect(sampleWallPasses([{ tMs: Number.NaN, latDeg: Number.NaN, lonDeg: Number.NaN }], 550)).toEqual([]);
+    // A non-finite twin state: the track loop is total (46 stamped samples),
+    // and the pass LUT drops every invalid point — documented empty, no hang.
+    const poisoned = makeHealthyState({
+      timestamp: Number.NaN,
+      missionTimeSeconds: Number.NaN,
+      longitudeDeg: Number.NaN,
+      inclinationDeg: Number.NaN,
+    });
+    const track = sampleWallTrackSamples(poisoned);
+    expect(track).toHaveLength(46);
+    expect(sampleWallPasses(track, poisoned.altitudeKm)).toEqual([]);
+  });
+
+  it('sampleWallPasses: falsy altitude falls back to the 550 km default', () => {
+    const track = sampleWallTrackSamples(overflightState());
+    expect(sampleWallPasses(track, undefined)).toEqual(sampleWallPasses(track, 550));
+    expect(sampleWallPasses(track, 0)).toEqual(sampleWallPasses(track, 550));
+  });
+});
+
+// ── 4. the registry keeps its lazy contract (and still guards prototype ids) ─
+
+describe('panelRegistry — lazy contract unchanged after extraction', () => {
+  it('returns ONE stable lazy component per panel id', () => {
+    const a = getPanelComponent('ground-wall');
+    const b = getPanelComponent('ground-wall');
+    expect(a).not.toBeNull();
+    expect(a).toBe(b);
+  });
+
+  it('returns null for unknown and Object.prototype-colliding ids', () => {
+    expect(getPanelComponent('no-such-panel')).toBeNull();
+    expect(getPanelComponent('constructor')).toBeNull();
+    expect(getPanelComponent('toString')).toBeNull();
+  });
+
+  it('both live panels still expose async load factories', () => {
+    expect(typeof PANEL_REGISTRY['ground-wall']!.load).toBe('function');
+    expect(typeof PANEL_REGISTRY['telemetry-strips']!.load).toBe('function');
+  });
+});

@@ -41,7 +41,20 @@
  * the layout still holds, so a legacy payload (no `focusedId`) and a
  * hand-edited one (dead id) both load cleanly and fall back to the DOM /
  * z-order path.
+ * W54-M8 (2026-09-24): PER-POSITION PERSISTENCE — the persisted desktop is
+ * keyed by the console POSITION identity key (the canonical position id from
+ * components/mcc consolePositions.ts; this module receives it as the typed
+ * `ConsolePositionId` from types/console.ts, so the state layer never imports
+ * a component module). The layout therefore BELONGS to the seat, and an
+ * operator-seat handover that re-seats operators finds the seat's layout
+ * waiting under its own key. The storage key shape is unchanged
+ * (`orbitdeck.wm.<key>`) so previously saved desktops keep loading; when NO
+ * position key is provided the legacy path persists under the bare global
+ * key `orbitdeck.wm` — same envelope, same validation, behaviour-neutral for
+ * every existing caller.
  */
+
+import type { ConsolePositionId } from '../types/console';
 
 // ── types ───────────────────────────────────────────────────────────────────
 
@@ -126,6 +139,21 @@ export const MIN_TITLE_VISIBLE_PX = 60;
 export const TITLE_BAR_H = 36;
 /** localStorage key prefix for per-console window persistence. */
 export const WM_STORAGE_PREFIX = 'orbitdeck.wm.';
+/** W54-M8: the bare position-less storage key — the global legacy path every
+ *  position-scoped key derives from ('orbitdeck.wm'). */
+export const WM_STORAGE_GLOBAL_KEY = WM_STORAGE_PREFIX.slice(0, -1);
+
+/**
+ * W54-M8: the localStorage key persisted window layouts live under.
+ * `positionKey` is a console POSITION identity key — the canonical position
+ * id consolePositions exposes via POSITION_IDENTITY_KEYS / positionIdentityKey
+ * (this module consumes it as the typed ConsolePositionId; the state layer
+ * never imports component modules). Omitted → the bare GLOBAL key: the
+ * legacy path, same v2 envelope and validation either way.
+ */
+export function wmStorageKey(positionKey?: string): string {
+  return positionKey ? WM_STORAGE_PREFIX + positionKey : WM_STORAGE_GLOBAL_KEY;
+}
 
 // ── W6: virtual desks ──────────────────────────────────────────────────────
 
@@ -1032,8 +1060,11 @@ class WindowManagerStore {
    * W6: save the WHOLE desktop as a v2 envelope `{v:2, desk, byDesk}` where
    * each byDesk value is that desk's layout via `serialize()` (legacy v1
    * wrote a bare serialized layout; readers accept both).
+   * W54-M8: `positionId` is the console POSITION identity key the layout
+   * belongs to (see {@link wmStorageKey}); OMITTED → the bare global key —
+   * the legacy path, behaviour-neutral.
    */
-  saveToStorage = (positionId: string): void => {
+  saveToStorage = (positionId?: string): void => {
     try {
       const byDesk: Record<string, string> = {};
       for (const d of DESKS) {
@@ -1041,7 +1072,7 @@ class WindowManagerStore {
         if (l) byDesk[d] = serialize(l);
       }
       localStorage.setItem(
-        WM_STORAGE_PREFIX + positionId,
+        wmStorageKey(positionId),
         JSON.stringify({ v: 2, desk: this.desk, byDesk }),
       );
     } catch {
@@ -1053,11 +1084,11 @@ class WindowManagerStore {
    * W6: load a saved desktop; returns true when a VALID payload was applied.
    * Accepts the v2 envelope AND legacy v1 (bare serialized layout → MAIN
    * desk; the next save upgrades the key to v2). Garbage → false, state
-   * untouched.
+   * untouched. W54-M8: `positionId` omitted → the bare global key.
    */
-  loadFromStorage = (positionId: string): boolean => {
+  loadFromStorage = (positionId?: string): boolean => {
     try {
-      const raw = localStorage.getItem(WM_STORAGE_PREFIX + positionId);
+      const raw = localStorage.getItem(wmStorageKey(positionId));
       if (raw === null) return false;
       let probe: unknown;
       try {
@@ -1093,12 +1124,40 @@ class WindowManagerStore {
     }
   };
 
-  clearStorage = (positionId: string): void => {
+  clearStorage = (positionId?: string): void => {
     try {
-      localStorage.removeItem(WM_STORAGE_PREFIX + positionId);
+      localStorage.removeItem(wmStorageKey(positionId));
     } catch {
       // best-effort
     }
+  };
+
+  // ── W54-M8: position-scoped persistence (layout follows the seat) ────────
+  /**
+   * Save the active desk-set under ONE console position's identity key (the
+   * canonical position id, same string consolePositions'
+   * POSITION_IDENTITY_KEYS maps). During an operator-seat handover the layout
+   * therefore stays with the SEAT: whoever ends up seated at the position
+   * loads exactly this layout via {@link loadPositionLayout}. Identical
+   * envelope to {@link saveToStorage} — only the key is position-typed.
+   */
+  savePositionLayout = (positionId: ConsolePositionId): void => {
+    this.saveToStorage(positionId);
+  };
+
+  /**
+   * Load the desk-set persisted under ONE console position's identity key.
+   * Returns true when a valid payload was applied (same v1/v2 acceptance and
+   * garbage handling as {@link loadFromStorage}); false leaves state
+   * untouched.
+   */
+  loadPositionLayout = (positionId: ConsolePositionId): boolean =>
+    this.loadFromStorage(positionId);
+
+  /** Clear the persisted layout of ONE console position (handover audit /
+   *  seat-reset path). */
+  clearPositionLayout = (positionId: ConsolePositionId): void => {
+    this.clearStorage(positionId);
   };
 
   // ── test/reset surface ────────────────────────────────────────────────────

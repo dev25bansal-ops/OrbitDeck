@@ -28,6 +28,7 @@ import { GROUND_STATIONS, type GroundStation } from '../../data/groundStations';
 import { COASTLINE_GROUPS } from '../../data/mccCoastlines';
 import type { GroundTrackSample } from '../../utils/passLut';
 import {
+  extendTrackProjection,
   footprintCentralAngleDeg,
   greatCircleFootprintPoints,
   isWithinFootprint,
@@ -35,6 +36,7 @@ import {
   lonLatToXY,
   normalizeLonDeg,
   splitPolylineAtAntimeridian,
+  terminatorPointsDeg,
   WALL_DEFAULT_ALTITUDE_KM,
   type LatLon,
 } from './groundWallMath';
@@ -151,6 +153,24 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
     ring.push(ring[0] as LatLon);
     return splitPolylineAtAntimeridian(ring);
   }, [scLat, scLon, altitude, compact]);
+
+  // W54: next-pass projection — extrapolated from the sanitized track.
+  const projectionSegments = useMemo(() => {
+    const pts: LatLon[] = [];
+    for (const s of trackSamples ?? []) {
+      const p = sanitizeSample(s);
+      if (p) pts.push(p);
+    }
+    if (pts.length < 2) return [];
+    return splitPolylineAtAntimeridian(extendTrackProjection(pts));
+  }, [trackSamples]);
+
+  // W54: day/night terminator, re-derived on 10-second windows so a 10 Hz
+  // nowMs prop does not rebuild the great-circle every tick.
+  const terminatorSegments = useMemo(
+    () => splitPolylineAtAntimeridian(terminatorPointsDeg(Math.floor((nowMs ?? Date.now()) / 10000) * 10000)),
+    [Math.floor((nowMs ?? Date.now()) / 10000)]
+  );
 
   const footprintRadiusDeg = subSat ? footprintCentralAngleDeg(altitude) : 0;
 
@@ -292,6 +312,39 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
             strokeWidth={compact ? 0.8 : 1.1}
             strokeOpacity={0.9}
             strokeLinejoin="round"
+          />
+        ))}
+
+        {/* W54: next-pass projection — dashed linear extrapolation of the
+            current track, antimeridian-split. Display-grade anticipation. */}
+        {projectionSegments.map((seg, i) => (
+          <polyline
+            key={`projection-${i}`}
+            points={projectPoints(seg)}
+            fill="none"
+            stroke="var(--color-mcc-info)"
+            strokeWidth={compact ? 0.5 : 0.7}
+            strokeOpacity={0.45}
+            strokeDasharray="1.5 1.5"
+            strokeLinejoin="round"
+            data-testid="next-pass-projection"
+          />
+        ))}
+
+        {/* W54: day/night terminator — the same sun geometry truth the 3D
+            scene shows, as a soft band over ocean/coastlines and under the
+            interactive layers. */}
+        {terminatorSegments.map((seg, i) => (
+          <polyline
+            key={`terminator-${i}`}
+            points={projectPoints(seg)}
+            fill="none"
+            stroke="var(--color-mcc-caution)"
+            strokeWidth={compact ? 0.6 : 0.9}
+            strokeOpacity={0.5}
+            strokeDasharray="0.8 1.6"
+            strokeLinejoin="round"
+            data-testid="day-night-terminator"
           />
         ))}
 

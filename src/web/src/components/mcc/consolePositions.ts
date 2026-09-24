@@ -151,3 +151,51 @@ export const CONSOLE_POSITIONS: readonly ConsolePosition[] = [
 export function getConsolePosition(id: string): ConsolePosition | undefined {
   return CONSOLE_POSITIONS.find((p) => p.id === id);
 }
+
+// ── W54-M8 (2026-09-24): per-position identity keys (handover) ──────────────
+//
+// The seat ↔ window-position mapping the operator-seat handover consumes.
+// One canonical identity key per console seat, derived from the SAME
+// CONSOLE_POSITION_IDS tuple that drives seating (seatOccupancy.SEAT_ORDER),
+// the tab order and the deep-link guard — so a seat can never drift from its
+// window position. The key string is exactly the canonical position id:
+// that is the string the window-manager persistence stores under
+// (`orbitdeck.wm.<id>`, windowManager.WM_STORAGE_PREFIX), which is what makes
+// the WINDOW LAYOUT FOLLOW THE SEAT — a handover that re-seats operators load
+// the position's persisted layout, never the operator's.
+
+/**
+ * Canonical identity key of one console position (e.g. 'FLIGHT'). Equal to
+ * the position id by design: ids are stable, unique, storage-safe strings,
+ * and the persistence layer already keys under them, so the mapping is the
+ * identity function — exposed here so the handover has ONE import site for
+ * "which window position does seat X speak to".
+ */
+export function positionIdentityKey(positionId: ConsolePositionId): string {
+  return positionId;
+}
+
+/**
+ * The complete seat ↔ window-position identity table, frozen. Grows with
+ * CONSOLE_POSITION_IDS automatically (single source of truth), so adding a
+ * console extends both the handover's identity space and the seat map.
+ */
+export const POSITION_IDENTITY_KEYS = Object.freeze(
+  Object.fromEntries(CONSOLE_POSITION_IDS.map((id) => [id, positionIdentityKey(id)])),
+) as Readonly<Record<ConsolePositionId, string>>;
+
+/**
+ * True when `key` is exactly one canonical identity key — the runtime guard
+ * for handover events arriving from the room gateway (untrusted strings).
+ */
+export function isPositionIdentityKey(key: string): key is ConsolePositionId {
+  return (CONSOLE_POSITION_IDS as readonly string[]).includes(key);
+}
+
+/**
+ * Reverse lookup: the seat a given identity key names, or null for unknown
+ * keys. Unknown input must be REJECTED by the handover (never guessed).
+ */
+export function positionIdFromIdentityKey(key: string): ConsolePositionId | null {
+  return isPositionIdentityKey(key) ? key : null;
+}
