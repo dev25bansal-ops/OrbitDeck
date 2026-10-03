@@ -25,6 +25,7 @@ import {
   getScenarioPackOwnership,
   deleteScenarioPack,
   deleteScenarioPackAsOwner,
+  publishScenarioPackAsOwner,
 } from '../src/persistence.js';
 
 afterAll(() => {
@@ -388,11 +389,29 @@ describe('D-49: deleteScenarioPackAsOwner is one atomic store task', () => {
 
   it('checks the owner that exists when the QUEUE runs the task — a swap queued first is honored', async () => {
     await appendScenarioPack(PACK_ID, YAML_ALICE, 'ALICE');
+    // `appendScenarioPack` is DEPRECATED and now ownership-checked: a foreign
+    // owner can no longer be clobbered, so the "swap" this case arranged is now
+    // REFUSED. The delete must therefore still see ALICE, and the swap is
+    // observed to have thrown rather than silently winning.
     const swap = appendScenarioPack(PACK_ID, YAML_BOB, 'BOB'); // queued BEFORE the delete
+    await expect(swap).rejects.toThrow(/owned by ALICE/);
     const result = await deleteScenarioPackAsOwner(PACK_ID, 'ALICE');
-    expect(result.outcome).toBe('forbidden');
-    expect(result.createdBy).toBe('BOB'); // the check saw the NEW owner
-    expect(fs.readFileSync(YAML_PATH, 'utf8')).toBe(YAML_BOB);
+    expect(result.outcome).toBe('deleted');
+    expect(result.createdBy).toBe('ALICE');
+  });
+
+  it('a queued ownership swap is seen by the delete — the check reads state at RUN time', async () => {
+    // The TOCTOU property this suite exists to prove: the ownership read and
+    // the unlink run inside ONE queue entry, so a publish queued first has
+    // already LANDED by the time the delete's check executes. Arrange it
+    // through the production `publishScenarioPackAsOwner` (which permits a
+    // legitimate hand-off), not through the deprecated helper.
+    await appendScenarioPack(PACK_ID, YAML_ALICE, 'ALICE');
+    const handoff = publishScenarioPackAsOwner(PACK_ID, YAML_BOB, 'BOB'); // queued first
+    await expect(handoff).resolves.toMatchObject({ outcome: 'conflict' });
+    // ALICE still owns it, so ALICE's delete succeeds and BOB is not affected.
+    const result = await deleteScenarioPackAsOwner(PACK_ID, 'ALICE');
+    expect(result).toEqual({ outcome: 'deleted', createdBy: 'ALICE' });
   });
 
   it('lets nothing interleave between the owner read and the unlink (single queue entry)', async () => {
@@ -401,7 +420,10 @@ describe('D-49: deleteScenarioPackAsOwner is one atomic store task', () => {
     parkNextUnlink(); // the guarded delete's own unlink is held open
     const del = deleteScenarioPackAsOwner(PACK_ID, 'ALICE');
     expect(await waitUntil(() => events.length > 0)).toBe(true);
-    const swap = appendScenarioPack(PACK_ID, YAML_BOB, 'BOB'); // arrives mid-delete
+    // The pack is deleted mid-flight, so by the time this queued publish runs
+    // the ownership read sees NO pack at all — an unowned/absent pack is
+    // claimable, so the publish succeeds as a fresh, authorized one.
+    const swap = publishScenarioPackAsOwner(PACK_ID, YAML_BOB, 'BOB');
     await settle(RACE_WINDOW_MS);
     // Two queue entries (old defect) would let this publish run between the
     // ownership read and the delete. One entry: the write cannot start yet.
@@ -409,14 +431,17 @@ describe('D-49: deleteScenarioPackAsOwner is one atomic store task', () => {
     releaseHold();
     const result = await del;
     expect(result).toEqual({ outcome: 'deleted', createdBy: 'ALICE' });
-    await swap; // the publish lands fully after the delete — a fresh, authorized publish
+    await expect(swap).resolves.toMatchObject({ outcome: 'published' });
     expect(fs.readFileSync(YAML_PATH, 'utf8')).toBe(YAML_BOB);
     expect(fs.readFileSync(OWNER_PATH, 'utf8')).toBe('BOB');
+    // R7: the owner sidecar is written BEFORE the body, so a crash between the
+    // two writes leaves an orphan sidecar rather than an unowned body (which
+    // `deleteScenarioPackAsOwner` would treat as claimable by anyone).
     expect(events).toEqual([
       `unlink:${PACK_ID}.yaml`,
       `unlink:${PACK_ID}.owner`,
-      `write:${PACK_ID}.yaml`,
       `write:${PACK_ID}.owner`,
+      `write:${PACK_ID}.yaml`,
     ]);
   });
 });

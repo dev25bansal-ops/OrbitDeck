@@ -62,11 +62,35 @@ export interface MissionClockState {
 
 /** Display values derived from state at a given instant. */
 export interface MissionClockDerived {
-  /** Seconds since the mission epoch; 0 before startMission. */
+  /** Seconds since the mission epoch; 0 before startMission.
+   *  NEW-MC-PRODUCER: finite in every published SNAPSHOT — `startMission`
+   *  rejects a non-finite `epochMs`, which `Math.max` would otherwise
+   *  propagate through here. */
   tetSeconds: number;
-  /** Mission elapsed time (s); 0 before liftoff; frozen during holds. */
+  /** Mission elapsed time (s); 0 before liftoff; frozen during holds.
+   *  A05/V1: +Infinity when `liftoffAtMs` is -Infinity (the `metRaw >= 0` test
+   *  is TRUE for +Infinity, so it lands here, not on the T- branch).
+   *  NEW-MC-PRODUCER: unreachable via the store — the actions reject a
+   *  non-finite reference, so MET is finite wherever `deriveClock` runs there. */
   metSeconds: number;
-  /** Countdown remaining (s); null once liftoff has been reached. */
+  /** Countdown remaining (s); null once liftoff has been reached.
+   *
+   * NEW-VLL-3 / NEW-MC-PRODUCER — PUBLISH CONTRACT:
+   * null means COLD (no liftoff reference armed) or post-rollover, and nothing
+   * else. NaN is no longer a third possibility in a snapshot: the leak was a
+   * corrupt `liftoffAtMs` making `metRaw` NaN (`NaN >= 0` is false, so the
+   * else-branch published `-metRaw`), and `startMission` / `startCountdown` /
+   * `markLiftoff` now reject non-finite arguments, so the corrupt state can
+   * never exist and every number the store publishes is finite.
+   *
+   * THE GUARD SITS AT THE ACTION BOUNDARY, NOT INSIDE `deriveClock`: the two
+   * exported pure functions still return `-metRaw` for a hand-built corrupt
+   * state (pinned by missionClock.publish.test.ts). Consumers read only the
+   * snapshot, so `number | null` is now honest for them — but a
+   * `tMinusSeconds !== null` test alone remains the wrong shape against any
+   * future producer-side widening, so keep checking `Number.isFinite` too, the
+   * way timelineMath.signedNowSeconds (K3-34) and voiceLoopLogic (NEW-VLL-1)
+   * already do. See outputs/audit-2026-09-30/reports/U1/report-W67.md. */
   tMinusSeconds: number | null;
   /** True once the MET reference has passed (T+ territory). */
   liftoffReached: boolean;
@@ -74,6 +98,21 @@ export interface MissionClockDerived {
 
 /** State + derived values at one instant (what the snapshot carries). */
 export type MissionClockTick = MissionClockState & MissionClockDerived;
+
+/**
+ * M6: strip the derived display fields so persisted state never carries them.
+ *
+ * `advanceClock` returns `{ ...state, ...derived }`, and `driverTick` used to
+ * assign that WHOLE tick back to `this.state` — so after the very first driver
+ * step the persisted state silently acquired `tetSeconds`/`metSeconds`/
+ * `tMinusSeconds`/`liftoffReached`, which are pure functions of the other
+ * fields and must be re-derived at read time, not frozen into history. They
+ * then leaked into any serialised form of the store forever.
+ */
+function stateOnly(tick: MissionClockTick): MissionClockState {
+  const { tetSeconds: _tet, metSeconds: _met, tMinusSeconds: _tMinus, liftoffReached: _reached, ...state } = tick;
+  return state;
+}
 
 export const INITIAL_MISSION_CLOCK_STATE: MissionClockState = {
   phase: 'PRELAUNCH',
@@ -112,6 +151,14 @@ export function deriveClock(state: MissionClockState, nowMs: number): MissionClo
       metSeconds = metRaw;
       liftoffReached = true;
     } else {
+      // NEW-VLL-3 / NEW-MC-PRODUCER: for a corrupt reference `metRaw` is NaN,
+      // `NaN >= 0` is false, and this line publishes `-metRaw` = NaN. That is
+      // now reachable ONLY by calling this pure function directly with a
+      // hand-built state — the store's actions reject a non-finite reference,
+      // so no snapshot it publishes can carry NaN here (see the contract on
+      // MissionClockDerived.tMinusSeconds). Left as derived deliberately:
+      // null-ing it in `deriveClock` would rewrite settled consumer fixtures
+      // for a value the store can no longer produce.
       tMinusSeconds = -metRaw;
     }
   }
@@ -196,20 +243,38 @@ interface Subscription {
 
 const DRIVER_INTERVAL_MS = 1000;
 
+/**
+ * NEW-VLL-3 (the half that IS shippable from the producer alone): `===` is FALSE
+ * for two NaNs, so once a non-finite value is published the driver's "did
+ * anything change?" gate can never answer yes-and-stop — a corrupt-but-frozen
+ * clock republished on all 1 Hz ticks forever: a spurious publish, a fresh
+ * snapshot identity, and a re-render of every mission-clock subscriber for a
+ * clock that has not moved at all. NaN-aware without the +/-0 pitfall `Object.is`
+ * would introduce.
+ *
+ * NEW-MC-PRODUCER: the actions now reject non-finite input, so a snapshot can no
+ * longer carry NaN and this branch is defence-in-depth rather than a live path —
+ * it is what keeps a `holdOffsetS`/`liftoffAtMs` widening (or a future
+ * state-hydration action) from silently re-opening the republish storm.
+ */
+function sameNumber(a: number | null, b: number | null): boolean {
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
+}
+
 /** Field-by-field equality for the driver's "did anything change?" gate. */
 function sameTick(a: MissionClockSnapshot, b: MissionClockTick): boolean {
   return (
-    a.tetSeconds === b.tetSeconds &&
-    a.metSeconds === b.metSeconds &&
-    a.tMinusSeconds === b.tMinusSeconds &&
+    sameNumber(a.tetSeconds, b.tetSeconds) &&
+    sameNumber(a.metSeconds, b.metSeconds) &&
+    sameNumber(a.tMinusSeconds, b.tMinusSeconds) &&
     a.liftoffReached === b.liftoffReached &&
     a.phase === b.phase &&
     a.running === b.running &&
-    a.epochMs === b.epochMs &&
-    a.liftoffAtMs === b.liftoffAtMs &&
-    a.countdownFromS === b.countdownFromS &&
-    a.holdOffsetS === b.holdOffsetS &&
-    a.holdStartedAtMs === b.holdStartedAtMs &&
+    sameNumber(a.epochMs, b.epochMs) &&
+    sameNumber(a.liftoffAtMs, b.liftoffAtMs) &&
+    sameNumber(a.countdownFromS, b.countdownFromS) &&
+    sameNumber(a.holdOffsetS, b.holdOffsetS) &&
+    sameNumber(a.holdStartedAtMs, b.holdStartedAtMs) &&
     a.phaseBeforeHold === b.phaseBeforeHold &&
     a.pendingPhase === b.pendingPhase
   );
@@ -244,8 +309,17 @@ class MissionClockStore {
 
   // ── mission actions (each publishes immediately; the driver only keeps
   //    the display values fresh between actions) ─────────────────────────────
-  /** Pin the mission epoch (TET reference) and go live in PRELAUNCH. */
+  /**
+   * Pin the mission epoch (TET reference) and go live in PRELAUNCH.
+   * NEW-MC-PRODUCER: a non-finite `epochMs` propagates through the `Math.max`
+   * at `deriveClock` and publishes NaN in `tetSeconds` (a `number` field), so
+   * it is rejected here — the corrupt value never enters state.
+   */
   startMission = (epochMs: number): void => {
+    if (!Number.isFinite(epochMs)) {
+      devWarn(`startMission ignored: epochMs must be a finite epoch-ms value (got ${epochMs})`);
+      return;
+    }
     this.commitState({
       ...INITIAL_MISSION_CLOCK_STATE,
       epochMs,
@@ -263,8 +337,22 @@ class MissionClockStore {
    * start event; without this the TET readout would sit at 000:00:00 for the
    * whole run. The epoch is only defaulted when null — an epoch set by
    * `startMission` earlier is never overwritten.
+   *
+   * NEW-MC-PRODUCER: both numeric arguments are validated at this boundary. A
+   * non-finite `plannedLiftoffMs` was the whole leak — it made `metRaw` NaN (or
+   * +Infinity MET) and `deriveClock` published that through the nullable
+   * `tMinusSeconds`, where every consumer had to re-derive finiteness. Zero and
+   * negative seconds stay legitimate (the display clamps them), only non-finite
+   * input is refused.
    */
   startCountdown = (secondsBeforeLiftoff: number, plannedLiftoffMs: number): void => {
+    if (!Number.isFinite(plannedLiftoffMs) || !Number.isFinite(secondsBeforeLiftoff)) {
+      devWarn(
+        'startCountdown ignored: secondsBeforeLiftoff and plannedLiftoffMs must be finite ' +
+          `(got seconds=${secondsBeforeLiftoff}, liftoffAtMs=${plannedLiftoffMs})`,
+      );
+      return;
+    }
     this.commitState({
       ...this.state,
       phase: 'COUNTDOWN',
@@ -319,6 +407,8 @@ class MissionClockStore {
    * flight time — that is a misuse, so the call is a dev-warned no-op.
    * From PRELAUNCH / COUNTDOWN / HELD it remains the manual-abort path
    * (a pending phase handoff parked during a hold is discarded with it).
+   * NEW-MC-PRODUCER: `nowMs` is also finiteness-validated — it becomes
+   * `liftoffAtMs`, the same corruptible reference as `startCountdown`'s.
    */
   markLiftoff = (nowMs: number = Date.now()): void => {
     const postLiftoff =
@@ -327,6 +417,10 @@ class MissionClockStore {
       this.state.phase === 'LEOP';
     if (postLiftoff) {
       devWarn(`markLiftoff ignored: clock already post-liftoff (phase=${this.state.phase})`);
+      return;
+    }
+    if (!Number.isFinite(nowMs)) {
+      devWarn(`markLiftoff ignored: nowMs must be a finite epoch-ms value (got ${nowMs})`);
       return;
     }
     this.commitState({
@@ -377,13 +471,22 @@ class MissionClockStore {
   private driverTick = (): void => {
     const next = advanceClock(this.state, Date.now());
     if (sameTick(this.snap, next)) return; // frozen/idle: no re-render churn
-    this.state = next;
+    // M6: persist STATE only. Assigning `next` (a full tick with derived
+    // fields) leaked the display-derived values into `this.state` forever.
+    this.state = stateOnly(next);
     this.publish(next);
   };
 
   private publish(tick: MissionClockTick): void {
     this.snap = { version: this.snap.version + 1, ...tick };
-    for (const s of this.listeners) s.fn(this.snap);
+    // D-50: per-subscriber error isolation (see windowManager.notify).
+    for (const s of [...this.listeners]) {
+      try {
+        s.fn(this.snap);
+      } catch (err) {
+        console.error('[missionClock] subscriber failed', err);
+      }
+    }
   }
 
   private startDriver(): void {

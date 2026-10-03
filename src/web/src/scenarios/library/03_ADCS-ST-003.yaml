@@ -20,6 +20,11 @@ inject:
     corrupted_pattern_matching: true
     tracked_stars_drop_to: 1
     quaternion_noise_sigma: 0.25
+    # K2-01 honesty note: the twin's STAR_TRACKER_LOCK_LOSS arm (physicsEngine.ts)
+    # reads ONLY tracked_stars_drop_to; it sets st1.locked = false,
+    # st1.validRate = false and st1.status = 'critical' unconditionally. The other
+    # two keys are declared-and-allow-listed (faultRouting.ts SUPPORTED_FAULT_PARAMETERS)
+    # but not yet consumed by any physics code. Do not read them as tuned behaviour.
 
 telemetry_signatures:
   - parameter: ADCS_ST1_TRACKED_STARS
@@ -40,8 +45,12 @@ steps:
     phase: detect
     label: "1. Acknowledge ADCS Star Tracker Loss Alarm"
     description: >-
-      Notice tracked stars dropping from 18 to 0 on ST-1. Verify invalid quaternion flag in
-      navigation telemetry.
+      Notice tracked stars collapsing on ST-1: inject.parameters.tracked_stars_drop_to = 1 is
+      the authored star-count floor the twin reads (physicsEngine.ts STAR_TRACKER_LOCK_LOSS arm
+      sets st1.trackedStars to this value, defaulting to 1), which puts the count below the
+      3-star critical threshold declared in telemetry_signatures. The same arm clears
+      st1.validRate and forces st1.status = 'critical' unconditionally, so the invalid-
+      quaternion flag and the CRIT status appear whatever the other parameters say.
     action_required: "Acknowledge the ST-1 Loss of Lock alarm."
     consequences_if_skipped: >-
       Spacecraft attitude drift will mispoint communication antenna, resulting in loss of
@@ -79,6 +88,6 @@ steps:
 
 success_criteria:
   - "Navigation switched to ST-2 without attitude divergence"
-  - "ST-1 rebooted and restored to >14 tracked stars"
+  - "ST-1 rebooted and restored above the 3-star critical threshold (nominal envelope 12-20)"
   - "Attitude errors bounded < 0.05°"
   - "Downlink RF link maintained throughout sequence"

@@ -84,7 +84,11 @@ export function frameTimeQuantile(samples: readonly number[], q: number): number
  * function stays testable under vitest/jsdom.)
  */
 export function isPerfOverlayEnabled(): boolean {
-  return new URLSearchParams(window.location.search).has('perf');
+  // D-34 opt-in is VALUE-based, not presence-based: `.has('perf')` also fired for
+  // `?perf=0` / `?perf=false`, which read as an explicit opt-OUT but silently
+  // mounted the probe. `=== '1'` matches the documented `?perf=1` contract and the
+  // exact-value convention qualityTiers' readOverride already uses.
+  return new URLSearchParams(window.location.search).get('perf') === '1';
 }
 
 /* ------------------------------------------------------------------ *

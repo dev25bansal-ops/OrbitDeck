@@ -224,11 +224,16 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   // W7 (C04): which chip's MOVE popover is open + where to anchor it. The
   // popover renders at FOOTER level (absolute bottom-full) because the chip
   // strip is horizontally scrollable (overflow-x-auto) and would clip an
-  // in-chip flyout; `left` is chip-relative px measured at open time.
+  // in-chip flyout; `left` is chip-relative px, measured at open time and
+  // RE-MEASURED on strip scroll (K3-68).
   const [moveMenu, setMoveMenu] = useState<{
     winId: string;
     title: string;
     left: number;
+    /** K3-68: the chip this popover is anchored to. Held so the anchor
+     *  offset can be RE-MEASURED when the chip strip scrolls; the open-time
+     *  rect alone left the popover pointing at the old pixel. */
+    anchor: HTMLButtonElement | null;
   } | null>(null);
   const [lastKeyAction, setLastKeyAction] = useState<WmKeyAction | null>(null);
   // n6 (A01 audit): press counter — press 0 lands on TILE_CYCLE[0] = grid.
@@ -263,7 +268,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   );
   const windows = snap.windows;
   const desk = snap.desk; // W6: active virtual desk
-  const activeId = useMemo(() => topmostWindowId(windows), [windows]);
+  const activeId = liveWindowId(windows, snap.focusedId) ?? topmostWindowId(windows);
 
   // Latest snapshot for the once-bound global keydown listener (no stale
   // closure over windows when resolving the focused window id).
@@ -363,9 +368,20 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   // popover itself closes the move menu (the ▸ toggle button lives inside
   // its chip anchor, so its own click still reaches the toggle handler).
   // Wave 54 (MCC audit): Escape now also RETURNS focus to whichever trigger
-  // opened the flyout, and Tab is TRAPPED inside the open flyout
-  // (getFlyoutFocusables / nextFlyoutFocus in flyoutFocus.ts — the same
-  // contract the SPLIT flyout in WindowFrame.tsx always had).
+  // opened the flyout.
+  //
+  // K3-30 — the Tab trap is PER-FLYOUT, and the three do not all have the
+  // same shape:
+  //  - START menu and MOVE popover hold focusable controls, so
+  //    nextFlyoutFocus() walks them and wraps (getFlyoutFocusables /
+  //    nextFlyoutFocus in flyoutFocus.ts — the same contract the SPLIT
+  //    flyout in WindowFrame.tsx always had);
+  //  - HELP is a STATIC cheat sheet (spans only), so it has zero
+  //    focusables and nextFlyoutFocus() returns null. Without the
+  //    zero-focusable branch below, Tab would fall through to the browser
+  //    and silently walk focus OUT of a panel that is still open. The
+  //    trigger keeps focus instead; the content is still in the DOM
+  //    immediately after the trigger, so it is read normally.
   const flyoutTriggerRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!menuOpen && !helpOpen && moveMenu === null) return;
@@ -380,6 +396,12 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
         if (next !== null) {
           e.preventDefault();
           next.focus();
+        } else {
+          // K3-30: a flyout with nothing focusable (HELP) would otherwise
+          // let the browser tab away from an open panel. Hold focus on the
+          // trigger so the open state and the focus position agree.
+          e.preventDefault();
+          flyoutTriggerRef.current?.focus();
         }
         return;
       }
@@ -513,6 +535,34 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     [positionId],
   );
 
+  /** K3-68: the anchored chip element for the open popover, so the
+   *  scroll handler below can re-measure without re-deriving it. */
+  const moveMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
+
+  // K3-68: the chip strip is horizontally scrollable, so an open MOVE
+  // popover has to FOLLOW its anchor. Element scroll does not bubble, so
+  // this listens in the CAPTURE phase at the document and re-measures from
+  // the anchor's live rect. No-op whenever no popover is open.
+  useEffect(() => {
+    if (moveMenu === null) return;
+    const remeasure = (): void => {
+      const btn = moveMenuAnchorRef.current;
+      const footer = footerRef.current;
+      if (btn === null || footer === null) return;
+      const left = Math.max(
+        0,
+        btn.getBoundingClientRect().left - footer.getBoundingClientRect().left,
+      );
+      setMoveMenu((prev) => (prev === null || prev.left === left ? prev : { ...prev, left }));
+    };
+    document.addEventListener('scroll', remeasure, true);
+    window.addEventListener('resize', remeasure);
+    return () => {
+      document.removeEventListener('scroll', remeasure, true);
+      window.removeEventListener('resize', remeasure);
+    };
+  }, [moveMenu]);
+
   // ── W7 (C04): move a window to another virtual desk ──────────────────────
   /** Open (or toggle-close) the MOVE popover anchored above `w`'s chip. */
   const toggleMoveMenu = useCallback(
@@ -524,7 +574,8 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
         const left = footer
           ? Math.max(0, btn.getBoundingClientRect().left - footer.getBoundingClientRect().left)
           : 0;
-        return { winId: w.id, title: w.title, left };
+        moveMenuAnchorRef.current = btn;
+        return { winId: w.id, title: w.title, left, anchor: btn };
       });
       setMenuOpen(false);
       setHelpOpen(false);
@@ -843,14 +894,22 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
         </div>
 
         {/* W5: keydown dispatch marker — data-handled flips when a WM
-            binding fires (target exclusion + no-focus cases stay 0). */}
-        <span
-          data-testid="wm-keydown"
-          data-handled={lastKeyAction !== null ? '1' : '0'}
-          data-action={lastKeyAction ?? ''}
-          className="hidden"
-          aria-hidden
-        />
+            binding fires (target exclusion + no-focus cases stay 0).
+            K3-40: DEV-ONLY. It is consumed solely by
+            tests/e2e/mcc-keyboard.spec.ts, which drives the app through
+            `npm run dev` (playwright.config webServer), so gating on
+            import.meta.env.DEV keeps that suite honest while keeping a
+            test probe out of the shipped markup. Precedent:
+            FrameBudgetOverlay.tsx / missionClock.ts. */}
+        {import.meta.env.DEV && (
+          <span
+            data-testid="wm-keydown"
+            data-handled={lastKeyAction !== null ? '1' : '0'}
+            data-action={lastKeyAction ?? ''}
+            className="hidden"
+            aria-hidden
+          />
+        )}
       </footer>
     </div>
   );

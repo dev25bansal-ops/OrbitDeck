@@ -103,11 +103,18 @@ function weightUpdateRaw(rawBody: string, operatorId = 'FC-S2-ML'): Promise<impo
     .send(rawBody);
 }
 
+// `contributionId` is REQUIRED by the route (server.ts:1729) and is the
+// idempotency key: the client re-POSTs an identical body after a 401/403, and
+// without the key the same delta was applied twice. Each case below mutates a
+// DIFFERENT field, so a single shared key is safe — but the two cases that
+// send the untouched VALID_UPDATE verbatim would otherwise replay the first
+// case's acknowledgement, so they carry distinct keys.
 const VALID_UPDATE = {
   clientId: 's2-client-1',
   weightDelta: [0.1, -0.1, 0.2, -0.2, 0.05, -0.05],
   samples: 100,
   subsystem: 'sensor_solar',
+  contributionId: 's2-contrib-0001',
 };
 
 describe('S2: sensor_solar weightUpdate no longer 500s', () => {

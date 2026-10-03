@@ -212,6 +212,14 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     });
   }, [tetraFrameVertices]);
 
+  // A16-M1: normal-map gating follows the resolved quality tier first and
+  // the raw GPU probe (measured once by <GpuProbe/>) as the fallback.
+  // Declared ABOVE `textures` so it can gate the two per-pixel normal-map
+  // generators (K4-08): each is 512², so the pair costs ~525k trig ops on
+  // the main thread, and every material below nulls `normalMap` whenever
+  // the flag is false — at tier 0 that build was provably dead work.
+  const { normalMaps: normalMapsEnabled } = useQualityFeature();
+
   // PBR Textures
   // Report 1: switched bus MLI to brushed anisotropic map. The goldMLI texture
   // is now async (off-main-thread worker), so we resolve it via useEffect and
@@ -229,14 +237,13 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     silverMLI: getSilverMLITexture(),
     solarCells: getSolarCellTexture(),
     carbonFiber: getCarbonFiberTexture(),
-    mliNormal: getMLINormalMap(),
+    // K4-08: both normal maps are 512² per-pixel generators, so build them
+    // only when the resolved tier will actually bind them. Mirrors the tier
+    // gating already used in RealisticSpaceEnvironment.tsx:294-295.
+    mliNormal: normalMapsEnabled ? getMLINormalMap() : null,
     // Report 2: applied AR coating normal map
-    solarCellAR: getSolarCellAntiReflective(),
-  }), [goldMLI]);
-
-  // A16-M1: normal-map gating follows the resolved quality tier first and
-  // the raw GPU probe (measured once by <GpuProbe/>) as the fallback.
-  const { normalMaps: normalMapsEnabled } = useQualityFeature();
+    solarCellAR: normalMapsEnabled ? getSolarCellAntiReflective() : null,
+  }), [goldMLI, normalMapsEnabled]);
 
   // Architecture pass: the guidance arrows + body axes (and their per-frame
   // re-orientation / disposal discipline) moved to the shared

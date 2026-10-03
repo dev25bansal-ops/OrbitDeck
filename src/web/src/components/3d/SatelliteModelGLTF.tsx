@@ -4,13 +4,14 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import type { SatelliteState } from '../../types/satellite';
 import { SatelliteModel, type ViewShading } from './SatelliteModel';
+import { useQualityFeature } from './ViewerContext';
 import {
   getGoldMLITexture,
   getSilverMLITexture,
   getSolarCellTexture,
   getCarbonFiberTexture,
   getMLINormalMap,
-  getThermalColor,
+  getThermalColorInto,
 } from './proceduralTextures';
 import {
   COLOR_RW2_HEX_RED,
@@ -249,8 +250,15 @@ export function computeWingPower(watts: number, inEclipse: boolean, xrayBoost: n
  * texture upload and one uniform block instead of one per mesh. Meshes with
  * per-mesh runtime state (see `hasPerMeshMaterialState`) deliberately bypass
  * the cache so the fault-shader hot path stays bound per mesh.
+ *
+ * `normalMapsEnabled` is the software-rasteriser capability flag resolved by
+ * the caller's `useQualityFeature()` (ViewerContext.tsx:42-49). The GLB is the
+ * PRODUCTION path, so it must honour the same gate the procedural sibling does
+ * (SatelliteModel.tsx:239, 510/543) and the one 3d/README.md:90-95 documents.
+ * Defaults to `true` so a caller that does not resolve the gate keeps the
+ * pre-gate behaviour; every in-app caller passes the resolved value.
  */
-export function prepareGltfScene(sourceScene: THREE.Object3D): GltfParts {
+export function prepareGltfScene(sourceScene: THREE.Object3D, normalMapsEnabled = true): GltfParts {
   const root = sourceScene.clone(true);
   const parts: GltfParts = {
     root,
@@ -318,7 +326,7 @@ export function prepareGltfScene(sourceScene: THREE.Object3D): GltfParts {
         // procedural model's wrinkled-Kapton normal map was never applied
         // here. Tangent-space relief + IBL response is what turns the
         // painted box into crinkled gold MLI under the sun.
-        m.normalMap = getMLINormalMap();
+        m.normalMap = normalMapsEnabled ? getMLINormalMap() : null;
         m.normalScale = new THREE.Vector2(0.85, 0.85);
         m.envMapIntensity = 1.35;
         // Kapton is a warm AMBER film, not a dark mirror: the Blender
@@ -331,7 +339,7 @@ export function prepareGltfScene(sourceScene: THREE.Object3D): GltfParts {
         m.needsUpdate = true;
       } else if (matName.startsWith('MLI_SILVER')) {
         m.map = getSilverMLITexture();
-        m.normalMap = getMLINormalMap();
+        m.normalMap = normalMapsEnabled ? getMLINormalMap() : null;
         m.normalScale = new THREE.Vector2(0.7, 0.7);
         m.envMapIntensity = 1.5;
         m.roughness = 0.26;
@@ -416,7 +424,11 @@ export function disposePreparedMaterials(parts: GltfParts): void {
  */
 const GltfLod1Layer: React.FC = () => {
   const { scene } = useGLTF(GLB_LOD1_URL);
-  const prepared = useMemo<GltfParts>(() => prepareGltfScene(scene), [scene]);
+  const { normalMaps: normalMapsEnabled } = useQualityFeature();
+  const prepared = useMemo<GltfParts>(
+    () => prepareGltfScene(scene, normalMapsEnabled),
+    [scene, normalMapsEnabled]
+  );
   const layerRef = useRef<THREE.Group>(null);
   const worldPosScratch = useMemo(() => new THREE.Vector3(), []);
 
@@ -536,6 +548,17 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   const dishPhaseRef = useRef(0);
   const xrayBoostRef = useRef(1);
 
+  // K4-26: the FLIR thermal pass writes six materials every frame. It called
+  // getThermalColor() at each site, and that helper is literally
+  // getThermalColorInto(new THREE.Color(), tempC) (thermalPalette.ts:72) -
+  // six short-lived THREE.Color allocations per frame, 60x a second, for
+  // values that are copied into a material and immediately dropped. The
+  // procedural sibling was already fixed for exactly this
+  // (SatelliteModel.tsx:158); the GLB path is the PRODUCTION path and was
+  // missed. ONE scratch ref serves all six sites - each colour is consumed
+  // by the material copy() before the next call overwrites it.
+  const thermalScratchRef = useRef<THREE.Color>(new THREE.Color());
+
   // Audit 3.3: probe the LOD1 asset once — the swap machinery stays dormant
   // (LOD0 always visible) until the file actually exists. The probe only
   // ever flips false->true (asset appearing), so no flicker from re-probes.
@@ -554,20 +577,37 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   const lodDistanceScratch = useMemo(() => new THREE.Vector3(), []);
 
   useEffect(() => {
-    return useTelemetryStore.subscribe((snap) => {
-      const xray = selectXray(snap);
-      // X-ray snapshot shape is { latest: { fluxClass, ... }, history, fetchedAt } —
-      // the class lives on .latest (and history entries), matching SatelliteModel.tsx's
-      // own flare-boost subscription.
+    // X-ray snapshot shape is { latest: { fluxClass, ... }, history, fetchedAt } -
+    // the class lives on .latest (and history entries), matching SatelliteModel.tsx
+    // own flare-boost subscription.
+    const applyXray = (xray: ReturnType<typeof selectXray>) => {
       const fluxClass = xray?.latest?.fluxClass ?? '';
       xrayBoostRef.current = fluxClass.toUpperCase().startsWith('X') ? SOLAR_XRAY_BOOST : 1.0;
-    });
+    };
+    // K4-41: zustand subscribe() does NOT replay current state. Without this
+    // seed the ref kept its useRef(1) initial value until the first telemetry
+    // poll landed (TELEMETRY_POLL_MS = 5000), so an X-class flare already in
+    // the store at mount rendered the solar wings unboosted for up to 5 s.
+    // Seed first, then subscribe - exactly as SatelliteModel.tsx:481-490 does.
+    applyXray(selectXray(useTelemetryStore.getState()));
+    return useTelemetryStore.subscribe((snap) => applyXray(selectXray(snap)));
   }, []);
 
   const isThermal = shadingMode === 'thermal';
   const wireframe = shadingMode === 'wireframe';
 
-  const prepared = useMemo<GltfParts>(() => prepareGltfScene(scene), [scene]);
+  // A16-M1 parity: the MLI normal map is a software-rasteriser-gated
+  // feature (3d/README.md:90-95). The shipped GLB is the PRODUCTION path, so
+  // it resolves the same `useQualityFeature().normalMaps` the procedural
+  // sibling gates on. `prepareGltfScene` is pure, so the resolved capability is
+  // passed in as an argument; the memo depends on it because a tier change must
+  // re-prepare, and the `[prepared]` disposal effect below releases the
+  // superseded clones.
+  const { normalMaps: normalMapsEnabled } = useQualityFeature();
+  const prepared = useMemo<GltfParts>(
+    () => prepareGltfScene(scene, normalMapsEnabled),
+    [scene, normalMapsEnabled]
+  );
   // A16-H2 fix: the memo must NOT depend on `wireframe`. Re-cloning the
   // whole GLTF scene (materials + node discovery) on every wireframe
   // toggle leaked every previous clone's materials — the old clones were
@@ -661,7 +701,7 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     const rw2Mat = prepared.rw2Mat;
     if (rw2Mat && rw2) {
       if (isThermal) {
-        const c = getThermalColor(rw2.temperatureC);
+        const c = getThermalColorInto(thermalScratchRef.current, rw2.temperatureC);
         rw2Mat.color.copy(c);
         rw2Mat.emissive.copy(c);
         rw2Mat.emissiveIntensity = EMISSIVE_HALF;
@@ -754,13 +794,13 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       const obcTemp = s.thermalNodes.find(n => n.id === 'OBC')?.temperatureC ?? THERMAL_FALLBACK_OBC_C;
       const radTemp = s.thermalNodes.find(n => n.id === 'PAYLOAD')?.temperatureC ?? THERMAL_FALLBACK_PAYLOAD_C;
       if (prepared.busMat) {
-        const c = getThermalColor(obcTemp);
+        const c = getThermalColorInto(thermalScratchRef.current, obcTemp);
         prepared.busMat.color.copy(c);
         prepared.busMat.emissive.copy(c);
         prepared.busMat.emissiveIntensity = 0.45;
       }
       if (prepared.radiatorMat) {
-        const c = getThermalColor(radTemp);
+        const c = getThermalColorInto(thermalScratchRef.current, radTemp);
         prepared.radiatorMat.color.copy(c);
         prepared.radiatorMat.emissive.copy(c);
         prepared.radiatorMat.emissiveIntensity = 0.45;
@@ -771,19 +811,19 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       // engine's roster ('BAT', not 'BATTERY').
       const batNode = s.thermalNodes.find(n => n.id === 'BAT');
       if (prepared.radiatorMat && batNode) {
-        const c = getThermalColor(batNode.temperatureC);
+        const c = getThermalColorInto(thermalScratchRef.current, batNode.temperatureC);
         prepared.radiatorMat.color.copy(c);
         prepared.radiatorMat.emissive.copy(c);
       }
       const propNode = s.thermalNodes.find(n => n.id === 'PROPULSION');
       if (prepared.busMat && propNode) {
-        const c = getThermalColor(propNode.temperatureC);
+        const c = getThermalColorInto(thermalScratchRef.current, propNode.temperatureC);
         prepared.busMat.color.copy(c);
         prepared.busMat.emissive.copy(c);
       }
       const rwBoxNode = s.thermalNodes.find(n => n.id === 'RW_BOX');
       if (prepared.rw2Mat && rwBoxNode) {
-        const c = getThermalColor(rwBoxNode.temperatureC);
+        const c = getThermalColorInto(thermalScratchRef.current, rwBoxNode.temperatureC);
         prepared.rw2Mat.color.copy(c);
         prepared.rw2Mat.emissive.copy(c);
         prepared.rw2Mat.emissiveIntensity = 0.45;

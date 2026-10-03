@@ -1,14 +1,19 @@
 import { parse } from 'yaml';
-import type { FDIRScenario } from '../types/satellite';
-import { compileInjectBlock, normalizeFaultType, type SupportedFaultType } from './faultRouting';
+import type { FDIRScenario, ScenarioTelemetrySignature } from '../types/satellite';
+
+import {
+  compileInjectBlock,
+  normalizeFaultType,
+  unknownFaultParameterKeys,
+  type SupportedFaultType,
+} from './faultRouting';
 // A11 MINOR-4: the supported-fault error string is derived from the shared fault-name
 // table (read-only import) instead of a hand-maintained literal that could drift.
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 // ENH-10 / D-26: the schema VOCABULARY and the validation RULES both live in
 // src/shared/scenarioSchema.ts, and this loader is wired to the shared rules so
-// a rule can no longer be dropped on the web side only. The server's pack
-// validator (validateScenarioPack) still carries an inline mirror and is
-// lead-owned — the adoption swap is documented in src/shared/scenarioSchema.ts.
+// a rule cannot be dropped on the web side only. The server pack validator
+// parses YAML and delegates to the same shared contract.
 import { validateScenarioDocument } from '@shared/scenarioSchema';
 
 /**
@@ -69,6 +74,80 @@ function recordDiagnostic(diagnostic: ScenarioDiagnostic): void {
 export const SCENARIO_LIBRARY_YAML_SOURCES: Record<string, string> = {};
 
 /**
+ * K2-03: one `telemetry_signatures[]` entry. The field is declared in scenario.schema.json
+ * and populated by all four shipped packs, but nothing ever read it: compileScenario dropped
+ * it and FDIRScenario had no field to hold it, so the documented surface never shipped.
+ *
+ * The schema-named keys are typed; any further per-pack key (the packs use expected_nominal,
+ * fault_value and nominal_value) is preserved verbatim, so compiling the field loses nothing
+ * a pack declares.
+ */
+
+/** Schema-declared finite-number fields of a telemetry signature (scenario.schema.json). */
+const TELEMETRY_SIGNATURE_NUMERIC_KEYS = [
+  'warning_threshold',
+  'critical_threshold',
+  'emergency_threshold',
+  'apid',
+] as const;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * K2-03: compile the optional telemetry_signatures array. Absent -> an empty array (the
+ * field is optional in the schema). Present but malformed -> path-qualified errors, so a bad
+ * entry EXCLUDES the pack through the same path as every other schema defect instead of
+ * silently vanishing.
+ */
+export function compileTelemetrySignatures(raw: unknown): {
+  signatures: ScenarioTelemetrySignature[];
+  errors: string[];
+} {
+  if (raw === undefined || raw === null) return { signatures: [], errors: [] };
+  if (!Array.isArray(raw)) {
+    return { signatures: [], errors: ['/telemetry_signatures: must be an array when present'] };
+  }
+  const errors: string[] = [];
+  const signatures: ScenarioTelemetrySignature[] = [];
+  raw.forEach((entry, index) => {
+    const path = `/telemetry_signatures/${index}`;
+    if (!isPlainRecord(entry)) {
+      errors.push(`${path}: must be an object`);
+      return;
+    }
+    const parameter = entry['parameter'];
+    if (typeof parameter !== 'string' || parameter.trim() === '') {
+      errors.push(`${path}/parameter: must be a non-empty string`);
+      return;
+    }
+    const envelope = entry['nominal_envelope'];
+    if (
+      envelope !== undefined &&
+      (!Array.isArray(envelope) || !envelope.every((n) => typeof n === 'number' && Number.isFinite(n)))
+    ) {
+      errors.push(`${path}/nominal_envelope: must be an array of finite numbers`);
+      return;
+    }
+    for (const key of TELEMETRY_SIGNATURE_NUMERIC_KEYS) {
+      const value = entry[key];
+      if (value === undefined) continue;
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        errors.push(`${path}/${key}: must be a finite number`);
+        return;
+      }
+    }
+    const signature: ScenarioTelemetrySignature = { parameter };
+    for (const [key, value] of Object.entries(entry)) {
+      if (key !== 'parameter') signature[key] = value;
+    }
+    signatures.push(signature);
+  });
+  return { signatures, errors };
+}
+
+/**
  * Compile one raw YAML document. Returns null (after recording diagnostics) when the
  * document is invalid. Injects are compiled through the same compileInjectBlock used by
  * the authoring modal, so authored and library scenarios share one decision path; the
@@ -101,6 +180,27 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
     ]);
   }
 
+  // K2-04: a pack may only declare inject.parameters keys that its fault actually
+  // consumes (SUPPORTED_FAULT_PARAMETERS in ./faultRouting). normalizeInjectParams
+  // silently dropped every other key, so a pack that spelled a parameter for the
+  // wrong arm compiled clean and then did nothing. Naming the offending keys here
+  // keeps the failure at load time, in loaderDiagnostics, where the "invalid is
+  // EXCLUDED, never silently dropped" contract above applies.
+  const rawInjectParams = inject['parameters'];
+  const declaredParams =
+    rawInjectParams && typeof rawInjectParams === 'object' && !Array.isArray(rawInjectParams)
+      ? (rawInjectParams as Record<string, unknown>)
+      : {};
+  const undeclaredParamKeys = unknownFaultParameterKeys(compiledInject.faultType, declaredParams);
+  if (undeclaredParamKeys.length) {
+    const named = undeclaredParamKeys.map((key) => `"${key}"`).join(', ');
+    const verb =
+      undeclaredParamKeys.length === 1
+        ? 'is not a supported parameter of'
+        : 'are not supported parameters of';
+    return fail([`/inject/parameters: ${named} ${verb} ${compiledInject.faultType}`]);
+  }
+
   // D-28: flight-data templates (src/scenarios/**) list their checkout steps
   // under fdir_checklist with consequence_if_delayed, and acceptance_criteria
   // instead of success_criteria. Normalize to the canonical step/criteria
@@ -125,7 +225,38 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
     };
   });
 
-  const scenario: FDIRScenario & { faultType?: SupportedFaultType } = {
+  // K2-02: the old `Number(doc['trigger_time_s'] ?? inject['onset_time_s'] ?? 0)`
+  // was not a guard. `??` only fires on null/undefined, so a declaration that
+  // Number() cannot parse produced NaN, and NaN is not nullish, so it flowed
+  // straight into the compiled scenario and on into the campaign clock. The
+  // shared validator (src/shared/scenarioSchema.ts:197) only checks
+  // trigger_time_s on the CANONICAL path — it skips the check entirely for
+  // flight-data templates (no `steps` array), which read their timing from
+  // inject.onset_time_s. That skip is exactly where the NaN got in, so the
+  // guard belongs here, next to the read. Reject rather than default, matching
+  // the "invalid → EXCLUDED from the library" contract this module states above.
+  const injectBlock = (inject ?? {}) as Record<string, unknown>;
+  const declaredTrigger = doc['trigger_time_s'] ?? injectBlock['onset_time_s'];
+  // An ABSENT trigger is a default, not a defect: 0 means "inject at mission
+  // start" and compileInjectBlock already treats onset 0 as legitimate.
+  // A PRESENT-but-unparseable one is a defect and is rejected below.
+  const triggerTimeSeconds =
+    declaredTrigger === undefined || declaredTrigger === null ? 0 : Number(declaredTrigger);
+  if (!Number.isFinite(triggerTimeSeconds) || triggerTimeSeconds < 0) {
+    return fail([`/trigger_time_s: must be a finite non-negative number (got ${String(declaredTrigger)})`]);
+  }
+
+  // K2-03: the schema-declared telemetry_signatures now ship on the compiled scenario. Before
+  // this, every pack committed to a telemetry threshold in its YAML and nothing downstream
+  // could read it, because the field was never compiled and the scenario had nowhere to put
+  // it. Malformed entries EXCLUDE the pack, matching the contract above.
+  const telemetrySignatures = compileTelemetrySignatures(doc['telemetry_signatures']);
+  if (telemetrySignatures.errors.length) return fail(telemetrySignatures.errors);
+
+  const scenario: FDIRScenario & {
+    faultType?: SupportedFaultType;
+    telemetrySignatures: ScenarioTelemetrySignature[];
+  } = {
     id: String(doc['scenario_id']),
     code: String(doc['code']),
     title: String(doc['title']),
@@ -135,7 +266,7 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
     historicalAnalog: String(doc['historical_analog']),
     // Flight-data templates carry their timing in inject.onset_time_s;
     // canonical packs in trigger_time_s (guaranteed present by the validator).
-    triggerTimeSeconds: Number(doc['trigger_time_s'] ?? inject['onset_time_s'] ?? 0),
+    triggerTimeSeconds,
     recommendedTelemetryLookups: Array.isArray(doc['recommended_telemetry_lookups'])
       ? (doc['recommended_telemetry_lookups'] as unknown[]).map(String)
       : [],
@@ -145,6 +276,7 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
     // path as authored scenarios (resolveScenarioFault honors faultType first).
     faultType: compiledInject.faultType,
     injectParams: { ...compiledInject.numericParams, intensity: compiledInject.intensity },
+    telemetrySignatures: telemetrySignatures.signatures,
   };
   return scenario;
 }

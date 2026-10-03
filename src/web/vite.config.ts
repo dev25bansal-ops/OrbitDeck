@@ -1,4 +1,7 @@
-import { defineConfig } from 'vite'
+// K8A-10: vitest/config's defineConfig types the 'test' block, so a typo inside it
+// is a tsc error. vite's defineConfig has no such key, which is why this file used
+// to be cast 'as any' and nothing in the build/test config was ever checked.
+import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
@@ -118,4 +121,4 @@ export default defineConfig({
       thresholds: { lines: 68, branches: 58 },
     },
   },
-} as any)
+})

@@ -82,9 +82,22 @@ const MAX_TRACES = TREND_TRACE_CAP;
 /** Secondary traces are muted cyan so the primary always reads on top. */
 const SECONDARY_COLOR = 'rgba(34, 211, 238, 0.4)';
 
-/** Stats readout formatting: compact engineering precision. */
+/**
+ * K3R-37: ONE rounding rule for the whole panel. The header readout carried
+ * its own |v| >= 100 threshold while the legend + stats block used 1000, so
+ * one number (altitude 550.5 km) rendered as "551" in the readout and
+ * "550.5" in the MIN/MAX/AVG cells directly beneath it. Both sites now go
+ * through fmtValue(); the aria-label reuses the same readout string.
+ */
+const DECIMAL_DROP_ABS = 1000;
+
+/** Compact engineering precision: one decimal, dropped from four figures up. */
+const fmtValue = (v: number): string =>
+  Math.abs(v) >= DECIMAL_DROP_ABS ? v.toFixed(0) : v.toFixed(1);
+
+/** Stats readout formatting: compact engineering precision, empty -> dashes. */
 const fmt = (v: number, n: number): string =>
-  n === 0 || !Number.isFinite(v) ? '----' : Math.abs(v) >= 1000 ? v.toFixed(0) : v.toFixed(1);
+  n === 0 || !Number.isFinite(v) ? '----' : fmtValue(v);
 
 const chipBase =
   'px-1.5 py-0.5 text-[9px] font-mono font-bold tracking-wider rounded-sm border transition-colors';
@@ -370,10 +383,7 @@ function OverlayStripChart({
   }, []);
 
   const latest = primarySamples.length > 0 ? primarySamples[primarySamples.length - 1] : undefined;
-  const readout =
-    latest == null || !Number.isFinite(latest.value)
-      ? '----'
-      : latest.value.toFixed(Math.abs(latest.value) >= 100 ? 0 : 1);
+  const readout = latest == null || !Number.isFinite(latest.value) ? '----' : fmtValue(latest.value);
   const unit = primaryDef.unit;
 
   return (
@@ -638,7 +648,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         <div
           data-testid="trend-stats"
           className="grid grid-cols-4 gap-1 shrink-0"
-          aria-label={`Trend statistics, last ${selWindow / 60} minutes`}
+          aria-label={`Trend statistics, last ${selWindow / 60} ${selWindow === 60 ? 'minute' : 'minutes'}`}
         >
           {(
             [

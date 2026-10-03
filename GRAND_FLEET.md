@@ -1645,3 +1645,60 @@ code, test, or manifest file changed.
   wmDefaults extraction is unshipped) · 1.2b CommandConsole gatewayUplink extraction · 1.8
   activeConsolePosition observable · 1.10 snap-timer debounce · 1.6 gateway nonce (cross-folder) ·
   1.4 optional Float64 trendRecorder ring. All Low/P3-P4 or cross-folder.
+
+## Wave 55 (recovered after host crash, committed 2026-10-03) — 8 workstreams: server hardening, journal signing, threshold single-sourcing
+
+- **Provenance (honest):** this wave's work existed on disk as 226 modified + 73 new uncommitted
+  files when a CodeBuddy extension-host crash killed the run mid-wave. There was no Wave 55
+  board entry, no gate record and no commit. This entry was written during **recovery**, not
+  during the wave, so it describes work this session did not orchestrate and did not gate.
+  Gates below were run by the recovery session, not by the original agents.
+- **Commission:** an 8-workstream fleet over server hardening, evidence integrity, and the
+  Wave-51 S2/S4/S6/S7 High backlog.
+- **Workstreams and evidence:** WAVE1 (`fodThresholds.ts` frozen literals, `isFod*` predicates,
+  FED-1/2 throw guards in `federatedRounds.ts:154-180`, chainHeadSig routing downgrade fix in
+  `MissionTheaterModal.tsx:93-102`) · WAVE234 (`rateLimiter.refund()` `rateLimiter.ts:96`,
+  `TOKEN_MINT_MAX` 10→120, `Retry-After`, per-operator saraswati limiter, `revokedAt`-preserving
+  credential rotation, CI now runs `validate_issue_catalog.py` from `tools/`) ·
+  SERVICES_HARDENING (`classifyStreamError` `liveStreams.ts:59`, `parseKpRows`/`classifyXray`
+  `spaceWeatherParser.ts:102,129`) · A3-mirror (`twinStore.ts:206` `if (this.following) return;`
+  gates local ingest while following — the S3 mirror-tear fix) · A4-tle (`validateTleChecksum`
+  `spacecraftModels.ts:8`, `TLE_CHECKSUMS_OK` `:98`) · A5-journal (`chainHeadSig`,
+  `verifyJournalHeadSignature` `missionJournal.ts:68,225`, `verifySignedJournal` `:432`, wired at
+  `server.ts:2571-2574`) · A6-failover (`TwinCheckpointSeed`/`applyCheckpointSeed`
+  `twinTransport.ts:82,174`, `disarmLivenessWatchdog` `:393`, failover seeding `:727`) ·
+  ORBITDECK_READ (read-only audit, zero code change).
+- **Wave-51 S1–S8 verdict (lead-verified against the diff, not taken on report):**
+  S1 null-body implemented (`server.ts:1664-1670` `req.body ?? {}` + array/object guard, pinned by
+  `w53LeadServer.test.ts:127-167`) · S2 canJoinRoom **partial** (`server.ts:2936` blocks a second
+  *seated* instructor; the `createdBy` handover authorization Wave 51 required is explicitly
+  declined-by-design per the comment at `server.ts:2928-2935` — no instructor-transfer
+  authorization exists) · S3 implemented (`twinStore.ts:206`) · S4 **partial** (seed plumbing
+  exists, but `physicsEngine` exports no checkpoint, so engine-private seed fields are always
+  null in practice) · S5 implemented (`spacecraftModels.ts:8,98`) · S6 **partial**
+  (`fodThresholds.ts` adopted by 6 web files, but `saraswatiToolUseService.ts:119` still hardcodes
+  `> 0.6`, a value present in no constant) · S7 **not found** (no command-reference validator
+  exists; `EPS_ENABLE_EMERGENCY_SHEDDING` still sits unreachable in `ENGINE_ONLY_COMMANDS`) ·
+  S8 implemented (`missionJournal.ts:68,225,432`, wired `server.ts:2571-2574`).
+- **Adversarial findings — recorded rather than hidden:** (a) `src/shared/successCriteria.ts` has
+  **zero production consumers**; only its own test imports it, so WAVE234's "success criteria are
+  now machine-enforced" claim is **false as shipped** — the evaluator is test-only and the AAR
+  certificate hash (`aarCanonicalization.ts`) carries no criteria field. (b) the A4-tle report is
+  **stale and self-contradictory**: it reports `REAL-EXIT 1` with a 50 km tolerance, whereas the
+  shipped test uses `EPOCH_ALTITUDE_TOLERANCE_KM = 10` and passes — the report is the wrong
+  artifact, not the test. (c) persisted journals carry no signature: signing happens at export
+  time (`server.ts:2571`), so a journal read back through any other path is unsigned. (d) A6's
+  checkpoint seed has no producer. (e) `verify_twin.cpp` still has no CI job. (f) `evaluateScenario`
+  and `isCriterionEvaluable` are exported with zero callers.
+- **Gates (run by the RECOVERY session on a quiet machine, real exit codes):**
+  `src/server` `npx tsc --noEmit` **0** · `src/web` `npx tsc -b` **0** · server
+  `npx vitest run --no-file-parallelism` **0 — 42 files / 528 tests passed** · web
+  `npx vitest run` **0 — 155 files / 2 944 passed + 1 skipped (2 945)**. Lint, build and
+  e2e were **not** re-run during recovery and are therefore **not** claimed here.
+- **Test-assertion honesty check:** no server test was found to have a weakened assertion. The only
+  changed test moves in the strengthening direction — `spacecraftTleIntegrity.test.ts` tightened
+  tolerance 50→10 km and added a rot guard. New hardening tests carry "EXACT INPUT THAT TURNS THIS
+  RED" comments documenting pre-fix failures, which is the correct pattern. `w53LeadServer.test.ts:156`
+  uses `toBeLessThan(500)` rather than pinning a 2xx (deliberate: any non-5xx proves no crash).
+- **Scope note:** this commit contains the recovered Wave 55 work only. The parallel folder-team
+  commission (Wave 56) was commissioned separately and is not part of this work.

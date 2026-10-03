@@ -43,6 +43,9 @@ export const CHANNEL_CATALOG: readonly ChannelDef[] = [
   { id: 'eps-sa-cur-p', title: 'SA-PORT CURRENT', unit: 'A', range: { min: 0, max: 12 }, nominalValue: 6 },
   { id: 'eps-sa-cur-s', title: 'SA-STARBOARD CURRENT', unit: 'A', range: { min: 0, max: 12 }, nominalValue: 6 },
   { id: 'eps-batt-t', title: 'BATT CELL-1 TEMP', unit: '°C', range: { min: -10, max: 45 }, nominalValue: 22, limits: { warnLow: 5, warnHigh: 35, redlineLow: -5, redlineHigh: 40 } },
+  // NEW-BATTC2: cell #2 is the one the EPS drill faults BY ID (physicsEngine.ts:1424),
+  // so the console gains its own channel instead of seven surfaces watching cells[1].
+  { id: 'eps-batt-t2', title: 'BATT CELL-2 TEMP', unit: '°C', range: { min: -10, max: 45 }, nominalValue: 22, limits: { warnLow: 5, warnHigh: 35, redlineLow: -5, redlineHigh: 40 } },
 
   // ── TTC: TT&C link budget ──
   { id: 'ttc-rx', title: 'RX SIGNAL', unit: 'dBm', range: { min: -120, max: -60 }, nominalValue: -85, limits: { warnLow: -108, redlineLow: -112 } },
@@ -78,6 +81,29 @@ export function getChannel(id: string): ChannelDef | undefined {
 const rw = (s: SatelliteState, id: number) => s.reactionWheels.find((w) => w.id === id);
 
 /**
+ * K2-07 (W69): resolve one member of a twin array by its DECLARED identity,
+ * never by its position. This is the W66 reaction-wheel defect class — the
+ * RW-2 tiles read `reactionWheels[1]` while the strip chart read
+ * `find(w => w.id === 2)`, so `ADCS_SWITCH_WHEEL_SPARE` reordering the array
+ * let a tile print another wheel's current and raise a FALSE annunciator.
+ * `types/satellite.ts` gives cells and thermal nodes an `id`/`ThermalNodeId`
+ * too, so the same order assumption is observable here, not theoretical.
+ *
+ * The `?? members[0]` tail is NOT a way to keep the old bug alive on a real
+ * frame: every producer (`physicsEngine.getInitialNominalState`, its snapshot
+ * clone, the twin transport) stamps declared ids AND carries every declared
+ * member, so identity always wins in flight. It only covers a frame that does
+ * not hold the target member at all — which four existing suites feed this
+ * catalog: `mcc/trendRecorder.test.ts`, `mcc/ConsoleLayout.test.tsx` and
+ * `tests/unit/panelRegistry.test.ts` give cells/nodes with no `id`, and
+ * `mcc/panelSampling.test.ts` ships a PAYLOAD-less `thermalNodes`. Removing
+ * the tail means fixing those fixtures first; see report X2/report-W69.
+ */
+function byIdentity<T>(members: readonly T[], isTarget: (m: T) => boolean): T | undefined {
+  return members.find(isTarget) ?? members[0];
+}
+
+/**
  * channel id → SatelliteState extraction. Absent ids are NOT telemetered on
  * the twin: their strips render NO DATA. sci-cam-current / sci-data-rate /
  * sci-nadir-error are deliberately absent: the payload harness is not on the
@@ -106,7 +132,12 @@ export const CHANNEL_EXTRACTORS: Readonly<Record<string, ChannelExtractor>> = {
   'eps-net-p': (s) => s.battery.netPowerWatts,
   'eps-sa-cur-p': (s) => s.solarArrays.find((a) => a.panel === 'Port')?.currentAmps ?? null,
   'eps-sa-cur-s': (s) => s.solarArrays.find((a) => a.panel === 'Starboard')?.currentAmps ?? null,
-  'eps-batt-t': (s) => s.battery.cells[0]?.temperatureC ?? null,
+  // Cell #1 by its declared `id` — the title says CELL-1, so the twin's cell
+  // 1 is what the strip must plot even if a pack ever ships out of order.
+  'eps-batt-t': (s) => byIdentity(s.battery.cells, (c) => c.id === 1)?.temperatureC ?? null,
+  // NEW-BATTC2: cell #2 by id, same discipline — the title must never quietly
+  // plot whatever cell happens to sit at index 1.
+  'eps-batt-t2': (s) => byIdentity(s.battery.cells, (c) => c.id === 2)?.temperatureC ?? null,
   // TTC
   'ttc-rx': (s) => s.rf.rxSignalDbm,
   'ttc-snr': (s) => s.rf.snrDb,
@@ -124,7 +155,12 @@ export const CHANNEL_EXTRACTORS: Readonly<Record<string, ChannelExtractor>> = {
   'flt-health': (s) => s.globalHealth,
   'flt-kp': (s) => s.spaceWeather.kpIndex,
   // SCIENCE
-  'sci-bay-temp': (s) => s.thermalNodes[0]?.temperatureC ?? null,
+  // The PAYLOAD node by its ThermalNodeId. `thermalNodes[0]` is OBC in every
+  // frame the twin ships (physicsEngine seeds OBC, BAT, PAYLOAD, …), so the
+  // positional read plotted the On-Board-Computer core temperature on a strip
+  // titled PAYLOAD BAY TEMP — 28.5 C nominal read where the channel declares
+  // nominalValue 20 and the payload's own limit is 35 C.
+  'sci-bay-temp': (s) => byIdentity(s.thermalNodes, (n) => n.id === 'PAYLOAD')?.temperatureC ?? null,
 };
 
 /** True when the twin actually telemeters this channel (extractor present). */

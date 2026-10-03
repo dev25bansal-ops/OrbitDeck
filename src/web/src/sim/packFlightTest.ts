@@ -13,7 +13,11 @@
  *      alarm thresholds at the declared intensity (an intensity-0.1 pack
  *      that never alarms at compile time is a mistuned pack)?
  *   2. COMPLETABILITY — can the full procedure run within the steps'
- *      declared time limits (sum of step time_limit_s, plus the fault onset)?
+ *      declared time limits? Each step spends its own time_limit_s from the
+ *      point it became actionable — the first from the moment the fault
+ *      MANIFESTS (first warn/crit alarm), each later one from the previous
+ *      step execution — so the total allowance is the SUM of the step
+ *      limits, and the onset-to-manifest ramp is charged to nobody.
  *   3. ALARM BOUNDS — when do warn/crit alarms fire relative to onset, so
  *      the pack's declared trigger_time_s can be sanity-checked
  *      (a pack declaring "first alarm at 120 s" while the ramp alarms at
@@ -29,7 +33,7 @@
  * CMD REJ" — not that a human operator can execute it in time.
  */
 import { SatelliteDigitalTwin } from './physicsEngine';
-import type { SpacecraftModel } from '../types/satellite';
+import type { SpacecraftModel, InjectParams } from '../types/satellite';
 
 export interface FlightTestConfig {
   /** Twin epoch (ms) — pin for determinism. */
@@ -53,7 +57,12 @@ export interface FlightTestStep {
   reachable: boolean;
   /** The engine's ACK/REJ message. */
   message?: string;
-  /** Accepted (finished) steps only — how long after the previous step. */
+  /**
+   * Executed steps only — how long after the operator was given the step:
+   * the first step from the fault-manifest instant, later steps from the
+   * previous step execution. This is the allowance the tempo check spends
+   * against each step own timeLimitS.
+   */
   deltaS?: number;
 }
 
@@ -71,6 +80,7 @@ export interface FlightTestReport {
   verdict: string;
   faultType: string;
   intensity: number;
+  injectParams?: InjectParams;
   onsetTimeS: number;
   steps: FlightTestStep[];
   /** Warn/crit alarm timings observed during the run. */
@@ -96,11 +106,11 @@ const DEFAULT_TICK_S = 0.1;
 const DEFAULT_MAX_SIM_S = 600;
 const PROGRESS_WINDOW_TICKS = 500; // 50 s without ANY state change aborts
 const POST_PROCEDURE_OBSERVE_TICKS = 300; // 30 s post-procedure observation window
-const NOISE_TOLERANCE = 1e-9;
 
 export interface FlightTestScenario {
   faultType: string;
   intensity: number;
+  injectParams?: InjectParams;
   onsetTimeS: number;
   steps: Array<{
     id: string;
@@ -148,7 +158,7 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
   while (tickCount < totalBudget && !aborted) {
     const t = tickCount * tick;
     if (!injected && t >= scenario.onsetTimeS) {
-      twin.injectFault(scenario.faultType, scenario.intensity);
+      twin.injectFault(scenario.faultType, scenario.intensity, scenario.injectParams ?? {});
       injected = true;
     }
     // Sequential replay: find the first unexecuted step whose turn it is.
@@ -185,7 +195,9 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
         current.message = 'Telemetry observation step (no uplink) — observable once the fault exists';
       }
       current.executedAt = t;
-      current.deltaS = current.executedAt - (steps[steps.indexOf(current) - 1]?.executedAt ?? scenario.onsetTimeS);
+      // First step measures from the fault-manifest instant (the A11 rule
+      // above), never from the onset the operator could not act through.
+      current.deltaS = current.executedAt - (steps[steps.indexOf(current) - 1]?.executedAt ?? alarmTimings[0].firedAt);
     }
 
     const state = twin.update(tick);
@@ -230,7 +242,16 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
 
   const failures = steps.filter((s) => !s.reachable);
   const allStepsDone = steps.every((s) => s.executedAt !== undefined);
-  const withinTime = steps.every((s) => (s.executedAt ?? Infinity) - scenario.onsetTimeS <= (s.timeLimitS + 1e-6));
+  // K1-19: the operator clock starts when the fault MANIFESTS (the first
+  // warn/crit alarm), not when it is injected — a step only becomes actionable
+  // then, so measuring from the ONSET charged the onset-to-manifest ramp to
+  // the first step and left later steps no budget at all. `deltaS` is exactly
+  // the allowance each step was given: the first from the manifest instant,
+  // later steps from the previous step execution. The tempo check therefore
+  // spends each step own timeLimitS against that allowance — cumulatively the
+  // SUM of the step limits, which is the contract the header states.
+  const overBudget = steps.find((s) => (s.deltaS ?? Infinity) > s.timeLimitS + 1e-6);
+  const withinTime = overBudget === undefined;
   const pass = !aborted && failures.length === 0 && allStepsDone && withinTime && alarmTimings.length > 0 && injected;
 
   const parts: string[] = [];
@@ -240,9 +261,15 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
     }
   }
   if (!allStepsDone && !failures.length) parts.push('procedure did not complete within the flight-test window');
-  if (!withinTime) {
-    const over = steps.find((s) => (s.executedAt ?? Infinity) - scenario.onsetTimeS > s.timeLimitS);
-    if (over) parts.push(`step ${over.id} ran ${((over.executedAt ?? 0) - scenario.onsetTimeS).toFixed(0)}s after onset vs its ${over.timeLimitS}s limit`);
+  if (!withinTime && overBudget) {
+    // The same step and the same quantity the pass criterion used, so the
+    // reported number can never disagree with the verdict.
+    const over = overBudget.deltaS;
+    parts.push(
+      over === undefined
+        ? `step ${overBudget.id} never executed within the flight-test window`
+        : `step ${overBudget.id} ran ${over.toFixed(0)}s vs its ${overBudget.timeLimitS}s limit`
+    );
   }
   if (!injected) parts.push(`fault never injected (onset ${scenario.onsetTimeS}s beyond the window)`);
   if (alarmTimings.length === 0) parts.push('no alarms fired at the declared intensity — the fault never crossed a threshold');

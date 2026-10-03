@@ -1745,10 +1745,61 @@ describe('W54-M8 per-position persistence (store singleton)', () => {
   it('garbage under a position key → loadPositionLayout false, state untouched', () => {
     windowManager.openWindow({ panel: 'a', title: 'A' });
     localStorage.setItem(WM_STORAGE_PREFIX + 'SCIENCE', '{{{');
+    // K1-16: this assertion used to compare a snapshot against a SECOND
+    // getSnapshot() taken after the same read, and getSnapshot() returns the
+    // live object by reference (windowManager.ts:932), so both sides were the
+    // same number by construction and the check could never fail. The version
+    // has to be captured BEFORE the rejected load and compared AFTER it — that
+    // is the only form that notices a rejected load mutating state anyway.
+    const versionBefore = windowManager.getSnapshot().version;
     expect(windowManager.loadPositionLayout('SCIENCE')).toBe(false);
     const snap = windowManager.getSnapshot();
     expect(snap.windows.map((w) => w.panel)).toEqual(['a']); // unchanged
-    expect(snap.version).toBe(windowManager.getSnapshot().version);
+    expect(snap.version).toBe(versionBefore);
+  });
+
+  it('WAVE-1: an out-of-bounds or degenerate persisted rect is REJECTED, not rendered', () => {
+    // Before the fix `isRect` accepted any positive finite size, so a corrupt or
+    // hostile localStorage payload passed validation and WindowFrame rendered it
+    // verbatim as left/top/width/height. Clamping only happened in resizeWindow,
+    // never on load.
+    const payload = (rect: unknown) =>
+      JSON.stringify({
+        windows: [
+          { id: 'w1', panel: 'p', title: 'T', rect, z: 1, minimized: false, maximized: false },
+        ],
+        nextZ: 2,
+      });
+
+    localStorage.setItem(WM_STORAGE_PREFIX + 'SCIENCE', payload({ x: 0, y: 0, w: 1e9, h: 100 }));
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(false);
+
+    localStorage.setItem(WM_STORAGE_PREFIX + 'SCIENCE', payload({ x: -1e9, y: 0, w: 400, h: 300 }));
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(false);
+
+    localStorage.setItem(WM_STORAGE_PREFIX + 'SCIENCE', payload({ x: 0, y: 0, w: Infinity, h: 100 }));
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(false);
+
+    localStorage.setItem(WM_STORAGE_PREFIX + 'SCIENCE', payload({ x: 0, y: 0, w: Number.NaN, h: 100 }));
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(false);
+
+    // A tiny-but-positive rect is ACCEPTED and clamped up to MIN_WIN_W/H by
+    // loadPositionLayout — that clamp predates this change and is the desired
+    // recovery, so it must keep working.
+    localStorage.setItem(WM_STORAGE_PREFIX + 'SCIENCE', payload({ x: 10, y: 10, w: 1e-9, h: 1e-9 }));
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(true);
+    const tiny = windowManager.getSnapshot().windows[0].rect;
+    expect(tiny.w).toBeGreaterThanOrEqual(280);
+    expect(tiny.h).toBeGreaterThanOrEqual(160);
+
+    // A legitimate cascade rect still loads.
+    windowManager.openWindow({ panel: 'legit', title: 'Legit' });
+    const legit = windowManager.getSnapshot().windows[0];
+    localStorage.setItem(
+      WM_STORAGE_PREFIX + 'SCIENCE',
+      payload({ x: legit.rect.x, y: legit.rect.y, w: legit.rect.w, h: legit.rect.h }),
+    );
+    expect(windowManager.loadPositionLayout('SCIENCE')).toBe(true);
   });
 });
 

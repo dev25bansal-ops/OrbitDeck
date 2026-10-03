@@ -29,6 +29,66 @@ interface RealDataStreamingModalProps {
   onClose: () => void;
 }
 
+/**
+ * K4-16: `getNextEsaTelemetryFrame()` never rejects. Every failure path resolves a frame whose
+ * `channel` carries an in-band sentinel and whose `timestamp` is a locally generated wall clock
+ * (services/liveTelemetryService.ts:428 and :440 → 'NODATA', :449 → 'ERROR'). Only a real corpus
+ * row (":442-447") carries the OPS-SAT acquisition time.
+ *
+ * Those sentinels are the sole failure signal this component can see, so they — not `esaFeed`
+ * nullness — decide the ingest status. Gating on nullness alone would print
+ * "Frame Verified · Backend Stream Active" on the very first ERROR/NODATA tick, because after one
+ * 500 ms poll `esaFeed` is non-null even with the backend down.
+ *
+ * "stale" is deliberately NOT modelled: there is no last-good-frame receipt clock in state, and
+ * comparing the mission-time CSV timestamp against `Date.now()` would false-negative on a healthy
+ * stream. That missing signal belongs to the feed contract, not to this JSX.
+ */
+const OPSSAT_NO_ROWS_CHANNEL = 'NODATA';
+const OPSSAT_REQUEST_FAILED_CHANNEL = 'ERROR';
+
+type EsaIngestState = 'awaiting-first-frame' | 'no-rows' | 'request-failed' | 'frame-received';
+
+/** The four ingest states the feed contract can actually support. */
+function esaIngestState(frame: EsaFrame | null): EsaIngestState {
+  if (!frame) return 'awaiting-first-frame';
+  if (frame.channel === OPSSAT_NO_ROWS_CHANNEL) return 'no-rows';
+  if (frame.channel === OPSSAT_REQUEST_FAILED_CHANNEL) return 'request-failed';
+  return 'frame-received';
+}
+
+/** Scoped to the last request — the feed exposes no continuity signal to claim more than that. */
+const ESA_INGEST_STATUS: Record<EsaIngestState, string> = {
+  'awaiting-first-frame': 'no frame requested yet · backend ingest unconfirmed',
+  'no-rows': 'no usable OPS-SAT row · last request returned NODATA (dataset absent or cache empty)',
+  'request-failed': 'last backend frame request failed (ERROR) · OPS-SAT ingest unavailable',
+  'frame-received': 'last request accepted · corpus telemetry in calibrated physical units',
+};
+
+/** Absent dataset reads as a designed state; a failed request reads as a fault; nothing yet is pending. */
+function esaStreamTint(state: EsaIngestState, presence: DatasetPresence | null): string {
+  if (state === 'frame-received') return 'bg-emerald-500 animate-pulse';
+  if (presence?.probed && !presence.opssat) return 'bg-slate-300';
+  if (state === 'no-rows' || state === 'request-failed') return 'bg-rose-500';
+  return 'bg-amber-500';
+}
+
+/** Only a real corpus frame has a sync time worth printing; a sentinel's timestamp is the local clock. */
+function esaSyncTimestamp(frame: EsaFrame | null): string {
+  return frame && esaIngestState(frame) === 'frame-received' ? frame.timestamp : '—';
+}
+
+/** K4-47: name the source and the cause — a rejection handler that records nothing is still a swallow. */
+function formatFeedFailure(source: string, cause: unknown): string {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return `${source} failed: ${detail}`;
+}
+
+/** Deduped so a 500 ms / 30 s poller cannot grow the list without bound. */
+function appendUniqueDiagnostic(existing: string[], message: string): string[] {
+  return existing.includes(message) ? existing : [...existing, message];
+}
+
 export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   onClose,
 }) => {
@@ -42,14 +102,29 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const [esaAdbFrame, setEsaAdbFrame] = useState<{ channel: string; timestamp: string; value: number } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // K4-47: feed faults kept per source, never cleared, always rendered — an error that no poll
+  // cycle can overwrite and that no render path ignores.
+  const [feedDiagnostics, setFeedDiagnostics] = useState<string[]>([]);
   // ENH-09: boot-time dataset presence probe (cached session-wide).
   const [presence, setPresence] = useState<DatasetPresence | null>(null);
 
   useEffect(() => {
-    probeDatasetPresence().then(setPresence);
+    // K4-47: `probeDatasetPresence()` resolves `probed:false` instead of rejecting
+    // (liveTelemetryService.ts:700-702), so this chain has no reachable rejection today.
+    // The handler is still required: it is what keeps the chain honest if the reader ever
+    // starts propagating, and it replaces "nothing happens" with a visible fault.
+    probeDatasetPresence()
+      .then(setPresence)
+      .catch((cause: unknown) => {
+        setFeedDiagnostics(prev => appendUniqueDiagnostic(prev, formatFeedFailure('Dataset presence probe', cause)));
+      });
   }, []);
 
   useEffect(() => {
+    const recordFault = (source: string) => (cause: unknown) => {
+      setFeedDiagnostics(prev => appendUniqueDiagnostic(prev, formatFeedFailure(source, cause)));
+    };
+
     // Load dataset metadata on mount. Do not replace missing backend data with hardcoded "verified" figures.
     liveTelemetryService.getCorpusMetadata().then(meta => {
       if (meta.esa?.available) {
@@ -66,8 +141,16 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
 
     // Load ESA-ADB catalog (76 channels of Mission-1 telemetry)
     liveTelemetryService.fetchEsaAdbCatalog().then(cat => {
-      if (cat) setEsaAdbCatalog(cat);
-    });
+      if (cat) {
+        setEsaAdbCatalog(cat);
+        return;
+      }
+      // K4-47 third site: the reader resolves null for both a non-OK answer and a throw
+      // (liveTelemetryService.ts:553-559). Without this the whole ESA-ADB section just
+      // disappears — indistinguishable from an environment that has no such section.
+      setFeedDiagnostics(prev => appendUniqueDiagnostic(prev,
+        'ESA-ADB catalog request returned no catalog · backend answered without data'));
+    }).catch(recordFault('ESA-ADB catalog request'));
 
     // Poll unified live streams every 30s (backend already caches from NOAA/CelesTrak)
     const loadStreams = async () => {
@@ -83,16 +166,28 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
       }
       if (tles) setFleetTles(tles);
     };
-    loadStreams();
-    const streamInterval = setInterval(loadStreams, 30000);
+    // K4-47 fourth site: `loadStreams()` was fire-and-forget from both the mount call and
+    // setInterval, so anything thrown inside the poll body died with the discarded promise.
+    const runStreamPoll = () => {
+      loadStreams().catch(recordFault('Live stream poll'));
+    };
+    runStreamPoll();
+    const streamInterval = setInterval(runStreamPoll, 30000);
 
     // Stream real OPS-SAT frames from backend API at 2 Hz
     const interval = setInterval(async () => {
       try {
         const frame = await liveTelemetryService.getNextEsaTelemetryFrame();
         setEsaFeed(frame);
-        setEsaFrameCount(c => c + 1);
-      } catch { /* silent */ }
+        // K4-16: NODATA/ERROR sentinels are not frames. Counting them made
+        // "Frames received" climb forever on a dead feed.
+        if (esaIngestState(frame) === 'frame-received') setEsaFrameCount(c => c + 1);
+      } catch (cause) {
+        // Unreachable under today's contract (the reader hands back an ERROR sentinel rather
+        // than rejecting), but `catch { /* silent */ }` is exactly where the next swallowed
+        // feed failure would hide.
+        recordFault('OPS-SAT frame poll')(cause);
+      }
     }, 500);
 
     // Stream ESA-ADB Mission-1 frames (76 channels) alongside OPSSAT
@@ -100,7 +195,9 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
       try {
         const frame = await liveTelemetryService.getNextEsaAdbFrame();
         if (frame) setEsaAdbFrame(frame);
-      } catch { /* silent */ }
+      } catch (cause) {
+        recordFault('ESA-ADB frame poll')(cause);
+      }
     }, 700);
 
     return () => {
@@ -109,6 +206,15 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
       clearInterval(adbInterval);
     };
   }, []);
+
+  const esaIngest = esaIngestState(esaFeed);
+  // A sentinel frame is non-null but carries no reading; `liveFrame` is the only value the
+  // inspector may present as telemetry.
+  const liveFrame = esaIngest === 'frame-received' ? esaFeed : null;
+  const esaChannelLabel = esaFeed?.channel ?? '—';
+  const esaChannelStateLabel = esaIngest === 'awaiting-first-frame'
+    ? (isLoading ? 'Connecting...' : 'No frame received yet')
+    : '—';
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
@@ -152,6 +258,21 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
               <div><strong>Data source status:</strong> {streamError}</div>
             </div>
           )}
+          {/* K4-47: request-level faults are persistent and per source — a successful 30 s poll
+              no longer wipes a probe/catalog failure, and nothing is shown while unseen. */}
+          {feedDiagnostics.length > 0 && (
+            <div role="alert" className="p-3 bg-rose-50 border border-rose-300 text-rose-900 rounded-lg text-[11px] space-y-1">
+              <div className="flex items-center space-x-2">
+                <Activity className="w-4 h-4 text-rose-700 shrink-0" />
+                <strong>Feed request faults this session:</strong>
+              </div>
+              <ul className="list-disc pl-5 space-y-0.5">
+                {feedDiagnostics.map(message => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {/* ENH-09: designed dataset-absent state — distinct from a backend failure.
               The probe ran (server answered), so this is a known environment:
               show the exact install command instead of a broken table. */}
@@ -191,13 +312,15 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                   <Activity className="w-3.5 h-3.5 text-emerald-600" />
                   <span>OPS-SAT Stream</span>
                 </span>
-                <span className={`w-2 h-2 rounded-full ${presence?.opssat ? 'bg-emerald-500 animate-pulse' : presence?.probed ? 'bg-slate-300' : 'bg-amber-500'}`} />
+                <span className={`w-2 h-2 rounded-full ${esaStreamTint(esaIngest, presence)}`} />
               </div>
               <div className="text-[10px] text-slate-600">
                 Frames received: <strong className="text-slate-900">{presence && !presence.opssat ? '— (not installed)' : esaFrameCount}</strong>
               </div>
               <div className="text-[10px] text-slate-600">
-                Channel: <strong className="text-sky-700">{esaFeed?.channel || (presence?.probed && !presence.opssat ? 'dataset absent' : 'Connecting...')}</strong>
+                {/* K4-47: 'Connecting...' used to be permanent once metadata resolved and no
+                    frame ever arrived; it is now bounded by the mount-time request window. */}
+                Channel: <strong className="text-sky-700">{esaFeed?.channel || (presence?.probed && !presence.opssat ? 'dataset absent' : esaChannelStateLabel)}</strong>
               </div>
             </div>
 
@@ -329,14 +452,18 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
               Live ESA OPS-SAT Telemetry De-commutator Stream (Zenodo DOI: 10.5281/zenodo.15108715)
             </span>
             <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 font-mono text-[10px] text-emerald-400 space-y-1 overflow-x-auto shadow-inner">
-              <div>[ESA-INGEST-STREAM] Sync Timestamp: {esaFeed ? esaFeed.timestamp : new Date().toISOString()}</div>
+              <div>[ESA-INGEST-STREAM] Sync Timestamp: {esaSyncTimestamp(esaFeed)}</div>
               <div>[ESA-INGEST-STREAM] Spacecraft: ESA OPS-SAT (3U CubeSat In-Orbit Anomaly Lab)</div>
-              <div>[ESA-INGEST-STREAM] Transducer: Channel {esaFeed ? esaFeed.channel : '—'} | Engineering Value: {esaFeed ? esaFeed.value.toFixed(6) : '—'}</div>
-              <div>[ESA-INGEST-STREAM] Anomaly Label: {esaFeed ? (esaFeed.isAnomaly ? 'ANOMALOUS (1)' : 'Nominal (0)') : '—'}</div>
+              <div>[ESA-INGEST-STREAM] Transducer: Channel {esaChannelLabel} | Engineering Value: {liveFrame ? liveFrame.value.toFixed(6) : '—'}</div>
+              <div>[ESA-INGEST-STREAM] Anomaly Label: {liveFrame ? (liveFrame.isAnomaly ? 'ANOMALOUS (1)' : 'Nominal (0)') : '—'}</div>
               {datasetSummary?.opssat && (
                 <div>[ESA-INGEST-STREAM] Dataset: {datasetSummary.opssat.totalRows?.toLocaleString() || '?'} total rows | License: {datasetSummary.opssat.license || 'CC-BY-4.0'}</div>
               )}
-              <div>[ESA-INGEST-STREAM] Status: Frame Verified · Backend Stream Active · Calibrated Physical Units</div>
+              {/* K4-16: was the unconditional "Frame Verified · Backend Stream Active ·
+                  Calibrated Physical Units". Gated on the sentinel channel, because a NODATA or
+                  ERROR tick still fills `esaFeed` and would have made a null-check a louder lie.
+                  Worded about the last request only — the feed exposes no continuity signal. */}
+              <div>[ESA-INGEST-STREAM] Status: {ESA_INGEST_STATUS[esaIngest]}</div>
             </div>
           </div>
 

@@ -213,4 +213,59 @@ describe('proceduralTexturesWorker — A16-H1 worker message path', () => {
     expect(tex).toBeInstanceOf(THREE.CanvasTexture);
     expect(tex.image).toBe(FakeWorker.lastBitmap);
   });
+
+  // ---- K4-07: the worker-side cache must be keyed by size ----
+  //
+  // The caller in proceduralTextures.ts keys its own texture cache by
+  // `kapton-brushed-anisotropic-${width}x${height}`, but the worker wrapper held ONE
+  // shared promise slot for every size. A second size therefore replayed the FIRST
+  // bitmap, and the only symptom was a console.warn: a silent resolution mismatch,
+  // plus a redundant worker round-trip. These tests pin the dimension keying.
+
+  it('caches per size: a second size gets its own request and its own bitmap', async () => {
+    const big = await getKaptonBrushedAnisotropicInWorker(1024, 1024);
+    expect(FakeWorker.instances.length).toBe(1);
+    expect(FakeWorker.instances[0].posted.length).toBe(1);
+
+    const small = await getKaptonBrushedAnisotropicInWorker(256, 128);
+
+    // A dimension-agnostic cache hands the 1024x1024 bitmap to the 256x128 caller.
+    expect(small.image).not.toBe(big.image);
+    expect(small.image.width).toBe(256);
+    expect(small.image.height).toBe(128);
+
+    // ...and the work is actually done once per distinct size, not skipped.
+    expect(FakeWorker.instances[0].posted.length).toBe(2);
+    expect(FakeWorker.instances[0].posted[1]).toMatchObject({
+      type: 'kapton_brushed_anisotropic',
+      width: 256,
+      height: 128,
+    });
+
+    // Each size stays independently cached: the repeat call adds no traffic.
+    const smallAgain = await getKaptonBrushedAnisotropicInWorker(256, 128);
+    expect(smallAgain.image).toBe(small.image);
+    expect(FakeWorker.instances[0].posted.length).toBe(2);
+
+    // And the first size is untouched by the second size resolving.
+    expect(big.image.width).toBe(1024);
+    expect(big.image.height).toBe(1024);
+  });
+
+  it('a failure at one size leaves the cached entry of another size intact', async () => {
+    const big = await getKaptonBrushedAnisotropicInWorker(1024, 1024);
+    const bigBitmap = big.image;
+
+    // Fail a DIFFERENT size. A single shared slot was nulled by the .catch reset,
+    // which evicted the already-resolved 1024x1024 entry as collateral damage.
+    FakeWorker.failMode = true;
+    await expect(getKaptonBrushedAnisotropicInWorker(256, 128)).rejects.toThrow(/worker error/);
+
+    FakeWorker.failMode = false;
+    const bigAgain = await getKaptonBrushedAnisotropicInWorker(1024, 1024);
+
+    // Still served from cache: same bitmap, no respawn of the dead worker.
+    expect(bigAgain.image).toBe(bigBitmap);
+    expect(FakeWorker.instances.length).toBe(1);
+  });
 });

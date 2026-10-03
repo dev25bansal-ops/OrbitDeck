@@ -27,7 +27,7 @@
 import { SatelliteDigitalTwin } from './physicsEngine';
 import { runCounterfactual, type CounterfactualRequest, type BranchResult } from './branchSimulator';
 import { flightTestScenario, type FlightTestScenario, type FlightTestReport, type FlightTestConfig } from './packFlightTest';
-import type { SatelliteState, AlarmItem, SpacecraftModel } from '../types/satellite';
+import type { SatelliteState, AlarmItem, SpacecraftModel, InjectParams } from '../types/satellite';
 
 export type PhysicsWorkerRequest =
   | { type: 'start' }
@@ -55,7 +55,14 @@ export type PhysicsWorkerRequest =
   | { type: 'flightTest'; id: number; scenario: FlightTestScenario; config: FlightTestConfig };
 
 export type PhysicsWorkerResponse =
-  | { type: 'snapshot'; state: SatelliteState; alarms: AlarmItem[]; missionStartMs: number; wallMs: number }
+  | {
+      type: 'snapshot';
+      state: SatelliteState;
+      alarms: AlarmItem[];
+      missionStartMs: number;
+      wallMs: number;
+      checkpoint: ReturnType<SatelliteDigitalTwin['exportCheckpoint']>;
+    }
   | { type: 'result'; id: number; ok: true; result: unknown }
   | { type: 'result'; id: number; ok: false; error: string };
 
@@ -83,15 +90,22 @@ function tick(): void {
   lastTickWallMs = now;
   const state = t.update(dt);
   // AUDIT FIX: `state` is the engine's live reference and getAlarmsRef() the
-  // live alarm array — postMessage structured-clones each exactly once.
+  // live alarm array, so postMessage structured-clones each of them once.
   // Handing postMessage the pre-cloned getAlarms() copy deep-cloned the
   // alarm list TWICE per tick (10 Hz) for nothing.
+  // The snapshot is still NOT a single-clone payload: `checkpoint` comes from
+  // exportCheckpoint(), which deep-clones `this.state` again plus the
+  // activeFaults map, and postMessage then clones the whole message. So `state`
+  // is deep-cloned TWICE per tick and the alarms once. That export-side clone is
+  // a correctness boundary, not a tuning knob: the checkpoint must never alias
+  // the live state, so it stays.
   const msg: PhysicsWorkerResponse = {
     type: 'snapshot',
     state,
     alarms: t.getAlarmsRef() as AlarmItem[],
     missionStartMs: t.getMissionStartMs(),
     wallMs: now,
+    checkpoint: t.exportCheckpoint(),
   };
   ctx.postMessage(msg);
 }
@@ -99,13 +113,15 @@ function tick(): void {
 /** Push the current state WITHOUT advancing physics (live-restore path). */
 function pushCurrentSnapshot(): void {
   const t = ensureTwin();
-  // Same single-clone discipline as tick(): postMessage owns the one clone.
+  // Same reference discipline as tick(): postMessage owns the state and alarm
+  // clones, and exportCheckpoint adds the checkpoint's own (see tick()).
   ctx.postMessage({
     type: 'snapshot',
     state: t.getStateRef(),
     alarms: t.getAlarmsRef() as AlarmItem[],
     missionStartMs: t.getMissionStartMs(),
     wallMs: Date.now(),
+    checkpoint: t.exportCheckpoint(),
   } satisfies PhysicsWorkerResponse);
 }
 
@@ -118,7 +134,11 @@ function handleCall(id: number, method: string, args: unknown[]): void {
         result = t.executeCommand(args[0] as string, (args[1] as Record<string, unknown>) ?? {});
         break;
       case 'injectFault':
-        t.injectFault(args[0] as string, args[1] as number);
+        t.injectFault(
+          args[0] as string,
+          args[1] as number,
+          (args[2] as InjectParams | undefined) ?? {},
+        );
         result = null;
         break;
       case 'clearAllFaults':
@@ -137,9 +157,16 @@ function handleCall(id: number, method: string, args: unknown[]): void {
         throw new Error(`physics.worker: unknown method '${method}'`);
     }
     ctx.postMessage({ type: 'result', id, ok: true, result } satisfies PhysicsWorkerResponse);
-    // Push a fresh snapshot right after every successful mutation so the
-    // store's alarms/state slices refresh immediately (not on the next tick).
-    tick();
+    // M1 (parity): push a fresh snapshot right after every successful mutation
+    // so the store's alarms/state slices refresh immediately — WITHOUT advancing
+    // physics. The old `tick()` ran `t.update(dt)` here, so a mutation on the
+    // worker path advanced `tickIndex` and `missionTimeSeconds` once more than
+    // the same mutation on the main-thread path (MainThreadTwinTransport
+    // `executeCommand` just emits). The two transports therefore drifted by one
+    // timestep per commanded mutation, and a failover resumed from a different
+    // point than the recording being replayed. `pushCurrentSnapshot` is the
+    // live-restore path that posts state with no `update()`.
+    pushCurrentSnapshot();
   } catch (e) {
     ctx.postMessage({
       type: 'result',

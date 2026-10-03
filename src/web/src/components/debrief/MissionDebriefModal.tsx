@@ -42,10 +42,37 @@ interface BranchRow {
   enabled: boolean;
 }
 
-let rowSeq = 1;
-const newRow = (kind: BranchEvent['kind']): BranchRow => ({
-  id: rowSeq++, kind, offsetSec: 0, intensity: 1.0, enabled: true,
-});
+/**
+ * K4-29: PURE initial-fork computation. The out-of-window notice is RETURNED
+ * as data, never dispatched here — the caller raises it from a mount effect,
+ * so a side effect can no longer run twice under StrictMode's double-invoked
+ * lazy initializers (React dev mode re-runs useState initializers).
+ */
+const planInitialFork = (
+  history: ReturnType<typeof twinStore.getHistory>,
+  initialForkTimeSec: number | undefined,
+): { idx: number; outOfWindowMsg: string | null } => {
+  if (initialForkTimeSec !== undefined) {
+    // NEW-MDM-1: this out-of-window test MUST run BEFORE the findIndex below.
+    // The operator's chosen frame fell out of the retained history window
+    // (HISTORY_CAP) — retarget to the OLDEST retained frame and say so, so
+    // the fork moment is never silently different from the viewed one.
+    // Strict `<`: a pick exactly AT history[0].timeSec is still in-window.
+    if (history.length > 0 && initialForkTimeSec < history[0].timeSec) {
+      return {
+        idx: 0,
+        outOfWindowMsg: `Fork frame T+${initialForkTimeSec.toFixed(0)} s has scrolled out of the retained history window — starting from the oldest retained frame (T+${history[0].timeSec.toFixed(0)} s).`,
+      };
+    }
+    // `timeSec >= initialForkTimeSec` also matches frame 0 whenever the
+    // requested time is BELOW history[0], which is exactly the scrolled-out
+    // case handled above — so by the time we get here a hit is a genuine
+    // in-window frame.
+    const i = history.findIndex((h) => h.timeSec >= initialForkTimeSec);
+    if (i >= 0) return { idx: i, outOfWindowMsg: null };
+  }
+  return { idx: Math.max(0, history.length - 1), outOfWindowMsg: null };
+};
 
 interface MissionDebriefModalProps {
   onClose: () => void;
@@ -58,23 +85,9 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
   const [history, setHistory] = React.useState(() => twinStore.getHistory());
   const [events, setEvents] = React.useState(() => twinStore.getMissionEventJournal().slice());
   const [scenario] = React.useState(() => twinStore.getActiveScenario());
-  const [forkIdx, setForkIdx] = React.useState<number>(() => {
-    if (initialForkTimeSec !== undefined) {
-      const i = history.findIndex((h) => h.timeSec >= initialForkTimeSec);
-      if (i >= 0) return i;
-      // The operator's chosen frame fell out of the retained history window
-      // (HISTORY_CAP) — retarget to the OLDEST retained frame and say so, so
-      // the fork moment is never silently different from the viewed one.
-      if (history.length > 0 && initialForkTimeSec < history[0].timeSec) {
-        showToast(
-          `Fork frame T+${initialForkTimeSec.toFixed(0)} s has scrolled out of the retained history window — starting from the oldest retained frame (T+${history[0].timeSec.toFixed(0)} s).`,
-          'warning'
-        );
-        return 0;
-      }
-    }
-    return Math.max(0, history.length - 1);
-  });
+  // K4-29: pure pick + deferred notice (see planInitialFork above).
+  const [forkPlan] = React.useState(() => planInitialFork(history, initialForkTimeSec));
+  const [forkIdx, setForkIdx] = React.useState<number>(forkPlan.idx);
   const [horizonS, setHorizonS] = React.useState(120);
   const [rows, setRows] = React.useState<BranchRow[]>([]);
   const [result, setResult] = React.useState<BranchResult | null>(null);
@@ -82,6 +95,13 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
   const [showBaseline, setShowBaseline] = React.useState(true);
   const mountedRef = React.useRef(true);
   const runSeqRef = React.useRef(0);
+  // K4-52: row ids are a per-mount counter (was a module-global `rowSeq`).
+  // They serve only as React keys and local row identity — never leave this
+  // component — so uniqueness per mount is the correct scope.
+  const rowSeqRef = React.useRef(0);
+  const newRow = (kind: BranchEvent['kind']): BranchRow => ({
+    id: ++rowSeqRef.current, kind, offsetSec: 0, intensity: 1.0, enabled: true,
+  });
 
   const fork = history[forkIdx];
 
@@ -89,6 +109,19 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  // K4-29: one-shot mount notice for a fork frame that scrolled out of the
+  // retained window. The ref guard makes it fire exactly once per mount even
+  // when StrictMode re-runs the effect on the simulated remount — the toast
+  // implementation itself does NOT dedupe (it appends a new element per call).
+  const forkWarnedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (forkWarnedRef.current) return;
+    forkWarnedRef.current = true;
+    if (forkPlan.outOfWindowMsg) {
+      showToast(forkPlan.outOfWindowMsg, 'warning');
+    }
+  }, [forkPlan]);
 
   // Keep the pickers fed while live (history grows at 1 Hz; the journal can
   // also grow — a live inject while the debrief is open must be replayable).

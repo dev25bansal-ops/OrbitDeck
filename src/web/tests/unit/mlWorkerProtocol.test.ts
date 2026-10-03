@@ -6,6 +6,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   MAX_FEATURES,
+  REAL_FEATURE_COUNT,
+  PAD_FEATURE_COUNT,
+  PROBE_ANOMALY_LEVEL,
+  MODEL_URL_PATTERN,
+  buildProbeRows,
+  isExpectedModelUrl,
+  isLabelDomainResolved,
+  assertInferenceInput,
   WorkerCallBookkeeper,
   WorkerCallTimeoutError,
   resolveLabelDomain,
@@ -49,8 +57,69 @@ describe('D29: isAnomalyFromLabel', () => {
     expect(isAnomalyFromLabel(1, 'minus-one-plus-one')).toBe(false);
   });
 
-  it('ambiguous-all-inlier: falls back to legacy -1 semantics', () => {
-    expect(isAnomalyFromLabel(1, 'ambiguous-all-inlier')).toBe(false);
+  it('ambiguous-all-inlier: REFUSES to guess the encoding', () => {
+    // WEB-B17 (c): both probe rows came back inlier, so the graph may be 0/1
+    // OR -1/+1 and the two readings disagree on every real anomaly. The old
+    // `return label === -1` silently classified label 1 (a REAL anomaly under a
+    // 0/1 graph) as nominal with no fallback. It must now refuse.
+    expect(() => isAnomalyFromLabel(1, 'ambiguous-all-inlier')).toThrow(/ambiguous/i);
+    expect(() => isAnomalyFromLabel(-1, 'ambiguous-all-inlier')).toThrow(/ambiguous/i);
+  });
+
+  it('unknown domain: keeps the documented legacy -1 semantics', () => {
+    // 'unknown' means the probe never produced usable labels. Legacy behaviour
+    // is retained, but the service separately treats 'unknown' as unresolved
+    // and falls back — this helper stays total.
+    expect(isAnomalyFromLabel(-1, 'unknown')).toBe(true);
+    expect(isAnomalyFromLabel(1, 'unknown')).toBe(false);
+  });
+
+  it('isLabelDomainResolved gates the two trustworthy encodings only', () => {
+    expect(isLabelDomainResolved('zero-one')).toBe(true);
+    expect(isLabelDomainResolved('minus-one-plus-one')).toBe(true);
+    expect(isLabelDomainResolved('ambiguous-all-inlier')).toBe(false);
+    expect(isLabelDomainResolved('unknown')).toBe(false);
+  });
+});
+
+describe('WEB-B17 (c): probe contract + worker input gate', () => {
+  it('the probe pads with ZEROS, matching the training-time feature contract', () => {
+    const rows = buildProbeRows();
+    expect(rows.length).toBe(2 * MAX_FEATURES);
+    // Row 0 (all-normal) is entirely zero.
+    for (let d = 0; d < MAX_FEATURES; d++) expect(rows[d]).toBe(0);
+    // Row 1 (all-anomalous) fills only the 18 REAL dimensions. The old probe
+    // filled all 26, pushing 10s into the 8 zero-pad dims — a distribution shift
+    // the model never saw in training.
+    for (let d = 0; d < REAL_FEATURE_COUNT; d++) {
+      expect(rows[MAX_FEATURES + d]).toBe(PROBE_ANOMALY_LEVEL);
+    }
+    for (let d = REAL_FEATURE_COUNT; d < MAX_FEATURES; d++) {
+      expect(rows[MAX_FEATURES + d]).toBe(0);
+    }
+    expect(REAL_FEATURE_COUNT + PAD_FEATURE_COUNT).toBe(MAX_FEATURES);
+  });
+
+  it('only the four bundled detector paths are accepted', () => {
+    expect(isExpectedModelUrl('/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/models/onnx/detector_thermal.onnx')).toBe(true);
+    expect(isExpectedModelUrl('https://evil.example/model.onnx')).toBe(false);
+    expect(isExpectedModelUrl('/api/telemetry/../../secret')).toBe(false);
+    expect(isExpectedModelUrl('/models/onnx/')).toBe(false);
+    expect(isExpectedModelUrl(42)).toBe(false);
+    expect(MODEL_URL_PATTERN.test('/models/onnx/a b.onnx')).toBe(false);
+  });
+
+  it('a wrong-width feature vector is refused before it reaches ORT', () => {
+    expect(() => assertInferenceInput('/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES))).not.toThrow();
+    // The old worker built the tensor from `features.length`, so a 3-element
+    // vector became a [1,3] input against a [None,26] graph.
+    expect(() => assertInferenceInput('/models/onnx/detector_adcs.onnx', new Float32Array([1, 2, 3])))
+      .toThrow(/26 dims|MAX_FEATURES/i);
+    expect(() => assertInferenceInput('/models/onnx/detector_adcs.onnx', new Float32Array(25)))
+      .toThrow(/MAX_FEATURES/i);
+    expect(() => assertInferenceInput('http://elsewhere/x.onnx', new Float32Array(MAX_FEATURES)))
+      .toThrow(/model URL/i);
   });
 });
 

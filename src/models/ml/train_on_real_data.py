@@ -98,7 +98,9 @@ def featurize(series: np.ndarray) -> np.ndarray:
     n = len(series)
     feats = np.zeros((n, MAX_FEATURES), dtype=np.float64)
     for t in range(n):
-        v = series[:t + 1]
+        # K7-26: the previous `v = series[:t + 1]` was dead -- nothing below reads it,
+        # yet it re-sliced the whole prefix on every timestep. Deleted outright so
+        # this loop is O(n) and the rolling windows below are the only allocation.
         f = []
         f.append(series[t])                                   # current value
         for lag in (1, 2, 3, 5, 10):                          # lags
@@ -378,6 +380,12 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
         return {"status": "no-labeled-data"}
     scaler, model = bundle["scaler"], bundle["model"]
     y_true_all, y_score_all = [], []
+    # K7-10: a second, parallel aggregate restricted to channels whose z-scoring used
+    # the TRAIN-split constants. Channels missing from `norms` fall back to their own
+    # test-split statistics, which is test data leaking into the feature pipeline;
+    # their contribution is tracked in `excluded_channels` and reported separately.
+    y_true_train, y_score_train = [], []
+    excluded_channels = []
     per_channel = {}
     labeled_total = labeled_hit = pred_total = pred_tp = 0
     for _, row in rows.iterrows():
@@ -405,6 +413,15 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
             y_true[s:e + 1] = True
         y_true_all.append(y_true)
         y_score_all.append(scores)
+        # K7-10: the train-normalized subset of the same points, for the second
+        # aggregate. A channel missing from `norms` was z-scored with its OWN
+        # test-split statistics, so its features were shaped by data the model
+        # never trained on; it is excluded from this pair and named in metadata.
+        if norm_src == "train-split constants":
+            y_true_train.append(y_true)
+            y_score_train.append(scores)
+        else:
+            excluded_channels.append(chan)
 
         tp = int(np.sum(preds & y_true))
         fp = int(np.sum(preds & ~y_true))
@@ -446,6 +463,13 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
         "totalPoints": int(y_true_cat.size),
         "anomalousPoints": int(y_true_cat.sum()),
         "scoredChannels": sum(1 for v in per_channel.values() if "error" not in v),
+        # K7-10: channels absent from the training split were z-normalized with
+        # THEIR OWN test-split mean/std (see the `else` branch above). Mixing those
+        # into one aggregate lets test statistics leak into the published pipeline,
+        # so the counts below report exactly how much of the aggregate that is.
+        "trainNormalizedChannels": len(y_true_train),
+        "testNormalizedChannelsExcluded": len(excluded_channels),
+        "testNormalizedChannelIds": list(excluded_channels),
     }
     event = {
         "precision": float(pred_tp / pred_total) if pred_total else 0.0,
@@ -460,6 +484,29 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
         "tolerancePoints": 0,
         "predictionGapMergePoints": 3,
     }
+
+    # K7-10: second aggregate over TRAIN-normalized channels only. The point/event
+    # numbers above pool every scored channel, including any that had to fall back
+    # to their own test-split mean/std; this one excludes them so a reader can see
+    # how much of the headline number depends on statistics the model never saw at
+    # training time. It is a REPORT, not a replacement -- the D-07 assertions below
+    # still bind the full aggregate.
+    if y_true_train:
+        ytt = np.concatenate(y_true_train)
+        yst = np.concatenate(y_score_train)
+        ypt = yst >= threshold
+        train_only = {
+            "precision": float(precision_score(ytt, ypt, zero_division=0)),
+            "recall": float(recall_score(ytt, ypt, zero_division=0)),
+            "f1": float(f1_score(ytt, ypt, zero_division=0)),
+            "prAuc": float(average_precision_score(ytt, yst)),
+            "channels": len(y_true_train),
+            "totalPoints": int(ytt.size),
+        }
+    else:
+        train_only = {"status": "no train-normalized channels",
+                      "channels": 0}
+    excluded_channels = sorted(excluded_channels)
 
     # D-07: per_channel is keyed by chan_id while point/eventLevel concatenate
     # every iterated row — the two must sum identically, or the published numbers
@@ -497,6 +544,7 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
         "scoreDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); a point is flagged when anomalyScore >= thresholdUsed",
         "pointLevel": point,
         "eventLevel": event,
+        "trainNormalizedOnly": train_only,
         "perChannel": per_channel,
     }
 
@@ -518,7 +566,11 @@ def main():
         "metadata": {
             "trainingSource": "NASA JPL SMAP & MSL Telemanom train/*.npy (82 channels) + ESA OPS-SAT-AD segments.csv",
             "algorithm": "Scikit-Learn IsolationForest Ensemble (100 trees, contamination=0.03)",
-            "retrainedOn": f"{_dt.date.today().isoformat()} — real downloaded agency datasets",
+            # K7-09: NOT stamped here. A run that trains nothing (--eval-only, or
+            # every subsystem skipped for lack of data) must not publish today's
+            # date as a retraining claim. The stamp is applied per subsystem entry
+            # inside the training loop and rolled up after it.
+            "retrainingSourceNote": "retrainedOn is stamped per subsystem entry, and at file level only when at least one detector actually trained in this run.",
             "validationStandard": "Hundman et al. (KDD 2018) channels; ESA OPSSAT-AD (arXiv:2407.04730)",
             "featureVector": "value, 5 lags (1,2,3,5,10), 4 diffs (1,2,3,5), rolling stats (mean/std/min/max/range @20, mean/std @60, median)",
         },
@@ -534,7 +586,12 @@ def main():
             if isinstance(existing.get("subsystems"), dict):
                 metadata["subsystems"] = existing["subsystems"]
             if isinstance(existing.get("onnx"), dict):
-                metadata["onnx"] = existing["onnx"]
+                # K7-11: NEVER carry a previous run's deployedDigests into a new
+                # metadata file. If this run's ONNX sync later fails, the file would
+                # still advertise the digests of the OLD deployed copies and the
+                # "deployed == exported" claim would be stale rather than absent.
+                metadata["onnx"] = {k: v for k, v in existing["onnx"].items()
+                                     if k != "deployedDigests"}
         except (OSError, json.JSONDecodeError):
             existing = None
     else:
@@ -586,6 +643,7 @@ def main():
         print(f"\nMetadata written: {META_OUT}")
         return
 
+    ran_training = False
     ran_eval = False
     for subsystem in targets:
         print(f"\n=== Training {subsystem} ===")
@@ -602,6 +660,10 @@ def main():
             print(f"  SKIP {subsystem}: only {X.shape[0]} samples")
             continue
         info, bundle = train_subsystem(subsystem, X, norms, records)
+        # K7-09: the retraining date is a property of THIS detector, so it is
+        # stamped on the entry that actually trained -- not on the file.
+        info["retrainedOn"] = f"{_dt.date.today().isoformat()} — real downloaded agency datasets"
+        ran_training = True
         metadata["subsystems"][subsystem] = info
         onx = export_onnx(bundle, subsystem, X)
         if onx:
@@ -609,6 +671,16 @@ def main():
         if not args.no_eval:
             info["evaluation"] = evaluate_subsystem(subsystem, bundle, info["threshold"], norms)
             ran_eval = True
+
+    # K7-09: roll the per-entry stamps up to file level ONLY when this run actually
+    # trained something. An --eval-only run (or a run where every subsystem was
+    # skipped for lack of data) now leaves the previous claim untouched instead of
+    # stamping today's date on artifacts it never touched.
+    if ran_training:
+        metadata["metadata"]["retrainedOn"] = f"{_dt.date.today().isoformat()} — real downloaded agency datasets"
+    elif "retrainedOn" not in metadata["metadata"]:
+        metadata["metadata"]["retrainedOn"] = None
+        print("  NOTE: nothing retrained in this run; retrainedOn is null (not today's date).")
 
     if ran_eval:
         # Honesty note: labeled channels whose prefix maps to no detector (e.g. B-1)
@@ -639,6 +711,11 @@ def main():
             print(f"WARN: deployed-ONNX sync returned {rc} — run 'python tools/sync_onnx_to_public.py' manually")
     except Exception as e:  # never lose the training artifacts to a deploy-step failure
         print(f"WARN: could not auto-sync deployed ONNX ({e}) — run 'python tools/sync_onnx_to_public.py' manually")
+        # The claim is now ABSENT (deployedDigests was dropped at merge time), which
+        # is the honest state. Exiting non-zero here instead is an owner decision:
+        # the trained artifacts and the metadata are already on disk, so a non-zero
+        # exit would only signal "the deploy step did not run", not lose work.
+        print("  -> metadata carries NO deployedDigests: do not claim deployed parity.")
     print("Done.")
 
 if __name__ == "__main__":

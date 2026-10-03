@@ -16,10 +16,15 @@
  *                 Other wheels stay < 0.5 A.
  *   G3 ground   : ground-track latitude stays within +/-90 deg for a full
  *                 orbit (95.2 min) — the FEAT-18 fix.
- *   G4 determin : two identical runs produce identical output vectors
- *                 (per-field compare + FNV-1a hash of the step samples).
- *   G5 facade   : reset returns state to nominals; telecommand contract;
+ *   G4 cxx-determ : two identical C++ runs produce identical output vectors
+ *                 (per-field compare + FNV-1a hash). This compares the
+ *                 compiled twin against ITSELF and proves nothing about
+ *                 TypeScript parity; G6 is that gate.
+ *   G5 facade     : reset returns state to nominals; telecommand contract;
  *                 fault-injection wheel-id guard.
+ *   G6 ts-cpp     : FNV-1a of the same run against a golden vector captured
+ *                 from physicsEngine.ts. RED unless that vector exists — see
+ *                 the PARITY note printed at the end of this harness.
  *
  * Replicates the intent of tests/numerical/verify_twin_physics.py:
  *   i_nom < 0.50 A, i_fault > 2.50 A (RW2 friction 0.011 -> 0.085)
@@ -33,6 +38,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <vector>
 
 namespace {
@@ -85,7 +91,7 @@ bool state_finite(const orbitdeck_orbit_state_t* o,
 
 /* FNV-1a over the IEEE-754 bit patterns of the sampled doubles. */
 std::uint64_t fnv1a(const std::vector<double>& v) {
-    std::uint64_t h = 1469598103934665603ULL;
+    std::uint64_t h = 14695981039346656037ULL;
     for (double d : v) {
         std::uint64_t bits = 0;
         std::memcpy(&bits, &d, sizeof(bits));
@@ -113,9 +119,28 @@ void snapshot(const orbitdeck_twin_engine_t* t, std::vector<double>* out) {
     for (int i = 0; i < 4; ++i) out->push_back(a->rw_frictions[i]);
 }
 
+/* The exact scenario both G4 and G6 replay: 1000 steps at dt = 0.01 s, an RW-2
+ * bearing fault injected every step for the first 500, and a spare-wheel
+ * telecommand at step 250. Held in one place so the C++ self-comparison and the
+ * cross-language golden comparison can never drift apart. */
+void parity_run(std::vector<double>* out) {
+    orbitdeck_twin_engine_t* t = orbitdeck_twin_init(520.0, 97.4, 0.01);
+    for (int s = 0; s < 1000; ++s) {
+        if (s < 500) {
+            orbitdeck_twin_inject_rw_bearing_fault(t, 1, 0.0015);
+        }
+        if (s == 250) {
+            orbitdeck_twin_execute_telecommand(t, "ADCS_SWITCH_WHEEL_SPARE");
+        }
+        orbitdeck_twin_step(t);
+        snapshot(t, out);
+    }
+    orbitdeck_twin_destroy(t);
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     /* ---- G1: nominal run -------------------------------------------------- */
     std::printf("[G1] nominal 1000-step run (gate: all RW currents < 0.5 A, no NaNs)\n");
     {
@@ -191,16 +216,22 @@ int main() {
             const orbitdeck_adcs_state_t* a = orbitdeck_twin_get_adcs(twin);
             CHECK(reached_step > 0);
             CHECK(a->rw_frictions[1] >= mu_terminal && a->rw_frictions[1] < 0.086);
-            CHECK(i_fault > 2.0);  // minimum gate for this harness
+            /* Ramp-progress gate (K7-31): replaced the redundant `i_fault > 2.0`,
+             * which the stricter `> 2.5` below already subsumed. This one is a
+             * DIFFERENT claim: friction must actually climb at the documented
+             * 0.0015/s rate and reach terminal mu within the computed window --
+             * it fails if the ramp is skipped, jumped, or applied at the wrong rate. */
+            CHECK(reached_step >= ramp_steps - 2 && reached_step <= ramp_steps + 2);
             CHECK(i_fault > 2.5);  // README-documented threshold (reachable: mapping 35.0 A/unit)
             CHECK(i_fault < 3.5);  // sanity: no runaway
             CHECK(others_ok);
             CHECK(finite);
             CHECK(a->rw_temps[1] > 70.0 && a->rw_temps[1] <= 78.0);
             std::printf("  terminal mu %.6f at step %d (ramp %d, total %d); "
-                        "measured i_fault %.4f A (gates > 2.0, > 2.5); RW-2 temp %.2f C\n",
+                        "measured i_fault %.4f A (gate > 2.5, ramp-rate gate +-%d steps); "
+                        "RW-2 temp %.2f C\n",
                         a->rw_frictions[1], reached_step, ramp_steps, total_steps,
-                        i_fault, a->rw_temps[1]);
+                        i_fault, ramp_steps, a->rw_temps[1]);
             orbitdeck_twin_destroy(twin);
         }
     }
@@ -235,27 +266,15 @@ int main() {
         }
     }
 
-    /* ---- G4: determinism ---------------------------------------------------- */
-    std::printf("[G4] determinism: two identical fault + telecommand runs\n");
+    /* ---- G4: compiled-twin run-to-run determinism ------------------------- */
+    std::printf("[G4] cxx-determinism: two identical C++ runs, same process\n");
+    std::printf("       This compares the compiled twin against ITSELF. It proves\n");
+    std::printf("       nothing about TypeScript parity; G6 is that gate.\n");
     {
         std::vector<double> run_a;
         std::vector<double> run_b;
-        auto run_once = [](std::vector<double>* out) {
-            orbitdeck_twin_engine_t* t = orbitdeck_twin_init(520.0, 97.4, 0.01);
-            for (int s = 0; s < 1000; ++s) {
-                if (s < 500) {
-                    orbitdeck_twin_inject_rw_bearing_fault(t, 1, 0.0015);
-                }
-                if (s == 250) {
-                    orbitdeck_twin_execute_telecommand(t, "ADCS_SWITCH_WHEEL_SPARE");
-                }
-                orbitdeck_twin_step(t);
-                snapshot(t, out);
-            }
-            orbitdeck_twin_destroy(t);
-        };
-        run_once(&run_a);
-        run_once(&run_b);
+        parity_run(&run_a);
+        parity_run(&run_b);
         CHECK(run_a.size() == run_b.size());
         bool identical = (run_a.size() == run_b.size());
         for (std::size_t i = 0; identical && i < run_a.size(); ++i) {
@@ -295,6 +314,11 @@ int main() {
             CHECK(orbitdeck_twin_execute_telecommand(twin, "NOT_A_COMMAND") == 0);
             CHECK(orbitdeck_twin_execute_telecommand(twin, "ADCS_SWITCH_WHEEL_SPARE") == 1);
             a = orbitdeck_twin_get_adcs(twin);
+            /* K7-05: the spare switch must DE-ENERGIZE RW-2, not just stop it.
+             * Before this was fixed the current froze at its last mapped value,
+             * so the ADCS-RW-001 criterion "RW-2 current draw drops to 0.0 A"
+             * was unsatisfiable against this twin. */
+            CHECK(a->rw_currents[1] == 0.0);
             CHECK(a->rw_speeds[1] == 0.0 && a->rw_speeds[3] == 1800.0);
             CHECK(a->rw_frictions[1] == 0.011);
 
@@ -305,11 +329,90 @@ int main() {
             orbitdeck_twin_step(twin);
             a = orbitdeck_twin_get_adcs(twin);
             CHECK(a->rw_frictions[0] == f_before);
+            /* K7-05: Step() must keep a de-energized wheel at zero current, not
+             * leave the last mapped value frozen in place. */
+            CHECK(a->rw_currents[1] == 0.0);
 
             orbitdeck_twin_destroy(twin);
         }
     }
 
+    /* ---- G6: TypeScript/C++ cross-language parity ------------------------ */
+    std::printf("[G6] ts-cpp parity: FNV-1a against a golden from physicsEngine.ts\n");
+    {
+        /* A golden vector is exactly ONE 1..16 digit hex FNV-1a hash. Anything
+         * else (missing file, empty file, prose, a non-hex token) is treated as
+         * ABSENT so the gate hard-fails below instead of silently comparing
+         * against hash 0 -- a fabricated 0 would be a fake green. */
+        const char* golden_path = (argc > 1) ? argv[1] : nullptr;
+        bool have_hash = false;
+        std::uint64_t golden = 0;
+        if (golden_path != nullptr) {
+            std::FILE* gf = std::fopen(golden_path, "r");
+            if (gf == nullptr) {
+                std::printf("  golden vector not found: %s\n", golden_path);
+            } else {
+                char line[128];
+                while (std::fgets(line, sizeof(line), gf) != nullptr) {
+                    if (std::strspn(line, " \t\r\n") == std::strlen(line)) continue;
+                    if (line[0] == '#') continue;
+                    char* end = nullptr;
+                    const unsigned long long parsed = std::strtoull(line, &end, 16);
+                    const std::size_t digits = (end == nullptr) ? 0u : static_cast<std::size_t>(end - line);
+                    if (digits == 0u || digits > 16u) {
+                        std::printf("  golden vector malformed (%zu hex digits, want 1..16) in %s: %.60s\n",
+                                    digits, golden_path, line);
+                        break;
+                    }
+                    golden = static_cast<std::uint64_t>(parsed);
+                    have_hash = true;
+                    break;
+                }
+                std::fclose(gf);
+            }
+        }
+        std::vector<double> run_c;
+        parity_run(&run_c);
+        const std::uint64_t hc = fnv1a(run_c);
+        if (!have_hash) {
+#if defined(ORBITDECK_DESCOPE_TS_CPP_PARITY)
+            std::printf("  parity FORMALLY DESCOPED for this build; gate not enforced.\n");
+            std::printf("  Do not claim TypeScript/C++ bit-identity in any document.\n");
+#else
+            std::printf("  FAIL: no golden vector from the TypeScript twin.\n");
+            std::printf("        JS/C++ bit-identity is UNPROVEN. This gate is RED on\n");
+            std::printf("        purpose. See the PARITY note below for what must be\n");
+            std::printf("        closed before a vector can be captured.\n");
+            CHECK(false);
+#endif
+        } else {
+            CHECK(hc == golden);
+            std::printf("  FNV-1a c++ %016llx vs golden %016llx -> %s\n",
+                        static_cast<unsigned long long>(hc),
+                        static_cast<unsigned long long>(golden),
+                        (hc == golden) ? "MATCH" : "MISMATCH");
+        }
+    }
+
+    /* ---- PARITY: why G6 is red by default ------------------------------- */
+    std::printf("\nPARITY NOTE\n");
+    std::printf("  The TypeScript twin (src/web/src/sim/physicsEngine.ts) and this\n");
+    std::printf("  compiled twin are NOT currently comparable step-for-step:\n");
+    std::printf("    1. cadence — the TS step is update(dtSeconds = 0.1), a caller-\n");
+    std::printf("       supplied 10 Hz tick; this engine is fixed 100 Hz (dt 0.01).\n");
+    std::printf("    2. noise  — TS advances a seeded noise cursor once per tick,\n");
+    std::printf("       keyed to the tick index; this engine has no such term.\n");
+    std::printf("    3. inputs — TS pulls live space-weather feeds and a spacecraft\n");
+    std::printf("       registry at runtime; this engine is closed and offline.\n");
+    std::printf("  A golden vector therefore cannot be captured honestly yet. Close\n");
+    std::printf("  the three gaps above (pin dt, stub feeds, align the noise term),\n");
+    std::printf("  capture one, and this gate goes green. Until then no document\n");
+    std::printf("  may claim the twins are numerically identical.\n");
+    std::printf("  OWNER DECISION REQUIRED: G6 is RED on purpose and verify_twin exits\n");
+    std::printf("  non-zero until parity_golden.txt exists. The only supported way to\n");
+    std::printf("  build green is -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF, which formally\n");
+    std::printf("  descopes the parity claim -- it is not a build convenience. Do not\n");
+    std::printf("  fabricate the vector and do not hand-tune a hash to force a MATCH.\n");
     std::printf("\nverify_twin summary: %d assertions passed, %d failed\n",
                 g_checks - g_failures, g_failures);
     if (g_failures == 0) {

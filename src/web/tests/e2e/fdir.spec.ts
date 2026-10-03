@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './_fixtures';
 
 // I11/W32: E2E suite — every assertion below drives real UI state; no silent skips.
 //
@@ -61,10 +61,22 @@ test('RW-2 bearing → recover via spare (ADCS-RW-001); instructor inject → al
     const actionButton = currentStepAction(page);
     await expect(actionButton.or(aarModal)).toBeVisible({ timeout: 15000 });
     if (await aarModal.isVisible()) break; // AAR observed → scenario complete
-    await actionButton.click({ timeout: 5000 }).catch(() => {
-      // Swallowed ONLY because the next iteration re-asserts the checklist/AAR state
-      // and the post-loop recovery proofs (CMD ACK banner, RW-4 alarm, AAR) fail the
-      // test unless the walk actually completed. A stuck or hidden button cannot pass.
+    // K5-01: the old handler swallowed EVERY rejection, so a button that was
+    // stuck, hidden, or never actionable just burned an iteration and the walk
+    // carried on — the loop could report four forward steps while none of them
+    // happened. Only a node DETACHED mid-click is swallowed (the console
+    // re-renders at 10 Hz and Playwright's internal retry lands on the NEXT
+    // step's button, which is still forward progress). Everything else is
+    // rethrown here, at the step that actually broke.
+    await actionButton.click({ timeout: 5000 }).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      const detachedMidClick = /detached|not attached|element was detached/i.test(message);
+      if (!detachedMidClick) {
+        throw new Error(
+          `FDIR recovery step ${step} click failed and was not a detach: ${message} — ` +
+            'the checklist is stuck; the walk must fail here rather than swallow the step.',
+        );
+      }
     });
   }
 

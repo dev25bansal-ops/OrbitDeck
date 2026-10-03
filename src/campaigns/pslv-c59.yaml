@@ -28,7 +28,11 @@ scenarios:
     pass: { station: istrac-blr, aos: "T+00:02:30", los: "T+00:12:10", max_elevation_deg: 68.2 }
     fdir_phase: detect
     time_limit_s: 60
-    success_criteria: ["RW-2 current <0.50A after spare switch", "Pitch rate <0.005°/s"]
+    # K7-05: "RW-2 current <0.50A after spare switch" was satisfied by a
+    # FROZEN 0.38 A reading, so it could not detect a wheel that was still
+    # energized. The twin now de-energizes a deselected wheel, so the library
+    # scenario's real bar (0.0 A) is achievable and is used here.
+    success_criteria: ["RW-2 current draw drops to 0.0A after the spare switch", "RW-4 commanded to 1800 RPM", "Spacecraft body rates < 0.005 deg/s"]
 
   - at: "T+01:15"
     scenario_id: SCN-EPS-02
@@ -37,6 +41,7 @@ scenarios:
     pass: { station: svalbard-norway, aos: "T+01:18:00", los: "T+01:27:30", max_elevation_deg: 42.1 }
     fdir_phase: isolate
     time_limit_s: 45
+    success_criteria: ["Battery Cell #2 isolated and current drops to 0A", "Bus voltage maintained > 26.5V", "Payload safely de-powered without bus surge"]
 
   - at: "T+02:30"
     scenario_id: SCN-ADCS-03
@@ -45,6 +50,10 @@ scenarios:
     pass: { station: kiruna-sweden, aos: "T+02:33:00", los: "T+02:42:00", max_elevation_deg: 38.5 }
     fdir_phase: recover
     time_limit_s: 90
+    # K7-17: "< 0.05 deg" mirrors library/03_ADCS-ST-003.yaml verbatim. That
+    # library copy also contradicts its own verify step ("<0.02 deg"); that fix
+    # belongs in the library file, not here -- the campaign must mirror it.
+    success_criteria: ["Navigation switched to ST-2 without attitude divergence", "ST-1 rebooted and restored to >14 tracked stars", "Attitude errors bounded < 0.05 deg", "Downlink RF link maintained throughout sequence"]
 
   - at: "T+03:45"
     scenario_id: SCN-PROP-04
@@ -53,22 +62,39 @@ scenarios:
     pass: { station: istrac-blr, aos: "T+03:48:00", los: "T+03:57:00", max_elevation_deg: 71.4 }
     fdir_phase: isolate
     time_limit_s: 30
+    # K7-19: the library scenario also lists "No delta-V attitude perturbation"
+    # and "Propellant loss < 0.15 kg". Neither is measurable -- no engine in the
+    # repo models propellant mass, tank inventory or delta-V -- so they are NOT
+    # mirrored here as graded criteria.
+    success_criteria: ["Tank pressure stabilized under 18 Bar"]
 
   - at: "T+05:00"
     scenario_id: SCN-ADCS-01
-    title: "RW-2 Repeat — Momentum Saturation Drill"
+    # K7-07: retitled -- this injects RW2_BEARING_DEGRADATION (a bearing friction
+    # ramp), NOT momentum saturation, which is a different phenomenon with a
+    # different signature. The old title misdescribed the injected fault.
+    title: "RW-2 Bearing Recurrence — Intensified Degradation Drill"
     inject: { fault: RW2_BEARING_DEGRADATION, intensity: 1.2, onset_s: 8 }
     pass: { station: svalbard-norway, aos: "T+05:05:00", los: "T+05:14:00", max_elevation_deg: 55.0 }
     fdir_phase: verify
     time_limit_s: 60
+    # K7-05: "RW-2 current <0.50A after spare switch" was satisfied by a
+    # FROZEN 0.38 A reading, so it could not detect a wheel that was still
+    # energized. The twin now de-energizes a deselected wheel, so the library
+    # scenario's real bar (0.0 A) is achievable and is used here.
+    success_criteria: ["RW-2 current draw drops to 0.0A after the spare switch", "RW-4 commanded to 1800 RPM", "Spacecraft body rates < 0.005 deg/s"]
 
   - at: "T+06:30"
     scenario_id: SCN-EPS-02
-    title: "EPS Bus Undervoltage — Solar Array Off-Pointing"
+    # K7-07: retitled -- this injects BATTERY_CELL2_THERMAL_RUNAWAY, not a bus
+    # undervoltage from solar off-pointing. Bus undervoltage is a different fault
+    # and is not in the supported fault vocabulary (src/shared/faultNames.ts).
+    title: "Battery Cell #2 Thermal Runaway — Slow-Burn Recurrence"
     inject: { fault: BATTERY_CELL2_THERMAL_RUNAWAY, intensity: 0.8, onset_s: 10 }
     pass: { station: kiruna-sweden, aos: "T+06:32:00", los: "T+06:41:00", max_elevation_deg: 40.2 }
     fdir_phase: detect
     time_limit_s: 45
+    success_criteria: ["Battery Cell #2 isolated and current drops to 0A", "Bus voltage maintained > 26.5V", "Payload safely de-powered without bus surge"]
 
   - at: "T+07:45"
     scenario_id: SCN-ADCS-03
@@ -77,14 +103,26 @@ scenarios:
     pass: { station: istrac-blr, aos: "T+07:47:00", los: "T+07:56:00", max_elevation_deg: 69.8 }
     fdir_phase: recover
     time_limit_s: 90
+    # K7-17: "< 0.05 deg" mirrors library/03_ADCS-ST-003.yaml verbatim. That
+    # library copy also contradicts its own verify step ("<0.02 deg"); that fix
+    # belongs in the library file, not here -- the campaign must mirror it.
+    success_criteria: ["Navigation switched to ST-2 without attitude divergence", "ST-1 rebooted and restored to >14 tracked stars", "Attitude errors bounded < 0.05 deg", "Downlink RF link maintained throughout sequence"]
 
   - at: "T+09:00"
     scenario_id: SCN-PROP-04
-    title: "Propulsion Valve Stiction — Formation Hold"
+    # K7-07: retitled -- this injects PROPULSION_OVERPRESSURE, not valve stiction.
+    # Valve stiction is a different fault and is not in the supported fault
+    # vocabulary (src/shared/faultNames.ts).
+    title: "Propulsion Manifold Overpressure — Formation-Hold Rehearsal"
     inject: { fault: PROPULSION_OVERPRESSURE, intensity: 1.0, onset_s: 5 }
     pass: { station: svalbard-norway, aos: "T+09:03:00", los: "T+09:12:00", max_elevation_deg: 48.7 }
     fdir_phase: isolate
     time_limit_s: 30
+    # K7-19: the library scenario also lists "No delta-V attitude perturbation"
+    # and "Propellant loss < 0.15 kg". Neither is measurable -- no engine in the
+    # repo models propellant mass, tank inventory or delta-V -- so they are NOT
+    # mirrored here as graded criteria.
+    success_criteria: ["Tank pressure stabilized under 18 Bar"]
 
   - at: "T+10:30"
     scenario_id: SCN-ADCS-01
@@ -93,6 +131,11 @@ scenarios:
     pass: { station: kiruna-sweden, aos: "T+10:33:00", los: "T+10:42:00", max_elevation_deg: 36.9 }
     fdir_phase: verify
     time_limit_s: 60
+    # K7-05: "RW-2 current <0.50A after spare switch" was satisfied by a
+    # FROZEN 0.38 A reading, so it could not detect a wheel that was still
+    # energized. The twin now de-energizes a deselected wheel, so the library
+    # scenario's real bar (0.0 A) is achievable and is used here.
+    success_criteria: ["RW-2 current draw drops to 0.0A after the spare switch", "RW-4 commanded to 1800 RPM", "Spacecraft body rates < 0.005 deg/s"]
 
   - at: "T+12:00"
     scenario_id: SCN-EPS-02
@@ -101,6 +144,7 @@ scenarios:
     pass: { station: istrac-blr, aos: "T+12:02:00", los: "T+12:11:00", max_elevation_deg: 70.1 }
     fdir_phase: verify
     time_limit_s: 45
+    success_criteria: ["Battery Cell #2 isolated and current drops to 0A", "Bus voltage maintained > 26.5V", "Payload safely de-powered without bus surge"]
     aar_briefing: true  # triggers automated AAR with seniorBaselineComparison
 
 # GroundPassPlanner (advanced §5) — computed via SGP4 for each scenario's pass

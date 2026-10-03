@@ -62,14 +62,25 @@ function mintToken(role: Role, operatorId: string): string {
 }
 
 // A valid weightUpdate body (passes every structural check past the role gate).
-const weightBody = { clientId: 'w13-client', subsystem: 'adcs', weightDelta: [0.1, 0, 0, 0, 0, 0], samples: 10 };
+// `contributionId` is required by the route and is the idempotency key — the
+// gateway replays the prior acknowledgement for a repeat rather than applying
+// the delta twice. The three cases below hit the same body, so each carries a
+// DISTINCT key; otherwise the observer/401 cases would be answered from cache
+// and the trainee positive control would never actually exercise the route.
+const weightBody = (contributionId: string) => ({
+  clientId: 'w13-client',
+  subsystem: 'adcs',
+  weightDelta: [0.1, 0, 0, 0, 0, 0],
+  samples: 10,
+  contributionId,
+});
 
 describe('A-2 POST /api/ml/federated/weightUpdate — role gate', () => {
   it('returns 403 for an observer (read-only cannot submit weight updates)', async () => {
     const res = await request(app)
       .post('/api/ml/federated/weightUpdate')
       .set('authorization', `Bearer ${mintToken('observer', 'W13-WU-OBS')}`)
-      .send(weightBody);
+      .send(weightBody('w13-contrib-obs'));
     expect(res.status).toBe(403);
     expect(res.body.error).toMatch(/instructor or trainee/);
   });
@@ -77,7 +88,7 @@ describe('A-2 POST /api/ml/federated/weightUpdate — role gate', () => {
   it('returns 401 without a bearer token (auth contract preserved)', async () => {
     const res = await request(app)
       .post('/api/ml/federated/weightUpdate')
-      .send(weightBody);
+      .send(weightBody('w13-contrib-noauth'));
     expect(res.status).toBe(401);
     expect(res.body.error).toMatch(/Authentication required/);
   });
@@ -86,7 +97,7 @@ describe('A-2 POST /api/ml/federated/weightUpdate — role gate', () => {
     const res = await request(app)
       .post('/api/ml/federated/weightUpdate')
       .set('authorization', `Bearer ${mintToken('trainee', 'W13-WU-TRN')}`)
-      .send(weightBody);
+      .send(weightBody('w13-contrib-trn'));
     expect(res.status).toBe(200);
     expect(res.body.accepted).toMatchObject({ subsystem: 'adcs', samples: 10 });
   });

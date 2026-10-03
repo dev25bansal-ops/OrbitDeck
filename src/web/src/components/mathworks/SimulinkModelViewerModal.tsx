@@ -129,11 +129,11 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                   Architecture Roadmap: MATLAB Production Server &lt;--&gt; Web Client Transport Bridge
                 </span>
                 <p className="text-[11px] text-slate-600">
-                  Targeted for high-precision 100 Hz solver execution on AWS Mumbai (ap-south-1), decimated to 10 Hz for binary CCSDS telemetry streaming to the React Three Fiber browser engine. OrbitDeck operates its in-browser deterministic physics engine and compiled C++17 digital twin (<code>src/models/twin</code>) as authoritative baseline runtime.
+                  Roadmap (not built): a MATLAB Production Server bridge would run a 100 Hz solver on AWS Mumbai (ap-south-1), decimated to 10 Hz for binary CCSDS telemetry streaming to the React Three Fiber browser engine. What actually runs in the browser today is the in-browser physics engine (<code>src/sim</code>). The C++17 twin under <code>src/models/twin</code> is a standalone shared library exercised only by its own native harness &#8212; it has no JavaScript consumer &#8212; and it uses a fixed-step explicit Euler integrator at 100 Hz, not ODE4/Runge-Kutta.
                 </p>
                 <div className="flex items-center space-x-2 text-[10px] text-sky-800 font-bold pt-1">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Target latency: &lt;18ms round-trip over AWS Mumbai Direct Connect / low-latency WebSockets</span>
+                  <span>Roadmap target (unimplemented): &lt;18ms round-trip over AWS Mumbai Direct Connect / low-latency WebSockets</span>
                 </div>
               </div>
             </div>
@@ -250,7 +250,7 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                 <div>#include "simscape_electrical_runtime.h"</div>
                 <br />
                 <div className="text-slate-400">void OrbitDeckTwin_Step(const InputVector* u, StateVector* y) &#123;</div>
-                <div className="text-slate-300 pl-4">// 100 Hz Numerical Integration Step (ODE4 Runge-Kutta)</div>
+                <div className="text-slate-300 pl-4">// 100 Hz Numerical Integration Step &#8212; fixed-step explicit Euler (NOT ODE4/Runge-Kutta)</div>
                 <div className="pl-4">PropagateOrbitalDynamics(u-&gt;dt, &amp;y-&gt;position, &amp;y-&gt;velocity);</div>
                 <div className="pl-4">ComputeADCSAttitude(u-&gt;rw_commands, &amp;y-&gt;quaternion, &amp;y-&gt;body_rates);</div>
                 <div className="pl-4">EvaluateSimscapeThermalNodes(u-&gt;solar_flux, &amp;y-&gt;thermal_state);</div>

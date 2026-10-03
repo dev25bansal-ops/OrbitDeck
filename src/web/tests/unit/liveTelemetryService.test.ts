@@ -1,5 +1,10 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { parseKpFromNoaa, liveTelemetryService } from '../../src/services/liveTelemetryService';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import {
+  parseKpFromNoaa,
+  liveTelemetryService,
+  probeDatasetPresence,
+  __resetDatasetPresenceProbe,
+} from '../../src/services/liveTelemetryService';
 
 // B-08: NOAA SWPC has served the planetary-K-index response in TWO different
 // shapes over the years. This test pins down both so we don't regress to the
@@ -436,7 +441,37 @@ describe('liveTelemetryService — public-internet fetches carry a deadline (D-5
   });
 });
 
-// ─── D-52: an unusable channel cell is never reported as a zero ────────────
+describe('liveTelemetryService — OPS-SAT backend fetches carry deadlines', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it('uses a live AbortSignal for channel and row refresh requests', async () => {
+    resetReaderState();
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+      if (url.includes('/opssat?')) {
+        return jsonResponse({ rows: [{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 41.2, anomaly: 0 }], pagination: { returned: 1, totalRows: 1, offset: 0 } });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    await liveTelemetryService.getNextEsaTelemetryFrame();
+
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls.some((call) => call.url.includes('/opssat/channels'))).toBe(true);
+    expect(calls.some((call) => call.url.includes('/opssat?'))).toBe(true);
+    for (const call of calls) {
+      expect(call.init?.signal, call.url).toBeInstanceOf(AbortSignal);
+      expect(call.init?.signal?.aborted, call.url).toBe(false);
+    }
+  });
+});
+
 // Both readers used `parseFloat(String(v)) || 0`. That converts a dead channel
 // into 0 — a value a healthy sensor also produces — so the failure was
 // indistinguishable from a real reading, and parseFloat's prefix parsing turned
@@ -452,6 +487,13 @@ interface ReaderState {
   esaAdbChannels: string[];
   esaAdbChannelIdx: number;
   esaAdbRowOffset: number;
+  opssatRefreshInFlight: Promise<void> | null;
+  lastKpFetch: number;
+  lastXrayFetch: number;
+  cachedKpValue: number | null;
+  cachedKpSetAtMs: number;
+  cachedXrayValue: { fluxClass: 'A' | 'B' | 'C' | 'M' | 'X'; fluxMagnitude: number } | null;
+  cachedXraySetAtMs: number;
 }
 
 /** The singleton is shared across suites; every reader test starts from empty caches. */
@@ -465,6 +507,19 @@ const resetReaderState = (): void => {
   s.esaAdbChannels = [];
   s.esaAdbChannelIdx = 0;
   s.esaAdbRowOffset = 0;
+  s.opssatRefreshInFlight = null;
+};
+
+/** The Kp/X-ray fetch-gates are module singletons too; clear them so a test's
+ *  own fetch is not short-circuited by the 30 s window an earlier test opened. */
+const resetCachedFeedState = (): void => {
+  const s = liveTelemetryService as unknown as ReaderState;
+  s.lastKpFetch = 0;
+  s.lastXrayFetch = 0;
+  s.cachedKpValue = null;
+  s.cachedKpSetAtMs = 0;
+  s.cachedXrayValue = null;
+  s.cachedXraySetAtMs = 0;
 };
 
 const jsonResponse = (payload: unknown) =>
@@ -566,6 +621,191 @@ describe('liveTelemetryService — ESA-ADB frame reader (D-52)', () => {
     stubEsaAdbRows([{ time: '2026-09-22T00:00:00Z', value: 0 }]);
     expect(await liveTelemetryService.getNextEsaAdbFrame()).toEqual({
       channel: 'wheel_rpm', timestamp: '2026-09-22T00:00:00Z', value: 0,
+    });
+  });
+
+  describe('liveTelemetryService — A-05 regressions (wedge, in-flight, TTL, probe memo)', () => {
+    afterEach(() => {
+      __resetDatasetPresenceProbe();
+      vi.useRealTimers();
+    });
+
+    it('A-05c: a short final page wraps the cursor instead of wedging on an empty page', async () => {
+      resetReaderState();
+      // totalRows 250 with a 50-row tail: the boundary request past the end
+      // returns ZERO rows. The old offset arithmetic never advanced on a
+      // zero-length page, so the offset stayed pinned and every later tick
+      // re-fetched the same empty page forever (2 req/s, zero telemetry).
+      let calls = 0;
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+        if (url.includes('/opssat?')) {
+          calls++;
+          const offset = Number(/offset=(\d+)/.exec(url)?.[1] ?? 0);
+          if (offset >= 250) {
+            // exhausted: an empty page with returned:0
+            return jsonResponse({ rows: [], pagination: { returned: 0, totalRows: 250, offset } });
+          }
+          const rows = Array.from({ length: Math.min(200, 250 - offset) }, (_, i) => ({
+            channel: 'battery_temp', timestamp: `t${offset + i}`, value: 1,
+          }));
+          return jsonResponse({ rows, pagination: { returned: rows.length, totalRows: 250, offset } });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      // Cycle well past the dataset end; the stream must keep producing frames.
+      for (let i = 0; i < 900; i++) {
+        const frame = await liveTelemetryService.getNextEsaTelemetryFrame();
+        expect(frame.channel).not.toBe('NODATA');
+      }
+      // The cursor must have wrapped rather than parked on the dead offset.
+      expect(calls).toBeGreaterThan(1);
+    });
+
+    it('A-05c: an empty page never destroys a populated cache', async () => {
+      resetReaderState();
+      let phase: 'good' | 'empty' = 'good';
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+        if (url.includes('/opssat?')) {
+          if (phase === 'empty') return jsonResponse({ rows: [], pagination: { returned: 0, totalRows: 400, offset: 0 } });
+          const rows = Array.from({ length: 200 }, (_, i) => ({ channel: 'battery_temp', timestamp: `t${i}`, value: 5 }));
+          return jsonResponse({ rows, pagination: { returned: 200, totalRows: 400, offset: 0 } });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const first = await liveTelemetryService.getNextEsaTelemetryFrame();
+      expect(first.value).toBe(5);
+      phase = 'empty';
+      // The cache still holds 200 good rows, so frames keep flowing.
+      expect((await liveTelemetryService.getNextEsaTelemetryFrame()).value).toBe(5);
+    });
+
+    it('A-05c: concurrent refreshes collapse into ONE request', async () => {
+      resetReaderState();
+      let opssatCalls = 0;
+      let release: (() => void) | null = null;
+      const gate = new Promise<void>((r) => { release = r; });
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+        if (url.includes('/opssat?')) {
+          opssatCalls++;
+          await gate;
+          const rows = Array.from({ length: 200 }, (_, i) => ({ channel: 'battery_temp', timestamp: `t${i}`, value: 9 }));
+          return jsonResponse({ rows, pagination: { returned: 200, totalRows: 200, offset: 0 } });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const inflight = Promise.all([
+        liveTelemetryService.getNextEsaTelemetryFrame(),
+        liveTelemetryService.getNextEsaTelemetryFrame(),
+        liveTelemetryService.getNextEsaTelemetryFrame(),
+      ]);
+      release!();
+      await inflight;
+      expect(opssatCalls).toBe(1);
+    });
+
+    it('A-05b: a cached Kp/X-ray stops being served past its TTL', async () => {
+      resetCachedFeedState();
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-09-25T00:00:00Z'));
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('noaa-planetary-k-index')) {
+          return jsonResponse([['time_tag', 'Kp'], ['2026-09-25 00:00', '5']]);
+        }
+        if (url.includes('xrays-6-hour')) {
+          return jsonResponse([{ flux: '2.5e-5', time_tag: '2026-09-25 00:00' }]);
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      expect(await liveTelemetryService.fetchRealKpIndex()).toBe(5);
+      expect(await liveTelemetryService.fetchRealXrayFlux()).toEqual({ fluxClass: 'M', fluxMagnitude: 2.5e-5 });
+      expect(liveTelemetryService.getCachedKp()).toBe(5);
+
+      // 11 minutes later the upstream is dead. The values must stop being
+      // served rather than render as a live reading forever.
+      vi.setSystemTime(new Date('2026-09-25T00:11:00Z'));
+      expect(liveTelemetryService.getCachedKp()).toBeNull();
+      expect(liveTelemetryService.getCachedXray()).toBeNull();
+      // A 30s-gated refetch inside the TTL still serves the cache.
+      vi.setSystemTime(new Date('2026-09-25T00:00:30Z'));
+      expect(liveTelemetryService.getCachedKp()).toBe(5);
+    });
+
+    // NEW-LTS-1: the t0 / t0+11min pair that the finding was filed with, asserted
+    // on BOTH axes — the served value and the staleness verdict — at every
+    // instant. This module deliberately exposes no `version` counter (the A-05
+    // `cached*Version` fields and getCachedData() were deleted as dead surface and
+    // are not re-added: a counter that moves only on WRITE cannot show an EXPIRY),
+    // so staleness is read through the per-field gates behind the accessors.
+    // The discriminating input is the kp-fresh / xray-expired instant at
+    // 00:11:00Z: a COMBINED gate (the deleted cachedValuesFresh(), which ANDed the
+    // two ages) blanks the healthy Kp field there too — that is the wiring this
+    // test exists to keep out, and the RED run in report-W3-ltsver.md proves it.
+    it('NEW-LTS-1: expiry moves value AND staleness per field, never the healthy feed', async () => {
+      resetCachedFeedState();
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-09-25T00:00:00Z'));
+      const KP_PAYLOAD = [['time_tag', 'Kp'], ['2026-09-25 00:00', '5']];
+      const XRAY_PAYLOAD = [{ flux: '2.5e-5', time_tag: '2026-09-25 00:00' }];
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('noaa-planetary-k-index')) return jsonResponse(KP_PAYLOAD);
+        if (url.includes('xrays-6-hour')) return jsonResponse(XRAY_PAYLOAD);
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      expect(await liveTelemetryService.fetchRealKpIndex()).toBe(5);
+      expect(await liveTelemetryService.fetchRealXrayFlux()).toEqual({ fluxClass: 'M', fluxMagnitude: 2.5e-5 });
+
+      // t0 — both feeds written now: value served, staleness gate open per field.
+      expect(liveTelemetryService.getCachedKp()).toBe(5);
+      expect(liveTelemetryService.getCachedXray()).toEqual({ fluxClass: 'M', fluxMagnitude: 2.5e-5 });
+
+      // t0+9min — Kp is refetched, so its clock restarts; the X-ray upstream is silent.
+      vi.setSystemTime(new Date('2026-09-25T00:09:00Z'));
+      expect(await liveTelemetryService.fetchRealKpIndex()).toBe(5);
+
+      // t0+11min — the pair. X-ray (written at t0) has EXPIRED: value goes null.
+      // Kp (written at +9min) is still inside its TTL and must keep serving.
+      vi.setSystemTime(new Date('2026-09-25T00:11:00Z'));
+      expect(liveTelemetryService.getCachedXray()).toBeNull();
+      expect(liveTelemetryService.getCachedKp()).toBe(5);
+
+      // t0+20min — both clocks are past CACHED_VALUE_TTL_MS; each field goes
+      // stale on its own, which is the property the ANDed helper destroyed.
+      vi.setSystemTime(new Date('2026-09-25T00:20:00Z'));
+      expect(liveTelemetryService.getCachedKp()).toBeNull();
+      expect(liveTelemetryService.getCachedXray()).toBeNull();
+    });
+
+    it('A-05d: a failed dataset probe is not memoised for the session', async () => {
+      let healthy = false;
+      global.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/telemetry/datasets')) {
+          if (!healthy) return { ok: false, status: 503, json: async () => ({}) } as unknown as Response;
+          return jsonResponse({ opssat: { available: true, totalRows: 18987 }, telemanom: { available: true, totalRows: 100 }, esaAdb: { available: true, channels: 76 } });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const down = await probeDatasetPresence();
+      expect(down.probed).toBe(false);
+      // The server came back: the memo must NOT have pinned the failure.
+      healthy = true;
+      const up = await probeDatasetPresence();
+      expect(up.probed).toBe(true);
+      expect(up.opssat).toBe(true);
     });
   });
 });

@@ -4,9 +4,22 @@
  * Previously allowlisted in three places that could (and did) drift:
  *   - web:  src/web/src/scenarios/faultRouting.ts (SUPPORTED_FAULT_TYPES)
  *   - web:  src/web/src/sim/physicsEngine.ts (injectFault/healthPenaltyForFault switch)
- *   - server: src/server/src/server.ts (InjectAnomalySchema zod enum)
+ *   - server: src/server/src/server.ts (LIBRARY_SCENARIO_FAULTS)
  *
- * Both sides now import from HERE. Drift becomes a compile error.
+ * K6R-11 - what ACTUALLY imports HERE, established by grepping the tree. The
+ * old header claimed the server sources an `InjectAnomalySchema` zod enum from
+ * this file. It does not:
+ *  - faultRouting.ts re-exports and compiles against every constant below.
+ *  - server.ts:45 imports LIBRARY_SCENARIO_FAULTS ONLY. `InjectAnomalySchema`
+ *    (server.ts:1089) is a RELAY schema that deliberately validates STRUCTURE,
+ *    not vocabulary - `faultType` is z.string().min(1).max(64)
+ *    .regex(/^[A-Z0-9_]+$/) - because an instructor may inject faults the twin
+ *    does not model yet and the twin no-ops them (SRV-L9, server.ts:1095-1098).
+ *    That server comment contradicts the old header and is the authority.
+ *  - physicsEngine.ts imports nothing from here either: its injectFault /
+ *    healthPenaltyForFault switch matches raw fault strings.
+ * So "both sides import from HERE, drift is a compile error" holds for the WEB
+ * compile paths only. Do not read this header as a two-sided guarantee.
  */
 
 /** The exact fault strings SatelliteDigitalTwin has physics effects for. */

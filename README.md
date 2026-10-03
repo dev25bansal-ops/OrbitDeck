@@ -101,9 +101,13 @@ software, and every run is measured and reviewed.
   headless twin ran its procedure without a command rejection — not that a
   human operator can execute it in tempo.
 - C++ digital-twin library (`src/models/twin`) with an `extern "C"` API and a
-  33-assertion verification harness run through CMake/CTest (reference-only: the
-  JS physics engine is the primary runtime; JS↔C++ numerical parity is not yet
-  established by a golden-vector gate, ARCH-02).
+  verification harness run through CMake/CTest (reference-only: the
+  JS physics engine is the primary runtime; JS↔C++ numerical parity is NOT
+  established. The harness carries two separate determinism gates — one
+  proving the compiled engine reproduces itself, one comparing it against a
+  golden vector from the TypeScript engine, which is currently RED because
+  the two differ in step cadence, noise model and live-feed coupling.
+  ARCH-02).
 - MCC console mode (2026-09-18 fleet): dark flight-console theme (Tailwind v4
   `@theme` tokens), MET/TET mission clock with T− countdown and HOLD
   (`src/web/src/state/missionClock.ts`), master-alarm 3-light annunciator with
@@ -140,7 +144,7 @@ software, and every run is measured and reviewed.
   [`docs/continuous-build/health.json`](docs/continuous-build/health.json)
   — GENERATED from a real run by `tools/generate_health.cjs`; prose links
   that file, never restates it (Doc Accuracy Register §6, enforced by
-  `python outputs/validate_issue_catalog.py --facts`). CI workflow
+  `python tools/validate_issue_catalog.py --facts`). CI workflow
   (`.github/workflows/ci.yml`) runs:
   app + test-project typecheck, oxlint, web/server unit suites, coverage
   thresholds (lines 68 / branches 58), campaign YAML compile parity
@@ -174,7 +178,7 @@ roadmap; everything else is implemented in this repository.
 │ L3  DIGITAL TWIN ENGINE                                             │
 │     JS physics engine (src/web/src/sim/physicsEngine.ts) +          │
 │     C++ twin library (src/models/twin, extern "C", 100 Hz Euler,    │
-│     33-assertion verify harness)                                    │
+│     verify harness; TS/C++ parity NOT established)                  │
 │     MATLAB/Simulink Production Server path: planned (Phase 2)       │
 ├─────────────────────────────────────────────────────────────────────┤
 │ L4  TELEMETRY & CONTEXT                                             │
@@ -252,12 +256,17 @@ RS256 keypair is set (fail-closed).
 | Web unit (vitest) | `cd src/web && npx vitest run` (or `npm run test:json` to refresh the evidence) | counts: `docs/continuous-build/health.json` `web` fields — generated, never restated |
 | Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` (or `npm run test:json`) | counts: `health.json` `server` fields |
 | Browser E2E (Playwright) | `cd src/web && npx playwright test` | specs/tests: `health.json` `e2e` fields; chromium — the CI `web-e2e` job (1 worker, 1 retry) |
-| C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | 33 assertions, non-zero exit on any violation |
+| C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | C++ gates pass; the TS↔C++ parity gate (G6) is RED until a golden vector is captured — parity is NOT established |
 
 Server tests must run with `--no-file-parallelism` because parallel workers collide
 on port 4000. The CI workflow runs both typechecks (app + tests project), oxlint,
-both unit suites, coverage thresholds (lines 68 / branches 58 — enforced since
-Wave 34; current measured coverage: `health.json`), both builds, a campaign-parity
+both unit suites, web-only coverage thresholds (lines 68 / branches 58 — enforced since
+Wave 34 in the web job; current measured coverage: `health.json`). The server suite has
+no coverage gate at all: measured 2026-10-01 there is no `coverage` key in
+`src/server/package.json` or `src/server/vitest.config.ts`, and the CI coverage step runs
+in the web job only. Setting server floors is an owner decision, not a number the fleet
+invents — see `COMPREHENSIVE_ANALYSIS_2026-09-17.md` P0 row for the unscored half of that
+item., both builds, a campaign-parity
 check (authoritative: `tests/unit/campaignYamlParity.test.ts` compiles the
 canonical YAML and 3-way-normalization-compares it against both JSON copies,
 with a byte-compare between the two JSON files as the backup gate), a

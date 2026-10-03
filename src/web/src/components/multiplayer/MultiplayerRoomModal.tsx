@@ -21,8 +21,19 @@
  * around this component — this file owns its visual overlay root only. It
  * previously had NO overlay root and rendered as an in-flow strip at the
  * page bottom instead of a centered dialog.
+ *
+ * K4-11: the joined chrome is gated on `phase === 'joined'` ALONE — `session` is a
+ * gateway projection a joined seat may not hold yet, and the old guard hid every
+ * control, LEAVE included, behind it. Only the SESSION card needs `session`.
+ *
+ * K4-45: closing this window (Escape / route change / unmount) drops the singleton
+ * gateway socket and stops hosting/following. That is honest, but it used to be
+ * silent, so the unmount path now says so. The proposed "confirm before leaving"
+ * gate was deliberately NOT shipped: this file owns no dialog chrome (D-43 above),
+ * so it would need a second registry slot, and it would park operators behind a
+ * prompt on the most reversible action in the surface.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert } from 'lucide-react';
 import {
   configureRoomRole,
@@ -56,6 +67,17 @@ interface MultiplayerRoomModalProps {
 const ROLES = ['instructor', 'trainee', 'observer'] as const;
 type Role = (typeof ROLES)[number];
 
+/** K4-45: what this seat was doing at the moment its window closed. The
+ *  unmount notice names the thing that was lost so a disconnect can never
+ *  happen invisibly. */
+type SeatMode = 'plain' | 'host' | 'follow';
+
+const UNMOUNT_NOTICES: Record<SeatMode, string> = {
+  plain: 'Multiplayer room closed — this seat left the room and the gateway link was dropped.',
+  host: 'Multiplayer room closed — this seat was HOSTING the twin: hosting stopped and the gateway link was dropped.',
+  follow: 'Multiplayer room closed — this seat was FOLLOWING the host twin: follow stopped and the gateway link was dropped.',
+};
+
 export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onClose }) => {
   const [role, setRole] = useState<Role>('trainee');
   const [secret, setSecret] = useState('');
@@ -74,6 +96,12 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   useEffect(() => onRoomConnectionChange(setConnected), []);
   useEffect(() => onSessionState(setSession), []);
 
+  // K4-45: an unmount cleanup always sees the FIRST render's closure, so the
+  // notice cannot read `phase`/`hosting`/`connected` directly — it reads these
+  // refs, mirrored by the effect below on every relevant change.
+  const liveRef = useRef(false);
+  const seatModeRef = useRef<SeatMode>('plain');
+
   const teardown = useCallback(() => {
     twinStore.stopHosting();
     twinStore.stopFollowing();
@@ -82,9 +110,32 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     setFollowing(false);
     setSession(null);
     setPhase('setup');
+    // An explicit LEAVE is already self-evident (the dialog returns to setup),
+    // so cold-mark here — otherwise closing the dialog right after LEAVE would
+    // report a disconnect the operator caused on purpose.
+    liveRef.current = false;
   }, []);
 
-  useEffect(() => () => teardown(), [teardown]);
+  useEffect(() => {
+    liveRef.current = connected || phase !== 'setup' || hosting || following;
+    seatModeRef.current = hosting ? 'host' : following ? 'follow' : 'plain';
+  }, [connected, phase, hosting, following]);
+
+  // K4-45: unmount (including Escape closing the dialog) tears this seat's
+  // socket and twin ownership down — it must never be invisible, so the notice
+  // goes out whenever the seat was actually live.
+  // teardown() runs on EVERY unmount regardless: D-11 requires that a typed
+  // registration secret / privileged role never outlives the dialog, even if the
+  // operator never clicked CONNECT. `teardown` is memoised on [] and is this
+  // effect's ONLY dependency, so this cleanup runs once at unmount — a
+  // per-render value in that array would disconnect and reconnect the seat on
+  // every keystroke in the room form.
+  useEffect(() => () => {
+    const wasLive = liveRef.current;
+    const notice = UNMOUNT_NOTICES[seatModeRef.current];
+    teardown();
+    if (wasLive) showToast(notice, 'info');
+  }, [teardown]);
 
   const handleConnect = async () => {
     setBusy(true);
@@ -292,25 +343,43 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
         </div>
       )}
 
-      {/* joined: session + physics ownership */}
-      {phase === 'joined' && session && (
+      {/* joined: session + physics ownership.
+          K4-11: gated on PHASE ALONE. joinRoom() resolves on the gateway's
+          MEMBERSHIP ack, not on the session view, so a joined seat can hold no
+          `session` — and the old `&& session` conjunct hid LEAVE along with it. */}
+      {phase === 'joined' && (
         <div className="space-y-4">
-          <div className="p-3 bg-white border border-slate-300 rounded-xl space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-              <span className="flex items-center space-x-1.5"><Users className="w-3.5 h-3.5" /> SESSION</span>
-              <span className="font-mono text-[10px] text-slate-400">{session.roomId}</span>
+          {session && (
+            <div className="p-3 bg-white border border-slate-300 rounded-xl space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                <span className="flex items-center space-x-1.5"><Users className="w-3.5 h-3.5" /> SESSION</span>
+                <span className="font-mono text-[10px] text-slate-400">{session.roomId}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-slate-500 font-mono">
+                <span>scenario: {session.scenarioId}</span>
+                <span>spacecraft: {session.spacecraftId}</span>
+                <span>trainees: {session.traineeCount}</span>
+                <span>instructor: {session.instructorPresent ? 'present' : 'absent'}</span>
+                {/* S1 m-1: the gateway derives hosting from the host seat's
+                    presence in the broadcast — surfaced here honestly. */}
+                <span className="col-span-2">host: {session.hostedBy ? `hosted by ${session.hostedBy}` : 'unclaimed'}</span>
+                <span className="col-span-2">active faults: {session.activeFaults.length ? session.activeFaults.join(', ') : 'none'}</span>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-slate-500 font-mono">
-              <span>scenario: {session.scenarioId}</span>
-              <span>spacecraft: {session.spacecraftId}</span>
-              <span>trainees: {session.traineeCount}</span>
-              <span>instructor: {session.instructorPresent ? 'present' : 'absent'}</span>
-              {/* S1 m-1: the gateway derives hosting from the host seat's
-                  presence in the broadcast — surfaced here honestly. */}
-              <span className="col-span-2">host: {session.hostedBy ? `hosted by ${session.hostedBy}` : 'unclaimed'}</span>
-              <span className="col-span-2">active faults: {session.activeFaults.length ? session.activeFaults.join(', ') : 'none'}</span>
+          )}
+
+          {!session && (
+            <div
+              role="status"
+              className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-[11px] text-amber-800 space-y-1"
+            >
+              <p className="font-bold">Waiting for the room&rsquo;s session broadcast&hellip;</p>
+              <p>
+                This seat is in room {roomId}, but no session view has arrived yet. The
+                controls below act on THIS seat; LEAVE ROOM returns you to setup.
+              </p>
             </div>
-          </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             <button

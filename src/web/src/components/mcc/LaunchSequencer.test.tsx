@@ -40,6 +40,10 @@ import {
   type Milestone,
 } from './launchSequence';
 import { LaunchSequencer, correlateGoNoGoConflicts } from './LaunchSequencer';
+// K3-31: the SHIPPED poll roster (six CONSOLE_POSITIONS seats, GoNoGoPoll.tsx:31-35
+// → pollSequencer.startPoll at GoNoGoPoll.tsx:123). Pinning the correlation to this
+// instead of only the 2-entry fixture below is what catches owner↔console drift.
+import { DEFAULT_POLL_CONSOLES } from './GoNoGoPoll';
 
 const E = 1_700_000_000_000; // fixed fake wall clock for the whole suite
 
@@ -449,5 +453,148 @@ describe('W54-M6 render wiring: amber cue on conflicted rows', () => {
     tick(3_000);
     expect(pollSequencer.getSnapshot().phase).toBe('POLLING');
     expect(pollSequencer.getSnapshot().responses['ttc']).toBe('NOGO');
+  });
+});
+
+// ── K3-31 (2026-10-02): the correlation pinned to the SHIPPED vocabularies ──
+// Everything above uses a 2-entry fixture. These use DEFAULT_POLL_CONSOLES (the
+// six CONSOLE_POSITIONS seats GoNoGoPoll actually hands startPoll) so the
+// owner↔console overlap is a measured fact under test, not a comment.
+
+/** Every production console answering NO-GO — the widest cueable surface. */
+const productionAllNogo = (): PollSlice => {
+  const responses: Record<string, PollResponse> = {};
+  for (const c of DEFAULT_POLL_CONSOLES) responses[c.id] = 'NOGO';
+  return { phase: 'POLLING', consoles: DEFAULT_POLL_CONSOLES, responses };
+};
+
+const sliceOf = (responses: Record<string, PollResponse>): PollSlice => ({
+  phase: 'POLLING',
+  consoles: DEFAULT_POLL_CONSOLES,
+  responses,
+});
+
+describe('K3-31: correlateGoNoGoConflicts against the production rosters', () => {
+  // Cold clock ⇒ every row PENDING, so no row is excluded as DONE and the
+  // result IS the complete set of shipped steps the poll can ever cue.
+  const coldRows = () =>
+    computeSequenceView(DEFAULT_PSLV_SEQUENCE, Number.NEGATIVE_INFINITY).rows;
+
+  it('cues exactly the 4 of 21 shipped rows whose owner holds a poll seat', () => {
+    expect(coldRows()).toHaveLength(21);
+    expect(correlateGoNoGoConflicts(coldRows(), productionAllNogo())).toEqual([
+      { milestoneId: 'seq-start', position: 'FLIGHT (Flight Director)' },
+      { milestoneId: 'liftoff', position: 'FLIGHT (Flight Director)' },
+      { milestoneId: 'sc-sep', position: 'FLIGHT (Flight Director)' },
+      { milestoneId: 'ttc-acq', position: 'TTC (Tracking, Telemetry & Command)' },
+    ]);
+  });
+
+  it('a NO-GO from a seat that owns no step cues nothing (disjoint by design)', () => {
+    // GNC owns nothing (guidance's step is stamped 'GUID', not 'GNC'), and EPS /
+    // COMMS / SCIENCE own nothing at all: the six-console poll never canvasses
+    // RANGE, STAGE1-4, GUID, POWER or LEOP, so there is no NO-GO answer to
+    // correlate. RED if an owner→console lookup table is ever bolted on, and RED
+    // if a milestone owner is renamed to a live callsign without this being
+    // reviewed.
+    expect(
+      correlateGoNoGoConflicts(
+        coldRows(),
+        sliceOf({
+          flight: 'GO',
+          gnc: 'NOGO',
+          eps: 'NOGO',
+          ttc: 'GO',
+          comms: 'NOGO',
+          science: 'NOGO',
+        }),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('K3-31: production roster through the live panel', () => {
+  beforeEach(() => {
+    act(() => {
+      pollSequencer.resetPoll();
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      pollSequencer.resetPoll();
+    });
+  });
+
+  it('a FLIGHT NO-GO dots the three FLIGHT-owned steps on the shipped board', () => {
+    act(() => {
+      pollSequencer.startPoll(DEFAULT_POLL_CONSOLES, 'LIFTOFF');
+      pollSequencer.respond('flight', 'NOGO');
+    });
+    render(<LaunchSequencer />);
+    for (const id of ['seq-start', 'liftoff', 'sc-sep']) {
+      expect(screen.getByTestId(`milestone-conflict-${id}`).getAttribute('title')).toContain(
+        'FLIGHT (Flight Director) is NO-GO',
+      );
+    }
+    // POWER POSITIVE is stamped 'POWER' — no such seat, so no cue.
+    expect(screen.queryByTestId('milestone-conflict-power-positive')).toBeNull();
+  });
+
+  it('an EPS NO-GO dots nothing (EPS owns no milestone)', () => {
+    act(() => {
+      pollSequencer.startPoll(DEFAULT_POLL_CONSOLES, 'LIFTOFF');
+      pollSequencer.respond('eps', 'NOGO');
+    });
+    render(<LaunchSequencer />);
+    expect(screen.queryAllByTestId(/^milestone-conflict-sr-/)).toHaveLength(0);
+  });
+});
+
+// ── K3-32 (2026-10-02): once-PER-MOUNT, and what that guarantees ────────────
+
+describe('K3-32: phase handoffs are once per mount and converge on remount', () => {
+  /** Put the clock post-liftoff at MET = metMs/1000 (liftoff pinned at E). */
+  const flyTo = (metMs: number): void => {
+    act(() => {
+      vi.setSystemTime(E + metMs);
+      missionClock.startMission(E);
+      missionClock.markLiftoff(E);
+    });
+  };
+
+  it('a mid-mission remount re-applies both crossings and lands on LEOP', () => {
+    const first = render(<LaunchSequencer />);
+    flyTo(1_801_000); // MET 1801: past power-positive only
+    expect(missionClock.getSnapshot().phase).toBe('NOMINAL_OPS');
+    flyTo(3_601_000); // MET 3601: past telem-nominal too
+    tick(1_000);
+    expect(missionClock.getSnapshot().phase).toBe('LEOP'); // the continuous run
+
+    // Reachable without a code change: MccWorkspace's wmMode ternary unmounts the
+    // docked rail — the full, actuating panel included — on DOCKED → WINDOW MANAGER.
+    first.unmount();
+    render(<LaunchSequencer />);
+    tick(1_000);
+    // The fresh ref re-walks PHASE_CROSSINGS in declared order, which for
+    // DEFAULT_PSLV_SEQUENCE is chronological, so the end state is the one the
+    // continuous run had already reached. RED if the walk stops at the first
+    // crossing (the remount would strand the clock in NOMINAL_OPS).
+    expect(missionClock.getSnapshot().phase).toBe('LEOP');
+    expect(screen.getByTestId('phase-chip').textContent).toContain('LEOP');
+  });
+
+  it('a remount before the later crossing does not jump ahead to LEOP', () => {
+    render(<LaunchSequencer />);
+    flyTo(1_801_000);
+    expect(missionClock.getSnapshot().phase).toBe('NOMINAL_OPS');
+
+    cleanup();
+    render(<LaunchSequencer />);
+    tick(1_000);
+    // The re-applied set is filtered by the clock, not replayed wholesale:
+    // telem-nominal (T+3600) is still ahead at MET 1802.
+    expect(missionClock.getSnapshot().phase).toBe('NOMINAL_OPS');
+    expect(screen.getByTestId('phase-chip').textContent).toContain('NOMINAL OPS');
   });
 });

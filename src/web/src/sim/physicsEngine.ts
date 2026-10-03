@@ -1,5 +1,5 @@
 import {
-  SatelliteState, AlarmItem, GroundStation, SpacecraftModel, SpaceWeatherState, SubsystemType
+  SatelliteState, AlarmItem, GroundStation, InjectParams, SpacecraftModel, SpaceWeatherState, SubsystemType
 } from '../types/satellite';
 import { SPACECRAFT_MODELS } from './spacecraftModels';
 import { audioManager } from '../utils/audioManager';
@@ -16,6 +16,7 @@ import { buildInitialGroundStations, NOMINAL_PASS_DURATION_S } from './groundSta
 import { groundTrackLatitudeDeg } from '../utils/groundTrack';
 import { EARTH_RADIUS_KM, lookAngles } from '../utils/orbitalGeometry';
 import { solarBetaRad } from '../utils/sunGeometry';
+import { FOD_THRESHOLDS, isFodAdcsWarning, isFodBatteryEmergency, isFodBatteryWarning } from '@shared/fodThresholds';
 
 // WEB-B23: canonical FDIR warn/crit thresholds — single source of truth for the physics
 // engine, the FOD rulebook and the saraswati telemetry tool output (which previously
@@ -23,10 +24,25 @@ import { solarBetaRad } from '../utils/sunGeometry';
 // can mutate the values. The fault handlers below keep their historical limits until a
 // dedicated re-wire; new code must import from here.
 export const THRESHOLDS = Object.freeze({
-  rw2Current: Object.freeze({ warnAmps: 0.55, critAmps: 0.85 }),
-  rw2Temp: Object.freeze({ warnC: 35, critC: 45 }),
-  batteryCell2Temp: Object.freeze({ warnC: 35, critC: 45 }),
-  tankPressure: Object.freeze({ warnBar: 21.0, critBar: 23.0 }),
+  // DETERMINISM-1: warnConsecutiveFrames is the FOD persistence window — the engine
+  // gate on the RW-2 current warning, so it travels with the other RW-2 thresholds.
+  rw2Current: Object.freeze({
+    warnAmps: 0.55,
+    critAmps: 0.85,
+    warnConsecutiveFrames: FOD_THRESHOLDS.adcs.rwCurrent.warningConsecutiveFrames,
+  }),
+  rw2Temp: Object.freeze({ critC: 45 }),
+  // FOD-1 / DETERMINISM-1: the EPS emergency tier is a CONJUNCTION (temperature AND
+  // low voltage — see isFodBatteryEmergency), so the threshold object publishes both
+  // halves or callers cannot reproduce the engine's gate.
+  batteryCell2Temp: Object.freeze({
+    emergencyTempC: FOD_THRESHOLDS.eps.batteryCell.emergencyTempC,
+    emergencyVoltageV: FOD_THRESHOLDS.eps.batteryCell.emergencyVoltageV,
+  }),
+  // FOD rulebook publishes a propulsion WARNING tier only (tankPressure.warningBar);
+  // there is no authored critical pressure, so this object deliberately exposes no
+  // critBar key and the engine has no emergency branch to raise.
+  tankPressure: Object.freeze({ warnBar: FOD_THRESHOLDS.propulsion.tankPressure.warningBar }),
 } as const);
 
 // WEB-B2: recovery-tail tuning — after a fault is cleared (or the spare wheel switch
@@ -109,7 +125,7 @@ export function parseLiveSpaceWeather(raw: unknown): LiveSpaceWeather {
 export class SatelliteDigitalTwin {
   private state: SatelliteState;
   private alarms: AlarmItem[] = [];
-  private activeFaults: Map<string, { type: string; intensity: number; startTime: number; startMissionTime: number }> = new Map();
+  private activeFaults: Map<string, { type: string; intensity: number; params: InjectParams; startTime: number; startMissionTime: number }> = new Map();
   private missionStartTime: number;
   // I2/I16: SGP4 propagator per spacecraft model; null means use fallback sine
   private orbitPropagator: OrbitPropagator | null = null;
@@ -127,6 +143,14 @@ export class SatelliteDigitalTwin {
   // health-penalty it contributed is moved here and decays over ~20s so the global health
   // gauge recovers gradually instead of snapping to 100.
   private staleHealthPenalty = 0;
+  // DETERMINISM-1: FOD persistence window for the RW-2 current warning — the count
+  // of CONSECUTIVE frames RW-2 has been above the warning current. Checkpointed so a
+  // restored twin does not have to re-accumulate the window before the warning latches.
+  private rw2CurrentWarningFrames = 0;
+  // DETERMINISM-1: monotonic tick counter. The per-call noise is seeded from the
+  // mission clock, but the tick count is the coarse replay position a failover twin
+  // needs to resume the same stream rather than restarting it at zero.
+  private tickIndex = 0;
   // WEB-B2: pending telemetry recovery tails (key → apply(dt) returning true when settled).
   // Each tail is a deterministic function of state+dt (no RNG, no wall clock) so the
   // Mulberry32 replay contract holds. Driven from update() before the fault handlers.
@@ -363,13 +387,14 @@ export class SatelliteDigitalTwin {
     };
   }
 
-  public injectFault(faultType: string, intensity: number = 1.0): void {
+  public injectFault(faultType: string, intensity: number = 1.0, params: InjectParams = {}): void {
     if (faultType === 'PROPULSION_OVERPRESSURE') {
       this.propulsionPurgeReliefBar = 0;
     }
     this.activeFaults.set(faultType, {
       type: faultType,
       intensity,
+      params: { ...params },
       startTime: Date.now(),
       startMissionTime: this.state.missionTimeSeconds,
     });
@@ -381,10 +406,17 @@ export class SatelliteDigitalTwin {
   }
 
   public clearFault(faultType: string): void {
-    // L-7 fix: if the fault is still active, snapshot the health penalty we already paid
-    // and continue applying it (decaying) so the gauge recovers smoothly instead of snapping
-    // back to 100. For the rest of this tick's update() the fault is gone, so subsequent
-    // increment of healthPenalty is 0.
+    // K1-01: clearing a fault that was never active is a no-op. Such a fault paid no
+    // live health penalty, so there is no stale penalty to snapshot, and its telemetry
+    // was never degraded, so there is no recovery tail to schedule. Without this guard
+    // every unconditional clearFault() charged a phantom penalty — the seeded tank
+    // pressure (18.2 bar) already sits under PROPULSION_PURGE_VALVE's 21.0 bar clear
+    // threshold, so the first purge of a healthy spacecraft drove globalHealth 100 -> 55
+    // and flipped the AAR verdict to "Mission Impaired".
+    if (!this.activeFaults.has(faultType)) return;
+    // Snapshot the penalty that was already paid so the gauge climbs back gradually
+    // (decaying) instead of snapping to 100. For the rest of this tick's update() the
+    // fault is gone, so the live increment of healthPenalty is 0.
     this.staleHealthPenalty += this.healthPenaltyForFault(faultType);
     this.activeFaults.delete(faultType);
     if (faultType === 'PROPULSION_OVERPRESSURE') {
@@ -404,7 +436,7 @@ export class SatelliteDigitalTwin {
       case 'RW2_BEARING_DEGRADATION': return 50; // 35 (critical) + 15 (warning)
       case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 65; // 45 (critical) + 20 (warning)
       case 'STAR_TRACKER_LOCK_LOSS': return 25;
-      case 'PROPULSION_OVERPRESSURE': return 45; // 20 (warn) + 25 (crit)
+      case 'PROPULSION_OVERPRESSURE': return 20; // warning tier only; no critical branch
       default: return 0;
     }
   }
@@ -662,6 +694,16 @@ export class SatelliteDigitalTwin {
       }
 
       case 'PROPULSION_PURGE_VALVE': {
+        // K1V-02: a purge vents an ACTIVE overpressure fault. On a healthy vehicle there
+        // is nothing to vent. The previous unconditional -1.5 bar drove tankPressureBar
+        // monotonically down to the 12.0 bar floor with no recovery path — update() only
+        // writes tank pressure inside the active-fault ramp — so a nominal vehicle that
+        // was purged once reported a tank pressure that never came back, contradicting the
+        // 18.2 bar nominal quoted by the model registry and the rulebook. ACK as a no-op
+        // instead of mutating nominal telemetry.
+        if (!this.activeFaults.has('PROPULSION_OVERPRESSURE')) {
+          return { success: true, message: 'CMD ACK: RCS cold-gas thruster manifold purge skipped — no overpressure latched.' };
+        }
         this.propulsionPurgeReliefBar += 1.5;
         this.state.propulsion.tankPressureBar = Math.max(12.0, this.state.propulsion.tankPressureBar - 1.5);
         // M-1 / P0-03 fix: successful purge below the warning threshold clears the overpressure fault
@@ -685,6 +727,8 @@ export class SatelliteDigitalTwin {
     const now = Date.now();
     this.state.timestamp = now;
     this.state.missionTimeSeconds += dtSeconds;
+    // DETERMINISM-1: advance the replay cursor with the mission clock.
+    this.tickIndex += 1;
 
     // I10: Removed hot-loop pollLiveExternalFeeds() — live feeds now polled on 30s interval via startLiveFeedPolling()
     // Sync cached live weather into state (already done in poll, but keep hot copy here)
@@ -718,7 +762,11 @@ export class SatelliteDigitalTwin {
       this.state.latitudeDeg = groundTrackLatitudeDeg(this.state.missionTimeSeconds, this.state.inclinationDeg, this.state.orbitalPeriodMin);
     }
 
-    // Check SAA Region — I2: include altitude 200-500km per Space Weather & SAA Environment.md:25
+    // Check SAA Region — I2: altitude band 200-600 km. The cited spec
+    // (Space Weather & SAA Environment.md) puts the inner belt at 200-500 km; this band
+    // is deliberately wider because every bus in spacecraftModels.ts orbits 505-535 km,
+    // and at 200-500 km the SAA exposure this feature exists to model would never fire
+    // for the real fleet. isInSaaRegion() below uses the identical band.
     const altInSaaBand = this.state.altitudeKm >= 200 && this.state.altitudeKm <= 600;
     const isInSaa = altInSaaBand && this.state.latitudeDeg < 0 && this.state.latitudeDeg > -50 && (this.state.longitudeDeg > 270 || this.state.longitudeDeg < 40);
     this.state.spaceWeather.isInSaaRegion = isInSaa;
@@ -812,10 +860,6 @@ export class SatelliteDigitalTwin {
           gs.isInPass = true;
           this.state.activeGroundStation = gs;
         }
-      } else if (!gs.isInPass && gs.nextPassInSeconds === 0) {
-        // Edge: countdown already 0 but not yet marked in-pass (initial state fallthrough)
-        gs.isInPass = true;
-        this.state.activeGroundStation = gs;
       }
     });
 
@@ -833,8 +877,9 @@ export class SatelliteDigitalTwin {
       gs.azimuthDeg = out.azimuthDeg;
       gs.elevationDeg = out.elevationDeg;
       gs.slantRangeKm = out.slantRangeKm;
-      // Optionally derive isInPass from elevation when not in countdown mode (elevation > minElevation 5°)
-      // We keep countdown-based isInPass as primary for deterministic rehearsal, but elevation provides realism
+      // isInPass stays countdown-driven on purpose: it is the deterministic rehearsal
+      // clock the AAR verdict reads. Elevation is recomputed above for display and for
+      // the RF link budget below, but never overrides the pass model.
     });
     // Keep activeGroundStation reference in sync with recomputed values
     const activeId = this.state.activeGroundStation.id;
@@ -897,20 +942,29 @@ export class SatelliteDigitalTwin {
       const rw2 = this.state.reactionWheels.find(w => w.id === 2);
 
       if (rw2 && rw2.isActive) {
-        rw2.frictionCoeff = Math.min(0.085, 0.011 + elapsedSec * 0.0015 * fault.intensity);
+        // Authored ramp rate (friction_rate_per_sec) with the historical 0.0015 default.
+        const frictionRate = typeof fault.params.friction_rate_per_sec === 'number' ? fault.params.friction_rate_per_sec : 0.0015;
+        rw2.frictionCoeff = Math.min(0.085, 0.011 + elapsedSec * frictionRate * fault.intensity);
         // H-5 / P1-06 fix: deterministic noise seeded by integer-rounded missionTime
         rw2.currentDrawAmps = 0.38 + (rw2.frictionCoeff - 0.011) * 35.0 + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 11) * 0.08 - 0.04);
         rw2.temperatureC = Math.min(78.0, 24.1 + (rw2.frictionCoeff - 0.011) * 650.0);
         rw2.speedRpm = Math.max(0, 1800 - (rw2.frictionCoeff > 0.03 ? (rw2.frictionCoeff - 0.03) * 12000 : 0) + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 13) * 40 - 20));
 
-        if (rw2.currentDrawAmps > 0.85 || rw2.temperatureC > 45) {
+        if (rw2.currentDrawAmps > THRESHOLDS.rw2Current.critAmps || rw2.temperatureC > THRESHOLDS.rw2Temp.critC) {
           rw2.status = 'critical';
           healthPenalty += 35;
           this.triggerAlarmIfNotExists('adcs_rw2_critical', 'adcs', 'Reaction Wheel #2', 'critical', 'RW-2 High Current Spike & Bearing Thermal Anomaly', 'Deselect RW-2 and activate redundant RW-4.');
-        } else if (rw2.currentDrawAmps > 0.55 || rw2.temperatureC > 32) {
-          rw2.status = 'warning';
-          healthPenalty += 15;
-          this.triggerAlarmIfNotExists('adcs_rw2_warn', 'adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Current Deviation Exceeds Nominal Envelope');
+        } else if (rw2.currentDrawAmps > THRESHOLDS.rw2Current.warnAmps || rw2.temperatureC > 32) {
+          // DETERMINISM-1: the FOD rule is "N CONSECUTIVE frames" above the warning
+          // current, so the debounce counter is the gate. It is engine-private state
+          // and travels in TwinCheckpoint, or a restored twin would re-accumulate the
+          // window from zero and drop an already-latched warning.
+          this.rw2CurrentWarningFrames += 1;
+          if (isFodAdcsWarning(rw2.currentDrawAmps, this.rw2CurrentWarningFrames)) {
+            rw2.status = 'warning';
+            healthPenalty += 15;
+            this.triggerAlarmIfNotExists('adcs_rw2_warn', 'adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Current Deviation Exceeds Nominal Envelope');
+          }
         }
 
         if (rw2.frictionCoeff > 0.04) {
@@ -937,11 +991,14 @@ export class SatelliteDigitalTwin {
         // in as the cell cooks, adding up to ~12 W of demand (visible in netPowerWatts).
         batteryFaultLoadWatts = Math.min(12.0, elapsedSec * 0.8) * fault.intensity;
 
-        if (cell2.temperatureC > 55) {
+        // FOD rule: the EPS emergency is a CONJUNCTION — temperature AND low
+        // voltage. The old branch fired on a raw `> 55` literal alone, so a hot
+        // cell with a healthy 3.9 V raised bat_cell2_critical with no FOD basis.
+        if (isFodBatteryEmergency(cell2.temperatureC, cell2.voltageV)) {
           cell2.status = 'critical';
           healthPenalty += 45;
           this.triggerAlarmIfNotExists('bat_cell2_critical', 'eps', 'Battery Cell #2', 'emergency', 'BAT-CELL-2 Thermal Runaway >55°C - BURST RISK', 'Isolate Cell #2 via SSR and engage load shedding.');
-        } else if (cell2.temperatureC > 35) {
+        } else if (isFodBatteryWarning(cell2.temperatureC)) {
           cell2.status = 'warning';
           healthPenalty += 20;
           // SEVERITY FIX (audit): a WARNING branch raised a CRITICAL alarm —
@@ -954,10 +1011,12 @@ export class SatelliteDigitalTwin {
 
     // FAULT 3: Star Tracker Lock Loss
     if (this.activeFaults.has('STAR_TRACKER_LOCK_LOSS')) {
+      const fault = this.activeFaults.get('STAR_TRACKER_LOCK_LOSS')!;
       const st1 = this.state.starTrackers.find(s => s.id === 1);
       if (st1) {
         st1.locked = false;
-        st1.trackedStars = 1;
+        // Authored star-count floor (tracked_stars_drop_to) with the historical 1 default.
+        st1.trackedStars = typeof fault.params.tracked_stars_drop_to === 'number' ? fault.params.tracked_stars_drop_to : 1;
         st1.validRate = false;
         st1.status = 'critical';
         healthPenalty += 25;
@@ -974,25 +1033,23 @@ export class SatelliteDigitalTwin {
       const elapsed = this.state.missionTimeSeconds - (fault.startMissionTime ?? 0);
       const prop = this.state.propulsion;
 
-      // Ramp 0.12 bar/s toward 24.5 bar terminal minus accumulated vented pressure (P0-03)
-      const unventedPressure = 18.2 + elapsed * 0.12 * fault.intensity;
-      prop.tankPressureBar = Math.max(12.0, Math.min(24.5, unventedPressure - this.propulsionPurgeReliefBar));
+      // Ramp the authored rate (pressure_ramp_rate_bar_per_sec, default 0.12 bar/s)
+      // toward the authored terminal pressure (terminal_pressure_bar, default 24.5 bar)
+      // minus accumulated vented pressure (P0-03).
+      const rampRate = typeof fault.params.pressure_ramp_rate_bar_per_sec === 'number' ? fault.params.pressure_ramp_rate_bar_per_sec : 0.12;
+      const terminalPressure = typeof fault.params.terminal_pressure_bar === 'number' ? fault.params.terminal_pressure_bar : 24.5;
+      const unventedPressure = 18.2 + elapsed * rampRate * fault.intensity;
+      prop.tankPressureBar = Math.max(12.0, Math.min(terminalPressure, unventedPressure - this.propulsionPurgeReliefBar));
       prop.chamberTempC = Math.min(48.0, 21.0 + elapsed * 0.35 * fault.intensity);
       prop.valveState = 'Closed';
 
-      if (prop.tankPressureBar > 21.0) {
-        // SEVERITY FIX (audit): the 21-bar stage raised a WARNING alarm but
-        // stamped the subsystem 'critical' — the inverse mismatch of the
-        // battery branch above. Status now matches the alarm tier; the
-        // 23-bar burst-watch stage keeps emergency on both.
+      if (prop.tankPressureBar > THRESHOLDS.tankPressure.warnBar) {
+        // FOD rulebook authors a propulsion WARNING tier only. There is no critical
+        // pressure in the rulebook, so the engine declares no emergency tier and
+        // raises no crit alarm — inventing one here contradicted the shared rulebook.
         prop.status = 'warning';
         healthPenalty += 20;
         this.triggerAlarmIfNotExists('prop_overpressure_warn', 'propulsion', 'RCS Propellant Manifold', 'warning', 'RCS Manifold Overpressure >21 Bar (Nominal <18)', 'Uplink PROPULSION_PURGE_VALVE to vent through secondary thruster nozzle.');
-      }
-      if (prop.tankPressureBar > 23.0) {
-        prop.status = 'emergency';
-        healthPenalty += 25;
-        this.triggerAlarmIfNotExists('prop_overpressure_crit', 'propulsion', 'RCS Propellant Manifold', 'emergency', 'RCS Manifold Approaching Burst Threshold 25 Bar', 'Immediate purge required — relief seal rupture imminent.');
       }
     }
 
@@ -1170,7 +1227,11 @@ export class SatelliteDigitalTwin {
     };
   }
 
-  // I2: test helper — altitude-aware SAA check (exposed for unit tests)
+  // I2: test helper — altitude-aware SAA check (exposed for unit tests).
+  // Altitude band 200-600 km: deliberately wider than the 200-500 km inner-belt
+  // figure in Space Weather & SAA Environment.md, because every bus in
+  // spacecraftModels.ts orbits 505-535 km. Kept identical to the band in update()
+  // so the live flag and this helper cannot disagree.
   public isInSaaRegion(latDeg: number, lngDeg: number, altKm: number): boolean {
     const altInBand = altKm >= 200 && altKm <= 600;
     return altInBand && latDeg < 0 && latDeg > -50 && (lngDeg > 270 || lngDeg < 40);
@@ -1198,6 +1259,16 @@ export class SatelliteDigitalTwin {
 
   public getAlarms(): AlarmItem[] {
     return structuredClone(this.alarms);
+  }
+
+  /** Adopt an externally supplied alarm list (failover parity, M2).
+   *  restoreCheckpoint() clears the alarm list, so a transport that seeds a twin
+   *  from a snapshot must feed the carried list back — otherwise the twin has no
+   *  alarms and every later acknowledgeAlarm(id) is a silent no-op. Deep-cloned
+   *  for the same reason getAlarms() clones: the caller's array is transport-owned
+   *  and a later mutation there must not reach into twin state. */
+  public setAlarms(list: AlarmItem[]): void {
+    this.alarms = structuredClone(list);
   }
 
   /** @internal — worker transport only. postMessage structured-clones its
@@ -1278,6 +1349,8 @@ export class SatelliteDigitalTwin {
       staleHealthPenalty: this.staleHealthPenalty,
       loadSheddingActive: this.loadSheddingActive,
       propulsionPurgeReliefBar: this.propulsionPurgeReliefBar,
+      rw2CurrentWarningFrames: this.rw2CurrentWarningFrames,
+      tickIndex: this.tickIndex,
     };
   }
 
@@ -1290,12 +1363,18 @@ export class SatelliteDigitalTwin {
    */
   public restoreCheckpoint(cp: TwinCheckpoint): void {
     this.state = structuredClone(cp.state);
-    this.activeFaults = new Map(cp.activeFaults.map((f) => [f.type, { ...f }]));
+    this.activeFaults = new Map(cp.activeFaults.map((f) => [f.type, { ...f, params: { ...(f.params ?? {}) } }]));
+    // DETERMINISM-1: a latched alarm is part of the twin's observable state, so a
+    // restored twin that keeps the debounce counter must keep the alarm it latched.
+    // (restoreCheckpoint still starts from an empty list — the caller that owns a
+    // failover seed is responsible for feeding the list back via setAlarms.)
     this.alarms = [];
     this.alarmSequenceId = cp.alarmSequenceId;
     this.staleHealthPenalty = cp.staleHealthPenalty;
     this.loadSheddingActive = cp.loadSheddingActive;
     this.propulsionPurgeReliefBar = cp.propulsionPurgeReliefBar;
+    this.rw2CurrentWarningFrames = cp.rw2CurrentWarningFrames ?? 0;
+    this.tickIndex = cp.tickIndex ?? 0;
     this.recoveryTails.clear();
     this.initPropagatorForModel(this.state.spacecraftModel);
     // Synthesize one-shot recovery tails when the checkpointed telemetry is
@@ -1371,9 +1450,15 @@ export interface TwinCheckpoint {
   /** Active faults verbatim — including original startMissionTime so ramps
    *  continue from their real phase (a branch seeded mid-fault keeps the
    *  same ramp slope, not a restart). */
-  activeFaults: Array<{ type: string; intensity: number; startTime: number; startMissionTime: number }>;
+  activeFaults: Array<{ type: string; intensity: number; params: InjectParams; startTime: number; startMissionTime: number }>;
   alarmSequenceId: number;
   staleHealthPenalty: number;
   loadSheddingActive: boolean;
   propulsionPurgeReliefBar: number;
+  /** DETERMINISM-1: FOD persistence window for the RW-2 current warning. Carried so
+   *  a restored twin does not restart the window and drop a latched warning. */
+  rw2CurrentWarningFrames?: number;
+  /** DETERMINISM-1: the replay/noise cursor. Carried so a failover twin resumes the
+   *  stream at the captured position instead of restarting it at tick 0. */
+  tickIndex?: number;
 }

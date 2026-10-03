@@ -1,3 +1,8 @@
+# ARCHIVAL REFERENCE TEMPLATE -- documentation / provenance only (K7-35).
+# The scenario the simulator actually loads is the canonical library copy at
+# src/web/src/scenarios/library/01_ADCS-RW-001.yaml. No loader reads this file,
+# so edits here never change product behaviour -- they only keep this archived
+# template internally consistent.
 scenario_id: adcs-rw2-bearing-degradation-001
 code: ADCS-RW-001
 title: "Reaction Wheel Bearing Degradation & High Current Stalling"
@@ -20,13 +25,27 @@ inject:
   target_component: "reaction_wheel[2]"
   fault_type: "friction_ramp"          # step | friction_ramp | stochastic_weibull | sensor_noise
   onset_time_s: 5.0
+
   parameters:
+    # The first three ARE implemented by the compiled twin
+    # (orbitdeck_twin_model.cpp: mu0 = 0.011, +0.0015/s ramp, terminal 0.085).
+    # SCENARIO-NARRATIVE ONLY (K7-18): the twin maps friction straight to current
+    # (I = 0.38 + (mu - 0.011)*35 A) and to temperature (T = 23.5 +
+    # (mu - 0.011)*650 C, capped 78 C). It implements NO motor torque constant and
+    # NO I-driven thermal coupling, so these two values drive nothing. Retained
+    # for provenance; do not read them as twin configuration.
     friction_coeff_initial: 0.011
     friction_rate_per_sec: 0.0015
     friction_coeff_terminal: 0.085
     motor_torque_constant_kt: 0.035     # Nm/A
     thermal_coupling_c_per_amp: 18.5
 
+# K7-18: the current thresholds below are NOT free text. 0.35 / 0.45 / 0.55 /
+# 0.85 are pinned to FOD_THRESHOLDS.adcs.rwCurrent in src/shared/fodThresholds.ts
+# and asserted by src/web/tests/unit/scenarioThresholdConsistency.test.ts. This
+# file also used to quote an unrelated ">0.60A" in the detect step and "0.0 A" as
+# a third implicit threshold; the free-text 0.60 A is gone, so every current
+# threshold in the pack now resolves to that one frozen constant.
 telemetry_signatures:
   - parameter: "ADCS_RW2_CURRENT_AMPS"
     nominal_envelope: [0.35, 0.45]
@@ -46,7 +65,7 @@ fdir_checklist:
   - id: step_detect_rw2
     phase: detect
     label: "1. Acknowledge RW-2 Alarm & Identify Current Surge"
-    description: "Verify RW-2 telemetry on the ADCS console. Note the current draw escalation (>0.60A) and telemetry deviation relative to nominal RW-1/RW-3 baseline."
+    description: "Verify RW-2 telemetry on the ADCS console. Note the current draw escalation past the 0.55 A FOD warning level and telemetry deviation relative to the nominal RW-1/RW-3 baseline."
     time_limit_s: 45
     consequence_if_delayed: "Bearing seizure will induce satellite body spin rates >0.5 deg/s, causing loss of nadir lock."
     expected_alarm: "adcs_rw2_critical"
@@ -75,10 +94,21 @@ fdir_checklist:
     consequence_if_delayed: "Unverified recovery leaves spacecraft vulnerable to tumble."
 
 acceptance_criteria:
+  # K7-05: now satisfiable against the compiled twin. Before this,
+  # SatelliteTwinEngine::Step() only wrote rw_currents[i] while rw_speeds[i] >
+  # 10 RPM, and ADCS_SWITCH_WHEEL_SPARE sets RW-2 speed to 0 -- so RW-2 current
+  # froze at its last mapped value and could never read 0.0 A. The twin now
+  # de-energizes a stopped wheel every step and on the telecommand.
   - "RW-2 current draw drops to 0.0 A"
   - "RW-4 successfully commanded to 1800 RPM"
   - "Spacecraft body rates < 0.005 deg/s"
-  - "Total recovery executed under 180 seconds"
+  # K7-06: the completion deadline must be derivable from the step budgets.
+  # The four fdir_checklist time_limit_s values above sum to
+  # 45 + 60 + 90 + 60 = 255 s, so "under 180 seconds" was arithmetically
+  # UNSATISFIABLE -- a perfect operator who used every step in full still blew
+  # the deadline by 75 s. The deadline is now sum(steps) + a 45 s
+  # uplink/ACK margin. Per-step limits are unchanged: the scenario stays hard.
+  - "Total recovery executed under 300 seconds (step budgets sum to 255 s + 45 s margin)"
 
 validation_benchmark:
   dataset_doi: "10.5281/zenodo.15108715"

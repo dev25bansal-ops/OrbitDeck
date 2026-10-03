@@ -72,6 +72,42 @@ function medianSorted(values: number[]): number {
   return len % 2 === 1 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
 }
 
+/**
+ * L2-clip a weight delta to the unit sphere — the canonical form the
+ * `RoundContribution.weightDelta` contract documents ("L2-clipped to unit
+ * norm"). Non-finite components become 0 rather than propagating a NaN that
+ * would poison the whole subsystem mean and the signed receipt.
+ *
+ * A zero (or empty) vector is returned unchanged: its norm is already within
+ * the bound, and dividing by a zero norm would manufacture NaNs.
+ */
+export function l2ClipUnit(v: readonly number[]): number[] {
+  let sumSquares = 0;
+  for (const x of v) {
+    const c = Number.isFinite(x) ? x : 0;
+    sumSquares += c * c;
+  }
+  const norm = Math.sqrt(sumSquares);
+  if (!(norm > 1)) return v.map((x) => (Number.isFinite(x) ? x : 0));
+  return v.map((x) => (Number.isFinite(x) ? x / norm : 0));
+}
+
+/**
+ * True when a weight delta already satisfies the unit-norm bound.
+ *
+ * The epsilon absorbs floating-point accumulation: a vector that was clipped
+ * in a different runtime can land a few ULPs above 1.0, and rejecting that
+ * would make the round fail for a value that is mathematically in bounds.
+ */
+export function weightDeltaNormIsBounded(v: readonly number[]): boolean {
+  let sumSquares = 0;
+  for (const x of v) {
+    if (!Number.isFinite(x)) return false;
+    sumSquares += x * x;
+  }
+  return Math.sqrt(sumSquares) <= 1 + 1e-9;
+}
+
 /** FedAvg over normalized feature-space deltas, deterministic by construction.
  *  Weighted by sample count; contributions are summed in SORTED-operatorId
  *  order (floating-point addition order matters for bit-reproducibility).
@@ -116,6 +152,32 @@ export function aggregateRound(
   let totalSamples = 0;
   for (const [subsystem, list] of bySubsystem) {
     const width = list[0].weightDelta.length;
+    // FED-1: `width` was taken from the first contribution with NO length
+    // check. A later, shorter `weightDelta` made `c.weightDelta[i]` undefined,
+    // so `sums[i] += undefined` produced NaN — poisoning the whole subsystem's
+    // federatedMeans, which then flows into `roundResultCanonical` and the
+    // SIGNED round receipt. The HTTP route validates length 6, but this is a
+    // pure exported function and must not rely on a caller remembering.
+    for (const c of list) {
+      if (c.weightDelta.length !== width) {
+        throw new Error(
+          `aggregateRound: weightDelta width mismatch for ${c.operatorId} — got ${c.weightDelta.length}, expected ${width}`,
+        );
+      }
+      // FED-2: the "L2-clipped to unit norm" contract documented at the top of
+      // this file was enforced ONLY client-side, so the server accepted an
+      // arbitrary delta (e.g. [10,10,10,10,10,10], norm ~24.5) from a buggy or
+      // compromised client. One such contribution dominates the FedAvg mean
+      // arbitrarily, and the result is written into the SIGNED round receipt.
+      // Enforce the norm here so a bad contribution can never silently skew a
+      // round even if a future caller forgets to clip. Call sites should clip
+      // with `l2ClipUnit` BEFORE submitting; this is the defensive backstop.
+      if (!weightDeltaNormIsBounded(c.weightDelta)) {
+        throw new Error(
+          `aggregateRound: weightDelta L2 norm exceeds the unit-norm bound for ${c.operatorId} — clip with l2ClipUnit first`,
+        );
+      }
+    }
     const sums = new Array<number>(width).fill(0);
     let weights = 0;
     const cap = capBySubsystem.get(subsystem) ?? 0;
@@ -123,7 +185,10 @@ export function aggregateRound(
       const w = Math.min(c.samples, Math.max(1, cap));
       for (let i = 0; i < width; i++) sums[i] += c.weightDelta[i] * w;
       weights += w;
-      totalSamples += w;
+      // The RAW sample count, not the capped weight `w`. The median×4 cap exists
+      // to stop one operator dominating the MEAN; it must not silently deflate
+      // the sample total that is reported in the signed receipt.
+      totalSamples += c.samples;
     }
     federatedMeans[subsystem] = weights > 0 ? sums.map((s) => s / weights) : new Array<number>(width).fill(0);
   }

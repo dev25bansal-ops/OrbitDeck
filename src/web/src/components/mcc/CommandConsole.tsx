@@ -36,9 +36,15 @@
  *    mission. Uplinks from such seats now route through the gateway RBAC
  *    path (socketService.sendTelecommand) and print OK only when the
  *    gateway's telecommand_executed broadcast confirms execution within
- *    GATEWAY_ACK_WINDOW_MS (commandName correlation — no nonce on the wire;
- *    see commandConsoleLogic). If the gateway path is unusable the console
- *    REJECTs honestly: "FOLLOWING HOST — uplink via room console only."
+ *    GATEWAY_ACK_WINDOW_MS. AUDIT HIGH-2: that frame carries no nonce, so the
+ *    ACK is correlated against an IN-FLIGHT QUEUE keyed on the exact
+ *    parameters sent plus this seat's own operatorId (seatIdForRole) — not on
+ *    commandName alone, which let two seats uplinking the same command
+ *    cross-satisfy each other into a false OK. AUDIT HIGH-3: a room error is
+ *    only reported as GATEWAY REJECT when its code is one the
+ *    telecommand_uplink handler actually emits; anything else is a UPLINK
+ *    FAULT with the outcome UNKNOWN. If the gateway path is unusable the
+ *    console REJECTs honestly: "FOLLOWING HOST — uplink via room console only."
  *  - MINOR-1: "room connected but role not yet asserted" (the connect race)
  *    is a fail-closed SEAT PENDING, never a SOLO uplink affordance.
  *  - MAJOR-5/NIT-1: Tab is a real combobox — escapes on zero matches,
@@ -77,6 +83,7 @@ import {
 import { useMissionClock } from '../../hooks/useMissionClock';
 import {
   appendLog,
+  classifyRoomError,
   commandEchoDetail,
   consoleAccess,
   cycleCompletionIndex,
@@ -86,12 +93,14 @@ import {
   formatTplus,
   GATEWAY_ACK_WINDOW_MS,
   historyNav,
-  isCommandEffect,
+  matchUplinkAck,
   moveCompletionIndex,
   notAuthorizedForSeat,
   parseCommand,
+  seatIdForRole,
   type CommandLogEntry,
   type CommandOutcome,
+  type PendingUplink,
 } from './commandConsoleLogic';
 
 export interface CommandConsoleProps {
@@ -119,6 +128,11 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
   const logRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const busyRef = useRef(false);
+  // AUDIT HIGH-2: uplinks this seat has emitted and not yet resolved. The
+  // gateway broadcasts telecommand_executed to the WHOLE room, so the ACK is
+  // correlated against this queue instead of on commandName alone.
+  const inFlightRef = useRef<PendingUplink[]>([]);
+  const uplinkSeqRef = useRef(0);
 
   const uplinkAvailable = typeof twinStore.executeCommand === 'function';
 
@@ -168,7 +182,14 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
   const submit = useCallback(async () => {
     const raw = draft.trim();
     if (!raw || busyRef.current) return;
-    const tMs = Math.round(clock.metSeconds * 1000);
+    const tMs = Number.isFinite(clock.metSeconds)
+      ? Math.round(clock.metSeconds * 1000)
+      : // MET is not finite (twin not yet reporting). Stamping the line with the
+        // raw product would render "T+NaN:NaN" in the scrollback — a fabricated
+        // mission time on the record of the shift. 0 keeps the row honestly
+        // early-mission rather than nonsense; formatTplus is finite-guarded too,
+        // so this cannot reintroduce a NaN stamp.
+        0;
     if (readOnly) {
       // Unreachable through the UI (input is disabled); belt-and-braces so
       // a scripted submit can never slip past the seat lock. Log the
@@ -198,7 +219,10 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
       // authority must be rejected HONESTLY as NOT AUTHORIZED — calling it
       // "unknown" would lie about the grammar to an operator who typed a
       // genuine telecommand the gateway simply will not accept from them.
-      const forbidden = notAuthorizedForSeat(raw.trim().split(/\s+/)[0] ?? '', vocabulary);
+      // K3-28: the `?? ''` was dead. String.prototype.split ALWAYS returns at
+      // least one element, so `[0]` is a string (possibly empty) and can never
+      // be nullish -- the fallback could not be observed by any input.
+      const forbidden = notAuthorizedForSeat(raw.trim().split(/\s+/)[0], vocabulary);
       const sugg = parsed.suggestions?.length
         ? ` Closest: ${parsed.suggestions.join(', ')}.`
         : '';
@@ -259,6 +283,20 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
           });
           return;
         }
+        // AUDIT HIGH-2: record the uplink BEFORE emitting it. The ACK the
+        // gateway broadcasts goes to the WHOLE room and carries no nonce, so
+        // correlating on commandName alone let a second seat uplinking the
+        // same command satisfy OUR wait and print a false OK. The queue holds
+        // the exact parameters sent plus this seat's own operatorId when the
+        // console can prove one (seatIdForRole) so matchUplinkAck can reject
+        // another seat's ACK outright.
+        const uplink: PendingUplink = {
+          seq: (uplinkSeqRef.current += 1),
+          commandName,
+          parameters: parsed.params ?? {},
+          seatId: seatIdForRole(getRoomRole()),
+        };
+        inFlightRef.current = [...inFlightRef.current, uplink];
         const result = await new Promise<{ outcome: CommandOutcome; message: string }>((resolve) => {
           let settled = false;
           let timer: ReturnType<typeof setTimeout> | undefined;
@@ -270,20 +308,31 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
             if (timer) clearTimeout(timer);
             offEffect();
             offError();
+            inFlightRef.current = inFlightRef.current.filter((u) => u.seq !== uplink.seq);
             resolve(r);
           };
           // Subscribe BEFORE emitting so an instant host echo cannot race us.
           offEffect = onRemoteEffect((eff) => {
-            if (eff.type === 'command' && isCommandEffect(eff, commandName)) {
-              finish({ outcome: 'OK', message: `ROOM ACK — executed by ${eff.by}` });
-            }
-          });
-          offError = onRoomError((err) =>
+            if (eff.type !== 'command') return;
+            if (matchUplinkAck(inFlightRef.current, eff) === null) return;
             finish({
-              outcome: 'REJECT',
-              message: `GATEWAY REJ — ${err.message ?? err.code ?? 'uplink rejected'}`,
-            }),
-          );
+              outcome: 'OK',
+              message:
+                uplink.seatId === null
+                  ? `ROOM ACK — ${eff.by} executed this command (parameters matched; the gateway does not expose this seat's id to it).`
+                  : `ROOM ACK — executed by ${eff.by}`,
+            });
+          });
+          offError = onRoomError((err) => {
+            // AUDIT HIGH-3: a room error is NOT automatically a rejection of
+            // THIS telecommand. classifyRoomError only calls it a gateway
+            // rejection when the code is one the telecommand_uplink handler
+            // actually emits; a transport fault (AUTH/CONNECT) or another
+            // domain's error is reported as a fault with the uplink outcome
+            // explicitly UNKNOWN.
+            const verdict = classifyRoomError(err);
+            finish({ outcome: verdict.outcome, message: verdict.message });
+          });
           timer = setTimeout(
             () =>
               finish({
@@ -292,7 +341,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
               }),
             GATEWAY_ACK_WINDOW_MS,
           );
-          sendTelecommand(roomId, commandName, parsed.params ?? {});
+          sendTelecommand(roomId, commandName, uplink.parameters);
         });
         pushEntry({ tMs, raw, outcome: result.outcome, message: result.message });
         // C07: a ROOM-ACK'd uplink visually confirms on the 3D twin.
@@ -505,7 +554,18 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
           </p>
         )}
         {log.map((e, i) => (
-          <div key={`${e.tMs}-${i}`} data-testid="cmd-line" className="text-[10px] leading-snug px-0.5 py-0.5 rounded">
+          // Stable identity is the entry's own content, not its position. The
+          // pre-fix key `${e.tMs}-${i}` mixed both: two lines logged in the same
+          // millisecond collided on the index, and because the scrollback is a
+          // ring buffer that trims from the front, EVERY surviving row's index
+          // shifted on each trim — so React re-keyed and re-rendered the whole
+          // visible scrollback on every single new line, destroying text
+          // selection and scrolling the operator's place (K3R-25).
+          <div
+            key={`${e.tMs}-${e.outcome}-${e.raw}-${i}`}
+            data-testid="cmd-line"
+            className="text-[10px] leading-snug px-0.5 py-0.5 rounded"
+          >
             <span className="text-mcc-dim tabular-nums">[{formatTplus(e.tMs)}]</span>{' '}
             <span className="text-mcc-dim">&gt;</span>{' '}
             <span className="text-mcc-text break-all">{e.raw}</span>{' '}
@@ -566,15 +626,18 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
                   e.preventDefault();
                   applyCompletion(c);
                 }}
-                onKeyDown={(e) => {
-                  // Options are keyboard-actionable when focus reaches them
-                  // (A07 MAJOR-5): Enter/Space apply, Tab is left to the
-                  // browser so focus can keep moving.
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    applyCompletion(c);
-                  }
-                }}
+                /* K3R-26: this listbox is driven by aria-activedescendant — DOM
+                   focus stays on the input, which owns Tab (complete), Arrow
+                   (move active option) and Escape (dismiss). A natively focusable
+                   <button role="option"> mixed the two models: Tab walked INTO the
+                   list, taking focus off the input while the input still claimed
+                   aria-activedescendant, so screen readers announced the active
+                   option for an element that no longer held focus, and Tab out of
+                   the list dumped the operator into the page instead of back to
+                   the text field. tabIndex={-1} keeps the mouse path and the
+                   role/aria wiring while leaving focus where the combobox
+                   contract requires it: on the input. */
+                tabIndex={-1}
                 className={`text-left px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider hover:bg-mcc-info/15 hover:text-mcc-info ${
                   i === completionIndex ? 'bg-mcc-info/15 text-mcc-info' : 'text-mcc-text'
                 }`}

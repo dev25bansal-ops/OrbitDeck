@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 
 // Wave-9/D03: PSLV-C59 campaign runner spec — canvas-free via ?view=mcc.
 //

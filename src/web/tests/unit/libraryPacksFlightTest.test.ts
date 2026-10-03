@@ -30,7 +30,8 @@ const MAX_SIM_S = 240;
 function toFlightTest(scenario: FDIRScenario): FlightTestScenario {
   return {
     faultType: scenario.faultType!,
-    intensity: scenario.injectParams?.intensity ?? 1.0,
+    intensity: scenario.injectParams && typeof scenario.injectParams.intensity === 'number' ? scenario.injectParams.intensity : 1.0,
+    injectParams: scenario.injectParams,
     onsetTimeS: scenario.triggerTimeSeconds,
     steps: scenario.steps.map((s) => ({
       id: s.id,

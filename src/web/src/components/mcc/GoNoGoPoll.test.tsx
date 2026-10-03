@@ -593,28 +593,65 @@ describe('aggregate indication and onRoundComplete contract', () => {
     expect(early).toHaveBeenCalledTimes(1); // still one per panel per round
   });
 
-  it('BUG-2: a resetPoll that reuses a roundId silently mutes the completion call', () => {
-    // resetPoll() colds the store back to roundId 0, so the next round is
-    // roundId 1 again — and the panel's per-roundId ref guard (A04 m5) has
-    // already spent that key. The round completes on screen but the result is
-    // never announced to the integrator. Pinned at current behaviour.
+  it('BUG-2 (FIXED): a reset round is announced too — roundId repeats, so the guard keys on roundId + startedAtMs', () => {
+    // The replay contract is deliberate (pollSequencer K1-17): resetPoll() colds
+    // the store to REPLAY_BASE_ROUND_ID so a re-run gets the identical seeded
+    // script — the next round is roundId 1 AGAIN. roundId alone therefore cannot
+    // identify a round, and the old per-roundId guard (A04 m5) had already spent
+    // that key, so it muted the second round while the board showed ALL GO. The
+    // guard now pairs roundId with startedAtMs. Pinned here: one announcement per
+    // round including after a reset, exactly-once per round, no double-fire on a
+    // re-render, and a panel mounted after the roll still reports once.
     const onComplete = roundCompleteSpy();
-    render(<GoNoGoPoll consoles={ROSTER_2} label="LIFTOFF" onRoundComplete={onComplete} />);
-    openRound();
-    driveTo(R1_GNC_MS + TICK_MS);
-    expect(onComplete).toHaveBeenCalledTimes(1);
+    const view = render(
+      <GoNoGoPoll consoles={ROSTER_2} label="LIFTOFF" onRoundComplete={onComplete} />,
+    );
 
+    // Round 1 announces once (retained premise of the original pin).
+    const round1Start = openRound();
+    expect(snapshot().startedAtMs).toBe(EPOCH + round1Start); // the round’s own stamp
+    driveTo(R1_GNC_MS + TICK_MS);
+    expect(snapshot().phase).toBe('COMPLETE');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith(true);
+
+    // Reset, and the very next round reuses the seed (retained): roundId is 1
+    // again — but startedAtMs, the new co-key, is stamped afresh by startPoll.
     act(() => {
       pollSequencer.resetPoll();
     });
     expect(snapshot().phase).toBe('IDLE');
     const round2Start = openRound();
-    expect(snapshot().roundId).toBe(1); // collides with the announced round
+    expect(snapshot().roundId).toBe(1); // same SEED as the already-announced round
+    expect(snapshot().startedAtMs).not.toBe(EPOCH + round1Start);
+    expect(snapshot().startedAtMs).toBe(EPOCH + round2Start);
+
+    // The round completes visibly (retained) AND is announced — the silent drop.
     driveTo(round2Start + R1_GNC_MS + TICK_MS);
     expect(snapshot().phase).toBe('COMPLETE');
     expect(phaseText()).toBe('ALL GO');
     expect(progressText()).toBe('2/2');
-    expect(onComplete).toHaveBeenCalledTimes(1); // ← no second announcement
+    expect(onComplete).toHaveBeenCalledTimes(2); // was pinned at 1
+    expect(onComplete).toHaveBeenLastCalledWith(true);
+
+    // Exactly-once per round survives the reset: extra ticks and a re-render with
+    // a new callback identity must not re-announce this round.
+    tick(2_000);
+    view.rerender(
+      <GoNoGoPoll consoles={ROSTER_2} label="LIFTOFF" onRoundComplete={roundCompleteSpy()} />,
+    );
+    tick(2_000);
+    expect(snapshot().phase).toBe('COMPLETE');
+    expect(onComplete).toHaveBeenCalledTimes(2);
+
+    // A panel mounted after this post-reset roll reports it once from its own
+    // unspent guard, and does not re-announce into the first panel.
+    cleanup();
+    const late = roundCompleteSpy();
+    render(<GoNoGoPoll consoles={ROSTER_2} label="LIFTOFF" onRoundComplete={late} />);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledWith(true);
+    expect(onComplete).toHaveBeenCalledTimes(2);
   });
 
   it('BUG-1: an empty roster rolls straight to a false ALL GO', () => {

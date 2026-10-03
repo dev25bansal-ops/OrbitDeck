@@ -345,6 +345,13 @@ export default function RealisticSpaceEnvironment({
     });
 
     let cancelled = false;
+    // K4-05: THREE.Cache.enabled is a PROCESS-WIDE flag — every
+    // TextureLoader/FileLoader in the app reads it, and `get`/`add` are
+    // the only methods it gates (`remove` is unconditional). Setting it to
+    // true here used to widen the loader cache for the whole session and
+    // was never put back, so nothing else could turn it off again.
+    // Snapshot the prior value and restore it on cleanup instead.
+    const prevCacheEnabled = THREE.Cache.enabled;
     THREE.Cache.enabled = true;
     const loader = new THREE.TextureLoader();
 
@@ -410,6 +417,8 @@ export default function RealisticSpaceEnvironment({
 
     return () => {
       cancelled = true;
+      // K4-05: hand the global back exactly as we found it.
+      THREE.Cache.enabled = prevCacheEnabled;
     };
   }, [cloudLayer, nightLights, normalMapsEnabled]);
 

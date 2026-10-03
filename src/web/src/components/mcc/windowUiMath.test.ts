@@ -188,5 +188,31 @@ describe('cycleTileIndex (n6: first press lands on grid)', () => {
   });
   it('degenerate inputs are safe', () => {
     expect(cycleTileIndex(5, 0)).toBe(0);
+    expect(cycleTileIndex(5, -3)).toBe(0);
+    expect(cycleTileIndex(5, 0.5)).toBe(0);
+  });
+
+  // K3-60: the pre-fix body returned a FRACTIONAL index for a fractional
+  // press count, which indexes `undefined` in the caller's TILE_CYCLE array.
+  it('fractional presses are truncated to an integer index', () => {
+    expect(cycleTileIndex(1.5, 3)).toBe(1);
+    expect(cycleTileIndex(7.9, 3)).toBe(1);
+    expect(cycleTileIndex(-1.5, 3)).toBe(2);
+  });
+
+  it('fractional counts never yield a fractional or out-of-range index', () => {
+    for (const [presses, count] of [
+      [1.5, 3],
+      [7.9, 3],
+      [-1.5, 3],
+      [0.5, 2.9],
+      [4.2, 1.7],
+      [2.5, 3.0],
+    ] as [number, number][]) {
+      const i = cycleTileIndex(presses, count);
+      expect(Number.isInteger(i)).toBe(true);
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(i).toBeLessThan(Math.max(1, Math.floor(count)));
+    }
   });
 });

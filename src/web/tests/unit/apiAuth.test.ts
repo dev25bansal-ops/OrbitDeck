@@ -197,3 +197,49 @@ describe('D10: ENH-06 proactive refresh', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('D10: mint races (concurrent callers + clear-during-flight)', () => {
+  beforeEach(() => {
+    clearApiToken();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('a clear during an in-flight mint does NOT let the stale token be cached', async () => {
+    // A slow mint is in flight; a concurrent request 401s and clears the token.
+    // The in-flight mint was issued for a session the caller has abandoned, so
+    // caching its result would serve an already-rejected token for another full
+    // refresh margin. The next call must mint afresh.
+    let release: ((v: unknown) => void) | null = null;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise((r) => { release = r; }))
+      .mockResolvedValue({ ok: true, json: async () => ({ token: 'fresh-jwt', expiresInSeconds: 5400 }) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const inflight = getApiToken();
+    // Let the fetch actually start before we clear.
+    await Promise.resolve();
+    clearApiToken();
+    release!({ ok: true, json: async () => ({ token: 'stale-jwt', expiresInSeconds: 5400 }) });
+    await inflight;
+
+    // The poisoned result must not be cached: the next call re-mints.
+    const next = await getApiToken();
+    expect(next).toBe('fresh-jwt');
+  });
+
+  it('three concurrent callers over one failed mint count ONE strike, not three', async () => {
+    // The old code incremented `consecutiveRefreshFailures` in every awaiting
+    // caller, so a single outage exhausted the 3-strike cap instantly and the
+    // client stopped being able to force a fresh mint on 401.
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 429, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const results = await Promise.all([getApiToken(), getApiToken(), getApiToken()]);
+    expect(results).toEqual([null, null, null]);
+    // One shared in-flight mint → a single request, not three.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

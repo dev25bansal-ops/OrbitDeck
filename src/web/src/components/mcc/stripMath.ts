@@ -43,7 +43,10 @@ export function wrapTimeToX(
   windowMs: number,
   widthPx: number,
 ): number {
-  if (!(windowMs > 0) || !(widthPx > 0) || !Number.isFinite(tMs)) return 0;
+  if (!(windowMs > 0) || !(widthPx > 0)) return 0;
+  // K3-09: a non-finite epoch makes the modulo NaN, and NaN survives the
+  // wrap normalisation — the head and every trace vertex would land at NaN px.
+  if (!Number.isFinite(tMs) || !Number.isFinite(epochMs)) return 0;
   const offset = (((tMs - epochMs) % windowMs) + windowMs) % windowMs;
   return (offset / windowMs) * widthPx;
 }
@@ -52,7 +55,15 @@ export function wrapTimeToX(
  * Map an engineering value to a y pixel: `range.min` -> `heightPx` (bottom),
  * `range.max` -> 0 (top). Out-of-range values are clamped to the plot when
  * `clamp` is true (default); with clamp=false they project beyond the plot
- * (useful for hit-testing / annotations). Non-finite values land mid-plot.
+ * (useful for hit-testing / annotations).
+ *
+ * K3-45: a NON-FINITE value now returns NaN — the caller-visible "no reading
+ * here" signal — instead of the previous mid-plot fallback, which was
+ * pixel-identical to a genuine 50 %-of-range sample and so painted a dropped
+ * telemetry frame as a real mid-scale excursion. Canvas trace loops get a
+ * no-op vertex from NaN (the 2D spec ignores non-finite coordinates) rather
+ * than a fabricated one. A degenerate/inverted RANGE is a different case and
+ * still centres, because there is no meaningful y to report either way.
  */
 export function sampleToY(
   value: number,
@@ -60,8 +71,9 @@ export function sampleToY(
   heightPx: number,
   clamp = true,
 ): number {
+  if (!Number.isFinite(value)) return Number.NaN;
   const span = range.max - range.min;
-  if (!(span > 0) || !Number.isFinite(value)) return heightPx / 2;
+  if (!(span > 0)) return heightPx / 2;
   let v = value;
   if (clamp) {
     if (v < range.min) v = range.min;
@@ -86,6 +98,13 @@ export interface BandRect {
  * (or warnHigh..range.max when no redline is defined). Lower side mirrors.
  * Degenerate/contradictory bands (e.g. warnHigh >= redlineHigh, or a limit at
  * or beyond the range edge) collapse to zero height and are dropped.
+ *
+ * K3-41: a limit strictly OUTSIDE the display range is dropped by an explicit
+ * check, not left to the zero-height fallback. The zero-height test only
+ * caught the cases where the clamp cancelled out; a warnLow above range.max
+ * clamped to a full-height band and washed the whole plot caution. The check
+ * is strict, so a limit exactly ON range.max still bands (it really does
+ * describe the whole plotted range).
  */
 export function limitBandRects(
   limits: StripLimits,
@@ -95,6 +114,8 @@ export function limitBandRects(
 ): BandRect[] {
   const rects: BandRect[] = [];
   const push = (kind: BandRect['kind'], lo: number, hi: number): void => {
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return;
+    if (lo < range.min || hi > range.max) return; // limit outside the plot
     const top = sampleToY(hi, range, heightPx);
     const bottom = sampleToY(lo, range, heightPx);
     const h = bottom - top;
@@ -196,7 +217,10 @@ export function advanceSweepClock(
   if (samples.length === 0) return null; // empty paper → clock cleared
   const oldest = samples[0].tMs;
   const latest = samples[samples.length - 1].tMs;
-  if (!Number.isFinite(latest)) return prev; // garbage frame → hold position
+  // K3-09: `oldest` becomes epochMs, so a non-finite oldest poisons the paper
+  // origin exactly as a non-finite latest poisons the head. Validate both and
+  // hold the previous clock (the same "garbage frame → hold position" rule).
+  if (!Number.isFinite(oldest) || !Number.isFinite(latest)) return prev;
   if (prev === null || latest < prev.latestMs - restartBackMs) {
     return { epochMs: oldest, latestMs: latest }; // pin / re-pin on restart
   }
@@ -205,9 +229,11 @@ export function advanceSweepClock(
 
 /**
  * Downsample guard for canvas strips: never draw more points than there are
- * columns. When `samples.length > maxPoints`, keep evenly-strided points
- * (first and newest always retained). Input at or under budget is returned
- * unchanged (same reference). Assumes samples are chronological.
+ * columns. When `samples.length > maxPoints`, keep evenly-strided points;
+ * the first and the newest are both retained WHENEVER maxPoints >= 2 (at
+ * maxPoints === 1 the budget can only hold the newest, which is sacred).
+ * Input at or under budget is returned unchanged (same reference). Assumes
+ * samples are chronological.
  */
 export function downsampleSamples(
   samples: StripSample[],

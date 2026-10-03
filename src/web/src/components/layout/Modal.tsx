@@ -33,33 +33,103 @@ const FOCUSABLE_SELECTOR = [
   '[contenteditable="true"]',
 ].join(', ');
 
+const DEFAULT_VISIBLE = (el: HTMLElement): boolean => el.getClientRects().length > 0;
+
 /** Focusable, actually-visible descendants (getClientRects filters
- *  display:none tab panels; hidden elements cannot take focus). */
-function queryFocusable(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => el.getClientRects().length > 0,
-  );
+ *  display:none tab panels; hidden elements cannot take focus). The predicate is
+ *  injectable because jsdom never lays out — its getClientRects is always empty,
+ *  so a suite that mounts this component injects `() => true` instead of
+ *  polyfilling layout. */
+export function queryFocusable(
+  container: HTMLElement,
+  isVisible: (el: HTMLElement) => boolean = DEFAULT_VISIBLE,
+): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisible);
 }
+
+/** Pure wrap decision, exported so the trap logic is testable without layout:
+ *  given the container, its focusables and the active element, return the element
+ *  that should receive focus for a Tab keypress — or null when no intervention
+ *  is needed (focus lies mid-list, or there is nothing focusable to trap). */
+export function tabWrapTarget(
+  container: HTMLElement,
+  focusables: HTMLElement[],
+  active: Node | null,
+  shiftKey: boolean,
+): HTMLElement | null {
+  if (focusables.length === 0) return null; // nothing focusable — do not trap
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const inside = active instanceof Node && active !== container && container.contains(active);
+  if (!inside) return shiftKey ? last : first;
+  if (!shiftKey && active === last) return first;
+  if (shiftKey && active === first) return last;
+  return null;
+}
+
+/** Mounted dialog containers, in mount order; the TOPMOST owns the
+ *  document-level Tab listener, so stacked dialogs (AAR + certificate) keep
+ *  working: the lower dialog stands down while it is covered. */
+const dialogStack: HTMLDivElement[] = [];
 
 export interface ModalProps {
   /** Accessible name for the dialog — mirrors the modal's visible <h2> heading. */
   title: string;
   children: React.ReactNode;
+  /** Visibility predicate for the focusable query; defaults to getClientRects.
+   *  Exists for test hosts without real layout (jsdom). Constant in production. */
+  visibilityFilter?: (el: HTMLElement) => boolean;
 }
 
-export const Modal: React.FC<ModalProps> = ({ title, children }) => {
+export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const titleId = React.useId();
+  // Kept in a ref so the mount-once listeners always read the current predicate
+  // without re-running the effect (which would re-steal focus on every change).
+  const visibilityRef = React.useRef(visibilityFilter ?? DEFAULT_VISIBLE);
+  visibilityRef.current = visibilityFilter ?? DEFAULT_VISIBLE;
 
   // FEAT-14: autofocus the dialog boundary on open; restore focus to whoever
   // held it before the dialog mounted (e.g. the header button that opened it).
   // Stacked dialogs (AAR + certificate) restore correctly because each captures
   // `previouslyFocused` at its own mount time.
   React.useEffect(() => {
+    const container = containerRef.current;
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    containerRef.current?.focus({ preventScroll: true });
+    container?.focus({ preventScroll: true });
+
+    // K4-12: the container's own onKeyDown can only fire while focus is inside
+    // the dialog, so an escaped focus (click on the page background, focus reset
+    // to <body>) was never trapped. A document-level capture listener catches
+    // the Tab BEFORE the browser moves focus and pulls it back into the
+    // topmost dialog; in-dialog Tab handling stays with onKeyDown unchanged.
+    const onDocumentTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      if (!containerRef.current) return;
+      if (dialogStack[dialogStack.length - 1] !== containerRef.current) return;
+      const active = document.activeElement;
+      const inside = active instanceof Node && containerRef.current.contains(active);
+      if (inside) return; // onKeyDown owns the loop; first Tab from the boundary is its case too
+      const focusables = queryFocusable(containerRef.current, visibilityRef.current);
+      const target = tabWrapTarget(containerRef.current, focusables, active, event.shiftKey);
+      if (target) {
+        event.preventDefault();
+        target.focus();
+      }
+    };
+    document.addEventListener('keydown', onDocumentTab, true);
+    // PREPEND, not push: React runs child effects before parent effects, so for
+    // a stacked pair (certificate inside AAR) the inner dialog's effect fires
+    // FIRST. unshift makes the visually-topmost dialog the stack TOP: [outer,
+    // inner] → last element = inner. A plain push would crown the covered
+    // dialog and the lifted lower trap would fight the open one.
+    if (container) dialogStack.unshift(container);
+
     return () => {
+      document.removeEventListener('keydown', onDocumentTab, true);
+      const i = dialogStack.indexOf(container!);
+      if (i !== -1) dialogStack.splice(i, 1);
       if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
   }, []);
@@ -68,27 +138,11 @@ export const Modal: React.FC<ModalProps> = ({ title, children }) => {
     if (event.key !== 'Tab') return;
     const container = containerRef.current;
     if (!container) return;
-    const focusables = queryFocusable(container);
-    if (focusables.length === 0) return; // nothing focusable — do not trap
-
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    const active = document.activeElement;
-    const inside = active instanceof Node && active !== container && container.contains(active);
-
-    if (!inside) {
-      // Focus sat on the dialog boundary itself or was knocked out (e.g. a click
-      // on a non-focusable backdrop) — pull it back inside instead of losing it.
+    const focusables = queryFocusable(container, visibilityRef.current);
+    const target = tabWrapTarget(container, focusables, document.activeElement, event.shiftKey);
+    if (target) {
       event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-      return;
-    }
-    if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    } else if (event.shiftKey && active === first) {
-      event.preventDefault();
-      last.focus();
+      target.focus();
     }
   };
 

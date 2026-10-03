@@ -212,14 +212,20 @@ vi.mock('./MasterAlarmPanel', () => ({
   MasterAlarmPanel: () => <div data-testid="panel-alarms" />,
 }));
 
+// The mock must stay FAITHFUL to the real component's landmark: it renders a
+// <section aria-label="<subsystem> engineering strips">. A bare <div> with no role
+// and no label removed that landmark, so the K3R-49 pin below — which proves the
+// live bank and the dead-stub region carry DISTINCT accessible names — could never
+// actually assert the live half, and the whole mixed-bank case was untestable.
 vi.mock('./StackedStripPanel', () => ({
   StackedStripPanel: (props: { subsystem: string; channels: StripChannel[] }) => (
-    <div
+    <section
       data-testid="panel-strip"
       data-subsystem={props.subsystem}
       data-channels={props.channels.map((ch) => ch.id).join(',')}
       data-points={props.channels.map((ch) => ch.samples.length).join(',')}
       data-units={props.channels.map((ch) => ch.unit).join(',')}
+      aria-label={`${props.subsystem} engineering strips`}
     />
   ),
 }));
@@ -408,8 +414,20 @@ const markersOf = (root: ParentNode): string[] =>
     .map((el) => el.getAttribute('data-testid') ?? '')
     .filter((id) => ALL_MARKERS.has(id));
 
+/**
+ * Resolve a strip-bank region by accessible name.
+ *
+ * The dead-stub region's name now carries its not-telemetered qualifier (K3R-49),
+ * so callers pass the qualified name. `tileByLabel` stays a raw CSS query
+ * because `aria-label` values contain spaces and punctuation that would need
+ * escaping inside a selector.
+ */
 const tileByLabel = (label: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`section[aria-label="${label}"]`);
+
+/** The qualified name of the not-telemetered stub region for a bank. */
+const stubRegionLabel = (title: string, count: number): string =>
+  `${title} engineering strips — ${count} channel${count === 1 ? '' : 's'} not telemetered`;
 
 /** Let every React.lazy tile (mocked chunk) resolve and commit. */
 const settleLazyTiles = async (): Promise<void> => {
@@ -576,9 +594,12 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
     expect(banks.length).toBe(2);
     const [power, solar] = banks as [HTMLElement, HTMLElement];
     expect(power.getAttribute('data-subsystem')).toBe('POWER & BATTERY');
-    expect(power.getAttribute('data-channels')).toBe('eps-bus-v,eps-soc,eps-load-i,eps-batt-t');
-    expect(power.getAttribute('data-points')).toBe('2,2,2,2');
-    expect(power.getAttribute('data-units')).toBe('V,%,A,°C');
+    // NEW-BATTC2: eps-batt-t2 rides the same byIdentity() positional fallback as
+    // eps-batt-t here (the fixture cells are id-less), so both plot members[0].
+    // NEW-IDFIXTURES will give these cells real ids and delete that tail.
+    expect(power.getAttribute('data-channels')).toBe('eps-bus-v,eps-soc,eps-load-i,eps-batt-t,eps-batt-t2');
+    expect(power.getAttribute('data-points')).toBe('2,2,2,2,2');
+    expect(power.getAttribute('data-units')).toBe('V,%,A,°C,°C');
     expect(solar.getAttribute('data-subsystem')).toBe('SOLAR GENERATION');
     expect(solar.getAttribute('data-channels')).toBe('eps-sa-cur-p,eps-sa-cur-s,eps-net-p');
     expect(solar.getAttribute('data-points')).toBe('2,2,2');
@@ -625,7 +646,7 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
     pushHistory([]);
     render(<ConsoleLayout position="SCIENCE" />);
 
-    const bank = tileByLabel('PAYLOAD HEALTH engineering strips');
+    const bank = tileByLabel(stubRegionLabel('PAYLOAD HEALTH', 4));
     expect(bank?.textContent ?? '').toContain('4 CH · NO DOWNLINK');
     expect(bank?.textContent ?? '').toContain('PAYLOAD HEALTH');
     expect(screen.getAllByTestId(/^strip-nodata-/).length).toBe(4);
@@ -641,15 +662,34 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
     const strip = screen.getByTestId('panel-strip') as HTMLElement;
     expect(strip.getAttribute('data-subsystem')).toBe('PAYLOAD HEALTH');
     expect(strip.getAttribute('data-channels')).toBe('sci-bay-temp');
-    const bank = tileByLabel('PAYLOAD HEALTH engineering strips');
-    expect(bank?.getAttribute('aria-label')).toBe('PAYLOAD HEALTH engineering strips');
+    const bank = tileByLabel(stubRegionLabel('PAYLOAD HEALTH', 3));
+    expect(bank?.getAttribute('aria-label')).toBe(stubRegionLabel('PAYLOAD HEALTH', 3));
     expect(bank?.textContent ?? '').not.toContain('NO DOWNLINK');
-    // BUG-1 (D37 ticket, behaviour pinned not fixed): on a MIXED bank the dead
-    // stub section and the live StackedStripPanel are SIBLING landmarks and
-    // ConsoleLayout hands the same `title` to both, so the DOM ends up with
-    // two regions named "<title> engineering strips" (StackedStripPanel builds
-    // its own label from `subsystem`). Same-name sibling landmarks make
-    // getByLabelText ambiguous for every consumer of a mixed console.
+    // K3R-49 (D37 ticket) — DEFECT FIXED, pin rewritten to the new contract.
+    // Previously the dead-stub section and the live StackedStripPanel were
+    // SIBLING landmarks both named "PAYLOAD HEALTH engineering strips", so
+    // getByLabelText / getByRole('region', {name}) was ambiguous for every
+    // consumer of a mixed console and a screen reader could not distinguish the
+    // live bank from the not-telemetered stubs. ConsoleLayout now qualifies the
+    // stub region with its channel count and a not-telemetered qualifier, so the
+    // two names are distinct and the pin asserts THAT.
+    const stubRegion = screen.getByRole('region', {
+      name: stubRegionLabel('PAYLOAD HEALTH', 3),
+    });
+    expect(stubRegion).toBeTruthy();
+    // StackedStripPanel is a React.lazy tile: await its chunk BEFORE querying for
+    // the region it renders, or the live bank is not in the DOM yet.
+    await settleLazyTiles();
+    // The live panel keeps the unqualified name, and it is now UNIQUE on the page.
+    expect(
+      screen.getAllByRole('region', { name: 'PAYLOAD HEALTH engineering strips' })
+    ).toHaveLength(1);
+    // No two regions in this mixed bank share an accessible name.
+    const names = screen
+      .getAllByRole('region')
+      .map((el) => el.getAttribute('aria-label'))
+      .filter((n): n is string => n !== null);
+    expect(new Set(names).size).toBe(names.length);
     expect(screen.getByTestId('strip-nodata-sci-cam-current')).not.toBeNull();
     expect(screen.getByTestId('strip-nodata-sci-data-rate')).not.toBeNull();
     expect(screen.getByTestId('strip-nodata-sci-nadir-error')).not.toBeNull();

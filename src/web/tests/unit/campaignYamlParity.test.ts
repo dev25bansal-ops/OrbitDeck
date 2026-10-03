@@ -50,6 +50,7 @@ function flattenCampaign(doc: Record<string, any>): Record<string, unknown> {
     out[`${p}.inject.fault`] = s.inject?.fault;
     out[`${p}.inject.intensity`] = s.inject?.intensity;
     out[`${p}.inject.onset_s`] = s.inject?.onset_s;
+    out[`${p}.inject.parameters`] = JSON.stringify(s.inject?.parameters ?? {});
     out[`${p}.pass.station`] = s.pass?.station;
     out[`${p}.pass.aos`] = s.pass?.aos;
     out[`${p}.pass.los`] = s.pass?.los;

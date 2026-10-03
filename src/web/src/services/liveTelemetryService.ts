@@ -1,5 +1,3 @@
-import { SatelliteState, SpacecraftModel } from '../types/satellite';
-
 export interface RealStreamStatus {
   source: string;
   isOnline: boolean;
@@ -16,14 +14,6 @@ interface OpssatFrame {
   anomaly: number;
   segment: string;
   train: string;
-}
-
-interface TelemanomChannel {
-  chan_id: string;
-  spacecraft: string;
-  anomaly_sequences: [number, number][];
-  class: string[];
-  num_values: number;
 }
 
 /** One validated sub-satellite fix — the shape physicsEngine writes into the twin. */
@@ -44,6 +34,34 @@ const API_BASE = '/api/telemetry';
  * and negative cache (see the /api/spaceweather failure path in server.ts).
  */
 const UPSTREAM_TIMEOUT_MS = 8_000;
+
+/**
+ * A-05b: how long a successfully-fetched Kp / X-ray value may still be served
+ * once the upstream stops answering. Beyond this the accessor returns null so
+ * the caller falls back to its synthetic/quiet path instead of rendering a
+ * value that is hours old but looks live. The 30 s fetch cadence is unchanged.
+ * NEW-CGD-1 / NEW-LTS-1 (the accessor contract, restated and now enforced by
+ * code): this module has NO change-detection counter. getCachedData() and the
+ * A-05 `cached*Version` fields were deleted after being verified to have zero
+ * callers, and they must not come back. A `version` that moves only when a value
+ * is WRITTEN is not a staleness signal: the expiry test is `Date.now()` against
+ * `cached*SetAtMs`, so a value can go stale while every retained field and every
+ * counter stays put — a consumer keying on `prev.version !== next.version`
+ * concludes "nothing changed" and keeps painting the last live reading past this
+ * TTL. Expiry therefore has exactly one observable per feed — getCachedKp() /
+ * getCachedXray() returning null — produced by kpCacheIsFresh() /
+ * xrayCacheIsFresh(), ONE GATE PER FIELD. Any aggregate snapshot added back must
+ * read through those accessors, never the raw cache fields, and must carry
+ * staleness per field: not one shared counter, and not a combined boolean, since
+ * the old cachedValuesFresh() ANDed the two ages so one expired feed blanked the
+ * healthy field too.
+ * Residual hazard this file cannot close: physicsEngine.ts keeps its OWN
+ * `cachedLiveKp` / `cachedLiveXray` (physicsEngine.ts:198-201, 735-738) and
+ * writes them into state.spaceWeather on every tick with no age attached, so the
+ * last value it captured keeps painting after this TTL. That belongs to the
+ * consumer; it is not a reason to add a counter back here.
+ */
+const CACHED_VALUE_TTL_MS = 10 * 60_000;
 
 // ─── D-09 sibling site: validate untrusted upstream JSON at the boundary ─────
 // physicsEngine.pollLiveExternalFeeds() writes these returns straight into the
@@ -210,61 +228,57 @@ class LiveTelemetryService {
   private lastOrbitFetch = 0;
   private opssatFrameIndex = 0;
   private opssatChannelCache: string[] = [];
-  private telemanomSummaryCache: { channels: string[]; spacecrafts: string[]; totalAnomalySequences: number } | null = null;
   private opssatRowsCache: OpssatFrame[] = [];
   private opssatCacheOffset = 0;
   private opssatCacheTotal = 0;
+  // A-05c: single-flight latch for the OPS-SAT page fetch. See refreshOpssatCache.
+  private opssatRefreshInFlight: Promise<void> | null = null;
   private esaAdbChannels: string[] = [];
   private esaAdbChannelIdx = 0;
   private esaAdbRowOffset = 0;
   private cachedKpValue: number | null = null;
-  private cachedKpVersion = 0;
+  // A-05b: staleness gate. The cached Kp/X-ray values are written into
+  // state.spaceWeather on every 10 Hz tick with no age attached, so an
+  // indefinitely-retained value renders as a live reading long after the
+  // upstream stopped answering. Record when the cache was written and refuse
+  // to serve it past CACHED_VALUE_TTL_MS.
+  private cachedKpSetAtMs = 0;
   private cachedXrayValue: { fluxClass: 'A' | 'B' | 'C' | 'M' | 'X'; fluxMagnitude: number } | null = null;
-  private cachedXrayVersion = 0;
-  // A-05: per-cache version counters so React consumers can detect changes
-  // and re-render. Each successful cache write bumps the version. The combined
-  // top-level version (returned by getCachedData) is the sum of all per-cache
-  // versions — cheap O(1) check for "anything changed".
-  private cachedAggregateVersion = 0;
+  private cachedXraySetAtMs = 0;
 
-  // Sync accessor for cached X-ray flux (Report 2: solar panel glow)
+  /**
+   * A-05b / NEW-LTS-1: the Kp feed's own staleness gate — true while the cached
+   * Kp value is written AND still inside CACHED_VALUE_TTL_MS. One field, one
+   * gate: see the contract on CACHED_VALUE_TTL_MS for why the freshness decision
+   * is per field and why no combined or counter-based form is allowed.
+   */
+  private kpCacheIsFresh(): boolean {
+    return this.cachedKpSetAtMs !== 0 && Date.now() - this.cachedKpSetAtMs < CACHED_VALUE_TTL_MS;
+  }
+
+  /** A-05b / NEW-LTS-1: the X-ray feed's own staleness gate — see kpCacheIsFresh(). */
+  private xrayCacheIsFresh(): boolean {
+    return this.cachedXraySetAtMs !== 0 && Date.now() - this.cachedXraySetAtMs < CACHED_VALUE_TTL_MS;
+  }
+
+  // Sync accessor for cached X-ray flux (Report 2: solar panel glow).
+  // A-05b: returns null once the cached value is older than
+  // CACHED_VALUE_TTL_MS, so a dead upstream stops masquerading as a live
+  // reading. The consumer (physicsEngine) already handles a null.
+  // NEW-LTS-1: the null IS the staleness signal — this module publishes no
+  // version/age counter, so a caller cannot mistake "unchanged" for "fresh".
   public getCachedXray(): { fluxClass: 'A' | 'B' | 'C' | 'M' | 'X'; fluxMagnitude: number } | null {
+    if (!this.xrayCacheIsFresh()) return null;
     return this.cachedXrayValue;
   }
 
   // Sync accessor for the last successfully-fetched Kp value.
   // Report 1 (Kp -> Aurora tint) needs this to avoid an extra fetch every 2s.
+  // A-05b: TTL-gated for the same reason as getCachedXray.
+  // NEW-LTS-1: null on expiry is the only staleness observable — see getCachedXray().
   public getCachedKp(): number | null {
+    if (!this.kpCacheIsFresh()) return null;
     return this.cachedKpValue;
-  }
-
-  /**
-   * A-05: Single cache snapshot accessor. Returns every cached value alongside
-   * a top-level `version` counter (sum of per-cache versions) so React consumers
-   * can do `prev.version !== next.version` to detect changes. Existing callers
-   * (getCachedKp / getCachedXray) are unchanged — they just keep returning the
-   * underlying value without the version field.
-   */
-  public getCachedData(): {
-    kp: { value: number | null; version: number };
-    xray: { value: { fluxClass: 'A' | 'B' | 'C' | 'M' | 'X'; fluxMagnitude: number } | null; version: number };
-    solarWind: { value: null; version: number };
-    f107: { value: null; version: number };
-    tles: { value: null; version: number };
-    version: number;
-  } {
-    return {
-      kp: { value: this.cachedKpValue, version: this.cachedKpVersion },
-      xray: { value: this.cachedXrayValue, version: this.cachedXrayVersion },
-      // solarWind / f107 / tles are not cached on the client today — fetchLiveStreams
-      // proxies the backend's cached payload. Their `version` keys are exposed so
-      // the consumer shape is stable; they remain at 0 until those caches move
-      // client-side (tracked separately).
-      solarWind: { value: null, version: 0 },
-      f107: { value: null, version: 0 },
-      tles: { value: null, version: 0 },
-      version: this.cachedAggregateVersion,
-    };
   }
 
   // 1. Fetch Real-Time Planetary Kp Index from NOAA Space Weather Prediction Center (SWPC)
@@ -272,11 +286,13 @@ class LiveTelemetryService {
     try {
       const now = Date.now();
       // C-2/M-7 fix: return cached value during rate-limit window instead of null (prevents physicsEngine stale)
-      if (now - this.lastKpFetch < 30000) return this.cachedKpValue;
+      // A-05b: the cached value is TTL-gated everywhere, including these early
+      // returns, so a 30 s-gated fetch cannot hand back a 3-hour-old reading.
+      if (now - this.lastKpFetch < 30000) return this.getCachedKp();
       this.lastKpFetch = now;
 
       const res = await fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-      if (!res.ok) return this.cachedKpValue;
+      if (!res.ok) return this.getCachedKp();
       const data = await res.json();
       // B-08: dispatch to a pure helper so both NOAA shapes (string-tuple and
       // object form) are handled. If NOAA ever flips back to the legacy tuple
@@ -284,15 +300,13 @@ class LiveTelemetryService {
       const parsed = parseKpFromNoaa(data);
       if (parsed !== null) {
         this.cachedKpValue = parsed;
-        // A-05: bump version on every successful cache write
-        this.cachedKpVersion++;
-        this.cachedAggregateVersion++;
+        this.cachedKpSetAtMs = Date.now();
         return this.cachedKpValue;
       }
     } catch {
       // Fallback gracefully — NOAA rate limited or offline
     }
-    return this.cachedKpValue;
+    return this.getCachedKp();
   }
 
   // 2. Fetch Real-Time Solar X-Ray Flux from NOAA GOES-18 Primary Satellite Stream
@@ -300,11 +314,12 @@ class LiveTelemetryService {
     try {
       const now = Date.now();
       // C-2/M-7 fix: return cached during rate-limit window (prevents 30s null storm)
-      if (now - this.lastXrayFetch < 30000) return this.cachedXrayValue;
+      // A-05b: TTL-gated — see getCachedKp().
+      if (now - this.lastXrayFetch < 30000) return this.getCachedXray();
       this.lastXrayFetch = now;
 
       const res = await fetch('https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-      if (!res.ok) return this.cachedXrayValue;
+      if (!res.ok) return this.getCachedXray();
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
         const latest: unknown = data[data.length - 1];
@@ -313,14 +328,14 @@ class LiveTelemetryService {
         // `?? 1e-7` tail converted that absence into a reading the spacecraft
         // never had. Reject the row; keep serving the last real cache.
         if (latest === null || typeof latest !== 'object' || Array.isArray(latest)) {
-          return this.cachedXrayValue;
+          return this.getCachedXray();
         }
         const row = latest as Record<string, unknown>;
         // Upstream serves flux as a number or a numeric string; either way it has
         // to end up a positive finite number before it may classify. The old
         // `(raw as number)` cast accepted NaN, Infinity and `{}` alike.
         const val = readFluxWatts(row, 'flux') ?? readFluxWatts(row, 'observed_flux');
-        if (val === null) return this.cachedXrayValue;
+        if (val === null) return this.getCachedXray();
         let fluxClass: 'A' | 'B' | 'C' | 'M' | 'X' = 'B';
         if (val >= 1e-4) fluxClass = 'X';
         else if (val >= 1e-5) fluxClass = 'M';
@@ -328,15 +343,13 @@ class LiveTelemetryService {
         else if (val >= 1e-7) fluxClass = 'B';
         else fluxClass = 'A';
         this.cachedXrayValue = { fluxClass, fluxMagnitude: val };
-        // A-05: bump version on every successful cache write
-        this.cachedXrayVersion++;
-        this.cachedAggregateVersion++;
+        this.cachedXraySetAtMs = Date.now();
         return this.cachedXrayValue;
       }
     } catch {
       // Fallback gracefully — SWPC rate limited
     }
-    return this.cachedXrayValue;
+    return this.getCachedXray();
   }
 
   // 3. Fetch Live Sub-Satellite Coordinates from Real-Time Orbit Tracker (ISS / LEO Proxy)
@@ -368,7 +381,9 @@ class LiveTelemetryService {
     try {
       // Lazy-load channel list + first page of rows from backend
       if (this.opssatChannelCache.length === 0) {
-        const channelsRes = await fetch(`${API_BASE}/opssat/channels`);
+        const channelsRes = await fetch(`${API_BASE}/opssat/channels`, {
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
         if (channelsRes.ok) {
           const data = await channelsRes.json();
           this.opssatChannelCache = data.channels || [];
@@ -404,29 +419,54 @@ class LiveTelemetryService {
   }
 
   private async refreshOpssatCache(): Promise<void> {
-    try {
-      const res = await fetch(`${API_BASE}/opssat?offset=${this.opssatCacheOffset}&limit=200`);
-      if (res.ok) {
-        const data = await res.json();
-        this.opssatRowsCache = data.rows || [];
-        const returned = data.pagination?.returned ?? this.opssatRowsCache.length;
-        const totalRows = data.pagination?.totalRows ?? 0;
-        const reqOffset = data.pagination?.offset ?? this.opssatCacheOffset;
-        // C-3 fix: advance offset by returned count, not by echoing same offset (was `offset || 0` → infinite same-page loop)
-        // Previously: this.opssatCacheOffset = data.pagination?.offset || 0  → always 0 → same 200 rows forever
-        const nextOffset = reqOffset + returned;
-        this.opssatCacheOffset = totalRows > 0 && nextOffset >= totalRows ? 0 : nextOffset;
-        this.opssatCacheTotal = totalRows;
-      }
-    } catch { /* keep stale cache */ }
+    // A-05c: in-flight guard. getNextEsaTelemetryFrame() is driven by a 500 ms
+    // setInterval in RealDataStreamingModal. Without this guard, N ticks can
+    // each observe an empty cache, each fire a fetch, and then all N responses
+    // each advance opssatCacheOffset — advancing the cursor N pages at once and
+    // silently skipping rows. Mirrors the refreshInFlight pattern in
+    // state/telemetryStore.ts.
+    if (this.opssatRefreshInFlight) return this.opssatRefreshInFlight;
+    const pending = (async (): Promise<void> => {
+      try {
+        const res = await fetch(`${API_BASE}/opssat?offset=${this.opssatCacheOffset}&limit=200`, {
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const rows: OpssatFrame[] = Array.isArray(data.rows) ? data.rows : [];
+          const returned = data.pagination?.returned ?? rows.length;
+          const totalRows = data.pagination?.totalRows ?? 0;
+          const reqOffset = data.pagination?.offset ?? this.opssatCacheOffset;
+          // Never let an empty page destroy a good cache: the wedge below is
+          // what made this terminal, and a transient empty page must not be
+          // allowed to blank the stream either.
+          if (rows.length > 0) this.opssatRowsCache = rows;
+          // C-3 fix: advance offset by returned count, not by echoing the same
+          // offset (was `offset || 0` → the same 200 rows forever).
+          const nextOffset = reqOffset + returned;
+          // A-05c CRITICAL: when the backend reports 0 rows returned (the short
+          // final page, or a racing dataset swap), `nextOffset` never reaches
+          // totalRows, so the old `totalRows > 0 && nextOffset >= totalRows ? 0`
+          // check left the offset pinned and every subsequent tick re-requested
+          // the same empty page — 2 req/s forever with zero telemetry and no
+          // error surfaced. A zero-length advance is an unambiguous end-of-data
+          // signal: wrap to the start so the stream cycles.
+          const exhausted = returned === 0 || (totalRows > 0 && nextOffset >= totalRows);
+          this.opssatCacheOffset = exhausted ? 0 : nextOffset;
+          this.opssatCacheTotal = totalRows;
+        }
+      } catch { /* keep stale cache */ }
+    })();
+    this.opssatRefreshInFlight = pending;
+    try { await pending; } finally { this.opssatRefreshInFlight = null; }
   }
 
   // 5. Get Corpus Metadata — real backend dataset status
   public async getCorpusMetadata() {
     try {
       const [datasetsRes, summaryRes] = await Promise.allSettled([
-        fetch(`${API_BASE}/datasets`),
-        fetch(`${API_BASE}/nasa-telemanom/summary`),
+        fetch(`${API_BASE}/datasets`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) }),
+        fetch(`${API_BASE}/nasa-telemanom/summary`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) }),
       ]);
       const datasets = datasetsRes.status === 'fulfilled' && datasetsRes.value.ok
         ? await datasetsRes.value.json() : null;
@@ -470,7 +510,7 @@ class LiveTelemetryService {
   // 7. Real CelesTrak TLEs for fleet satellites
   public async fetchFleetTles(): Promise<FleetTle[] | null> {
     try {
-      const res = await fetch('/api/streams/tles');
+      const res = await fetch('/api/streams/tles', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (!res.ok) return null;
       const data = await res.json();
       return data.satellites || null;
@@ -480,7 +520,7 @@ class LiveTelemetryService {
   // 8. ESA-ADB Mission 1 — catalog of converted telemetry channels
   public async fetchEsaAdbCatalog(): Promise<EsaAdbCatalog | null> {
     try {
-      const res = await fetch(`${API_BASE}/esaadb/catalog`);
+      const res = await fetch(`${API_BASE}/esaadb/catalog`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
@@ -489,7 +529,7 @@ class LiveTelemetryService {
   // 9. ESA-ADB channel frames — paginated real telemetry from converted pickle data
   public async fetchEsaAdbChannel(channel: string, offset = 0, limit = 100): Promise<EsaAdbPage | null> {
     try {
-      const res = await fetch(`${API_BASE}/esaadb/${encodeURIComponent(channel)}?offset=${offset}&limit=${limit}`);
+      const res = await fetch(`${API_BASE}/esaadb/${encodeURIComponent(channel)}?offset=${offset}&limit=${limit}`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
@@ -528,7 +568,7 @@ class LiveTelemetryService {
   // 11. ESA-ADB anomaly labels
   public async fetchEsaAdbLabels(): Promise<{ totalLabels: number; rows: { ID: string; Channel: string; StartTime: string; EndTime: string }[] } | null> {
     try {
-      const res = await fetch(`${API_BASE}/esaadb-labels`);
+      const res = await fetch(`${API_BASE}/esaadb-labels`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
@@ -595,12 +635,18 @@ let presencePromise: Promise<DatasetPresence> | null = null;
 
 export function probeDatasetPresence(): Promise<DatasetPresence> {
   if (!presencePromise) {
+    // A-05d: the memo is only allowed to hold a SUCCESSFUL probe. A server
+    // that is merely restarting at boot answers 503, and the old code cached
+    // that failure for the whole session — the operator was then told to install
+    // a dataset that was already installed, with no path to recovery. Failures
+    // reset the memo so the next caller retries.
+    let settled = false;
     presencePromise = (async (): Promise<DatasetPresence> => {
       const absent: DatasetPresence = {
         opssat: false, telemanom: false, esaadb: false, probed: false, reasons: {},
       };
       try {
-        const res = await fetch('/api/telemetry/datasets');
+        const res = await fetch('/api/telemetry/datasets', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
         if (!res.ok) return absent; // server down / 5xx → probed stays false
         const data = (await res.json()) as {
           opssat?: { available?: boolean; totalRows?: number };
@@ -617,12 +663,18 @@ export function probeDatasetPresence(): Promise<DatasetPresence> {
         if (!absent.opssat) absent.reasons.opssat = DATASET_ABSENT_REASON;
         if (!absent.telemanom) absent.reasons.telemanom = DATASET_ABSENT_REASON;
         if (!absent.esaadb) absent.reasons.esaadb = DATASET_ABSENT_REASON;
+        settled = true; // server answered — this result is cacheable
         return absent;
       } catch {
         return absent; // fetch threw → server unreachable → probed:false
       }
     })();
     presencePromise.catch(() => undefined); // never surface an unhandled rejection
+    // Drop the memo if the probe never reached a verdict (throw or non-ok), so
+    // the next call re-probes rather than pinning a transient outage.
+    void presencePromise.finally(() => {
+      if (!settled) presencePromise = null;
+    }).catch(() => undefined);
   }
   return presencePromise;
 }

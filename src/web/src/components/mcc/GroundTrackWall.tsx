@@ -77,6 +77,9 @@ const VIEW_H = 180;
 const MERIDIANS = [-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150];
 const PARALLELS = [-60, -40, -20, 0, 20, 40, 60];
 
+/** Terminator geometry is re-derived on this many milliseconds, not every frame. */
+const TERMINATOR_BUCKET_MS = 10_000;
+
 function projectPoints(pts: readonly LatLon[]): string {
   return pts
     .map((p) => {
@@ -130,7 +133,12 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
     altitudeKm !== undefined && Number.isFinite(altitudeKm) && altitudeKm > 0
       ? altitudeKm
       : WALL_DEFAULT_ALTITUDE_KM;
-  const stationSet = stations ?? [...GROUND_STATIONS];
+  // K3R-33: `[...GROUND_STATIONS]` allocated a brand-new array on every
+  // render, which gave any memo keyed on the station set a new key every
+  // pass (and so could never hold). GROUND_STATIONS is a module-level
+  // `readonly` registry that nothing mutates — reference it, and memoise so
+  // a caller-supplied prop keeps a stable key too.
+  const stationSet = useMemo(() => stations ?? GROUND_STATIONS, [stations]);
 
   const subSat = subSatPoint(scLat, scLon);
 
@@ -150,7 +158,13 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
     const ss = subSatPoint(scLat, scLon);
     if (!ss) return null;
     const ring = greatCircleFootprintPoints(ss.latDeg, ss.lonDeg, altitude, compact ? 48 : 72);
-    ring.push(ring[0] as LatLon);
+    // K3R-34: `ring[0] as LatLon` ASSERTED a non-empty ring instead of checking
+    // it. On a degenerate ring the push appended `undefined`, projectPoints then
+    // read `undefined.lonDeg`, and the entire wall render threw — the same
+    // crash class K3-25 fixed on the terminator side. A closed polygon needs
+    // three vertices, so anything shorter is not drawable: draw nothing.
+    if (ring.length < 3) return null;
+    ring.push(ring[0]);
     return splitPolylineAtAntimeridian(ring);
   }, [scLat, scLon, altitude, compact]);
 
@@ -167,15 +181,46 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
 
   // W54: day/night terminator, re-derived on 10-second windows so a 10 Hz
   // nowMs prop does not rebuild the great-circle every tick.
+  // K3R-32: the bucket was computed INSIDE the dependency array, so the same
+  // expression ran twice per render — and when `nowMs` was omitted it called
+  // Date.now() during render, a value that differs on every tick, re-arming
+  // the memo each pass. That defeated the 10-second window this comment
+  // promises and made the dependency list impure. Hoist the bucket to a
+  // value computed once per render: the dependency is now pure, and still
+  // only moves on the 10 s boundary.
+  const terminatorBucketMs =
+    Math.floor((nowMs ?? Date.now()) / TERMINATOR_BUCKET_MS) * TERMINATOR_BUCKET_MS;
   const terminatorSegments = useMemo(
-    () => splitPolylineAtAntimeridian(terminatorPointsDeg(Math.floor((nowMs ?? Date.now()) / 10000) * 10000)),
-    [Math.floor((nowMs ?? Date.now()) / 10000)]
+    () => splitPolylineAtAntimeridian(terminatorPointsDeg(terminatorBucketMs)),
+    [terminatorBucketMs],
   );
 
   const footprintRadiusDeg = subSat ? footprintCentralAngleDeg(altitude) : 0;
 
   const labelSize = compact ? 3.4 : 4.6;
   const hasTrack = trackSegments.length > 0;
+
+  // K3R-33: station lighting is one haversine + one projection per station,
+  // and it ran inline inside the JSX map — i.e. for the whole registry on
+  // EVERY render, including renders that changed nothing but the Kp badge.
+  // Memoised on the primitives it actually reads. `subSat` is a fresh object
+  // literal per render, so the memo calls subSatPoint itself rather than
+  // taking that object as a dependency.
+  const stationMarkers = useMemo(() => {
+    const ss = subSatPoint(scLat, scLon);
+    return stationSet.map((st) => {
+      const { x, y } = lonLatToXY(st.lonDeg, st.latDeg, VIEW_W, VIEW_H);
+      const lit = ss !== null && isWithinFootprint({ latDeg: st.latDeg, lonDeg: st.lonDeg }, ss, altitude);
+      return {
+        id: st.id,
+        shortCode: st.shortCode,
+        x,
+        y,
+        lit,
+        color: lit ? 'var(--color-mcc-nominal)' : 'var(--color-mcc-dim)',
+      };
+    });
+  }, [stationSet, scLat, scLon, altitude, labelSize]);
 
   // C09 — Kp storm-watch overlay state (pure math, memoised on the reading).
   const kpInfo = useMemo(
@@ -209,10 +254,13 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
         </div>
       )}
 
+      {/* role="group", NOT role="img": an image role collapses the whole
+          situation wall to one label and drops every station marker, the
+          track, the footprint and the terminator from the a11y tree. */}
       <svg
         viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
         className="w-full flex-1"
-        role="img"
+        role="group"
         aria-label="Mission-control ground track wall"
         preserveAspectRatio="xMidYMid meet"
       >
@@ -348,32 +396,35 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
           />
         ))}
 
-        {/* Ground-station markers: triangle + callsign, green inside footprint */}
-        {stationSet.map((st) => {
-          const { x, y } = lonLatToXY(st.lonDeg, st.latDeg, VIEW_W, VIEW_H);
-          const lit = subSat !== null && isWithinFootprint({ latDeg: st.latDeg, lonDeg: st.lonDeg }, subSat, altitude);
-          const color = lit ? 'var(--color-mcc-nominal)' : 'var(--color-mcc-dim)';
-          return (
-            <g key={st.id} data-testid={`station-${st.id}`} data-visible={lit ? '1' : '0'}>
-              <polygon
-                points={`${x.toFixed(1)},${(y - 3).toFixed(1)} ${(x - 2.6).toFixed(1)},${(y + 2).toFixed(1)} ${(x + 2.6).toFixed(1)},${(y + 2).toFixed(1)}`}
-                fill={lit ? 'var(--color-mcc-nominal)' : 'none'}
-                fillOpacity={0.25}
-                stroke={color}
-                strokeWidth={0.6}
-              />
-              <text
-                x={x + 4}
-                y={y + 1.6}
-                fontSize={labelSize}
-                fontFamily="ui-monospace, monospace"
-                fill={color}
-              >
-                {st.shortCode}
-              </text>
-            </g>
-          );
-        })}
+        {/* Ground-station markers: triangle + callsign, green inside footprint.
+            A11y: in-view is a colour-only cue, so every marker is named with a
+            role="img" + label that says IN VIEW / OUT OF VIEW in words. */}
+        {stationMarkers.map((st) => (
+          <g
+            key={st.id}
+            data-testid={`station-${st.id}`}
+            data-visible={st.lit ? '1' : '0'}
+            role="img"
+            aria-label={`${st.shortCode} station ${st.lit ? 'in view' : 'out of view'}`}
+          >
+            <polygon
+              points={`${st.x.toFixed(1)},${(st.y - 3).toFixed(1)} ${(st.x - 2.6).toFixed(1)},${(st.y + 2).toFixed(1)} ${(st.x + 2.6).toFixed(1)},${(st.y + 2).toFixed(1)}`}
+              fill={st.lit ? 'var(--color-mcc-nominal)' : 'none'}
+              fillOpacity={0.25}
+              stroke={st.color}
+              strokeWidth={0.6}
+            />
+            <text
+              x={st.x + 4}
+              y={st.y + 1.6}
+              fontSize={labelSize}
+              fontFamily="ui-monospace, monospace"
+              fill={st.color}
+            >
+              {st.shortCode}
+            </text>
+          </g>
+        ))}
 
         {/* Sub-satellite crosshair marker */}
         {subSat &&
@@ -414,9 +465,12 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
             kpInfo.stale || kpInfo.noData
               ? 'border-mcc-line bg-mcc-panel/85 text-mcc-dim'
               : kpInfo.band === 'SEVERE' || kpInfo.band === 'STORM'
-                ? 'border-mcc-crit/60 bg-mcc-panel/85 text-mcc-crit'
+                // C09 fix: mcc-crit / mcc-warn were never declared in the @theme
+                // token layer, so Tailwind emitted no class and the badge lost
+                // ALL colour in exactly the storm bands it exists to signal.
+                ? 'border-mcc-critical/60 bg-mcc-panel/85 text-mcc-critical'
                 : kpInfo.band === 'UNSETTLED'
-                  ? 'border-mcc-warn/60 bg-mcc-panel/85 text-mcc-warn'
+                  ? 'border-mcc-caution/60 bg-mcc-panel/85 text-mcc-caution'
                   : 'border-mcc-line bg-mcc-panel/85 text-mcc-nominal'
           } ${compact ? '' : 'text-[10px]'}`}
         >

@@ -40,6 +40,8 @@ import {
 } from './alarmLogic';
 import { buildAnnouncement, type AlarmAnnouncement } from './alarmAnnounce';
 import { SeverityChip } from '../ui/SeverityChip';
+import { getRoomRole, isRoomConnected } from '../../services/socketService';
+import { consoleAccess } from './commandConsoleLogic';
 
 export interface MasterAlarmPanelProps {
   /** Optional wrapper classes (sizing/placement is the integrator's call). */
@@ -98,8 +100,14 @@ const AlarmRow: React.FC<{
   onAck: (id: string) => void;
 }> = ({ alarm, epochMs, onAck }) => (
   <li className="flex items-center gap-2 px-2 py-1 rounded border border-mcc-line bg-mcc-panel2 text-[10px] font-mono">
-    <span className="text-mcc-info tabular-nums shrink-0">
-      {epochMs === null ? 'T+00:00:00' : formatAlarmTPlus(alarm, epochMs)}
+    <span
+      className="text-mcc-info tabular-nums shrink-0"
+      title={epochMs === null ? 'No mission epoch — elapsed time unknown' : undefined}
+    >
+      {/* Honesty (same rule as AlarmHistoryModal): with no epoch there is no
+          T+ value to print. The old literal 'T+00:00:00' FABRICATED a
+          zero-met readout; the alarm's own timestamp is unknown instead. */}
+      {epochMs === null ? '—' : formatAlarmTPlus(alarm, epochMs)}
     </span>
     <SeverityChip severity={alarm.severity} />
     <span className="text-mcc-dim uppercase shrink-0">[{alarm.subsystem}]</span>
@@ -200,6 +208,18 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
       prevPanelRef.current = panel;
       return;
     }
+    // FORGET alarms that are no longer live. The engine reuses STABLE alarm ids
+    // across clear cycles (physicsEngine.ts:944 'adcs_rw2_critical', :988, :1010,
+    // :1034), so a set that only ever `add`s remembers a fault that was cleared
+    // and re-injected — the lamp flashes but the bell NEVER rings again for the
+    // rest of the session. Prune on BOTH signals: an explicit `cleared` flag
+    // (a single alarm acknowledged/cleared) and absence from the list (the
+    // whole-list wipe in `clearAllFaults`).
+    const liveAlarmIds = new Set(alarms.filter((a) => !a.cleared).map((a) => a.id));
+    for (const id of announcedRef.current) {
+      if (!liveAlarmIds.has(id)) announcedRef.current.delete(id);
+    }
+
     const newlyRaised = alarms.filter(
       (a) => !a.cleared && !a.acknowledged && !announcedRef.current.has(a.id),
     );
@@ -214,30 +234,90 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
     if (msg) setAnnouncement(msg);
   }, [alarms, panel]);
 
-  /** Alarms minus the ones this panel has already fired acks for. */
+  /**
+   * Seat authority for acknowledging alarms.
+   *
+   * Ack is a MUTATION of the spacecraft's alarm state, but it was reachable
+   * from any seat: an OBSERVER could open a master-alarm window and press ACK,
+   * dropping the alarm on their LOCAL twin while the host's twin still carried
+   * it — so the two consoles in the same room now disagree about the state of
+   * the spacecraft. The command path already gates on `consoleAccess`; reuse
+   * that single policy rather than inventing a second one.
+   */
+  const [ackRefusal, setAckRefusal] = useState<string | null>(null);
+  const permitAck = useCallback((): boolean => {
+    const access = consoleAccess(getRoomRole(), isRoomConnected());
+    if (access.canUplink) {
+      setAckRefusal(null);
+      return true;
+    }
+    setAckRefusal(`Acknowledge not permitted for this seat (${access.label}).`);
+    return false;
+  }, []);
+
+  /**
+   * Ack targets come from the SAME `alarms` list the panel renders from.
+   *
+   * The pre-fix version called `twinStore.getSnapshot().alarms` here while the
+   * visible list came from the `useTwinAlarms()` subscription. Those are two
+   * different reads of the same store: a window mounted before the last snapshot
+   * arrived (or one whose subscription had not yet flushed) rendered the old
+   * board while its ACK button targeted the new one, so the operator could
+   * acknowledge an alarm that was not on the screen they were looking at, and
+   * the "next ACK" order could silently disagree with the visible order.
+   * Reusing the rendered list makes render and action provably consistent.
+   */
   const ackCandidates = useCallback(
-    () => twinStore.getSnapshot().alarms.filter((a) => !pendingAckRef.current.has(a.id)),
-    [],
+    () => alarms.filter((a) => !pendingAckRef.current.has(a.id)),
+    [alarms],
   );
 
   const ackOne = useCallback(() => {
+    if (!permitAck()) return;
     const target = nextAckTarget(ackCandidates());
     if (!target) return;
     pendingAckRef.current.add(target.id);
     twinStore.acknowledgeAlarm(target.id);
-  }, [ackCandidates]);
+  }, [ackCandidates, permitAck]);
 
   const ackId = useCallback((id: string) => {
+    if (!permitAck()) return;
     if (pendingAckRef.current.has(id)) return; // double-click guard
     pendingAckRef.current.add(id);
     twinStore.acknowledgeAlarm(id);
-  }, []);
+  }, [permitAck]);
 
   const ackAll = useCallback(() => {
+    if (!permitAck()) return;
     const ids = allAckTargets(ackCandidates());
     for (const id of ids) pendingAckRef.current.add(id);
     for (const id of ids) twinStore.acknowledgeAlarm(id);
-  }, [ackCandidates]);
+  }, [ackCandidates, permitAck]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key.toLowerCase() !== 'a' || !event.ctrlKey || !event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      // Any element that legitimately consumes a keystroke excludes the shortcut.
+      // The pre-fix guard listed INPUT and TEXTAREA but not SELECT, so while focus
+      // sat in a <select> the Ctrl+Alt+A still silenced the whole board — an
+      // acknowledgement the operator could not see happen and could not undo.
+      // windowUiMath.keymapFor makes the same omission (K3-61); this is the
+      // panel-local copy of the rule.
+      if (
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      event.preventDefault();
+      ackAll();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ackAll]);
 
   const hasUnacked = panel.masterLampState === 'FLASH';
 
@@ -332,11 +412,27 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         </button>
       </div>
 
+      {/* A refused acknowledge must be VISIBLE. Silently dropping the click
+          leaves the operator believing the alarm was cleared. */}
+      {ackRefusal && (
+        <p
+          data-testid="ack-status"
+          role="status"
+          className="px-2 py-1 text-[10px] tracking-wider text-mcc-caution border border-mcc-caution/50 bg-mcc-caution/10 rounded"
+        >
+          {ackRefusal}
+        </p>
+      )}
+
       {/* Scrolling alarm list — newest on top (A04 m6: a polite live log) */}
       <div
         data-testid="alarm-list"
         role="log"
         aria-live="polite"
+        // A scrollable region must be reachable by keyboard. Without tabIndex the
+        // alarm log can only be scrolled with a pointer, so a keyboard-only
+        // operator cannot review the alarms they are being shown.
+        tabIndex={0}
         className="max-h-44 overflow-y-auto rounded border border-mcc-line bg-mcc-void p-1"
         aria-label="Active alarm list"
       >

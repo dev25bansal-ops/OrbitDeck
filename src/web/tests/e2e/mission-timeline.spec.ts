@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 
 // A15/D01: docked MissionTimeline spec — canvas-free via ?view=mcc (the strip
 // docks along the bottom of the DOCKED grid; WindowManagerShell opens it via

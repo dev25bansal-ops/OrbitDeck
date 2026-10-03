@@ -21,6 +21,8 @@
 
 import {
   MAX_FEATURES,
+  assertInferenceInput,
+  buildProbeRows,
   resolveLabelDomain,
   type WorkerBatchItemResult,
   type WorkerOutputTensor,
@@ -71,6 +73,9 @@ const sessions = new Map<string, Promise<LoadedSession>>();
  */
 async function createSession(modelUrl: string): Promise<LoadedSession> {
   const ort = await getOrt();
+  // Worker-side trust gate: the main thread only builds URLs from a hardcoded
+  // map, but this is a separate boundary. Refuse anything else before ORT sees it.
+  assertInferenceInput(modelUrl, new Float32Array(MAX_FEATURES));
   const session = await ort.InferenceSession.create(modelUrl, {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
@@ -79,20 +84,29 @@ async function createSession(modelUrl: string): Promise<LoadedSession> {
   let labelDomain: WorkerSessionInfo['labelDomain'] = 'unknown';
   let hasScoreSamples = false;
   try {
-    const rows = [new Array(MAX_FEATURES).fill(0), new Array(MAX_FEATURES).fill(10)];
-    const data = new Float32Array(rows.flat());
-    const input = new ort.Tensor('float32', data, [rows.length, MAX_FEATURES]);
+    // The probe must go through the SAME 18-real + 8-zero-pad contract as
+    // production. Filling all 26 dims with 10 pushed 10s into the eight padding
+    // dimensions — a distribution shift the model never saw in training.
+    const data = buildProbeRows();
+    const input = new ort.Tensor('float32', data, [2, MAX_FEATURES]);
     const outputs = await session.run({ input });
     const recs = outputs as Record<string, { data: ArrayLike<number> | BigInt64Array }>;
-    const labelTensor = recs.label ?? Object.values(recs)[0];
+    const labelTensor = recs.label;
     const labels: number[] = [];
     if (labelTensor) {
       for (let i = 0; i < labelTensor.data.length; i++) labels.push(Number(labelTensor.data[i]));
     }
     labelDomain = resolveLabelDomain(labels);
     hasScoreSamples = Object.prototype.hasOwnProperty.call(outputs, 'score_samples');
-  } catch {
-    // probe failure → domain stays 'unknown' → legacy -1 semantics at inference
+  } catch (probeErr) {
+    // WEB-B17 (a) honesty fix: the old code swallowed the probe throw, left
+    // labelDomain 'unknown', and STILL returned a cached session — the service
+    // then reported mode 'onnx-isolation-forest', loaded: true, so the operator
+    // badge read "live" while the label domain was a guess. Propagate instead:
+    // a failed probe must not produce a session the main thread will advertise.
+    throw new Error(
+      `label-domain probe failed for ${modelUrl}: ${probeErr instanceof Error ? probeErr.message : String(probeErr)}`,
+    );
   }
 
   return { ort, session, info: { modelUrl, labelDomain, hasScoreSamples } };
@@ -119,8 +133,12 @@ function plainOutputs(raw: Record<string, any>): Record<string, OutputTensor> {
 }
 
 /** One inference against a cached session. */
-async function runOne(ort: any, session: any, features: Float32Array): Promise<Record<string, OutputTensor>> {
-  const input = new ort.Tensor('float32', features, [1, features.length]);
+async function runOne(ort: any, session: any, modelUrl: string, features: Float32Array): Promise<Record<string, OutputTensor>> {
+  // A short/long vector is a shape error against the graph's [None, 26] input.
+  // Building the tensor from `features.length` instead of MAX_FEATURES let a
+  // 3-element vector through to a model that expects 26.
+  assertInferenceInput(modelUrl, features);
+  const input = new ort.Tensor('float32', features, [1, MAX_FEATURES]);
   const raw = await session.run({ input });
   return plainOutputs(raw as Record<string, any>);
 }
@@ -134,7 +152,7 @@ async function runBatch(batch: Array<{ modelUrl: string; features: Float32Array 
   return Promise.all(batch.map(async (item): Promise<WorkerBatchItemResult> => {
     try {
       const { ort, session } = await getSession(item.modelUrl);
-      return { ok: true, outputs: await runOne(ort, session, item.features) };
+      return { ok: true, outputs: await runOne(ort, session, item.modelUrl, item.features) };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) };
     }
@@ -153,7 +171,7 @@ async function handleRequest(req: WorkerProtocolRequest): Promise<WorkerProtocol
     }
     if (req.type === 'run') {
       const { ort, session } = await getSession(req.modelUrl);
-      const outputs = await runOne(ort, session, req.features);
+      const outputs = await runOne(ort, session, req.modelUrl, req.features);
       return { type: 'result', id, outputs };
     }
     // req.type === 'batch'

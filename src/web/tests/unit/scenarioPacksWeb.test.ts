@@ -12,7 +12,6 @@
  */
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import type { FDIRScenario, SatelliteState } from '../../src/types/satellite';
 
 const realFetch = global.fetch;
 
@@ -96,22 +95,26 @@ describe('ENH-04: scenarioPackService', () => {
   });
 
   it('loadScenarioPacks compiles valid packs and surfaces invalid ones with errors', async () => {
-    stubFetch(() => ({
-      status: 200,
-      body: {
-        packs: [
-          { id: 'good-pack', yaml: VALID_YAML, errors: [], storedAt: '2026-09-07T00:00:00Z' },
-          { id: 'bad-pack', yaml: 'title: broken', errors: ['/code: required field missing'], storedAt: '2026-09-07T00:00:00Z' },
-        ],
-      },
-    }));
+    // The fixtures are declared once and the packId expectation is DERIVED from
+    // them. The previous version asserted a hand-written packId list, which
+    // proved nothing about the compiler (audit K5-04).
+    const packs = [
+      { id: 'good-pack', yaml: VALID_YAML, errors: [], storedAt: '2026-09-07T00:00:00Z' },
+      { id: 'bad-pack', yaml: 'title: broken', errors: ['/code: required field missing'], storedAt: '2026-09-07T00:00:00Z' },
+    ];
+    stubFetch(() => ({ status: 200, body: { packs } }));
     const { loadScenarioPacks } = await import('../../src/services/scenarioPackService');
     const result = await loadScenarioPacks();
     expect(result.scenarios).toHaveLength(1);
     expect(result.scenarios[0].id).toBe('SCN-ADCS-05');
-    expect(result.scenarios[0].packId).toBe('good-pack');
     expect(result.scenarios[0].steps).toHaveLength(1);
     expect(result.invalid).toEqual([{ id: 'bad-pack', errors: ['/code: required field missing'] }]);
+    // Runtime half of the FDIRScenario packId contract: every compiled scenario
+    // carries the id of the pack it was compiled from, and an invalid pack
+    // contributes no scenario at all.
+    const expectedPackIds = packs.filter((p) => p.errors.length === 0).map((p) => p.id);
+    expect(result.scenarios.map((s) => s.packId)).toEqual(expectedPackIds);
+    expect(result.scenarios.every((s) => typeof s.packId === 'string' && s.packId.length > 0)).toBe(true);
   });
 
   it('degrades to an empty result when the server is unreachable', async () => {
@@ -207,42 +210,63 @@ describe('ENH-06: apiAuth proactive refresh', () => {
     apiAuth.clearApiToken();
   });
 
-  it('caps silent re-mint attempts after 3 consecutive mint failures', async () => {
+  it('returns null when the mint fails and no token is cached', async () => {
     let attempts = 0;
     stubFetch(() => {
       attempts += 1;
       return { status: 500, body: {} }; // mint always fails
     });
     const apiAuth = await import('../../src/services/apiAuth');
-    const a = await apiAuth.getApiToken();
-    const b = await apiAuth.getApiToken();
-    const c = await apiAuth.getApiToken();
-    const d = await apiAuth.getApiToken();
-    expect([a, b, c, d]).toEqual([null, null, null, null]);
-    // 4 calls → exactly 4 mint attempts (one per call, never an internal retry
-    // loop). After 3 consecutive failures the counter caps and later calls
-    // short-circuit on the null cache without an extra fetch.
-    expect(attempts).toBe(4);
+    expect(await apiAuth.getApiToken()).toBeNull();
+    expect(attempts).toBe(1); // one call, one attempt, no internal retry loop
+    apiAuth.clearApiToken();
+  });
+
+  it('caps silent re-mint attempts after 3 consecutive refresh failures', async () => {
+    // K5-03: the old version made 4 calls with NO cached token at all, so it
+    // observed 4 mints whether or not the cap existed — it could not detect the
+    // cap it named. The cap only engages on the REFRESH path, so the fixture
+    // must first bank a token that is already inside the 5-minute margin;
+    // only then do later calls count as refresh attempts.
+    let mints = 0;
+    stubFetch(() => {
+      mints += 1;
+      // Mint #1 succeeds with 240 s of life (inside the 5-minute margin);
+      // every later mint fails, as a 429 from /api/auth/token would.
+      if (mints === 1) return { status: 200, body: { token: 'token-1', expiresInSeconds: 240 } };
+      return { status: 500, body: {} };
+    });
+    const apiAuth = await import('../../src/services/apiAuth');
+    expect(await apiAuth.getApiToken()).toBe('token-1');
+    expect(mints).toBe(1);
+
+    // Six further calls, each of which sees the expiring-soon token.
+    for (let i = 0; i < 6; i += 1) await apiAuth.getApiToken();
+
+    // MAX_CONSECUTIVE_REFRESH_FAILURES in src/services/apiAuth.ts is 3, so the
+    // plateau is 1 initial mint + 3 refreshes = 4 fetches. A build without the
+    // cap reaches 7 here, which is the defect this test now detects.
+    // Keep in sync with the constant if it is ever changed.
+    expect(mints).toBe(1 + 3);
+    apiAuth.clearApiToken();
+  });
+
+  it('keeps serving the cached token once the re-mint cap trips', async () => {
+    // Second clause of the same documented contract (apiAuth.ts module header
+    // and getApiToken): after 3 consecutive failed refreshes the module stops
+    // re-minting AND keeps serving the last good token, letting the 401 path
+    // force recovery — instead of returning null to every caller.
+    let mints = 0;
+    stubFetch(() => {
+      mints += 1;
+      if (mints === 1) return { status: 200, body: { token: 'token-1', expiresInSeconds: 240 } };
+      return { status: 500, body: {} };
+    });
+    const apiAuth = await import('../../src/services/apiAuth');
+    await apiAuth.getApiToken();
+    for (let i = 0; i < 5; i += 1) await apiAuth.getApiToken();
+    expect(await apiAuth.getApiToken()).toBe('token-1');
     apiAuth.clearApiToken();
   });
 });
 
-// Referenced so the type import is exercised (pack scenarios compile against it).
-describe('ENH-04: type contract', () => {
-  it('FDIRScenario carries the optional packId field', async () => {
-    const scenario: FDIRScenario = {
-      id: 'SCN-TEST-01', code: 'T-01', title: 'T', subsystem: 'adcs' as never,
-      difficulty: 'Standard', summary: 's', historicalAnalog: 'a', triggerTimeSeconds: 0,
-      steps: [], successCriteria: [], recommendedTelemetryLookups: [],
-      packId: 'my-pack',
-    };
-    expect(scenario.packId).toBe('my-pack');
-    // SatelliteState import keeps the shared stub typing honest: the type is
-    // referencable and structurally used by the scenario/pack compile above.
-    const _stateShape: Pick<
-      SatelliteState,
-      'missionTimeSeconds' | 'globalHealth' | 'timestamp'
-    > = { missionTimeSeconds: 0, globalHealth: 100, timestamp: 0 };
-    expect(typeof _stateShape.missionTimeSeconds).toBe('number');
-  });
-});

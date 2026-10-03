@@ -205,13 +205,19 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
 
   return (
     <>
-      {showVectors && (
-        <group name="OrbitalVectors">
-          <primitive object={arrowHelpers.sunArrow} />
-          <primitive object={arrowHelpers.nadirArrow} />
-          <primitive object={arrowHelpers.velArrow} />
-        </group>
-      )}
+      {/* Guidance trio: mounted UNCONDITIONALLY and gated by `visible`,
+          which is what the MOUNT CONTRACT above claims. `!!` is kept
+          deliberately: three's renderer skips an object only on a strict
+          `visible === false`, so an undefined prop must coerce to false or
+          the arrows would render when the toggle is off. setDirection /
+          setLength run every frame regardless (see useFrame above), so the
+          arrows are already posed correctly on the frame they appear, and
+          toggling costs a boolean write instead of 3 unmount/mount cycles. */}
+      <group name="OrbitalVectors" visible={!!showVectors}>
+        <primitive object={arrowHelpers.sunArrow} />
+        <primitive object={arrowHelpers.nadirArrow} />
+        <primitive object={arrowHelpers.velArrow} />
+      </group>
       {/* 9. BODY-FRAME AXES INDICATOR (X red, Y green, Z blue) */}
       <group name="BodyAxes">
         <primitive object={bodyAxes.x} />

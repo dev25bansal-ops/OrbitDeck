@@ -124,6 +124,16 @@ const SegmentGlyph: React.FC<{
     e.stopPropagation();
     onPick(seg);
   };
+  // A11y: a glyph that seeks on click must also be focusable and operable
+  // from the keyboard. Enter/Space mirror the click exactly; stopPropagation
+  // keeps the axis handler from double-seeking (same rule as pick()).
+  const keyPick = (e: React.KeyboardEvent): void => {
+    if (!seekEnabled) return;
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    e.preventDefault(); // Space would otherwise scroll the strip
+    e.stopPropagation();
+    onPick(seg);
+  };
 
   if (seg.endS === null) {
     // Point event: milestone dot / hold diamond.
@@ -138,6 +148,10 @@ const SegmentGlyph: React.FC<{
         stroke="var(--color-mcc-void)"
         strokeWidth={1}
         className={seekEnabled ? 'cursor-help' : undefined}
+        role={seekEnabled ? 'button' : undefined}
+        tabIndex={seekEnabled ? 0 : undefined}
+        aria-label={seekEnabled ? tooltip : undefined}
+        onKeyDown={keyPick}
         onClick={pick}
       >
         <title>{tooltip}</title>
@@ -151,6 +165,10 @@ const SegmentGlyph: React.FC<{
         stroke="var(--color-mcc-void)"
         strokeWidth={1}
         className={seekEnabled ? 'cursor-help' : undefined}
+        role={seekEnabled ? 'button' : undefined}
+        tabIndex={seekEnabled ? 0 : undefined}
+        aria-label={seekEnabled ? tooltip : undefined}
+        onKeyDown={keyPick}
         onClick={pick}
       >
         <title>{tooltip}</title>
@@ -162,7 +180,14 @@ const SegmentGlyph: React.FC<{
   const w = Math.max(2, x2 - x1);
   const h = seg.kind === 'scenario' ? 14 : 10;
   return (
-    <g className={seekEnabled ? 'cursor-help' : undefined} onClick={pick}>
+    <g
+      className={seekEnabled ? 'cursor-help' : undefined}
+      role={seekEnabled ? 'button' : undefined}
+      tabIndex={seekEnabled ? 0 : undefined}
+      aria-label={seekEnabled ? tooltip : undefined}
+      onKeyDown={keyPick}
+      onClick={pick}
+    >
       <rect
         x={x1}
         y={y - h / 2}
@@ -223,10 +248,23 @@ const HoldMarkerGlyph: React.FC<{
     e.stopPropagation(); // own the click — no double-seek from the axis handler
     onPick(marker);
   };
+  // A11y: the RELEASED/PENDING state and the seek itself must be reachable
+  // without a mouse — Enter/Space parity with the click path above.
+  const keyPick = (e: React.KeyboardEvent): void => {
+    if (!seekEnabled) return;
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    e.preventDefault();
+    e.stopPropagation();
+    onPick(marker);
+  };
   return (
     <g
       data-testid={`timeline-hold-${marker.id}`}
       className={seekEnabled ? 'cursor-help' : undefined}
+      role={seekEnabled ? 'button' : undefined}
+      tabIndex={seekEnabled ? 0 : undefined}
+      aria-label={seekEnabled ? tooltip : undefined}
+      onKeyDown={keyPick}
       onClick={pick}
     >
       <rect
@@ -444,6 +482,42 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     seekTo(xToTime(x, eff.min, eff.max, plotW));
   };
 
+  // A11y: keyboard parity for click-to-seek. The axis is ONE tab stop holding a
+  // cursor — seeded at NOW (mid-window on a cold clock), stepped by ←/→, with
+  // Shift widening the step and Home/End snapping to the window edges. It calls
+  // the SAME seekTo() the click path uses; the mouse path is untouched.
+  const keyCursorS = useRef<number | null>(null);
+  const onSvgKeyDown = (e: React.KeyboardEvent<SVGSVGElement>): void => {
+    if (!seekOn) return; // MINOR-6: display-only tiles capture nothing.
+    if (e.target !== e.currentTarget) return; // a focused glyph owns its keys
+    const span = Math.max(1, eff.max - eff.min);
+    const step = e.shiftKey ? span / 10 : span / 60;
+    const seed =
+      keyCursorS.current ??
+      (nowS !== null && nowS >= eff.min && nowS <= eff.max ? nowS : (eff.min + eff.max) / 2);
+    const clamp = (t: number): number => Math.min(eff.max, Math.max(eff.min, t));
+    let cursor: number;
+    switch (e.key) {
+      case 'ArrowRight':
+        cursor = clamp(seed + step);
+        break;
+      case 'ArrowLeft':
+        cursor = clamp(seed - step);
+        break;
+      case 'Home':
+        cursor = eff.min;
+        break;
+      case 'End':
+        cursor = eff.max;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault(); // arrows would scroll the lane area
+    keyCursorS.current = cursor;
+    seekTo(cursor);
+  };
+
   const btnCls =
     'px-1.5 py-0.5 rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel text-[9px] font-bold tracking-widest transition-colors';
 
@@ -531,14 +605,19 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
           never stretches) — when the docked box is shorter than the lane
           stack, scroll the lane area instead of silently clipping lanes. */}
       <div ref={wrapRef} className="flex-1 min-h-0 overflow-y-auto">
+        {/* role="group", NOT role="img": an image role collapses this whole
+            subtree to a single label and removes every milestone, pass, hold
+            and tick label from the accessibility tree. */}
         <svg
           data-testid="timeline-svg"
           width={widthPx}
           height={svgH}
           viewBox={`0 0 ${widthPx} ${svgH}`}
-          role="img"
+          role="group"
           aria-label="Mission Gantt on one shared T axis"
+          tabIndex={seekOn ? 0 : undefined}
           className={seekOn ? 'cursor-help' : undefined}
+          onKeyDown={onSvgKeyDown}
           onClick={onSvgClick}
         >
           <defs>
@@ -636,9 +715,13 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
               ))}
           </g>
 
-          {/* segments (clipped to the plot column) */}
+          {/* segments (clipped to the plot column). HOLD_POINT milestones also
+              arrive here as kind:'hold' points from buildTimeline, but
+              HoldMarkerGlyph above already drew the SAME diamond with its
+              RELEASED (dimmed) treatment — a second full-opacity amber diamond
+              here overdrew it, so "released" never read as released. */}
           <g clipPath={`url(#${clipId})`}>
-            {visible.map((s) => (
+            {visible.filter((s) => s.kind !== 'hold').map((s) => (
               <SegmentGlyph
                 key={s.id}
                 seg={s}

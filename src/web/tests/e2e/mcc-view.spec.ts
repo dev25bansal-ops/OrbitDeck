@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 
 // A15/D01: MCC deep-link view spec — canvas-free via ?view=mcc (ENH-02 pattern,
 // same rationale as fdir.spec.ts: software-GL runners stall the shared main

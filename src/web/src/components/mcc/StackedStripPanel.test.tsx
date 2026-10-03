@@ -59,6 +59,9 @@ vi.mock('./StripChart', () => ({
 
 const BASE_CLASS = 'bg-mcc-void border border-mcc-line rounded-md p-2 flex flex-col gap-2';
 
+/** The panel's empty-bank row text (StackedStripPanel.tsx:59). */
+const EMPTY_STATE = 'NO CHANNELS DOCKED';
+
 const RANGE: StripRange = { min: 0, max: 30 };
 const LIMITS: StripLimits = { warnHigh: 26, redlineHigh: 28 };
 const SAMPLES: StripSample[] = [
@@ -133,6 +136,27 @@ describe('panel shell + header', () => {
   it('treats an explicit undefined windowS as "use the default"', () => {
     render(<StackedStripPanel subsystem="EPS" channels={EPS_CHANNELS} windowS={undefined} />);
     expect(countLine()).toBe('2 CH · 60s LAP');
+  });
+
+  it('header LAP is the window EVERY chart runs, not only the first (W67)', () => {
+    // The invariant that makes the single "{windowS}s LAP" figure honest. A bank
+    // with no per-channel override is the ONLY shape any shipped caller builds
+    // (ConsoleLayout.tsx:154-162 + :191, panelSampling.ts:107-115 via
+    // panelRegistry.ts:253), so in that bank every chart must sweep at the figure
+    // the header prints — not just charts[0], which is all the test above checks.
+    // Sensitivity (mutate StackedStripPanel.tsx:70 to
+    // `windowS={ch.windowS ?? (index === 0 ? windowS : DEFAULT_WINDOW_S)}`): the
+    // second data-window-s becomes '60' and this goes RED, while every other test
+    // in this file survives it — they either read only charts[0] or run the panel
+    // at 60, the same number as DEFAULT_WINDOW_S. NEW-SSP-1.
+    const channels: StripChannel[] = [
+      makeChannel(),
+      makeChannel({ id: 'eps-batt-soc', title: 'BATT SOC', unit: '%' }),
+      makeChannel({ id: 'eps-heater', title: 'HEATER CURRENT', unit: 'A' }),
+    ];
+    render(<StackedStripPanel subsystem="EPS" channels={channels} windowS={45} />);
+    expect(countLine()).toBe('3 CH · 45s LAP');
+    expect(getCharts().map((el) => attr(el, 'data-window-s'))).toEqual(['45', '45', '45']);
   });
 
   it('renders no chart markup for an empty channel list', () => {
@@ -214,6 +238,15 @@ describe('channel → StripChart mapping', () => {
     // "Ns LAP" figure taken from `windowS`, while every channel may run its
     // own lap (`StripChannel.windowS`). With a mixed bank the header claims a
     // sweep rate two-thirds of the column does not actually use.
+    //
+    // W67 / NEW-SSP-1 (2026-10-02): still the shipped behaviour, and still
+    // unreachable from production — no caller sets StripChannel.windowS, so the
+    // mixed case exists only in this fixture. Whether the header should print a
+    // mixed-bank summary or the override should go is an OWNER DECISION (the repo
+    // has no numeric-range readout convention to copy; stripPaperCache.ts:59
+    // already keys on the per-channel value, so the override is intended surface).
+    // If the contract changes, flip the two assertions below in the same commit
+    // and record which option was chosen and why.
     const channels: StripChannel[] = [
       makeChannel({ windowS: 10 }),
       makeChannel({ id: 'eps-b', windowS: 20 }),
@@ -240,10 +273,23 @@ describe('re-render behaviour (console wiring)', () => {
     expect(chartCount()).toBe(1);
     expect(attr(getCharts()[0]!, 'data-title')).toBe('BATT SOC');
     expect(countLine()).toBe('1 CH · 60s LAP');
+    // K3R-57: the placeholder must be ABSENT while a channel is still docked,
+    // so the next rerender is what makes the empty-state assertion true — not
+    // something the first render left in the DOM.
+    expect(screen.queryByText(EMPTY_STATE)).toBeNull();
 
     rerender(<StackedStripPanel subsystem="EPS" channels={[]} />);
     expect(chartCount()).toBe(0);
-    expect(screen.queryByText('NO CHANNELS DOCKED')).not.toBeNull();
+    // The contract is a specific element, not "something matched": the panel's
+    // own empty-state row — exact text, a bare DIV (a stub chart renders its
+    // title into a data-testid div, so a channel *titled* EMPTY_STATE would
+    // also satisfy queryByText), and a direct child of the section.
+    const placeholder = screen.queryByText(EMPTY_STATE);
+    expect(placeholder === null ? 'MISSING' : placeholder.textContent).toBe(EMPTY_STATE);
+    expect(placeholder?.tagName).toBe('DIV');
+    expect(placeholder?.hasAttribute('data-testid')).toBe(false);
+    expect(placeholder?.parentElement?.getAttribute('aria-label')).toBe('EPS engineering strips');
+    expect(countLine()).toBe('0 CH · 60s LAP');
   });
 
   it('a live telemetry push re-renders the forwarded samples', () => {

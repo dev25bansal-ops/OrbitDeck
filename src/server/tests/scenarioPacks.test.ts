@@ -112,6 +112,11 @@ describe('ENH-04: validateScenarioPack (server-side schema mirror)', () => {
     const errors = testState.validateScenarioPack(bad);
     expect(errors.some((e) => e.startsWith('/scenario_id:'))).toBe(true);
   });
+
+  it('rejects lowercase canonical IDs that the formal schema does not permit', () => {
+    const errors = testState.validateScenarioPack(VALID_PACK_YAML.replace('SCN-ADCS-05', 'scn-adcs-05'));
+    expect(errors).toContain('/scenario_id: must match SCN-<SUBSYSTEM>-<NN> (e.g. SCN-ADCS-01)');
+  });
 });
 
 describe('ENH-04: scenario pack routes', () => {
@@ -211,8 +216,75 @@ describe('ENH-04: scenario pack routes', () => {
     expect(allowed.status).toBe(204);
   });
 
-  it('A-5: lists a pack with its publishing owner (createdBy)', async () => {
-    const token = mint('instructor', 'FC-PACK-OWNER-C');
+  it('ADV-10: a different instructor cannot OVERWRITE another instructor\'s pack', async () => {
+    // The D-49 sibling defect: POST rewrote the body AND the `.owner` sidecar
+    // unconditionally while DELETE was owner-guarded. Instructor B could
+    // clobber instructor A's fault-routing YAML (which the client compiles and
+    // injects) and simultaneously steal delete rights.
+    const instructorA = mint('instructor', 'FC-PACK-OVW-A');
+    const instructorB = mint('instructor', 'FC-PACK-OVW-B');
+    const pub = await request(app)
+      .post('/api/scenarios/packs')
+      .set('authorization', `Bearer ${instructorA}`)
+      .send({ id: 'ovw-target', yaml: VALID_PACK_YAML });
+    expect(pub.status).toBe(201);
+
+    // B tries to publish over A's pack id.
+    const hijack = await request(app)
+      .post('/api/scenarios/packs')
+      .set('authorization', `Bearer ${instructorB}`)
+      .send({ id: 'ovw-target', yaml: VALID_PACK_YAML });
+    expect(hijack.status).toBe(409);
+
+    // A's body survived the denied attempt. The public listing deliberately
+    // strips `createdBy` (operator identity on an unauthenticated route), so
+    // ownership is asserted through the ownership read, not the listing.
+    const list = await request(app).get('/api/scenarios/packs');
+    const pack = (list.body as { packs: Array<{ id: string; createdBy?: string }> }).packs.find((p) => p.id === 'ovw-target');
+    expect(pack).toBeDefined();
+    expect(pack!.createdBy).toBeUndefined();
+    expect((await testState.getScenarioPackOwnership('ovw-target')).createdBy).toBe('FC-PACK-OVW-A');
+
+    // A can still overwrite their own pack.
+    const ownUpdate = await request(app)
+      .post('/api/scenarios/packs')
+      .set('authorization', `Bearer ${instructorA}`)
+      .send({ id: 'ovw-target', yaml: VALID_PACK_YAML });
+    expect(ownUpdate.status).toBe(201);
+
+    // And A can still delete it.
+    const del = await request(app)
+      .delete('/api/scenarios/packs/ovw-target')
+      .set('authorization', `Bearer ${instructorA}`);
+    expect(del.status).toBe(204);
+  });
+
+  it('ADV-10: an unowned pack stays claimable by any instructor (backward compat)', async () => {
+    // A pack persisted out-of-band has no `.owner` sidecar. Ownership must not
+    // turn into a lock-out: the first instructor to publish it claims it.
+    const instructorC = mint('instructor', 'FC-PACK-CLAIM-C');
+    fs.writeFileSync(
+      path.join(tempDataDir, 'scenario-packs', 'orphan.yaml'),
+      VALID_PACK_YAML,
+      'utf8',
+    );
+    const claim = await request(app)
+      .post('/api/scenarios/packs')
+      .set('authorization', `Bearer ${instructorC}`)
+      .send({ id: 'orphan', yaml: VALID_PACK_YAML });
+    expect(claim.status).toBe(201);
+    const list = await request(app).get('/api/scenarios/packs');
+    const pack = (list.body as { packs: Array<{ id: string; createdBy?: string }> }).packs.find((p) => p.id === 'orphan');
+    expect(pack!.createdBy).toBeUndefined();
+    expect((await testState.getScenarioPackOwnership('orphan')).createdBy).toBe('FC-PACK-CLAIM-C');
+  });
+
+  it('D-50: the public listing NEVER leaks an instructor operatorId', async () => {
+    // The route is intentionally unauthenticated (the web client fetches packs
+    // at boot before any token exists), so it used to hand every anonymous
+    // caller the `createdBy` of every instructor pack — the identity used for
+    // pack ownership and journal authorship. It is now stripped.
+    const token = mint('instructor', 'FC-PACK-LEAK-C');
     await request(app)
       .post('/api/scenarios/packs')
       .set('authorization', `Bearer ${token}`)
@@ -220,7 +292,11 @@ describe('ENH-04: scenario pack routes', () => {
     const list = await request(app).get('/api/scenarios/packs');
     const pack = (list.body as { packs: Array<{ id: string; createdBy?: string }> }).packs.find((p) => p.id === 'owner-visible');
     expect(pack).toBeDefined();
-    expect(pack!.createdBy).toBe('FC-PACK-OWNER-C');
+    expect(pack!.createdBy).toBeUndefined();
+    // And the body must not contain the operatorId string anywhere.
+    expect(JSON.stringify(list.body)).not.toContain('FC-PACK-LEAK-C');
+    // Ownership is still recorded, and still enforced.
+    expect((await testState.getScenarioPackOwnership('owner-visible')).createdBy).toBe('FC-PACK-LEAK-C');
   });
 
   it('GET lists an invalid pack (persisted out-of-band) with its errors, never silently', async () => {

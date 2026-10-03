@@ -1,0 +1,710 @@
+/**
+ * NEW-AIC-1 (2026-10-02) — the co-pilot's RW-2 fault gate.
+ *
+ * `AICoPilotModal.tsx:85` re-stated the RW-2 gate locally as
+ * `rw2 && (currentDrawAmps > 0.6 || temperatureC > 35)`. The authoritative predicate is
+ * `isRw2Fault` in saraswatiToolUseService.ts:118 (K1-15), which ALSO tests
+ * `frictionCoeff > 0.03` — and friction is the driving variable of the engine's
+ * RW2_BEARING_DEGRADATION fault (physicsEngine.ts:949-950 derive amps and temperature
+ * from mu), so the local copy was the narrower, wrong one.
+ *
+ * The local value drove the copilot's two operator-visible decisions: the CRITICAL hazard
+ * banner on every streamed answer (`hazardLevel`) and the one-click `suggestedCommand`
+ * Uplink button. For a bearing-friction-only RW-2 the copilot said NOMINAL and offered
+ * nothing, while `explain_physicsAnomaly` — called through the very same button handler —
+ * was printing `ROOT-CAUSE: Reaction Wheel #2 bearing friction degradation`.
+ *
+ * This suite runs the REAL tool layer (no mock of the service, so the shared predicate is
+ * genuinely the one under test) and asserts only DOM outcomes the component itself
+ * produced. It is RED against the pre-fix bytes: `isFault` was false, so the handler
+ * cleared `cmd` and `hazardLevel` was 'NOMINAL' — no rose bubble, no Uplink button.
+ *
+ * Controls: a healthy RW-2 must still produce NO banner and NO uplink (the gate did not
+ * become constant-true, and this is the ADV-03/D-10 case the vocabulary+fault double gate
+ * exists for), and an amps-only RW-2 must keep working (parity with the clauses the local
+ * copy already had).
+ *
+ * Fixture policy: complete `SatelliteState` literals, no `as unknown as`. Duplicated from
+ * the colocated service suite because scope forbids a shared fixture module.
+ *
+ * Gate policy (house rule, see AlarmHistoryModal.test.tsx): ZERO jest-dom matchers.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type {
+  BatteryCellState,
+  ComponentStatus,
+  ReactionWheelState,
+  SatelliteState,
+  SolarArrayState,
+  ThermalNodeState,
+  ThermalNodeId,
+} from '../../types/satellite';
+import { AICoPilotModal } from './AICoPilotModal';
+import { CHANNEL_CATALOG } from '../../data/channelCatalog';
+
+/**
+ * K4-25 — the co-pilot's engine claim. `getApiToken` is mocked at the module boundary so the
+ * documented "token cannot be minted -> skip straight to the local simulation" fallback can be
+ * provoked without a server; `fetch` is stubbed to THROW by default, so any test that reaches
+ * the network fails loudly instead of silently making a request.
+ */
+const apiAuthMock = vi.hoisted(() => ({
+  getApiToken: vi.fn(async (): Promise<string | null> => null),
+}));
+vi.mock('../../services/apiAuth', () => ({ getApiToken: apiAuthMock.getApiToken }));
+
+/** The subset of `Response` the SSE branch of `handleSendMessage` actually reads. */
+type ProxyResponse = {
+  ok: boolean;
+  /** NEW-AIC-CATCH-SILENT: read only when `ok` is false, to name the status in the notice. */
+  status?: number;
+  headers: { get: (name: string) => string | null };
+  body: {
+    getReader: () => {
+      read: () => Promise<{ done: boolean; value?: Uint8Array }>;
+      cancel: () => Promise<void>;
+    };
+  };
+};
+
+const fetchMock = vi.fn(async (_url: string, _init?: unknown): Promise<ProxyResponse> => {
+  throw new Error('K4-25 test: the co-pilot must not reach the network');
+});
+
+/** Builds a gateway response that streams `frames` and then reports the stream complete. */
+const gatewayStream = (frames: string[]): ProxyResponse => {
+  const encoder = new TextEncoder();
+  let index = 0;
+  return {
+    ok: true,
+    headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+    body: {
+      getReader: () => ({
+        read: async () =>
+          index < frames.length
+            ? { done: false, value: encoder.encode(frames[index++]) }
+            : { done: true, value: undefined },
+        cancel: async () => undefined,
+      }),
+    },
+  };
+};
+
+const wheel = (overrides: Partial<ReactionWheelState> = {}): ReactionWheelState => ({
+  id: 2,
+  serialNumber: 'RW-SIN-0143',
+  speedRpm: 1800,
+  targetSpeedRpm: 1800,
+  currentDrawAmps: 0.38,
+  temperatureC: 24.1,
+  frictionCoeff: 0.011,
+  health: 99,
+  status: 'nominal',
+  isActive: true,
+  ...overrides,
+});
+
+const cell = (id: number, overrides: Partial<BatteryCellState> = {}): BatteryCellState => ({
+  id,
+  voltageV: 4.1,
+  temperatureC: 22,
+  stateOfChargePct: 91,
+  currentDrawAmps: 0.93,
+  status: 'nominal',
+  ...overrides,
+});
+
+const array = (panel: SolarArrayState['panel'], powerWatts: number): SolarArrayState => ({
+  panel,
+  sunAngleDeg: 12,
+  voltageV: 28.1,
+  currentAmps: powerWatts / 28.1,
+  powerWatts,
+  isDeployed: true,
+  temperatureC: 24,
+});
+
+const node = (id: ThermalNodeId, temperatureC: number, status: ComponentStatus = 'nominal'): ThermalNodeState => ({
+  id,
+  name: id,
+  temperatureC,
+  minTempLimitC: -20,
+  maxTempLimitC: 50,
+  heaterActive: false,
+  status,
+});
+
+const station = (name: string, nextPassInSeconds: number, isInPass = false): SatelliteState['groundStations'][number] => ({
+  id: name,
+  name,
+  country: 'IN',
+  latitude: 12,
+  longitude: 77,
+  elevationM: 10,
+  frequencyBand: 'S-Band',
+  minElevationDeg: 10,
+  isInPass,
+  azimuthDeg: 10,
+  elevationDeg: 45,
+  slantRangeKm: 900,
+  nextPassInSeconds,
+  passDurationSeconds: 580,
+  maxElevationDeg: 78,
+});
+
+const BASE: SatelliteState = {
+  timestamp: 0,
+  missionTimeSeconds: 0,
+  spacecraftModel: {
+    id: 'pixxel-1',
+    name: 'Pixxel-1',
+    category: '16U CubeSat',
+    busType: 'Pixxel Firefly Class',
+    massKg: 62,
+    orbitAltitudeKm: 512,
+    inclinationDeg: 97.4,
+    primaryMission: 'EO',
+    payloadType: 'CMS-01',
+  },
+  spaceWeather: {
+    solarXrayFlux: 'B',
+    solarXrayMagnitude: 1.4,
+    kpIndex: 2,
+    solarWindSpeedKmS: 412,
+    protonFluxPfu: 0.18,
+    isInSaaRegion: false,
+    seuRiskLevel: 'NOMINAL',
+    atmosphericDensityKgM3: 1e-12,
+  },
+  altitudeKm: 500,
+  velocityKmS: 7.61,
+  latitudeDeg: 12,
+  longitudeDeg: 77,
+  inclinationDeg: 97.4,
+  inEclipse: false,
+  orbitalPeriodMin: 94.6,
+  apogeeKm: 515,
+  perigeeKm: 508,
+  groundStations: [station('BLR', 100)],
+  activeGroundStation: station('BLR', 100),
+  attitude: {
+    rollDeg: 0.08,
+    pitchDeg: -0.04,
+    yawDeg: 0.15,
+    ratesDegS: [0.001, 0.002, 0.001],
+    mode: 'NadirPointing',
+    targetQuat: [0, 0, 0, 1],
+    estimatedQuat: [0, 0, 0, 1],
+  },
+  reactionWheels: [wheel()],
+  magnetorquers: [
+    { axis: 'X', dipoleMomentAm2: 0.4, currentAmps: 0.1, isActive: true },
+    { axis: 'Y', dipoleMomentAm2: 0.4, currentAmps: 0.1, isActive: true },
+    { axis: 'Z', dipoleMomentAm2: 0.4, currentAmps: 0.1, isActive: true },
+  ],
+  starTrackers: [
+    { id: 1, serialNumber: 'ST-1401', locked: true, trackedStars: 8, quaternion: [0, 0, 0, 1], validRate: true, status: 'nominal' },
+  ],
+  propulsion: {
+    propellantMassKg: 2,
+    tankPressureBar: 18,
+    chamberTempC: 20,
+    valveState: 'Closed',
+    thrustN: 0.22,
+    specificImpulseS: 220,
+    status: 'nominal',
+  },
+  battery: {
+    cells: [cell(1), cell(2), cell(3), cell(4)],
+    totalVoltageV: 28.1,
+    busVoltageV: 28.1,
+    totalCurrentAmps: 3.7,
+    stateOfChargePct: 91,
+    netPowerWatts: 10,
+    capacityAh: 12,
+    status: 'nominal',
+  },
+  solarArrays: [array('Port', 160), array('Starboard', 158)],
+  thermalNodes: [node('RW_BOX', 25), node('BAT', 22), node('OBC', 24)],
+  rf: {
+    txPowerDbm: 30,
+    rxSignalDbm: -90,
+    snrDb: 12,
+    bitErrorRate: 1e-9,
+    downlinkDataRateKbps: 500,
+    uplinkDataRateKbps: 50,
+    carrierLock: true,
+    frequencyMhz: 2265,
+    polarization: 'RHCP',
+    dopplerShiftHz: -3000,
+  },
+  globalHealth: 96,
+  activeAlarmsCount: 0,
+};
+
+/**
+ * Mounts the co-pilot over `reactionWheels`, clicks Run Diagnostics (which runs the real
+ * `explain_physicsAnomaly` + `check_fdir_rulebook` tools) and reports the two DOM
+ * decisions the RW-2 gate owns: the CRITICAL hazard bubble and the Uplink suggestion.
+ */
+const runDiagnostics = async (reactionWheels: ReactionWheelState[]) => {
+  const onExecuteCommand = vi.fn(async (_cmd: string) => ({ success: true, message: 'not used — the button is never clicked' }));
+  render(
+    <AICoPilotModal
+      state={{ ...BASE, reactionWheels }}
+      onExecuteCommand={onExecuteCommand}
+      onClose={() => undefined}
+    />,
+  );
+  const trigger = screen.getByRole('button', { name: 'Run Diagnostics' });
+  await act(async () => {
+    fireEvent.click(trigger);
+  });
+
+  // `hazardLevel: 'CRITICAL'` renders the bubble with `bg-rose-50 border-rose-400`;
+  // 'NOMINAL' renders the white one. Class assertion is the only DOM signal for it.
+  const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+    (el) => el.classList.contains('rounded-bl-none'),
+  );
+  return {
+    criticalCount: criticalBubbles.length,
+    uplink: screen.queryByRole('button', { name: /Uplink:.*ADCS_SWITCH_WHEEL_SPARE/ }),
+    toolText: document.body.textContent ?? '',
+    onExecuteCommand,
+  };
+};
+
+describe('SARASWATI co-pilot RW-2 gate (NEW-AIC-1)', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('narrates a bearing-friction-only RW-2 as CRITICAL, matching the tool it just ran', async () => {
+    const { criticalCount, toolText } = await runDiagnostics([
+      wheel({ currentDrawAmps: 0.4, temperatureC: 25, frictionCoeff: 0.05 }),
+    ]);
+    expect(toolText).toContain('ROOT-CAUSE: Reaction Wheel #2 bearing friction');
+    // Pre-fix: the local 2-clause gate read this wheel as healthy -> criticalCount 0.
+    expect(criticalCount).toBe(1);
+  });
+
+  it('offers the FOD wheel-spare suggestion for that same friction-only RW-2', async () => {
+    const { uplink } = await runDiagnostics([
+      wheel({ currentDrawAmps: 0.4, temperatureC: 25, frictionCoeff: 0.05 }),
+    ]);
+    // Pre-fix this was null: `isFault` false cleared `cmd` before it could render.
+    expect(uplink).not.toBeNull();
+  });
+
+  it('keeps working on the clause the local copy already had: current draw above 0.6 A', async () => {
+    const { criticalCount, uplink } = await runDiagnostics([
+      wheel({ currentDrawAmps: 0.72, temperatureC: 24.1, frictionCoeff: 0.011 }),
+    ]);
+    expect(criticalCount).toBe(1);
+    expect(uplink).not.toBeNull();
+  });
+
+  it('stays NOMINAL with no uplink for a healthy RW-2 — the gate is not now constant-true', async () => {
+    const { criticalCount, uplink, toolText } = await runDiagnostics([
+      wheel({ currentDrawAmps: 0.38, temperatureC: 24.1, frictionCoeff: 0.011 }),
+    ]);
+    expect(toolText).toContain('NOMINAL: No active fault intensity');
+    expect(criticalCount).toBe(0);
+    expect(uplink).toBeNull();
+  });
+});
+
+/**
+ * K4-25 (2026-10-02) — the header's engine claim must track the path that actually answered.
+ *
+ * `AICoPilotModal.tsx` rendered the literal `SpaceOps LLM Reasoning Active` on every render —
+ * no ternary, no state, no prop — while the same handler documents a fallback ("try proxy to
+ * Claude first; fallback to local tool-use simulation") whose local branch
+ * (`streamSaraswatiResponse`) self-declares "no model call is made on this path"
+ * (saraswatiToolUseService.ts:428). The deciding bit, `usedProxy`, was a function-local `let`
+ * discarded when the handler returned, so the JSX could not have known.
+ *
+ * RED against the pre-fix bytes: every caption assertion below fails, because the badge was the
+ * constant string. Sensitivity is two-sided and NOT a constant caption: the gateway test asserts
+ * the gateway caption plus the gateway's own streamed text, and the fallback test asserts the
+ * local caption plus the local router's own `[SARASWATI simulated tool-use]` prefix — so gating
+ * the wrong way (claiming "LLM" whenever `usedProxy` is true) fails the first, and a hard-coded
+ * caption fails both.
+ *
+ * Locator note: `.rounded-full` matches exactly one element in this component (verified against
+ * both byte sets), so the same locator resolves pre- and post-fix and the RED is the caption, not
+ * a missing selector. Zero jest-dom matchers; the badge is read through `textContent`.
+ */
+const badge = (): Element | null => document.querySelector('.rounded-full');
+const badgeCaption = (): string => badge()?.textContent?.trim() ?? '<no badge>';
+
+const mountCoPilot = () => {
+  render(
+    <AICoPilotModal
+      state={BASE}
+      onExecuteCommand={vi.fn(async (_cmd: string) => ({ success: true, message: 'not used' }))}
+      onClose={() => undefined}
+    />,
+  );
+};
+
+/** `fireEvent.submit` does not await the handler's promise; this drains the microtask chain the
+ *  proxy/fallback decision runs on, without advancing any timer. */
+const flushMicrotasks = async (ticks = 40) => {
+  await act(async () => {
+    for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+  });
+};
+
+const askCoPilot = async (query: string) => {
+  fireEvent.change(screen.getByPlaceholderText(/Ask SARASWATI about subsystem health/), {
+    target: { value: query },
+  });
+  const form = document.querySelector('form');
+  if (!form) throw new Error('test fixture: the co-pilot input form is not mounted');
+  fireEvent.submit(form);
+  await flushMicrotasks();
+};
+
+describe('SARASWATI co-pilot engine badge (K4-25)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockClear();
+    // Same hygiene as NEW-AIC-CATCH-SILENT below: mockClear does not restore the
+    // throwing default once another suite called mockResolvedValue.
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => {
+      throw new Error('K4-25 test: the co-pilot must not reach the network');
+    });
+    apiAuthMock.getApiToken.mockClear();
+    apiAuthMock.getApiToken.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('claims no engine at all before any request has run', () => {
+    mountCoPilot();
+    // Pre-fix this was 'SpaceOps LLM Reasoning Active' on a modal that had not asked anything.
+    expect(badgeCaption()).toBe('SpaceOps Reasoning Engine Unprobed');
+    expect(badgeCaption().includes('LLM')).toBe(false);
+    expect(fetchMock.mock.calls.length).toBe(0);
+  });
+
+  it('reports the local simulator, not an LLM, when the session token cannot be minted', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue(null);
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(badgeCaption()).toBe('SpaceOps Local Simulator Active (no LLM call)');
+    // Proves the local branch really ran (rather than the assertion passing on an empty stream).
+    expect(document.body.textContent ?? '').toContain('[SARASWATI simulated tool-use]');
+    // The documented fallback skips the proxy entirely when no token can be minted.
+    expect(fetchMock.mock.calls.length).toBe(0);
+  });
+
+  it('reports the gateway stream when the proxy answers, and does not claim a model', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue('session-jwt');
+    fetchMock.mockResolvedValue(
+      gatewayStream(['data: {"type":"text","content":"gateway frame: ADCS nominal"}\n\n']),
+    );
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(badgeCaption()).toBe('SpaceOps Gateway Tool-Use Stream Active');
+    // `usedProxy` true must NOT be reported as the local simulator, and the gateway caption
+    // asserts neither "LLM" nor "no LLM" — the client cannot see what is behind the SSE.
+    expect(badgeCaption().includes('LLM')).toBe(false);
+    expect(document.body.textContent ?? '').toContain('gateway frame: ADCS nominal');
+    expect(document.body.textContent ?? '').not.toContain('[SARASWATI simulated tool-use]');
+    expect(fetchMock.mock.calls.length).toBe(1);
+  });
+
+  it('reports the local tools as the engine for Run Diagnostics, which never tries the proxy', async () => {
+    mountCoPilot();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Run Diagnostics' }));
+      for (let i = 0; i < 40; i += 1) await Promise.resolve();
+    });
+    expect(badgeCaption()).toBe('SpaceOps Local Simulator Active (no LLM call)');
+    expect(fetchMock.mock.calls.length).toBe(0);
+  });
+
+  it('exposes the badge as a status region so a seat change is announced', () => {
+    mountCoPilot();
+    const status = document.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    expect(status?.textContent?.trim()).toBe('SpaceOps Reasoning Engine Unprobed');
+    // A pre-fix stub that dropped role/aria would silently disarm every assertion above.
+    expect(badge()).toBe(status);
+  });
+});
+
+/**
+ * NEW-AIC-CATCH-SILENT (2026-10-03) — the fallback path told nobody why it ran.
+ *
+ * `AICoPilotModal.tsx` decided `usedProxy` in three places that each failed silently:
+ * the token mint returning null, `!proxyRes.ok`, and a non-SSE content-type all fell
+ * through to the local router, and the enclosing `} catch { /* fallback *\/ }` discarded
+ * the reason a fetch rejected or a stream died mid-answer. The operator saw the local
+ * answer (or a truncated bubble) with no explanation of what the gateway lost.
+ *
+ * Fix surface: a `gatewayNotice` state string, assigned in every failure branch and
+ * rendered as an amber `role="status"` banner above the input, at the same console.warn
+ * loudness the file already uses for its buffer-bound violations. RED against the
+ * pre-fix bytes: no notice element exists, so every `getByText` below fails; the
+ * dismissed/partial-text cases pin the banner's own behaviour rather than its absence.
+ *
+ * Locator note: the header badge is ALSO a `role="status"` region, so these tests fetch
+ * the notice by its TEXT, never by a bare `[role="status"]` selector.
+ */
+const rejectedGateway = (status: number): ProxyResponse => ({
+  ok: false,
+  status,
+  headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+  body: {
+    getReader: () => ({
+      read: async () => ({ done: true, value: undefined }),
+      cancel: async () => undefined,
+    }),
+  },
+});
+
+const wrongTypeGateway = (): ProxyResponse => ({
+  ok: true,
+  status: 200,
+  headers: { get: () => 'application/json' },
+  body: {
+    getReader: () => ({
+      read: async () => ({ done: true, value: undefined }),
+      cancel: async () => undefined,
+    }),
+  },
+});
+
+/** Streams one frame, then the next `read` throws — the mid-stream gateway drop. */
+const throwingStream = (firstFrame: string): ProxyResponse => ({
+  ok: true,
+  status: 200,
+  headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+  body: {
+    getReader: () => {
+      let calls = 0;
+      return {
+        read: async () => {
+          calls += 1;
+          if (calls === 1) return { done: false, value: new TextEncoder().encode(firstFrame) };
+          throw new Error('simulated mid-stream gateway drop');
+        },
+        cancel: async () => undefined,
+      };
+    },
+  },
+});
+
+describe('gateway-loss reason (NEW-AIC-CATCH-SILENT)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockClear();
+    // `mockClear` does not restore the throwing default: K4-25's gateway test leaves
+    // `mockResolvedValue(gatewayStream)` behind, which would turn the rejected-fetch
+    // case into a resolving gateway. Re-assert the throw before every test here.
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => {
+      throw new Error('K4-25 test: the co-pilot must not reach the network');
+    });
+    apiAuthMock.getApiToken.mockClear();
+    apiAuthMock.getApiToken.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('surfaces the no-token reason instead of falling back silently, and dismisses', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue(null);
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    // Pre-fix: no notice element — the local answer appeared with no explanation.
+    expect(screen.getByText(/no cached session token/)).not.toBeNull();
+    expect(fetchMock.mock.calls.length).toBe(0);
+    // The banner is dismissable and does not linger once read.
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss gateway notice' }));
+    expect(screen.queryByText(/no cached session token/)).toBeNull();
+  });
+
+  it('names a rejected fetch and still runs the local router', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue('session-jwt');
+    // `fetchMock` throws by default — that IS the rejected-fetch case (b).
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(screen.getByText(/gateway request failed/)).not.toBeNull();
+    expect(badgeCaption()).toBe('SpaceOps Local Simulator Active (no LLM call)');
+    expect(document.body.textContent ?? '').toContain('[SARASWATI simulated tool-use]');
+  });
+
+  it('names the status code when the gateway answers non-2xx', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue('session-jwt');
+    fetchMock.mockResolvedValue(rejectedGateway(429));
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(screen.getByText(/HTTP 429/)).not.toBeNull();
+  });
+
+  it('surfaces a non-SSE content-type instead of the old silent skip', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue('session-jwt');
+    fetchMock.mockResolvedValue(wrongTypeGateway());
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(screen.getByText(/without a text\/event-stream body/)).not.toBeNull();
+  });
+
+  it('reports a mid-stream throw as an interruption, keeping the partial text', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue('session-jwt');
+    fetchMock.mockResolvedValue(
+      throwingStream('data: {"type":"text","content":"first chunk!"}\n\n'),
+    );
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(screen.getByText(/gateway stream interrupted mid-answer/)).not.toBeNull();
+    // The gateway caption stays; the partial reply is not overwritten by a local answer.
+    expect(badgeCaption()).toBe('SpaceOps Gateway Tool-Use Stream Active');
+    expect(document.body.textContent ?? '').toContain('first chunk!');
+  });
+});
+
+/**
+ * NEW-AIC-128 (2026-10-03) — the greeting fabricated a telemetry count.
+ *
+ * The init bubble claimed "all 128 telemetry parameters" as a string literal. The panels
+ * sample `CHANNEL_CATALOG` (data/channelCatalog.ts), which holds a SMALLER, growing set —
+ * the literal could only rot (D-10 family). The component now interpolates
+ * `CHANNEL_CATALOG.length`. RED against the pre-fix bytes: 128 !== the catalog length, so
+ * the containment assertion fails; the not-contains assertion guards against any future
+ * re-invention of a literal count.
+ */
+describe('greeting channel count (NEW-AIC-128)', () => {
+  it('states the count the catalogue actually holds, not a literal', () => {
+    mountCoPilot();
+    const body = document.body.textContent ?? '';
+    expect(body).toContain(`monitoring all ${CHANNEL_CATALOG.length} telemetry channels`);
+    expect(body).not.toContain('128 telemetry parameters');
+  });
+});
+
+/**
+ * NEW-AIC-BADGE-LAST (2026-10-03) — the engine claim lived only in the header.
+ *
+ * `reasoningSource` was component state, so in a mixed session (Run Diagnostics, then a
+ * gateway ask) every bubble silently borrowed the header's claim even though each bubble
+ * was produced by exactly one engine. The fix records `reasoningSource` ON each
+ * `SaraswatiMessage` at the instant the path is decided, and renders the caption beside
+ * the bubble's timestamp. RED against the pre-fix bytes: each caption string appeared
+ * exactly once (the header), so the `toBe(2)` assertions fail; the unclaimed test is the
+ * control — greeting and OPERATOR bubbles must stay untagged.
+ */
+describe('per-bubble engine (NEW-AIC-BADGE-LAST)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockClear();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => {
+      throw new Error('K4-25 test: the co-pilot must not reach the network');
+    });
+    apiAuthMock.getApiToken.mockClear();
+    apiAuthMock.getApiToken.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const occurrences = (needle: string) => (document.body.textContent ?? '').split(needle).length - 1;
+
+  it('stamps the gateway engine on the streamed bubble, not only the header', async () => {
+    apiAuthMock.getApiToken.mockResolvedValue('session-jwt');
+    fetchMock.mockResolvedValue(
+      gatewayStream(['data: {"type":"text","content":"gateway badge frame"}\n\n']),
+    );
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(occurrences('SpaceOps Gateway Tool-Use Stream Active')).toBe(2);
+  });
+
+  it('stamps the local engine on a locally-routed bubble', async () => {
+    mountCoPilot();
+    await askCoPilot('is the reaction wheel healthy');
+    expect(occurrences('SpaceOps Local Simulator Active (no LLM call)')).toBe(2);
+  });
+
+  it('stamps the diagnostic bubble with the local engine it actually ran', async () => {
+    mountCoPilot();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Run Diagnostics' }));
+      for (let i = 0; i < 40; i += 1) await Promise.resolve();
+    });
+    expect(occurrences('SpaceOps Local Simulator Active (no LLM call)')).toBe(2);
+  });
+
+  it('leaves the greeting and operator bubbles unclaimed', () => {
+    mountCoPilot();
+    expect(occurrences('SpaceOps Gateway Tool-Use Stream Active')).toBe(0);
+    expect(occurrences('SpaceOps Local Simulator Active (no LLM call)')).toBe(0);
+  });
+});
+
+/**
+ * NEW-POSCELL (2026-10-03) — the co-pilot's bat-fault verdict read the pack positionally.
+ *
+ * `state.battery.cells[1]?.temperatureC > 40` is correct only because the engine seeds
+ * cells in id order. With the pack SHUFFLED so a hot cell-1 sits at index 1 while cell-2
+ * stays cool, the positional read declares a CRITICAL battery runaway that cell identity
+ * says does not exist. RED against the pre-fix bytes: the rose CRITICAL bubble renders.
+ */
+describe('bat-fault verdict honours cell identity (NEW-POSCELL)', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('does not declare a runaway when the hot cell sits at index 1 but id 2 is cool', async () => {
+    render(
+      <AICoPilotModal
+        state={{
+          ...BASE,
+          // Shuffled pack: index 0 = cool cell-2, index 1 = hot cell-1.
+          battery: {
+            ...BASE.battery,
+            cells: [
+              cell(2, { temperatureC: 22 }),
+              cell(1, { temperatureC: 55, status: 'critical' }),
+              cell(3),
+              cell(4),
+            ],
+          },
+        }}
+        onExecuteCommand={vi.fn(async () => ({ success: true, message: 'not used' }))}
+        onClose={() => undefined}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Run Diagnostics' }));
+      for (let i = 0; i < 40; i += 1) await Promise.resolve();
+    });
+    const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+      (el) => el.classList.contains('rounded-bl-none'),
+    );
+    // Pre-fix: cells[1] was the hot cell-1 → CRITICAL bubble, 1.
+    expect(criticalBubbles.length).toBe(0);
+    // The tool's own battery branch is fixed in the same sweep (saraswatiToolUseService
+    // NEW-POSCELL suite), so this pin asserts only the verdict the MODAL owns.
+  });
+});

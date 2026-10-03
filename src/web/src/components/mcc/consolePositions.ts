@@ -103,7 +103,7 @@ export const CONSOLE_POSITIONS: readonly ConsolePosition[] = [
     panels: [
       { kind: 'clock', title: 'MET / T-BOARD' },
       { kind: 'alarms' },
-      { kind: 'strip', title: 'POWER & BATTERY', channelIds: ['eps-bus-v', 'eps-soc', 'eps-load-i', 'eps-batt-t'] },
+      { kind: 'strip', title: 'POWER & BATTERY', channelIds: ['eps-bus-v', 'eps-soc', 'eps-load-i', 'eps-batt-t', 'eps-batt-t2'] },
       { kind: 'strip', title: 'SOLAR GENERATION', channelIds: ['eps-sa-cur-p', 'eps-sa-cur-s', 'eps-net-p'] },
     ],
   },

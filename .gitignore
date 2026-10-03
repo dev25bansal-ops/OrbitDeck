@@ -56,3 +56,19 @@ dist-perf01debug/
 src/web/vitest-*.txt
 src/web/vitest-*-result.json
 src/web/.pr_out.txt
+
+# K6R-22: unencrypted RSA signing key material must never enter the tree.
+# NOTE: the unanchored `keys/` pattern is safe HERE only because a bounded
+# depth-5 scan found exactly one directory named "keys" in the repo
+# (src/server/keys). src/server/keys/.gitignore re-includes jwks.json /
+# jwt_public.pem / rotate-keys.sh, so the published JWKS and the rotation
+# script stay tracked while the private key does not.
+*.pem
+*.pem.new
+keys/
+
+# Python bytecode: generated, never reviewed. src/models/ml/__pycache__/*.pyc
+# were tracked by accident and showed as modified on every interpreter run.
+__pycache__/
+*.pyc
+*.pyo

@@ -627,4 +627,215 @@ describe('ENH-07 host relays', () => {
       }
     });
   });
+
+  // ─── K6R-05: the mirror payload is bounded before it is fanned out ───────────────
+  // host_state is a PER-ROOM broadcast (socket.to(roomId)) at the store
+  // snapshot cadence (~10 Hz), so whatever one hosting console sends is
+  // multiplied by every other seat in that room. The schema accepted
+  // z.record(z.string(), z.unknown()) + z.array(z.unknown()), which bounded
+  // neither the key count, the value sizes, nor the alarm count. Every case
+  // below asserts the REJECTION reaches the sender AND that the payload is
+  // never relayed to the other seats — the amplification is the defect, not
+  // merely the memory used by the sender.
+  describe('K6R-05: host_state payload budgets', () => {
+    async function seatedHost(roomId: string): Promise<{ host: ClientSocket; follower: ClientSocket }> {
+      const instructorToken = mintToken({ operatorId: 'K6R05-INSTR', role: 'instructor', callsign: 'i' });
+      const traineeToken = mintToken({ operatorId: 'K6R05-TRAINEE', role: 'trainee', callsign: 't' });
+      await createRoom(roomId, instructorToken);
+      const host = await connect(instructorToken);
+      const follower = await connect(traineeToken);
+      const hj = nextEvent(host, 'session_state_update', 3000);
+      host.emit('join_room', { roomId });
+      await hj;
+      const fj = nextEvent(follower, 'session_state_update', 3000);
+      follower.emit('join_room', { roomId });
+      await fj;
+      // Claim the seat with a frame inside the budgets.
+      host.emit('host_state', { state: { missionTimeSeconds: 0 }, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
+      return { host, follower };
+    }
+
+    /** A snapshot shaped like the real SatelliteState, comfortably inside budget. */
+    function realisticState(): Record<string, unknown> {
+      const state: Record<string, unknown> = {};
+      for (let i = 0; i < 40; i++) state[`channel${i}`] = { value: i * 1.5, unit: 'V' };
+      state.battery = {
+        cells: Array.from({ length: 8 }, (_, i) => ({ id: i, voltage: 4.1, current: -1.2, temperature: 21 })),
+        totalVoltageV: 32.8, stateOfChargePct: 87,
+      };
+      state.solarArrays = Array.from({ length: 4 }, (_, i) => ({ id: i, generationW: 145, angleDeg: 30 }));
+      state.thermalNodes = Array.from({ length: 12 }, (_, i) => ({ id: i, temperatureK: 290 + i }));
+      return state;
+    }
+
+    it('positive control: a realistic SatelliteState-sized mirror still relays', async () => {
+      const { host, follower } = await seatedHost('k6r05-ok-room');
+      try {
+        const state = realisticState();
+        expect(Object.keys(state).length).toBeLessThanOrEqual(256);
+        expect(Buffer.byteLength(JSON.stringify(state), 'utf8')).toBeLessThanOrEqual(256 * 1024);
+        const mirror = nextEvent<{ state: unknown }>(follower, 'mirror_state', 2000);
+        host.emit('host_state', { state, alarms: [{ id: 'A1' }], missionTimeSeconds: 12 });
+        const got = await mirror;
+        expect((got.state as { battery?: unknown }).battery).toBeDefined();
+      } finally {
+        host.disconnect();
+        follower.disconnect();
+      }
+    });
+
+    it('rejects a state with more keys than the budget and relays NOTHING to the seats', async () => {
+      const { host, follower } = await seatedHost('k6r05-keys-room');
+      try {
+        // 257 top-level keys: over HOST_STATE_MAX_KEYS (256), but tiny in bytes
+        // — the key-count budget must catch it, not the byte budget.
+        const flood: Record<string, unknown> = {};
+        for (let i = 0; i < 257; i++) flood[`k${i}`] = i;
+        expect(Buffer.byteLength(JSON.stringify(flood), 'utf8')).toBeLessThan(256 * 1024);
+        const errPromise = nextEvent<{ code?: string }>(host, 'error', 1500);
+        host.emit('host_state', { state: flood, alarms: [], missionTimeSeconds: 1 });
+        expect((await errPromise).code).toBe('VALIDATION_ERROR');
+
+        // Amplification proof: the rejected frame reached no seat. The next
+        // in-budget frame is the ONLY one the follower receives.
+        const mirror = nextEvent<{ state: unknown; missionTimeSeconds?: number }>(follower, 'mirror_state', 2000);
+        host.emit('host_state', { state: { marker: 'in-budget' }, alarms: [], missionTimeSeconds: 7 });
+        const got = await mirror;
+        expect((got.state as { marker?: string }).marker).toBe('in-budget');
+        expect(got.missionTimeSeconds).toBe(7);
+      } finally {
+        host.disconnect();
+        follower.disconnect();
+      }
+    });
+
+    it('rejects a state whose SERIALIZED BYTES exceed the budget (few keys, fat values)', async () => {
+      const { host, follower } = await seatedHost('k6r05-bytes-room');
+      try {
+        // Three keys, ~300 KB of payload: well under the key cap, over the
+        // byte cap. Only a whole-payload budget catches this.
+        const fat = { a: 'x'.repeat(300 * 1024), b: 1, c: 2 };
+        expect(Object.keys(fat)).toHaveLength(3);
+        const errPromise = nextEvent<{ code?: string }>(host, 'error', 1500);
+        host.emit('host_state', { state: fat, alarms: [], missionTimeSeconds: 1 });
+        expect((await errPromise).code).toBe('VALIDATION_ERROR');
+        const leaked = await new Promise<boolean>((resolve) => {
+          const t = setTimeout(() => resolve(false), 400);
+          follower.once('mirror_state', () => { clearTimeout(t); resolve(true); });
+        });
+        expect(leaked, 'oversize frame must not be fanned out to the room').toBe(false);
+      } finally {
+        host.disconnect();
+        follower.disconnect();
+      }
+    });
+
+    it('rejects an alarms array longer than the budget and relays nothing', async () => {
+      const { host, follower } = await seatedHost('k6r05-alarms-room');
+      try {
+        const alarms = Array.from({ length: 257 }, (_, i) => ({ id: `AL-${i}`, active: true }));
+        const errPromise = nextEvent<{ code?: string }>(host, 'error', 1500);
+        host.emit('host_state', { state: {}, alarms, missionTimeSeconds: 1 });
+        expect((await errPromise).code).toBe('VALIDATION_ERROR');
+        const leaked = await new Promise<boolean>((resolve) => {
+          const t = setTimeout(() => resolve(false), 400);
+          follower.once('mirror_state', () => { clearTimeout(t); resolve(true); });
+        });
+        expect(leaked).toBe(false);
+      } finally {
+        host.disconnect();
+        follower.disconnect();
+      }
+    });
+
+    it('accepts exactly the alarm count at the budget edge', async () => {
+      const { host, follower } = await seatedHost('k6r05-alarms-edge-room');
+      try {
+        const alarms = Array.from({ length: 256 }, (_, i) => ({ id: `AL-${i}` }));
+        const mirror = nextEvent<{ alarms: unknown[] }>(follower, 'mirror_state', 2000);
+        host.emit('host_state', { state: {}, alarms, missionTimeSeconds: 1 });
+        expect((await mirror).alarms).toHaveLength(256);
+      } finally {
+        host.disconnect();
+        follower.disconnect();
+      }
+    });
+  });
+});
+
+
+/**
+ * K6-06: `host_command` journals `parameters: payload.parameters` without a
+ * locally visible journalSafeParameters() wrap. VERIFIED CORRECT, and this
+ * pins the invariant that makes it correct: the host_command journal write
+ * goes through journalRoomEvent (server.ts:3336), whose entry builder applies
+ * `journalSafeParameters(ev.parameters)` (server.ts:577). The audit was marked
+ * UNVERIFIED because the helper is invisible at the call site — it is one
+ * frame up the call graph, not missing.
+ *
+ * HostCommandSchema bounds the RELAY (scalar union, 64-char keys, 256-char
+ * values) but does NOT cap the key COUNT — unlike TelecommandSchema. So a
+ * 200-key payload passes validation and reaches the journal, where
+ * journalSafeParameters' 64-key cap is the only thing bounding the signed
+ * evidence record. That makes this the discriminating test: remove the helper
+ * from journalRoomEvent and the journaled entry grows to 200 keys while the
+ * relay boundary assertion (all 200 forwarded) still holds.
+ */
+describe('K6-06 host_command journal parameters are sanitised by the journalRoomEvent funnel', () => {
+  it('journals at most 64 parameter keys while the relay still forwards all of them', async () => {
+    const ROOM = 'journal-param-room';
+    const instructorToken = mintToken({ operatorId: 'K6-06-INSTR', role: 'instructor', callsign: 'i' });
+    // Trainee seat: the room was created by an instructor and the server
+    // permits only ONE instructor per room (ROOM_HAS_INSTRUCTOR), so the
+    // hosting socket must be a non-instructor seat.
+    const hostToken = mintToken({ operatorId: 'K6-06-HOST', role: 'trainee', callsign: 'h' });
+    await createRoom(ROOM, instructorToken);
+
+    const issuer = await connect(instructorToken);
+    const host = await connect(hostToken);
+    try {
+      const seat = async (sock: ClientSocket, roomId: string) => {
+        const joined = nextEvent(sock, 'session_state_update', 3000);
+        sock.emit('join_room', { roomId });
+        await joined;
+      };
+      await seat(issuer, ROOM);
+      await seat(host, ROOM);
+      host.emit('host_state', { state: { missionTimeSeconds: 0 }, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
+
+      // 200 short scalar keys: valid for HostCommandSchema, over the 64-key
+      // journal cap, and far under the 16 KB total-bytes cap, so the key COUNT
+      // is unambiguously the binding bound.
+      const parameters: Record<string, number> = {};
+      for (let i = 0; i < 200; i++) parameters[`p${i}`] = i;
+
+      const relayed = nextEvent<{ kind: string; parameters?: Record<string, unknown> }>(host, 'host_command', 2000);
+      issuer.emit('host_command', { kind: 'inject', faultType: 'RW_FRICTION', intensity: 1, parameters });
+      const frame = await relayed;
+      // The RELAY is not the journal's job — it still forwards every key.
+      expect(Object.keys(frame.parameters ?? {}).length).toBe(200);
+
+      await new Promise((r) => setTimeout(r, 150));
+      const journalRes = await fetch(`${serverUrl}/api/rooms/${ROOM}/journal`, {
+        headers: { authorization: `Bearer ${instructorToken}` },
+      });
+      expect(journalRes.status).toBe(200);
+      const journal = (await journalRes.json()) as {
+        events: Array<{ kind: string; parameters?: Record<string, unknown> }>;
+      };
+      const entry = [...journal.events].reverse().find((e) => e.kind === 'inject');
+      expect(entry, 'the host_command intent must be journaled').toBeDefined();
+      const keys = Object.keys(entry!.parameters ?? {});
+      // Bounded by journalSafeParameters (MAX_JOURNAL_PARAM_KEYS = 64)...
+      expect(keys.length).toBeLessThanOrEqual(64);
+      // ...but SHRUNK, not discarded: small finite scalars survive verbatim.
+      expect(keys.length).toBeGreaterThan(0);
+      expect(entry!.parameters!['p0']).toBe(0);
+    } finally {
+      issuer.disconnect();
+      host.disconnect();
+    }
+  });
 });

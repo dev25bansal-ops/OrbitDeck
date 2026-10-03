@@ -1,5 +1,7 @@
 export type SubsystemType = 'adcs' | 'eps' | 'thermal' | 'comms' | 'payload' | 'obc' | 'propulsion';
 
+export type InjectParams = Record<string, number | boolean>;
+
 export type ComponentStatus = 'nominal' | 'warning' | 'critical' | 'emergency' | 'offline' | 'recovering';
 
 export interface SpaceWeatherState {
@@ -233,6 +235,22 @@ export interface FDIRStep {
   consequencesIfSkipped: string;
 }
 
+/** K2-03: one compiled entry from a scenario pack`s telemetry_signatures block.
+ *  Declared here rather than in scenarios/loader.ts because loader.ts imports
+ *  FDIRScenario from this module — declaring it there and importing it back would
+ *  form a cycle. scenarios/loader.ts re-exports this name for its existing callers.
+ *  Schema-named keys are typed; any further per-pack key is preserved verbatim so
+ *  compiling the field loses nothing a pack declares. */
+export interface ScenarioTelemetrySignature {
+  parameter: string;
+  nominal_envelope?: number[];
+  warning_threshold?: number;
+  critical_threshold?: number;
+  emergency_threshold?: number;
+  apid?: number;
+  [extraKey: string]: unknown;
+}
+
 export interface FDIRScenario {
   id: string;
   code: string;
@@ -254,7 +272,14 @@ export interface FDIRScenario {
   // is a twin fault string (supported set + alias normalization live in scenarios/faultRouting.ts);
   // library scenarios leave both fields unset and keep the id-based mapping.
   faultType?: string;
-  injectParams?: Record<string, number>;
+  injectParams?: InjectParams;
+  /** K2-03: the telemetry_signatures block, compiled by
+   *  compileTelemetrySignatures() in scenarios/loader.ts. Absent when the pack
+   *  declares none; populated so consumers get validated signatures rather than
+   *  re-parsing raw YAML. The test tsconfig compiles src/ and tests/ separately from
+   *  the app build, so this field must exist here or telemetrySignaturesContract
+   *  fails CI with TS2339 even though `tsc -b` is clean. */
+  telemetrySignatures?: ScenarioTelemetrySignature[];
 }
 
 export interface AARRecord {

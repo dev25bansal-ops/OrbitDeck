@@ -136,9 +136,34 @@ export function consoleDeadlineMs(
 
 // ── state helpers ───────────────────────────────────────────────────────────
 
+/**
+ * K1-17 (2026-10-28, DECISION: intentional, documented): the roundId a cold
+ * console starts from. It is 0 so the first round of a session is roundId 1
+ * (`startPoll` does roundId+1) — and because roundId doubles as the mulberry32
+ * SEED (`seededConsoleDraws`), it is also the seed a reset hands back.
+ *
+ * `resetPoll` deliberately returns THIS value instead of a monotonic counter.
+ * OrbitDeck is a rehearsal trainer: "reset the scenario and get the identical
+ * scripted timeline back" is the product contract, not a defect. After a reset
+ * the next round is again roundId 1, so every console's answer and every
+ * ABSOLUTE deadline (`consoleDeadlineMs`) replays bit-for-bit — which is what
+ * makes a reset re-run comparable, gradeable, and consistent with the
+ * twin/checkpoint replay promise. A randomised or never-restarted seed would
+ * make each rehearsal unreproducible and would break that story.
+ *
+ * Consequence for callers: roundId is a SEED, not a session-unique round
+ * identity — it repeats after a reset. Do not key per-round work (dedup
+ * guards, logs) off roundId alone; pair it with `startedAtMs`, which is unique
+ * per round. The one consumer that does is already pinned as a known defect
+ * (`components/mcc/GoNoGoPoll.test.tsx:596` BUG-2, guard at
+ * `components/mcc/GoNoGoPoll.tsx:107-113`); the fix belongs in that guard,
+ * not here — restoring determinism is not a bug to fix.
+ */
+const REPLAY_BASE_ROUND_ID = 0;
+
 export function initialPollState(): PollState {
   return {
-    roundId: 0,
+    roundId: REPLAY_BASE_ROUND_ID,
     roundLabel: '',
     consoles: [],
     currentIndex: 0,
@@ -250,7 +275,13 @@ export function abortPoll(state: PollState): PollState {
   return { ...state, phase: 'ABORTED' };
 }
 
-/** Back to a cold console: IDLE, no round, empty responses. */
+/**
+ * Back to a cold console: IDLE, no round, empty responses — and roundId back
+ * to `REPLAY_BASE_ROUND_ID`. That seed restart is DELIBERATE (K1-17): a reset
+ * rehearsal must replay the identical scripted timeline, so the next round is
+ * again roundId 1 with the same answers and the same absolute deadlines.
+ * See the constant's doc comment for the caller-facing consequence.
+ */
 export function resetPoll(state: PollState): PollState {
   if (state.phase === 'IDLE') return state;
   return initialPollState();
@@ -326,7 +357,14 @@ class PollSequencerStore {
     if (next === this.state) return; // no-op reducer → no transition
     this.state = next;
     this.snap = { version: this.snap.version + 1, ...next };
-    for (const s of this.listeners) s.fn(this.snap);
+    // D-50: per-subscriber error isolation (see windowManager.notify).
+    for (const s of [...this.listeners]) {
+      try {
+        s.fn(this.snap);
+      } catch (err) {
+        console.error('[pollSequencer] subscriber failed', err);
+      }
+    }
   }
 }
 

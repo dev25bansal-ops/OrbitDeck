@@ -124,8 +124,8 @@ describe('deriveOccupancy — isMe flag', () => {
       [m('me-1', 'trainee', 'MINE'), m('other-2', 'trainee', 'THEIRS')],
       'me-1',
     );
-    expect(seats.FLIGHT).toEqual({ occupant: 'MINE', isMe: true });
-    expect(seats.GNC).toEqual({ occupant: 'THEIRS', isMe: false });
+    expect(seats.FLIGHT).toEqual({ operatorId: 'me-1', occupant: 'MINE', isMe: true });
+    expect(seats.GNC).toEqual({ operatorId: 'other-2', occupant: 'THEIRS', isMe: false });
   });
 
   it('null myOperatorId → no seat is ever isMe', () => {
@@ -138,7 +138,7 @@ describe('deriveOccupancy — isMe flag', () => {
       [m('instr-id', 'instructor', 'I'), m('a-trainee', 'trainee', 'T')],
       'instr-id',
     );
-    expect(seats.FLIGHT).toEqual({ occupant: 'I', isMe: true });
+    expect(seats.FLIGHT).toEqual({ operatorId: 'instr-id', occupant: 'I', isMe: true });
     expect(seats.GNC?.isMe).toBe(false);
   });
 });
@@ -219,7 +219,11 @@ describe('initialsOf', () => {
 // Additive suite: beginHandover / completeHandover / swapSeats and the
 // atomicity invariants. Existing assertions above are untouched.
 
-const occ = (label: string, isMe = false): SeatOccupant => ({ occupant: label, isMe });
+const occ = (label: string, isMe = false, operatorId = label): SeatOccupant => ({
+  operatorId,
+  occupant: label,
+  isMe,
+});
 
 /** Build a full seat map from a sparse seat → label table (rest null). */
 const makeSeats = (entries: Partial<Record<ConsolePositionId, string>>): SeatOccupancy => {

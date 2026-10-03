@@ -87,7 +87,13 @@ services:
       target: web
     image: orbitdeck-web:local
     ports:
-      - "8080:80"
+        - "8080:80"
+        # K7-03: TLS listener. Uses the self-signed dev certificate baked
+        # into the image, so the browser will warn. For a real deployment,
+        # mount your own chain and drop this mapping:
+        #   volumes:
+        #     - ./certs:/etc/nginx/certs:ro
+        - "8443:443"
     # A14/L10: wait for the server's HEALTHCHECK (/api/health) to pass before
     # starting nginx, so the first proxied request never hits a dead upstream.
     depends_on:

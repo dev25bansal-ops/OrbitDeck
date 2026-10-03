@@ -51,6 +51,20 @@ export function useSatelliteState() {
 
   // Ring buffer handle: the store owns the buffer; hand out the same instance
   // (App's CSV exporter and ModalLayer consumers read it imperatively).
+  //
+  // K2-11 (audit 2026-09-30) — capture-once is safe HERE, and the reason is a
+  // store invariant, not luck: `twinStore` is a `const` module singleton built
+  // once at import (`twinStore.ts:863`), and both fields below are `readonly`
+  // and assigned only in its constructor (`ringBuffer` `:103`/`:183`, `twin`
+  // `:110`/`:216`). The paths that look like a swap mutate in place instead —
+  // spacecraft reset calls `this.ringBuffer.clear()` (`:605`) and scenario load
+  // only rebuilds the transport's inner engine (`twinTransport.ts:561`), while
+  // the `twin` handle is a fixed bag of closures over the store (`:216-224`)
+  // that keeps routing to whatever engine is current. There is no runtime
+  // re-init today, so no refresh branch is shipped; the identity invariant is
+  // pinned by a test instead (see useSatelliteState.test.tsx K2-11) — it goes
+  // red the day someone adds a swap, which is when this code must resolve
+  // through a getter at call time.
   const ringBufferRef = useRef<TelemetryRingBuffer>(twinStore.ringBuffer);
   const twinRef = useRef(twinStore.twin);
 
@@ -110,30 +124,45 @@ export function useSatelliteState() {
 // tick, so it subscribes to a sampled (throttled) state slice instead of the
 // full-rate one. Children that need per-tick data use the fine-grained hooks.
 
+/** App-level re-render floor: notifications (and therefore renders) at most every 500 ms. */
+const LIVE_RENDER_MIN_INTERVAL_MS = 500;
+
 /**
  * App-level state surface: 2 Hz throttled subscription. App re-renders at most
  * twice per second instead of ten, while every consumer that needs full-rate
  * data (viewer HUD, dashboard, checklist) subscribes to its own slice.
  * While paused/replaying, seek swaps push the replayed snapshot immediately.
+ *
+ * K2-09 (audit 2026-09-30): `getSnapshot` is now PURE. It used to mutate
+ * `sigRef`/`cacheRef` during render to hold a signature cache, which breaks the
+ * `useSyncExternalStore` purity contract (React may call it any number of times
+ * per render, plus outside render in its post-commit staleness checks).
+ *
+ * The cache was verified to buy nothing before it was removed — `twinStore`
+ * hands out a snapshot object that is stable *per commit*, never rebuilt per
+ * call (`twinStore.ts:506` returns `this.snap`; only `commit()` at `:513`
+ * replaces it), and the `state` inside it is a fresh clone per live tick
+ * (`physicsEngine.getStateForRender()`, emitted by the transport at
+ * `twinTransport.ts:522`). So a pure read cannot return a new identity on every
+ * call, which is the condition that makes `useSyncExternalStore` loop forever.
+ * While live the old key was `live:v${version}` and `version` bumps on every
+ * commit, so the cache always re-pinned to exactly the same object the pure
+ * form returns; the 2 Hz bound is carried entirely by `subscribeThrottled`
+ * below, which is what limits how often React is notified at all.
+ *
+ * Dropping it also fixes a real staleness bug the cache created: while paused,
+ * a commit that replaces `state` without moving `playbackIndex` — the
+ * `setSatelliteState` → `overrideState` replay escape hatch — left the replay
+ * signature unchanged, so the hook served the frozen frame indefinitely.
  */
 function useTwinLiveState(): SatelliteState {
-  const sigRef = useRef('');
-  const cacheRef = useRef<SatelliteState>(twinStore.getSnapshot().state);
-  const getSnapshot = useCallback((): SatelliteState => {
-    const snap = twinStore.getSnapshot();
-    // Signature: store version while live (throttle bounds re-renders to 2 Hz
-    // via subscribeThrottled), or the replay identity while paused.
-    const sig = snap.isLive
-      ? `live:v${snap.version}`
-      : `replay:${snap.playbackIndex}:${snap.history[snap.playbackIndex] ? snap.history[snap.playbackIndex].timeSec : 'none'}`;
-    if (sigRef.current !== sig) {
-      sigRef.current = sig;
-      cacheRef.current = snap.state;
-    }
-    return cacheRef.current;
-  }, []);
+  const getSnapshot = useCallback(
+    (): SatelliteState => twinStore.getSnapshot().state,
+    [],
+  );
   const subscribe = useCallback(
-    (onStoreChange: () => void) => twinStore.subscribeThrottled(onStoreChange, 500),
+    (onStoreChange: () => void) =>
+      twinStore.subscribeThrottled(onStoreChange, LIVE_RENDER_MIN_INTERVAL_MS),
     [],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

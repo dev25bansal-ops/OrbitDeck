@@ -170,6 +170,11 @@ export default function (data) {
     openAt: 0,
     joinSentAt: 0,
     lastInjectSentAt: 0,
+    // K6R-37: send/ack census for the end-of-session deficit check below.
+    // The old inline `check(true, ...)` could not distinguish an acked
+    // inject from a silently dropped one — the exact failure it claimed.
+    injectsSent: 0,
+    injectAcks: 0,
   };
 
   const res = ws.connect(toWsUrl(data.baseUrl), null, function (socket) {
@@ -207,7 +212,18 @@ export default function (data) {
         // CONNECT ack — authenticated, perform join.
         state.sioConnected = true;
         sioConnectMs.add(Date.now() - state.openAt);
-        check(true, { 'sio CONNECT acked': () => true });
+        // K6R-37: this was `check(true, { 'sio CONNECT acked': () => true })`
+        // — an assertion that can never fail, so it padded the `checks:
+        // rate>0.95` denominator with a free pass. Assert what CAN be wrong:
+        // the `40{...}` CONNECT ack must carry a Socket.IO session id. A
+        // server answering `40{}` (or unparseable JSON) now fails here.
+        let ackSid = null;
+        try {
+          ackSid = JSON.parse(raw.slice(2)).sid;
+        } catch {
+          ackSid = null;
+        }
+        check(ackSid, { 'sio CONNECT acked (session id present)': (sid) => typeof sid === 'string' && sid.length > 0 });
         sendJoin();
       } else if (pkt === '4') {
         // CONNECT_ERROR — auth middleware rejected the token.
@@ -229,12 +245,16 @@ export default function (data) {
         if (name === 'session_state_update' && payload && payload.roomId === roomId && !state.joined) {
           state.joined = true;
           joinRoomMs.add(Date.now() - state.joinSentAt);
-          check(true, { 'joined room': () => true });
+          // K6R-37: the `check(true, { 'joined room': () => true })` that stood
+          // here sat INSIDE the success branch, so it could not fail. The real
+          // question — did this VU get seated before its session ended? — is
+          // answered once per VU after ws.connect() returns, at the bottom.
           if (isInstructor) {
             socket.setInterval(function () {
               // One outstanding inject at a time; skip while awaiting the ack.
               if (!state.joined || state.lastInjectSentAt !== 0) return;
               state.lastInjectSentAt = Date.now();
+              state.injectsSent += 1; // K6R-37: census the sends
               socket.send(`42["inject_anomaly",{"roomId":"${roomId}","faultType":"${FAULT_TYPE}","intensity":1}]`);
             }, INJECT_INTERVAL_S * 1000);
           }
@@ -247,7 +267,10 @@ export default function (data) {
           // REAL server round trip: send -> matching room broadcast.
           injectAckMs.add(Date.now() - state.lastInjectSentAt);
           state.lastInjectSentAt = 0;
-          check(true, { 'inject_anomaly acked (anomaly_triggered)': () => true });
+          // K6R-37: count the real ack. This branch runs only when a matching
+          // anomaly_triggered answered an outstanding inject of OURS, so the
+          // counter is what makes the end-of-session deficit check falsifiable.
+          state.injectAcks += 1;
         } else if (name === 'error') {
           // Server-side error event: VALIDATION_ERROR / RATE_LIMITED /
           // FORBIDDEN / NO_INSTRUCTOR / ROOM_FULL / ROOM_HAS_INSTRUCTOR ...
@@ -268,6 +291,20 @@ export default function (data) {
   });
 
   check(res, { 'ws upgrade (HTTP 101)': (r) => r && r.status === 101 });
+
+  // K6R-37: the two session-lifetime assertions the three tautological inline
+  // checks used to decorate. Both are evaluated once per VU AFTER ws.connect()
+  // returns — k6/ws blocks for the life of the socket, so this is the only point
+  // at which "did it actually work" is decidable. Fails for a VU whose
+  // handshake, join or inject round trip never landed.
+  check(state.joined, {
+    'joined room (session_state_update for this room before session end)': (v) => v === true,
+  });
+  const outstandingInject = state.lastInjectSentAt !== 0 ? 1 : 0;
+  const injectsSent = state.injectsSent;
+  check(state.injectAcks + outstandingInject, {
+    'inject_anomaly acked (every sent inject round-tripped)': (acked) => acked === injectsSent,
+  });
 }
 
 export function teardown(data) {

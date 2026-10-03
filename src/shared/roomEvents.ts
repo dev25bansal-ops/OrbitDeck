@@ -86,9 +86,22 @@ export type RemoteEffect =
   | { type: 'command'; commandName: string; parameters: Record<string, unknown>; by: string; role: MissionRole };
 
 /**
- * Projection of the gateway's RoomSession the client renders (member count,
- * active faults, room config). The server emits its full session object; these
- * are the fields the client actually reads.
+ * The CLIENT-ENRICHED room view the seats render (headcount, active faults,
+ * room config). K6R-13: this is NOT the gateway's wire shape.
+ *
+ * The gateway emits `RoomSessionBroadcast` (server.ts:2935 =
+ * `Omit<RoomSession, 'journal'|'journalSeq'|'journalReaders'|'lastMirrorSampleAtMs'>`),
+ * which carries the raw seat ids - `instructorSocketId`, `traineeSocketIds`,
+ * `hostSocketId` - and no counts, no hostMode boolean. socketService's
+ * `session_state_update` handler (socketService.ts:303-318) is the ONLY
+ * producer of this interface: it derives the two count fields below and is
+ * typed against this shape via `SessionStateHandler`.
+ *
+ * So `instructorPresent` / `traineeCount` are load-bearing client projections,
+ * not phantom fields: MultiplayerRoomModal.tsx:306-307 renders them and
+ * useSeatOccupancy.ts:81-84 builds its count-only fallback roster from them.
+ * Dropping them from this interface would break those readers; adding them to
+ * the gateway broadcast would be dead data the handler immediately overwrites.
  */
 export interface RoomSessionView {
   roomId: string;

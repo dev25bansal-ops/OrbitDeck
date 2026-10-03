@@ -12,6 +12,12 @@
  * the ABSOLUTE-deadline gate (m4 — a late observation of one console must
  * not shift the next console's deadline), the seeded-draws memo (n2) and
  * the exported isAnswered rule (n5).
+ *
+ * K1-17 (2026-10-28): `resetPoll` returning roundId 0 — i.e. restarting the
+ * PRNG SEED — is pinned as INTENTIONAL, not as a defect: a reset rehearsal must
+ * replay the identical scripted timeline. The 'resetPoll — the seed restart is
+ * the replay contract' suite below goes RED if that restart is ever made
+ * monotonic or non-deterministic.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -40,10 +46,16 @@ const ROSTER: PollConsole[] = [
   { id: 'eps', callsign: 'EPS', role: 'Electrical Power' },
 ];
 
-/** Run the full simulated poll, overriding any scripted NOGO to GO, and
- *  return the answer log (id=answer at the exact deadline instant). */
-function runSimulatedRound(): { roundId: number; log: string[]; phase: PollState['phase'] } {
-  let s = startPoll(initialPollState(), ROSTER, 'LIFTOFF', E);
+/** Run the full simulated poll starting from `from` (default: a cold console),
+ *  overriding any scripted NOGO to GO, and return the answer log (id=answer at
+ *  the exact deadline instant). The parameter exists for the K1-17 replay test,
+ *  which runs a round from a post-`resetPoll` state. */
+function runSimulatedRound(from: PollState = initialPollState()): {
+  roundId: number;
+  log: string[];
+  phase: PollState['phase'];
+} {
+  let s = startPoll(from, ROSTER, 'LIFTOFF', E);
   const roundId = s.roundId;
   const draws = seededConsoleDraws(roundId, ROSTER.length);
   const log: string[] = [];
@@ -218,6 +230,63 @@ describe('abort / reset / isAllGo rules', () => {
     const s = startPoll(initialPollState(), [], 'EMPTY', E);
     expect(s.phase).toBe('COMPLETE');
     expect(isAllGo(s)).toBe(true);
+  });
+});
+
+// ── K1-17: resetPoll restarting the SEED is INTENTIONAL — replay is the contract
+//
+// roundId is the mulberry32 seed, so a reset that returns it to the cold-boot
+// value makes the NEXT round replay the identical scripted timeline (same
+// answers, same absolute deadlines). For a rehearsal trainer that is the
+// product contract: reset and re-run must be byte-reproducible. These tests go
+// RED the moment anyone makes the reset seed monotonic or non-deterministic.
+
+describe('resetPoll — the seed restart is the replay contract (K1-17)', () => {
+  /** A cold console reached through a real round + RESET, as the store does it. */
+  const coldAfterReset = (): PollState =>
+    resetPoll(abortPoll(startPoll(initialPollState(), ROSTER, 'LIFTOFF', E)));
+
+  it('reset hands the seed back to the cold-boot value', () => {
+    expect(coldAfterReset().roundId).toBe(initialPollState().roundId);
+  });
+
+  it('a round opened after a reset replays the pre-reset script EXACTLY', () => {
+    const first = runSimulatedRound(); // cold boot → roundId 1
+    const second = runSimulatedRound(coldAfterReset()); // reset → roundId 1 again
+    expect(second.roundId).toBe(first.roundId);
+    expect(second.log).toEqual(first.log); // same answers, same deadline order
+    expect(second.phase).toBe(first.phase);
+    expect(seededConsoleDraws(second.roundId, ROSTER.length)).toEqual(
+      seededConsoleDraws(first.roundId, ROSTER.length),
+    );
+  });
+
+  it('that replay equality is the seed restart, not a coincidence (non-vacuity)', () => {
+    // If reset instead let the counter run on, the post-reset round would draw
+    // from a DIFFERENT seed. Pin that the counter-continued script really does
+    // diverge, so the equality asserted above carries information.
+    const first = runSimulatedRound(); // roundId 1
+    const continued = runSimulatedRound({ ...initialPollState(), roundId: 1 }); // roundId 2
+    expect(continued.roundId).not.toBe(first.roundId);
+    expect(continued.log).not.toEqual(first.log);
+  });
+
+  it('the replayed script equals the PINNED round-1 literals, before and after reset', () => {
+    // Literals only, never re-derived from seededConsoleDraws: the relative
+    // equality above cannot see a RANDOMISED seed (the (roundId, count) memo
+    // would hand both runs the same random script inside one process), but a
+    // perturbed seed — randomised, clock-derived, or just shifted — moves these
+    // numbers. Same table components/mcc/GoNoGoPoll.test.tsx pins independently.
+    const delays = [1458, 804, 1068];
+    const answers = ['GO', 'GO', 'NOGO'];
+    const log = ['flight=GO', 'gnc=GO', 'eps=NOGO', 'eps=GO(override)'];
+
+    const draws = seededConsoleDraws(1, ROSTER.length);
+    expect(draws.map((d) => d.delayMs)).toEqual(delays);
+    expect(draws.map((d) => d.answer)).toEqual(answers);
+    // A cold-boot round and the round after a reset both replay it exactly.
+    expect(runSimulatedRound().log).toEqual(log);
+    expect(runSimulatedRound(coldAfterReset()).log).toEqual(log);
   });
 });
 

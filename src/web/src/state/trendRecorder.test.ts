@@ -4,7 +4,7 @@
  * createTrendRings, stats (windowed min/max/avg) and the D-29 token-based
  * subscription handles. No timers, no twin.
  */
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   TREND_CHANNEL_IDS,
   TREND_RING_CAP,
@@ -13,12 +13,44 @@ import {
   TrendRing,
   TrendRecorder,
   createTrendRings,
+  disposeTrendRecorder,
+  getTrendRecorder,
+  startTrendRecorder,
   stats,
 } from './trendRecorder';
+import type { TrendFeedSnapshot, TrendFeedSubscribe } from './trendRecorder';
+
+/**
+ * K1-11: the fake twin feed behind `startTrendRecorder()`'s DYNAMIC
+ * `import('./twinStore')`. Only the FEED SOURCE is faked — `attach`, `detach`,
+ * the `isAttached()` guard and the arm token all run for real, and this
+ * object is the only place that can SHOW whether a subscription landed.
+ */
+const feed = vi.hoisted(() => ({
+  listeners: [] as Array<(snap: TrendFeedSnapshot) => void>,
+  /** Counts real `subscribe` calls, i.e. attaches that got past the guards. */
+  subscribeCalls: 0,
+  /** What the mocked store reports as the twin mode (drives the seed test). */
+  live: true,
+}));
+
+vi.mock('./twinStore', () => ({
+  twinStore: {
+    subscribe: (listener: (snap: TrendFeedSnapshot) => void) => {
+      feed.subscribeCalls += 1;
+      feed.listeners.push(listener);
+      return () => {
+        const at = feed.listeners.indexOf(listener);
+        if (at >= 0) feed.listeners.splice(at, 1);
+      };
+    },
+    getSnapshot: () => ({ history: [], isLive: feed.live, version: 0 }),
+  },
+}));
 
 describe('D30: constants', () => {
-  it('TREND_CHANNEL_IDS has 9 channels', () => {
-    expect(TREND_CHANNEL_IDS.length).toBe(9);
+  it('TREND_CHANNEL_IDS has 10 channels (eps-batt-t2 added NEW-BATTC2)', () => {
+    expect(TREND_CHANNEL_IDS.length).toBe(10);
   });
   it('TREND_RING_CAP is 1800 (30 min @ 1 Hz)', () => {
     expect(TREND_RING_CAP).toBe(1800);
@@ -246,5 +278,115 @@ describe('D-29: TrendRecorder.subscribe handles', () => {
     un();
     rec.reset();
     expect(hits).toBe(2);
+  });
+});
+
+// ── K1-11: startTrendRecorder() arm cancellation ──────────────────────────────
+
+/**
+ * Every case below drives the REAL lazy arm (`void import('./twinStore')`),
+ * which is the only arm that cannot be torn down synchronously, plus the
+ * legitimate paths the cancellation token must not break: the injected-feed
+ * branch, re-arm after a completed detach, double start, and a StrictMode
+ * arm → detach → re-arm inside one tick. Fake timers flush the import.
+ */
+describe('K1-11: startTrendRecorder arm cancellation', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    disposeTrendRecorder(); // fresh singleton, nothing attached on entry
+    feed.listeners.length = 0;
+    feed.subscribeCalls = 0;
+    feed.live = true;
+  });
+
+  afterEach(() => {
+    disposeTrendRecorder();
+    feed.listeners.length = 0;
+    vi.useRealTimers();
+  });
+
+  /** Let the pending `import('./twinStore')` continuation run. */
+  async function flushArm(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it('un-cancelled lazy arm attaches exactly once and seeds the live flag', async () => {
+    const rec = startTrendRecorder();
+    expect(feed.subscribeCalls).toBe(0); // import still in flight
+    await flushArm();
+    expect(feed.subscribeCalls).toBe(1);
+    expect(feed.listeners).toHaveLength(1);
+    expect(rec.isAttached()).toBe(true);
+    expect(rec.isRecording()).toBe(true); // the seed snapshot ran
+  });
+
+  it('a detach landing mid-import cancels BOTH the attach and the seed', async () => {
+    const rec = startTrendRecorder();
+    rec.detach(); // exactly what useTrendRecorder's cleanup does on unmount
+    await flushArm();
+    expect(feed.subscribeCalls).toBe(0);
+    expect(feed.listeners).toHaveLength(0);
+    expect(rec.isAttached()).toBe(false);
+    expect(rec.isRecording()).toBe(false); // no stale seed after teardown
+    expect(rec.getVersion()).toBe(0); // ...and no notification either
+  });
+
+  it('re-arm after a COMPLETED detach attaches again (rings are not lost)', async () => {
+    const first = startTrendRecorder();
+    await flushArm();
+    first.detach();
+    expect(feed.listeners).toHaveLength(0);
+    const second = startTrendRecorder();
+    await flushArm();
+    expect(feed.subscribeCalls).toBe(2);
+    expect(feed.listeners).toHaveLength(1);
+    expect(second.isAttached()).toBe(true);
+  });
+
+  it('double startTrendRecorder() in one tick attaches exactly once', async () => {
+    startTrendRecorder();
+    startTrendRecorder();
+    await flushArm();
+    expect(feed.subscribeCalls).toBe(1); // newest claim wins, older one no-ops
+    expect(feed.listeners).toHaveLength(1);
+    expect(getTrendRecorder().isAttached()).toBe(true);
+  });
+
+  it('StrictMode-style arm → detach → re-arm in one tick keeps exactly one attach', async () => {
+    startTrendRecorder();
+    getTrendRecorder().detach(); // StrictMode's intermediate cleanup
+    const again = startTrendRecorder();
+    await flushArm();
+    expect(feed.subscribeCalls).toBe(1);
+    expect(feed.listeners).toHaveLength(1);
+    expect(again.isAttached()).toBe(true);
+  });
+
+  it('disposeTrendRecorder() mid-import cancels the arm and drops the singleton', async () => {
+    const rec = startTrendRecorder();
+    disposeTrendRecorder(); // detaches internally → invalidates the claim
+    await flushArm();
+    expect(feed.listeners).toHaveLength(0);
+    expect(rec.isAttached()).toBe(false);
+    expect(getTrendRecorder()).not.toBe(rec);
+  });
+
+  it('an injected feed is not overwritten by a lazy arm still in flight', async () => {
+    let emit: ((snap: TrendFeedSnapshot) => void) | null = null;
+    const subscribeToTwin: TrendFeedSubscribe = (listener) => {
+      emit = listener;
+      return () => {
+        emit = null;
+      };
+    };
+    startTrendRecorder(); // lazy arm in flight
+    const rec = startTrendRecorder(subscribeToTwin); // injected attach is synchronous
+    expect(rec.isAttached()).toBe(true);
+    await flushArm();
+    expect(feed.subscribeCalls).toBe(0); // stale lazy arm cancelled, seed included
+    expect(feed.listeners).toHaveLength(0);
+    expect(typeof emit).toBe('function'); // the injected feed is the live one
+    rec.detach();
+    expect(emit).toBeNull();
   });
 });

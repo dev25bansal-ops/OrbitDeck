@@ -446,6 +446,17 @@ describe('proceduralTextures — T-04 thermal color ramp', () => {
 // later (2048, 2048) caller cannot receive a previously cached 1024x1024
 // texture. In jsdom there is no Worker, so this exercises the sync-fallback
 // path, which shares the same per-dimension keying.
+/**
+ * Both cases generate real 1M- and 4M-pixel textures on the jsdom sync-fallback
+ * path. That is ~0.4 s on its own, but under the coverage-instrumented FULL
+ * suite — the exact command CI runs, ci.yml:136-137 — these two were starved
+ * past vitest's 5 s default: measured once as "Test timed out in 5000ms" on the
+ * 2048 case while the same file passed in 373 ms in isolation. No assertion is
+ * relaxed here; only the patience is raised, so the CI coverage job stops
+ * flaking on a loaded runner.
+ */
+const SLOW_TEXTURE_TIMEOUT_MS = 20_000;
+
 describe('getKaptonBrushedAnisotropic — audit 1.3 dimension-parameterised cache key', () => {
   it('produces two distinct textures for (1024) then (2048) requests', async () => {
     const small = await getKaptonBrushedAnisotropic(1024, 1024);
@@ -455,11 +466,11 @@ describe('getKaptonBrushedAnisotropic — audit 1.3 dimension-parameterised cach
     expect(small.image.height).toBe(1024);
     expect(large.image.width).toBe(2048);
     expect(large.image.height).toBe(2048);
-  });
+  }, SLOW_TEXTURE_TIMEOUT_MS);
 
   it('still memoises per size: same-dimension calls share one instance', async () => {
     const a = await getKaptonBrushedAnisotropic(1024, 1024);
     const b = await getKaptonBrushedAnisotropic(1024, 1024);
     expect(a).toBe(b);
-  });
+  }, SLOW_TEXTURE_TIMEOUT_MS);
 });

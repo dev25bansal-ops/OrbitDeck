@@ -281,3 +281,72 @@ describe('ADV-05 room-scoped federated rounds', () => {
     }
   });
 });
+
+
+/**
+ * K6R-02: POST /api/ml/federated/roundContribution carried NO role gate.
+ * The route verified the JWT and the SEAT, but never the ROLE, so a read-only
+ * observer seated in a room could contribute weights that the instructor's
+ * closeRound then folds into a SIGNED FedAvg receipt. The gate now mirrors
+ * POST /api/ml/federated/weightUpdate (instructor/trainee; observer -> 403).
+ *
+ * The observer below is deliberately SEATED: that is the whole defect. The
+ * pre-fix route answered 202 to this exact request. The sibling "non-seat
+ * operator cannot contribute (403)" case above proves 403-for-a-non-seat was
+ * already a separate, pre-existing guard, so asserting only that would have
+ * passed before AND after the fix.
+ */
+describe('K6R-02 POST /api/ml/federated/roundContribution — role gate', () => {
+  const ROOM = 'fed-round-room-role';
+
+  it('refuses a SEATED observer with 403, still accepts a seated trainee, and keeps the 401 contract', async () => {
+    const instructorToken = mintToken({ operatorId: 'K6R02-INSTR', role: 'instructor', callsign: 'i' });
+    const observerToken = mintToken({ operatorId: 'K6R02-OBSERVER', role: 'observer', callsign: 'o' });
+    const traineeToken = mintToken({ operatorId: 'K6R02-TRAINEE', role: 'trainee', callsign: 't' });
+    await createRoom(ROOM, instructorToken);
+
+    const instructor = await connect(instructorToken);
+    const observer = await connect(observerToken);
+    const trainee = await connect(traineeToken);
+    const seat = async (sock: ClientSocket) => {
+      const joined = nextEvent(sock, 'session_state_update', 3000);
+      sock.emit('join_room', { roomId: ROOM });
+      await joined;
+    };
+    try {
+      await seat(instructor);
+      await seat(observer);
+      await seat(trainee);
+
+      const body = { roomId: ROOM, subsystem: 'adcs', weightDelta: [0.2, 0, 0, 0, 0, 0], samples: 25 };
+
+      // 401 without a bearer token (auth contract preserved).
+      const anon = await fetch(`${serverUrl}/api/ml/federated/roundContribution`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(anon.status).toBe(401);
+
+      // The defect itself: a seated observer was accepted (202) before the gate.
+      const obs = await api('POST', '/api/ml/federated/roundContribution', observerToken, body);
+      expect(obs.status).toBe(403);
+      expect(obs.body.error).toMatch(/Insufficient role/);
+
+      // Positive control: the gate does not over-block a seated trainee.
+      const trn = await api('POST', '/api/ml/federated/roundContribution', traineeToken, body);
+      expect(trn.status).toBe(202);
+
+      // Independent proof the observer was refused rather than merely erroring:
+      // the open round lists ONLY the seats that were allowed to contribute.
+      const acc = await api('GET', `/api/ml/federated/rounds/${ROOM}`, instructorToken);
+      expect(acc.status).toBe(200);
+      const contributors = acc.body.openRound.contributions.map((c: { operatorId: string }) => c.operatorId);
+      expect(contributors).toEqual(['K6R02-TRAINEE']);
+    } finally {
+      instructor.disconnect();
+      observer.disconnect();
+      trainee.disconnect();
+    }
+  });
+});

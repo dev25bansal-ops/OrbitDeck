@@ -70,7 +70,9 @@ describe('sampleToY', () => {
   });
   it('handles inverted-safe degenerate ranges and non-finite values', () => {
     expect(sampleToY(5, { min: 10, max: 10 }, 200)).toBe(100); // zero span -> mid
-    expect(sampleToY(Number.NaN, RANGE, 200)).toBe(100);
+    // K3-45: a non-finite VALUE is a gap (NaN), not a mid-plot reading. A
+    // degenerate RANGE is a different case and still centres.
+    expect(sampleToY(Number.NaN, RANGE, 200)).toBeNaN();
   });
 });
 

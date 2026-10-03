@@ -5,6 +5,39 @@ import { FDIRScenario } from '../../types/satellite';
 import {
   Sliders, Activity, Flame, Radio, ShieldCheck, ChevronRight, PlusCircle
 } from 'lucide-react';
+import { FOD_THRESHOLDS } from '@shared/fodThresholds';
+
+/**
+ * NEW-FOD-ICP: the EPS button advertised `Triggers battery short >55°C`. 55 was the
+ * pre-FOD-1 raw literal the engine fired on; that branch is retired (see the comment at
+ * `sim/physicsEngine.ts:994-996`), and cell #2 is now classified by
+ * `isFodBatteryEmergency`, whose temperature tier is this `emergencyTempC` (45 °C,
+ * `shared/fodThresholds.ts`) — reached via `THRESHOLDS.batteryCell2Temp`, which derives
+ * from the same constant. The deck is an instructor's promise about what the injected
+ * fault will do, so it is rendered FROM the flight rule instead of retyping it; the old
+ * prose is what let this panel and the FDIR rulebook disagree.
+ * Same single-source pattern as `components/fod/FlightOpsRulebookModal.tsx` and
+ * `services/saraswatiToolUseService.ts:183`. Pinned by InstructorControlPanel.test.tsx.
+ */
+const EPS_CELL = FOD_THRESHOLDS.eps.batteryCell;
+
+/**
+ * NEW-ICP-LITERALS (W67, caption half): the severity caption used to be prose typed a
+ * second time beside the slider it describes — `0.2×–2.0×` under `min="0.2" max="2"`.
+ * Same duplication class as NEW-FOD-ICP above, except here the twin is the panel's own
+ * control rather than the physics engine, so the fix is same-file and safe: ONE
+ * definition drives both the control's bounds and the caption, and the two can no
+ * longer disagree in silence.
+ *
+ * `toFixed(1)` is load-bearing, not cosmetics. `INTENSITY_MAX` is `2`, so a naive
+ * `${INTENSITY_MAX}×` would print `2×` and silently rewrite copy an instructor reads
+ * today; the spec asserts the rendered caption byte-for-byte for exactly that reason.
+ * The `×` (U+00D7) and `–` (U+2013) are the original codepoints, unchanged — this file
+ * is UTF-8/LF and is never round-tripped through another encoding.
+ */
+const INTENSITY_MIN = 0.2;
+const INTENSITY_MAX = 2;
+const INTENSITY_STEP = 0.1;
 
 interface InstructorControlPanelProps {
   scenarios: FDIRScenario[];
@@ -109,14 +142,14 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
               id="fault-intensity"
               aria-label="Fault injection severity"
               type="range"
-              min="0.2"
-              max="2"
-              step="0.1"
+              min={INTENSITY_MIN}
+              max={INTENSITY_MAX}
+              step={INTENSITY_STEP}
               value={intensity}
               onChange={(event) => setIntensity(Number(event.target.value))}
               className="flex-1 accent-amber-600"
             />
-            <span className="text-[9px] text-slate-400">0.2×–2.0×</span>
+            <span className="text-[9px] text-slate-400">{INTENSITY_MIN.toFixed(1)}×–{INTENSITY_MAX.toFixed(1)}×</span>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -142,7 +175,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 <span>EPS: Cell #2 Excursion</span>
               </div>
               <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
-                Triggers battery short &gt;55°C
+                Triggers battery short &gt;{EPS_CELL.emergencyTempC}°C
               </p>
             </button>
 

@@ -100,15 +100,22 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
     return () => window.clearInterval(id);
   }, [polling]);
 
-  // Round-complete edge (A04 m5): fire the callback AT MOST ONCE per round,
-  // keyed by roundId — a ref-guard, not a phase-edge, so re-renders inside
-  // COMPLETE (or a callback identity change) can never double-fire, and a
-  // window mounted after the roll still reports its result once.
-  const firedForRoundId = useRef<number | null>(null);
+  // Round-complete edge (A04 m5; NEW-GNG-1): fire the callback AT MOST ONCE
+  // per round, keyed by the round's IDENTITY — roundId alone is not one. It is
+  // the mulberry32 SEED, and resetPoll() deliberately restarts it (see
+  // pollSequencer K1-17) so a reset re-run replays the identical scripted
+  // timeline: the next round is roundId 1 again, its key is already spent, and
+  // the poll would complete on screen while onRoundComplete stayed silent.
+  // startedAtMs is stamped afresh by every startPoll (the A04 m4 deadline
+  // anchor), so the pair cannot repeat across a reset. Still a ref-guard, not a
+  // phase-edge: re-renders inside COMPLETE (or a callback identity change) can
+  // never double-fire, and a window mounted after the roll still reports once.
+  const firedForRoundKey = useRef<string | null>(null);
   useEffect(() => {
     if (snap.phase !== 'COMPLETE') return;
-    if (firedForRoundId.current === snap.roundId) return;
-    firedForRoundId.current = snap.roundId;
+    const roundKey = `${snap.roundId}:${snap.startedAtMs}`;
+    if (firedForRoundKey.current === roundKey) return;
+    firedForRoundKey.current = roundKey;
     onRoundComplete?.(isAllGo(snap));
   }, [snap, onRoundComplete]);
 

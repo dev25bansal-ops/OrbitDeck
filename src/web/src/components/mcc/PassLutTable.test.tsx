@@ -10,12 +10,14 @@
  *
  * The component is presentational and props-driven (PassLutTableProps =
  * passes / stations / metEpochMs / className — no compact, no limit, no
- * selection or keyboard callbacks, so none are asserted here). Because
- * passRowToLutRows() defaults `nowMs` to Date.now(), every status/rail
- * assertion pins the clock explicitly.
+ * selection callback, so none are asserted here). Because passRowToLutRows()
+ * defaults `nowMs` to Date.now(), every status/rail assertion pins the clock
+ * explicitly.
  *
- * Two current-behavior defects are pinned as passing tests, see BUG-1
- * (stale statuses) and BUG-2 (no accessible table semantics) below.
+ * BUG-1 (stale statuses) is still pinned as a passing test, see below. BUG-2
+ * (no accessible table semantics / no keyboard path) was a red pin; the
+ * defect is now FIXED in the component and the suite below asserts the new
+ * contract instead of the old broken one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -174,8 +176,11 @@ describe('PassLutTable — one row per pass', () => {
     const b = mkPass('istrac-blr', NOW + 9 * MIN, 240, 61.1);
     render(<PassLutTable passes={[b, a]} />);
     expect(renderedRowIds()).toEqual([testIdOf(a), testIdOf(b)]);
-    expect(cellsOf(rowAt(testIdOf(a)))).toEqual(['BLR1', '12:12:00Z', '05:00', '33.3°', '']);
-    expect(cellsOf(rowAt(testIdOf(b)))).toEqual(['BLR1', '12:19:00Z', '04:00', '61.1°', '']);
+    // The 5th track is the marker cell: an sr-only status word, not a blank.
+    // Both rows are future, so it reads UPCOMING (a11y: state is not
+    // conveyed by colour alone).
+    expect(cellsOf(rowAt(testIdOf(a)))).toEqual(['BLR1', '12:12:00Z', '05:00', '33.3°', 'UPCOMING']);
+    expect(cellsOf(rowAt(testIdOf(b)))).toEqual(['BLR1', '12:19:00Z', '04:00', '61.1°', 'UPCOMING']);
   });
 
   it('orders by AOS, not by max elevation, and never highlights the highest pass', () => {
@@ -193,8 +198,15 @@ describe('PassLutTable — one row per pass', () => {
     const short = mkPass('istrac-blr', NOW + MIN, 45, 7.049);
     const rounding = mkPass('kiruna-sweden', NOW + 2 * MIN, 600, 5.02);
     render(<PassLutTable passes={[short, rounding, P_F2]} />);
-    // No metEpochMs → cells are [station, UTC, dur, maxEl, marker].
-    expect(cellsOf(rowAt(testIdOf(short)))).toEqual(['BLR1', '12:11:00Z', '00:45', '7.0°', '']);
+    // No metEpochMs → cells are [station, UTC, dur, maxEl, marker], and the
+    // marker carries the sr-only status word (future → UPCOMING).
+    expect(cellsOf(rowAt(testIdOf(short)))).toEqual([
+      'BLR1',
+      '12:11:00Z',
+      '00:45',
+      '7.0°',
+      'UPCOMING',
+    ]);
     expect(cellsOf(rowAt(testIdOf(rounding)))[3]).toBe('5.0°');
     expect(cellsOf(rowAt(testIdOf(P_F2)))[2]).toBe('01:02:00');
   });
@@ -256,7 +268,7 @@ describe('PassLutTable — status rails and the NOW marker', () => {
     expect(screen.queryAllByTestId('lut-now-marker')).toHaveLength(1);
   });
 
-  it('BUG-1 pin: re-rendering with the SAME passes array keeps stale statuses', () => {
+  it('BUG-1 pin: with NO nowMs prop the fallback clock is not a memo dep, so the same array keeps its status', () => {
     // passLut's docstring says "now is Date.now() at render time", but the
     // conversion sits in a useMemo whose deps are (passes, stationLabels,
     // showMet, metEpochMs) — time is not a dependency. Both live docks
@@ -275,6 +287,35 @@ describe('PassLutTable — status rails and the NOW marker', () => {
     // A fresh array identity (what the 10 s memo produces) does flip it.
     rerender(<PassLutTable passes={[...passes]} />);
     expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('now');
+  });
+
+  it('K3-35: a nowMs prop makes the clock a memo dep, so the same passes array re-statuses', () => {
+    // The 10 s per-window memo upstream hands PassLutTable the SAME array while
+    // time moves on. With nowMs supplied, time joins the useMemo deps, so the row
+    // flips from future to now without the caller rebuilding the array.
+    const passes = [mkPass('kiruna-sweden', NOW + 5 * MIN, 300, 44)];
+    const { rerender } = render(<PassLutTable passes={passes} nowMs={NOW} />);
+    expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('future');
+    expect(screen.queryByTestId('lut-now-marker')).toBeNull();
+
+    vi.setSystemTime(NOW + 400_000); // the pass has now opened
+    rerender(<PassLutTable passes={passes} nowMs={NOW + 400_000} />);
+    expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('now');
+    expect(screen.getByTestId('lut-now-marker')).not.toBeNull();
+  });
+
+  it('K3-35: a frozen nowMs keeps status and the NOW marker steady across renders', () => {
+    // A caller that does not want a wall-clock read can pin the clock; both the
+    // status and the marker then stay exactly where they were put.
+    const passes = [mkPass('kiruna-sweden', NOW - 2 * MIN, 300, 44)];
+    const { rerender } = render(<PassLutTable passes={passes} nowMs={NOW} />);
+    expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('now');
+    expect(screen.getByTestId('lut-now-marker')).not.toBeNull();
+
+    vi.setSystemTime(NOW + 3_600_000); // an hour later, ignored by the pinned clock
+    rerender(<PassLutTable passes={passes} nowMs={NOW} />);
+    expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('now');
+    expect(screen.getByTestId('lut-now-marker')).not.toBeNull();
   });
 });
 
@@ -313,35 +354,100 @@ describe('PassLutTable — station label resolution', () => {
 });
 
 describe('PassLutTable — interaction surface', () => {
-  it('BUG-2 pin: exposes no accessible table/region semantics and no keyboard path', () => {
+  it('exposes accessible table semantics: named table, header row and cells', () => {
+    // Was a red BUG-2 pin ("no accessible table/region semantics"). The
+    // defect is fixed: the strip is a role="table" with an accessible name,
+    // a header row of columnheaders, and role="row"/role="cell" entries.
     render(<PassLutTable passes={ALL_PASSES} metEpochMs={T0} />);
     const w = wrapper();
-    // No <table>, no role/label on the wrapper: assistive tech sees an
-    // unlabelled blob of divs and never learns the column meanings.
-    expect(w.tagName).toBe('DIV');
-    expect(w.getAttribute('role')).toBeNull();
-    expect(w.getAttribute('aria-label')).toBeNull();
-    expect(w.querySelector('table')).toBeNull();
-    // Rows are plain divs: not focusable, not selectable, not announced.
+    // Fails if the table loses its role or its accessible name.
+    expect(w.getAttribute('role')).toBe('table');
+    expect(w.getAttribute('aria-label')).toBe('Ground station pass look-up table');
+    // Fails if the header stops advertising column meanings.
+    const header = w.firstElementChild as HTMLElement;
+    expect(header.getAttribute('role')).toBe('row');
+    const headers = Array.from(header.children).map((c) => c.getAttribute('role'));
+    expect(headers).toEqual([
+      'columnheader',
+      'columnheader',
+      'columnheader',
+      'columnheader',
+      'columnheader',
+      'columnheader',
+    ]);
+    // Fails if any data row or its cells lose their roles.
     const row = rowAt(testIdOf(P_NOW));
-    expect(row.tagName).toBe('DIV');
-    expect(row.getAttribute('tabindex')).toBeNull();
-    expect(row.getAttribute('aria-selected')).toBeNull();
-    // The NOW dot leans on aria-label attached to a role-less span, which
-    // ARIA forbids — the label is dropped by assistive tech.
-    const dot = screen.getByTestId('lut-now-marker');
-    expect(dot.tagName).toBe('SPAN');
-    expect(dot.getAttribute('role')).toBeNull();
+    expect(row.getAttribute('role')).toBe('row');
+    const cellRoles = Array.from(row.children).map((c) => c.getAttribute('role'));
+    expect(cellRoles).toHaveLength(6);
+    expect(cellRoles.every((r) => r === 'cell')).toBe(true);
   });
 
-  it('ignores clicks and keys on a row: no handler is wired and status holds', () => {
+  it('makes every pass row keyboard-reachable with a focus-visible ring', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
+    for (const id of renderedRowIds()) {
+      const row = rowAt(id);
+      // Fails if tabIndex is removed from any row.
+      expect(row.getAttribute('tabindex')).toBe('0');
+      // Fails if the focus ring is dropped from the row.
+      expect(row.classList.contains('focus-visible:ring-1')).toBe(true);
+      expect(row.classList.contains('focus-visible:ring-mcc-info')).toBe(true);
+    }
+  });
+
+  it('activates a focused row on Enter and on Space, without scrolling', () => {
+    // Space must be preventDefault-ed or it would scroll the strip, so a
+    // non-cancelable keydown proves preventDefault ran.
+    render(<PassLutTable passes={ALL_PASSES} />);
+    const seen: { stationId: string; aosMs: number }[] = [];
+    wrapper().addEventListener('orbitdeck:pass-lut-row-activate', (e) => {
+      seen.push((e as CustomEvent).detail);
+    });
     const row = rowAt(testIdOf(P_F1));
-    fireEvent.click(row);
-    fireEvent.keyDown(row, { key: 'Enter', code: 'Enter' });
+
+    const enter = fireEvent.keyDown(row, { key: 'Enter', code: 'Enter', cancelable: true });
+    // Fails if Enter stops activating the row.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual({ stationId: P_F1.stationId, aosMs: P_F1.aosMs });
+    // Fails if preventDefault is dropped for Enter.
+    expect(enter).toBe(false);
+
+    seen.length = 0;
+    const space = fireEvent.keyDown(row, { key: ' ', code: 'Space', cancelable: true });
+    // Fails if Space stops activating the row.
+    expect(seen).toHaveLength(1);
+    // Fails if preventDefault is dropped for Space (would scroll the strip).
+    expect(space).toBe(false);
+  });
+
+  it('ignores keys that are not Enter or Space, and leaves status and rail intact', () => {
+    render(<PassLutTable passes={ALL_PASSES} />);
+    const seen: unknown[] = [];
+    wrapper().addEventListener('orbitdeck:pass-lut-row-activate', (e) => {
+      seen.push((e as CustomEvent).detail);
+    });
+    const row = rowAt(testIdOf(P_F1));
+    // Fails if any non-activation key leaks into the activation path.
+    fireEvent.keyDown(row, { key: 'a', code: 'KeyA', cancelable: true });
+    fireEvent.keyDown(row, { key: 'Tab', code: 'Tab', cancelable: true });
+    expect(seen).toHaveLength(0);
+    // Activation must not mutate presentational state.
     expect(row.getAttribute('data-status')).toBe('future');
     expect(row.classList.contains('border-l-mcc-nominal')).toBe(true);
+    // Still no button/role=button widgets — rows are rows, not buttons.
     expect(wrapper().querySelectorAll('[role="button"], button')).toHaveLength(0);
+  });
+
+  it('keeps pass state non-colour-only: labelled NOW dot and sr-only status words', () => {
+    render(<PassLutTable passes={ALL_PASSES} />);
+    // NOW row: the dot has a real role so its aria-label survives AT.
+    const dot = screen.getByTestId('lut-now-marker');
+    // Fails if the role that makes the label valid is removed.
+    expect(dot.getAttribute('role')).toBe('img');
+    expect(dot.getAttribute('aria-label')).toBe('pass in progress');
+    // Fails if PAST/UPCOMING words are dropped, leaving colour as the only cue.
+    expect(rowAt(testIdOf(P_PAST)).textContent).toContain('PAST');
+    expect(rowAt(testIdOf(P_F1)).textContent).toContain('UPCOMING');
   });
 });
 

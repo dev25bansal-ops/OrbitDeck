@@ -93,9 +93,15 @@ Where: `src/web/src/components/aar/AfterActionReviewModal.tsx`, `QualificationCe
 A compiled twin (`extern "C"` POD-state API: init/reset/step/fault
 injection/telecommand) integrates orbit kinematics, a friction→current/temperature
 wheel-fault mapping and EPS state at a fixed 100 Hz step, with FNV-1a-hash
-determinism between identical runs. A 33-assertion harness (registered with
-CTest) gates nominal currents, the documented fault ramp, ground-track bounds,
-determinism and facade contracts, exiting non-zero on any violation. The header
+determinism between identical C++ runs. A harness (registered with CTest)
+gates nominal currents, the documented fault ramp, ground-track bounds and
+facade contracts, exiting non-zero on any violation. Its two determinism
+gates are not the same claim: one hashes two identical C++ runs
+(self-consistency of the compiled engine), the other compares that run
+against a golden vector captured from the TypeScript engine and is currently
+RED. The engines differ in step cadence, noise model and live-feed coupling,
+so JS↔C++ numerical parity is NOT established. See `docs/technical-stack.md`
+and the PARITY note in `verify_twin.cpp`. The header
 documents model fidelity honestly, including what is not yet implemented (J2,
 RK4, full wheel dynamics).
 Where: `src/models/twin/orbitdeck_twin_model.{h,cpp}`, `verify_twin.cpp`, `CMakeLists.txt`.

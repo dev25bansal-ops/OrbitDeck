@@ -13,13 +13,8 @@
  * `validateScenarioDocument(raw)`; the web loader (src/web/src/scenarios/loader.ts)
  * calls it, and the server must call it too (see the lead handoff below).
  *
- * D-26 LEAD HANDOFF (server.ts is lead-owned — we did not edit it): as of this
- * wave, the server mirror `validateScenarioPack` STILL duplicates these rules
- * inline at src/server/src/server.ts:2130-2196 (constants imported at :27-35
- * from '../../shared/scenarioSchema.js'). To close D-26 the lead must:
- *   1. add `validateScenarioDocument` to the import block at server.ts:27-35, and
- *   2. replace the body of `validateScenarioPack` (server.ts:2130-2196) with
- *      a parseYaml + `return validateScenarioDocument(raw);` delegation.
+ * D-26: the server and web loaders now both parse their input and delegate to
+ * `validateScenarioDocument`; no inline server rule mirror remains.
  *
  * D-27: the rule set mirrors scenario.schema.json (src/web/src/scenarios/) —
  * including the `inject.intensity` [0.1, 2] bound and the required
@@ -33,6 +28,12 @@
  * is recognized here instead of rewriting the files, and the loader compiles
  * both shapes to the same FDIRScenario (see loader.ts normalize).
  */
+
+import { ACCEPTED_SCENARIO_COMMANDS } from './commandVocabulary.js';
+// K6R-12: the fault vocabulary is single-sourced in ./faultNames.ts, which imports
+// nothing — so pulling it in here cannot form a cycle, and the list can no longer
+// drift from physicsEngine's effects or from the web loader's check.
+import { normalizeFaultType, SUPPORTED_FAULT_TYPES } from './faultNames.js';
 
 export const SCHEMA_REQUIRED = [
   'scenario_id',
@@ -65,7 +66,7 @@ export const STEP_REQUIRED = [
 ] as const;
 
 /** Canonical scenario_id pattern: SCN-<SUBSYSTEM>-<NN> (e.g. SCN-ADCS-01). */
-export const SCENARIO_ID_PATTERN = /^SCN-[A-Z0-9]+-[0-9]{2,}$/i;
+export const SCENARIO_ID_PATTERN = /^SCN-[A-Z0-9]+-[0-9]{2,}$/;
 
 export const SCENARIO_ID_PATTERN_HINT = '/scenario_id: must match SCN-<SUBSYSTEM>-<NN> (e.g. SCN-ADCS-01)';
 
@@ -118,6 +119,20 @@ export const FLIGHT_DATA_TEMPLATE_ID_HINT =
  */
 export const SCHEMA_INTENSITY_MIN = 0.1;
 export const SCHEMA_INTENSITY_MAX = 2;
+
+const SCENARIO_COMMAND_NAMES = new Set<string>(ACCEPTED_SCENARIO_COMMANDS);
+const SCENARIO_COMMAND_REFERENCE_PATTERN = /^([A-Z][A-Z0-9_]*)(?:\([^)]*\))?$/;
+
+function commandReferenceErrors(value: unknown, path: string): string[] {
+  if (value === undefined) return [];
+  if (!isNonEmptyString(value)) return [`${path}: must be a non-empty command reference`];
+  const match = value.trim().match(SCENARIO_COMMAND_REFERENCE_PATTERN);
+  const commandName = match?.[1] ?? '';
+  if (!commandName || !SCENARIO_COMMAND_NAMES.has(commandName)) {
+    return [`${path}: unknown command "${value}"`];
+  }
+  return [];
+}
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -195,6 +210,17 @@ export function validateScenarioDocument(raw: unknown): string[] {
   } else {
     if (!isNonEmptyString(inject['fault_type'])) {
       errors.push('/inject/fault_type: required non-empty string');
+    } else if (normalizeFaultType(inject['fault_type']) === null) {
+      // K6R-12: `fault_type` was only checked as a non-empty string, so any
+      // invented name (`warp_core_breach`) validated clean on BOTH sides while the
+      // twin had no physics for it and faultRouting quietly substituted
+      // DEFAULT_FALLBACK_FAULT — a scenario that runs but does not inject its own
+      // fault. Mirrors the command-reference check below and the loader's own
+      // message so the two cannot disagree.
+      errors.push(
+        `/inject/fault_type: "${String(inject['fault_type'])}" is not a supported fault ` +
+          `(supported: ${SUPPORTED_FAULT_TYPES.join(', ')} and the alias names in shared/faultNames.ts)`,
+      );
     }
     errors.push(...intensityErrors(inject['intensity'], '/inject/intensity'));
     // compileInjectBlock falls back to `parameters.intensity`, so the bound has to
@@ -229,6 +255,7 @@ export function validateScenarioDocument(raw: unknown): string[] {
       if (step['phase'] !== undefined && !SCHEMA_PHASES.includes(String(step['phase']) as never)) {
         errors.push(`${path}/phase: "${String(step['phase'])}" not in ${SCHEMA_PHASES.join('|')}`);
       }
+      errors.push(...commandReferenceErrors(step['command_snippet'], `${path}/command_snippet`));
       const limit = Number(step['time_limit_s']);
       if (!Number.isFinite(limit) || limit <= 0) {
         errors.push(`${path}/time_limit_s: must be a positive number`);

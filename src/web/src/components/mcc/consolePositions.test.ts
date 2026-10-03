@@ -20,7 +20,17 @@ import {
 } from './consolePositions';
 import { SEAT_ORDER } from './seatOccupancy';
 
-const EXPECTED_IDS: ConsolePositionId[] = [...CONSOLE_POSITION_IDS];
+/**
+ * The roster, hard-coded as literals rather than derived from the module.
+ *
+ * The pre-fix version read `const EXPECTED_IDS = [...CONSOLE_POSITION_IDS]`, so
+ * the first test compared `CONSOLE_POSITIONS` against a copy of its own source
+ * of truth and the second compared the same list against itself: adding, removing
+ * or renaming a console position kept every assertion green. The roster size and
+ * membership are now independently pinned (K3R-02) — the seatOccupancy.test.ts:38
+ * `toHaveLength(6)` style, stated in full.
+ */
+const EXPECTED_IDS: readonly ConsolePositionId[] = ['FLIGHT', 'GNC', 'EPS', 'TTC', 'COMMS', 'SCIENCE'];
 
 describe('console roster', () => {
   it('ships exactly the six flight positions', () => {
@@ -29,7 +39,10 @@ describe('console roster', () => {
 
   it('roster ids and CONSOLE_POSITIONS derive from the same single source', () => {
     // Both artifacts are generated from CONSOLE_POSITION_IDS; this fails
-    // loudly if anyone hard-codes a parallel list again.
+    // loudly if anyone hard-codes a parallel list again. The literals above
+    // pin the roster itself, so this asserts the generator is still wired up
+    // WITHOUT it being the only thing that pins the roster.
+    expect(CONSOLE_POSITION_IDS).toEqual([...EXPECTED_IDS]);
     expect(CONSOLE_POSITIONS.map((p) => p.id)).toEqual([...EXPECTED_IDS]);
     expect([...SEAT_ORDER]).toEqual([...EXPECTED_IDS]);
   });

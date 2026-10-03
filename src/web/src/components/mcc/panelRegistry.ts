@@ -44,16 +44,40 @@ export interface PanelDef {
  * wrapper reads it at render time. Default FLIGHT keeps every existing
  * consumer's behavior when nobody has called the setter.
  */
-let activeConsolePosition = 'FLIGHT';
+/** The position every consumer sees before any shell has reported one. */
+const DEFAULT_CONSOLE_POSITION = 'FLIGHT';
+
+let activeConsolePosition = DEFAULT_CONSOLE_POSITION;
+const activeConsolePositionListeners = new Set<() => void>();
 
 export function setActiveConsolePosition(pos: string): void {
-  if (typeof pos === 'string' && pos.trim() !== '') {
-    activeConsolePosition = pos.toUpperCase();
-  }
+  if (typeof pos !== 'string' || pos.trim() === '') return;
+  const next = pos.toUpperCase();
+  if (next === activeConsolePosition) return;
+  activeConsolePosition = next;
+  for (const listener of activeConsolePositionListeners) listener();
 }
 
 export function getActiveConsolePosition(): string {
   return activeConsolePosition;
+}
+
+/**
+ * K3-26: restore the shipped default. Two independent callers write this
+ * store (MccWorkspace on position switch, WindowManagerShell on mount), and
+ * nothing could put it back - so every suite that touched it hand-rolled
+ * `setActiveConsolePosition('FLIGHT')` in its afterEach, and any suite that
+ * forgot inherited the previous test's console. Symmetric with
+ * `holdCoordinator.reset()` (launchSequence.ts): a no-op when the store is
+ * already at the default, so subscribers are not woken for nothing.
+ */
+export function resetActiveConsolePosition(): void {
+  setActiveConsolePosition(DEFAULT_CONSOLE_POSITION);
+}
+
+function subscribeActiveConsolePosition(listener: () => void): () => void {
+  activeConsolePositionListeners.add(listener);
+  return () => activeConsolePositionListeners.delete(listener);
 }
 
 // ── registry ─────────────────────────────────────────────────────────────────
@@ -122,14 +146,34 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
           (st) => `t${Math.floor(st.timestamp / 1000)}`,
         );
         const memoKey = Math.floor(state.missionTimeSeconds / 10);
-        const samples = React.useMemo(
-          () => sampling.sampleWallTrackSamples(state),
+        // K3-28: this read lives in a dependency array, i.e. it is evaluated
+        // during render BEFORE the memo body runs. A COLD twin can commit a
+        // frame before its spacecraft model exists, and an unguarded `.id`
+        // threw a TypeError there - taking the whole window down instead of
+        // letting the sampler reach its own honest no-data path ([]).
+        const modelId = state.spacecraftModel?.id;
+        // K3-27: derive the track AND the pass LUT from ONE memo keyed on the
+        // same 10 s bucket. `passes` used to depend on `state.altitudeKm`,
+        // which the 1 Hz useTwinSlice signature hands over as a fresh value
+        // every tick - so computePasses re-ran at 1 Hz and defeated the very
+        // bucket the track above it respects. altitudeKm is now read INSIDE
+        // the memo, so it is sampled at bucket rollover: at most 10 s stale by
+        // design, never wrong at the rollover itself.
+        const { samples, passes } = React.useMemo(
+          () => {
+            const track = sampling.sampleWallTrackSamples(state);
+            return {
+              samples: track,
+              passes: sampling.sampleWallPasses(track, state.altitudeKm),
+            };
+          },
+          // Deliberate bucket keying, not an omission: the wall derivation is
+          // expensive (a +/-45 min track plus a pass solve), so it must not
+          // re-run on every 1 Hz frame. `state` is intentionally absent from
+          // this list - the rule has no way to express 'recompute when the
+          // 10 s bucket rolls', which is the whole contract here.
           // eslint-disable-next-line react-hooks/exhaustive-deps
-          [memoKey, state.spacecraftModel.id],
-        );
-        const passes = React.useMemo(
-          () => sampling.sampleWallPasses(samples, state.altitudeKm),
-          [samples, state.altitudeKm],
+          [memoKey, modelId],
         );
         return React.createElement(
           'div',
@@ -190,7 +234,11 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
       // channels against CHANNEL_CATALOG AT RENDER TIME (was hardcoded FLIGHT,
       // captured once at load). Unknown ids fall back to FLIGHT.
       const LiveStrips: ComponentType<PanelBodyProps> = (props) => {
-        const posId = getActiveConsolePosition();
+        const posId = React.useSyncExternalStore(
+          subscribeActiveConsolePosition,
+          getActiveConsolePosition,
+          getActiveConsolePosition,
+        );
         // ~1 Hz history slice: keyed on length + newest frame timestamp so the
         // store's 120-frame cap cannot pin a stale array (same key ConsoleLayout uses).
         const history = hooks.useTwinSlice(

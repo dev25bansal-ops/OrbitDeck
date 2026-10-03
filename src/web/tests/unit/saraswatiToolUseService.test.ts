@@ -144,6 +144,41 @@ describe('executeTool other tools unaffected (WEB-S1 regression)', () => {
     expect(JSON.parse(res.content)).toEqual({ success: true, message: 'executed out of band' });
     expect(res.is_error).toBe(false);
   });
+
+  describe('ADV-03: substring false positives are closed', () => {
+    it('a short token inside a longer identifier does NOT match a rule', async () => {
+      // The old predicate was raw substring matching, so "is" (from "what is
+      // the status") matched inside `eps_isolate_battery_cell` and returned
+      // FOD-EPS-01 — a confident false positive.
+      const res = await executeTool({ id: 'fp1', name: 'check_fdir_rulebook', input: { query: 'what is the status' } }, { state });
+      const data = JSON.parse(res.content);
+      expect(data.message).toBe('No direct FOD match');
+    });
+
+    it('"on" does not match inside propulsion_purge_valve', async () => {
+      // The exact ADV-03 repro: AICoPilotModal fed this tool the first 80
+      // chars of explain_physicsAnomaly, whose NOMINAL text contains
+      // "intensity on RW-2"; the token "on" is a substring of
+      // `propulsion_purge_valve`, which surfaced a one-click UPLINK button on a
+      // healthy spacecraft.
+      const res = await executeTool({ id: 'fp2', name: 'check_fdir_rulebook', input: { query: 'intensity on rw-2' } }, { state });
+      const data = JSON.parse(res.content);
+      expect(data.message).toBe('No direct FOD match');
+    });
+
+    it('a genuinely distinctive multi-word trigger still matches (no regression)', async () => {
+      const res = await executeTool({ id: 'fp3', name: 'check_fdir_rulebook', input: { query: 'battery thermal' } }, { state });
+      const rules = JSON.parse(res.content);
+      expect(Array.isArray(rules)).toBe(true);
+      expect(rules.some((r: { id: string }) => r.id === 'FOD-EPS-01')).toBe(true);
+    });
+
+    it('a whole-word match on a rule action still resolves', async () => {
+      const res = await executeTool({ id: 'fp4', name: 'check_fdir_rulebook', input: { query: 'star tracker' } }, { state });
+      const rules = JSON.parse(res.content);
+      expect(rules.some((r: { id: string }) => r.id === 'FOD-ADCS-02')).toBe(true);
+    });
+  });
 });
 
 // --- D-10: the simulated tool-use stream must not claim a fabricated model confidence --

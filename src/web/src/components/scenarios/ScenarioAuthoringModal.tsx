@@ -189,7 +189,8 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
       const report = await flightTestScenarioAsync(
         {
           faultType: compiled.faultType ?? SUPPORTED_FAULT_TYPES[0],
-          intensity: compiled.injectParams?.intensity ?? 1.0,
+          intensity: compiled.injectParams && typeof compiled.injectParams.intensity === 'number' ? compiled.injectParams.intensity : 1.0,
+          injectParams: compiled.injectParams,
           onsetTimeS: compiled.triggerTimeSeconds,
           steps,
         },
@@ -237,7 +238,20 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
             ? `${result.message} — pack flight-tested (${flightTest.report.steps.length} steps reachable)`
             : result.message;
           showToast(status, 'success');
-          return twinStore.refreshScenarioPacks();
+          // NEW-SAM-1: a refresh rejection AFTER an accepted publish is a DEGRADED
+          // state, not a failed publish — the POST already returned 2xx, the pack IS
+          // stored. It must never fall into the generic publish catch below (that told
+          // the operator "Publish failed unexpectedly." about a publish that succeeded).
+          // K1-12 deliberately left refreshScenarioPacks rejectable (loadScenarioPacks
+          // has no try/catch by contract), so swallowing it here would reopen K1-12:
+          // report the throw (console.error with context) AND announce it honestly.
+          return twinStore.refreshScenarioPacks().catch((err: unknown) => {
+            console.error('[ScenarioAuthoringModal] pack published, but the scenario library could not reload:', err);
+            showToast(
+              'Pack is published and stored on the server, but the scenario library could not reload — the new pack may be missing until the page is refreshed.',
+              'warning',
+            );
+          });
         }
         setServerErrors(result.errors.length ? result.errors : [result.message]);
         showToast(result.message, 'error');

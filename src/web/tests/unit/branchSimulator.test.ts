@@ -245,8 +245,13 @@ describe('ADV-01 regression: epoch sourcing (audit critical)', () => {
     // vitest default on loaded runners. Targeted override, suite-wide stays.
   }, 30_000);
 
-  it('restoreCheckpoint re-initializes the propagator for the checkpointed model', () => {
-    if (SPACECRAFT_MODELS.length < 2) return; // single-model env: nothing to prove
+  // K5-06: the old body was `if (SPACECRAFT_MODELS.length < 2) return;`, which
+  // reported PASS with zero assertions on a single-model build. skipIf records
+  // the case as SKIPPED instead, so "not applicable" is distinguishable from
+  // "passed", and the assertions below can never be silently skipped.
+  it.skipIf(SPACECRAFT_MODELS.length < 2)(
+    'restoreCheckpoint re-initializes the propagator for the checkpointed model',
+    () => {
     const [defaultModel, otherModel] = SPACECRAFT_MODELS;
     const t = new SatelliteDigitalTwin(otherModel, { missionStartMs: MISSION_START_MS, enableLiveFeeds: false });
     t.update(0.1);

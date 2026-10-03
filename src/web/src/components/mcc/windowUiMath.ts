@@ -186,10 +186,20 @@ export function titleBarDblClickAction(win: {
 }
 
 /** n6: CYCLE MODE rotation — the FIRST press (presses = 0) must land on
- *  modes[0] (grid), then wrap. Safe for any integer press count. */
+ *  modes[0] (grid), then wrap.
+ *
+ *  K3-60: both arguments are reduced to integers BEFORE the modulo, so the
+ *  result is always a valid array index in [0, count). The pre-fix
+ *  `((presses % count) + count) % count` handed back a FRACTIONAL value for
+ *  a fractional press count — cycleTileIndex(1.5, 3) → 1.5 — which indexes
+ *  `undefined` in the caller's TILE_CYCLE array and dispatches no tile at all.
+ *  `count` is floored rather than rejected so a fractional mode count degrades
+ *  to the whole modes it contains rather than to NaN.
+ *  Non-finite inputs are out of scope for this fix and still yield NaN.
+ */
 export function cycleTileIndex(presses: number, count: number): number {
-  if (count <= 0) return 0;
-  return ((presses % count) + count) % count;
+  const c = Math.max(1, Math.floor(count));
+  return ((Math.trunc(presses) % c) + c) % c;
 }
 
 // ── W5: keyboard window-manager keymap ─────────────────────────────────────
@@ -239,8 +249,13 @@ export interface WmKeyBinding {
  *  Ctrl+Alt+W          close focused window
  *  Ctrl+Alt+M          minimize focused window
  *
- * INPUT/TEXTAREA/contentEditable exclusion is shell-side; this fn only
- * parses the modifier/key combination.
+ * TARGET exclusion is shell-side, NOT here: this fn only parses the
+ * modifier/key combination, so every caller must skip WM shortcuts while
+ * focus is inside an editable element — `input, textarea, select,
+ * [contenteditable]` (a shared `closest()` test is preferred over a growing
+ * tagName list). K3-61: the list shipped in WindowManagerShell.tsx named only
+ * INPUT/TEXTAREA/contentEditable, so a focused <select> still swallowed
+ * Ctrl+Alt+W/M/G/C/R. See MasterAlarmPanel.tsx for the corrected 4-tag guard.
  */
 export function keymapFor(e: WmKeyInput): WmKeyBinding | null {
   if (!e.ctrlKey || !e.altKey) return null;

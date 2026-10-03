@@ -37,13 +37,37 @@ endif()
 # '#include "orbitdeck_twin_model.cpp"' duplicated every definition into the
 # test TU and collided with the shared-lib link below.
 option(ORBITDECK_BUILD_TESTS "Build validation harness" ON)
+
+# Fail the harness when no TypeScript/C++ parity golden vector exists (default ON).
+option(ORBITDECK_REQUIRE_TS_CPP_PARITY "Fail when no TS/C++ parity golden vector exists" ON)
 if(ORBITDECK_BUILD_TESTS)
   add_executable(verify_twin verify_twin.cpp)
   target_link_libraries(verify_twin PRIVATE orbitdeck_twin)
 
   # TWN-4: register the harness with CTest (non-zero exit code fails the test)
   enable_testing()
-  add_test(NAME verify_twin COMMAND verify_twin)
+    # G6 needs the TS-derived golden vector; passing the path makes the gate
+    # hard-fail (rather than silently skip) when it has never been captured.
+    add_test(NAME verify_twin
+             COMMAND verify_twin "${CMAKE_CURRENT_SOURCE_DIR}/parity_golden.txt")
+
+    # G6 (ts-cpp parity) is the ONLY gate in this harness that is expected to be
+    # RED on a clean checkout: parity_golden.txt does not exist because the two
+    # engines are not yet step-comparable (cadence / noise / live-feed gaps --
+    # see the PARITY note in verify_twin.cpp). The label lets CI run the rest of
+    # the harness while keeping the parity decision visible and deliberate
+    # instead of silently absent:
+    #   ctest -LE parity        # everything except the known-red cross-language gate
+    set_tests_properties(verify_twin PROPERTIES LABELS "determinism;parity")
+    # The JS/C++ bit-identity claim is NOT currently provable (see the PARITY
+    # note in verify_twin.cpp). Turning this OFF formally descopes the claim so
+    # the harness can go green again -- but every document must then stop
+    # claiming parity. That is an owner decision, not a build convenience.
+    if(NOT ORBITDECK_REQUIRE_TS_CPP_PARITY)
+        target_compile_definitions(verify_twin PRIVATE ORBITDECK_DESCOPE_TS_CPP_PARITY=1)
+        message(STATUS "verify_twin: TypeScript/C++ parity claim is FORMALLY DESCOPED for this build.")
+        message(STATUS "              Every document must stop claiming the twins are numerically identical.")
+    endif()
 endif()
 
 install(TARGETS orbitdeck_twin

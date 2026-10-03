@@ -10,20 +10,23 @@
  *    with a stubbed global fetch (no network, fake timers), snapshot shape
  *    from getStreamData(), failure semantics (lastError set, previous cache
  *    retained), fresh()/health windows, and sync-throw vs rejecting fetch.
+ * K6R-28: the three failure-semantics assertions below used to expect the RAW
+ * upstream error text ("network down", "HTTP 503", "sync throw") on
+ * getStreamHealth().error. That leak is exactly what /api/streams/health
+ * (registered with no auth guard) was serving. They now assert the bounded
+ * StreamErrorKind instead - same subject, tighter contract.
  *
- * FINDINGS (documented, NOT fixed here — test-depth ticket is read-only on
- * src/). liveStreams.pollKp only handles the object-array response shape and
- * even then with two deviations from the parser's documented contract:
- *  - BUG-1: the primary documented string[][] (header-row) shape parses to
- *    kp=0 for every row (array rows have no .Kp property → parseFloat('0')).
- *  - BUG-2: slice(1) drops the FIRST sample of object-shape responses (it
- *    assumes a header row that does not exist in the object form).
- *  - BUG-3: the `raw.length > 1` guard rejects legitimate single-sample
- *    object arrays (cache stays null for a one-row NOAA payload).
- *  - BUG-4: spaceWeatherParser.parseKpLatest shares the same `length < 2`
- *    guard, so a legitimate one-sample Form 2 payload parses to null.
- * Each bug has an explicit "documents current behavior" test below so a
- * future fix will trip a red test rather than silently change semantics.
+ * HISTORY: this file previously carried four "documents current behavior"
+ * tripwires (BUG-1..BUG-4) for known pollKp defects. K6R-25 fixed BUG-1,
+ * BUG-2 and BUG-3 by routing pollKp through the shared spaceWeatherParser
+ * (parseKpRows), so those three tests now assert the FIXED semantics and are
+ * renamed accordingly. BUG-4 still stands: parseKpLatest keeps its `length < 2`
+ * guard and its tripwire is retained unchanged.
+ * K6R-25 also removed the laxer inline rule pollKp used to apply — it accepted
+ * out-of-range Kp (e.g. 42) and coerced unparseable cells to a plausible 0.
+ * Tests below pin the strict gate; see the "Kp domain gate" describe block.
+ * K6R-23 changed parseXrayLatest to return null (not a fabricated 1e-7 B-class
+ * reading) when neither flux field is numeric, so the SWPC backoff engages.
  *
  * Cache isolation: liveStreams keeps a MODULE-LEVEL cache, so every
  * liveStreams test re-imports the module via vi.resetModules() to start
@@ -170,9 +173,15 @@ describe('parseXrayLatest', () => {
     expect(sample).toEqual({ fluxClass: 'M', fluxMagnitude: 5e-5 });
   });
 
-  it('defaults to the 1e-7 B-class baseline when both fields are missing', () => {
-    const sample = parser.parseXrayLatest([{ time_tag: 't1' }]);
-    expect(sample).toEqual({ fluxClass: 'B', fluxMagnitude: 1e-7 });
+  it('K6R-23: returns null (NOT a fabricated 1e-7 B-class reading) when neither field is numeric', () => {
+    // The old `?? 1e-7` turned "upstream said nothing usable" into "conditions
+    // are quiet", and because /api/spaceweather treats null as an unusable leg,
+    // it also RESET the SWPC exponential backoff on every malformed response.
+    expect(parser.parseXrayLatest([{ time_tag: 't1' }])).toBeNull();
+    expect(parser.parseXrayLatest([{ time_tag: 't1', flux: 'n/a' }])).toBeNull();
+    expect(parser.parseXrayLatest([{ time_tag: 't1', flux: null, observed_flux: 'x' }])).toBeNull();
+    // The genuine B-class baseline is still served when the number IS present.
+    expect(parser.parseXrayLatest([{ time_tag: 't1', flux: 1e-7 }])).toEqual({ fluxClass: 'B', fluxMagnitude: 1e-7 });
   });
 
   it('returns null for empty or non-object arrays', () => {
@@ -232,17 +241,20 @@ const kpRows = (
   rows.map(([time_tag, Kp]) => ({ time_tag, Kp }));
 
 describe('liveStreams — successful polls populate the cache', () => {
-  it('kp object-shape poll: first sample dropped (BUG-2), negatives filtered', async () => {
+  it('kp object-shape poll keeps the FIRST sample (K6R-25/BUG-2 fixed) and filters negatives', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-19T00:00:00Z'));
-    // Row order: A(1.33) B(2.67) C(-1). slice(1) drops A — BUG-2 finding;
-    // C is dropped by the kp>=0 filter. Only B survives.
+    // Row order: A(1.33) B(2.67) C(-1). Form 2 has no header row, so A is real
+    // data and must survive; C is negative and the domain gate drops it.
     const streams = await startPolling({ [KP_URL]: kpRows(['t-A', '1.33'], ['t-B', '2.67'], ['t-C', '-1']) });
 
     const data = streams.getStreamData();
     expect(data.kp).not.toBeNull();
     expect(data.kp!.latest).toEqual({ kp: 2.67, timestamp: 't-B' });
-    expect(data.kp!.history).toEqual([{ kp: 2.67, timestamp: 't-B' }]);
+    expect(data.kp!.history).toEqual([
+      { kp: 1.33, timestamp: 't-A' },
+      { kp: 2.67, timestamp: 't-B' },
+    ]);
     expect(data.kp!.fetchedAt).toBe('2026-09-19T00:00:00.000Z');
   });
 
@@ -259,10 +271,11 @@ describe('liveStreams — successful polls populate the cache', () => {
     expect(history[history.length - 1].kp).toBe(59 % 9);
   });
 
-  it('BUG-1 (documents current behavior): string[][] kp payload parses to kp=0 rows', async () => {
+  it('K6R-25/BUG-1 fixed: string[][] kp payload parses through the shared column reader', async () => {
     vi.useFakeTimers();
-    // The parser's Form-1 shape is what NOAA's planetary-k-index historically
-    // served; pollKp reads .Kp off ARRAY rows → undefined → parseFloat('0').
+    // Form 1 is the shape NOAA's planetary-k-index historically served. pollKp
+    // used to read .Kp off ARRAY rows → undefined → parseFloat('0') → every row
+    // cached as kp=0. It now shares readKpCell with parseKpLatest.
     const streams = await startPolling({
       [KP_URL]: [
         ['time_tag', 'Kp'],
@@ -272,15 +285,16 @@ describe('liveStreams — successful polls populate the cache', () => {
     });
     const data = streams.getStreamData();
     expect(data.kp).not.toBeNull();
-    expect(data.kp!.latest.kp).toBe(0); // NOT 3.33 — the BUG-1 symptom
-    expect(data.kp!.history.every((r) => r.kp === 0)).toBe(true);
+    expect(data.kp!.latest).toEqual({ kp: 3.33, timestamp: '2026-08-27 12:00' });
+    expect(data.kp!.history.map((r) => r.kp)).toEqual([2, 3.33]);
   });
 
-  it('BUG-3 (documents current behavior): single-sample object array leaves cache null', async () => {
+  it('K6R-25/BUG-3 fixed: a single-sample object array now populates the cache', async () => {
     vi.useFakeTimers();
     const streams = await startPolling({ [KP_URL]: kpRows(['only', '3.5']) });
-    // `raw.length > 1` rejects a legitimate one-row response — BUG-3.
-    expect(streams.getStreamData().kp).toBeNull();
+    // The old `raw.length > 1` guard rejected a legitimate one-row response.
+    // parseKpRows gates on the DOMAIN, not the row count.
+    expect(streams.getStreamData().kp!.latest).toEqual({ kp: 3.5, timestamp: 'only' });
   });
 
   it('xray rows are classified and solar wind null fields are preserved', async () => {
@@ -316,6 +330,88 @@ describe('liveStreams — successful polls populate the cache', () => {
   });
 });
 
+/* ------------------------------------------------------------------ */
+/* K6R-25 — the Kp domain gate, applied once instead of twice          */
+/* ------------------------------------------------------------------ */
+
+describe('parseKpRows — Kp domain gate (K6R-25)', () => {
+  it('drops an out-of-range Kp instead of admitting it to the cache', () => {
+    // Kp is 0..9. The old inline rule accepted anything >= 0, so a NOAAreply
+    // carrying "42" was cached verbatim and served to the operator console.
+    const rows = parser.parseKpRows([
+      { time_tag: 't1', Kp: '1.67' },
+      { time_tag: 't2', Kp: '42' },
+      { time_tag: 't3', Kp: '12' },
+      { time_tag: 't4', Kp: '9.5' },
+      { time_tag: 't5', Kp: '3.33' },
+    ]);
+    expect(rows).toEqual([
+      { kp: 1.67, timestamp: 't1' },
+      { kp: 3.33, timestamp: 't5' },
+    ]);
+    expect(rows.some((r) => r.kp > 9)).toBe(false);
+  });
+
+  it('drops an unparseable Kp rather than defaulting it to a plausible 0', () => {
+    // The load-bearing case: `parseFloat(x) || 0` used to yield 0, which the
+    // kp>=0 filter accepted. A silently-defaulted Kp reads as "conditions are
+    // quiet" on a space-weather display when the truth is unknown.
+    const rows = parser.parseKpRows([
+      { time_tag: 't1', Kp: 'n/a' },
+      { time_tag: 't2', Kp: '' },
+      { time_tag: 't3', Kp: '   ' },
+      { time_tag: 't4' },
+      { time_tag: 't5', kp: 'oops' },
+      { time_tag: 't6', Kp: '2' },
+    ]);
+    expect(rows).toEqual([{ kp: 2, timestamp: 't6' }]);
+    // Not one fabricated zero escaped.
+    expect(rows.some((r) => r.kp === 0)).toBe(false);
+  });
+
+  it('returns [] (never a fabricated row) when every sample is unusable', () => {
+    expect(parser.parseKpRows([{ time_tag: 't1', Kp: 'n/a' }])).toEqual([]);
+    expect(parser.parseKpRows([['time_tag', 'Kp']])).toEqual([]);
+    expect(parser.parseKpRows([])).toEqual([]);
+    expect(parser.parseKpRows(null)).toEqual([]);
+    expect(parser.parseKpRows('nope')).toEqual([]);
+  });
+
+  it('keeps the fractional readings NOAA publishes and rejects negatives', () => {
+    const rows = parser.parseKpRows([
+      ['time_tag', 'Kp'],
+      ['2026-08-27 11:00', '3.33'],
+      ['2026-08-27 12:00', '-1'],
+      ['2026-08-27 13:00', '0'],
+    ]);
+    expect(rows).toEqual([
+      { kp: 3.33, timestamp: '2026-08-27 11:00' },
+      { kp: 0, timestamp: '2026-08-27 13:00' },
+    ]);
+  });
+});
+
+describe('liveStreams — the Kp gate reaches the cache, not just the parser', () => {
+  it('never caches an out-of-range or defaulted Kp (end-to-end through pollKp)', async () => {
+    vi.useFakeTimers();
+    const streams = await startPolling({
+      [KP_URL]: kpRows(['t-bad', '42'], ['t-worse', 'n/a'], ['t-good', '4.33']),
+    });
+
+    const history = streams.getStreamData().kp!.history;
+    // Only the in-range reading survives.
+    expect(history).toEqual([{ kp: 4.33, timestamp: 't-good' }]);
+    expect(streams.getStreamData().kp!.latest.kp).toBe(4.33);
+    expect(history.every((r) => r.kp >= 0 && r.kp <= 9)).toBe(true);
+  });
+
+  it('leaves the Kp cache null when every upstream sample is unusable (loud, not defaulted)', async () => {
+    vi.useFakeTimers();
+    const streams = await startPolling({ [KP_URL]: kpRows(['t1', 'n/a'], ['t2', '77']) });
+    expect(streams.getStreamData().kp).toBeNull();
+  });
+});
+
 describe('liveStreams — failure semantics', () => {
   it('fetch rejection sets lastError and retains the previous cache', async () => {
     vi.useFakeTimers();
@@ -329,7 +425,7 @@ describe('liveStreams — failure semantics', () => {
     const data = streams.getStreamData();
     expect(data.kp).not.toBeNull();
     expect(data.kp!.latest.kp).toBe(2); // previous data retained — no wipe
-    expect(streams.getStreamHealth().kp.error).toContain('network down');
+    expect(streams.getStreamHealth().kp.error).toBe('network');
   });
 
   it('HTTP error status (res.ok false) sets lastError without touching data', async () => {
@@ -338,7 +434,7 @@ describe('liveStreams — failure semantics', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('boom', { status: 503 }))));
     await vi.advanceTimersByTimeAsync(61_000);
 
-    expect(streams.getStreamHealth().kp.error).toContain('HTTP 503');
+    expect(streams.getStreamHealth().kp.error).toBe('http');
     expect(streams.getStreamData().kp!.latest.kp).toBe(2);
   });
 
@@ -355,7 +451,7 @@ describe('liveStreams — failure semantics', () => {
     await vi.advanceTimersByTimeAsync(61_000);
 
     expect(boom).toHaveBeenCalled();
-    expect(streams.getStreamHealth().kp.error).toContain('sync throw');
+    expect(streams.getStreamHealth().kp.error).toBe('unknown');
     expect(streams.getStreamData().kp).toBeNull();
   });
 

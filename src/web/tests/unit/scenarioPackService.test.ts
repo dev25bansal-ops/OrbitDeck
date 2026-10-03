@@ -27,6 +27,7 @@ describe('D08: fetchScenarioPacks', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('returns packs array on successful response', async () => {
@@ -41,16 +42,28 @@ describe('D08: fetchScenarioPacks', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/scenarios/packs');
   });
 
-  it('returns empty array on non-ok response', async () => {
+  it('returns empty array and warns on non-ok response', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500 });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
     const result = await fetchScenarioPacks();
+
     expect(result).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[scenarioPackService] Scenario pack fetch failed (HTTP 500); using bundled scenario library.',
+    );
   });
 
-  it('returns empty array on network failure (server offline)', async () => {
+  it('returns empty array and warns on network failure (server offline)', async () => {
     fetchMock.mockRejectedValue(new Error('Network error'));
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
     const result = await fetchScenarioPacks();
+
     expect(result).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[scenarioPackService] Scenario pack fetch failed; using bundled scenario library.',
+    );
   });
 
   it('returns empty array when packs field is missing or not an array', async () => {
@@ -189,26 +202,62 @@ describe('D08: deleteScenarioPack', () => {
     vi.unstubAllGlobals();
   });
 
-  it('sends DELETE with encoded pack id and returns true on success', async () => {
+  it('sends DELETE with encoded pack id and returns ok on success', async () => {
     fetchMock.mockResolvedValue({ ok: true });
 
     const result = await deleteScenarioPack('my pack/id');
-    expect(result).toBe(true);
+    expect(result.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/scenarios/packs/my%20pack%2Fid',
       expect.objectContaining({ method: 'DELETE' }),
     );
   });
 
-  it('returns false on non-ok response', async () => {
+  it('distinguishes an owner rejection from other failures', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 403 });
     const result = await deleteScenarioPack('other-pack');
-    expect(result).toBe(false);
+    // E-SC1: a bare `false` could not tell "not the owner" from "not found"
+    // from "the network refused the preflight". The result now says which.
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('unauthorized');
   });
 
-  it('returns false on network failure', async () => {
+  it('reports a rejected fetch as network-or-cors, not as a silent false', async () => {
     fetchMock.mockRejectedValue(new Error('Timeout'));
     const result = await deleteScenarioPack('pack');
-    expect(result).toBe(false);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('network-or-cors');
+  });
+
+  it('clears the cached token and retries once on 401', async () => {
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({ ok: true });
+    const result = await deleteScenarioPack('pack');
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails fast when no session token can be minted (never an anonymous write)', async () => {
+    fetchMock.mockResolvedValue({ ok: true });
+    const { getApiToken } = await import('../../src/services/apiAuth');
+    vi.mocked(getApiToken).mockResolvedValueOnce(null as unknown as string);
+    const result = await deleteScenarioPack('pack');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('no-token');
+  });
+
+  it('never issues an anonymous DELETE when the mint returns no token', async () => {
+    const { getApiToken } = await import('../../src/services/apiAuth');
+    vi.mocked(getApiToken).mockResolvedValueOnce(null as unknown as string);
+    fetchMock.mockResolvedValue({ ok: true });
+    const result = await deleteScenarioPack('anon-pack');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('no-token');
+    // The DELETE must never have been sent.
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining('/api/scenarios/packs/anon-pack'),
+      expect.anything(),
+    );
   });
 });

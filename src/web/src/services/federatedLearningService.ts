@@ -72,6 +72,23 @@ export interface FederatedUpdate {
   samples: number; // WEB-B16: contributing frames only
   dpSigma: number;
   timestamp: string;
+  /**
+   * ADV-03: idempotency key for this contribution. `sendUpdate` re-POSTs the
+   * identical body after a 401/403, and the gateway's handler is a
+   * NON-idempotent accumulate (`featureMeans = newMeans; samples += samples;
+   * version += 1` in src/server/src/server.ts, with write-through persistence).
+   * A retry that lands twice applies the same delta at two different learning
+   * rates and inflates `global.samples`.
+   *
+   * The gateway now CONSUMES this key: `POST /api/ml/federated/weightUpdate`
+   * requires it, keys a bounded FIFO ack cache on
+   * `${operatorId}:${contributionId}`, and replays the prior acknowledgement on
+   * a repeat without re-applying. Keying on operatorId as well means one seat
+   * cannot shadow another's acknowledgement. The room round path is idempotent
+   * by construction because it is keyed on `operatorId` — that is the
+   * asymmetry this key closed.
+   */
+  contributionId: string;
 }
 
 export interface GlobalModel {
@@ -110,6 +127,14 @@ function gaussianNoise(sigma: number): number {
   return z * sigma;
 }
 
+/** ADV-03: a fresh idempotency key per contribution. Uses crypto when
+ *  available and falls back to a time+random composite. */
+function newContributionId(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  return `fed-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 // D-47 part 3: the client id is a per-session (memory-only) pseudonym. The
 // previous implementation persisted `orbitdeck_federated_client_id` in
 // localStorage — a permanent identifier surviving across sessions and browser
@@ -144,6 +169,15 @@ export class FederatedLearningService {
   // until a real aggregator exists — keyed by subsystem.
   private baselineMeans: Map<string, number[]> = new Map();
   private static BASELINE_EMA_ALPHA = 0.2;
+
+  /**
+   * ADV-03: hard ceiling on the privacy-noise sigma. The gateway accepts
+   * `dpSigma <= 1`, which permits a post-noise L2 norm of ~2.65 against a
+   * documented unit-norm influence bound that `aggregateRound` does not
+   * re-clip. 1e-3 keeps the noise meaningful for aggregation while making the
+   * influence bound hold by construction.
+   */
+  private static MAX_DP_SIGMA = 1e-3;
 
   constructor() {
     try {
@@ -205,9 +239,18 @@ export class FederatedLearningService {
     const rawDelta = means.map((m, i) =>
       Number.isFinite(m) && Number.isFinite(baseline![i]) ? m - baseline![i] : 0,
     );
-    // WEB-B15: L2-clip the delta (norm ≤ 1.0) BEFORE noise
+    // WEB-B15: L2-clip the delta (norm ≤ 1.0) BEFORE noise. The ordering is
+    // correct and load-bearing: clip-then-noise is what the aggregate expects.
     const { delta: clipped } = clipDeltaL2(rawDelta, 1.0);
-    const noisyDelta = clipped.map(d => d + gaussianNoise(dpSigma));
+    // ADV-03: `dpSigma` came straight from the caller and the server's own cap
+    // (dpSigma <= 1) permits a post-noise norm of ~2.65, while
+    // `aggregateRound` in @shared/federatedRounds does NOT re-clip — the
+    // documented "unit norm" influence bound is enforced ONLY here. Clamp to a
+    // genuinely small value and re-clip, so one client cannot dominate the
+    // round regardless of what it asks for.
+    const effectiveSigma = Math.min(Math.max(dpSigma, 0), FederatedLearningService.MAX_DP_SIGMA);
+    const noisyRaw = clipped.map(d => d + gaussianNoise(effectiveSigma));
+    const { delta: noisyDelta } = clipDeltaL2(noisyRaw, 1.0);
     // Advance the baseline EMA toward the current window AFTER computing the delta
     // (channels with no contributing data this window keep their previous baseline).
     const alpha = FederatedLearningService.BASELINE_EMA_ALPHA;
@@ -222,8 +265,11 @@ export class FederatedLearningService {
       subsystem,
       weightDelta: noisyDelta,
       samples: framesUsed, // WEB-B16: contributing frames only
-      dpSigma,
+      dpSigma: effectiveSigma,
       timestamp: new Date().toISOString(),
+      // ADV-03: one id per contribution, reused verbatim by the 401/403 retry
+      // so a duplicate POST is recognisable as the same contribution.
+      contributionId: newContributionId(),
     };
   }
 

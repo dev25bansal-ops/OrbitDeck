@@ -145,3 +145,60 @@ describe('buildAnnouncement — transitions', () => {
     expect(msg).toBeNull();
   });
 });
+/**
+ * K3-15 / K3R-14: the announcement label was a bare `Record<AlarmItem['severity'],
+ * string>` lookup. Any severity outside the union produced the literal spoken
+ * text "undefined alarm: …" — a screen reader announcing the word "undefined"
+ * at exactly the moment an operator most needs a clear statement. Neither the
+ * announce path nor its test had ever been handed an out-of-union value.
+ */
+describe('buildAnnouncement — out-of-union severity (K3-15)', () => {
+  const UNKNOWN = 'catastrophic' as unknown as AlarmItem['severity'];
+
+  it('never speaks the literal text "undefined"', () => {
+    const raised = makeAlarm({ severity: UNKNOWN, title: 'Bus undervoltage', subsystem: 'eps' });
+    const msg = buildAnnouncement({
+      prevPanel: computePanelState([]),
+      nextPanel: computePanelState([raised]),
+      newlyRaised: [raised],
+    });
+    expect(msg).not.toBeNull();
+    expect(msg!.text).not.toContain('undefined');
+    expect(msg!.text).toBe('Emergency alarm: Bus undervoltage (EPS)');
+  });
+
+  it('treats an out-of-union severity as assertive, matching the red lamp', () => {
+    const raised = makeAlarm({ severity: UNKNOWN, title: 'Bus undervoltage' });
+    const msg = buildAnnouncement({
+      prevPanel: computePanelState([]),
+      nextPanel: computePanelState([raised]),
+      newlyRaised: [raised],
+    });
+    expect(msg!.assertive).toBe(true);
+  });
+
+  it('a warning severity stays polite — the non-finite path did not leak', () => {
+    const warn = makeAlarm({ severity: 'warning', title: 'RW temp high' });
+    const msg = buildAnnouncement({
+      prevPanel: computePanelState([]),
+      nextPanel: computePanelState([warn]),
+      newlyRaised: [warn],
+    });
+    expect(msg!.assertive).toBe(false);
+    expect(msg!.text).toBe('Caution alarm: RW temp high (EPS)');
+  });
+
+  it('a mixed batch with one out-of-union value is assertive and labels both', () => {
+    const unk = makeAlarm({ severity: UNKNOWN, title: 'Tank overpressure' });
+    const warn = makeAlarm({ severity: 'warning', title: 'RW temp high' });
+    const msg = buildAnnouncement({
+      prevPanel: computePanelState([]),
+      nextPanel: computePanelState([unk, warn]),
+      newlyRaised: [unk, warn],
+    });
+    expect(msg!.assertive).toBe(true);
+    expect(msg!.text).not.toContain('undefined');
+    expect(msg!.text).toContain('Emergency alarm: Tank overpressure');
+    expect(msg!.text).toContain('Caution alarm: RW temp high');
+  });
+});

@@ -42,6 +42,9 @@ export const TREND_CHANNEL_IDS: readonly string[] = [
   'eps-bus-v',
   'eps-soc',
   'eps-batt-t',
+  // NEW-BATTC2: the trend bank records cell #2 beside cell #1 — the faulted cell's
+  // runaway is the drill, so it belongs in the recorded set.
+  'eps-batt-t2',
   'gnc-rate-x',
   'gnc-rw2-current',
   'ttc-rx',
@@ -281,6 +284,16 @@ export class TrendRecorder {
   private listeners = new Set<TrendSubscription>();
   private unsubscribeFeed: (() => void) | null = null;
 
+  /**
+   * K1-11: cancellation token for the ONE arm that cannot be torn down
+   * synchronously — `startTrendRecorder()`'s dynamic `import('./twinStore')`.
+   * `beginAsyncArm()` claims it, `detach()` invalidates it, and the import
+   * continuation runs only while its claim is still current. A consumer that
+   * unmounts mid-import therefore cancels BOTH the attach and the seed
+   * snapshot: recording cannot silently resume for a closed window.
+   */
+  private asyncArmToken = 0;
+
   /** Feed entry: dedupe + append + notify. Safe to call at any rate. */
   ingestSnapshot = (snap: TrendFeedSnapshot): void => {
     let changed = false;
@@ -341,11 +354,29 @@ export class TrendRecorder {
 
   isAttached = (): boolean => this.unsubscribeFeed !== null;
 
-  /** Detach the feed (tests / teardown); rings survive until reset(). */
+  /**
+   * Detach the feed (tests / teardown); rings survive until reset().
+   *
+   * K1-11: this is ALSO the cancellation point for an arm whose dynamic
+   * import is still in flight. The hook's cleanup calls `detach()`, NOT
+   * `disposeTrendRecorder()`, so the token bump lives here — and
+   * `disposeTrendRecorder()` inherits it, because it calls `singleton?.detach()`.
+   */
   detach = (): void => {
+    this.asyncArmToken += 1;
     this.unsubscribeFeed?.();
     this.unsubscribeFeed = null;
   };
+
+  /**
+   * K1-11: claim the newest async arm and return its cancellation token.
+   * Claimed once per lazy arm, so the newest mount always wins over an
+   * earlier arm that is still in flight (StrictMode remount, double start).
+   */
+  beginAsyncArm = (): number => (this.asyncArmToken += 1);
+
+  /** K1-11: true while `token` is still the newest claim (nothing detached). */
+  isAsyncArmCurrent = (token: number): boolean => this.asyncArmToken === token;
 
   /**
    * Materialized chronological copy of the channel's ring (mutation-safe:
@@ -420,6 +451,24 @@ export class TrendRecorder {
   };
 }
 
+/**
+ * Type-only view of the dynamic `import('./twinStore')` result. Using
+ * `typeof import(...)` keeps the import DYNAMIC — nothing touches twinStore
+ * at module-evaluation time (header contract), and no cast is needed.
+ */
+type TwinFeedModule = typeof import('./twinStore');
+
+/**
+ * K1-11: the lazily imported twin-store module, imported ONCE and shared by
+ * every arm. Two arms claimed in the same tick (StrictMode remount, double
+ * `startTrendRecorder()`) then chain their continuations on the SAME promise
+ * instead of two independently loading ones, so both callbacks run at the
+ * same microtask depth and the arm holding the newest claim is the one that
+ * lands. Cleared on rejection so a failed chunk load cannot poison later
+ * mounts, and never at import time.
+ */
+let twinFeedModule: Promise<TwinFeedModule> | null = null;
+
 let singleton: TrendRecorder | null = null;
 
 /** The recorder instance (created on first call; NOT at import time). */
@@ -446,21 +495,43 @@ export function noteMissionReset(): void {
  * in with a DYNAMIC import so pure tests of this module never construct the
  * store. Pass `subscribeToTwin` to inject a fake feed (tests); production
  * omits it.
+ *
+ * K1-11: that import cannot be awaited away, so every arm claims a token
+ * that `detach()` invalidates (see `TrendRecorder.beginAsyncArm`). A detach
+ * landing mid-import turns the whole continuation — attach AND the seed
+ * snapshot — into a no-op, and the next mount re-arms normally.
  */
 export function startTrendRecorder(subscribeToTwin?: TrendFeedSubscribe): TrendRecorder {
   const recorder = getTrendRecorder();
   if (recorder.isAttached()) return recorder;
   if (subscribeToTwin) {
+    // K1-11: an injected feed attaches synchronously, so it owns the newest
+    // claim — a lazy arm still in flight from an earlier call must not
+    // attach (or seed) over it when it lands.
+    recorder.beginAsyncArm();
     recorder.attach(subscribeToTwin);
     return recorder;
   }
-  void import('./twinStore').then(({ twinStore }) => {
-    // twinStore's listener receives the full TwinSnapshot, which structurally
-    // satisfies TrendFeedSnapshot (history frames carry `state`).
-    recorder.attach((listener) => twinStore.subscribe(listener));
-    // Seed the REC indicator from the current mode immediately (no frames).
-    recorder.ingestSnapshot({ history: [], isLive: twinStore.getSnapshot().isLive });
-  });
+  // K1-11: the consumer may detach (unmount) while this import is in
+  // flight. Claim this arm's token first; `detach()` invalidates it, so the
+  // late continuation below is a no-op for BOTH the attach and the seed.
+  const armToken = recorder.beginAsyncArm();
+  const feedModule = (twinFeedModule ??= import('./twinStore'));
+  void feedModule
+    .then(({ twinStore }) => {
+      if (!recorder.isAsyncArmCurrent(armToken)) return;
+      // twinStore's listener receives the full TwinSnapshot, which structurally
+      // satisfies TrendFeedSnapshot (history frames carry `state`).
+      recorder.attach((listener) => twinStore.subscribe(listener));
+      // Seed the REC indicator from the current mode immediately (no frames).
+      recorder.ingestSnapshot({ history: [], isLive: twinStore.getSnapshot().isLive });
+    })
+    .catch((err: unknown) => {
+      // A rejected chunk load must not stay cached (it would silently doom
+      // every later arm) and must not surface as an unhandled rejection.
+      if (twinFeedModule === feedModule) twinFeedModule = null;
+      console.warn('[trendRecorder] twin feed unavailable; trends stay empty.', err);
+    });
   return recorder;
 }
 

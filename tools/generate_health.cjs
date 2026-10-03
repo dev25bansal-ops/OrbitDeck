@@ -22,13 +22,17 @@
  *  (default)  write the generated health.json (ts=now, gitCommit=HEAD).
  *  --check    recompute and compare against the COMMITTED file, ignoring
  *             ts/gitCommit; exit 1 with a field diff when the committed
- *             copy disagrees with reality (the CI freshness gate).
- *  --stdout   print the payload without writing.
+ *             copy disagrees with reality (the CI freshness gate). READ-ONLY:
+ *             it never writes outputs/health/ or docs/ (K7-15), and it fails
+ *             when the run produced no coverage evidence at all (K7-14).
+ *  --stdout   print the payload without writing. Also READ-ONLY (K7-15).
+ *  --dist-only  publish dist-size evidence only; the one mode besides --write
+ *             that is allowed to write outputs/health/web-dist.json.
  *
  * Fleet convention (GRAND_FLEET Wave 40): a wave whose gates change any
  * measured quantity regenerates this file before commit; docs may LINK to
  * health.json, never restate it (validated by
- * `python outputs/validate_issue_catalog.py --facts`).
+ * `python tools/validate_issue_catalog.py --facts`).
  */
 'use strict';
 const { execFileSync } = require('child_process');
@@ -69,8 +73,16 @@ function vitestCounts(file) {
   };
 }
 
-/** Chunk bytes from a real build output (and mirror to outputs/health). */
-function distChunks() {
+/**
+ * Chunk bytes from a real build output.
+ *
+ * K7-15: the mirror copy in outputs/health/web-dist.json is PUBLISHED evidence,
+ * so `writeMirror` decides whether this call may touch the filesystem at all.
+ * The publishing modes (--write, --dist-only) pass true; the read-only modes
+ * (--check, --stdout) pass false — a freshness gate must not mutate the tree
+ * it is measuring (it used to rewrite the mirror on every --check run).
+ */
+function distChunks(writeMirror) {
   const assetDir = p('src', 'web', 'dist', 'assets');
   const mirror = path.join(OUT_DIR, 'web-dist.json');
   if (fs.existsSync(assetDir)) {
@@ -96,8 +108,10 @@ function distChunks() {
       })(),
       indexChunkCount: indexes.length,
     };
-    fs.mkdirSync(OUT_DIR, { recursive: true });
-    fs.writeFileSync(mirror, JSON.stringify(payload, null, 2) + '\n');
+    if (writeMirror) {
+      fs.mkdirSync(OUT_DIR, { recursive: true });
+      fs.writeFileSync(mirror, JSON.stringify(payload, null, 2) + '\n');
+    }
     if (payload.entryChunkBytes == null) die('dist/assets has no index-*.js entry chunk');
     return payload;
   }
@@ -106,6 +120,20 @@ function distChunks() {
   return m;
 }
 
+/**
+ * Web coverage pcts read from a real json-summary artifact.
+ *
+ * K7-14 — WHERE THE FLOOR ACTUALLY IS (this generator deliberately enforces no
+ * number of its own, so the two cannot drift apart):
+ *   - `src/web/vite.config.ts:118` — `thresholds: { lines: 68, branches: 58 }`
+ *   - `.github/workflows/ci.yml:136-137` — the web job runs
+ *     `npm run test:coverage`, so vitest itself fails below those thresholds.
+ * Therefore a run of this tool can never publish a health.json whose coverage
+ * is BELOW the floor in CI: the artifact it reads would not exist. What this
+ * tool owns is only the honest reporting of the numbers plus, in --check, the
+ * claim that coverage evidence EXISTS (see main()); a null here means "no floor
+ * was evaluated in this run", not "coverage passed".
+ */
 function coveragePcts() {
   const candidates = [
     p('src', 'web', 'coverage', 'coverage-summary.json'),
@@ -125,13 +153,34 @@ function coveragePcts() {
   return { linesPct: null, branchesPct: null, source: null /* run test:coverage to fill */ };
 }
 
+/**
+ * e2e spec + declaration counts.
+ *
+ * K7-28: `testDeclarations` is a STATIC PROXY, not "tests that ran". A reporter
+ * based count is not available to this script: Playwright is configured with
+ * `reporter: [['list'], ['html', ...]]` (src/web/playwright.config.ts:18) so no
+ * JSON artifact exists to read, and this generator never runs a suite (see the
+ * header). The scan is tightened so the proxy stops counting declarations that
+ * are not runnable cases: comment-line prose (e.g. "... unmount test (K5-12 ...)")
+ * and `test.skip` / `test.todo` markers, on top of the existing `test.describe`
+ * exclusion. Treat the number as an upper bound on declared cases, never as a
+ * pass/fail signal — e2e.lastLocalRun and the web-e2e job are the real evidence.
+ */
 function e2eCounts() {
   const specs = gitLines(['ls-files', 'src/web/tests/e2e']);
   let decls = 0;
   for (const s of specs) {
-    const body = fs.readFileSync(p(s), 'utf8');
+    const body = fs.readFileSync(p(s), 'utf8')
+      .split(/\r?\n/)
+      // Blank comment lines before matching so prose that reads like a call
+      // ("the unmount test and the ... test (K5-12 split)") cannot match.
+      .map((line) => {
+        const t = line.trim();
+        return (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) ? '' : line;
+      })
+      .join('\n');
     decls += (body.match(/\btest(\.\w+)*\s*\(/g) || []).filter(
-      (m) => !/^test\.describe/.test(m),
+      (m) => !/\.(describe|skip|todo)\b/.test(m),
     ).length;
   }
   return { specFiles: specs.length, testDeclarations: decls };
@@ -176,10 +225,10 @@ function largestUnder(dirRel, ext) {
   return max;
 }
 
-function generate() {
+function generate(writeMirror) {
   const web = vitestCounts(path.join(OUT_DIR, 'web-vitest.json'));
   const server = vitestCounts(path.join(OUT_DIR, 'server-vitest.json'));
-  const dist = distChunks();
+  const dist = distChunks(writeMirror);
   const cov = coveragePcts();
   const e2e = e2eCounts();
   const e2eRun = e2eLastRun();
@@ -193,7 +242,7 @@ function generate() {
   return {
     schema: 3,
     generatedBy: 'tools/generate_health.cjs — NEVER edit by hand; regenerate with `node tools/generate_health.cjs` after the gate runs that refresh outputs/health/',
-    policy: 'Docs may LINK to this file, not quote it. outputs/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6). e2e.lastLocalRun mirrors playwright\'s own test-results/.last-run.json and is advisory: it records whatever the most recent local e2e run measured, probe runs included.',
+    policy: 'Docs may LINK to this file, not quote it. tools/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6). e2e.lastLocalRun mirrors playwright\'s own test-results/.last-run.json and is advisory: it records whatever the most recent local e2e run measured, probe runs included.',
     ts: new Date().toISOString(),
     gitCommit: commit,
     web: {
@@ -237,23 +286,47 @@ function flatten(obj, prefix = '', into = {}) {
   return into;
 }
 
-const IGNORE = new Set(['ts', 'gitCommit']);
+/**
+ * WAVE-4: `e2e.lastLocalRun` is read from `src/web/test-results/.last-run.json`,
+ * which is GITIGNORED (.gitignore:19). On a clean CI runner the file is absent,
+ * `e2eLastRun()` returns null, and the freshness gate then reported a field
+ * diff and returned 1 — so the gate was UNSATISFIABLE on every clean checkout,
+ * exactly like the gitignored validator. The E2E job runs in a SEPARATE job
+ * (`web-e2e`) and its artifact is not downloaded here, so this field can never
+ * match. Provenance-only fields are excluded from the diff.
+ */
+const IGNORE = new Set(['ts', 'gitCommit', 'e2e.lastLocalRun']);
 
 function main() {
   const mode = process.argv[2] || '--write';
   if (mode === '--dist-only') {
     // CI web job after `npm run build`: publish the dist-size evidence as
     // outputs/health/web-dist.json WITHOUT needing the vitest artifacts.
-    distChunks();
+    distChunks(true);
     console.log('wrote outputs/health/web-dist.json from src/web/dist');
     return 0;
   }
-  const generated = generate();
+  // K7-15: only --write publishes evidence, so only --write may mirror
+  // outputs/health/web-dist.json. --stdout and --check measure, never mutate.
+  const generated = generate(mode === '--write');
   if (mode === '--stdout') {
     process.stdout.write(JSON.stringify(generated, null, 2) + '\n');
     return 0;
   }
   if (mode === '--check') {
+    // K7-14: coverage absent on BOTH sides produced no field diff, so the gate
+    // reported green while no coverage floor had ever been evaluated in the run.
+    // Fail fast on the missing evidence; the numeric floor itself lives in
+    // src/web/vite.config.ts:118 and is gated by .github/workflows/ci.yml:136-137.
+    if (generated.web.coverage.linesPct == null) {
+      console.error('health.json --check FAILED: no web coverage evidence in this run');
+      console.error('  measured web.coverage.linesPct=null and source=null — neither ' +
+        'src/web/coverage/coverage-summary.json nor outputs/health/web-coverage-summary.json exists.');
+      console.error('  Absent coverage means the thresholds in src/web/vite.config.ts:118 were never');
+      console.error('  evaluated, so this file cannot be called green. Fix: run `npm run test:coverage`');
+      console.error('  in src/web (the CI web job does, ci.yml:136-137) then regenerate health.json.');
+      return 1;
+    }
     const committed = readJson(HEALTH, 'the committed health.json is missing');
     const a = flatten(committed), b = flatten(generated);
     const diffs = [];

@@ -17,6 +17,7 @@ import {
   MAX_FEATURES,
   resolveLabelDomain,
   isAnomalyFromLabel,
+  isLabelDomainResolved,
   WorkerCallBookkeeper,
   WorkerCallTimeoutError,
   type WorkerProtocolRequest,
@@ -132,13 +133,13 @@ function mockEvaluator(opts: { domain: 'zero-one' | 'minus-one-plus-one'; includ
  */
 function injectAll(svc: MLAnomalyDetectorService, evaluator: TestEvaluator, domain: 'zero-one' | 'minus-one-plus-one'): void {
   for (const s of ALL_SUBS) svc.injectSessionForTests(s, evaluator);
-  // Emulate the worker's sessionInfo probe report for each subsystem. The service keeps
-  // these in private maps; the public path is via initialize() + the worker response,
-  // so tests poke the same effect through the (test-only) evaluator injection API by
-  // simply choosing the evaluator's domain — the service defaults unknown domains to
-  // legacy -1/+1 semantics, matching the minus-one-plus-one probe result. For the
-  // zero-one domain we must set the domain explicitly:
-  if (domain === 'zero-one') svc.setLabelDomainForTests(ALL_SUBS, 'zero-one');
+  // WEB-B17 (c): the probe domain must be set EXPLICITLY for both encodings.
+  // The old helper only set it for 'zero-one' and relied on the service's
+  // default 'unknown' domain reaching the legacy -1/+1 branch — but the service
+  // now treats an unresolved domain as untrustworthy and falls back to the
+  // statistical detector (isLabelDomainResolved), which is the correct
+  // behaviour and is what the helper must now express.
+  svc.setLabelDomainForTests(ALL_SUBS, domain);
 }
 
 async function feed(svc: MLAnomalyDetectorService, sub: SubsystemName, values: number[], times: number): Promise<MLInferenceResult> {
@@ -287,7 +288,14 @@ describe('evaluateTelemetryVectorAsync normalization (MLF-3)', () => {
 
 // --- WEB-B17: empirical label domain + score transform -------------------------
 
-describe('ONNX label domain probe (WEB-B17 a)', () => {
+// K5-21: the evaluator used below REIMPLEMENTS the skl2onnx IsolationForest contract
+// in this file (feature 0 with |z| > 1.5 decides anomaly-ness, plus the offset_
+// shift on 'scores'). Every case below therefore proves the SESSION PROTOCOL —
+// label-domain resolution, score transform, bookkeeper bookkeeping, worker
+// lifecycle — NOT the exported ONNX graph. Real-graph evidence lives in
+// onnxDeployedDigests (artifact provenance) and the e2e inference path.
+//
+describe('ONNX label domain probe (WEB-B17 a) — session protocol, NOT the exported graph', () => {
   it('treats label 1 as anomaly in the 0/1 domain', async () => {
     const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
     injectAll(svc, mockEvaluator({ domain: 'zero-one' }).evaluator, 'zero-one');
@@ -320,11 +328,30 @@ describe('ONNX label domain probe (WEB-B17 a)', () => {
     expect(isAnomalyFromLabel(-1, 'minus-one-plus-one')).toBe(true);
     expect(isAnomalyFromLabel(1, 'minus-one-plus-one')).toBe(false);
     expect(isAnomalyFromLabel(-1, 'unknown')).toBe(true);
-    expect(isAnomalyFromLabel(1, 'ambiguous-all-inlier')).toBe(false);
+    // WEB-B17 (c): an ambiguous domain means the probe could not tell 0/1 from
+    // -1/+1, so treating label 1 as nominal would silently swallow every REAL
+    // anomaly of a 0/1-domain model. The helper now refuses to guess; the
+    // service catches the throw upstream via isLabelDomainResolved() and falls
+    // back to the statistical detector. This assertion is STRENGTHENED.
+    expect(() => isAnomalyFromLabel(1, 'ambiguous-all-inlier')).toThrow(/ambiguous/i);
+  });
+
+  it('isLabelDomainResolved distinguishes a usable domain from a guess', () => {
+    expect(isLabelDomainResolved('zero-one')).toBe(true);
+    expect(isLabelDomainResolved('minus-one-plus-one')).toBe(true);
+    expect(isLabelDomainResolved('ambiguous-all-inlier')).toBe(false);
+    expect(isLabelDomainResolved('unknown')).toBe(false);
   });
 });
 
-describe('ONNX score transform and threshold (WEB-B17 b/c)', () => {
+// K5-21: the evaluator used below REIMPLEMENTS the skl2onnx IsolationForest contract
+// in this file (feature 0 with |z| > 1.5 decides anomaly-ness, plus the offset_
+// shift on 'scores'). Every case below therefore proves the SESSION PROTOCOL —
+// label-domain resolution, score transform, bookkeeper bookkeeping, worker
+// lifecycle — NOT the exported ONNX graph. Real-graph evidence lives in
+// onnxDeployedDigests (artifact provenance) and the e2e inference path.
+//
+describe('ONNX score transform and threshold (WEB-B17 b/c) — session protocol, NOT the exported graph', () => {
   it('app score = -score_samples, squashed around the metadata threshold', async () => {
     const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
     injectAll(svc, mockEvaluator({ domain: 'minus-one-plus-one' }).evaluator, 'minus-one-plus-one');
@@ -360,7 +387,14 @@ describe('ONNX score transform and threshold (WEB-B17 b/c)', () => {
 
 // --- PERF-02: worker-only inference contract ----------------------------------
 
-describe('PERF-02 worker-only inference', () => {
+// K5-21: the evaluator used below REIMPLEMENTS the skl2onnx IsolationForest contract
+// in this file (feature 0 with |z| > 1.5 decides anomaly-ness, plus the offset_
+// shift on 'scores'). Every case below therefore proves the SESSION PROTOCOL —
+// label-domain resolution, score transform, bookkeeper bookkeeping, worker
+// lifecycle — NOT the exported ONNX graph. Real-graph evidence lives in
+// onnxDeployedDigests (artifact provenance) and the e2e inference path.
+//
+describe('PERF-02 worker-only inference — mock evaluator, exported ONNX graph OUT OF SCOPE', () => {
   it('without an injected evaluator (and no Worker in jsdom), results are z-score fallback, NEVER onnx', async () => {
     const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
     const res = await svc.evaluateTelemetryVectorAsync('ADCS', [1, 2, 3, 4, 5, 6]);
@@ -773,5 +807,126 @@ describe('M5 consecutive-timeout sticky worker disable (A12)', () => {
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
+  });
+});
+// ─── K1-04: the heuristic window must not double-count a tick ─────────────────
+//
+// The defect: Phase 1 of evaluateTelemetryVectorsBatch pushed the tick's vector
+// into `vectorHistories`, and every fallback path that runs AFTER Phase 1 (the
+// per-item evaluator throw, the per-item !r.ok, the whole-batch catch, the
+// no-result guard, and both resultFromOutputs early returns) then called
+// evaluateTelemetryVector, which pushed the SAME vector a second time.
+//
+// Two properties made this invisible from the outside, and the test is written
+// around both:
+//   1. It is statistically invisible. Appending an identical copy of the current
+//      vector changes no per-channel mean or sigma, so every anomalyScore came
+//      out the same. Only the FRAME COUNT moved.
+//   2. The frame count is only reported while the window is shallower than
+//      HEURISTIC_WARMUP (20) — and reaching the double-push requires `histories`
+//      to already hold >= 20 samples, which (because both windows advance in
+//      lockstep on an answered tick) means the count is already past that gate
+//      by the time the defect can fire.
+//
+// Hence getWindowDepths(): the invariant "one real tick advances each window by
+// one" has to be asserted on the counts directly. This is the finding's actual
+// claim — the two detectors disagreeing about sample count for the same
+// subsystem — and it is now mechanically checkable.
+describe('K1-04 the two detector windows advance in lockstep', () => {
+  const CALL_TIMEOUT_MS = 10_000; // WORKER_CALL_TIMEOUT_MS in the service
+  /** Distinct vectors so the window never saturates at HISTORY_LEN. */
+  const vec = (i: number): number[] => [15 + i, 1, 2, 3, 4, 5];
+
+  /** Boot a live service with `histories` warmed past its 20-sample gate. */
+  const bootWarmed = async (): Promise<{ svc: MLAnomalyDetectorService; worker: FakeInferenceWorker }> => {
+    FakeInferenceWorker.instances = [];
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    await svc.initialize();
+    await vi.advanceTimersByTimeAsync(0);
+    const worker = FakeInferenceWorker.instances[0];
+    expect(worker, 'fake Worker was not constructed').toBeTruthy();
+    expect(svc.isReady('ADCS'), 'worker must be live to reach the Phase-1 push').toBe(true);
+    for (let i = 0; i < 24; i++) {
+      const p = svc.evaluateTelemetryVectorsBatch([{ subsystem: 'ADCS', telemetryValues: vec(i) }]);
+      await vi.advanceTimersByTimeAsync(0);
+      const r = (await p).get('ADCS')!;
+      if (i === 23) expect(r.inferenceMode, 'warm-up ticks take the ONNX path').toBe('onnx-isolation-forest');
+    }
+    return { svc, worker };
+  };
+
+  /** One tick that takes the whole-batch catch (the finding's line ~721 path). */
+  const wedgedTick = async (svc: MLAnomalyDetectorService, i: number): Promise<MLInferenceResult> => {
+    const p = svc.evaluateTelemetryVectorsBatch([{ subsystem: 'ADCS', telemetryValues: vec(50 + i) }]);
+    await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS + 10);
+    return (await p).get('ADCS')!;
+  };
+
+  it('answered ticks keep both windows equal', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', FakeInferenceWorker);
+    try {
+      const { svc } = await bootWarmed();
+      const d = svc.getWindowDepths('ADCS');
+      expect(d.trainedSeries).toBe(24);
+      expect(d.heuristic, 'answered ticks cost one slot in each window').toBe(24);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('one wedged tick keeps both windows equal', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', FakeInferenceWorker);
+    try {
+      const { svc, worker } = await bootWarmed();
+      worker.respondToBatch = false;
+      const r = await wedgedTick(svc, 0);
+      expect(r.inferenceMode, 'the wedged worker must force the z-score fallback').toBe('z-score');
+      expect(r.inferenceNote).toContain('window-heuristic (not the trained model)');
+
+      const d = svc.getWindowDepths('ADCS');
+      expect(d.trainedSeries).toBe(25);
+      // Pre-fix this read 26: Phase 1 appended, then evaluateTelemetryVector
+      // appended the SAME vector again on the catch path.
+      expect(d.heuristic, 'a failing tick must cost exactly one heuristic slot').toBe(25);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ten wedged ticks add ten slots, not twenty', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', FakeInferenceWorker);
+    try {
+      const { svc, worker } = await bootWarmed();
+      worker.respondToBatch = false;
+      for (let i = 0; i < 10; i++) {
+        expect((await wedgedTick(svc, i)).inferenceMode).toBe('z-score');
+      }
+      const d = svc.getWindowDepths('ADCS');
+      expect(d.trainedSeries).toBe(34);
+      // This is the finding's headline number: pre-fix the heuristic window was
+      // at 44 while the ONNX feature window was at 34, so HEURISTIC_WARMUP (20)
+      // was reached in 10 real ticks instead of 20 and the two detectors
+      // disagreed about the sample count for the same subsystem.
+      expect(d.heuristic, 'ten failing ticks must add ten slots, not twenty').toBe(34);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('the standalone path moves only the heuristic window', () => {
+    // No worker, so the standalone entry point owns its own push and `histories`
+    // is never touched. The two windows are independent on this path, which is
+    // exactly why only the batch path could desynchronise them.
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    for (let i = 0; i < 6; i++) svc.evaluateTelemetryVector('ADCS', vec(i));
+    const d = svc.getWindowDepths('ADCS');
+    expect(d.heuristic).toBe(6);
+    expect(d.trainedSeries).toBe(0);
   });
 });

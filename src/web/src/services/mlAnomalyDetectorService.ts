@@ -4,6 +4,7 @@ import {
   WorkerCallBookkeeper,
   WorkerCallTimeoutError,
   isAnomalyFromLabel,
+  isLabelDomainResolved,
   type LabelDomain,
   type WorkerBatchItem,
   type WorkerOutputTensor,
@@ -16,6 +17,7 @@ export {
   MAX_FEATURES,
   resolveLabelDomain,
   isAnomalyFromLabel,
+  isLabelDomainResolved,
   WorkerCallBookkeeper,
   WorkerCallTimeoutError,
 } from './mlWorkerProtocol';
@@ -215,6 +217,10 @@ export class MLAnomalyDetectorService {
   private metadataRoot: unknown;
   private metadata: Record<string, any>;
   private modelStatuses: Map<string, ModelStatus> = new Map();
+  // WEB-B17 (c): why a subsystem is currently running the heuristic. Kept
+  // beside the status map so the UI can say WHY rather than showing a bare
+  // "z-score" badge.
+  private degradedReasons: Map<string, string> = new Map();
   // PERF-02: the main thread holds NO ORT sessions anymore — sessions live in the
   // worker. What the main thread keeps per subsystem is the worker's probe report
   // (label domain + score_samples contract) and whether the worker path is live.
@@ -417,6 +423,12 @@ export class MLAnomalyDetectorService {
     this.worker?.terminate();
     this.worker = null;
     this.bookkeeper = null;
+    // WEB-B17 (c): the heuristic's warm-up gate is 20 frames of `vectorHistories`,
+    // a SEPARATE buffer that ONNX mode never wrote to. So a worker disable left
+    // the fallback cold: it returned `anomalyScore: 0, isAnomaly: false` for ~8 s
+    // of 400 ms ticks — which the modal renders as a confident green "nominal",
+    // immediately after the subsystem had reported an anomaly. Now that ONNX
+    // mode records the same per-tick vector window, the fallback inherits it.
     // In-flight sessions are gone with the worker; subsystems that never reported
     // 'sessionInfo' fall (back) to the honest z-score status.
     for (const sub of this.modelUrls.keys()) {
@@ -437,21 +449,45 @@ export class MLAnomalyDetectorService {
     // M5 (A12): timeout stickiness. The class comment promises the worker is destroyed
     // after timeouts — previously a timeout only fell back for THAT tick and the same
     // (possibly wedged) worker was re-posted forever. Now WORKER_CONSECUTIVE_TIMEOUT_LIMIT
-    // consecutive timeouts (any answered call resets the count) permanently disable the
-    // path and the z-score fallback serves the rest of the session.
+    // consecutive worker-side failures permanently disable the path and the z-score
+    // fallback serves the rest of the session.
+    //
+    // WEB-B17 (c): three accounting holes are closed here.
+    //  1. A `{ type: 'error' }` response is a worker-side failure too, but it
+    //     arrived as a resolved promise, so the old `instanceof WorkerCallTimeoutError`
+    //     check never counted it — a worker answering 'error' forever retried
+    //     indefinitely while the heuristic served silently and permanently.
+    //  2. The counter is now reset only by a genuine INFERENCE reply
+    //     ('result' / 'batchResult'). A late 'sessionInfo' (the 120 s init window)
+    //     used to reset it, so 2 timeouts at t=10/20 s plus a sessionInfo at t=45 s
+    //     meant the wedge was never detected.
+    //  3. Session-creation retries inherit the caller's guard, which for a normal
+    //     batch is the 10 s steady-state budget — three failed re-fetches
+    //     permanently disabled all four detectors. Init uses the 120 s budget.
+    let resp: WorkerProtocolResponse;
     try {
-      const resp = await promise;
-      this.consecutiveWorkerTimeouts = 0;
-      return resp;
+      resp = await promise;
     } catch (e) {
-      if (e instanceof WorkerCallTimeoutError) {
-        this.consecutiveWorkerTimeouts++;
-        if (this.consecutiveWorkerTimeouts >= WORKER_CONSECUTIVE_TIMEOUT_LIMIT) {
-          this.disableWorker(`${this.consecutiveWorkerTimeouts} consecutive worker call timeouts`);
-        }
+      // A timeout rejects; a `{ type: 'error' }` reply resolves. Count both —
+      // the old `instanceof WorkerCallTimeoutError` guard only ever saw the
+      // former, so a worker answering 'error' forever was retried indefinitely.
+      this.consecutiveWorkerTimeouts++;
+      if (this.consecutiveWorkerTimeouts >= WORKER_CONSECUTIVE_TIMEOUT_LIMIT) {
+        this.disableWorker(`${this.consecutiveWorkerTimeouts} consecutive worker call failures (${e instanceof Error ? e.message : String(e)})`);
       }
       throw e;
     }
+    if (resp.type === 'error') {
+      this.consecutiveWorkerTimeouts++;
+      if (this.consecutiveWorkerTimeouts >= WORKER_CONSECUTIVE_TIMEOUT_LIMIT) {
+        this.disableWorker(`${this.consecutiveWorkerTimeouts} consecutive worker errors: ${resp.message}`);
+      }
+    } else if (resp.type === 'result' || resp.type === 'batchResult') {
+      // Only a genuine inference reply clears the count — a late 'sessionInfo'
+      // must not mask an accumulating wedge.
+      this.consecutiveWorkerTimeouts = 0;
+    }
+    return resp;
   }
 
   // --- test injection ----------------------------------------------------------------------
@@ -577,12 +613,42 @@ export class MLAnomalyDetectorService {
         out.set(subsystem, this.evaluateTelemetryVector(subsystem, telemetryValues));
         continue;
       }
+      // K1-04: record the heuristic's own window HERE, once, before any branch that
+      // can fall back to the z-score path. Previously this push lived here AND
+      // inside evaluateTelemetryVector, so every failure path (per-item throw 679,
+      // per-item !r.ok 710, whole-batch catch 721, no-result guard 733, the two
+      // resultFromOutputs early returns 777/789) pushed the SAME vector a second
+      // time. A worker failure therefore burned 2 slots of the window per tick and
+      // reached HEURISTIC_WARMUP = 20 in 10 real ticks, while this.histories (the
+      // ONNX feature window) still advanced by 1 — the two detectors disagreed
+      // about sample count for the same subsystem. Recording first and passing
+      // `alreadyRecorded` to the fallback keeps the two windows in lockstep.
+      this.recordVector(subsystem, telemetryValues);
 
       // Maintain history and append the current value (use first telemetry channel as the predicted series)
       const hist = this.histories.get(subsystem) || [];
-      hist.push(telemetryValues[0] ?? 0);
+      // WEB-B17 (c): `?? 0` catches nullish but NOT NaN. A single non-finite
+      // channel-0 reading therefore produced an all-NaN 26-dim vector (Math.min
+      // over a window containing NaN is NaN), the model returned a garbage
+      // label, and it was reported as `onnx-isolation-forest` with NO note. The
+      // z-score path already guards this; the asymmetry was the bug.
+      const seriesValue = telemetryValues[0];
+      if (seriesValue === undefined || !Number.isFinite(seriesValue)) {
+        out.set(subsystem, {
+          ...this.evaluateTelemetryVector(subsystem, telemetryValues, true),
+          inferenceNote:
+            seriesValue === undefined
+              ? 'no telemetry channel supplied for the trained series — window-heuristic (not the trained model)'
+              : 'non-finite reading on the trained channel — window-heuristic (not the trained model)',
+        });
+        continue;
+      }
+      hist.push(seriesValue);
       if (hist.length > MLAnomalyDetectorService.HISTORY_LEN) hist.shift();
       this.histories.set(subsystem, hist);
+      // WEB-B17 (c): the heuristic's own window was already fed by recordVector()
+      // above (K1-04) so a mid-session fallback (worker disabled, model degraded)
+      // is not blind for 20 frames — and so a fallback does NOT double-count it.
 
       // Need at least ~20 samples for rolling stats to be meaningful
       if (hist.length < 20) {
@@ -617,7 +683,7 @@ export class MLAnomalyDetectorService {
           out.set(p.subsystem, this.resultFromOutputs(p.subsystem, p.telemetryValues, evaluator(features)));
         } catch {
           // evaluator exploded like a worker session would → z-score fallback for this item
-          out.set(p.subsystem, this.evaluateTelemetryVector(p.subsystem, p.telemetryValues));
+          out.set(p.subsystem, this.evaluateTelemetryVector(p.subsystem, p.telemetryValues, true));
         }
       } else {
         workerItems.push({ subsystem: p.subsystem, features, telemetryValues: p.telemetryValues });
@@ -630,19 +696,39 @@ export class MLAnomalyDetectorService {
       try {
         const resp = await this.callWorker({ type: 'batch', requests: batch });
         if (resp.type !== 'batchResult') throw new Error(`unexpected worker response: ${resp.type}`);
+        // WEB-B17 (c): a short results array means the worker dropped an item.
+        // Indexing blindly made an `undefined` entry indistinguishable from a
+        // model error, so a silent partial response degraded to the heuristic
+        // with no indication anything was wrong.
+        if (resp.results.length !== workerItems.length) {
+          throw new Error(
+            `worker returned ${resp.results.length} results for ${workerItems.length} requests`,
+          );
+        }
         // PERF-02: per-item ok/error — one broken model never sinks the others.
         workerItems.forEach((item, i) => {
           const r = resp.results[i];
           if (r && r.ok) {
             out.set(item.subsystem, this.resultFromOutputs(item.subsystem, item.telemetryValues, r.outputs));
           } else {
-            out.set(item.subsystem, this.evaluateTelemetryVector(item.subsystem, item.telemetryValues));
+            const why = r && !r.ok ? r.message : 'worker returned no result for this item';
+            this.noteDegraded(item.subsystem, why);
+            out.set(item.subsystem, {
+              ...this.evaluateTelemetryVector(item.subsystem, item.telemetryValues, true),
+              inferenceNote: `${why} — window-heuristic (not the trained model)`,
+            });
           }
         });
-      } catch {
-        // Worker failed mid-batch → statistical z-score fallback for every item in the batch.
+      } catch (e) {
+        // Worker failed mid-batch → statistical z-score fallback for every item
+        // in the batch, each carrying WHY.
+        const why = e instanceof Error ? e.message : String(e);
         for (const item of workerItems) {
-          out.set(item.subsystem, this.evaluateTelemetryVector(item.subsystem, item.telemetryValues));
+          this.noteDegraded(item.subsystem, why);
+          out.set(item.subsystem, {
+            ...this.evaluateTelemetryVector(item.subsystem, item.telemetryValues, true),
+            inferenceNote: `${why} — window-heuristic (not the trained model)`,
+          });
         }
       }
     }
@@ -650,10 +736,26 @@ export class MLAnomalyDetectorService {
     // otherwise render as null in the UI forever).
     for (const req of requests) {
       if (!out.has(req.subsystem)) {
-        out.set(req.subsystem, this.evaluateTelemetryVector(req.subsystem, req.telemetryValues));
+        out.set(req.subsystem, {
+          ...this.evaluateTelemetryVector(req.subsystem, req.telemetryValues, true),
+          inferenceNote: 'no inference result produced for this subsystem — window-heuristic (not the trained model)',
+        });
       }
     }
     return out;
+  }
+
+  /**
+   * WEB-B17 (c): a per-item failure never touched `modelStatuses`, so the
+   * operator badge could read "4/4 engines live" while every score came from
+   * the heuristic. Mark the model degraded with the reason.
+   */
+  private noteDegraded(subsystem: SubsystemName, reason: string): void {
+    const status = this.modelStatuses.get(subsystem);
+    if (status) {
+      this.modelStatuses.set(subsystem, { ...status, mode: 'z-score' });
+      this.degradedReasons.set(subsystem, reason);
+    }
   }
 
   /** Turn one tensor-output record into an honest MLInferenceResult (WEB-B17 (a)/(b)/(c)). */
@@ -666,17 +768,36 @@ export class MLAnomalyDetectorService {
     const threshold = typeof cfg.threshold === 'number' && Number.isFinite(cfg.threshold) ? cfg.threshold : 0.55;
     const trainedChannelId = this.getNormalizationSpec(subsystem).channelId;
     const recs = outputs as Record<string, { data: ArrayLike<number> | BigInt64Array }>;
-    const labelTensor = recs.label ?? Object.values(recs)[0];
-    const scoreTensor = recs.scores ?? Object.values(recs)[1];
+    // WEB-B17 (c): require the NAMED outputs. The old code fell back to
+    // `Object.values(recs)[0]`/`[1]`, so a skl2onnx upgrade that reordered
+    // `sess.get_outputs()` would read the label out of `scores`,
+    // `Number(-0.4)` would be treated as a label, and every reading would be
+    // permanently nominal — authoritatively, with no note. Fail closed instead.
+    const labelTensor = recs.label;
+    const scoreTensor = recs.scores;
     // WEB-B17 (b): 'score_samples' output exists when training enabled it (train_on_real_data.py
     // export_onnx() documents: onnx 'score_samples' == sklearn score_samples; onnx 'scores' ==
     // decision_function == score_samples - offset_; app anomaly score = -score_samples).
     const scoreSamplesTensor = recs.score_samples;
     if (!labelTensor || (!scoreTensor && !scoreSamplesTensor)) {
-      return this.evaluateTelemetryVector(subsystem, telemetryValues);
+      return {
+        ...this.evaluateTelemetryVector(subsystem, telemetryValues, true),
+        inferenceNote: 'ONNX response had no label/score output — window-heuristic (not the trained model)',
+      };
     }
     const label = Number(labelTensor.data[0]);
     const domain = this.labelDomains.get(subsystem) ?? 'unknown';
+    // WEB-B17 (a): an `ambiguous-all-inlier` domain means the probe could not
+    // discriminate 0/1 from -1/+1, so `isAnomalyFromLabel` deliberately throws.
+    // Falling back to the heuristic is the honest answer; guessing -1/+1 would
+    // silently read every REAL anomaly (label 1) as nominal.
+    if (!isLabelDomainResolved(domain)) {
+      return {
+        ...this.evaluateTelemetryVector(subsystem, telemetryValues, true),
+        inferenceNote:
+          `label domain ${domain} — the probe could not discriminate the encoding, so the trained verdict is not trustworthy; window-heuristic (not the trained model)`,
+      };
+    }
     const isAnomaly = isAnomalyFromLabel(label, domain); // WEB-B17 (a): empirical domain, not assumed
 
     const decision = scoreTensor ? Number(scoreTensor.data[0]) : 0;
@@ -721,6 +842,19 @@ export class MLAnomalyDetectorService {
     return this.evaluateTelemetryVector(subsystem, telemetryValues);
   }
 
+  /**
+   * K1-04: the single place that appends one telemetry vector to the heuristic's
+   * window. Extracted so Phase 1 can record a tick exactly once and then hand the
+   * fallback paths an `alreadyRecorded` flag, instead of Phase 1 and
+   * evaluateTelemetryVector each pushing the same vector.
+   */
+  private recordVector(subsystem: SubsystemName, telemetryValues: number[]): void {
+    const vecHist = this.vectorHistories.get(subsystem) || [];
+    vecHist.push(telemetryValues.slice());
+    if (vecHist.length > MLAnomalyDetectorService.HISTORY_LEN) vecHist.shift();
+    this.vectorHistories.set(subsystem, vecHist);
+  }
+
   // MLF-6: sync fallback — an HONEST, documented window heuristic.
   // Previous behaviour applied the 26-dim feature scaler stats (featureMeans/featureScales) to
   // the 6 physical channels the UI feeds — semantically meaningless (scaler dim i is a lag/diff/
@@ -728,7 +862,14 @@ export class MLAnomalyDetectorService {
   // 0.55 threshold. Now: each of the provided channels is z-scored against ITS OWN recent
   // window statistics (not the 26-dim scaler), the metadata `threshold` is used when present
   // (fall back 0.55), and the result explicitly says it is NOT the trained model.
-  public evaluateTelemetryVector(subsystem: SubsystemName, telemetryValues: number[]): MLInferenceResult {
+  public evaluateTelemetryVector(
+    subsystem: SubsystemName,
+    telemetryValues: number[],
+    // K1-04: true when the caller already pushed this tick's vector via
+    // recordVector() (the Phase-1 batch path). Public callers that use this
+    // method standalone must NOT set it — it owns its own window push.
+    alreadyRecorded = false,
+  ): MLInferenceResult {
     const cfg = this.metadata[subsystem] || {};
     // ENH-08: the operator's threshold override is applied HERE (the only
     // decision line a runtime threshold can affect); ONNX mode keeps its
@@ -738,10 +879,10 @@ export class MLAnomalyDetectorService {
     const trainingSamples = cfg.trainingSamples || 0;
 
     // Maintain a per-subsystem window of raw vectors for the heuristic's own stats.
+    // K1-04: skipped when the batch caller already recorded this exact vector,
+    // so one real tick always costs exactly one window slot.
+    if (!alreadyRecorded) this.recordVector(subsystem, telemetryValues);
     const vecHist = this.vectorHistories.get(subsystem) || [];
-    vecHist.push(telemetryValues.slice());
-    if (vecHist.length > MLAnomalyDetectorService.HISTORY_LEN) vecHist.shift();
-    this.vectorHistories.set(subsystem, vecHist);
 
     if (vecHist.length < MLAnomalyDetectorService.HEURISTIC_WARMUP) {
       return {
@@ -793,6 +934,23 @@ export class MLAnomalyDetectorService {
     };
   }
 
+  /**
+   * K1-04 diagnostic: the sample depth of each per-subsystem window, read through
+   * one call so a caller (or a test) can assert the two windows stay in lockstep.
+   *
+   * This exists because the double-push the finding describes is statistically
+   * INVISIBLE in the z-score result — appending an identical copy of the current
+   * vector does not change any per-channel mean or sigma, only the frame count
+   * and therefore only how fast HEURISTIC_WARMUP is reached. Reading the counts
+   * is the only honest way to assert the invariant, so it is exposed rather than
+   * reimplemented. Read-only; it mutates nothing.
+   */
+  public getWindowDepths(subsystem: SubsystemName): { trainedSeries: number; heuristic: number } {
+    return {
+      trainedSeries: (this.histories.get(subsystem) || []).length,
+      heuristic: (this.vectorHistories.get(subsystem) || []).length,
+    };
+  }
   public getModelCatalog() {
     return this.metadata;
   }

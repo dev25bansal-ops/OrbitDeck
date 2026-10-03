@@ -1,6 +1,8 @@
 /**
  * RateLimiter unit tests — T-08 verifies that the unified class preserves the
  * per-connection semantics of the three prior server.ts maps.
+ * Also covers refund() (WAVE-4), whose contract is pinned by the HIGH audit
+ * finding that its docstring contradicted hit().
  */
 
 import { describe, it, expect } from 'vitest';
@@ -192,5 +194,83 @@ describe('RateLimiter', () => {
     expect(rl.hit('old', t + 6)).toBe(false);
     // 'mid' was evicted → its budget was reset → the hit succeeds again.
     expect(rl.hit('mid', t + 6)).toBe(true);
+  });
+
+  /**
+   * WAVE-4 refund contract. The old docstring claimed "a rejected hit ALSO
+   * pushes its timestamp". hit() does the opposite — it returns false at the
+   * cap WITHOUT recording anything — so refunding a rejected hit popped a
+   * LEGITIMATE earlier charge and handed the caller more than `cap` requests
+   * per window, repeatably. The real call site (POST /api/auth/token) refunds
+   * only an ACCEPTED hit, so these tests pin the true contract: a rejected hit
+   * records no timestamp, and a refund gives back exactly one accepted slot.
+   */
+  it('WAVE-4: refund() restores exactly one slot to an accepted hit', () => {
+    const rl = new RateLimiter({ cap: 2, windowMs: 10_000 });
+    const t = 1_000;
+    expect(rl.hit('a', t)).toBe(true);
+    expect(rl.hit('a', t + 1)).toBe(true);
+    expect(rl.hit('a', t + 2)).toBe(false);
+    rl.refund('a', t + 2);
+    // One slot is back…
+    expect(rl.hit('a', t + 3)).toBe(true);
+    // …and only one: the cap still holds at 2, so the budget was not inflated.
+    expect(rl.hit('a', t + 4)).toBe(false);
+  });
+
+  it('WAVE-4: a rejected hit records no timestamp, so it must never be refunded', () => {
+    // cap 1: t=0 is charged, t=999 is REJECTED. If the rejected hit also pushed
+    // (as the old docstring claimed), t=999 would still be inside the window at
+    // t=1001 (cutoff 1) and this hit would be rejected.
+    const rl = new RateLimiter({ cap: 1, windowMs: 1000 });
+    expect(rl.hit('a', 0)).toBe(true);
+    expect(rl.hit('a', 999)).toBe(false);
+    expect(rl.hit('a', 1001)).toBe(true);
+    expect(rl.size()).toBe(1);
+  });
+
+  it('WAVE-4: refund() is a no-op for unknown keys and cannot go negative', () => {
+    const rl = new RateLimiter({ cap: 2, windowMs: 1000 });
+    rl.refund('never-hit', 500);
+    expect(rl.size()).toBe(0);
+    expect(rl.hit('a', 500)).toBe(true);
+    rl.refund('a', 500);
+    expect(rl.size()).toBe(0); // last charge refunded → key dropped
+    // Repeated refunds on an empty key stay no-ops rather than under-counting.
+    rl.refund('a', 500);
+    rl.refund('a', 500);
+    expect(rl.size()).toBe(0);
+    expect(rl.hit('a', 600)).toBe(true);
+    expect(rl.hit('a', 601)).toBe(true);
+    expect(rl.hit('a', 602)).toBe(false);
+  });
+
+  it('WAVE-4: refund() drops a key whose charges have all expired', () => {
+    const rl = new RateLimiter({ cap: 2, windowMs: 1000 });
+    rl.hit('a', 0);
+    expect(rl.size()).toBe(1);
+    rl.refund('a', 5_000); // cutoff 4000 → nothing left in window
+    expect(rl.size()).toBe(0);
+  });
+
+  it('WAVE-4: refunded (malformed) requests cannot inflate the cap — mirrors POST /api/auth/token', () => {
+    const cap = 3;
+    const rl = new RateLimiter({ cap, windowMs: 60_000 });
+    const ip = '203.0.113.7';
+    const base = 1_000;
+    // 20 requests whose body fails validation: hit() charges the slot, the
+    // handler refunds it. Each hit is accepted because the budget is free.
+    for (let i = 0; i < 20; i++) {
+      const now = base + i;
+      expect(rl.hit(ip, now)).toBe(true);
+      rl.refund(ip, now);
+    }
+    expect(rl.rejected).toBe(0);
+    // The cap was never inflated: exactly `cap` charges remain available.
+    expect(rl.hit(ip, base + 100)).toBe(true);
+    expect(rl.hit(ip, base + 101)).toBe(true);
+    expect(rl.hit(ip, base + 102)).toBe(true);
+    expect(rl.hit(ip, base + 103)).toBe(false);
+    expect(rl.rejected).toBe(1);
   });
 });

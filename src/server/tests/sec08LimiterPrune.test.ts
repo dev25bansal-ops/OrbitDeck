@@ -30,6 +30,51 @@ if (HAS_RS256) {
 }
 
 type TestExports = Record<string, any>;
+
+/**
+ * K6-02 / K6-03: the two contracts below were asserted against a list derived
+ * from the SAME array the sweep iterates, which makes the assertion
+ * unfalsifiable — a limiter registered in the server but missing from the
+ * sweep (the original SEC-08 bug) was invisible to it. These helpers read
+ * src/server.ts and cross-reference the declarations independently.
+ */
+const SERVER_TS = path.resolve(__dirname, '../src/server.ts');
+
+/** Every `<name> = new RateLimiter(` declaration in server.ts, in source order. */
+function declaredRateLimiters(): string[] {
+  const lines = fs.readFileSync(SERVER_TS, 'utf8').split(/\r?\n/);
+  return lines
+    .map((l) => l.match(/^\s*const\s+(\w+)\s*=\s*new RateLimiter\(/))
+    .filter((m): m is RegExpMatchArray => m !== null)
+    .map((m) => m[1]);
+}
+
+/** The names listed in server.ts PRUNED_RATE_LIMITERS (the array the sweep iterates). */
+function sweptRateLimiterNames(): string[] {
+  const lines = fs.readFileSync(SERVER_TS, 'utf8').split(/\r?\n/);
+  const start = lines.findIndex((l) => l.includes('const PRUNED_RATE_LIMITERS = ['));
+  expect(start).toBeGreaterThan(-1);
+  const names: string[] = [];
+  for (let i = start + 1; i < lines.length && !/\]/.test(lines[i]); i++) {
+    const name = lines[i].trim().replace(/,$/, '');
+    if (/^\w+$/.test(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Limiters keyed by socket id — derived from server.ts, not hand-listed.
+ *
+ * K6-03: the disconnect test previously enumerated 6 of these by hand and
+ * omitted hostReleaseRateLimiter, so the A-7 reset added at server.ts:3406
+ * had NO reset coverage at all.
+ */
+function socketKeyedRateLimiters(): string[] {
+  const lines = fs.readFileSync(SERVER_TS, 'utf8').split(/\r?\n/);
+  return declaredRateLimiters().filter((name) =>
+    lines.some((l) => new RegExp(name + '\\.(hit|reset)\\(socket(\\.id|Id)\\)').test(l)),
+  );
+}
 let srvMod: { __test__: TestExports };
 let httpServer: import('http').Server;
 let io: import('socket.io').Server;
@@ -61,14 +106,30 @@ afterAll(async () => {
 });
 
 describe('SEC-08 limiter prune coverage', () => {
-  it('pruneRateLimiters() empties expired entries from every per-socket limiter (list derived from the store)', async () => {
+  it('K6-02: the sweep covers EVERY RateLimiter declared in server.ts', () => {
+    // The old assertion (`toBeGreaterThanOrEqual(9)` over the SAME array the
+    // sweep iterates) could not fail: the real count is 12 and the array is the
+    // one under test. Cross-reference two independent sources instead.
+    const declared = declaredRateLimiters();
+    const swept = sweptRateLimiterNames();
+
+    // Exact, not a floor — a floor can never catch an omission.
+    expect(swept).toHaveLength(declared.length);
+    // Every declaration appears in the sweep, and the sweep invents nothing.
+    expect([...swept].sort()).toEqual([...declared].sort());
+    // Pin the measured value so a later ADD that forgets the sweep is red.
+    expect(declared).toHaveLength(12);
+    expect(swept).toContain('hostReleaseRateLimiter');
+
+    // And the exported runtime array matches the source list.
+    expect(srvMod.__test__.rateLimiters).toHaveLength(declared.length);
+  });
+
+  it('pruneRateLimiters() empties expired entries from every limiter in the sweep', async () => {
     const t = srvMod.__test__;
-    // D-19: the sweep list comes from the SAME exported array pruneRateLimiters
-    // iterates — a limiter registered in the server but missing from the sweep
-    // (the old bug: 6 of 9) is now a failing length/graph assertion, not a
-    // hand-maintained 6-entry copy.
+    // The functional half: drive the exact sweep the 60s interval runs over the
+    // exported array and prove it actually prunes.
     const limiters = [...t.rateLimiters];
-    expect(limiters.length).toBeGreaterThanOrEqual(9);
     // Seed each limiter with an entry stamped in the past window so the
     // current-time sweep must expire it. (Seeding at Date.now() and pruning
     // with a stale timestamp would classify the entry as "recent" — wrong
@@ -84,12 +145,28 @@ describe('SEC-08 limiter prune coverage', () => {
     }
   });
 
-  it('disconnect resets limiter entries immediately in all socket limiters', async () => {
+  it('K6-03: the socket-keyed limiter set is derived, not hand-listed', () => {
+    // The old list named 6 limiters and omitted hostReleaseRateLimiter, so the
+    // A-7 release-budget reset at server.ts:3406 had no coverage. Deriving the
+    // set from server.ts means a new socket-keyed limiter cannot slip through.
+    expect(socketKeyedRateLimiters().sort()).toEqual([
+      'clearRateLimiter',
+      'hostCommandRateLimiter',
+      'hostReleaseRateLimiter',
+      'hostStateRateLimiter',
+      'injectRateLimiter',
+      'joinRateLimiter',
+      'telecommandRateLimiter',
+    ]);
+    expect(socketKeyedRateLimiters()).toHaveLength(7);
+  });
+
+  it('disconnect resets limiter entries immediately in ALL socket limiters', async () => {
     const t = srvMod.__test__;
-    const limiters = [
-      t.joinRateLimiter, t.injectRateLimiter, t.clearRateLimiter,
-      t.telecommandRateLimiter, t.hostStateRateLimiter, t.hostCommandRateLimiter,
-    ];
+    const limiters = socketKeyedRateLimiters().map((name) => t[name]);
+    expect(limiters).toHaveLength(7);
+    // Every one is actually exported (an undefined here would throw on .reset).
+    for (const rl of limiters) expect(rl).toBeDefined();
     for (const rl of limiters) rl.reset('sec08-dc'); // clean slate
 
     const token = mintToken({ operatorId: 'FC-SEC08-DC', role: 'trainee', callsign: 'S8' });
@@ -106,8 +183,8 @@ describe('SEC-08 limiter prune coverage', () => {
       sock.on('connect_error', (err) => { clearTimeout(timer); reject(err); });
     });
 
-    // Seed all six maps with the socket's own id (join_room alone only
-    // touches joinRateLimiter; the disconnect handler resets unconditionally).
+    // Seed every socket-keyed map with the socket's own id (join_room alone
+    // only touches joinRateLimiter; the disconnect handler resets unconditionally).
     sock.emit('join_room', { roomId: 'ROOM-SEC08-NOREAL' });
     await new Promise((r) => setTimeout(r, 150));
     for (const rl of limiters) {
@@ -128,13 +205,18 @@ describe('SEC-08 limiter prune coverage', () => {
     sock.disconnect();
     await dc;
     await new Promise((r) => setTimeout(r, 100)); // handler runs on next tick
-    // All six maps must have dropped the socket's entries (the three SEC-08
-    // additions included — before the fix only three were reset).
+    // ALL socket-keyed maps must have dropped the socket's entries — the three
+    // SEC-08 additions and the A-7 host_release reset included.
+    for (const name of socketKeyedRateLimiters()) {
+      expect(t[name].size(), name).toBe(0);
+    }
+    // Named explicitly as well, so a silent rename cannot empty the loop.
     expect(t.joinRateLimiter.size()).toBe(0);
     expect(t.injectRateLimiter.size()).toBe(0);
     expect(t.clearRateLimiter.size()).toBe(0);
     expect(t.telecommandRateLimiter.size()).toBe(0);
     expect(t.hostStateRateLimiter.size()).toBe(0);
     expect(t.hostCommandRateLimiter.size()).toBe(0);
+    expect(t.hostReleaseRateLimiter.size()).toBe(0);
   });
 });

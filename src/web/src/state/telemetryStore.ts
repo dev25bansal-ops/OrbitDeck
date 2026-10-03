@@ -94,6 +94,23 @@ export async function refreshTelemetrySnapshot(): Promise<void> {
       tles: data.tles,
       fetchedAt: new Date().toISOString(),
     });
+  } catch (err) {
+    // K1-18: the fetch leg cannot get here — `fetchLiveStreams` already swallows
+    // transport/parse failures and resolves to null (liveTelemetryService.ts:522-531),
+    // which `if (!data) return` handles. The live escape route out of this try is the
+    // store WRITE: zustand runs subscribers synchronously inside setState and, unlike
+    // this repo's own notifiers (D-50 — pollSequencer.ts:360-367, windowManager.notify),
+    // it has no per-listener isolation. Without a catch that throw escaped an async
+    // function whose only two callers are fire-and-forget (App.tsx:155 at boot, and
+    // the 5 s setInterval at App.tsx:156), so every tick would produce an unhandled
+    // rejection, nothing logged, and a half-notified store (state committed, later
+    // listeners skipped). Degrade the way scenarioPackService.fetchScenarioPacks does
+    // (services/scenarioPackService.ts:58-76): warn with context, keep the last good
+    // snapshot, let the next poll retry.
+    console.warn(
+      '[telemetryStore] Live telemetry refresh failed; keeping the last good snapshot.',
+      err,
+    );
   } finally {
     refreshInFlight = false;
   }

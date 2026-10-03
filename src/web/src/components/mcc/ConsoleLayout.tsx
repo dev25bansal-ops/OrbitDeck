@@ -171,13 +171,33 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
   // StackedStripPanel is its own framed tile (header + channel count); NO
   // DATA stubs join the same column so a mixed group reads as one strip
   // bank. When nothing is live the stub section carries the header itself.
+  //
+  // K3R-49: on a MIXED bank both the live StackedStripPanel and the dead-stub
+  // section used to be SIBLING landmarks named `${title} engineering strips`
+  // — two regions with an identical accessible name. That makes
+  // getByLabelText / getByRole('region', {name}) ambiguous for every assistive
+  // tool and test consumer of a mixed console: a screen reader announcing
+  // "<title> engineering strips" gives the operator no way to tell the live
+  // bank from the not-telemetered stubs, and any code that resolves the region
+  // by name silently picks one of them.
+  //
+  // The two regions now carry DISTINCT names, both still naming the bank: the
+  // live panel keeps `${title} engineering strips` (its name is built inside
+  // StackedStripPanel from `subsystem`), and the dead-stub section is qualified
+  // with its channel count and an explicit not-telemetered qualifier. Neither
+  // name is conveyed by colour or position alone.
   return (
     <div className="flex flex-col gap-2">
       {live.length > 0 && <StackedStripPanel subsystem={title} channels={live} />}
+      {/* A MIXED bank must render BOTH: the live StackedStripPanel above and the
+         qualified stub below. Gating the stub on live.length === 0 dropped the
+         not-telemetered channels from every bank that had at least one live channel,
+         so an operator lost the only signal that those strips exist but are dark,
+         and the two sibling landmarks never became distinct. */}
       {dead.length > 0 && (
         <section
           className="bg-mcc-void border border-mcc-line rounded-md p-2 flex flex-col gap-2"
-          aria-label={`${title} engineering strips`}
+          aria-label={`${title} engineering strips — ${dead.length} channel${dead.length === 1 ? '' : 's'} not telemetered`}
         >
           {live.length === 0 && (
             <header className="flex items-baseline justify-between px-0.5">

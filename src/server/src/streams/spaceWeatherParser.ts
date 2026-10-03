@@ -36,29 +36,93 @@ function toFiniteNumber(raw: unknown): number | null {
 }
 
 /**
+ * ADV-10: Kp domain gate.
+ *
+ * `toFiniteNumber` only checked finiteness, so a NOAA payload carrying
+ * `"Kp": "42"` produced `kpIndex: 42` and the route published it with no
+ * schema. The client happens to defend itself (physicsEngine nulls anything
+ * outside 0..9), but the honest validation belongs at the parser — the single
+ * place both `/api/spaceweather` and `liveStreams.ts` read from.
+ *
+ * NOTE: the planetary K index is published in THIRDS (NOAA serves values like
+ * 3.33), so this is a RANGE check, not an integer check — rejecting
+ * non-integers would break a legitimate reading.
+ */
+function toKpNumber(raw: unknown): number | null {
+  const n = toFiniteNumber(raw);
+  if (n === null) return null;
+  if (n < 0 || n > 9) return null;
+  return n;
+}
+
+/** One parsed Kp sample, in the shape the liveStreams cache stores. */
+export interface KpSample {
+  kp: number;
+  timestamp: string;
+}
+
+/**
+ * Extract the Kp cell from a single data row, whatever shape the row has.
+ *
+ * K6R-25: this extraction used to exist TWICE - once here and once inline
+ * inside pollKp - and the inline copy was laxer (it accepted out-of-range
+ * readings and turned unparseable cells into 0). Both now read the cell
+ * through here, so the two copies cannot drift.
+ */
+function readKpCell(row: unknown, header: unknown): unknown {
+  // Form 1: string[][] - the Kp column is named by the header row.
+  if (Array.isArray(row)) {
+    const headerRow = Array.isArray(header) ? (header as string[]) : undefined;
+    const found = headerRow ? headerRow.indexOf('Kp') : -1;
+    const colIdx = found >= 0 ? found : 1;
+    return (row as unknown[])[colIdx];
+  }
+  // Form 2: object array - read .Kp (case-sensitive NOAA convention), then .kp.
+  if (row && typeof row === 'object') {
+    const obj = row as Record<string, unknown>;
+    return obj.Kp ?? obj.kp;
+  }
+  return undefined;
+}
+
+/** Read a row time tag; NOAA spells it `time_tag` (column 0 in Form 1). */
+function readTimeTag(row: unknown): string | null {
+  const raw = Array.isArray(row) ? row[0] : (row as Record<string, unknown> | null)?.time_tag;
+  return typeof raw === 'string' && raw.length > 0 ? raw : null;
+}
+
+/**
+ * Parse a whole Kp response into the sample list liveStreams caches.
+ *
+ * Applies the SAME toKpNumber domain gate as parseKpLatest - out-of-range
+ * readings and unparseable cells are DROPPED, never defaulted. A defaulted
+ * Kp of 0 reads on a space-weather display as "conditions are quiet" when
+ * the truth is unknown, which is the failure mode K6R-25 describes.
+ */
+export function parseKpRows(data: unknown): KpSample[] {
+  if (!Array.isArray(data)) return [];
+  const header = data[0];
+  // Form 1 leads with a header row; Form 2 has no header, so every row is data.
+  const rows = Array.isArray(header) ? data.slice(1) : data;
+  const out: KpSample[] = [];
+  for (const row of rows) {
+    const kp = toKpNumber(readKpCell(row, header));
+    if (kp === null) continue;
+    out.push({ kp, timestamp: readTimeTag(row) ?? new Date().toISOString() });
+  }
+  return out;
+}
+
+/**
  * Parse the latest Kp value from a NOAA `noaa-planetary-k-index.json` response.
  * Returns `null` if the response shape is unrecognized or the latest sample is
  * non-numeric.
  */
 export function parseKpLatest(data: unknown): number | null {
   if (!Array.isArray(data) || data.length < 2) return null;
-  const latest = data[data.length - 1];
-
-  // Form 1: string[][] — find 'Kp' column in header row, read that cell.
-  if (Array.isArray(latest)) {
-    const headerRow = data[0];
-    const kpIdx = Array.isArray(headerRow) ? (headerRow as string[]).indexOf('Kp') : 1;
-    const colIdx = kpIdx >= 0 ? kpIdx : 1;
-    return toFiniteNumber((latest as unknown[])[colIdx]);
-  }
-
-  // Form 2: object array — read `.Kp` property (case-sensitive NOAA convention).
-  if (latest && typeof latest === 'object') {
-    const obj = latest as Record<string, unknown>;
-    return toFiniteNumber(obj.Kp ?? obj.kp);
-  }
-
-  return null;
+  // K6R-25: the cell extraction now lives in readKpCell, shared with the
+  // row parser pollKp uses, so the two cannot drift apart again.
+  return toKpNumber(readKpCell(data[data.length - 1], data[0]));
 }
 
 /** Classify a numeric X-ray flux magnitude (W/m^2) into an A/B/C/M/X class. */
@@ -72,8 +136,14 @@ export function classifyXray(flux: number): XrayFluxClass {
 
 /**
  * Parse the latest X-ray flux sample from a NOAA `xrays-6-hour.json` response.
- * Prefers `flux` over `observed_flux`; falls back to 1e-7 (B-class baseline)
- * if both fields are missing so downstream classification always succeeds.
+ * Prefers `flux` over `observed_flux`.
+ *
+ * K6R-23: this used to substitute 1e-7 when neither field was numeric, which
+ * classifies as B-class — i.e. it turned "upstream said nothing usable" into
+ * "conditions are quiet". Because /api/spaceweather treats `null` as an
+ * UNUSABLE leg, that fabricated reading also reset the SWPC exponential
+ * backoff on every malformed response. An unparseable sample now returns
+ * null so the backoff actually engages.
  */
 export function parseXrayLatest(data: unknown): XraySample | null {
   if (!Array.isArray(data) || data.length === 0) return null;
@@ -81,7 +151,7 @@ export function parseXrayLatest(data: unknown): XraySample | null {
   if (!latest || typeof latest !== 'object') return null;
 
   const obj = latest as Record<string, unknown>;
-  const raw = obj.flux ?? obj.observed_flux ?? 1e-7;
-  const val = toFiniteNumber(raw) ?? 1e-7;
+  const val = toFiniteNumber(obj.flux ?? obj.observed_flux);
+  if (val === null) return null;
   return { fluxClass: classifyXray(val), fluxMagnitude: val };
 }

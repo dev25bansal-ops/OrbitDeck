@@ -10,7 +10,7 @@
  * jitter does not spuriously re-render; object-ish fields fall back to
  * identity when a stable string form is impractical (documented per hook).
  */
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { twinStore, type TwinSnapshot } from './twinStore';
 import type { SatelliteState, AlarmItem, FDIRScenario, AARRecord } from '../types/satellite';
 import type { TelemetrySnapshot } from '../types/replay';
@@ -84,6 +84,9 @@ const subscribeTwin: StoreSubscribe = frameCoalescedSubscribe(
 const alarmsSignature = (alarms: AlarmItem[]): string =>
   alarms.map((a) => `${a.id}:${a.severity}:${a.acknowledged ? 1 : 0}:${a.cleared ? 1 : 0}`).join('|');
 
+/** Signature-folded snapshot cache entry (NEW-TSH-1). */
+type SliceCache<T> = { value: T; sig: string };
+
 /**
  * Core slice hook. `getSlice` extracts the rendered value from the snapshot;
  * `signature` fingerprints exactly the fields the component renders. The
@@ -95,31 +98,56 @@ export function useTwinSlice<T>(
   getSlice: (snap: TwinSnapshot) => T,
   signature: (slice: T, snap: TwinSnapshot) => string,
 ): T {
-  const cacheRef = useRef<{ value: T; sig: string } | null>(null);
-  // N4 (audit A08): keep the LATEST caller closures in refs. getSnapshot
-  // below must be identity-stable (useSyncExternalStore requirement), and
-  // the old empty-dep useCallback froze the FIRST render's getSlice/
-  // signature — a footgun the moment a caller passes a closure reading
-  // props/state. Re-renders are still driven solely by signature changes
-  // via the store subscription; refs are refreshed every render before any
-  // later getSnapshot call can run, so reading through them is safe and the
-  // exhaustive-deps suppression is no longer needed ([] is genuinely
-  // complete: the refs never change identity).
+  // N4 (audit A08): keep the LATEST caller closures in refs. The cache
+  // refresh below runs OUTSIDE render (subscribe time + listener flush) and
+  // must see the closures of the newest committed render; the old empty-dep
+  // useCallback froze the FIRST render's getSlice/signature — a footgun the
+  // moment a caller passes a closure reading props/state. Re-renders are
+  // still driven solely by signature changes via the store subscription;
+  // [] deps are genuinely complete: the refs never change identity.
   const getSliceRef = useRef(getSlice);
   const signatureRef = useRef(signature);
   getSliceRef.current = getSlice;
   signatureRef.current = signature;
-  const getSnapshot = useCallback((): T => {
+  // NEW-TSH-1 (audit 2026-10-31): `getSnapshot` used to mutate `cacheRef`
+  // DURING render — impure, and React may call it any number of times per
+  // render plus in post-commit staleness checks. The signature cache itself
+  // is load-bearing here (unlike the one deleted in useSatelliteState K2-09):
+  // factory selectors build a fresh object per call and the store rebuilds
+  // `state`/`alarms` every commit, so returning the raw slice would change
+  // identity on every call and spin React. What moved is WHERE the cache is
+  // written: the seed is created once via React's lazy state initialiser
+  // (mount-time state creation, sanctioned), and every later write happens
+  // inside `subscribe` — eagerly at subscription time, which folds a commit
+  // that landed between the last render and the subscription (the documented
+  // missed-update race, including StrictMode's unsubscribe/resubscribe
+  // window), and in the coalesced listener flush — both outside render, the
+  // same idiom `useTwinStateRef` already uses. `getSnapshot` is now a pure
+  // read of the cache, and a parent-triggered render no longer re-reads the
+  // live store mid-render (the old code bypassed F2 coalescing that way).
+  const [seed] = useState((): SliceCache<T> => {
     const snap = twinStore.getSnapshot();
-    const next = getSliceRef.current(snap);
-    const sig = signatureRef.current(next, snap);
-    const cache = cacheRef.current;
-    if (cache && cache.sig === sig) return cache.value;
-    cacheRef.current = { value: next, sig };
-    return next;
+    const value = getSlice(snap);
+    return { value, sig: signature(value, snap) };
+  });
+  const cacheRef = useRef<SliceCache<T>>(seed);
+  const subscribe = useCallback((notify: () => void) => {
+    const refresh = () => {
+      const snap = twinStore.getSnapshot();
+      const value = getSliceRef.current(snap);
+      const sig = signatureRef.current(value, snap);
+      if (sig !== cacheRef.current.sig) cacheRef.current = { value, sig };
+    };
+    refresh();
+    // F2: frame-coalesced snapshot channel (see F2 block above) — the
+    // refresh runs at the rAF flush, reading the LATEST snapshot.
+    return subscribeTwin(() => {
+      refresh();
+      notify();
+    });
   }, []);
-  // F2: frame-coalesced snapshot channel (see F2 block above).
-  return useSyncExternalStore(subscribeTwin, getSnapshot, getSnapshot);
+  const getSnapshot = useCallback((): T => cacheRef.current.value, []);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** Full state object — for components that legitimately re-render per tick
@@ -263,7 +291,10 @@ export function useTwinViewerPins(): {
   return useTwinSlice(
     (s) => {
       const rw1 = s.state.reactionWheels.find((w) => w.id === 1);
-      const cell2 = s.state.battery.cells[1];
+      // NEW-POSCELL: identity, not position — the wheel read directly above
+      // already resolves by id, and battery.cells is never reordered or
+      // filtered by any writer, so cells[1] is correct only by coincidence.
+      const cell2 = s.state.battery.cells.find((c) => c.id === 2);
       return {
         rw1Rpm: rw1?.speedRpm ?? null,
         rw1Status: rw1?.status ?? null,
@@ -302,38 +333,68 @@ export function useTwinReplay(): {
 
 // ── scenario / AAR surfaces (own listener sets; mutations are rare) ────────
 
-export function useTwinScenario(): {
+/** The composed scenario surface; stable identity between scenario mutations. */
+interface TwinScenarioSurface {
   scenarioList: FDIRScenario[];
   activeScenario: FDIRScenario;
   scenarioRunId: number;
-} {
-  const cacheRef = useRef<{ value: { scenarioList: FDIRScenario[]; activeScenario: FDIRScenario; scenarioRunId: number }; sig: string } | null>(null);
-  const getSnapshot = useCallback(() => {
-    const next = {
-      scenarioList: twinStore.getScenarioList(),
-      activeScenario: twinStore.getActiveScenario(),
-      scenarioRunId: twinStore.getScenarioRunId(),
+}
+// NEW-TSH-1: same treatment as useTwinSlice — the composed objects below are
+// fresh per read, so the signature cache stays load-bearing; only its WRITE
+// moved out of render (eager refresh at subscription time + refresh in the
+// listener flush). Scenario/AAR channels stay synchronous (F2: user-event
+// driven), so the cache refresh runs on every store notification.
+const readScenarioSurface = (): TwinScenarioSurface => ({
+  scenarioList: twinStore.getScenarioList(),
+  activeScenario: twinStore.getActiveScenario(),
+  scenarioRunId: twinStore.getScenarioRunId(),
+});
+const scenarioSurfaceSig = (v: TwinScenarioSurface): string =>
+  `${v.scenarioList.length}|${v.activeScenario.id}|${v.scenarioRunId}`;
+
+export function useTwinScenario(): TwinScenarioSurface {
+  const [seed] = useState((): SliceCache<TwinScenarioSurface> => {
+    const value = readScenarioSurface();
+    return { value, sig: scenarioSurfaceSig(value) };
+  });
+  const cacheRef = useRef<SliceCache<TwinScenarioSurface>>(seed);
+  const subscribe = useCallback((notify: () => void) => {
+    const refresh = () => {
+      const value = readScenarioSurface();
+      const sig = scenarioSurfaceSig(value);
+      if (sig !== cacheRef.current.sig) cacheRef.current = { value, sig };
     };
-    const sig = `${next.scenarioList.length}|${next.activeScenario.id}|${next.scenarioRunId}`;
-    const cache = cacheRef.current;
-    if (cache && cache.sig === sig) return cache.value;
-    cacheRef.current = { value: next, sig };
-    return next;
+    refresh();
+    return twinStore.subscribeScenario(() => {
+      refresh();
+      notify();
+    });
   }, []);
-  return useSyncExternalStore(twinStore.subscribeScenario, getSnapshot, getSnapshot);
+  const getSnapshot = useCallback((): TwinScenarioSurface => cacheRef.current.value, []);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+const readAarCache = (): SliceCache<AARRecord | null> => {
+  const value = twinStore.getAarRecord();
+  return { value, sig: value === null ? 'null' : `set:${value.scenarioId}:${value.endTime}` };
+};
+
 export function useTwinAarRecord(): AARRecord | null {
-  const cacheRef = useRef<{ value: AARRecord | null; sig: string } | null>(null);
-  const getSnapshot = useCallback(() => {
-    const value = twinStore.getAarRecord();
-    const sig = value === null ? 'null' : `set:${value.scenarioId}:${value.endTime}`;
-    const cache = cacheRef.current;
-    if (cache && cache.sig === sig) return cache.value;
-    cacheRef.current = { value, sig };
-    return value;
+  const [seed] = useState(readAarCache);
+  const cacheRef = useRef<SliceCache<AARRecord | null>>(seed);
+  const subscribe = useCallback((notify: () => void) => {
+    const refresh = () => {
+      const next = readAarCache();
+      if (next.sig !== cacheRef.current.sig) cacheRef.current = next;
+    };
+    refresh();
+    return twinStore.subscribeAar(() => {
+      refresh();
+      notify();
+    });
   }, []);
-  return useSyncExternalStore(twinStore.subscribeAar, getSnapshot, getSnapshot);
+  const getSnapshot = useCallback((): AARRecord | null => cacheRef.current.value, []);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /**

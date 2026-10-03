@@ -22,7 +22,21 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
 import { getRoomScopedApiToken, getJoinedRoomId } from '../../services/socketService';
-import { verifyJournalChain, type RoomJournal, type JournalEvent } from '@shared/missionJournal';
+import { verifyJournalChain, verifySignedJournal, type RoomJournal, type JournalEvent } from '@shared/missionJournal';
+
+const JWK_IMPORT = (key: { kty?: string; n?: string; e?: string; alg?: string; use?: string }): JsonWebKey => ({
+  ...key,
+  ext: true,
+});
+
+async function fetchJournalPublicKey(): Promise<string | null> {
+  const res = await fetch('/.well-known/jwks.json');
+  if (!res.ok) return null;
+  const data = (await res.json()) as { keys?: Array<{ kty?: string; n?: string; e?: string; alg?: string; use?: string }> };
+  const jwk = data.keys?.find((key) => key.alg === 'RS256' && key.use === 'sig');
+  if (!jwk?.kty || !jwk.n || !jwk.e) return null;
+  return JSON.stringify(JWK_IMPORT(jwk));
+}
 
 const CHANNELS: Array<{ key: string; label: string; color: string }> = [
   { key: 'rw2CurrentAmps', label: 'RW-2 current (A)', color: '#8884d8' },
@@ -41,6 +55,10 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
   const [journal, setJournal] = React.useState<RoomJournal | null>(null);
   const [chainOk, setChainOk] = React.useState<boolean | null>(null);
   const [chainReason, setChainReason] = React.useState<string | null>(null);
+  // JOURNAL-1: the gateway's public key could not be fetched, so the signature
+  // was NOT checked. Distinct from "signature invalid" — the badge must never
+  // read as a pass in this state.
+  const [gatewayKeyMissing, setGatewayKeyMissing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [frame, setFrame] = React.useState(0);
@@ -53,6 +71,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
     setJournal(null);
     setChainOk(null);
     setChainReason(null);
+    setGatewayKeyMissing(false);
     setPlaying(false);
     try {
       // Seat-identity token: journal reads are membership-gated on the
@@ -71,7 +90,18 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
         );
       }
       const data = (await res.json()) as RoomJournal;
-      const verdict = await verifyJournalChain(data);
+      // JOURNAL-1: the old code routed on the PRESENCE of `chainHeadSig`:
+      //   signed   -> verifySignedJournal(data, key ?? '')
+      //   unsigned -> verifyJournalChain(data)   // no key => `return { ok: true }`
+      // The gateway signs on EVERY export (server.ts), so a stripped or absent
+      // signature silently downgraded the check to chain-only and the badge
+      // read "chain verified" — the one thing verifySignedJournal exists to
+      // prevent. A missing key is a KEY problem, not a signature verdict.
+      const publicKey = await fetchJournalPublicKey();
+      const verdict = publicKey
+        ? await verifySignedJournal(data, publicKey)
+        : await verifyJournalChain(data);
+      if (!publicKey) setGatewayKeyMissing(true);
       setChainOk(verdict.ok);
       if (!verdict.ok && verdict.reason) {
         setChainReason(
@@ -79,7 +109,16 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
             ? 'no secure-context crypto available in this browser context'
             : verdict.reason === 'malformed'
               ? 'journal payload is malformed'
-              : 'a sealed entry was altered, dropped, or inserted'
+              : verdict.reason === 'bad-signature'
+                ? 'the gateway signature is invalid'
+                : verdict.reason === 'unsigned-head'
+                  ? 'the journal is not gateway-signed'
+                  : verdict.reason === 'gateway-key-unavailable'
+                    // K6-04: a signature we could not check is NOT a tampered chain.
+                    // Falling through to the default accused an intact journal of having
+                    // been altered, which is the one thing verifySignedJournal exists to prevent.
+                    ? 'the gateway signing key was unavailable, so the signature could not be checked'
+                    : 'a sealed entry was altered, dropped, or inserted'
         );
       }
       setJournal(data);
@@ -174,7 +213,12 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
               <span>Room <strong>{journal.roomId}</strong></span>
               <span>Scenario <strong>{journal.scenarioId}</strong></span>
               <span>{journal.events.length} events · {journal.mirrors.length} samples</span>
-              {chainOk === true && <span style={{ color: '#15803d', fontWeight: 600 }}>✓ chain verified</span>}
+              {chainOk === true && gatewayKeyMissing && (
+                <span style={{ color: '#b45309', fontWeight: 600 }}>
+                  ⚠ chain intact — gateway signature NOT checked (public key unavailable)
+                </span>
+              )}
+              {chainOk === true && !gatewayKeyMissing && <span style={{ color: '#15803d', fontWeight: 600 }}>✓ chain verified</span>}
             </div>
 
             {mirrors.length === 0 ? (

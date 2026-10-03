@@ -12,6 +12,7 @@
  */
 import type { AlarmItem } from '../../types/satellite';
 import type { AlarmPanelState } from './alarmLogic';
+import { severityLabel, severityOf } from './alarmLogic';
 
 export interface AlarmAnnouncement {
   /** Text to emplace into the visually-hidden live region. */
@@ -32,22 +33,26 @@ export interface AlarmAnnouncementInput {
   newlyRaised: AlarmItem[];
 }
 
-const SEVERITY_LABEL: Record<AlarmItem['severity'], string> = {
-  warning: 'Caution',
-  critical: 'Critical',
-  emergency: 'Emergency',
-};
-
-/** One phrase per alarm: "Critical alarm: Bus undervoltage (EPS)". */
+/**
+ * One phrase per alarm: "Critical alarm: Bus undervoltage (EPS)".
+ *
+ * The severity label resolves through alarmLogic's shared `severityLabel`, which
+ * validates the raw value first. The local SEVERITY_LABEL table this replaced was
+ * indexed by a bare Record lookup, so any severity outside the union produced the
+ * literal spoken text "undefined alarm: Bus undervoltage (EPS)" — a screen reader
+ * announcing the word "undefined" at exactly the moment an operator most needs a
+ * clear statement. Unknown severities now announce as 'Emergency', matching the
+ * fail-loud default the annunciator lamps already use (K3-15).
+ */
 function describeRaised(raised: AlarmItem[]): string {
   return raised
-    .map((a) => `${SEVERITY_LABEL[a.severity]} alarm: ${a.title} (${a.subsystem.toUpperCase()})`)
+    .map((a) => `${severityLabel(a.severity)} alarm: ${a.title} (${a.subsystem.toUpperCase()})`)
     .join('. ');
 }
 
 /** A raise batch is assertive iff any of its alarms is red (critical/emergency). */
 function raisedIsAssertive(raised: AlarmItem[]): boolean {
-  return raised.some((a) => a.severity !== 'warning');
+  return raised.some((a) => severityOf(a.severity) !== 'warning');
 }
 
 /**

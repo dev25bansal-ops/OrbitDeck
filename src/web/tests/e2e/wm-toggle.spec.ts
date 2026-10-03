@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 
 // A15/D01: window-manager mode toggle spec — canvas-free via ?view=mcc.
 //

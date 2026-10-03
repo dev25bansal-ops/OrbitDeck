@@ -22,6 +22,7 @@ import {
   type WindowState,
 } from '../../state/windowManager';
 import { getPanelComponent, PANEL_REGISTRY } from './panelRegistry';
+import { nextFlyoutFocus } from './flyoutFocus';
 import {
   clampDragRect,
   dragMoved,
@@ -114,6 +115,7 @@ interface DragSession {
   origin: UiRect;
   startX: number;
   startY: number;
+  captureTarget: HTMLElement;
   /** B1 (A01 BLOCKER): true once the pointer has actually travelled
    *  dragMoved() past the start point. A zero-movement title-bar click must
    *  NOT commit a snap (a window parked near an edge used to snap itself the
@@ -135,6 +137,19 @@ const TITLE_BTN =
 
 export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active }) => {
   const dragRef = useRef<DragSession | null>(null);
+  const dragRefForCleanup = useRef(dragRef);
+  dragRefForCleanup.current = dragRef;
+  useEffect(() => () => {
+    const session = dragRefForCleanup.current.current;
+    if (session === null) return;
+    if (session.mode === 'move' && session.liveMoved) {
+      windowManager.moveWindow(win.id, session.origin.x, session.origin.y);
+    }
+    dragRefForCleanup.current.current = null;
+    if (typeof session.captureTarget.releasePointerCapture === 'function') {
+      session.captureTarget.releasePointerCapture(session.pointerId);
+    }
+  }, [win.id]);
   // Translucent rect (viewport coords) showing where applySnap would land.
   const [snapPreview, setSnapPreview] = useState<UiRect | null>(null);
   // W5: Win11-style snap-layout flyout (SPLIT button in the title bar).
@@ -155,6 +170,15 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
   useEffect(() => {
     if (!splitOpen) return;
     const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Tab') {
+        const next = nextFlyoutFocus(splitFlyoutRef.current, !e.shiftKey);
+        if (next !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          next.focus();
+        }
+        return;
+      }
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       setSplitOpen(false);
@@ -171,10 +195,10 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       }
       setSplitOpen(false);
     };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     document.addEventListener('pointerdown', onDown, true);
     return () => {
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('pointerdown', onDown, true);
     };
   }, [splitOpen]);
@@ -198,6 +222,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         origin: { x: win.rect.x, y: win.rect.y, w: win.rect.w, h: win.rect.h },
         startX: e.clientX,
         startY: e.clientY,
+        captureTarget: e.currentTarget,
         moved: false,
         liveMoved: false,
       };

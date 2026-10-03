@@ -138,6 +138,52 @@ describe('buildAlarmTimeline — duplicate ids and re-raise', () => {
   });
 });
 
+/**
+ * K3-16 / K3R-15: the re-raise branch released only `clearSeen`, leaving
+ * `ackSeen` holding the id from the finished lifecycle. A re-raised alarm the
+ * operator acknowledged again therefore never emitted its second ACK, and the
+ * reviewed lifecycle silently lost the ACK. K3R-15 separately noted that
+ * re-raise-then-ACK had no coverage at all.
+ */
+describe('buildAlarmTimeline — re-raise then re-ack (K3-16)', () => {
+  it('a re-raised alarm emits its OWN second ACK', () => {
+    const id = 'RR-ACK';
+    const tl = buildAlarmTimeline([
+      // 1. raised
+      [makeAlarm({ id, timestamp: BASE })],
+      // 2. acked (first lifecycle)
+      [makeAlarm({ id, timestamp: BASE, acknowledged: true })],
+      // 3. cleared
+      [makeAlarm({ id, timestamp: BASE, acknowledged: true, cleared: true })],
+      // 4. re-raised — a NEW lifecycle
+      [makeAlarm({ id, timestamp: BASE + 5000 })],
+      // 5. acked again
+      [makeAlarm({ id, timestamp: BASE + 5000, acknowledged: true })],
+    ]);
+    expect(tl).toHaveLength(1);
+    expect(transitionsOf(tl[0])).toEqual(['RAISED', 'ACK', 'CLEAR', 'RAISED', 'ACK']);
+  });
+
+  it('the fourth sighting (re-raise) alone does not invent an ACK', () => {
+    const id = 'RR-NOACK';
+    const tl = buildAlarmTimeline([
+      [makeAlarm({ id, timestamp: BASE, acknowledged: true })],
+      [makeAlarm({ id, timestamp: BASE, acknowledged: true, cleared: true })],
+      [makeAlarm({ id, timestamp: BASE + 5000 })],
+    ]);
+    expect(transitionsOf(tl[0])).toEqual(['RAISED', 'ACK', 'CLEAR', 'RAISED']);
+  });
+
+  it('a re-raise whose sighting is already acknowledged still emits the ACK', () => {
+    const id = 'RR-IMMEDIATE';
+    const tl = buildAlarmTimeline([
+      [makeAlarm({ id, timestamp: BASE, acknowledged: true, cleared: true })],
+      [makeAlarm({ id, timestamp: BASE + 1000, acknowledged: true })],
+    ]);
+    expect(transitionsOf(tl[0])).toEqual(['RAISED', 'ACK', 'CLEAR', 'RAISED', 'ACK']);
+  });
+});
+
 describe('buildAlarmTimeline — ordering edge cases', () => {
   it('alarm cleared before ack: CLEAR precedes ACK, and a later ack still records', () => {
     const id = 'CBF1';

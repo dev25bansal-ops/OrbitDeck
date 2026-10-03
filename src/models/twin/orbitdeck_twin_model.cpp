@@ -107,10 +107,18 @@ void SatelliteTwinEngine::Step() {
     //    (TWN-3: wheel speeds are telecommand-only and never integrated, so
     //    T = J*dw/dt + mu*w is NOT what runs here; this is a friction ->
     //    current/temperature mapping exercised at each 100 Hz step.)
+    //    K7-05: the else-branch is load-bearing, not defensive tidiness. A wheel
+    //    that is deselected or stopped draws no motor current, and the
+    //    ADCS-RW-001 acceptance criterion requires RW-2 to read 0.0 A after
+    //    ADCS_SWITCH_WHEEL_SPARE. Without the else-branch the current simply
+    //    froze at whatever the last spinning step wrote, so that criterion was
+    //    unsatisfiable against this twin no matter what the operator did.
     for (int i = 0; i < 4; ++i) {
         if (adcs.rw_speeds[i] > 10.0) {
             adcs.rw_currents[i] = 0.38 + (adcs.rw_frictions[i] - 0.011) * 35.0;
             adcs.rw_temps[i] = std::min(78.0, 23.5 + (adcs.rw_frictions[i] - 0.011) * 650.0);
+        } else {
+            adcs.rw_currents[i] = 0.0;  // de-energized: no commutator load
         }
     }
 
@@ -134,6 +142,7 @@ bool SatelliteTwinEngine::ExecuteTelecommand(const char* cmd_name) {
     if (std::strcmp(cmd_name, "ADCS_SWITCH_WHEEL_SPARE") == 0) {
         adcs.rw_speeds[1] = 0.0;    // Deselect RW-2
         adcs.rw_speeds[3] = 1800.0; // Spin up spare RW-4
+        adcs.rw_currents[1] = 0.0;    // K7-05: de-energize now, not on the next Step()
         adcs.rw_frictions[1] = 0.011;
         return true;
     }

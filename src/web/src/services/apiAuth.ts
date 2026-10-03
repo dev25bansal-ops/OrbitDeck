@@ -32,9 +32,13 @@ const MAX_CONSECUTIVE_REFRESH_FAILURES = 3;
 let cachedToken: string | null = null;
 let cachedExpiryAtMs: number | null = null;
 let inflightMint: Promise<string | null> | null = null;
+/** The generation `inflightMint` was started under, so a clearApiToken() during
+ *  a slow mint invalidates that mint's result instead of resurrecting it. */
+let inflightGeneration = 0;
+let mintGeneration = 0;
 let consecutiveRefreshFailures = 0;
 
-async function mintToken(): Promise<string | null> {
+async function mintToken(): Promise<{ token: string | null; expiryAtMs: number | null }> {
   try {
     // SEC-01: 'trainee' is a non-privileged role, so no registrationSecret is
     // required or sent. We deliberately do NOT send an operatorId — since SEC-01
@@ -47,22 +51,19 @@ async function mintToken(): Promise<string | null> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role: 'trainee', callsign: 'ml-service' }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { token: null, expiryAtMs: null };
     const data = (await res.json()) as TokenResponse;
-    if (typeof data.token !== 'string' || data.token.length === 0) return null;
+    if (typeof data.token !== 'string' || data.token.length === 0) return { token: null, expiryAtMs: null };
     // ENH-06: record absolute expiry so proactive refresh can kick in before
     // the server would start rejecting the token (90 m default).
-    if (typeof data.expiresInSeconds === 'number' && data.expiresInSeconds > 0) {
-      cachedExpiryAtMs = Date.now() + data.expiresInSeconds * 1000;
-    } else {
-      // Server didn't report expiry — fall back to the documented 90 m contract.
-      cachedExpiryAtMs = Date.now() + 90 * 60 * 1000;
-    }
-    return data.token;
+    const expiryAtMs =
+      typeof data.expiresInSeconds === 'number' && data.expiresInSeconds > 0
+        ? Date.now() + data.expiresInSeconds * 1000
+        : Date.now() + 90 * 60 * 1000; // server didn't report expiry → documented contract
+    return { token: data.token, expiryAtMs };
   } catch {
     // Server unreachable / offline — caller treats the endpoint as unavailable.
-    cachedExpiryAtMs = null;
-    return null;
+    return { token: null, expiryAtMs: null };
   }
 }
 
@@ -79,26 +80,67 @@ export async function getApiToken(): Promise<string | null> {
     cachedToken !== null &&
     cachedExpiryAtMs !== null &&
     Date.now() > cachedExpiryAtMs - REFRESH_MARGIN_MS;
-  if (expiringSoon && consecutiveRefreshFailures < MAX_CONSECUTIVE_REFRESH_FAILURES) {
-    cachedToken = null; // force re-mint below
-  } else if (cachedToken) {
+  // While the refresh budget remains, mint PROACTIVELY but keep the cached token
+  // readable. Dropping it here made the plateau below a one-shot: on the very next
+  // call `expiringSoon` was false, so the service returned the expired token and
+  // the cap never engaged.
+  const refreshBudgetLeft = consecutiveRefreshFailures < MAX_CONSECUTIVE_REFRESH_FAILURES;
+  // Trips once the budget is spent: the token is no longer merely stale but the
+  // only one left, so it is served as-is until the 401 path calls clearApiToken().
+  const expired = cachedToken !== null && cachedExpiryAtMs !== null && Date.now() >= cachedExpiryAtMs;
+  if (cachedToken && (!expiringSoon || !refreshBudgetLeft) && !expired) {
     return cachedToken;
   }
+  // A mint started before a clearApiToken() is poisoned: its token belongs to a
+  // session the caller has already abandoned. Do not await or share it.
+  if (inflightMint && inflightGeneration !== mintGeneration) inflightMint = null;
   if (!inflightMint) {
-    inflightMint = mintToken().finally(() => {
-      inflightMint = null;
-    });
+    const generation = mintGeneration;
+    inflightGeneration = generation;
+    const pending = mintToken();
+    // The cache write, the failure counter AND the latch release all happen in
+    // ONE settlement step. Two consequences, both load-bearing:
+    //
+    //  - Single owner of the counter: concurrent callers awaiting the same
+    //    promise must not each count the same failure (3 callers = 3 strikes
+    //    from one outage, which used to exhaust the cap instantly).
+    //  - The latch is cleared synchronously here rather than in a separate
+    //    `.finally()` chain. A `.finally()` lands one microtask AFTER the
+    //    caller's `await` resumes, so a caller arriving in that window awaited
+    //    the already-settled promise and got the STALE token back — which is
+    //    exactly how the 5-minute proactive refresh silently stopped working.
+    inflightMint = pending.then(
+      (r) => {
+        if (generation === mintGeneration) {
+          if (r.token) {
+            cachedToken = r.token;
+            cachedExpiryAtMs = r.expiryAtMs;
+            consecutiveRefreshFailures = 0;
+          } else {
+            // A failed refresh must not leave a stale expiry behind, or the next
+            // call reads `expiringSoon === false` and hands out the expired token
+            // without ever counting the failure. A FAILED REFRESH, though, must keep
+            // the cached token's expiry: that is what keeps the token expiring-soon,
+            // which is what lets the cap plateau here instead of silently recovering.
+            // Dropping the expiry instead made the plateau a one-shot — on the very
+            // next call the token looked fresh, was returned to the caller, and the
+            // 'keep serving the cached token' promise never held.
+            if (cachedToken === null) cachedExpiryAtMs = null;
+            consecutiveRefreshFailures += 1;
+          }
+        }
+        inflightMint = null;
+        return r.token;
+      },
+      () => {
+        // mintToken() swallows its own errors, so this is belt-and-braces: never
+        // leave a permanently-settled latch wedged in place.
+        inflightMint = null;
+        return null;
+      },
+    );
   }
-  const token = await inflightMint;
-  if (token) {
-    cachedToken = token;
-    consecutiveRefreshFailures = 0;
-  } else if (cachedExpiryAtMs === null) {
-    // A failed mint with no expiry recorded counts toward the retry cap so a
-    // dead server doesn't trigger an infinite mint-per-call loop.
-    consecutiveRefreshFailures += 1;
-  }
-  return token;
+  return await inflightMint;
 }
 
 /** Drop the cached token so the next getApiToken() mints a fresh one (call on 401/403). */
@@ -106,6 +148,11 @@ export function clearApiToken(): void {
   cachedToken = null;
   cachedExpiryAtMs = null;
   consecutiveRefreshFailures = 0;
+  // Invalidate any in-flight mint: its result belongs to a session the caller
+  // has abandoned, and caching it would serve an already-rejected token for
+  // another full refresh margin.
+  mintGeneration += 1;
+  inflightMint = null;
 }
 
 /** ENH-06: milliseconds until the cached token expires; null when no token is held. */

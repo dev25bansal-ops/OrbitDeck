@@ -42,8 +42,8 @@ export interface LoopChannel {
   callsigns: string[];
 }
 
-/** The three loops the panel defaults to: primary A/G, backup A/G, pad box. */
-export const DEFAULT_LOOP_CHANNELS: LoopChannel[] = [
+/** Private defs behind the frozen export below — never hand out this array. */
+const LOOP_CHANNEL_DEFS: LoopChannel[] = [
   {
     id: 'ag-primary',
     name: 'A/G PRIMARY',
@@ -63,6 +63,21 @@ export const DEFAULT_LOOP_CHANNELS: LoopChannel[] = [
     callsigns: ['FLIGHT', 'SAFETY', 'STAGE1', 'RANGE'],
   },
 ];
+
+/**
+ * The three loops the panel defaults to: primary A/G, backup A/G, pad box.
+ *
+ * K3-58: frozen — array, every channel object and every callsign list. This is
+ * shared module state that every VoiceLoop window reads, so one stray push or
+ * field assignment would silently rewrite the panel's declared vocabulary for
+ * the whole app. `readonly` in the type is not enough on its own (a cast
+ * defeats it), hence the runtime freeze; the defs above stay module-private.
+ */
+export const DEFAULT_LOOP_CHANNELS: readonly LoopChannel[] = Object.freeze(
+  LOOP_CHANNEL_DEFS.map((c) =>
+    Object.freeze({ ...c, callsigns: Object.freeze([...c.callsigns]) as string[] }),
+  ),
+);
 
 // ── transcript ──────────────────────────────────────────────────────────────
 
@@ -108,8 +123,26 @@ export function appendTranscript(
   return next.length > cap ? next.slice(next.length - cap) : next;
 }
 
+/**
+ * Filter transcript text case-insensitively while retaining the source's
+ * chronological order. An empty query returns a shallow copy of every entry,
+ * never a reordered or truncated view.
+ */
+export function filterTranscript(
+  entries: readonly TranscriptEntry[],
+  query: string,
+): TranscriptEntry[] {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (normalizedQuery.length === 0) return [...entries];
+  return entries.filter((entry) => entry.text.toLowerCase().includes(normalizedQuery));
+}
+
 /** Console stamp for signed mission ms: "T-MM:SS" / "T+MM:SS". */
 export function formatMissionStamp(tMs: number): string {
+  // K3-17: a broken clock must not read as a real stamp. Math.abs(NaN) is NaN,
+  // so padStart left the literal 'NaN' in place and the transcript line read
+  // 'T+NaN:NaN' — indistinguishable from a real console defect at a glance.
+  if (!Number.isFinite(tMs)) return '--:--';
   const t = Math.floor(Math.abs(tMs) / 1000);
   const mm = String(Math.floor(t / 60)).padStart(2, '0');
   const ss = String(t % 60).padStart(2, '0');
@@ -134,7 +167,7 @@ export interface ScriptedCallout {
  * timeline node (T-60 internal power, liftoff, SECO, separation, TT&C
  * acquisition — the milestones that own the moment).
  */
-export const DEFAULT_CALLSCRIPT: ScriptedCallout[] = [
+const CALLSCRIPT_DEFS: ScriptedCallout[] = [
   {
     id: 'vo-seq-start',
     milestoneId: 'seq-start',
@@ -207,6 +240,14 @@ export const DEFAULT_CALLSCRIPT: ScriptedCallout[] = [
   },
 ];
 
+/**
+ * The loop script, frozen for the same reason as the channels above (K3-58):
+ * every window must read one immutable vocabulary, never a rewritten one.
+ */
+export const DEFAULT_CALLSCRIPT: readonly ScriptedCallout[] = Object.freeze(
+  CALLSCRIPT_DEFS.map((c) => Object.freeze({ ...c })),
+);
+
 /** A callout that is due, with its resolved timeline offset. */
 export interface DueCallout {
   callout: ScriptedCallout;
@@ -229,6 +270,18 @@ export function resolveCalloutTimeS(
  * order. Callouts with unknown milestone ids are silently skipped (a
  * re-timed timeline must never crash the loop). Nothing is due before the
  * first node (T-600 → empty at T-601).
+ *
+ * NEW-VLL-1: the clock is a precondition, not just an operand. `tOffsetS >
+ * tSec` is FALSE for a NaN tSec, so a cold/corrupted mission-clock reference
+ * made EVERY unreleased callout due at once — a transcript + speech flood
+ * that also burned the whole script through releasedIds (the driver marks
+ * whatever it is handed, so the callouts are lost even after the clock
+ * heals). A non-finite clock (NaN / ±Infinity) HOLDS the pass: nothing is
+ * due and the pending script survives intact for the next finite tick — a
+ * stall is recoverable, a flood is not. Zero and negative are legitimate
+ * mission times (T-0 liftoff, the T- countdown) and are never treated as
+ * missing. A callout whose resolved node offset is non-finite is skipped
+ * like an unknown milestone id (house form: timelineMath.ts:197).
  */
 export function buildCalloutsFor(
   tSec: number,
@@ -236,11 +289,13 @@ export function buildCalloutsFor(
   sequence: Milestone[] = DEFAULT_PSLV_SEQUENCE,
   script: readonly ScriptedCallout[] = DEFAULT_CALLSCRIPT,
 ): DueCallout[] {
+  // NEW-VLL-1: hold the whole pass on a non-finite clock (see the doc above).
+  if (!Number.isFinite(tSec)) return [];
   const due: DueCallout[] = [];
   for (const callout of script) {
     if (releasedIds.has(callout.id)) continue;
     const tOffsetS = resolveCalloutTimeS(callout, sequence);
-    if (tOffsetS === null || tOffsetS > tSec) continue;
+    if (tOffsetS === null || !Number.isFinite(tOffsetS) || tOffsetS > tSec) continue;
     due.push({ callout, tOffsetS });
   }
   return due.sort((a, b) => a.tOffsetS - b.tOffsetS);
@@ -279,20 +334,52 @@ export function pttReleaseTx(state: PttState): PttState {
  * Timer tick: enforce the 30 s auto-cutoff. IDLE is inert (the tick never
  * fabricates a TX or an IDLE→IDLE transition); TX past the cap rolls to
  * IDLE at exactly PTT_MAX_TX_MS elapsed.
+ *
+ * NEW-VLL-2: the clock is a precondition, not just an operand — house
+ * predicate `Number.isFinite` (see `buildCalloutsFor` :293 and `boot` :477,
+ * both NEW-VLL-1). The chosen behaviour is a HOLD, matching NEW-VLL-1's "a
+ * stall is recoverable, a flood is not", because the two non-finite readings
+ * fail in OPPOSITE directions here:
+ *  - `NaN >= PTT_MAX_TX_MS` is false → the burst silently froze OPEN: the 30 s
+ *    limit never fired (benign-looking, and exactly the accident this guard
+ *    declares instead of leaving to IEEE comparison rules);
+ *  - `+Infinity >= PTT_MAX_TX_MS` is TRUE → a corrupt tick FABRICATED an instant
+ *    auto-cutoff: driver kills a live transmit, cancels speech and raises the
+ *    AUTO-CUTOFF warning. Same for a burst keyed with a non-finite anchor
+ *    (`pttRequestTx(state, NaN/-Infinity)`), whose elapsed is NaN/+Infinity.
+ * A non-finite reading now measures nothing and transitions nothing, so the
+ * branch can never grow an `else` that misfires on it.
  */
 export function pttTick(state: PttState, nowMs: number): PttState {
   if (state.phase !== 'TX') return state;
+  if (!Number.isFinite(nowMs) || !Number.isFinite(state.startedAtMs)) return state;
   if (nowMs - state.startedAtMs >= PTT_MAX_TX_MS) return initialPttState();
   return state;
 }
 
-/** Elapsed TX burst time (0 while IDLE). */
+/**
+ * Elapsed TX burst time (0 while IDLE).
+ *
+ * NEW-VLL-2: this number is RENDERED — `VoiceLoop.tsx` :365 feeds it to
+ * `pttTxProgress`, and the result lands in `aria-valuenow` (:521) and in the
+ * bar's `width: ${x*100}%` (:528). A NaN there is not a silent freeze: React
+ * serialises it to `aria-valuenow="NaN"` (a non-numeric value on a progressbar
+ * is an a11y contract break) and drops the inline width as invalid CSS. An
+ * unmeasurable clock therefore reports 0 elapsed — the house neutral for a
+ * broken reading (`clampSec` missionClock.ts:166 non-finite → 0, `loopbackLevel`
+ * :365 broken level → 0) and the one value that can never OVER-state how close
+ * to the 30 s limit the operator is (pre-fix +Infinity reported 100 %). Combined
+ * with `pttTick`'s HOLD the burst stays live and nothing is invented.
+ */
 export function pttTxElapsedMs(state: PttState, nowMs: number): number {
   if (state.phase !== 'TX') return 0;
+  if (!Number.isFinite(nowMs) || !Number.isFinite(state.startedAtMs)) return 0;
   return Math.max(0, nowMs - state.startedAtMs);
 }
 
-/** 0..1 burst progress for the TX timer bar (0 while IDLE). */
+/** 0..1 burst progress for the TX timer bar (0 while IDLE).
+ *  NEW-VLL-2: always finite — an unmeasurable clock reads 0 through
+ *  `pttTxElapsedMs`, so `aria-valuenow`/the bar width never receive NaN. */
 export function pttTxProgress(state: PttState, nowMs: number): number {
   return Math.min(1, pttTxElapsedMs(state, nowMs) / PTT_MAX_TX_MS);
 }
@@ -304,8 +391,13 @@ export function pttTxProgress(state: PttState, nowMs: number): number {
  * to [0, 1] — sidetone that can never blow an ear.
  */
 export function loopbackLevel(txLevel: number, gainDb: number): number {
-  const clamped = Math.min(1, Math.max(0, txLevel));
-  return Math.min(1, clamped * Math.pow(10, gainDb / 20));
+  // K3-57: NaN passes straight through Math.max/Math.min, so a non-finite
+  // reading used to escape the hard [0,1] clamp this function promises. A
+  // broken tx level reads as silence; a broken gain reads as unity.
+  const t = Number.isFinite(txLevel) ? txLevel : 0;
+  const g = Number.isFinite(gainDb) ? gainDb : 0;
+  const clamped = Math.min(1, Math.max(0, t));
+  return Math.min(1, clamped * Math.pow(10, g / 20));
 }
 
 // ── boot grace window (A04 MINOR-m1) ───────────────────────────────────────
@@ -333,6 +425,9 @@ export interface BootSplit {
  * than `graceS` seconds in the past — silently released, and (b) the rest —
  * released normally. Strictly-greater-than keeps a callout exactly `graceS`
  * old on the live path (±5 s window, boundary inclusive).
+ *
+ * NEW-VLL-1: a non-finite `tSec` is covered upstream — buildCalloutsFor
+ * holds the pass, so `due` is empty and nothing here can be classified.
  */
 export function splitCalloutRelease(
   tSec: number,
@@ -389,7 +484,11 @@ class VoiceSessionStore {
   // ── subscription core (useSyncExternalStore-safe) ────────────────────────
   subscribe = (listener: VoiceSessionListener): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    // K3-59: block body on purpose. The terse `() => this.listeners.delete(l)`
+    // form leaked a boolean out of a `() => void` signature.
+    return () => {
+      this.listeners.delete(listener);
+    };
   };
 
   getSnapshot = (): VoiceSessionSnapshot => this.snap;
@@ -404,6 +503,10 @@ class VoiceSessionStore {
    */
   boot = (tSec: number, graceS: number = CALLOUT_GRACE_WINDOW_S): string[] => {
     if (this.booted) return [];
+    // NEW-VLL-1: a non-finite clock must not CONSUME the once-per-run boot
+    // pass: it would silently disarm this stale-callout guard for the rest
+    // of the run, so a later remount replays the stale script WITH speech.
+    if (!Number.isFinite(tSec)) return [];
     this.booted = true;
     const { silentIds } = splitCalloutRelease(tSec, this.releasedIds, graceS);
     if (silentIds.length > 0) this.markReleased(silentIds);

@@ -106,7 +106,7 @@
 
 | Priority | Action | Effort |
 |----------|--------|--------|
-| P0 | Enforce coverage in CI (web + add server v8 coverage, thresholds ~65/55), publish artifacts | 0.5 d |
+| P0 | Enforce coverage in CI (web + add server v8 coverage, thresholds ~65/55), publish artifacts — STATUS 2026-10-01: the WEB half is done (vite.config.ts:118 thresholds lines 68 / branches 58, run in the ci.yml web job and staged into health.json). The SERVER half is still open: measured today there is no `coverage` key in `src/server/package.json` or `src/server/vitest.config.ts` and no coverage step in the server job. The ~65/55 figure was never adopted and has not been replaced — a floor is an owner decision, not a number to be invented here. README now states the web-only scope. | 0.5 d |
 | P0 | Wire Playwright into CI as 4th job (chromium, retries:1, trace artifacts) — activates the dead frame-budget and FDIR-latency gates | 1 d |
 | P1 | `src/shared` contract suite: schema parity, `aarCanonicalization` cross-boundary hash drift, `roomEvents` event-name drift | 1 d |
 | P1 | `npm audit --audit-level=high` gate + Renovate PRs; `fast-check` property tests over zod schemas (scenario DSL, room payloads) | 1.5 d |

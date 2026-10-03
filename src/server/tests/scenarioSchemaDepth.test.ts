@@ -12,6 +12,7 @@ import {
   STEP_REQUIRED,
   SCENARIO_ID_PATTERN,
   SCENARIO_ID_PATTERN_HINT,
+  validateScenarioDocument,
 } from '../../shared/scenarioSchema.js';
 
 describe('D22: SCHEMA_REQUIRED', () => {
@@ -105,9 +106,9 @@ describe('D22: SCENARIO_ID_PATTERN', () => {
     expect(SCENARIO_ID_PATTERN.test('SCN-PROPULSION-12')).toBe(true);
   });
 
-  it('is case-insensitive', () => {
-    expect(SCENARIO_ID_PATTERN.test('scn-adcs-01')).toBe(true);
-    expect(SCENARIO_ID_PATTERN.test('Scn-Adcs-01')).toBe(true);
+  it('rejects lowercase canonical IDs', () => {
+    expect(SCENARIO_ID_PATTERN.test('scn-adcs-01')).toBe(false);
+    expect(SCENARIO_ID_PATTERN.test('Scn-Adcs-01')).toBe(false);
   });
 
   it('rejects malformed IDs', () => {
@@ -127,5 +128,93 @@ describe('D22: SCENARIO_ID_PATTERN', () => {
   it('HINT is a non-empty string mentioning the pattern', () => {
     expect(SCENARIO_ID_PATTERN_HINT.length).toBeGreaterThan(10);
     expect(SCENARIO_ID_PATTERN_HINT).toContain('SCN');
+  });
+});
+
+describe('D22: scenario command references', () => {
+  const documentWithCommand = (command: string) => ({
+    scenario_id: 'SCN-ADCS-01',
+    code: 'ADCS-RW-001',
+    title: 'Command reference test',
+    subsystem: 'adcs',
+    difficulty: 'Standard',
+    summary: 'Command reference test',
+    historical_analog: 'test fixture',
+    trigger_time_s: 0,
+    inject: { fault_type: 'RW2_BEARING_DEGRADATION' },
+    steps: [{
+      id: 'step_command',
+      phase: 'recover',
+      label: 'Command',
+      description: 'Command reference test',
+      action_required: 'Uplink command',
+      consequences_if_skipped: 'No recovery',
+      time_limit_s: 10,
+      command_snippet: command,
+    }],
+    success_criteria: ['Recovered'],
+  });
+
+  it('accepts a flight-qualified command and a documented engine alias', () => {
+    expect(validateScenarioDocument(documentWithCommand('ADCS_SWITCH_WHEEL_SPARE'))).toEqual([]);
+    expect(validateScenarioDocument(documentWithCommand('EPS_ENABLE_EMERGENCY_SHEDDING'))).toEqual([]);
+  });
+
+  it('rejects an unknown command with a path-qualified error', () => {
+    expect(validateScenarioDocument(documentWithCommand('EPS_MAKE_COFFEE'))).toContain(
+      '/steps/0/command_snippet: unknown command "EPS_MAKE_COFFEE"',
+    );
+  });
+
+  it('rejects a valid command name followed by an invalid suffix', () => {
+    expect(validateScenarioDocument(documentWithCommand('ADCS_SWITCH_WHEEL_SPARE_EVIL'))).toContain(
+      '/steps/0/command_snippet: unknown command "ADCS_SWITCH_WHEEL_SPARE_EVIL"',
+    );
+  });
+});
+
+describe('K6R-12: inject.fault_type is checked against the shared fault vocabulary', () => {
+  const documentWithFault = (faultType: unknown) => ({
+    scenario_id: 'SCN-ADCS-01',
+    code: 'ADCS-RW-001',
+    title: 'Fault vocabulary test',
+    subsystem: 'adcs',
+    difficulty: 'Standard',
+    summary: 'Fault vocabulary test',
+    historical_analog: 'test fixture',
+    trigger_time_s: 0,
+    inject: { fault_type: faultType },
+    steps: [{
+      id: 'step_recover',
+      phase: 'recover',
+      label: 'Recover',
+      description: 'Fault vocabulary test',
+      action_required: 'Switch spare',
+      consequences_if_skipped: 'Wheel lost',
+      time_limit_s: 10,
+    }],
+    success_criteria: ['Recovered'],
+  });
+
+  it('accepts the canonical twin fault strings and the shipped alias names', () => {
+    expect(validateScenarioDocument(documentWithFault('RW2_BEARING_DEGRADATION'))).toEqual([]);
+    // The physical alias names the shipped library YAMLs actually use.
+    expect(validateScenarioDocument(documentWithFault('friction_ramp'))).toEqual([]);
+    expect(validateScenarioDocument(documentWithFault('thermal_overpressure_ramp'))).toEqual([]);
+    expect(validateScenarioDocument(documentWithFault('  STAR_TRACKER_LOCK_LOSS  '))).toEqual([]);
+  });
+
+  it('rejects a non-empty fault_type that names NO supported fault', () => {
+    // Pre-fix only `typeof === 'string' && trim() !== ''` was checked, so this
+    // document validated CLEAN and the gateway served a scenario whose fault has
+    // no physics: faultRouting falls back to DEFAULT_FALLBACK_FAULT.
+    const errors = validateScenarioDocument(documentWithFault('warp_core_breach'));
+    expect(errors).toContainEqual(expect.stringContaining('/inject/fault_type'));
+    expect(errors.join('\n')).toContain('warp_core_breach');
+  });
+
+  it('still reports the non-empty-string error for a blank value (one error, not two)', () => {
+    const errors = validateScenarioDocument(documentWithFault('   '));
+    expect(errors).toEqual(['/inject/fault_type: required non-empty string']);
   });
 });

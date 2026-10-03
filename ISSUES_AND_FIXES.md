@@ -193,7 +193,7 @@ ARCH-01 (`DEFAULT_AAR_BASELINE` exported in `types/satellite.ts`, consumed by bo
 | TD-04 | Residual false claims (MATLAB-loads-DSL, Zero-Hallucination badge) | Medium | **P1** | 0.5 h | **RESOLVED** (both reworded) | 2026-09-09 |
 | BUG-19 | SARASWATI dead ANTHROPIC_API_KEY check | Medium | P2 | 0.25–4 h | **RESOLVED** (dead gate removed; honest simulated labeling; 3 regression tests) | 2026-09-09 |
 | TD-07 | No LICENSE file for app code | Medium | P2 | 0.25 h | **RESOLVED** (MIT + attribution notes; README/licences doc updated) | 2026-09-09 |
-| PERF-03 | satellite.glb 1.24 MB, no asset budget gate | Medium | P2 | 1–2 h | **RESOLVED** (283 KB via gltf-transform quantize; node contract tests green; 800 KB CI gate added) | 2026-09-09 |
+| PERF-03 | satellite.glb 1.24 MB, no asset budget gate | Medium | P2 | 1–2 h | **RESOLVED** (283 KB via gltf-transform quantize; node contract tests green; 800 KB CI gate added) — DATED NOTE 2026-10-01: that single 800 KB cap was later SPLIT by file class. Today the gate is GLB <= 300 KiB and ONNX <= 800 KiB (`check_budget`, ci.yml:270-297), so the 800 KB figure above is the state as of 2026-09-09, not the current GLB budget. | 2026-09-09 |
 | QL-07 | Doc drift: test counts, GLB size, env instructions | Low | P2 | 1 h | **RESOLVED** (all counts updated to measured 261/128 baselines) | 2026-09-09 |
 | ARCH-06 | Campaign JSON copy drift guard in CI | Low | P2 | 0.5 h | **RESOLVED** (parity gate in web job) | 2026-09-09 |
 | TD-05 | 11.6 GB ESA zips + debris cleanup | Low | P2 | 0.5 h | **RESOLVED** (zips + test-results/coverage debris deleted after green-gate verification; extracted trees + csv/ untouched) | 2026-09-09 |

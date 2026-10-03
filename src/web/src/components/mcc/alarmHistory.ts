@@ -25,7 +25,9 @@
  *  - CLEAR is emitted once, the first time a sighting shows cleared.
  *  - A sighting of a previously-cleared id that is no longer cleared is a
  *    RE-RAISE: a second RAISED event is appended (timestamp from that
- *    sighting when finite) and the entry becomes active again.
+ *    sighting when finite), the entry becomes active again, and the ACK dedupe
+ *    key is released too so the re-raised alarm can emit its OWN ACK in the new
+ *    lifecycle (K3-16).
  *  - Duplicate ids within one batch merge into one entry (first sighting
  *    wins the raise time; later flags still merge).
  *  - Missing/non-finite timestamps sort to the END of the timeline and never
@@ -119,10 +121,30 @@ export function buildAlarmTimeline(
       }
 
       // Duplicate id, later sighting. Re-raise after a clear → append RAISED.
+      //
+      // A re-raise starts a NEW lifecycle, so BOTH the ack and clear dedupe
+      // state must be released here. The pre-fix code released only `clearSeen`
+      // and left `entry.acknowledged` at `true` from the finished lifecycle, so
+      // the later sighting's ACK hit the `a.acknowledged && !entry.acknowledged`
+      // guard below and was silently dropped — the reviewed lifecycle showed
+      // RAISED, CLEAR, RAISED and never the operator's second ACK (K3-16).
+      //
+      // Resetting `entry.acknowledged` is the load-bearing part: a fault that
+      // re-raises is demanding operator attention again, so the lamp must go
+      // back to FLASH and the flag must read false. Releasing `ackSeen` alone
+      // (the obvious-looking one-line fix) is dead code, because the outer guard
+      // never lets the ACK branch run.
       if (entry.cleared && !a.cleared) {
         entry.cleared = false;
+        entry.acknowledged = Boolean(a.acknowledged);
         clearSeen.delete(a.id);
+        ackSeen.delete(a.id);
         entry.events.push({ transition: 'RAISED', atMs: ts });
+        if (entry.acknowledged) {
+          // The re-raise sighting is itself already acknowledged.
+          entry.events.push({ transition: 'ACK', atMs: null });
+          ackSeen.add(a.id);
+        }
       }
       if (a.acknowledged && !entry.acknowledged) {
         entry.acknowledged = true;

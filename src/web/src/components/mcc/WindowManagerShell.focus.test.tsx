@@ -48,10 +48,10 @@ vi.mock('./panelRegistry', () => ({
 vi.mock('./WindowFrame', async () => {
   const { createElement } = await import('react');
   return {
-    WindowFrame: ({ win }: { win: { id: string } }) =>
+    WindowFrame: ({ win, active }: { win: { id: string }; active: boolean }) =>
       createElement(
         'section',
-        { 'data-window-id': win.id },
+        { 'data-window-id': win.id, 'data-active': active ? '1' : '0' },
         createElement('button', { type: 'button' }, 'ctl'),
       ),
   };
@@ -114,6 +114,18 @@ describe('D-40 focusin wiring (windowed shell)', () => {
       ctl.focus();
     });
     expect(windowManager.getSnapshot().focusedId).toBe(back);
+  });
+
+  it('highlights the keyboard-focused background window', () => {
+    const { back, front } = mountWithTwoWindows();
+    const ctl = document.querySelector(`[data-window-id="${back}"] button`) as HTMLElement;
+
+    act(() => {
+      ctl.focus();
+    });
+
+    expect(document.querySelector(`[data-window-id="${back}"]`)?.getAttribute('data-active')).toBe('1');
+    expect(document.querySelector(`[data-window-id="${front}"]`)?.getAttribute('data-active')).toBe('0');
   });
 
   it('a focus move never restacks: z and nextZ are untouched', () => {

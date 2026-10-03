@@ -56,7 +56,20 @@ What we actually built while that decision matures is the compiled-twin path —
 in C++ rather than generated from Simulink. `src/models/twin/` is a
 shared-library twin with an `extern "C"` POD-state facade (`orbitdeck_twin_init`,
 `_step`, `_inject_rw_bearing_fault`, `_execute_telecommand`, state getters),
-fixed-step explicit Euler at 100 Hz, and a 33-assertion verification harness
+fixed-step explicit Euler at 100 Hz, and a verification harness
+registered with CTest that gates nominal wheel currents, the documented
+friction-ramp fault signature (terminal μ 0.085 → measured ~2.97 A), ground-track
+bounds, and the telecommand contract. Its two determinism gates are not the
+same claim, and the distinction is load-bearing: G4 hashes two identical C++
+runs, so it proves only that the compiled engine reproduces itself; G6
+compares that same run against a golden vector captured from the TypeScript
+engine. G6 is RED, because no such vector can be captured honestly yet — the
+two engines differ in step cadence (caller-supplied 10 Hz tick vs fixed 100 Hz),
+the TS engine advances a per-tick noise cursor the C++ engine has no term for,
+and it pulls live space-weather feeds at runtime. JS↔C++ numerical parity is
+therefore NOT established and must not be claimed. Closing it means pinning dt,
+stubbing the feeds and aligning the noise term, or formally descoping the claim
+with -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF.
 registered with CTest that gates nominal wheel currents, the documented
 friction-ramp fault signature (terminal μ 0.085 → measured ~2.97 A), ground-track
 bounds, FNV-1a-hash determinism between identical runs, and the telecommand
@@ -121,7 +134,9 @@ them is that the model advises and the human decides.
    lesson: in front of due-diligence reviewers, one invented number poisons
    every real one.
 3. **Seeded determinism is what makes replay verification possible.** The C++
-   twin's verify harness hashes output vectors (FNV-1a) across identical runs,
+   twin's verify harness hashes output vectors (FNV-1a) across identical
+   runs — a self-consistency check inside the compiled engine, not a
+   cross-engine comparison,
    and the same philosophy shows up in the scenario system, where injections
    are scheduled from data rather than from wall-clock improvisation. If runs
    are not reproducible, "after-action review" is just storytelling.

@@ -332,15 +332,26 @@ export function resizeWindow(
   id: string,
   rect: WinRect,
 ): WindowLayout {
-  return mapWindow(l, id, (w) => ({
-    ...w,
-    rect: {
-      x: rect.x,
-      y: rect.y,
-      w: Math.max(MIN_WIN_W, rect.w),
-      h: Math.max(MIN_WIN_H, rect.h),
-    },
-  }));
+  return mapWindow(l, id, (w) => {
+    // M4 (WAVE-1 sibling): `Math.max(MIN_WIN_W, NaN)` is NaN, and `deserialize`
+    // validates its rect via `isRect` while this path did not — so one bad
+    // (non-finite) payload permanently poisoned the window's geometry. Guard per
+    // component and fall back to the CURRENT rect when an incoming axis is
+    // non-finite, matching the load-path discipline.
+    const x = Number.isFinite(rect.x) ? rect.x : w.rect.x;
+    const y = Number.isFinite(rect.y) ? rect.y : w.rect.y;
+    const rw = Number.isFinite(rect.w) && rect.w > 0 ? rect.w : w.rect.w;
+    const rh = Number.isFinite(rect.h) && rect.h > 0 ? rect.h : w.rect.h;
+    return {
+      ...w,
+      rect: {
+        x,
+        y,
+        w: Math.max(MIN_WIN_W, rw),
+        h: Math.max(MIN_WIN_H, rh),
+      },
+    };
+  });
 }
 
 /**
@@ -716,10 +727,36 @@ export function moveToDesk(
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+/**
+ * WAVE-1 audit: `isRect` accepted any positive finite size, so a corrupt or
+ * hostile localStorage payload (`{"x":-99999,"w":99999}`) passed validation and
+ * was rendered verbatim by WindowFrame. `MIN_WIN_W` clamping only happened in
+ * `resizeWindow`, never on load. These bounds are generous for any real desktop
+ * and make a degenerate rect a rejected payload rather than a broken layout.
+ */
+const MAX_WIN_W = 8192;
+const MAX_WIN_H = 8192;
+const MAX_WIN_ORIGIN = 20000;
+
 function isRect(v: unknown): v is WinRect {
   if (typeof v !== 'object' || v === null) return false;
   const r = v as Record<string, unknown>;
-  return isNum(r.x) && isNum(r.y) && isNum(r.w) && isNum(r.h) && r.w > 0 && r.h > 0;
+  return (
+    isNum(r.x) && isNum(r.y) && isNum(r.w) && isNum(r.h) &&
+    r.w > 0 && r.h > 0 &&
+    r.w <= MAX_WIN_W && r.h <= MAX_WIN_H &&
+    Math.abs(r.x) <= MAX_WIN_ORIGIN && Math.abs(r.y) <= MAX_WIN_ORIGIN
+  );
+}
+
+/** WAVE-1: enforce the minimum window size on every deserialized rect. */
+function clampRectOnLoad(r: WinRect): WinRect {
+  return {
+    x: r.x,
+    y: r.y,
+    w: Math.max(MIN_WIN_W, r.w),
+    h: Math.max(MIN_WIN_H, r.h),
+  };
 }
 
 function isWindow(v: unknown): v is WindowState {
@@ -760,8 +797,13 @@ export function deserialize(raw: string): WindowLayout | null {
     }
     const windows = (l.windows as WindowState[]).map((w) => ({
       ...w,
-      rect: cloneRect(w.rect),
-      restoreRect: w.restoreRect ? cloneRect(w.restoreRect) : undefined,
+      // WAVE-1: clamp to the minimum size on LOAD, not only in resizeWindow.
+      // A persisted rect of `{w: 1e-9}` passed `isRect` (positive + finite) and
+      // was handed to WindowFrame verbatim, producing an invisible window the
+      // operator could not click or recover. Clamping here means a hostile or
+      // corrupt payload degrades to a usable minimum instead.
+      rect: clampRectOnLoad(w.rect),
+      restoreRect: w.restoreRect ? clampRectOnLoad(w.restoreRect) : undefined,
     }));
     // m3 (A01 audit): enforce the nextZ > max(z) invariant on untrusted
     // payloads — a stale/hand-edited nextZ would otherwise let new windows
@@ -1180,7 +1222,16 @@ class WindowManagerStore {
       byDesk: { ...this.byDesk, [this.desk]: this.state },
       ...next,
     };
-    for (const sub of this.listeners) sub.fn(this.snap);
+    // D-50 (Wave 1 audit): one throwing subscriber must not abort the fan-out
+    // and silently freeze every window behind it. twinStore already isolates;
+    // this store did not.
+    for (const sub of [...this.listeners]) {
+      try {
+        sub.fn(this.snap);
+      } catch (err) {
+        console.error('[windowManager] subscriber failed', err);
+      }
+    }
   }
 }
 

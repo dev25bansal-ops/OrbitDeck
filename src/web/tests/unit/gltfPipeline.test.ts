@@ -25,7 +25,10 @@ import {
   COLOR_SOLAR_PANEL_EMISSIVE,
   COLOR_HEX_BLACK,
   COLOR_HEX_WHITE,
+  SOLAR_XRAY_BOOST,
 } from '../../src/components/3d/tuning';
+import { getThermalColorInto } from '../../src/components/3d/proceduralTextures';
+import { useTelemetryStore, selectXray, type TelemetrySnapshot } from '../../src/state/telemetryStore';
 
 /**
  * W104: the Blender glTF pipeline wires fault shaders and real-time telemetry by NODE NAME.
@@ -140,7 +143,13 @@ describe('W104 glTF binary asset node-contract verification', () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const glbPath = path.resolve(__dirname, '../../public/models/satellite/satellite.glb');
-    if (!fs.existsSync(glbPath)) return;
+    // K5-16: the old line returned silently, so a deleted or relocated
+    // satellite.glb shipped a green suite. satellite.glb is the HERO asset the
+    // whole 3D layer loads, so its absence is a hard failure.
+    expect(
+      fs.existsSync(glbPath),
+      `hero asset missing at ${glbPath} — the 3D layer would render with no model`,
+    ).toBe(true);
 
     const buf = fs.readFileSync(glbPath);
     expect(buf.length).toBeGreaterThan(1000);
@@ -420,5 +429,176 @@ describe('Wave 52 follow-up — procedural LOD1 floor (audit 3.3 closure)', () =
     expect(lodSwapDecision(GLTF_LOD_SWAP_DISTANCE + 0.1)).toEqual({ showLod0: false, showLod1: true });
     // Custom threshold path (per-frame callers pass the constant explicitly).
     expect(lodSwapDecision(7, 7)).toEqual({ showLod0: false, showLod1: true });
+  });
+});
+
+/** Raw component source, read the same way the GLB contract tests above. */
+const readComponentSource = async (): Promise<string> => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  return fs.readFileSync(
+    path.resolve(__dirname, '../../src/components/3d/SatelliteModelGLTF.tsx'),
+    'utf8',
+  );
+};
+
+/**
+ * Blanks out line comments before any call-site counting, so prose that
+ * NAMES a helper is never mistaken for an invocation of it. The component
+ * has no string literal containing a // sequence, so trimming there is safe.
+ */
+const stripLineComments = (src: string): string =>
+  src
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return '';
+      return line.split('//')[0];
+    })
+    .join('\n');
+
+/**
+ * K4-26 (MEDIUM): the GLB path is the PRODUCTION satellite and its FLIR
+ * thermal pass called the ALLOCATING helper at six frame-loop sites. That
+ * helper is literally getThermalColorInto(new THREE.Color(), tempC)
+ * (thermalPalette.ts:72), so every frame churned six short-lived THREE.Color
+ * objects for values copied into a material and immediately dropped. The
+ * procedural sibling was already fixed for exactly this
+ * (SatelliteModel.tsx:158); the GLB path had been missed.
+ */
+describe('K4-26 GLB thermal pass must not allocate a THREE.Color per node per frame', () => {
+  it('routes all six frame-loop thermal writes through one shared scratch ref', async () => {
+    const code = stripLineComments(await readComponentSource());
+    // The allocating helper must not be invoked anywhere in the component.
+    // The required paren keeps getThermalColorInto( out of this match.
+    expect(code.match(/\bgetThermalColor\s*\(/g) ?? []).toHaveLength(0);
+    // Exactly six write sites, every one fed by the same per-component ref.
+    expect(code.match(/getThermalColorInto\(thermalScratchRef\.current,/g) ?? []).toHaveLength(6);
+    // One scratch for the whole component - not one per site.
+    expect(code.match(/useRef<THREE\.Color>\(new THREE\.Color\(\)\)/g) ?? []).toHaveLength(1);
+  });
+
+  it('one shared scratch stays correct: each colour is copied before the next call', () => {
+    // Replays the component write ORDER against real materials:
+    //   rw2 <- RW_2, bus <- OBC, radiator <- PAYLOAD, radiator <- BAT,
+    //   bus <- PROPULSION, rw2 <- RW_BOX.
+    // The shared scratch is only safe because every site consumes it via
+    // copy() before the following call overwrites it. A hoisted scratch that
+    // aliased or deferred the copy would smear one temperature over all.
+    const scratch = new THREE.Color();
+    const scratchIdentity = scratch;
+    const rw2Mat = new THREE.MeshStandardMaterial();
+    const busMat = new THREE.MeshStandardMaterial();
+    const radiatorMat = new THREE.MeshStandardMaterial();
+
+    const TEMPS = { rw2: 42, obc: 18, payload: -5, bat: 31, prop: 65, rwBox: 88 };
+    const expectedHex = (tempC: number) => getThermalColorInto(new THREE.Color(), tempC).getHex();
+
+    const write = (mat: THREE.MeshStandardMaterial, tempC: number) => {
+      const c = getThermalColorInto(scratch, tempC);
+      mat.color.copy(c);
+      mat.emissive.copy(c);
+    };
+
+    write(rw2Mat, TEMPS.rw2);
+    write(busMat, TEMPS.obc);
+    write(radiatorMat, TEMPS.payload);
+    write(radiatorMat, TEMPS.bat);
+    write(busMat, TEMPS.prop);
+    write(rw2Mat, TEMPS.rwBox);
+
+    // Last writer wins per material - the component relies on exactly this.
+    expect(rw2Mat.color.getHex()).toBe(expectedHex(TEMPS.rwBox));
+    expect(busMat.color.getHex()).toBe(expectedHex(TEMPS.prop));
+    expect(radiatorMat.color.getHex()).toBe(expectedHex(TEMPS.bat));
+    // The six temperatures map to six DISTINCT colours, so a smeared
+    // scratch could not accidentally satisfy the three assertions above.
+    expect(new Set(Object.values(TEMPS).map(expectedHex)).size).toBe(6);
+    // emissive tracks color at every site.
+    expect(rw2Mat.emissive.getHex()).toBe(rw2Mat.color.getHex());
+    expect(busMat.emissive.getHex()).toBe(busMat.color.getHex());
+    expect(radiatorMat.emissive.getHex()).toBe(radiatorMat.color.getHex());
+    // No material aliases the scratch, and the scratch is the reused instance.
+    for (const mat of [rw2Mat, busMat, radiatorMat]) {
+      expect(mat.color).not.toBe(scratch);
+      expect(mat.emissive).not.toBe(scratch);
+    }
+    expect(scratch).toBe(scratchIdentity);
+    expect(scratch.getHex()).toBe(expectedHex(TEMPS.rwBox));
+  });
+});
+
+/**
+ * K4-41 (LOW): the GLB path subscribed to the telemetry store for the X-ray
+ * flare boost but never seeded xrayBoostRef from the CURRENT store state,
+ * so the ref held its useRef(1) default until the first poll
+ * (TELEMETRY_POLL_MS = 5000). An X-class flare already in the store at mount
+ * therefore rendered the solar wings unboosted for up to 5 s. The procedural
+ * sibling already seeds (SatelliteModel.tsx:481-490); the GLB path had not.
+ */
+describe('K4-41 X-ray boost ref must be seeded from the store on mount', () => {
+  it('seeds from getState() before registering the subscription', async () => {
+    const code = stripLineComments(await readComponentSource());
+    const seedAt = code.indexOf('selectXray(useTelemetryStore.getState())');
+    const subscribeAt = code.indexOf('useTelemetryStore.subscribe');
+    expect(subscribeAt).toBeGreaterThan(-1);
+    expect(seedAt).toBeGreaterThan(-1);
+    // Order matters: a seed evaluated AFTER subscribe would still leave the
+    // first frames reading the unseeded useRef(1) value.
+    expect(seedAt).toBeLessThan(subscribeAt);
+  });
+
+  it('an X-class flare already in the store: pre-fix shape stays 1.0, fixed shape boosts at mount', () => {
+    const store = useTelemetryStore;
+    const stamp = '2026-09-30T00:00:00.000Z';
+    const withClass = (fluxClass: string): TelemetrySnapshot => ({
+      version: 42,
+      kp: null,
+      solarWind: null,
+      f107: null,
+      tles: null,
+      fetchedAt: stamp,
+      xray: {
+        latest: { fluxClass, fluxMagnitude: 4, timestamp: stamp },
+        history: [],
+        fetchedAt: stamp,
+      },
+    });
+
+    const applyXray = (boost: { current: number }, xray: ReturnType<typeof selectXray>) => {
+      const fluxClass = xray?.latest?.fluxClass ?? '';
+      boost.current = fluxClass.toUpperCase().startsWith('X') ? SOLAR_XRAY_BOOST : 1.0;
+    };
+
+    try {
+      store.getState()._setSnapshot(withClass('X2.7'));
+
+      // PRE-FIX shape: ref starts at 1, subscription only, no seed. The
+      // store ALREADY holds the flare, yet the ref never learns about it.
+      const preFix = { current: 1 };
+      const unsubPre = store.subscribe((snap) => applyXray(preFix, selectXray(snap)));
+      const preFixAtMount = preFix.current;
+      unsubPre();
+      expect(preFixAtMount).toBe(1.0);
+      expect(preFixAtMount).not.toBe(SOLAR_XRAY_BOOST);
+
+      // FIXED shape: seed from getState() first, then subscribe.
+      const fixed = { current: 1 };
+      applyXray(fixed, selectXray(store.getState()));
+      const unsubFixed = store.subscribe((snap) => applyXray(fixed, selectXray(snap)));
+      try {
+        expect(fixed.current).toBe(SOLAR_XRAY_BOOST);
+        // Still tracks later emissions - the seed replaces nothing.
+        store.getState()._setSnapshot(withClass('C1.0'));
+        expect(fixed.current).toBe(1.0);
+        // Lowercase x still boosts (the derivation uppercases first).
+        store.getState()._setSnapshot(withClass('x1.4'));
+        expect(fixed.current).toBe(SOLAR_XRAY_BOOST);
+      } finally {
+        unsubFixed();
+      }
+    } finally {
+      store.getState()._reset();
+    }
   });
 });

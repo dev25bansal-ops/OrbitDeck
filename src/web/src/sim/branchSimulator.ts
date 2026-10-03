@@ -28,7 +28,7 @@
  *     run's history is sampled at 1 Hz and its events at ±0.1 s phase).
  */
 import { SatelliteDigitalTwin, TwinCheckpoint } from './physicsEngine';
-import type { SatelliteState } from '../types/satellite';
+import type { SatelliteState, InjectParams } from '../types/satellite';
 
 /** A recorded (or proposed) mutation on the mission timeline. */
 export interface BranchEvent {
@@ -37,6 +37,7 @@ export interface BranchEvent {
   kind: 'inject' | 'clear' | 'command';
   faultType?: string;
   intensity?: number;
+  injectParams?: InjectParams;
   commandName?: string;
   parameters?: Record<string, unknown>;
   /** Human-readable actor/source (rendered on the debrief timeline). */
@@ -107,15 +108,18 @@ function sample(t: number, s: SatelliteState): BranchSeriesPoint {
   };
 }
 
-/** Commands whose engine effect clears faults (physicsEngine.executeCommand
- *  calls clearFault internally). Checkpoint reconstruction must treat them as
- *  clears, or the fork keeps re-ramping a fault the real run had resolved. */
+/** Commands whose engine effect clears faults UNCONDITIONALLY
+ *  (physicsEngine.executeCommand calls clearFault internally). Checkpoint
+ *  reconstruction must treat them as clears, or the fork keeps re-ramping a
+ *  fault the real run had resolved. PROPULSION_PURGE_VALVE is deliberately NOT
+ *  listed: the engine clears PROPULSION_OVERPRESSURE there only when the vented
+ *  pressure lands at or below PROPULSION_CLEAR_THRESHOLD_BAR, so it is replayed
+ *  separately in reconstructCheckpoint against the engine's own ramp. */
 const CLEARING_COMMANDS: Record<string, string[]> = {
   ADCS_SWITCH_WHEEL_SPARE: ['RW2_BEARING_DEGRADATION'],
   EPS_ISOLATE_BATTERY_CELL: ['BATTERY_CELL2_THERMAL_RUNAWAY'],
   ADCS_RESET_STAR_TRACKER: ['STAR_TRACKER_LOCK_LOSS'],
   ADCS_SWITCH_SECONDARY_STAR_TRACKER: ['STAR_TRACKER_LOCK_LOSS'],
-  PROPULSION_PURGE_VALVE: ['PROPULSION_OVERPRESSURE'],
 };
 
 /** Shedding on/off pairs and the purge magnitude — derived from the ENGINE's
@@ -124,6 +128,14 @@ const CLEARING_COMMANDS: Record<string, string[]> = {
 const SHED_ON_COMMANDS = new Set(['EPS_ENABLE_EMERGENCY_SHEDDING', 'EPS_SHED_NONESSENTIAL_LOADS']);
 const SHED_OFF_COMMANDS = new Set(['EPS_DISABLE_EMERGENCY_SHEDDING', 'EPS_RESTORE_PAYLOAD_POWER']);
 const PURGE_RELIEF_PER_COMMAND_BAR = 1.5; // physicsEngine: propulsionPurgeReliefBar += 1.5
+const PROPULSION_CLEAR_THRESHOLD_BAR = 21.0; // physicsEngine: the purge clears the fault at pressure <= 21.0
+// physicsEngine.update() holds a live overpressure fault at
+// clamp(12.0, 24.5, 18.2 + elapsed * 0.12 * intensity - relief); the purge clears
+// it exactly when that post-vent expression is <= the threshold above, so the
+// reconstruction replays the same two constants to reach the same decision
+// instead of approximating it from the command name.
+const PROPULSION_RAMP_BASE_BAR = 18.2;
+const PROPULSION_RAMP_BAR_PER_S = 0.12;
 
 /**
  * Reconstruct the twin's fault-state at a history frame by replaying recorded
@@ -149,11 +161,13 @@ export function reconstructCheckpoint(
       const existing = active.find((f) => f.type === e.faultType);
       if (existing) {
         existing.intensity = e.intensity ?? existing.intensity;
+        existing.params = { ...(e.injectParams ?? existing.params) };
         existing.startMissionTime = e.atMissionTimeSeconds;
       } else {
         active.push({
           type: e.faultType,
           intensity: e.intensity ?? 1.0,
+          params: { ...(e.injectParams ?? {}) },
           startTime: frameState.timestamp - (atMissionTimeSeconds - e.atMissionTimeSeconds) * 1000,
           startMissionTime: e.atMissionTimeSeconds,
         });
@@ -170,14 +184,30 @@ export function reconstructCheckpoint(
         }
       }
       if (e.commandName === 'PROPULSION_PURGE_VALVE') {
-        // Engine semantics: the purge vents 1.5 bar; from the nominal-ish
-        // manifold that drops pressure ≤ the 21 bar threshold, the engine
-        // then CLEARS the fault and resets accumulated relief to 0 — model
-        // the clear+reset atomically, exactly as executeCommand does.
-        purgeRelief += PURGE_RELIEF_PER_COMMAND_BAR;
-        const clearedOverpressure = (cleared ?? []).includes('PROPULSION_OVERPRESSURE')
-          && active.every((f) => f.type !== 'PROPULSION_OVERPRESSURE');
-        if (clearedOverpressure) purgeRelief = 0;
+        // Engine semantics (physicsEngine.executeCommand, PROPULSION_PURGE_VALVE):
+        // the vent adds PURGE_RELIEF_PER_COMMAND_BAR and drops the manifold with
+        // a 12.0 bar floor, but the fault is cleared (and only then is the
+        // accumulated relief reset to 0) when the resulting pressure is at or
+        // below PROPULSION_CLEAR_THRESHOLD_BAR. A purge that leaves the manifold
+        // above that threshold keeps BOTH the fault and its relief, so replay
+        // the engine's own ramp instead of clearing on every purge.
+        const overpressure = active.find((f) => f.type === 'PROPULSION_OVERPRESSURE');
+        if (!overpressure) {
+          // No overpressure ramp in effect, so the manifold is already under the
+          // clear threshold; the engine takes the clear branch and zeroes relief.
+          purgeRelief = 0;
+        } else {
+          purgeRelief += PURGE_RELIEF_PER_COMMAND_BAR;
+          const elapsed = e.atMissionTimeSeconds - overpressure.startMissionTime;
+          const ventedPressureBar =
+            PROPULSION_RAMP_BASE_BAR
+            + elapsed * PROPULSION_RAMP_BAR_PER_S * overpressure.intensity
+            - purgeRelief;
+          if (ventedPressureBar <= PROPULSION_CLEAR_THRESHOLD_BAR) {
+            active.splice(active.indexOf(overpressure), 1);
+            purgeRelief = 0;
+          }
+        }
       }
       if (SHED_ON_COMMANDS.has(e.commandName)) loadSheddingActive = true;
       if (SHED_OFF_COMMANDS.has(e.commandName)) loadSheddingActive = false;
@@ -190,6 +220,18 @@ export function reconstructCheckpoint(
     staleHealthPenalty: 0, // documented approximation
     loadSheddingActive,
     propulsionPurgeReliefBar: purgeRelief,
+    rw2CurrentWarningFrames: 0,
+    // Determinism contract: there is no engine-private noise cursor to carry.
+    // Every seeded draw goes through `seededRandom`, always seeded with
+    // `Math.round(missionTimeSeconds * 1000)` plus a fixed per-subsystem offset
+    // (RW-2 current and speed, pitch jitter, array voltage, sun-angle jitter), so
+    // the stream is a pure function of the mission clock that `SatelliteState`
+    // already carries and that is cloned into `state` from the fork frame.
+    // `TwinCheckpoint` therefore checkpoints no counter: every engine-private
+    // field it declares is carried above, and post-fork draws depend only on the
+    // fork's mission time plus the post-fork events. The 0.1 s phase and 1 Hz
+    // sampling caveats in the module doc still bound any comparison against the
+    // recorded run; baseline-vs-counterfactual is unaffected by them.
   };
 }
 
@@ -228,7 +270,7 @@ function simulateTimeline(
     const t = startT + i * STEP_S;
     while (pointer < sorted.length && sorted[pointer].atMissionTimeSeconds <= t + 1e-9) {
       const e = sorted[pointer++];
-      if (e.kind === 'inject' && e.faultType) twin.injectFault(e.faultType, e.intensity ?? 1.0);
+      if (e.kind === 'inject' && e.faultType) twin.injectFault(e.faultType, e.intensity ?? 1.0, e.injectParams ?? {});
       else if (e.kind === 'clear') twin.clearAllFaults();
       else if (e.kind === 'command' && e.commandName) twin.executeCommand(e.commandName, e.parameters ?? {});
     }

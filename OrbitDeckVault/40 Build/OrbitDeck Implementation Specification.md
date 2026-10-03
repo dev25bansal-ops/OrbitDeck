@@ -18,6 +18,8 @@ updated: 2026-09-21
 | "PostgreSQL (auth, user records, scoring rubrics, session metadata)" | Not the system of record. Auth is **stateless JWT** (RS256/HS256; no user table). AARs are **JSONL** (`data/aar.jsonl`), scenario packs are **YAML** (`data/scenario-packs/`) — `src/server/src/persistence.ts`. Postgres is an optional write-through hook behind `PG_URL`; Redis is the optional session store + Socket.IO adapter. Neither is required for the shipped flow. |
 | §3 equations presented as implemented | Most terms are **roadmap**; see *Model fidelity* below. |
 | LAYER 3 diagram (Aerospace Blockset, Simscape, 6DOF, J2, drag, SRP, magnetorquers) | Superseded by the two rows above — that layer is a target, not a running subsystem. |
+| §4 table: "Digital Twin Engine … 100 Hz numerical solver" | **10 Hz**, not 100 Hz. `physics.worker.ts:69` sets `const TICK_MS = 100`, and `:186` starts `setInterval(tick, TICK_MS)`. The solver is fixed-step at 100 ms, so the whole §4 row was overstated by 10x. |
+| §4 table: `src/web/src/components/3d/Satellite3DViewer.tsx` | That file does not exist. The shipped component is `Satellite3DViewerR3F.tsx` (react-three-fiber). `ls src/web/src/components/3d/` has no `Satellite3DViewer.tsx`. |
 
 ## Twin runtime
 
@@ -35,7 +37,7 @@ updated: 2026-09-21
 
 Quoted from `src/models/twin/README.md:36-45` (TWN-3). Where §3 below shows an equation, this is the correction:
 
-- **Integration:** fixed-step **explicit Euler** at 100 Hz (`dt = 0.01 s`). RK4 / ODE4: *not implemented (roadmap)*.
+- **Integration:** fixed-step **explicit Euler** at 100 Hz (`dt = 0.01 s`). RK4 / ODE4: *not implemented (roadmap)*. NOTE: this describes the **C++ compiled twin** (`orbitdeck_twin_model.cpp`), per `src/models/twin/README.md:40-43`. The TypeScript engine named in §4 is a different thing — it is driven at 10 Hz with a **wall-clock** delta (`physics.worker.ts:89`: `dt = min(1, max(0, (now - lastTickWallMs)/1000))`), not a fixed `0.01 s` step.
 - **§3.1 wheel torque** `T = J·dω/dt + μω + T_coulomb + T_anomaly`: *not implemented (roadmap)* — wheel speeds are set **by telecommand only** and never integrated. `I = T/Kt`: *not implemented*. What is implemented, applied each step while a wheel spins (> 10 RPM): `I = 0.38 + (μ − 0.011)·35 A`, `T = min(78, 23.5 + (μ − 0.011)·650) °C`. Measured gate: μ ramped 0.011 → 0.085 yields **2.9704 A** at ≈ 71.6 °C.
 - **§3.2 battery thermal ODE** `m·Cp·dT/dt = I²R + Q_exo − hA(T⁴ − T_space⁴)`: *not implemented (roadmap)* — cell temperatures fixed at 21.6 °C; panel-power and bus-load dynamics not modeled. SoC integration *is* implemented: `soc += ((solar_power_w − V_bus·I_bus·0.4)/3600)·dt·0.5`, clamped [10, 100] %.
 - **Orbit:** circular only — longitude drift `(ω_orbit − ω_earth)·dt`; latitude `asin(sin(inc)·sin(2π·t/T))`, T = 95.2 min. `J2 = 1.08263e-3` is **declared but unused**; J2 nodal precession *not implemented*; eclipse not modeled (`in_eclipse` fixed `false`).
@@ -116,10 +118,10 @@ Where $Q_{\text{exothermic}}$ triggers an Arrhenius exponential heating profile 
 
 | Component | Source Path | Key Responsibilities |
 |---|---|---|
-| **Digital Twin Engine** | `src/web/src/sim/physicsEngine.ts` | 100 Hz numerical solver, Keplerian/J2 orbit drift, SAA radiation boundary detection, battery electrochemical discharge. |
+| **Digital Twin Engine** | `src/web/src/sim/physicsEngine.ts` | **10 Hz** numerical solver (driven by `TICK_MS = 100` in `src/web/src/sim/physics.worker.ts:69`), Keplerian/J2 orbit drift, SAA radiation boundary detection, battery electrochemical discharge. NOT 100 Hz — see the correction layer above. |
 | **Spacecraft Library** | `src/web/src/sim/spacecraftModels.ts` | Bus configurations for Pixxel 16U, GalaxEye OptoSAR, Dhruva P-30, and ISRO IMS-1. |
 | **Audio Synthesizer** | `src/web/src/utils/audioManager.ts` | Web Audio API procedural alarms, caution beeps, uplink chimes, and fanfare. |
-| **3D Satellite Viewport** | `src/web/src/components/3d/Satellite3DViewer.tsx` | WebGL 2.0 / Three.js 3D satellite model with real-time reaction wheel fault glow shaders. |
+| **3D Satellite Viewport** | `src/web/src/components/3d/Satellite3DViewerR3F.tsx` | WebGL 2.0 / Three.js / react-three-fiber 3D satellite model with real-time reaction wheel fault glow shaders. (There is no `Satellite3DViewer.tsx`; the R3F component is the shipped one.) |
 | **Ground Track Map** | `src/web/src/components/console/OrbitGroundTrackMap.tsx` | 2D orbital sine curve, day/night eclipse shadow, sub-satellite footprint, and 5 global ground stations. |
 | **Telemetry Timeline Scrubber** | `src/web/src/components/replay/TelemetryReplayBar.tsx` | 10 Hz circular buffer, speed scaling ($1\times, 2\times, 5\times$), event markers, and CSV export. |
 | **CCSDS Inspector** | `src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx` | CCSDS 133.0-B-2 Space Packet Protocol de-commutator, APID filter, and raw binary hex viewer. |

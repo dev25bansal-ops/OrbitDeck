@@ -56,7 +56,7 @@ the installed lockfiles are given where they differ from the declared range).
 |---|---|---|
 | JS physics engine | TypeScript, `src/web/src/sim/physicsEngine.ts` (sole authoritative engine; the former WebGPU stub path was deleted as dead code — W58/ARCH-07) | Authoritative in-browser twin for training runs; zero-install for trainees and lets faults/recovery tails be scripted against scenario events. |
 | C++ twin | C++ with `extern "C"` facade, `src/models/twin/`, built with CMake | Fixed-step (100 Hz) deterministic reference engine (reference-only — JS↔C++ numerical parity not yet proven by a golden-vector gate, ARCH-02); the C ABI makes it consumable from Node, Python or any FFI. |
-| Verify harness | `verify_twin.cpp`, 33 `CHECK` assertions, registered with CTest | Gates physics behaviour (nominal currents, fault ramp, ground-track bounds, determinism via FNV-1a hash, facade contracts) with a non-zero exit on violation. |
+| Verify harness | `verify_twin.cpp`, `CHECK` assertions, registered with CTest | Gates physics behaviour (nominal currents, fault ramp, ground-track bounds, C++-internal run-to-run determinism via FNV-1a, facade contracts) with a non-zero exit on violation. A separate G6 gate replays the same run against a golden vector captured from the TypeScript engine; it is RED until that vector is capturable, which is the honest state of the parity claim. |
 | MATLAB/Simulink path | Planned (Phase 2 per build plan): Production Server vs Simulink Coder compiled library | The build plan keeps the MathWorks relationship as a strategic option; the C++ twin is the already-working compiled-twin path. The in-app Simulink model viewer is currently a static preview stub. |
 
 ## L4 — ML and data pipeline (`src/models/ml`)

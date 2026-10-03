@@ -407,6 +407,18 @@ describe('title-bar drag drives moveWindow and the snap assist', () => {
     expect(spies.moveWindow).toHaveBeenCalledTimes(1); // session terminated
   });
 
+  it('restores a live-moved drag when the frame unmounts before pointerup', () => {
+    const { unmount } = render(<WindowFrame win={mkWin()} viewport={VP} active />);
+    const bar = header();
+    fireEvent.pointerDown(bar, { ...P, clientX: 500, clientY: 210 });
+    fireEvent.pointerMove(bar, { ...P, buttons: 1, clientX: 560, clientY: 240 });
+    expect(spies.moveWindow).toHaveBeenCalledWith('w1', 460, 230);
+
+    unmount();
+
+    expect(spies.moveWindow).toHaveBeenLastCalledWith('w1', 400, 200);
+  });
+
   it('a cancel with no live movement is completely inert (no store write)', () => {
     mount(mkWin({ rect: { x: 4, y: 200, w: 400, h: 300 } }));
     const bar = header();
@@ -563,6 +575,38 @@ describe('SPLIT snap-layout flyout', () => {
     fireEvent.click(splitBtn());
     expect(flyout()).toBeNull();
     expect(spies.snapToLayout).toHaveBeenCalledTimes(0);
+  });
+
+  it('traps Tab inside the open SPLIT flyout and wraps at both ends', () => {
+    mount();
+    fireEvent.click(splitBtn());
+    const buttons = Array.from(flyout()!.querySelectorAll<HTMLButtonElement>('button'));
+    expect(buttons.length).toBeGreaterThan(1);
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+
+    first.focus();
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    fireEvent.keyDown(document.activeElement ?? last, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it('consumes a trapped Tab before another document-level handler sees it', () => {
+    const competingHandler = vi.fn();
+    document.addEventListener('keydown', competingHandler);
+    mount();
+    fireEvent.click(splitBtn());
+    const first = flyout()!.querySelector<HTMLButtonElement>('button')!;
+    first.focus();
+
+    try {
+      fireEvent.keyDown(first, { key: 'Tab' });
+      expect(competingHandler).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', competingHandler);
+    }
   });
 
   it('Escape dismisses the flyout and hands focus back to the trigger', () => {

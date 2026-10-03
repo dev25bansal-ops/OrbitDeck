@@ -49,7 +49,11 @@ export interface SeatMember {
 
 /** Who sits at one console seat. */
 export interface SeatOccupant {
-  /** Display label (displayName, else operatorId). */
+  /** Stable member key for the seat’s holder — the SAME id space
+   *  `SeatMember.operatorId` uses. This is the identity the handover machine
+   *  and findDoubleSeated key on; it is never a display string. */
+  operatorId: string;
+  /** Display label (displayName, else operatorId) — presentation only. */
   occupant: string;
   /** True when this seat is occupied by the local console. */
   isMe: boolean;
@@ -76,9 +80,24 @@ export function occupantLabel(m: Pick<SeatMember, 'operatorId' | 'displayName'>)
   return name && name.length > 0 ? name : m.operatorId;
 }
 
-/** Up-to-two-letter initials for a display label ("Jane Doe" → "JD"). */
+/**
+ * Up-to-two-letter initials for a display label ("Jane Doe" → "JD").
+ *
+ * Lowercase nobiliary particles ("van", "de", "la", …) carry no initial, so
+ * they are skipped when choosing the given and surname words: a surname-only
+ * label like "van der Berg" badges "BE" (Berg), not "VB". If every word IS a
+ * particle the label is used verbatim (nothing is discarded). When only one
+ * meaningful word survives, the single-word rule applies (first two letters
+ * — "INSTRUCTOR" → "IN").
+ */
+const NAME_PARTICLES: ReadonlySet<string> = new Set([
+  'van', 'von', 'de', 'del', 'der', 'di', 'da', 'la', 'le', 'den', 'ten', 'ter',
+]);
+
 export function initialsOf(label: string): string {
-  const words = label.trim().split(/[\s·\-_/]+/).filter((w) => w.length > 0);
+  const all = label.trim().split(/[\s·\-_/]+/).filter((w) => w.length > 0);
+  const meaningful = all.filter((w) => !NAME_PARTICLES.has(w.toLowerCase()));
+  const words = meaningful.length > 0 ? meaningful : all;
   if (words.length === 0) return '';
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return (words[0][0] + words[words.length - 1][0]).toUpperCase();
@@ -109,6 +128,7 @@ export function deriveOccupancy(
     if (i === -1) return false;
     openSeats.splice(i, 1);
     seats[at] = {
+      operatorId: m.operatorId,
       occupant: occupantLabel(m),
       isMe: myOperatorId !== null && m.operatorId === myOperatorId,
     };
@@ -140,6 +160,7 @@ export function deriveOccupancy(
       continue;
     }
     seats[next] = {
+      operatorId: m.operatorId,
       occupant: occupantLabel(m),
       isMe: myOperatorId !== null && m.operatorId === myOperatorId,
     };
@@ -172,9 +193,10 @@ export function deriveOccupancy(
 // never mid-way.
 //
 // Identity note (same contract as deriveOccupancy): the machine sees
-// whatever id space it is handed. It keys seats by the SeatOccupant's
-// `occupant` label, exactly as deriveOccupancy produces it — the module does
-// not care which id space that is, only that it is stable per operator.
+// whatever id space it is handed and keys seats by the SeatOccupant’s
+// `operatorId` — the stable member key deriveOccupancy already carries.
+// The `occupant` label is PRESENTATION ONLY: two DIFFERENT operators can
+// legitimately share one ("Guest"), so identity never keys off it.
 
 /** One armed handover: the seat the operator leaves, the seat they take,
  *  and the PRE-swap seating snapshot captured at begin time — the
@@ -255,7 +277,7 @@ export function swapSeats(
   fromSeat: ConsolePositionId,
   toSeat: ConsolePositionId,
 ): SeatOccupancy {
-  if (!(fromSeat in before) || !(toSeat in before)) return before;
+  if (!isSeatId(fromSeat) || !isSeatId(toSeat)) return before;
   if (before[fromSeat] === before[toSeat]) return before;
   const after: SeatOccupancy = { ...before };
   after[toSeat] = before[fromSeat];
@@ -279,10 +301,12 @@ export function completeHandover(state: HandoverState): HandoverCompletion | nul
 }
 
 /**
- * Audit the double-seating invariant: occupant labels that appear in MORE
- * than one seat, sorted. A healthy occupancy (and every swapSeats output,
- * since the swap only permutes) returns []. Identity space = the occupant
- * labels, matching the module's stable-id contract.
+ * Audit the double-seating invariant: operator ids that appear in MORE than
+ * one seat, sorted. A healthy occupancy (and every swapSeats output, since
+ * the swap only permutes) returns []. Identity space = the stable
+ * `operatorId`, NOT the `occupant` display label: two DIFFERENT operators can
+ * share a label ("Guest", or a role stub like "TRAINEE"), and keying the
+ * audit on it reported a healthy room as double-seated.
  */
 export function findDoubleSeated(seats: SeatOccupancy): string[] {
   const seen = new Set<string>();
@@ -290,9 +314,9 @@ export function findDoubleSeated(seats: SeatOccupancy): string[] {
   for (const seat of SEAT_ORDER) {
     const occ = seats[seat];
     if (occ === null || occ === undefined) continue;
-    const label = occ.occupant;
-    if (seen.has(label)) doubled.add(label);
-    else seen.add(label);
+    const id = occ.operatorId;
+    if (seen.has(id)) doubled.add(id);
+    else seen.add(id);
   }
   return [...doubled].sort();
 }

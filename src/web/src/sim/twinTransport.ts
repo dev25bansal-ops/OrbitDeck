@@ -28,8 +28,8 @@
  *     snapshot push, so outcomes are visible within one tick (≤100 ms).
  */
 
-import type { SatelliteState, AlarmItem, SpacecraftModel } from '../types/satellite';
-import { SatelliteDigitalTwin } from './physicsEngine';
+import type { SatelliteState, AlarmItem, SpacecraftModel, InjectParams } from '../types/satellite';
+import { SatelliteDigitalTwin, type TwinCheckpoint } from './physicsEngine';
 import type { PhysicsWorkerRequest, PhysicsWorkerResponse } from './physics.worker';
 
 export interface CommandResult {
@@ -47,10 +47,113 @@ const WORKER_BOOT_GRACE_MS = 8000;
 const WORKER_LIVENESS_TIMEOUT_MS = 3000;
 
 type Mutation =
-  | { kind: 'injectFault'; fault: string; intensity: number }
+  | { kind: 'injectFault'; fault: string; intensity: number; params: InjectParams }
   | { kind: 'clearAllFaults' }
   | { kind: 'acknowledgeAlarm'; id: string }
   | { kind: 'setSpacecraftModel'; model: SpacecraftModel };
+
+/** Serializable restore payload plus the epoch needed to seed a fresh twin. */
+export type TwinCheckpointSeed = {
+  checkpoint: TwinCheckpoint;
+  missionStartMs: number;
+  alarms: AlarmItem[];
+};
+
+/** Seed payload type used by transport implementations. */
+export type TwinCheckpointSeedPayload = TwinCheckpointSeed;
+
+/** The last observed transport frame, optionally carrying engine checkpoint data. */
+export interface TwinSnapshot {
+  state: SatelliteState;
+  alarms: AlarmItem[];
+  missionStartMs: number;
+  wallMs: number;
+  checkpoint?: TwinCheckpoint;
+}
+
+/**
+ * Build a transport-neutral checkpoint seed from the last observed snapshot.
+ * The state clone is intentionally detached from the producer so worker
+ * messages, store history, and later ticks cannot mutate the failover seed.
+ * Engine-private checkpoint fields are preserved when the caller supplies an
+ * engine-exported checkpoint; otherwise the visible telemetry frame is the
+ * complete payload available at this boundary.
+ */
+export function TwinCheckpointSeed(
+  snapshot: TwinSnapshot,
+): TwinCheckpointSeedPayload {
+  const sourceCheckpoint = snapshot.checkpoint;
+  return {
+    checkpoint: {
+      state: structuredClone(snapshot.state),
+      activeFaults: sourceCheckpoint ? structuredClone(sourceCheckpoint.activeFaults) : [],
+      alarmSequenceId: sourceCheckpoint?.alarmSequenceId ?? 0,
+      staleHealthPenalty: sourceCheckpoint?.staleHealthPenalty ?? 0,
+      loadSheddingActive: sourceCheckpoint?.loadSheddingActive ?? false,
+      propulsionPurgeReliefBar: sourceCheckpoint?.propulsionPurgeReliefBar ?? 0,
+      rw2CurrentWarningFrames: sourceCheckpoint?.rw2CurrentWarningFrames ?? 0,
+      // DETERMINISM-1: the noise cursor must cross the transport boundary too,
+      // or a failover twin resumes the random stream at tick 0 and diverges
+      // from the recording it was seeded from.
+      tickIndex: sourceCheckpoint?.tickIndex ?? 0,
+    },
+    missionStartMs: snapshot.missionStartMs,
+    alarms: structuredClone(snapshot.alarms),
+  };
+}
+
+/** Descriptive alias for callers that prefer a verb-shaped helper name. */
+export const buildTwinCheckpointSeed = TwinCheckpointSeed;
+
+/**
+ * K1-08 (audit 2026-09-30): collapse the failover replay against the seed it
+ * is replayed ON TOP of. The seed is the live session's state at the last
+ * observed frame, so applying the raw log re-ran mutations the seed had
+ * already absorbed — destructively, in this order:
+ *   - setSpacecraftModel rebuilds a FRESH T+0 nominal (physicsEngine.ts:221),
+ *     discarding the restored mission time, attitude and orbit;
+ *   - injectFault re-stamps startTime/startMissionTime from the CURRENT state
+ *     (physicsEngine.ts:370-375), restarting every fault ramp at phase 0 even
+ *     though the seed carries activeFaults verbatim, with the true phase.
+ * Both are idempotence failures at the transport boundary rather than physics
+ * bugs, so they are fixable here. The seed alone decides each case: a fault
+ * present in activeFaults was active when the frame was captured, so a logged
+ * (re-)injection is already reflected and is dropped; one absent from it was
+ * never injected, or was cleared afterwards, so it replays. Symmetrically, a
+ * non-empty ledger proves a logged clearAllFaults postdates the frame.
+ */
+function planFailoverReplay(
+  mutations: readonly Mutation[],
+  seed: TwinCheckpointSeedPayload | null,
+): Mutation[] {
+  if (!seed) return [...mutations];
+  // Fault types the seed already carries, at their real ramp phase.
+  const live = new Set(seed.checkpoint.activeFaults.map((f) => f.type));
+  const restoredModelId = seed.checkpoint.state.spacecraftModel.id;
+  const plan: Mutation[] = [];
+  // A model swap rebuilds state from scratch, so it must land before any fault
+  // injection it would otherwise wipe. Only the LAST swap can be the live one;
+  // earlier ones are subsumed by the seed's model, or by that last swap.
+  let model: Extract<Mutation, { kind: 'setSpacecraftModel' }> | null = null;
+  for (const m of mutations) {
+    if (m.kind === 'setSpacecraftModel') {
+      model = m;
+    } else if (m.kind === 'injectFault') {
+      if (!live.has(m.fault)) plan.push(m);
+    } else if (m.kind === 'clearAllFaults') {
+      // Replaying this also empties the alarm list (physicsEngine.ts:430),
+      // which would discard the seed's restored alarms for nothing.
+      if (live.size > 0) {
+        live.clear();
+        plan.push(m);
+      }
+    } else {
+      plan.push(m); // acknowledgeAlarm — an idempotent field set
+    }
+  }
+  if (model && model.model.id !== restoredModelId) plan.unshift(model);
+  return plan;
+}
 
 export interface TwinTransport {
   readonly mode: 'worker' | 'main';
@@ -61,12 +164,14 @@ export interface TwinTransport {
   /** Push the CURRENT twin state without advancing physics (live-restore). */
   requestSnapshot(): void;
   executeCommand(cmd: string, params?: Record<string, unknown>): Promise<CommandResult>;
-  injectFault(fault: string, intensity: number): void;
+  injectFault(fault: string, intensity: number, params?: InjectParams): void;
   clearAllFaults(): void;
   acknowledgeAlarm(id: string): void;
   setSpacecraftModel(model: SpacecraftModel): void;
   /** Test/introspection hook: resolves after every sent call has been acked. */
   flush(): Promise<void>;
+  /** Apply a pre-failover checkpoint seed before normal operation resumes. */
+  applyCheckpointSeed(seed: TwinCheckpointSeedPayload): void;
   dispose(): void;
 }
 
@@ -76,6 +181,26 @@ type SnapshotListener = (snap: {
   missionStartMs: number;
   wallMs: number;
 }) => void;
+
+/**
+ * K1-10 (audit 2026-09-30): per-listener isolation at the TRANSPORT boundary.
+ * twinStore.notify and windowManager already isolate at their own commit level
+ * (twinStore.ts:520-528), but the fan-out below sits outside both — a throw
+ * from one listener aborted the whole loop, and on the worker path escaped
+ * into WorkerClient's onmessage, taking the rest of the handler with it.
+ */
+function notifySnapshotListeners(
+  listeners: Iterable<SnapshotListener>,
+  snap: Parameters<SnapshotListener>[0],
+): void {
+  for (const l of listeners) {
+    try {
+      l(snap);
+    } catch (e) {
+      console.error('[OrbitDeck] snapshot listener failed', e);
+    }
+  }
+}
 
 // ── worker transport ───────────────────────────────────────────────────────
 
@@ -112,6 +237,8 @@ export class WorkerClient implements TwinTransport {
   private onDead: (reason: string) => void;
   private bootTimer: number | null = null;
   private livenessTimer: number | null = null;
+  private livenessArmed = false;
+  private lastSnapshot: TwinSnapshot | null = null;
   private sawFirstSnapshot = false;
 
   constructor(onDead: (reason: string) => void, trackMutation: (m: Mutation) => void) {
@@ -122,8 +249,15 @@ export class WorkerClient implements TwinTransport {
       if (this.dead) return;
       const msg = ev.data;
       if (msg.type === 'snapshot') {
+        this.lastSnapshot = {
+          state: structuredClone(msg.state),
+          alarms: structuredClone(msg.alarms),
+          missionStartMs: msg.missionStartMs,
+          wallMs: msg.wallMs,
+          checkpoint: msg.checkpoint,
+        };
         this.noteAlive();
-        for (const l of this.snapshotListeners) l(msg);
+        notifySnapshotListeners(this.snapshotListeners, msg);
       } else if (msg.type === 'result') {
         const p = this.pending.get(msg.id);
         if (p) {
@@ -165,6 +299,13 @@ export class WorkerClient implements TwinTransport {
     }, WORKER_BOOT_GRACE_MS);
   }
 
+  private armLivenessWatchdog(): void {
+    if (this.livenessTimer !== null) clearTimeout(this.livenessTimer);
+    this.livenessTimer = window.setTimeout(() => {
+      this.die(`liveness timeout (${WORKER_LIVENESS_TIMEOUT_MS}ms without a snapshot while ticking)`);
+    }, WORKER_LIVENESS_TIMEOUT_MS);
+  }
+
   private noteAlive(): void {
     if (!this.sawFirstSnapshot) {
       this.sawFirstSnapshot = true;
@@ -175,16 +316,17 @@ export class WorkerClient implements TwinTransport {
     }
     if (this.livenessTimer !== null) {
       clearTimeout(this.livenessTimer);
+      this.livenessTimer = null;
     }
-    // Re-arm the steady-state watchdog; cleared by dispose().
-    this.livenessTimer = window.setTimeout(() => {
-      this.die(`liveness timeout (${WORKER_LIVENESS_TIMEOUT_MS}ms without a snapshot while ticking)`);
-    }, WORKER_LIVENESS_TIMEOUT_MS);
+    // A paused worker intentionally produces no snapshots. Only arm this
+    // deadline while the caller has explicitly requested ticking.
+    if (this.livenessArmed) this.armLivenessWatchdog();
   }
 
   private die(reason: string): void {
     if (this.dead) return;
     this.dead = true;
+    this.livenessArmed = false;
     if (this.bootTimer !== null) clearTimeout(this.bootTimer);
     if (this.livenessTimer !== null) clearTimeout(this.livenessTimer);
     for (const [, p] of this.pending) clearTimeout(p.timer);
@@ -217,6 +359,11 @@ export class WorkerClient implements TwinTransport {
     return this.dead;
   }
 
+  /** Last worker snapshot for failover continuity, if one was observed. */
+  getLastSnapshot(): TwinSnapshot | null {
+    return this.lastSnapshot;
+  }
+
   /** Pending RPCs (method + args) for re-execution after failover. */
   drainPendingCommands() {
     const out: { id: number; method: string; args: unknown[]; resolve: (r: CommandResult) => void; reject: (e: Error) => void }[] = [];
@@ -230,15 +377,35 @@ export class WorkerClient implements TwinTransport {
 
   startTicker(): void {
     this.armBootWatchdog();
+    this.livenessArmed = true;
+    // A resumed worker may take a task turn to deliver its first snapshot;
+    // arm immediately after the initial boot grace has been satisfied.
+    if (this.sawFirstSnapshot) this.armLivenessWatchdog();
     this.post({ type: 'start' });
   }
 
   stopTicker(): void {
+    this.disarmLivenessWatchdog();
     this.post({ type: 'stop' });
+  }
+
+  /** Disarm snapshot liveness while physics is deliberately paused. */
+  disarmLivenessWatchdog(): void {
+    this.livenessArmed = false;
+    if (this.livenessTimer !== null) {
+      clearTimeout(this.livenessTimer);
+      this.livenessTimer = null;
+    }
   }
 
   requestSnapshot(): void {
     this.post({ type: 'request' });
+  }
+
+  /** Worker-side seed application is a no-op; the worker owns its live twin. */
+  applyCheckpointSeed(_seed: TwinCheckpointSeedPayload): void {
+    /* The worker cannot be rewound after death; AutoTwinTransport applies the
+     * seed to the fresh main-thread fallback before exposing it. */
   }
 
   executeCommand(cmd: string, params?: Record<string, unknown>): Promise<CommandResult> {
@@ -257,9 +424,9 @@ export class WorkerClient implements TwinTransport {
     });
   }
 
-  injectFault(fault: string, intensity: number): void {
-    this.trackMutation({ kind: 'injectFault', fault, intensity });
-    this.post({ type: 'call', id: this.nextId++, method: 'injectFault', args: [fault, intensity] });
+  injectFault(fault: string, intensity: number, params: InjectParams = {}): void {
+    this.trackMutation({ kind: 'injectFault', fault, intensity, params: { ...params } });
+    this.post({ type: 'call', id: this.nextId++, method: 'injectFault', args: [fault, intensity, params] });
   }
 
   clearAllFaults(): void {
@@ -280,6 +447,7 @@ export class WorkerClient implements TwinTransport {
   dispose(): void {
     // Disposal is cancellation, not a failure signal: never spawn a fallback.
     this.dead = true;
+    this.disarmLivenessWatchdog();
     this.rejectFlushes(new WorkerDeadError('disposed'));
     if (this.bootTimer !== null) clearTimeout(this.bootTimer);
     if (this.livenessTimer !== null) clearTimeout(this.livenessTimer);
@@ -313,6 +481,7 @@ export class MainThreadTwinTransport implements TwinTransport {
   protected twin: SatelliteDigitalTwin;
   private ticker: ReturnType<typeof setInterval> | null = null;
   private lastTickWallMs = 0;
+  private missionStartMsOverride: number | null = null;
   private listeners = new Set<SnapshotListener>();
 
   constructor(twin?: SatelliteDigitalTwin) {
@@ -374,8 +543,8 @@ export class MainThreadTwinTransport implements TwinTransport {
     return result;
   }
 
-  injectFault(fault: string, intensity: number): void {
-    this.twin.injectFault(fault, intensity);
+  injectFault(fault: string, intensity: number, params: InjectParams = {}): void {
+    this.twin.injectFault(fault, intensity, params);
     this.emit(this.twin.getStateForRender(), Date.now());
   }
 
@@ -394,11 +563,22 @@ export class MainThreadTwinTransport implements TwinTransport {
     this.emit(this.twin.getStateForRender(), Date.now());
   }
 
+  /** Apply a pure checkpoint seed to this transport's twin. */
+  applyCheckpointSeed(seed: TwinCheckpointSeedPayload): void {
+    this.twin.restoreCheckpoint(seed.checkpoint);
+    // M2 (failover parity): restoreCheckpoint clears the alarm list, and the
+    // old code never fed it back, so a failover twin had NO alarms and every
+    // `acknowledgeAlarm` afterward was a silent no-op — the panel could not be
+    // cleared for the session. The seed already carries the deep-cloned list.
+    this.twin.setAlarms(seed.alarms);
+    this.missionStartMsOverride = seed.missionStartMs;
+  }
+
   /** Apply a recorded mutation (failover replay). */
   applyMutation(m: Mutation): void {
     switch (m.kind) {
       case 'injectFault':
-        this.twin.injectFault(m.fault, m.intensity);
+        this.twin.injectFault(m.fault, m.intensity, m.params);
         break;
       case 'clearAllFaults':
         this.twin.clearAllFaults();
@@ -426,10 +606,10 @@ export class MainThreadTwinTransport implements TwinTransport {
     const msg = {
       state,
       alarms: this.twin.getAlarms(),
-      missionStartMs: this.twin.getMissionStartMs(),
+      missionStartMs: this.missionStartMsOverride ?? this.twin.getMissionStartMs(),
       wallMs,
     };
-    for (const l of this.listeners) l(msg);
+    notifySnapshotListeners(this.listeners, msg);
   }
 }
 
@@ -448,6 +628,10 @@ export class AutoTwinTransport implements TwinTransport {
   /** N3 (audit A08): count of mutations replayed at the last failover; -1
    *  while still on the worker (the live list length is reported instead). */
   private mutationsReplayed = -1;
+  /** M8: cumulative count of mutations EVICTED by MUTATIONS_CAP. When non-zero
+   *  a failover replayed only the most recent window and silently lost older
+   *  mutations — this surfaced that loss instead of hiding it. */
+  private mutationsDropped = 0;
   /** N3 (audit A08): bound the worker-window mutation log. A long-lived
    *  worker session under heavy fault drilling would otherwise grow it
    *  without limit; oldest entries fall off (same policy as the store's
@@ -457,7 +641,12 @@ export class AutoTwinTransport implements TwinTransport {
   private recordMutation = (m: Mutation): void => {
     this.mutations.push(m);
     if (this.mutations.length > AutoTwinTransport.MUTATIONS_CAP) {
-      this.mutations = this.mutations.slice(this.mutations.length - AutoTwinTransport.MUTATIONS_CAP);
+      // M8: dropping recent-window mutations is a data loss, not just a bound.
+      // Count the eviction so the failover path can report it, and reset the
+      // tally when the list is consumed so it reports per-window, not forever.
+      const excess = this.mutations.length - AutoTwinTransport.MUTATIONS_CAP;
+      this.mutationsDropped += excess;
+      this.mutations = this.mutations.slice(AutoTwinTransport.MUTATIONS_CAP);
     }
   };
   private listeners = new Set<SnapshotListener>();
@@ -482,14 +671,14 @@ export class AutoTwinTransport implements TwinTransport {
       this.impl = client;
       // Forward snapshots through to the outer listeners.
       client.onSnapshot((snap) => {
-        for (const l of this.listeners) l(snap);
+        notifySnapshotListeners(this.listeners, snap);
       });
     } else {
       this.implMode = 'main';
       const fallback = new MainThreadTwinTransport();
       this.impl = fallback;
       fallback.onSnapshot((snap) => {
-        for (const l of this.listeners) l(snap);
+        notifySnapshotListeners(this.listeners, snap);
       });
     }
   }
@@ -513,6 +702,13 @@ export class AutoTwinTransport implements TwinTransport {
     return this.mutationsReplayed >= 0 ? this.mutationsReplayed : this.mutations.length;
   }
 
+  /** M8: how many mutations were EVICTED by MUTATIONS_CAP while on the worker.
+   *  A non-zero value means a failover could not replay the full history — the
+   *  oldest mutations are gone for good and the replayed state is incomplete. */
+  get droppedMutationCount(): number {
+    return this.mutationsDropped;
+  }
+
   onSnapshot(listener: SnapshotListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -523,10 +719,13 @@ export class AutoTwinTransport implements TwinTransport {
     this.failoverReasonValue = reason;
     console.warn(`[OrbitDeck] physics worker unavailable (${reason}) — failing over to the main-thread twin.`);
     const client = this.impl as unknown as WorkerClient;
+    const lastSnapshot = client.getLastSnapshot();
     const pending = client.drainPendingCommands();
     client.dispose();
 
     const fallback = new MainThreadTwinTransport();
+    const seed = lastSnapshot ? TwinCheckpointSeed(lastSnapshot) : null;
+    if (seed) fallback.applyCheckpointSeed(seed);
     this.impl = fallback;
     this.implMode = 'main';
     // N1 (audit A08): register the snapshot forwarder BEFORE the replay
@@ -536,11 +735,11 @@ export class AutoTwinTransport implements TwinTransport {
     // dropped — the replay window's state changes never reached consumers.
     // Registering first keeps them in the stream.
     fallback.onSnapshot((snap) => {
-      for (const l of this.listeners) l(snap);
+      notifySnapshotListeners(this.listeners, snap);
     });
     // Replay the mutation history recorded by the dead worker's client, then
     // re-run commands that were awaiting a result (best effort).
-    for (const m of this.mutations) fallback.applyMutation(m);
+    for (const m of planFailoverReplay(this.mutations, seed)) fallback.applyMutation(m);
     // N3 (audit A08): the replay list is single-use — record the replayed
     // count for introspection, then release the array (bounded memory; the
     // fallback twin is the live source from here on).
@@ -570,12 +769,16 @@ export class AutoTwinTransport implements TwinTransport {
     this.impl.requestSnapshot();
   }
 
+  applyCheckpointSeed(seed: TwinCheckpointSeedPayload): void {
+    this.impl.applyCheckpointSeed(seed);
+  }
+
   executeCommand(cmd: string, params?: Record<string, unknown>): Promise<CommandResult> {
     return this.impl.executeCommand(cmd, params);
   }
 
-  injectFault(fault: string, intensity: number): void {
-    this.impl.injectFault(fault, intensity);
+  injectFault(fault: string, intensity: number, params: InjectParams = {}): void {
+    this.impl.injectFault(fault, intensity, params);
   }
 
   clearAllFaults(): void {

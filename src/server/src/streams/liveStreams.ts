@@ -10,7 +10,12 @@
 
 // SRV-L1 fix: the X-ray flux classifier used to be duplicated here; import the
 // canonical pure implementation from spaceWeatherParser instead.
-import { classifyXray } from './spaceWeatherParser.js';
+//
+// K6R-25: the Kp parsers were NOT single-sourced — pollKp re-implemented the
+// Kp rule inline and did it more leniently than toKpNumber (it accepted
+// out-of-range readings and coerced unparseable cells to 0). It now calls
+// the shared parsers, so the declared dependency actually does the work.
+import { classifyXray, parseKpLatest, parseKpRows } from './spaceWeatherParser.js';
 import pino from 'pino';
 
 // Architecture pass: poll lines used to go through console.log/warn, bypassing
@@ -27,7 +32,7 @@ const EXTERNAL = {
   f107: 'https://services.swpc.noaa.gov/json/f107_cm_flux.json',
 };
 
-interface Cached<T> { data: T | null; ts: number; lastError: string | null }
+interface Cached<T> { data: T | null; ts: number; lastError: StreamErrorKind | null }
 
 const cache: {
   kp: Cached<{ kp: number; timestamp: string }[]>;
@@ -42,6 +47,38 @@ const cache: {
   f107: { data: null, ts: 0, lastError: null },
   tles: { data: null, ts: 0, lastError: null },
 };
+
+// ---------------------------------------------------------------- error codes
+// K6R-28: /api/streams/health is registered with no auth guard (server.ts), so
+// whatever this module stores in `lastError` is served to the public. Raw upstream
+// messages carry URLs, DNS and TLS detail, so the cache holds a bounded kind and
+// the raw value is written to the server log only (log.warn({ err: e })).
+export type StreamErrorKind = 'timeout' | 'http' | 'network' | 'parse' | 'unknown';
+
+/** Map any thrown value onto the bounded StreamErrorKind union. */
+export function classifyStreamError(e: unknown): StreamErrorKind {
+  if (e instanceof Error && (e.name === 'AbortError' || e.name === 'TimeoutError')) return 'timeout';
+  if (e instanceof SyntaxError) return 'parse';
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/^HTTP \d{3}$/.test(msg)) return 'http';
+  if (/fetch failed|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENETUNREACH|socket hang up|network/i.test(msg)) return 'network';
+  return 'unknown';
+}
+
+/** Strict finite-number coercion: anything else is ABSENT data, never a default. */
+function finiteNumberOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+// One table of per-feed freshness windows, shared by getStreamHealth() and
+// getStreamData() so the served snapshot and /health can never disagree.
+const FRESH_WINDOWS_MS = {
+  kp: 10 * 60_000,
+  xray: 10 * 60_000,
+  solarWind: 10 * 60_000,
+  f107: 2 * 3600_000,
+  tles: 6 * 3600_000,
+} as const;
 
 // Fleet NORAD IDs — real satellites tracked via CelesTrak
 const FLEET_TLE_GROUPS = [
@@ -79,17 +116,19 @@ async function fetchText(url: string, timeoutMs = 5000): Promise<string | null> 
 
 async function pollKp(): Promise<void> {
   try {
-    const raw = await fetchJson<Array<{ time_tag?: string; Kp?: string | number; kp?: string | number }>>(EXTERNAL.kp);
-    if (Array.isArray(raw) && raw.length > 1) {
-      const rows = raw.slice(1).map(r => ({
-        kp: typeof r.Kp === 'number' ? r.Kp : parseFloat(String(r.Kp ?? r.kp ?? '0')) || 0,
-        timestamp: r.time_tag || new Date().toISOString(),
-      })).filter(r => r.kp >= 0);
+    // K6R-25: parseKpRows applies the SAME toKpNumber gate as the
+    // /api/spaceweather route (0..9, finite, non-empty) and DROPS rows that
+    // fail it. The old inline rule defaulted every unparseable cell to 0 and
+    // admitted values like 42, so a malformed upstream payload reached the
+    // console as a plausible-looking reading.
+    const raw = await fetchJson<unknown>(EXTERNAL.kp);
+    const rows = parseKpRows(raw);
+    if (rows.length > 0) {
       cache.kp = { data: rows, ts: Date.now(), lastError: null };
-      log.info(`[stream] Kp updated: latest ${rows[rows.length - 1]?.kp}`);
+      log.info(`[stream] Kp updated: latest ${parseKpLatest(raw) ?? rows[rows.length - 1].kp}`);
     }
   } catch (e) {
-    cache.kp.lastError = String(e);
+    cache.kp.lastError = classifyStreamError(e);
     log.warn({ err: e }, '[stream] Kp poll failed');
   }
 }
@@ -101,19 +140,34 @@ async function pollXray(): Promise<void> {
     if (!text) throw new Error('empty response');
     const raw = JSON.parse(text) as Array<{ time_tag?: string; flux?: number; observed_flux?: number }>;
     if (Array.isArray(raw) && raw.length > 0) {
-      const rows = raw.slice(-360).map(r => {
-        const val = (typeof r.flux === 'number' ? r.flux : r.observed_flux) ?? 1e-7;
-        return {
-          fluxClass: classifyXray(val),
-          fluxMagnitude: val,
-          timestamp: r.time_tag || new Date().toISOString(),
-        };
-      });
-      cache.xray = { data: rows, ts: Date.now(), lastError: null };
-      log.info(`[stream] Xray updated: latest ${rows[rows.length - 1]?.fluxClass}-class`);
+      // NEW-XRAY-1: the old expression ended in `?? 1e-7`, and 1e-7 is EXACTLY
+      // the classifyXray B-class boundary — so a row whose flux was missing or
+      // non-numeric was cached as a real "quiet B" measurement that no downstream
+      // consumer could distinguish from a true reading. Over slice(-360) a single
+      // malformed response fabricated up to 360 such samples.
+      // Same defect class as K6R-26 (pollF107, below) and K6R-23 (parseXrayLatest
+      // in spaceWeatherParser.ts): unusable samples are DROPPED rather than
+      // defaulted, and an emptied window leaves the previous cache untouched
+      // instead of being filled with invented flux.
+      const rows = raw
+        .slice(-360)
+        .map((r) => ({
+          flux: finiteNumberOrNull(typeof r.flux === 'number' ? r.flux : r.observed_flux),
+          timestamp: r.time_tag,
+        }))
+        .filter((r): r is { flux: number; timestamp: string | undefined } => r.flux !== null)
+        .map((r) => ({
+          fluxClass: classifyXray(r.flux),
+          fluxMagnitude: r.flux,
+          timestamp: r.timestamp || new Date().toISOString(),
+        }));
+      if (rows.length > 0) {
+        cache.xray = { data: rows, ts: Date.now(), lastError: null };
+        log.info(`[stream] Xray updated: latest ${rows[rows.length - 1]?.fluxClass}-class`);
+      }
     }
   } catch (e) {
-    cache.xray.lastError = String(e);
+    cache.xray.lastError = classifyStreamError(e);
     log.warn({ err: e }, '[stream] Xray poll failed');
   }
 }
@@ -133,7 +187,7 @@ async function pollSolarWind(): Promise<void> {
       log.info(`[stream] SolarWind updated: latest speed ${rows[rows.length - 1]?.speed} km/s`);
     }
   } catch (e) {
-    cache.solarWind.lastError = String(e);
+    cache.solarWind.lastError = classifyStreamError(e);
     log.warn({ err: e }, '[stream] SolarWind poll failed');
   }
 }
@@ -142,15 +196,26 @@ async function pollF107(): Promise<void> {
   try {
     const raw = await fetchJson<Array<{ time_tag?: string; flux?: number; observed_flux?: number }>>(EXTERNAL.f107);
     if (Array.isArray(raw) && raw.length > 0) {
-      const rows = raw.slice(-90).map(r => ({
-        flux: (typeof r.flux === 'number' ? r.flux : r.observed_flux) ?? 142.5,
-        timestamp: r.time_tag || new Date().toISOString(),
-      }));
-      cache.f107 = { data: rows, ts: Date.now(), lastError: null };
-      log.info(`[stream] F10.7 updated: latest ${rows[rows.length - 1]?.flux} sfu`);
+      // K6R-26: this substituted 142.5 sfu (a plausible quiet-day F10.7) whenever
+      // neither `flux` nor `observed_flux` was a number, so an unparseable or
+      // "n/a" upstream cell reached the console indistinguishable from a real
+      // measurement. Unusable samples are now DROPPED; if that empties the window
+      // the previous cache is left untouched rather than filled with invented flux.
+      const rows = raw
+        .slice(-90)
+        .map(r => ({
+          flux: finiteNumberOrNull(typeof r.flux === 'number' ? r.flux : r.observed_flux),
+          timestamp: r.time_tag,
+        }))
+        .filter((r): r is { flux: number; timestamp: string | undefined } => r.flux !== null)
+        .map(r => ({ flux: r.flux, timestamp: r.timestamp || new Date().toISOString() }));
+      if (rows.length > 0) {
+        cache.f107 = { data: rows, ts: Date.now(), lastError: null };
+        log.info(`[stream] F10.7 updated: latest ${rows[rows.length - 1]?.flux} sfu`);
+      }
     }
   } catch (e) {
-    cache.f107.lastError = String(e);
+    cache.f107.lastError = classifyStreamError(e);
     log.warn({ err: e }, '[stream] F10.7 poll failed');
   }
 }
@@ -194,32 +259,51 @@ export function startStreamPolling(): void {
   pollKp(); pollXray(); pollSolarWind(); pollF107(); pollTles();
 
   // Cadences: NOAA updates ~1-5 min; TLEs 2x daily but poll 2h for freshness
-  setInterval(pollKp, 60_000);
-  setInterval(pollXray, 60_000);
-  setInterval(pollSolarWind, 60_000);
-  setInterval(pollF107, 30 * 60_000);
-  setInterval(pollTles, 2 * 3600_000);
+  // K6R-29: unref-ed like every interval in server.ts. Without this the five
+  // pollers are the only live handles holding the event loop open, so a script
+  // or test that imports this module can never exit on its own.
+  setInterval(pollKp, 60_000).unref();
+  setInterval(pollXray, 60_000).unref();
+  setInterval(pollSolarWind, 60_000).unref();
+  setInterval(pollF107, 30 * 60_000).unref();
+  setInterval(pollTles, 2 * 3600_000).unref();
+}
+
+/**
+ * Attach a feed own freshness verdict to a snapshot body.
+ *
+ * K6R-27: getStreamData() returned whatever was cached with no age at all, so a feed
+ * that had been failing for an hour was indistinguishable from a live one. The window
+ * table is shared with getStreamHealth() so the served snapshot and
+ * /api/streams/health can never disagree about what is fresh.
+ */
+function withFreshness<K extends keyof typeof FRESH_WINDOWS_MS>(
+  key: K,
+  body: Record<string, unknown>,
+): Record<string, unknown> & { ageMs: number; stale: boolean } {
+  const ageMs = Math.max(0, Date.now() - cache[key].ts);
+  return { ...body, ageMs, stale: ageMs >= FRESH_WINDOWS_MS[key] };
 }
 
 export function getStreamData() {
   return {
-    kp: cache.kp.data ? { latest: cache.kp.data[cache.kp.data.length - 1], history: cache.kp.data.slice(-48), fetchedAt: new Date(cache.kp.ts).toISOString() } : null,
-    xray: cache.xray.data ? { latest: cache.xray.data[cache.xray.data.length - 1], history: cache.xray.data.slice(-180), fetchedAt: new Date(cache.xray.ts).toISOString() } : null,
-    solarWind: cache.solarWind.data ? { latest: cache.solarWind.data[cache.solarWind.data.length - 1], history: cache.solarWind.data.slice(-60), fetchedAt: new Date(cache.solarWind.ts).toISOString() } : null,
-    f107: cache.f107.data ? { latest: cache.f107.data[cache.f107.data.length - 1], history: cache.f107.data.slice(-30), fetchedAt: new Date(cache.f107.ts).toISOString() } : null,
-    tles: cache.tles.data ? { satellites: cache.tles.data, fetchedAt: new Date(cache.tles.ts).toISOString() } : null,
+    kp: cache.kp.data ? withFreshness('kp', { latest: cache.kp.data[cache.kp.data.length - 1], history: cache.kp.data.slice(-48), fetchedAt: new Date(cache.kp.ts).toISOString() }) : null,
+    xray: cache.xray.data ? withFreshness('xray', { latest: cache.xray.data[cache.xray.data.length - 1], history: cache.xray.data.slice(-180), fetchedAt: new Date(cache.xray.ts).toISOString() }) : null,
+    solarWind: cache.solarWind.data ? withFreshness('solarWind', { latest: cache.solarWind.data[cache.solarWind.data.length - 1], history: cache.solarWind.data.slice(-60), fetchedAt: new Date(cache.solarWind.ts).toISOString() }) : null,
+    f107: cache.f107.data ? withFreshness('f107', { latest: cache.f107.data[cache.f107.data.length - 1], history: cache.f107.data.slice(-30), fetchedAt: new Date(cache.f107.ts).toISOString() }) : null,
+    tles: cache.tles.data ? withFreshness('tles', { satellites: cache.tles.data, fetchedAt: new Date(cache.tles.ts).toISOString() }) : null,
   };
 }
 
 export function getStreamHealth() {
   const now = Date.now();
-  const fresh = (ts: number, maxAgeMs: number) => (now - ts) < maxAgeMs;
+  const fresh = (ts: number, key: keyof typeof FRESH_WINDOWS_MS) => (now - ts) < FRESH_WINDOWS_MS[key];
   const h = {
-    kp: { fresh: fresh(cache.kp.ts, 10 * 60_000), error: cache.kp.lastError },
-    xray: { fresh: fresh(cache.xray.ts, 10 * 60_000), error: cache.xray.lastError },
-    solarWind: { fresh: fresh(cache.solarWind.ts, 10 * 60_000), error: cache.solarWind.lastError },
-    f107: { fresh: fresh(cache.f107.ts, 2 * 3600_000), error: cache.f107.lastError },
-    tles: { fresh: fresh(cache.tles.ts, 6 * 3600_000), error: cache.tles.lastError },
+    kp: { fresh: fresh(cache.kp.ts, 'kp'), error: cache.kp.lastError },
+    xray: { fresh: fresh(cache.xray.ts, 'xray'), error: cache.xray.lastError },
+    solarWind: { fresh: fresh(cache.solarWind.ts, 'solarWind'), error: cache.solarWind.lastError },
+    f107: { fresh: fresh(cache.f107.ts, 'f107'), error: cache.f107.lastError },
+    tles: { fresh: fresh(cache.tles.ts, 'tles'), error: cache.tles.lastError },
   };
   // P-08 fix: precompute anyFresh once per call. Object.values is cheap
   // but on a hot path the per-call allocation added up.

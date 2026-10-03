@@ -1,4 +1,4 @@
-import { FDIRScenario } from '../types/satellite';
+import { FDIRScenario, InjectParams } from '../types/satellite';
 // ENH-10: the fault vocabulary single-sources from src/shared — the server's
 // InjectAnomalySchema zod enum and the physicsEngine's supported set import the
 // same constants, so a drift between sides is now a compile error.
@@ -50,8 +50,140 @@ function sanitizeIntensity(raw: unknown): number {
 }
 
 /** Intensity for an injection, taken from compiled injectParams (default 1.0, clamped). */
-export function resolveInjectIntensity(injectParams?: Record<string, number>): number {
+export function resolveInjectIntensity(injectParams?: InjectParams): number {
   return sanitizeIntensity(injectParams?.intensity);
+}
+
+/**
+ * K2-04: the per-fault parameter contract - the ONLY inject.parameters keys each
+ * supported fault may carry across the scenario/physics boundary.
+ *
+ * Before this table existed, normalizeInjectParams copied every finite leaf value an
+ * authored pack declared, so `inject.parameters: { tracked_stars_drop_to: 1 }` reached
+ * the RW arm of the twin just as happily as it reached the star-tracker arm: the pack
+ * looked like it was configuring the fault and silently was not.
+ *
+ * Each list is the union of the keys the shipped scenario packs declare for that fault
+ * (src/web/src/scenarios/library/, plus every .yaml at any depth under src/scenarios/)
+ * plus the keys the ScenarioAuthoringModal offers. Anything not listed is dropped by
+ * normalizeInjectParams and reported by unknownFaultParameterKeys, which loader.ts
+ * turns into a per-pack load-time rejection.
+ *
+ * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
+ * 2026-10-02. The twin DOES take a params argument: :390 declares
+ * `injectFault(faultType, intensity = 1.0, params: InjectParams = {})` and :394-400
+ * stores a copy on the active fault, which the arms read as `fault.params.<key>`.
+ * 4 of the 17 keys below are read today, each at the line cited:
+ *   friction_rate_per_sec          -> physicsEngine.ts:946
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1019
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1039
+ *   terminal_pressure_bar          -> physicsEngine.ts:1040
+ * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
+ * twin, and no arm reads them, so a pack that configures one looks configured and is
+ * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
+ * thermal_coupling_c_per_amp, noise_variance_rpm, current_ripple_amps. BATTERY (reads
+ * no params key at all): internal_short_resistance_ohm,
+ * exothermic_heating_rate_c_per_sec, terminal_temperature_c,
+ * voltage_decay_rate_v_per_sec. STAR_TRACKER: corrupted_pattern_matching,
+ * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:947`
+ * hardcodes `Math.min(0.085, 0.011 + ...)` - the same numbers the shipped pack
+ * declares for friction_coeff_initial/friction_coeff_terminal - so that pack agrees
+ * with the twin by coincidence of value, not by being read. This is NEW-FRICT-1 from
+ * this side (the authored 0.085 terminal friction is inert); it is not a licence to
+ * delete the key. Making the twin consume the other 13 is owned by another folder,
+ * and shrinking this table to the 4 live keys is NOT a doc fix - it also gates the
+ * server-side validator and every shipped pack, so a reduction is a product decision.
+ * Behaviour is pinned by tests/unit/faultRouting.test.ts; this partition and these
+ * four citations are pinned by src/scenarios/faultRouting.test.ts.
+ *
+ * If src/shared/faultNames.ts is ever given the same table, this one must be deleted in
+ * favour of the shared export rather than kept in sync by hand.
+ */
+export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, readonly string[]>> = {
+  RW2_BEARING_DEGRADATION: [
+    'friction_coeff_initial',
+    'friction_rate_per_sec',
+    'friction_coeff_terminal',
+    'motor_torque_constant_kt',
+    'thermal_coupling_c_per_amp',
+    'noise_variance_rpm',
+    'current_ripple_amps',
+  ],
+  BATTERY_CELL2_THERMAL_RUNAWAY: [
+    'internal_short_resistance_ohm',
+    'exothermic_heating_rate_c_per_sec',
+    'terminal_temperature_c',
+    'voltage_decay_rate_v_per_sec',
+  ],
+  STAR_TRACKER_LOCK_LOSS: [
+    'corrupted_pattern_matching',
+    'tracked_stars_drop_to',
+    'quaternion_noise_sigma',
+  ],
+  PROPULSION_OVERPRESSURE: [
+    'pressure_ramp_rate_bar_per_sec',
+    'terminal_pressure_bar',
+    'burst_threshold_bar',
+  ],
+};
+
+/**
+ * Keys that are NOT per-fault parameters and always pass the allow-list: `intensity` is
+ * a first-class field of the inject block (read by resolveInjectIntensity and carried on
+ * every compiled scenario), not a fault-arm parameter.
+ */
+const ALWAYS_ALLOWED_INJECT_PARAM_KEYS: ReadonlySet<string> = new Set(['intensity']);
+
+/**
+ * K2-04: parameter keys the resolved fault does not declare, sorted for stable
+ * diagnostics. Returns [] when no fault resolves - an unresolved fault has no contract,
+ * so nothing is claimed to be wrong about its parameters.
+ */
+export function unknownFaultParameterKeys(
+  faultType: unknown,
+  injectParams?: Record<string, unknown> | null,
+): string[] {
+  const fault = normalizeFaultType(faultType);
+  if (!fault) return [];
+  const allowed = new Set<string>(SUPPORTED_FAULT_PARAMETERS[fault]);
+  return Object.keys(injectParams ?? {})
+    .filter((key) => !allowed.has(key) && !ALWAYS_ALLOWED_INJECT_PARAM_KEYS.has(key))
+    .sort();
+}
+
+/**
+ * Copy finite numeric injection parameters across the scenario/physics boundary.
+ * The returned record is fresh so a later consumer cannot mutate the authored
+ * scenario by changing its fault-routing result.
+ *
+ * K2-04: when `faultType` resolves to a supported fault, only the keys that fault
+ * declares survive (SUPPORTED_FAULT_PARAMETERS, plus the always-allowed `intensity`),
+ * so an undeclared key can never reach the twin unvalidated. Omit `faultType` (or pass
+ * an unsupported one) to keep the legacy pass-through used by callers that route
+ * faults outside the scenario library - campaignOrchestrator.firePendingInject, which
+ * is not bound to the per-fault contract.
+ */
+export function normalizeInjectParams(
+  injectParams?: Record<string, unknown> | null,
+  faultType?: SupportedFaultType | string | null,
+): InjectParams {
+  // K2-04: bind the copy to the per-fault contract. With no resolvable fault the
+  // legacy pass-through is preserved (see the doc comment above).
+  const fault = faultType === undefined ? null : normalizeFaultType(faultType);
+  const allowed = fault ? new Set<string>(SUPPORTED_FAULT_PARAMETERS[fault]) : null;
+  const isAllowed = (key: string): boolean =>
+    allowed === null || allowed.has(key) || ALWAYS_ALLOWED_INJECT_PARAM_KEYS.has(key);
+  const normalized: InjectParams = {};
+  for (const [key, value] of Object.entries(injectParams ?? {})) {
+    if (!isAllowed(key)) continue;
+    if (typeof value === 'boolean') {
+      normalized[key] = value;
+      continue;
+    }
+    const numericValue = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+    if (Number.isFinite(numericValue)) normalized[key] = numericValue;
+  }
+  return normalized;
 }
 
 /** Result of compiling a YAML `inject` block (ScenarioAuthoringModal compile path). */
@@ -64,8 +196,8 @@ export interface CompiledInject {
   onsetTimeS: number;
   /** inject.intensity ?? inject.parameters.intensity, sanitized (default 1.0, clamped). */
   intensity: number;
-  /** Finite numeric leaf values of inject.parameters (non-numeric entries dropped). */
-  numericParams: Record<string, number>;
+  /** Finite numeric and boolean leaf values of inject.parameters. */
+  numericParams: InjectParams;
 }
 
 export function compileInjectBlock(raw: unknown): CompiledInject {
@@ -79,13 +211,11 @@ export function compileInjectBlock(raw: unknown): CompiledInject {
       ? (rawParams as Record<string, unknown>)
       : {};
 
-  const numericParams: Record<string, number> = {};
-  for (const [key, value] of Object.entries(parameters)) {
-    const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
-    if (Number.isFinite(n)) numericParams[key] = n;
-  }
-
   const faultType = normalizeFaultType(inject.fault_type) ?? undefined;
+  // K2-04: the alias has to resolve BEFORE the parameters are normalized, because
+  // the resolved fault is what decides which keys may cross into the twin. An
+  // unresolved fault keeps the legacy pass-through.
+  const numericParams = normalizeInjectParams(parameters, faultType);
   const declaredFaultType =
     !faultType && typeof inject.fault_type === 'string' && inject.fault_type.trim() !== ''
       ? inject.fault_type
@@ -109,6 +239,8 @@ export function compileInjectBlock(raw: unknown): CompiledInject {
 export interface ScenarioFaultResolution {
   /** Always safe to pass straight to twin.injectFault(). */
   fault: SupportedFaultType;
+  /** Finite numeric and boolean parameters from the authored inject block (fresh copy). */
+  injectParams: InjectParams;
   /** Intensity for the injection (authored injectParams.intensity when honored, else 1.0). */
   intensity: number;
   /** True when the scenario's authored faultType was honored. */
@@ -130,14 +262,19 @@ export function resolveScenarioFault(
   if (authored) {
     return {
       fault: authored,
+      injectParams: normalizeInjectParams(sc.injectParams, authored),
       intensity: resolveInjectIntensity(sc.injectParams),
       usedAuthoredFault: true,
     };
   }
   const declared =
     typeof sc.faultType === 'string' && sc.faultType.trim() !== '' ? sc.faultType : undefined;
+  // K2-04: the library/fallback fault still gates the parameter copy. Declaring an
+  // unsupported fault type is not a licence to pass arbitrary keys through.
+  const fault = LIBRARY_SCENARIO_FAULTS[sc.id] ?? DEFAULT_FALLBACK_FAULT;
   return {
-    fault: LIBRARY_SCENARIO_FAULTS[sc.id] ?? DEFAULT_FALLBACK_FAULT,
+    fault,
+    injectParams: normalizeInjectParams(sc.injectParams, fault),
     intensity: 1.0,
     usedAuthoredFault: false,
     ...(declared ? { declaredFaultType: declared } : {}),

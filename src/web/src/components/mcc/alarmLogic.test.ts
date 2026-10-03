@@ -16,9 +16,13 @@ import {
   missionEpochFor,
   nextAckTarget,
   severityClass,
+  severityLabel,
+  severityOf,
   severityRank,
   sortForDisplay,
   tPlusSeconds,
+  UNKNOWN_SEVERITY,
+  UNKNOWN_SEVERITY_RANK,
 } from './alarmLogic';
 
 const BASE = 1_700_000_000_000; // fixed epoch — tests must not depend on wall clock
@@ -52,6 +56,60 @@ describe('severity helpers', () => {
     expect(lampStateFor(0, 0)).toBe('OFF');
     expect(lampStateFor(2, 1)).toBe('FLASH');
     expect(lampStateFor(2, 0)).toBe('STEADY');
+  });
+});
+
+/**
+ * K3-14: severityRank defaulted to 0 while severityClass defaulted to
+ * 'critical'. An out-of-union severity therefore lit the red CRITICAL lamp but
+ * sorted LAST in ackOrder and could never become highestSeverity, so the board
+ * flashed red with nothing in the ACK queue and no severity readout.
+ */
+describe('out-of-union severity (K3-14)', () => {
+  const UNKNOWN = 'catastrophic' as unknown as AlarmItem['severity'];
+
+  it('severityRank ranks an unknown severity at or above every known class', () => {
+    // Unknown ties with 'emergency' (the top known class) rather than dropping
+    // below 'warning'. The pre-fix rank of 0 was the defect: it sorted last.
+    expect(severityRank(UNKNOWN)).toBe(UNKNOWN_SEVERITY_RANK);
+    expect(severityRank(UNKNOWN)).toBeGreaterThan(severityRank('warning'));
+    expect(severityRank(UNKNOWN)).toBeGreaterThan(severityRank('critical'));
+  });
+
+  it('rank and class agree: unknown is red AND ranks top', () => {
+    expect(severityClass(UNKNOWN)).toBe('critical');
+    // The pair that disagreed: class says critical, so rank must not be lowest.
+    if (severityClass(UNKNOWN) === 'critical') {
+      expect(severityRank(UNKNOWN)).toBeGreaterThan(severityRank('warning'));
+    }
+  });
+
+  it('an unknown-severity alarm becomes highestSeverity, not a null readout', () => {
+    const p = computePanelState([
+      makeAlarm({ severity: 'warning' }),
+      makeAlarm({ severity: UNKNOWN }),
+    ]);
+    expect(p.highestSeverity).toBe(UNKNOWN);
+    expect(p.criticalActive).toBe(true);
+  });
+
+  it('an unknown-severity alarm sorts FIRST in ackOrder, not last', () => {
+    const warn = makeAlarm({ severity: 'warning', id: 'W' });
+    const crit = makeAlarm({ severity: 'critical', id: 'C' });
+    const unk = makeAlarm({ severity: UNKNOWN, id: 'U' });
+    expect(ackOrder([warn, crit, unk]).map((a) => a.id)).toEqual(['U', 'C', 'W']);
+    expect(nextAckTarget([warn, crit, unk])?.id).toBe('U');
+  });
+
+  it('severityOf/severityLabel collapse unknown values to the fail-loud class', () => {
+    expect(severityOf('warning')).toBe('warning');
+    expect(severityOf(UNKNOWN)).toBe(UNKNOWN_SEVERITY);
+    expect(severityLabel('warning')).toBe('Caution');
+    expect(severityLabel('critical')).toBe('Critical');
+    expect(severityLabel('emergency')).toBe('Emergency');
+    // Never the literal "undefined".
+    expect(severityLabel(UNKNOWN)).toBe('Emergency');
+    expect(severityLabel(undefined)).toBe('Emergency');
   });
 });
 
@@ -182,6 +240,14 @@ describe('display ordering + T+ clock', () => {
     expect(formatTPlus(0)).toBe('T+00:00:00');
     expect(formatTPlus(75)).toBe('T+00:01:15');
     expect(formatTPlus(3_723)).toBe('T+01:02:03');
+  });
+
+  it('formatTPlus renders a visibly-invalid stamp for a non-finite clock', () => {
+    // Pre-fix this was the literal "T+NaN:NaN:NaN" — a fabricated time.
+    expect(formatTPlus(Number.NaN)).toBe('T+--:--:--');
+    expect(formatTPlus(Number.POSITIVE_INFINITY)).toBe('T+--:--:--');
+    expect(formatTPlus(Number.NEGATIVE_INFINITY)).toBe('T+--:--:--');
+    expect(formatTPlus(Number.NaN)).not.toContain('NaN');
   });
 
   it('missionEpochFor anchors at the earliest alarm and stays sticky', () => {

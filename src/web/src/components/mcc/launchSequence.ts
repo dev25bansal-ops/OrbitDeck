@@ -105,17 +105,51 @@ export const DEFAULT_PSLV_SEQUENCE: Milestone[] = [
 
 // ── view computation ────────────────────────────────────────────────────────
 
-/** Sort by tOffsetS without mutating the caller's array. */
+/**
+ * Sort by tOffsetS without mutating the caller's array.
+ *
+ * Milestones with a non-finite tOffsetS are DROPPED (K3-33). A NaN offset
+ * makes the comparator return NaN, which every engine reads as "unordered",
+ * so the row lands at an arbitrary index and is then permanently PENDING
+ * with a NaN delta — a node that can never be passed and never reported.
+ * There is no honest position for such a node, so it is not on the board.
+ */
 function sortByTime(milestones: Milestone[]): Milestone[] {
-  return [...milestones].sort((a, b) => a.tOffsetS - b.tOffsetS);
+  return milestones
+    .filter((m) => Number.isFinite(m.tOffsetS))
+    .sort((a, b) => a.tOffsetS - b.tOffsetS);
+}
+
+/**
+ * The explicitly-idle board for a clock that is not reporting (K3-33).
+ *
+ * Nothing is DONE, the terminal is NOT reached, and every `deltaS` is NaN
+ * because the elapsed time is genuinely unknown. This is the one honest
+ * rendering of a broken clock: it never claims a node flew.
+ */
+function idleSequenceView(milestones: Milestone[]): SequenceView {
+  const rows = sortByTime(milestones).map((milestone) => ({
+    milestone,
+    status: 'PENDING' as MilestoneStatus,
+    deltaS: Number.NaN,
+  }));
+  return { rows, nextMilestone: rows[0]?.milestone ?? null, isTerminalReached: false };
 }
 
 /**
  * Per-milestone status for console time `tSec` (negative = T-, positive = T+).
  * DONE at/past the node, ACTIVE within ACTIVE_WINDOW_S ahead, HOLDABLE for
  * not-yet-reached HOLD_POINTs in that same window, PENDING beyond it.
+ *
+ * A non-finite `tSec` is a malformed input, not a time, and is answered with
+ * the explicitly-idle board (K3-33). Unguarded, `tSec=+Infinity` made every
+ * `deltaS <= 0` comparison true, so the panel rendered the ENTIRE sequence
+ * PASS with `isTerminalReached=true` — a plausible-looking GO board built
+ * from a clock that was not reporting. This path is live: the panel calls
+ * `computeSequenceView(seq, tSec ?? -Infinity)` while the clock is cold.
  */
 export function computeSequenceView(milestones: Milestone[], tSec: number): SequenceView {
+  if (!Number.isFinite(tSec)) return idleSequenceView(milestones);
   const sorted = sortByTime(milestones);
   const rows: MilestoneViewRow[] = sorted.map((milestone) => {
     const deltaS = milestone.tOffsetS - tSec;
@@ -150,6 +184,12 @@ export function countdownController(
   released: ReadonlySet<string> = EMPTY_RELEASED,
 ): CountdownControlOutput {
   if (!autoHoldEnabled) return { shouldHold: null };
+  // A non-finite clock is a malformed input, not a time (K3-33). Unguarded it
+  // produced a NaN/±Infinity `sinceS` and every comparison against that is
+  // false, so the auto-hold silently lapsed for a reason no operator could
+  // read — a lapsed hold is indistinguishable from a clock that is not
+  // reporting at all. State the non-finite verdict explicitly.
+  if (!Number.isFinite(tSec)) return { shouldHold: null };
   for (const m of sortByTime(milestones)) {
     if (m.kind !== 'HOLD_POINT' || released.has(m.id)) continue;
     const sinceS = tSec - m.tOffsetS;

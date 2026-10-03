@@ -27,7 +27,7 @@
  *    adapter hook.
  */
 import { SCENARIO_LIBRARY } from '../scenarios/scenarioLibrary';
-import { FDIRScenario, SatelliteState, AlarmItem, AARRecord, SpacecraftModel, DEFAULT_AAR_BASELINE } from '../types/satellite';
+import { FDIRScenario, SatelliteState, AlarmItem, AARRecord, SpacecraftModel, DEFAULT_AAR_BASELINE, InjectParams } from '../types/satellite';
 import type { MissionEvent } from '../sim/branchSimulator';
 import { TelemetrySnapshot } from '../types/replay';
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
@@ -63,7 +63,6 @@ import { TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 // service owns capability/mute/once-only semantics.
 import { voiceIO } from '../services/voiceIOService';
 
-const TICK_MS = 100;
 const HISTORY_SAMPLE_EVERY_N_TICKS = 10; // 1 Hz presentation history
 const HISTORY_CAP = 120; // H-2 fix: bounded presentation history
 /** ADV-01: journal cap — 5k events ≈ a multi-hour session of fault drills.
@@ -109,21 +108,53 @@ class TwinStore {
    *  NOT a general state access — read state from snapshots (getLastState /
    *  useSyncExternalStore slices). `executeCommand` is async (worker RPC). */
   readonly twin: {
-    injectFault: (f: string, i: number) => void;
+    injectFault: (f: string, i: number, params?: InjectParams) => void;
     clearAllFaults: () => void;
     executeCommand: (cmd: string, params?: Record<string, unknown>) => Promise<{ success: boolean; message: string }>;
     acknowledgeAlarm: (id: string) => void;
     setSpacecraftModel: (m: SpacecraftModel) => void;
     /** Last pushed alarm list (snapshot-sourced). */
     getAlarms: () => AlarmItem[];
+    /**
+     * The fault list the twin is actually holding.
+     *
+     * `activeFaults` lives on the physics engine as a private Map and is NOT
+     * part of `SatelliteState`, so the store previously exposed NO read path for
+     * it. Room-RBAC tests asserting "a trainee's inject left the list empty"
+     * had to reach for a `getStateRef()` on the store, which does not exist
+     * (it exists on the engine, and does not carry faults) — so those
+     * assertions never compiled and the RBAC claim was untested.
+     */
+    getActiveFaults: () => ReadonlyArray<{ type: string; intensity: number }>;
   };
 
   private snap: TwinSnapshot;
+  /**
+   * Mirror of the engine's private `activeFaults` map, maintained here at the
+   * exact points where authority is enforced.
+   *
+   * The engine keeps faults in a private Map and never surfaces them on
+   * `SatelliteState`, so neither the UI nor any test could read the current
+   * fault list. Because every mutation funnels through `injectFault` /
+   * `clearAllFaults` — the same functions the room-RBAC gate calls AFTER it has
+   * authorised the intent — this ledger is an exact record of authorised
+   * faults and cannot drift from what was actually applied.
+   */
+  private activeFaultLedger = new Map<string, number>();
   private listeners = new Set<Subscription>();
   private tickerCount = 0;
   private lastState: SatelliteState;
   private tickCounter = 0;
   private scenarioList: FDIRScenario[] = SCENARIO_LIBRARY;
+  /**
+   * M5: scenarios added via `handleAddCustomScenario` that are NOT in the
+   * bundled library or a server pack. `refreshScenarioPacks` rebuilds the list
+   * from library + packs; without this set a just-added custom scenario was
+   * silently dropped when that fire-and-forget refresh resolved (the boot-time
+   * call races any user add). Custom scenarios are re-prepended on every
+   * rebuild.
+   */
+  private customScenarios: FDIRScenario[] = [];
   private activeScenario: FDIRScenario = SCENARIO_LIBRARY[0];
   private scenarioRunId = 0;
   private aarRecord: AARRecord | null = null;
@@ -131,6 +162,7 @@ class TwinStore {
   private aarListeners = new Set<Subscription>();
   private scenarioListeners = new Set<Subscription>();
   private startupFaultTimer: ReturnType<typeof setTimeout> | null = null;
+  private scenarioFaultTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeSnapshots: () => void;
   // ── ADV-01: mission-event journal (deterministic branching) ─────────────
   /** Chronological record of every fault/command mutation on THIS console.
@@ -143,6 +175,7 @@ class TwinStore {
   private hosting = false;
   /** True while THIS console renders mirrored state from a host. */
   private following = false;
+  private lastMirrorTimestampMs = -Infinity;
   /** Teardown for the room listeners (single room connection per tab). */
   private unsubscribeRoom: (() => void) | null = null;
 
@@ -166,28 +199,46 @@ class TwinStore {
 
     // ENH-03: the snapshot stream IS the tick pipeline now.
     this.unsubscribeSnapshots = this.transport.onSnapshot(({ state, alarms, missionStartMs }) => {
-      // ADV-03: spoken callouts only for the LOCAL twin's alarms. While
-      // FOLLOWING a host, this console's local twin is a private bystander —
-      // announcing its alarms over the followed mission is wrong; the
-      // mirrored host alarms announce via the mirror ingest path below.
+      // A follower has two writers: this local transport and the host mirror.
+      // Keep the local twin ticking as the instant fallback when FOLLOW ends,
+      // but skip every side effect here so mirrored host state remains the
+      // single authority for the render state, ring/history buffers, and clock.
+      if (this.following) return;
+
+      // ADV-03: spoken callouts only for the LOCAL twin's alarms. In
+      // non-following seats this remains the same audio-announcement gate;
+      // follower alarms arrive through the mirror ingest path instead.
       this.ingestSnapshot(state, alarms, missionStartMs, !this.following);
     });
 
     // Compatibility proxy (instructor panel, campaign orchestrator, tests):
     // same call shapes as SatelliteDigitalTwin for the mutation surface.
     this.twin = {
-      injectFault: (f, i) => this.injectFault(f, i),
+      injectFault: (f, i, params) => this.injectFault(f, i, params),
       clearAllFaults: () => this.clearAllFaults(),
       executeCommand: (cmd, params) => this.executeCommand(cmd, params),
       acknowledgeAlarm: (id) => this.acknowledgeAlarm(id),
       setSpacecraftModel: (m) => this.handleSelectSpacecraft(m),
       getAlarms: () => this.snap.alarms,
+      getActiveFaults: () => [...this.activeFaultLedger].map(([type, intensity]) => ({ type, intensity })),
     };
 
     // ENH-04: layer instructor-authored server packs over the bundled library at
     // boot. Fire-and-forget — the bundled library renders immediately and packs
     // hot-merge when the fetch resolves (server offline = no-op, never blocks).
-    void this.refreshScenarioPacks();
+    // K1-12: fire-and-forget is not the same as nothing-to-do-on-failure. Unlike every
+    // other entry point in scenarioPackService (fetch/publish/delete all try/catch and
+    // resolve with an error-shaped result), `loadScenarioPacks` has no guard, so a corrupt
+    // pack payload rejected right through `refreshScenarioPacks` into this bare `void` — an
+    // unhandled rejection, and the library silently stayed bundled-only with nothing in the
+    // log to say why. Same rule as `notify()` below: report the throw, never swallow it, and
+    // never let it block boot.
+    void this.refreshScenarioPacks().catch((err: unknown) => {
+      console.error(
+        '[twinStore] Scenario pack refresh failed at boot; using bundled scenario library.',
+        err,
+      );
+    });
 
     // ENH-07: room listeners are subscribed ONCE at boot (fire-and-forget —
     // nothing touches the socket until a room modal connects/joins).
@@ -204,8 +255,10 @@ class TwinStore {
       // re-renders identically. Single-writer rule: this runs ONLY when not
       // hosting (a host ignores its own echoed mirrors by construction — the
       // gateway never sends mirror_state back to the host seat).
-      onMirrorState(({ state, alarms }) => {
+      onMirrorState(({ state, alarms, ts }) => {
         if (!this.following || this.hosting) return;
+        if (!Number.isFinite(ts) || ts < this.lastMirrorTimestampMs) return;
+        this.lastMirrorTimestampMs = ts;
         try {
           this.ingestSnapshot(state as SatelliteState, alarms as AlarmItem[]);
         } catch {
@@ -282,7 +335,13 @@ class TwinStore {
           const fault = normalizeFaultType(effect.faultType) ?? 'RW2_BEARING_DEGRADATION';
           this.injectFault(fault, effect.intensity);
         } else {
-          void this.executeCommand(effect.commandName, effect.parameters);
+          // K1-12 (identical class to the boot site above, so it is fixed in the same
+          // pass rather than left as the third site): `executeCommand` is a worker RPC and
+          // WorkerClient keeps a `reject` for every pending call — a worker death/timeout
+          // rejects it — so this host-side fire-and-forget could also land unhandled.
+          void this.executeCommand(effect.commandName, effect.parameters).catch((err: unknown) => {
+            console.error(`[twinStore] Remote command '${effect.commandName}' failed to execute`, err);
+          });
         }
       }),
       onRoomError((err) => {
@@ -349,14 +408,16 @@ class TwinStore {
 
   /** Enable FOLLOW mode: render mirrored snapshots from the room's host. */
   startFollowing = (): void => {
+    if (this.following) return;
+    this.stopHosting();
+    this.lastMirrorTimestampMs = -Infinity;
     this.following = true;
-    this.hosting = false;
-    this.clearMirror();
   };
 
   /** Disable FOLLOW mode: back to local physics. */
   stopFollowing = (): void => {
     this.following = false;
+    this.lastMirrorTimestampMs = -Infinity;
   };
   isFollowing = (): boolean => this.following;
 
@@ -409,10 +470,11 @@ class TwinStore {
 
     if (this.snap.isLive) {
       this.commit({ state, alarms, history });
-    } else if (history !== this.snap.history) {
-      // Paused: only history keeps sampling; the render state stays frozen.
-      this.commit({ history });
-    }
+}
+      // Paused: this tick is presentation-only — the render state and history both
+      // stay frozen at their last committed values. (The old `else if (history !==
+      // this.snap.history)` branch was unreachable: `history` is only ever reassigned
+      // inside the isLive branch above, so here it is always `this.snap.history`.)
   };
 
   // ── subscription core ─────────────────────────────────────────────────────
@@ -511,6 +573,13 @@ class TwinStore {
     }
   };
 
+  disarmScenarioFault = (): void => {
+    if (this.scenarioFaultTimer) {
+      clearTimeout(this.scenarioFaultTimer);
+      this.scenarioFaultTimer = null;
+    }
+  };
+
   // ── ADV-01: mission-event journal ───────────────────────────────────────
   /** Journal one mutation stamped with the LIVE twin's mission clock
    *  (this.lastState — updated by every transport snapshot even while the
@@ -546,7 +615,11 @@ class TwinStore {
 
   // ── scenario / lifecycle actions ──────────────────────────────────────────
   handleSelectSpacecraft = (model: SpacecraftModel): void => {
+    this.disarmScenarioFault();
     this.transport.setSpacecraftModel(model);
+    // setSpacecraftModel resets the engine to fresh nominals, so every fault it held
+    // is gone — the mirror has to go with it or getActiveFaults() reports phantoms.
+    this.activeFaultLedger.clear();
     this.ringBuffer.clear();
     // ADV-01: new spacecraft = new mission context; the journal is the old
     // run's timeline and must not seed the new run's counterfactuals.
@@ -565,11 +638,16 @@ class TwinStore {
   handleSelectScenario = (sc: FDIRScenario): void => {
     this.activeScenario = sc;
     this.scenarioRunId += 1;
+    this.disarmScenarioFault();
     // ADV-01: a scenario restart is a new run — reset BOTH halves of the
     // branch-source state together (journal AND history). The old asymmetry
     // (journal cleared, history kept) let the debrief offer stale frames from
     // the previous run against the new run's journal — silently wrong forks.
-    this.transport.clearAllFaults();
+      // Clear the mirror too, not just the engine: this class doc promises the ledger
+      // cannot drift from what was actually applied, and twin.getActiveFaults() reads
+      // this mirror — a scenario switch used to leave phantom faults behind.
+      this.transport.clearAllFaults();
+      this.activeFaultLedger.clear();
     this.missionEvents = [];
     this.missionEventSeq = 0;
     this.commit({ history: [] });
@@ -583,14 +661,25 @@ class TwinStore {
         'warning'
       );
     }
-    // ADV-01: the scenario's defining fault journals like any inject (the
-    // journaling wrapper, not the raw transport) so the debrief's baseline
-    // reconstruction sees the run's own fault.
-    this.injectFault(resolved.fault, resolved.intensity);
+    const runId = this.scenarioRunId;
+    const onsetMs = Math.max(0, Number(sc.triggerTimeSeconds) || 0) * 1000;
+    const inject = (): void => {
+      if (runId !== this.scenarioRunId) return;
+      this.scenarioFaultTimer = null;
+      this.injectFault(resolved.fault, resolved.intensity, resolved.injectParams);
+    };
+    if (onsetMs === 0) {
+      inject();
+    } else {
+      this.scenarioFaultTimer = setTimeout(inject, onsetMs);
+    }
     this.notifyScenario();
   };
 
   handleAddCustomScenario = (newSc: FDIRScenario): void => {
+    // M5: remember it separately so a later refreshScenarioPacks() rebuild
+    // (which sources only library + packs) cannot silently drop it.
+    this.customScenarios = [newSc, ...this.customScenarios.filter((s) => s.id !== newSc.id)];
     this.scenarioList = [newSc, ...this.scenarioList];
     this.handleSelectScenario(newSc);
   };
@@ -615,13 +704,16 @@ class TwinStore {
     this.transport.acknowledgeAlarm(id);
   };
 
-  injectFault = (fault: string, intensity: number): void => {
-    this.transport.injectFault(fault, intensity);
-    this.journalEvent('inject', { faultType: fault, intensity, label: fault });
+  injectFault = (fault: string, intensity: number, params?: InjectParams): void => {
+    this.transport.injectFault(fault, intensity, params ?? {});
+    this.activeFaultLedger.set(fault, intensity);
+    this.journalEvent('inject', { faultType: fault, intensity, injectParams: params ?? {}, label: fault });
   };
 
   clearAllFaults = (): void => {
+    this.disarmScenarioFault();
     this.transport.clearAllFaults();
+    this.activeFaultLedger.clear();
     this.journalEvent('clear', { label: 'Clear all faults' });
   };
 
@@ -656,6 +748,10 @@ class TwinStore {
       // so a re-published pack replaces its earlier compile, not duplicates it).
       const byId = new Map<string, FDIRScenario>(SCENARIO_LIBRARY.map((s) => [s.id, s]));
       for (const packScenario of scenarios) byId.set(packScenario.id, packScenario);
+      // M5: re-prepend custom scenarios. A custom id that collides with a
+      // library/pack id still wins here (added later), matching the pre-refresh
+      // list order where the custom entry sat at the head.
+      for (const custom of this.customScenarios) byId.set(custom.id, custom);
       this.scenarioList = [...byId.values()];
       this.notifyScenario();
       if (invalid.length) {

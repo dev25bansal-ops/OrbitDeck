@@ -295,14 +295,15 @@ describe('alarm list rows', () => {
     expect(list.getAttribute('aria-label')).toBe('Active alarm list');
   });
 
-  it('BUG-1: the scrollable alarm log is not keyboard-focusable (no tabindex on an overflow region)', () => {
-    // Pinned AS-IS, not fixed: the log is `max-h-44 overflow-y-auto`, so a long
-    // board scrolls by pointer only — a keyboard/AT user cannot reach rows below
-    // the fold (axe rule scrollable-region-focusable, WCAG 2.1.1). Every other
-    // G01/A04 a11y affordance in this panel is present; this one is missing.
+  it('BUG-1 FIXED: the scrollable alarm log is keyboard-focusable', () => {
+    // This assertion previously PINNED the defect: the log is
+    // `max-h-44 overflow-y-auto`, so a long board scrolled by pointer only and
+    // a keyboard/AT user could not reach rows below the fold (axe rule
+    // scrollable-region-focusable, WCAG 2.1.1). The panel now carries
+    // `tabIndex={0}`, and the test asserts the FIXED behaviour.
     seed([alarm({ id: 'C-1', severity: 'critical' })]);
     render(<MasterAlarmPanel />);
-    expect(screen.getByTestId('alarm-list').getAttribute('tabindex')).toBe(null);
+    expect(screen.getByTestId('alarm-list').getAttribute('tabindex')).toBe('0');
   });
 });
 
@@ -439,6 +440,38 @@ describe('acknowledgment controls', () => {
     render(<MasterAlarmPanel />);
     fireEvent.click(screen.getByTestId('master-alarm-btn'));
     expect(ackCalls()).toEqual(['E-1', 'C-1', 'W-1']);
+  });
+
+  it('Ctrl+Alt+A acknowledges every unacked alarm', () => {
+    seed([
+      alarm({ id: 'W-1', severity: 'warning', title: 'RW warm' }),
+      alarm({ id: 'C-1', severity: 'critical', title: 'Bus 1' }),
+    ]);
+    render(<MasterAlarmPanel />);
+    fireEvent.keyDown(window, { key: 'a', ctrlKey: true, altKey: true });
+    expect(ackCalls()).toEqual(['C-1', 'W-1']);
+  });
+
+  it('K3R-45: Ctrl+Alt+A is inert while focus sits in a form control', () => {
+    seed([
+      alarm({ id: 'C-1', severity: 'critical', title: 'Bus 1' }),
+      alarm({ id: 'W-1', severity: 'warning', title: 'RW warm' }),
+    ]);
+    render(<MasterAlarmPanel />);
+    const select = document.createElement('select');
+    const input = document.createElement('input');
+    document.body.appendChild(select);
+    document.body.appendChild(input);
+    // A SELECT consumes the keystroke exactly as INPUT/TEXTAREA do. The
+    // pre-fix guard listed INPUT and TEXTAREA but not SELECT, so this chord
+    // silenced the whole board from inside a control the operator was using
+    // -- an acknowledge they could not see happen and could not undo.
+    fireEvent.keyDown(select, { key: 'a', ctrlKey: true, altKey: true });
+    fireEvent.keyDown(input, { key: 'a', ctrlKey: true, altKey: true });
+    expect(ackCalls()).toEqual([]);
+    // ...and the same chord anywhere else still acknowledges everything.
+    fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true, altKey: true });
+    expect(ackCalls()).toEqual(['C-1', 'W-1']);
   });
 
   it('row ACK acknowledges exactly that row’s alarm', () => {

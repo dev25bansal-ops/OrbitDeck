@@ -18,6 +18,7 @@
  *    severity — the operator always clears the most urgent stale alarm.
  */
 import type { AlarmItem } from '../../types/satellite';
+import { CLOCK_2H, formatMissionClock } from './missionClockFormat';
 
 /** Raw severity vocabulary exposed by twinStore's AlarmItem. */
 export type AlarmSeverity = AlarmItem['severity']; // 'warning' | 'critical' | 'emergency'
@@ -53,7 +54,20 @@ export interface AlarmPanelState {
   totalCount: number;
 }
 
-/** Numeric rank for ordering: warning < critical < emergency. */
+/** Rank given to a severity string outside the known union — see severityRank. */
+export const UNKNOWN_SEVERITY_RANK = 3;
+
+/**
+ * Numeric rank for ordering: warning < critical < emergency.
+ *
+ * FAIL-LOUD DEFAULT (must stay in step with {@link severityClass}): anything that
+ * is not 'warning' is treated as the more severe class by severityClass, so an
+ * unknown severity string must also rank at or above every known class here.
+ * Returning 0 for it — the pre-fix behaviour — made the two mappings disagree:
+ * an unrecognised severity lit the red CRITICAL lamp yet sorted LAST in
+ * ackOrder and could never become `highestSeverity`, so the board flashed red
+ * while the ACK queue and the highest-severity readout ignored it (K3-14).
+ */
 export function severityRank(sev: AlarmSeverity): number {
   switch (sev) {
     case 'warning':
@@ -63,13 +77,58 @@ export function severityRank(sev: AlarmSeverity): number {
     case 'emergency':
       return 3;
     default:
-      return 0;
+      return UNKNOWN_SEVERITY_RANK;
   }
 }
 
-/** Map raw severity onto the two annunciator lamp classes. */
+/**
+ * Map raw severity onto the two annunciator lamp classes.
+ *
+ * The `warning`-or-`critical` shape is deliberate and is the counterpart of
+ * UNKNOWN_SEVERITY_RANK above: anything that is not 'warning' is deliberately
+ * treated as the more severe class so a malformed payload cannot silently hide
+ * behind the amber CAUTION lamp (K3-66).
+ */
 export function severityClass(sev: AlarmSeverity): SeverityClass {
   return sev === 'warning' ? 'caution' : 'critical';
+}
+
+/**
+ * Single source of truth for a raw severity value, shared by severityRank,
+ * severityClass and every consumer that needs a printable label (e.g.
+ * alarmAnnounce's SEVERITY_LABEL). Routes all three through one validated
+ * lookup so they cannot drift apart (K3-14 / K3-15).
+ *
+ * Unknown values resolve to `UNKNOWN_SEVERITY` — the deliberate fail-loud
+ * class — rather than throwing, so a malformed alarm can still be annunciated.
+ */
+export const UNKNOWN_SEVERITY = 'emergency' as const satisfies AlarmSeverity;
+
+/** The known raw severity vocabulary, narrowest-first for label resolution. */
+export const ALARM_SEVERITIES = ['warning', 'critical', 'emergency'] as const;
+
+/** Validate a raw severity, collapsing anything outside the union to UNKNOWN_SEVERITY. */
+export function severityOf(sev: unknown): AlarmSeverity {
+  return (ALARM_SEVERITIES as readonly string[]).includes(sev as string)
+    ? (sev as AlarmSeverity)
+    : UNKNOWN_SEVERITY;
+}
+
+/**
+ * Printable class label for a raw severity. Always returns a defined string —
+ * an out-of-union severity resolves to the 'Critical' label, never the literal
+ * text "undefined alarm:" (K3-15).
+ */
+export function severityLabel(sev: unknown): string {
+  const resolved = severityOf(sev);
+  switch (resolved) {
+    case 'warning':
+      return 'Caution';
+    case 'critical':
+      return 'Critical';
+    default:
+      return 'Emergency';
+  }
 }
 
 /** An alarm is "active" while uncleared (acknowledged ones stay lit steady). */
@@ -175,13 +234,27 @@ export function tPlusSeconds(alarmTimestampMs: number, epochMs: number): number 
   return Math.max(0, Math.round((alarmTimestampMs - epochMs) / 1000));
 }
 
-/** Mission-elapsed clock: T+HH:MM:SS. */
+/**
+ * Mission-elapsed clock: T+HH:MM:SS — the CANONICAL annunciator stamp.
+ *
+ * Canonical output format + hours-width (K3-21): hours field is TWO digits
+ * (`T+01:02:03`, `T+99:59:59`), minutes/seconds always two digits, sign is
+ * always `T+`, negative elapsed clamps to zero, and a non-finite input
+ * renders the visibly-invalid `T+--:--:--` instead of the literal
+ * "T+NaN:NaN:NaN" this module previously produced from `Math.floor(NaN)`.
+ *
+ * The arithmetic lives ONCE in ./missionClockFormat; this export is only the
+ * annunciator's thin wrapper pinning the 2-hour contract (CLOCK_2H). Do NOT
+ * re-derive the layout here or inline the padding: the folder once carried
+ * four near-identical `formatTPlus` exports with three different output
+ * contracts (2h/3h hours width, signed/unsigned, divergent non-finite
+ * policies) — that census and the per-surface contracts are recorded in
+ * missionClockFormat.ts. New surfaces MUST import from that module (picking
+ * CLOCK_2H or CLOCK_3H explicitly) or wrap an existing per-surface export;
+ * never start another copy.
+ */
 export function formatTPlus(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
-  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return `T+${hh}:${mm}:${ss}`;
+  return formatMissionClock(totalSeconds, CLOCK_2H);
 }
 
 /** Combined helper for the list rows: T+ of one alarm relative to an epoch. */

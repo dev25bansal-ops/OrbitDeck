@@ -1,3 +1,8 @@
+# ARCHIVAL REFERENCE TEMPLATE -- documentation / provenance only (K7-35).
+# The scenario the simulator actually loads is the canonical library copy at
+# src/web/src/scenarios/library/02_EPS-BAT-002.yaml. No loader reads this file,
+# so edits here never change product behaviour -- they only keep this archived
+# template internally consistent.
 scenario_id: eps-bat-thermal-runaway-002
 code: EPS-BAT-002
 title: "Li-Ion Battery Cell #2 Thermal Runaway Excursion"
@@ -23,9 +28,8 @@ inject:
 
 telemetry_signatures:
   - parameter: "EPS_BAT_CELL2_TEMP_C"
-    nominal_envelope: [18.0, 26.0]
+    nominal_envelope: [15.0, 25.0]
     critical_threshold: 45.0
-    emergency_threshold: 55.0
     apid: 0x202
   - parameter: "EPS_BAT_CELL2_VOLTAGE_V"
     nominal_envelope: [3.8, 4.15]
@@ -72,4 +76,9 @@ acceptance_criteria:
   - "Battery Cell #2 isolated and current drops to 0 A"
   - "Bus voltage maintained > 26.5 V"
   - "Payload safely de-powered without bus surge"
-  - "Recovery completed within 150 seconds"
+  # K7-06: same defect as ADCS-RW-001 -- the deadline has to be derivable from
+  # the step budgets. The four fdir_checklist time_limit_s values above sum to
+  # 30 + 60 + 60 + 45 = 195 s, so "within 150 seconds" was arithmetically
+  # UNSATISFIABLE (a perfect operator overshot by 45 s). The deadline is now
+  # sum(steps) + a 45 s margin. Per-step limits are unchanged: the pack stays hard.
+  - "Recovery completed within 240 seconds (step budgets sum to 195 s + 45 s margin)"

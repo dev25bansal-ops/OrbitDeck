@@ -23,14 +23,22 @@
  *
  * D-39 (this wave): the `telemetry-strips` body is rendered through two
  * stubbed boundaries — `StackedStripPanel` (records the channels it receives as
- * data attributes) and `twinStoreHooks` (serves a hand-built 1 Hz history) — so
- * the suite measures exactly what the registry owns: active console position →
- * channel roster → CHANNEL_EXTRACTORS over the twin history → per-channel
- * samples. The channel catalog and its extractors are the REAL modules.
+ * data attributes) and the lead-owned `twinStore` (a hand-driven pub/sub
+ * double serving a 1 Hz history) — so the suite measures exactly what the
+ * registry owns: active console position → channel roster →
+ * CHANNEL_EXTRACTORS over the twin history → per-channel samples. The channel
+ * catalog, its extractors, `panelSampling` and `useTwinSlice` itself are the
+ * REAL modules.
+ *
+ * K5-14: the stub boundary used to be `twinStoreHooks` ITSELF, which silently
+ * discarded the slice hook's second (`signature`) argument — so the selector
+ * layer never executed and this file stayed green with it broken. The double
+ * is now one layer down, at the store, and the D-39 case set drives real
+ * commits through it (see the K5-14 describe at the foot of the file).
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { createElement } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import type { StripChannel } from '../../src/components/mcc/StackedStripPanel';
 import {
   PANEL_REGISTRY,
@@ -58,7 +66,7 @@ interface FakeFrameState {
     stateOfChargePct: number;
     totalCurrentAmps: number;
     netPowerWatts: number;
-    cells: { temperatureC: number }[];
+    cells: { id: number; temperatureC: number }[];
   };
   solarArrays: { panel: string; currentAmps: number }[];
   thermalNodes: { temperatureC: number }[];
@@ -79,7 +87,10 @@ const makeFrame = (timestamp: number): FakeFrame => ({
       stateOfChargePct: 74,
       totalCurrentAmps: 6.2,
       netPowerWatts: 84,
-      cells: [{ temperatureC: 22.5 }],
+      cells: [
+        { id: 1, temperatureC: 22.5 },
+        { id: 2, temperatureC: 24.1 },
+      ],
     },
     solarArrays: [
       { panel: 'Port', currentAmps: 5.4 },
@@ -89,13 +100,53 @@ const makeFrame = (timestamp: number): FakeFrame => ({
   },
 });
 
-const h = vi.hoisted(() => ({ history: [] as FakeFrame[] }));
-
-vi.mock('../../src/state/twinStoreHooks', () => ({
-  // The real hook applies its selector to the live snapshot; so does this one.
-  useTwinSlice: (getSlice: (snap: { history: FakeFrame[] }) => unknown): unknown =>
-    getSlice(h),
+/**
+ * K5-14: the STORE is the seam here (it is lead-owned and drags the whole twin
+ * transport in), not the slice hook. `useTwinSlice` is REAL for every case in
+ * this file — its signature cache, its getSnapshot identity stability and the
+ * F2 frame coalescing all execute over the double below. The previous double
+ * stubbed `twinStoreHooks` itself and silently dropped the hook's second
+ * (`signature`) argument, so that whole layer never ran and a green file
+ * proved nothing about it. Same seam shape MasterAlarmPanel.test.tsx uses.
+ */
+const h = vi.hoisted(() => ({
+  history: [] as FakeFrame[],
+  listeners: [] as Array<() => void>,
 }));
+
+vi.mock('../../src/state/twinStore', () => ({
+  twinStore: {
+    getSnapshot: (): { history: FakeFrame[] } => ({ history: h.history }),
+    subscribe: (listener: () => void): (() => void) => {
+      h.listeners.push(listener);
+      return () => {
+        h.listeners = h.listeners.filter((l) => l !== listener);
+      };
+    },
+  },
+}));
+
+/** Commit, THEN notify — the real store's ingest contract, in that order. */
+function commitHistory(next: FakeFrame[]): void {
+  h.history = next;
+  for (const listener of [...h.listeners]) listener();
+}
+
+/**
+ * The real slice hook folds store notifications into ONE requestAnimationFrame
+ * pass (F2). jsdom's rAF is timer-driven, so it is stubbed to fire on a
+ * microtask — the trick twinStoreHooks.test.ts / MasterAlarmPanel.test.tsx
+ * already use — and the commit is awaited inside act() so exactly one flush
+ * lands per write.
+ */
+async function commitAndFlush(next: FakeFrame[]): Promise<void> {
+  await act(async () => {
+    commitHistory(next);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  });
+}
 
 vi.mock('../../src/components/mcc/StackedStripPanel', () => ({
   StackedStripPanel: (props: { subsystem: string; channels: StripChannel[] }) =>
@@ -104,6 +155,11 @@ vi.mock('../../src/components/mcc/StackedStripPanel', () => ({
       'data-subsystem': props.subsystem,
       'data-channels': props.channels.map((c) => c.id).join(','),
       'data-points': props.channels.map((c) => c.samples.length).join(','),
+      // Last sample value per channel: counts alone cannot tell a fresh trace
+      // from a re-derived identical one, which is exactly what K5-14 must see.
+      'data-values': props.channels
+        .map((c) => (c.samples.length > 0 ? String(c.samples[c.samples.length - 1].value) : '-'))
+        .join(','),
     }),
 }));
 
@@ -112,6 +168,7 @@ async function renderTelemetryStrips(): Promise<{
   subsystem: string | null;
   channels: string[];
   points: number[];
+  values: string[];
 }> {
   const { default: Body } = await PANEL_REGISTRY['telemetry-strips'].load();
   render(createElement(Body));
@@ -120,6 +177,7 @@ async function renderTelemetryStrips(): Promise<{
     subsystem: el.getAttribute('data-subsystem'),
     channels: (el.getAttribute('data-channels') ?? '').split(','),
     points: (el.getAttribute('data-points') ?? '').split(',').map(Number),
+    values: (el.getAttribute('data-values') ?? '').split(','),
   };
 }
 
@@ -326,9 +384,11 @@ describe('registry ↔ console integration', () => {
 describe('telemetry-strips — live channel samples (D-39)', () => {
   beforeEach(() => {
     h.history = [];
+    h.listeners = [];
   });
   afterEach(() => {
     cleanup();
+    h.listeners = [];
     setActiveConsolePosition('FLIGHT');
   });
 
@@ -342,12 +402,13 @@ describe('telemetry-strips — live channel samples (D-39)', () => {
       'eps-soc',
       'eps-load-i',
       'eps-batt-t',
+      'eps-batt-t2',
       'eps-sa-cur-p',
       'eps-sa-cur-s',
       'eps-net-p',
     ]);
     // The shipped defect: this window was frozen at 0 samples for every channel.
-    expect(strips.points).toEqual([3, 3, 3, 3, 3, 3, 3]);
+    expect(strips.points).toEqual([3, 3, 3, 3, 3, 3, 3, 3]);
   });
 
   it('keeps channels the twin does not telemeter honest (0 samples, not fabricated)', async () => {
@@ -378,5 +439,89 @@ describe('telemetry-strips — live channel samples (D-39)', () => {
     expect(strips.subsystem).toBe('NOT-A-POSITION');
     expect(strips.channels).toEqual(['flt-health', 'flt-alt', 'flt-vel', 'flt-kp']);
     expect(strips.points).toEqual([1, 1, 1, 1]);
+  });
+
+  it('switches an already-mounted strip bank when the active console changes', async () => {
+    h.history = [makeFrame(1_000)];
+    const first = await renderTelemetryStrips();
+    expect(first.subsystem).toBe('FLIGHT');
+
+    act(() => setActiveConsolePosition('EPS'));
+
+    const el = screen.getByTestId('registry-strips');
+    expect(el.getAttribute('data-subsystem')).toBe('EPS');
+    expect(el.getAttribute('data-channels')).toBe(
+      'eps-bus-v,eps-soc,eps-load-i,eps-batt-t,eps-batt-t2,eps-sa-cur-p,eps-sa-cur-s,eps-net-p',
+    );
+  });
+});
+
+// ── K5-14: the REAL useTwinSlice selector layer over a store double ──────────
+//
+// The three cases below are the ones the twinStoreHooks stub made impossible.
+// Each mounts the registry's telemetry-strips body and then drives a store
+// COMMIT; only the real hook subscribes, so only the real hook can repaint.
+describe('telemetry-strips — real useTwinSlice over a twinStore commit (K5-14)', () => {
+  const el = (): HTMLElement => screen.getByTestId('registry-strips');
+
+  beforeEach(() => {
+    h.history = [];
+    h.listeners = [];
+    // jsdom's rAF is timer-driven; fire it on a microtask so one commit lands
+    // exactly one flush (same trick MasterAlarmPanel.test.tsx uses).
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      queueMicrotask(() => cb(0));
+      return 1;
+    });
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    cleanup();
+    h.listeners = [];
+    setActiveConsolePosition('FLIGHT');
+    vi.restoreAllMocks();
+  });
+
+  it('repaints every docked channel when the store commits a newer frame', async () => {
+    h.history = [makeFrame(1_000), makeFrame(2_000)];
+    setActiveConsolePosition('FLIGHT');
+    await renderTelemetryStrips();
+    expect(el().getAttribute('data-points')).toBe('2,2,2,2');
+
+    await commitAndFlush([makeFrame(1_000), makeFrame(2_000), makeFrame(3_000)]);
+
+    expect(el().getAttribute('data-points')).toBe('3,3,3,3');
+    expect(el().getAttribute('data-values')).toBe('92,550,7.58,2.4');
+  });
+
+  it('keeps the cached slice when a commit carries the SAME signature', async () => {
+    h.history = [makeFrame(1_000), makeFrame(2_000)];
+    setActiveConsolePosition('FLIGHT');
+    await renderTelemetryStrips();
+    expect(el().getAttribute('data-values')).toBe('92,550,7.58,2.4');
+
+    // Same length AND same newest timestamp => the hook's signature
+    // (`len|newestTimestamp`) is unchanged, so the hook MUST return its cached
+    // array. The tampered 999 km frame must NOT reach the DOM.
+    const tampered = makeFrame(2_000);
+    tampered.state.altitudeKm = 999;
+    await commitAndFlush([makeFrame(1_000), tampered]);
+
+    expect(el().getAttribute('data-values')).toBe('92,550,7.58,2.4');
+  });
+
+  it('drops the cache as soon as the signature moves (same length, newer frame)', async () => {
+    h.history = [makeFrame(1_000), makeFrame(2_000)];
+    setActiveConsolePosition('FLIGHT');
+    await renderTelemetryStrips();
+    expect(el().getAttribute('data-values')).toBe('92,550,7.58,2.4');
+
+    // Control for the case above: identical content, one newer timestamp. The
+    // signature moves, so the cache MUST drop and the 999 km frame must paint.
+    const newer = makeFrame(2_500);
+    newer.state.altitudeKm = 999;
+    await commitAndFlush([makeFrame(1_000), newer]);
+
+    expect(el().getAttribute('data-values')).toBe('92,999,7.58,2.4');
   });
 });

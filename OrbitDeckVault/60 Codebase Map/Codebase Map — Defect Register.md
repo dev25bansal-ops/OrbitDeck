@@ -258,3 +258,24 @@ No new defects were invented for this register; every row came out of a full-fil
 What is left is ordinary work, not decisions, and the list is shorter than it looks: D-47, D-49 and the D-44 remainder are **already closed** in the Wave 33/35 outcome rows above, and an earlier revision of this paragraph still named them as open — a live example of the prose-drift class [[Codebase Map — Doc Accuracy Register]] exists to catch, caught here by reading the register against itself rather than by `--facts` (which checks numbers, not status words). Open after Wave 46: **nothing on this register.** Every row is closed, reclassified, or corrected in place, and the e2e suite measured 17/17 green (see the Wave 46 note under D-55 for its history). One gap remains that is process-shaped rather than a code defect, so it stayed out of the row table, and **Wave 48 closed it locally**: `health.json` now records `e2e.lastLocalRun` (status, failed count, timestamp) read from Playwright's own `test-results/.last-run.json`, so the most recent e2e measurement is visible to whoever reads the health file — a future `web-e2e` CI job only needs to upload that same file. Closed by Wave 46: D-55's `perf` half. Closed by Wave 45: D-56. Closed by Wave 44: D-55 (`fdir` half). Closed by Wave 43: D-51, D-52, D-53. Closed by Wave 42: D-09 (both sides), the D-09 class on `liveTelemetryService`, D-50. Closed by Wave 41: D-29, D-40, the D-45 remainder, and the timing-flake trio.
 
 Related: [[Codebase Map — Server Gateway]] §4, [[Codebase Map — Data, Twin And ML]] §6, [[Codebase Map — Testing And Gates]] §3 §6.
+
+## Addendum (2026-09-30) — what "nothing open after Wave 46" does and does not mean
+
+The Wave 46 line above, "Open after Wave 46: **nothing on this register**", is true and stays true. It is scoped to the vault's own tracked waves — the D-number rows this file enumerates. It is **not** a claim that the repository has no open defects. Two classes live outside that scope and are not tracked here:
+
+- **Doc-accuracy rot** — its own register, [[Codebase Map — Doc Accuracy Register]].
+- **Audit findings filed as artifacts** — `.freebuff/audit-result.json`, `.freebuff/adv03-audit-result.json` and `.freebuff/adv05-audit-result.json` record defects raised outside the wave ledger. That directory is gitignored (`.gitignore:35`), so those findings are invisible to a reader of this register.
+
+**Currently-open items from the 2026-09-30 cross-folder audit** (all outside the D-number scope above):
+
+| item | location | state |
+|---|---|---|
+| Extra `tick()` after every successful mutation advances physics a second time, so the worker and main-thread transports diverge in step count | `src/web/src/sim/physics.worker.ts:155` | OPEN |
+| Failover drops the alarm list, so every post-failover `acknowledgeAlarm` silently no-ops | `src/web/src/sim/twinTransport.ts` (`applyCheckpointSeed`) | OPEN |
+| Strip "paper" cache key omitted the sweep window and the four limit values the paper paints, so a sibling channel could blit the wrong canvas | `src/web/src/components/mcc/stripPaperCache.ts` | FIXED 2026-09-30 |
+| Viewer copy claimed "ODE4 Runge-Kutta" for a fixed-step explicit-Euler integrator, and called the C++ twin an "authoritative baseline runtime" although it has no JS consumer | `src/web/src/components/mathworks/SimulinkModelViewerModal.tsx` | FIXED 2026-09-30 |
+| `extendTimeline` skipped the REV merge when a hold widened the window, so the `REVS n` badge out-counted the drawn bars | `src/web/src/components/mcc/timelineMath.ts` | FIXED 2026-09-30 |
+| `resizeWindow` had no finite guard on incoming `rect` values, so a NaN dimension poisons layout permanently | `src/web/src/state/windowManager.ts:330` | OPEN |
+| `extendTimeline` behaviour change is pinned by an updated assertion | `src/web/src/components/mcc/MissionTimeline.test.ts` | see note below |
+
+Read the register as a ledger of waves, and the audit-result JSON as the open-defect queue. Neither replaces the other. The two stale repro scripts in `.freebuff/` that reimplemented the pre-fix journal verifier have been replaced with tombstones naming the regression test that superseded them.

@@ -35,6 +35,18 @@ export const FLIGHT_COMMANDS = [
 
 export type FlightCommand = (typeof FLIGHT_COMMANDS)[number];
 
+export const ENGINE_ONLY_COMMANDS = [
+  'EPS_ENABLE_EMERGENCY_SHEDDING',
+  'EPS_DISABLE_EMERGENCY_SHEDDING',
+  'EPS_RESTORE_PAYLOAD_POWER',
+  'SET_ATTITUDE_MODE',
+] as const;
+
+export const ACCEPTED_SCENARIO_COMMANDS = [
+  ...FLIGHT_COMMANDS,
+  ...ENGINE_ONLY_COMMANDS,
+] as const;
+
 /**
  * B06 (A07 MAJOR-1): the trainee telecommand whitelist — SINGLE SOURCE OF
  * TRUTH for both the server RBAC gate (src/server/src/server.ts imports

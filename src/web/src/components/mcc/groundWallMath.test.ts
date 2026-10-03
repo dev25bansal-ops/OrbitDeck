@@ -326,6 +326,38 @@ describe('kpBand (NOAA bands)', () => {
   });
 });
 
+/**
+ * The `--color-mcc-*` tokens DECLARED in the Tailwind v4 `@theme` block of
+ * src/index.css (lines 12-29), written as the `var(…)` strings a consumer
+ * uses. Being in this set is the precondition for a tint painting at all:
+ * a token that is referenced but never declared resolves to nothing, which
+ * is how `--color-mcc-warn` / `--color-mcc-crit` emptied the Kp badge in
+ * exactly the storm bands it exists to signal (K3R-29).
+ *
+ * Vitest stubs CSS imports (a `?raw` import of index.css resolves to the
+ * empty string), and a src/-resident spec cannot import node:fs without
+ * breaking `tsc -b` -- whose tsconfig.app.json admits no node types. So the
+ * declared set is stated here rather than read at runtime; the assertion
+ * that matters -- kpTintFill never returns an undeclared name -- still runs.
+ */
+const DECLARED_MCC_TOKENS: ReadonlySet<string> = new Set([
+  'var(--color-mcc-void)',
+  'var(--color-mcc-panel)',
+  'var(--color-mcc-panel2)',
+  'var(--color-mcc-line)',
+  'var(--color-mcc-text)',
+  'var(--color-mcc-dim)',
+  'var(--color-mcc-nominal)',
+  'var(--color-mcc-caution)',
+  'var(--color-mcc-critical)',
+  'var(--color-mcc-info)',
+  'var(--color-mcc-accent)',
+  'var(--color-mcc-crew)',
+]);
+
+/** Every band kpTintFill must answer for, in overlay display order. */
+const KP_TINT_BANDS: KpBand[] = ['QUIET', 'UNSETTLED', 'STORM', 'SEVERE', 'UNKNOWN'];
+
 describe('kpTintOpacity / kpTintFill', () => {
   it('maps bands to a subtle opacity ramp capped at 0.18', () => {
     expect(kpTintOpacity('QUIET')).toBe(0);
@@ -338,9 +370,38 @@ describe('kpTintOpacity / kpTintFill', () => {
     }
   });
 
-  it('uses storm colours for storm bands and neutral for UNKNOWN', () => {
+  /**
+   * K3R-10: the pre-fix test compared kpTintFill's own return values against
+   * EACH OTHER (`kpTintFill('STORM') === kpTintFill('SEVERE')`), so it stayed
+   * green for any set of strings whatsoever — including
+   * `var(--color-mcc-warn)` / `var(--color-mcc-crit)`, the two token names that
+   * were never declared and so painted nothing at all.
+   *
+   * Now: pin the band -> token mapping outright, then prove each returned
+   * token is a name src/index.css actually declares inside @theme.
+   */
+  it('returns only @theme tokens that index.css actually declares (K3R-10)', () => {
+    const expected: Record<KpBand, string> = {
+      QUIET: 'var(--color-mcc-nominal)',
+      UNSETTLED: 'var(--color-mcc-caution)',
+      STORM: 'var(--color-mcc-critical)',
+      SEVERE: 'var(--color-mcc-critical)',
+      UNKNOWN: 'var(--color-mcc-dim)',
+    };
+    const declared = DECLARED_MCC_TOKENS;
+    for (const band of KP_TINT_BANDS) {
+      const fill = kpTintFill(band);
+      expect(fill).toBe(expected[band]);
+      // RED if kpTintFill ever returns a name that is not a declared theme
+      // token — the silent no-paint failure K3R-10 was blind to.
+      expect(declared.has(fill)).toBe(true);
+    }
+    // The separation the old test meant to pin: both storm bands read as a
+    // storm, and neither shares a token with the quiet / unsettled / unknown
+    // bands (which must never be mistaken for a storm tint).
     expect(kpTintFill('STORM')).toBe(kpTintFill('SEVERE'));
-    expect(kpTintFill('QUIET')).not.toBe(kpTintFill('STORM'));
+    expect(kpTintFill('STORM')).not.toBe(kpTintFill('QUIET'));
+    expect(kpTintFill('STORM')).not.toBe(kpTintFill('UNSETTLED'));
     expect(kpTintFill('UNKNOWN')).not.toBe(kpTintFill('STORM'));
   });
 });
@@ -454,15 +515,101 @@ describe('Wave 54 — terminator + next-pass projection (MCC audit enhancement)'
     for (const p of proj) {
       expect(Number.isFinite(p.latDeg)).toBe(true);
       expect(Number.isFinite(p.lonDeg)).toBe(true);
-      expect(Math.abs(p.latDeg)).toBeLessThanOrEqual(72);
+      // K3-19: the preview is no longer clamped to ±72°. What IS guaranteed is
+      // that the extrapolated latitude stays inside the valid [-90, 90] band the
+      // equirectangular projection is defined over.
+      expect(Math.abs(p.latDeg)).toBeLessThanOrEqual(90);
     }
     const first = proj[0];
     expect(first.latDeg).toBeCloseTo(14.5 + 0.5, 0);
     expect(first.lonDeg).toBeCloseTo(normalizeLonDeg(83 + 2), 0);
   });
 
+  /**
+   * K3-19: the pre-fix code clamped the extrapolated latitude to ±72° WITHOUT
+   * applying the same clamp to the input track. For any orbit inclined above
+   * 72° the observed ground track ran pole-to-pole while its own next-pass
+   * preview flattened into a horizontal band at exactly ±72° — the predicted
+   * line visibly detached from the track it was predicting.
+   */
+  it('a high-inclination track is NOT flattened at 72° (K3-19)', () => {
+    const track: LatLon[] = [];
+    for (let i = 0; i < 10; i++) track.push({ latDeg: 60 + i * 2.0, lonDeg: 10 + i * 3 });
+    const proj = extendTrackProjection(track, 6, 12);
+    // The unclamped continuation runs past 72 and keeps climbing.
+    expect(proj[0].latDeg).toBeGreaterThan(72);
+    expect(proj.some((p) => p.latDeg > 78)).toBe(true);
+    // …and stays inside the projection's valid domain rather than running to ∞.
+    for (const p of proj) expect(Math.abs(p.latDeg)).toBeLessThanOrEqual(90);
+  });
+
   it('extendTrackProjection on an empty/short track returns nothing', () => {
     expect(extendTrackProjection([])).toEqual([]);
     expect(extendTrackProjection([{ latDeg: 0, lonDeg: 0 }])).toEqual([]);
+  });
+});
+
+/**
+ * K3-25: `terminatorPointsDeg(epoch, 0)` looped zero times and then read
+ * `pts[0]` to close the ring, throwing
+ * `TypeError: Cannot read properties of undefined (reading 'latDeg')`.
+ * A caller that computed `steps` from a collapsed viewport crashed the render.
+ */
+describe('terminatorPointsDeg — degenerate step counts (K3-25)', () => {
+  const epoch = Date.UTC(2025, 5, 21, 12, 0, 0);
+
+  it('steps=0 returns a closed ring instead of throwing', () => {
+    const pts = terminatorPointsDeg(epoch, 0);
+    expect(pts.length).toBeGreaterThanOrEqual(4);
+    expect(pts[0].latDeg).toBeCloseTo(pts[pts.length - 1].latDeg, 9);
+  });
+
+  it('steps=1 and steps=2 also close the ring', () => {
+    for (const n of [1, 2]) {
+      const pts = terminatorPointsDeg(epoch, n);
+      expect(pts.length).toBeGreaterThanOrEqual(4);
+      expect(pts[0].latDeg).toBeCloseTo(pts[pts.length - 1].latDeg, 9);
+    }
+  });
+
+  it('a non-finite steps value falls back to the minimum, not to zero', () => {
+    expect(terminatorPointsDeg(epoch, Number.NaN).length).toBeGreaterThanOrEqual(4);
+    expect(terminatorPointsDeg(epoch, Number.POSITIVE_INFINITY).length).toBeGreaterThanOrEqual(4);
+  });
+
+  /**
+   * K3R-05: the original terminator test iterated `pts.slice(0, -1)` and never
+   * asserted the count, so a silently-dropped last point was invisible. Pin both.
+   */
+  it('returns steps+1 points with the last equal to the first (K3R-05)', () => {
+    const pts = terminatorPointsDeg(epoch, 12);
+    expect(pts).toHaveLength(13);
+    expect(pts[0].latDeg).toBeCloseTo(pts[12].latDeg, 9);
+    expect(pts[0].lonDeg).toBeCloseTo(pts[12].lonDeg, 9);
+  });
+});
+
+/**
+ * K3-38: `subsolarLatLonDeg` had no finite guard, so a non-finite epoch fell
+ * through to `new Date(NaN)` and produced all-NaN terminator points — invisible
+ * geometry that still cost a full sample loop and that a caller could not tell
+ * apart from a real terminator.
+ */
+describe('subsolarLatLonDeg — non-finite clock (K3-38)', () => {
+  it('returns finite coordinates for a non-finite epoch', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const sub = subsolarLatLonDeg(bad);
+      expect(Number.isFinite(sub.latDeg)).toBe(true);
+      expect(Number.isFinite(sub.lonDeg)).toBe(true);
+    }
+  });
+
+  it('the terminator built on a non-finite epoch has no NaN coordinates', () => {
+    const pts = terminatorPointsDeg(Number.NaN, 12);
+    expect(pts).toHaveLength(13);
+    for (const p of pts) {
+      expect(Number.isFinite(p.latDeg)).toBe(true);
+      expect(Number.isFinite(p.lonDeg)).toBe(true);
+    }
   });
 });

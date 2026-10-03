@@ -29,14 +29,37 @@ export const TTY_PAGE_H = 841.89;
 export const TTY_MARGIN = 36;
 /** Hard-wrap column: teletype right margin at 8pt courier. */
 export const TTY_COLS = 96;
-/** Printed body lines per page (header + rule above, page footer below). */
-export const TTY_LINES_PER_PAGE = 90;
 export const TTY_FONT_SIZE = 8;
 const LINE_H = 8.4;
 const HEADER_Y = 44;
 const RULE_Y = 50;
 const BODY_Y = 62;
 const FOOTER_Y = TTY_PAGE_H - 24;
+/**
+ * K3-54: clearance the last body baseline must keep above the footer band.
+ * Retune LINE_H / BODY_Y / FOOTER_Y and the row count below follows.
+ */
+const BODY_FOOTER_GUTTER_PT = 6;
+
+/**
+ * Rows that fit between the body band and the footer band. Pure + exported so
+ * the constraint is testable: the last baseline is BODY_Y + (n-1)·LINE_H and
+ * must clear FOOTER_Y by `gutterPt`, or a roll row prints on top of the page
+ * number. K3-54: the count is derived here instead of hand-tuned beside the
+ * constants it depends on.
+ */
+export function ttyLinesPerPage(
+  bodyY: number,
+  lineH: number,
+  footerY: number,
+  gutterPt: number = BODY_FOOTER_GUTTER_PT,
+): number {
+  if (!Number.isFinite(bodyY) || !Number.isFinite(footerY) || !(lineH > 0)) return 1;
+  return Math.max(1, Math.floor((footerY - bodyY - gutterPt) / lineH) + 1);
+}
+
+/** Printed body lines per page (header + rule above, page footer below). */
+export const TTY_LINES_PER_PAGE = ttyLinesPerPage(BODY_Y, LINE_H, FOOTER_Y);
 
 // ── meta / doc contracts ─────────────────────────────────────────────────────
 
@@ -74,12 +97,22 @@ const MS_PER_S = 1000;
  * signed-off hardcopy — a pre-2000 value means MET was misread as an epoch.
  */
 const PLAUSIBLE_EPOCH_FLOOR_MS = Date.UTC(2000, 0, 1);
+/**
+ * K3-39: the same argument bounds the other end. `toISOString()` throws
+ * RangeError outside ±8.64e15 ms, so a far-future reading (a skewed twin clock,
+ * a MET re-read as an epoch) must degrade to the print instant instead of
+ * throwing out of the export.
+ */
+const PLAUSIBLE_EPOCH_CEIL_MS = Date.UTC(2100, 0, 1);
 
 const finiteOr = (v: number | undefined, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 
 const credibleEpochMs = (v: number | undefined): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v >= PLAUSIBLE_EPOCH_FLOOR_MS;
+  typeof v === 'number' &&
+  Number.isFinite(v) &&
+  v >= PLAUSIBLE_EPOCH_FLOOR_MS &&
+  v <= PLAUSIBLE_EPOCH_CEIL_MS;
 
 /**
  * MET → true wall-clock ms: `missionStartMs + metSeconds × 1000`, so the
@@ -89,7 +122,10 @@ const credibleEpochMs = (v: number | undefined): v is number =>
  */
 export function hardcopyStampMs(src: HardcopyTimeSource, nowMs: number = Date.now()): number {
   if (credibleEpochMs(src.missionStartMs)) {
-    return src.missionStartMs + finiteOr(src.metSeconds, 0) * MS_PER_S;
+    // K3-39: a credible epoch plus an absurd MET still lands outside the band,
+    // so the ARITHMETIC RESULT is re-validated, not just the input.
+    const stamped = src.missionStartMs + finiteOr(src.metSeconds, 0) * MS_PER_S;
+    if (credibleEpochMs(stamped)) return stamped;
   }
   return credibleEpochMs(src.frameTimestampMs) ? src.frameTimestampMs : nowMs;
 }
@@ -111,7 +147,13 @@ export function ttyFileName(tMs: number, nowMs: number = Date.now()): string {
 
 /** One-line bold header for every page. */
 export function hardcopyHeader(meta: TtyExportMeta): string {
-  return `ORBITDECK TELETYPE HARDCOPY — ${ttyUtcStamp(meta.tMs)} — CONSOLE ${meta.position.toUpperCase()}`;
+  // K3-56: `TeletypeWindow` takes `position?: string` straight off its window
+  // props, so a missing or blank callsign must still print a labelled console
+  // — never 'CONSOLE ' with the field silently dropped, and never a TypeError
+  // thrown out of the export.
+  const raw = typeof meta.position === 'string' ? meta.position.trim() : '';
+  const pos = raw.length > 0 ? raw.toUpperCase() : 'UNKNOWN';
+  return `ORBITDECK TELETYPE HARDCOPY — ${ttyUtcStamp(meta.tMs)} — CONSOLE ${pos}`;
 }
 
 /**
@@ -120,7 +162,9 @@ export function hardcopyHeader(meta: TtyExportMeta): string {
  * line is preserved as one empty row so blank paper spacing survives.
  */
 export function wrapLine(line: string, cols: number = TTY_COLS): string[] {
-  const width = Math.max(1, Math.floor(cols));
+  // K3-18: Math.floor(NaN) is NaN and `i += NaN` ends the loop, so a non-finite
+  // width used to blank every row it touched. Fall back to the teletype margin.
+  const width = Math.max(1, Math.floor(Number.isFinite(cols) ? cols : TTY_COLS));
   if (line.length <= width) return [line];
   const out: string[] = [];
   for (let i = 0; i < line.length; i += width) out.push(line.slice(i, i + width));

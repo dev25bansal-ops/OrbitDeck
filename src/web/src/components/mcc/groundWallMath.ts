@@ -16,6 +16,8 @@
 
 import type { PassRow } from '../../utils/passLut';
 import { DEFAULT_LEO_ALTITUDE_KM, EARTH_RADIUS_KM } from '../../utils/passLut';
+import type { MissionClockFormat } from './missionClockFormat';
+import { formatMissionClock } from './missionClockFormat';
 
 const DEG = Math.PI / 180;
 
@@ -168,7 +170,20 @@ export function splitPolylineAtAntimeridian(points: readonly LatLon[]): LatLon[]
 
       current.push({ latDeg: crossLat, lonDeg: boundary });
       segments.push(current);
-      current = [{ latDeg: crossLat, lonDeg: -boundary }, cur];
+      // Seed the continuation at the UNWRAPPED position, projected back into the
+      // canonical [-180, 180] band — NOT at `-boundary`.
+      //
+      // The pre-fix code seeded `cur` at `-boundary`. When `cur` sat exactly ON
+      // the opposite boundary (the normal end-point of a track that wrapped), it
+      // already equalled `-boundary`, so the new segment began with two points at
+      // the same longitude and the renderer drew a 360°-wide streak across the
+      // map — the exact artefact this function exists to prevent. Projecting the
+      // unwrapped continuation keeps the two ends of the split pinned to the same
+      // crossing latitude at opposite longitudes (K3-20).
+      current = [
+        { latDeg: crossLat, lonDeg: -boundary },
+        { latDeg: cur.latDeg, lonDeg: normalizeLonDeg(curUnwrapped) },
+      ];
     } else {
       current.push(cur);
     }
@@ -218,22 +233,39 @@ function pad2(v: number): string {
 
 /**
  * Format mission-elapsed seconds as "T+HH:MM:SS" (or "T-HH:MM:SS" before
- * the epoch). Values beyond 99 h clamp the hours field to 3 digits.
+ * the epoch). Values beyond 99 h grow the hours field to 3 digits.
+ *
+ * Two-digit hours, SIGNED — the only signed T+ stamp in the folder, because the
+ * ground wall previews a pass that has not happened yet and negative elapsed time
+ * is meaningful. Since K3-21 the arithmetic lives in the shared
+ * missionClockFormat module; this wrapper pins only this surface's contract.
  */
 export function formatTPlus(missionElapsedSec: number): string {
-  if (!Number.isFinite(missionElapsedSec)) return 'T+00:00:00';
-  const sign = missionElapsedSec < 0 ? 'T-' : 'T+';
-  const s = Math.floor(Math.abs(missionElapsedSec));
-  const hh = Math.floor(s / 3600);
-  const mm = Math.floor((s % 3600) / 60);
-  const ss = s % 60;
-  return `${sign}${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`;
+  return formatMissionClock(missionElapsedSec, GROUND_WALL_CLOCK);
 }
+
+/**
+ * The ground wall's clock contract. A non-finite input renders `T+--:--:--`
+ * rather than the previous `T+00:00:00`, which displayed a broken mission clock
+ * as a perfectly plausible "we are at the very start of the mission" reading
+ * (K3-38).
+ */
+const GROUND_WALL_CLOCK: MissionClockFormat = {
+  hoursWidth: 2,
+  signed: true,
+  nonFinite: 'invalid',
+};
 
 /** Format epoch milliseconds as UTC "HH:MM:SS". */
 export function formatUtcHms(epochMs: number): string {
+  // K3-55 (re-filed: the queue entry pointed at ttyExport.ts, which has no
+  // formatUtcHms). Reject a non-finite epoch BEFORE constructing the Date.
+  // The pre-fix order built `new Date(NaN)` first and only tested it on the
+  // next line, so every broken epoch allocated an Invalid Date that was then
+  // thrown away -- once per LUT row, per render, on the operator wall.
+  if (!Number.isFinite(epochMs)) return '--:--:--';
   const d = new Date(epochMs);
-  if (!Number.isFinite(epochMs) || Number.isNaN(d.getTime())) return '--:--:--';
+  if (Number.isNaN(d.getTime())) return '--:--:--';
   return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
 }
 
@@ -353,10 +385,10 @@ export function kpTintFill(band: KpBand): string {
     case 'QUIET':
       return 'var(--color-mcc-nominal)';
     case 'UNSETTLED':
-      return 'var(--color-mcc-warn)';
+      return 'var(--color-mcc-caution)';
     case 'STORM':
     case 'SEVERE':
-      return 'var(--color-mcc-crit)';
+      return 'var(--color-mcc-critical)';
     case 'UNKNOWN':
       return 'var(--color-mcc-dim)';
   }
@@ -424,7 +456,14 @@ export function kpEffectiveBand(reading: KpReading, nowMs?: number): {
  */
 export function kpOverlayInfo(reading: KpReading, nowMs?: number): KpOverlayInfo {
   const eff = kpEffectiveBand(reading, nowMs);
-  const valueLabel = eff.stale || eff.noData ? null : reading.kp === null ? null : reading.kp.toFixed(1);
+  const kp = reading.kp;
+  // K3-43: one guard, one printable value. The pre-fix chain
+  //   `eff.stale || eff.noData ? null : kp === null ? null : kp.toFixed(1)`
+  // carried an unreachable arm: kpEffectiveBand derives noData as
+  // `reading.kp === null`, so once the outer guard passed, the inner
+  // null test could never be true. `kp === null` IS the noData condition,
+  // tested once, on the local that also narrows the type.
+  const valueLabel = eff.stale || kp === null ? null : kp.toFixed(1);
   const ageLabel =
     eff.ageMs === null
       ? ''
@@ -454,7 +493,9 @@ export function kpOverlayInfo(reading: KpReading, nowMs?: number): KpOverlayInfo
  * Display-grade only (the 3D scene uses the full sunGeometry path).
  */
 export function subsolarLatLonDeg(epochMs: number): LatLon {
+  if (!Number.isFinite(epochMs)) return SUBSOLAR_FALLBACK;
   const d = new Date(epochMs);
+  if (Number.isNaN(d.getTime())) return SUBSOLAR_FALLBACK;
   const startOfYear = Date.UTC(d.getUTCFullYear(), 0, 0);
   const dayOfYear = (d.getTime() - startOfYear) / 86_400_000;
   const declination = 23.44 * Math.sin((2 * Math.PI * (284 + dayOfYear)) / 365.25);
@@ -464,17 +505,40 @@ export function subsolarLatLonDeg(epochMs: number): LatLon {
 }
 
 /**
+ * What the wall draws when the mission clock is cold: the equinox terminator.
+ *
+ * A non-finite epoch used to fall straight through to `new Date(NaN)`, whose
+ * NaN degrees propagated into every sampled terminator point, so the wall drew a
+ * ring of NaN coordinates — invisible geometry that still cost a full sample
+ * loop every frame, and that a caller could not distinguish from a real
+ * terminator. Returning this explicit neutral value degrades to a correct-looking
+ * equinox line instead (K3-38).
+ */
+const SUBSOLAR_FALLBACK: LatLon = { latDeg: 0, lonDeg: 0 };
+
+/** Minimum terminator samples; a great circle needs three to close. */
+const MIN_TERMINATOR_STEPS = 3;
+
+/**
  * W54: terminator great circle — points exactly 90° of angular distance from
  * the subsolar point, sampled at `steps` azimuths. Pure spherical trig; the
  * caller maps them through lonLatToXY and splits at the antimeridian.
+ *
+ * `steps` is coerced, never trusted: the loop is bounded by the same value it
+ * indexes with. The pre-fix code looped `i < steps` but then closed the ring by
+ * reading `pts[0]`, so `terminatorPointsDeg(epoch, 0)` iterated zero times and
+ * threw `TypeError: Cannot read properties of undefined (reading 'latDeg')` — a
+ * caller that computed `steps` from a collapsed viewport crashed the whole wall
+ * render (K3-25).
  */
 export function terminatorPointsDeg(epochMs: number, steps = 36): LatLon[] {
+  const count = Math.max(MIN_TERMINATOR_STEPS, Math.floor(Number.isFinite(steps) ? steps : MIN_TERMINATOR_STEPS));
   const sub = subsolarLatLonDeg(epochMs);
   const phi0 = sub.latDeg * DEG;
   const lambda0 = sub.lonDeg * DEG;
   const pts: LatLon[] = [];
-  for (let i = 0; i < steps; i++) {
-    const theta = (i / steps) * 2 * Math.PI;
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * 2 * Math.PI;
     const phi1 = Math.asin(Math.cos(phi0) * Math.cos(theta));
     const dLon = Math.atan2(
       Math.sin(theta) * Math.cos(phi0),
@@ -482,6 +546,7 @@ export function terminatorPointsDeg(epochMs: number, steps = 36): LatLon[] {
     );
     pts.push({ latDeg: phi1 / DEG, lonDeg: normalizeLonDeg((lambda0 + dLon) / DEG) });
   }
+  // Close the ring. `count >= MIN_TERMINATOR_STEPS` guarantees pts[0] exists.
   pts.push({ latDeg: pts[0].latDeg, lonDeg: pts[0].lonDeg });
   return pts;
 }
@@ -491,6 +556,15 @@ export function terminatorPointsDeg(epochMs: number, steps = 36): LatLon[] {
  * samples of a ground track by `ahead` more, using the mean lat/lon delta
  * per sample. Display-grade preview only; the caller splits antimeridian-
  * safe with splitPolylineAtAntimeridian.
+ *
+ * NO latitude clamp. The pre-fix code clamped the extrapolated latitude to
+ * ±72° with an uncommented magic bound and did NOT apply the same clamp to the
+ * input track, so for any orbit inclined above 72° the observed ground track ran
+ * pole-to-pole while its own next-pass preview flattened into a horizontal
+ * band at exactly ±72° — the line visibly detached from the track it was
+ * predicting, for every such mission. The equirectangular projection the caller
+ * applies is defined over the full [-90, 90] domain, so the clamp bought
+ * nothing and only destroyed the preview (K3-19).
  */
 export function extendTrackProjection(
   samples: readonly LatLon[],
@@ -515,8 +589,27 @@ export function extendTrackProjection(
   const last = tail[tail.length - 1];
   const out: LatLon[] = [];
   for (let i = 1; i <= ahead; i++) {
-    const lat = Math.max(-72, Math.min(72, last.latDeg + dLat * i));
-    out.push({ latDeg: lat, lonDeg: normalizeLonDeg(last.lonDeg + dLon * i) });
+    // Linear extrapolation can overshoot the pole for a steep tail; fold it back
+    // into the valid [-90, 90] band rather than flattening it (see K3-19).
+    out.push({
+      latDeg: clampLatitude(last.latDeg + dLat * i),
+      lonDeg: normalizeLonDeg(last.lonDeg + dLon * i),
+    });
   }
   return out;
+}
+
+/**
+ * Fold an extrapolated latitude into the valid [-90, 90] band.
+ *
+ * Values inside the band pass through untouched — including the ±72° region the
+ * old clamp used to truncate. Beyond it the value is mirrored back in, which
+ * keeps a steep extrapolation visually continuous instead of sticking it to the
+ * pole.
+ */
+function clampLatitude(latDeg: number): number {
+  if (!Number.isFinite(latDeg)) return latDeg;
+  if (latDeg > 90) return 180 - latDeg;
+  if (latDeg < -90) return -180 - latDeg;
+  return latDeg;
 }

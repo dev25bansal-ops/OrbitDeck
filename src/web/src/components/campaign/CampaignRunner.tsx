@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CampaignOrchestrator, Campaign, CampaignProgress, takeCampaignFDIRTiming } from '../../scenarios/campaignOrchestrator';
 import { predictPasses } from '../../utils/groundPassPlanner';
 import { SPACECRAFT_MODELS } from '../../sim/spacecraftModels';
-import { AARRecord } from '../../types/satellite';
+import { AARRecord, InjectParams } from '../../types/satellite';
 import { twinStore } from '../../state/twinStore';
 import { Clock, Play, Pause, SkipForward, Award, X, Satellite } from 'lucide-react';
 import campaignJson from '../../data/pslv-c59.json';
@@ -11,7 +11,7 @@ import campaignJson from '../../data/pslv-c59.json';
  *  transport-backed proxy (twinStore.twin) satisfies both in worker mode. */
 interface CampaignRunnerProps {
   twinRef: React.MutableRefObject<{
-    injectFault: (f: string, i: number) => void;
+    injectFault: (f: string, i: number, params?: InjectParams) => void;
     clearAllFaults: () => void;
     getAlarms: () => readonly unknown[];
   }>;

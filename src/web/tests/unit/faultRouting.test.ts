@@ -7,6 +7,7 @@ import {
   compileInjectBlock,
   resolveScenarioFault,
   resolveInjectIntensity,
+  normalizeInjectParams,
 } from '../../src/scenarios/faultRouting';
 
 // C2/FEAT-2: authored scenarios must inject the fault declared in their YAML inject block
@@ -108,6 +109,22 @@ describe('resolveScenarioFault (hook fault decision)', () => {
     expect(resolveScenarioFault({ id: 'SCN-1', faultType: 'PROP_TANK_LEAK', injectParams: {} }).intensity).toBe(1.0);
     expect(resolveScenarioFault({ id: 'SCN-1', faultType: 'PROP_TANK_LEAK' }).intensity).toBe(1.0);
   });
+
+  it('preserves finite authored inject parameters in the resolution', () => {
+    const injectParams = {
+      pressure_ramp_rate_bar_per_sec: 0.42,
+      terminal_pressure_bar: 23.1,
+      burst_threshold_bar: 26,
+    };
+    const r = resolveScenarioFault({
+      id: 'SCN-1',
+      faultType: 'PROP_TANK_LEAK',
+      injectParams,
+    });
+
+    expect(r.injectParams).toEqual(injectParams);
+    expect(r.injectParams).not.toBe(injectParams);
+  });
 });
 
 describe('compileInjectBlock (ScenarioAuthoringModal compile path)', () => {
@@ -163,11 +180,37 @@ describe('compileInjectBlock (ScenarioAuthoringModal compile path)', () => {
     expect(compileInjectBlock({}).intensity).toBe(1.0);
   });
 
-  it('keeps only numeric parameters (non-numeric YAML entries are dropped)', () => {
+  it('preserves finite numeric and boolean parameters and drops unsupported values', () => {
     const compiled = compileInjectBlock({
-      parameters: { noise_variance_rpm: 85, label: 'jitter', nested: { a: 1 }, ratio: '0.5', flag: true },
+      parameters: {
+        noise_variance_rpm: 85,
+        label: 'jitter',
+        nested: { a: 1 },
+        ratio: '0.5',
+        corrupted_pattern_matching: true,
+      },
     });
-    expect(compiled.numericParams).toEqual({ noise_variance_rpm: 85, ratio: 0.5 });
+    expect(compiled.numericParams).toEqual({
+      noise_variance_rpm: 85,
+      ratio: 0.5,
+      corrupted_pattern_matching: true,
+    });
+  });
+});
+
+describe('normalizeInjectParams (scenario-to-physics boundary)', () => {
+  it('copies finite numeric and boolean values and returns a fresh object', () => {
+    const source = { pressure_ramp_rate_bar_per_sec: 0.42, ratio: '0.5', corrupted_pattern_matching: true };
+    const normalized = normalizeInjectParams(source);
+
+    expect(normalized).toEqual({ pressure_ramp_rate_bar_per_sec: 0.42, ratio: 0.5, corrupted_pattern_matching: true });
+    expect(normalized).not.toBe(source);
+  });
+
+  it('drops absent, nonnumeric, and nested unsupported values', () => {
+    expect(normalizeInjectParams()).toEqual({});
+    expect(normalizeInjectParams(null)).toEqual({});
+    expect(normalizeInjectParams({ value: Number.NaN, nested: { value: 1 }, label: 'jitter' })).toEqual({});
   });
 });
 

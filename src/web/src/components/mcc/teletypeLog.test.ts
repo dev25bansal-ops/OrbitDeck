@@ -211,6 +211,36 @@ describe('buildFeed', () => {
     expect(lines[1]).toContain('ST-1 LOCK LOST — RAISED');
     expect(lines[2]).toContain('RW-002 OVERCURRENT — RAISED');
   });
+
+  it('K3-46: RAISE and CLEAR deltas share ONE chronological order', () => {
+    // Production path (TeletypeWindow): prevIdsRef.current = activeAlarmIds(feed.alarms),
+    // and the store keeps `alarms` NEWEST-FIRST (unshift). Iterating that Set directly
+    // printed the CLEARs newest-first while the RAISEs a few lines above printed
+    // oldest-first, so one printout ran backwards in its middle. `prev` below is built
+    // the way production builds it, so this goes RED if the CLEAR loop iterates the
+    // Set again instead of re-deriving the raises' chronological order.
+    const clearEarly = mkAlarm('c_early', { component: 'ST-1', title: 'CLEAR EARLY' });
+    const clearLate = mkAlarm('c_late', { component: 'ST-2', title: 'CLEAR LATE' });
+    const raiseEarly = mkAlarm('r_early', { component: 'RW-001', title: 'RAISE EARLY' });
+    const raiseLate = mkAlarm('r_late', { component: 'RW-002', title: 'RAISE LATE' });
+    // Previous pass: the two that are clearing now, both active, newest-first.
+    const prev = activeAlarmIds([clearLate, clearEarly]);
+    // This pass: both now cleared, plus two fresh raises — store order newest-first.
+    const alarms = [
+      raiseLate,
+      raiseEarly,
+      mkAlarm('c_late', { component: 'ST-2', title: 'CLEAR LATE', cleared: true }),
+      mkAlarm('c_early', { component: 'ST-1', title: 'CLEAR EARLY', cleared: true }),
+    ];
+
+    const lines = buildFeed({ history: [mkFrame(100)], alarms }, prev);
+
+    expect(lines).toHaveLength(5);
+    expect(lines[1]).toContain('RW-001 RAISE EARLY — RAISED');
+    expect(lines[2]).toContain('RW-002 RAISE LATE — RAISED');
+    expect(lines[3]).toContain('ST-1 CLEAR EARLY — CLEARED');
+    expect(lines[4]).toContain('ST-2 CLEAR LATE — CLEARED');
+  });
 });
 
 // ── dedupe signature ─────────────────────────────────────────────────────────

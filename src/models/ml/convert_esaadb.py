@@ -97,44 +97,90 @@ def load_dataframe_safely(data: bytes, inner_name: str):
     return pd.read_csv(io.StringIO(text))
 
 
+def _pick_member(names):
+    """K7-22: choose the archive member by EXTENSION, not by position.
+
+    A zip that carries a README, a checksum file or a thumbnail alongside the
+    data used to have its first entry read blindly, so whichever member happened
+    to sort first got converted and recorded as a success. Prefer a known safe
+    tabular/array extension; if there is none, fail instead of guessing.
+    """
+    safe = (".csv", ".json", ".npz")
+    for ext in safe:
+        for n in names:
+            if n.lower().endswith(ext):
+                return n
+    return None
+
+
 def convert_channel(zip_path: str, channel_name: str):
     with zipfile.ZipFile(zip_path) as zf:
-        inner = [n for n in zf.namelist() if not n.endswith('/')]
-        if not inner:
+        members = [n for n in zf.namelist() if not n.endswith("/")]
+        if not members:
             manifest["failed"].append({"channel": channel_name, "error": "empty zip"})
             return
-        data = zf.read(inner[0])
-        inner_name = os.path.basename(inner[0])
+        inner_name = _pick_member(members)
+        if inner_name is None:
+            # K7-22: no convertible member. Record the failure instead of writing
+            # an empty/time-only CSV that would look like a successful conversion.
+            manifest["failed"].append({
+                "channel": channel_name,
+                "error": "no csv/json/npz member in archive",
+                "members": members[:10],
+            })
+            print(f"FAIL {channel_name}: no csv/json/npz member in archive")
+            return
+        data = zf.read(inner_name)
+        inner_name = os.path.basename(inner_name)
     df = load_dataframe_safely(data, inner_name)
     if not isinstance(df, pd.DataFrame):
         df = pd.DataFrame(df)
-    # Normalize columns: time index -> 'time'; numeric col(s) -> 'value' (first if multiple)
+    # Normalize columns: time index -> time; numeric col(s) -> value (first if multiple)
     df = df.reset_index()
     cols = list(df.columns)
-    # Identify datetime-like col
     time_col = None
     for c in cols:
-        if np.issubdtype(df[c].dtype, np.datetime64) or 'time' in str(c).lower() or 'date' in str(c).lower():
+        if np.issubdtype(df[c].dtype, np.datetime64) or "time" in str(c).lower() or "date" in str(c).lower():
             time_col = c
             break
-    if time_col is None and 'index' in cols:
-        time_col = 'index'
+    if time_col is None and "index" in cols:
+        time_col = "index"
     value_cols = [c for c in cols if c != time_col and pd.api.types.is_numeric_dtype(df[c])]
+    if not value_cols:
+        # K7-22/K7-23: nothing numeric to convert. The old code emitted a time-only
+        # (or zero-column) CSV and appended it to manifest[converted], so a member
+        # with no usable signal was recorded as a SUCCESS. Fail it instead.
+        manifest["failed"].append({
+            "channel": channel_name,
+            "error": "no numeric value column found",
+            "member": inner_name,
+            "columns": [str(c) for c in cols][:10],
+        })
+        print(f"FAIL {channel_name}: no numeric value column in {inner_name}")
+        return
     out_cols = ([time_col] if time_col else []) + value_cols[:1]
     sub = df[out_cols].copy()
     if time_col:
-        sub = sub.rename(columns={time_col: 'time'})
-    if value_cols:
-        sub = sub.rename(columns={value_cols[0]: 'value'})
+        sub = sub.rename(columns={time_col: "time"})
+    sub = sub.rename(columns={value_cols[0]: "value"})
     sub = sub.dropna()
+    if sub.empty:
+        manifest["failed"].append({
+            "channel": channel_name,
+            "error": "all rows dropped as NaN after column selection",
+            "member": inner_name,
+        })
+        print(f"FAIL {channel_name}: no usable rows in {inner_name}")
+        return
     out_path = os.path.join(CHANNELS_OUT, f"{channel_name}.csv")
     sub.to_csv(out_path, index=False)
     manifest["converted"].append({
         "channel": channel_name,
+        "member": inner_name,
         "rows": int(len(sub)),
         "columns": list(sub.columns),
-        "startTime": str(sub.iloc[0, 0]) if len(sub) else None,
-        "endTime": str(sub.iloc[-1, 0]) if len(sub) else None,
+        "startTime": str(sub.iloc[0, 0]) if len(sub) and time_col else None,
+        "endTime": str(sub.iloc[-1, 0]) if len(sub) and time_col else None,
     })
 
 for f in sorted(os.listdir(os.path.join(SRC, "channels"))):
@@ -161,17 +207,30 @@ for f in sorted(os.listdir(os.path.join(SRC, "channels"))):
 TC_OUT = os.path.join(OUT, "telecommands")
 os.makedirs(TC_OUT, exist_ok=True)
 tc_count = 0
-for f in sorted(os.listdir(os.path.join(SRC, "telecommands")))[:50]:
-    if not f.endswith('.zip'):
-        continue
-    name = f.replace('.zip', '')
+# K7-23: the telecommand sweep sliced [:50] BEFORE filtering, so it took the
+# first 50 directory entries -- directories, notes and non-zips included --
+# and then silently dropped most real archives while recording nothing.
+# Filter first, then take the cap, and RECORD the truncation so the manifest can
+# never imply full coverage.
+_TC_CAP = 50
+_tc_all = sorted(f for f in os.listdir(os.path.join(SRC, "telecommands")) if f.endswith(".zip"))
+_tc_selected = _tc_all[:_TC_CAP]
+_tc_skipped = len(_tc_all) - len(_tc_selected)
+if _tc_skipped > 0:
+    print(f"WARN: {_tc_skipped} telecommand archive(s) beyond the {_TC_CAP} cap were NOT converted")
+for f in _tc_selected:
+    name = f.replace(".zip", "")
     try:
         with zipfile.ZipFile(os.path.join(SRC, "telecommands", f)) as zf:
-            inner = [n for n in zf.namelist() if not n.endswith('/')]
-            if not inner:
+            members = [n for n in zf.namelist() if not n.endswith("/")]
+            inner = _pick_member(members) if members else None
+            if inner is None:
+                manifest["failed"].append({"telecommand": name,
+                                           "error": "no csv/json/npz member in archive"})
+                print(f"TC FAIL {name}: no csv/json/npz member in archive")
                 continue
-            data = zf.read(inner[0])
-            inner_name = os.path.basename(inner[0])
+            data = zf.read(inner)
+            inner_name = os.path.basename(inner)
             try:
                 obj = load_dataframe_safely(data, inner_name)  # C5: was pickle.load
                 obj.to_csv(os.path.join(TC_OUT, f"{name}.csv"), index=False)
@@ -183,7 +242,11 @@ for f in sorted(os.listdir(os.path.join(SRC, "telecommands")))[:50]:
                     raise
     except Exception as e:
         print(f"TC FAIL {name}: {e}")
+        manifest["failed"].append({"telecommand": name, "error": str(e)[:200]})
 manifest["telecommandsConverted"] = tc_count
+manifest["telecommandsAvailable"] = len(_tc_all)
+manifest["telecommandsTruncated"] = _tc_skipped > 0
+manifest["telecommandsSkipped"] = _tc_skipped
 
 with open(os.path.join(OUT, "manifest.json"), 'w') as fh:
     json.dump(manifest, fh, indent=2)

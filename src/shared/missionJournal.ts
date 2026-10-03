@@ -64,12 +64,28 @@ export interface RoomJournal {
   mirrors: JournalMirrorSample[];
   /** SHA-256 chain head — see journalEntryCanonical / verifyJournalChain. */
   chainHead: string;
+  /** Base64 RSA-SHA256 signature over `chainHead`, produced by the gateway. */
+  chainHeadSig?: string;
+  /** Algorithm routing; omitted is interpreted as the existing RS256 format. */
+  chainHeadSigAlgorithm?: 'RS256';
 }
 
 export interface ChainVerdict {
   ok: boolean;
   /** When ok is false: why verification failed. */
-  reason?: 'tampered' | 'webcrypto-unavailable' | 'malformed';
+  /**
+   * `gateway-key-unavailable`: a signature IS present but no public key was
+   * supplied, so the signature was never checked. Distinct from
+   * `bad-signature` (checked and wrong) and from `unsigned-head` (nothing to
+   * check) — an unverified signature must never render as verified (K6-04).
+   */
+  reason?:
+    | 'tampered'
+    | 'webcrypto-unavailable'
+    | 'malformed'
+    | 'unsigned-head'
+    | 'bad-signature'
+    | 'gateway-key-unavailable';
 }
 
 /** Canonical string for one journal entry (the hashed bytes). */
@@ -83,8 +99,7 @@ export function journalEntryCanonical(
 
 async function sha256HexWebCrypto(input: string): Promise<string | null> {
   const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return null;
-  try {
+  if (!subtle) return null;  try {
     const digest = await subtle.digest('SHA-256', new TextEncoder().encode(input));
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   } catch {
@@ -152,15 +167,206 @@ export async function sha256Hex(input: string): Promise<string> {
 }
 
 /**
- * Recompute the chain in true append order (events and mirrors merged on
- * their shared `seq` — exactly the order the gateway sealed) and compare
- * with the published chainHead. Detection only: the verdict says the journal
- * is usable as evidence or not; it does not localize which entry diverged.
+ * JOURNAL-1: is RSA signature verification even POSSIBLE here?
+ * WebCrypto is unavailable in a non-secure browsing context (plain-HTTP LAN),
+ * where `crypto.subtle` is absent. SHA-256 has a pure-JS fallback, but RSA
+ * verification does not — so the caller must be told "cannot verify" rather
+ * than being handed a false "signature invalid".
  */
-export async function verifyJournalChain(
-  j: Pick<RoomJournal, 'events' | 'mirrors' | 'chainHead'>
+function hasWebCryptoSubtle(): boolean {
+  return typeof globalThis.crypto?.subtle?.importKey === 'function';
+}
+
+/** Compact base64-to-bytes decoder shared by journal signature verification. */
+function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+    throw new TypeError('Invalid base64 value');
+  }
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+/** Import a PEM or JSON-JWK RSA public key as a WebCrypto CryptoKey pinned to RSASSA-PKCS1-v1_5/SHA-256. */
+async function importRs256PublicKey(publicKey: string, subtle: SubtleCrypto): Promise<CryptoKey> {
+  const trimmed = publicKey.trim();
+  if (trimmed.startsWith('{')) {
+    const jwk = JSON.parse(trimmed) as JsonWebKey;
+    if (jwk.kty !== 'RSA' || typeof jwk.n !== 'string' || typeof jwk.e !== 'string') {
+      throw new TypeError('Invalid RSA JWK public key');
+    }
+    return subtle.importKey(
+      'jwk',
+      { ...jwk, ext: true },
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+  }
+  const pem = trimmed.replace(/-----(?:BEGIN|END) PUBLIC KEY-----/g, '').replace(/\s/g, '');
+  const binary = atob(pem);
+  const keyBytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let index = 0; index < binary.length; index++) keyBytes[index] = binary.charCodeAt(index);
+  return subtle.importKey(
+    'spki',
+    keyBytes,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  );
+}
+
+/**
+ * Verify the optional RSA-SHA256 signature over a journal chain head.
+ * The signed bytes are the same ASCII `chainHead` string digested by the
+ * RoundReceipt implementation; keep both sides on this helper's exact input.
+ */
+export async function verifyJournalHeadSignature(
+  chainHead: string,
+  signature: string,
+  publicKey: string,
+): Promise<boolean> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return false;
+    const key = await importRs256PublicKey(publicKey, subtle);
+    const valid = await subtle.verify(
+      'RSASSA-PKCS1-v1_5',
+      key,
+      base64ToBytes(signature),
+      new TextEncoder().encode(chainHead),
+    );
+    return valid;
+  } catch {
+    return false;
+  }
+}
+
+/**
+/**
+ * The outcome of an RS256 head-signing attempt (K6-05).
+ *
+ * `undefined` used to mean BOTH "this deployment has no WebCrypto, sign nothing"
+ * and "signing blew up", so a gateway that failed to sign served a 200 with an
+ * unsigned journal and nothing said so. The two are now separate cases:
+ *  - `signed`   — a base64 RSASSA-PKCS1-v1_5 / SHA-256 signature over `chainHead`.
+ *  - `no-crypto`— no `crypto.subtle`: the HS256 dev-mode deployment. Expected, not a fault.
+ *  - `failed`   — an unexpected error (unusable key, import failure). A FAULT, and it
+ *                 warns once rather than degrading silently.
+ */
+export type JournalHeadSignOutcome =
+  | { status: 'signed'; signature: string }
+  | { status: 'no-crypto' }
+  | { status: 'failed'; reason: string };
+
+/** Reasons already warned about, so a broken key cannot flood the log on every reseal. */
+const warnedSignFailureReasons = new Set<string>();
+
+function warnSignFailureOnce(reason: string): void {
+  if (warnedSignFailureReasons.has(reason)) return;
+  warnedSignFailureReasons.add(reason);
+  console.warn(
+    `[missionJournal] RS256 chain-head signing FAILED (${reason}); the journal will be exported` +
+      ' UNSIGNED, so clients cannot tell an unsigned head from a signed one. Treat this as an evidence-integrity fault.',
+  );
+}
+/**
+ * Clear the warn-once bookkeeping. The set is deliberately process-global — a
+ * gateway that cannot sign says so once, not once per export — so this exists only
+ * so a test can observe a warning another case already consumed. No production
+ * caller uses it.
+ */
+export function resetJournalHeadSignWarningsForTest(): void {
+  warnedSignFailureReasons.clear();
+}
+
+/**
+ * W53 (audit S1): produce the RSA-SHA256 signature over a journal chain head.
+ * Counterpart of verifyJournalHeadSignature — the gateway calls this on every
+ * export so a recomputed-and-forked chain cannot pass verification.
+ *
+ * K6-05: reports a typed outcome instead of collapsing every failure into
+ * `undefined`. Use this when you need to tell "cannot sign here" apart from
+ * "signing failed"; `signJournalHeadSignature` below keeps the historical
+ * `string | undefined` contract on top of it.
+ */
+export async function signJournalHeadSignatureOutcome(
+  chainHead: string,
+  privateKey: string
+): Promise<JournalHeadSignOutcome> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return { status: 'no-crypto' };
+  try {
+    const pem = privateKey.replace(/-----BEGIN [^-]+-----/g, '').replace(/-----END [^-]+-----/g, '').replace(/\s+/g, '');
+    const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+    const key = await subtle.importKey(
+      'pkcs8',
+      der,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sig = await subtle.sign(
+      'RSASSA-PKCS1-v1_5',
+      key,
+      new TextEncoder().encode(chainHead)
+    );
+    let bin = '';
+    for (const b of new Uint8Array(sig)) bin += String.fromCharCode(b);
+    return { status: 'signed', signature: btoa(bin) };
+  } catch (err) {
+    const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    warnSignFailureOnce(reason);
+    return { status: 'failed', reason };
+  }
+}
+
+/**
+ * Legacy entry point: the signature string, or undefined when no signature could
+ * be produced (no WebCrypto, or a signing fault — which now warns). Callers that
+ * must not treat a signing fault as "nothing to sign here" should call
+ * `signJournalHeadSignatureOutcome` instead.
+ */
+export async function signJournalHeadSignature(
+  chainHead: string,
+  privateKey: string
+): Promise<string | undefined> {
+  const outcome = await signJournalHeadSignatureOutcome(chainHead, privateKey);
+  return outcome.status === 'signed' ? outcome.signature : undefined;
+}
+
+type JournalChainInput = Pick<RoomJournal, 'events' | 'mirrors' | 'chainHead'> &
+  Partial<Pick<RoomJournal, 'chainHeadSig' | 'chainHeadSigAlgorithm'>>;
+
+async function verifyJournalHead(
+  j: JournalChainInput,
+  publicKey: string | undefined,
+  requireSignature: boolean,
 ): Promise<ChainVerdict> {
   if (!Array.isArray(j.events) || !Array.isArray(j.mirrors)) {
+    return { ok: false, reason: 'malformed' };
+  }
+  for (const appendedEntries of [j.events, j.mirrors]) {
+    let previousSeq = 0;
+    for (const entry of appendedEntries) {
+      if (
+        entry === null ||
+        typeof entry !== 'object' ||
+        typeof entry.seq !== 'number' ||
+        !Number.isSafeInteger(entry.seq) ||
+        entry.seq <= previousSeq
+      ) {
+        return { ok: false, reason: 'malformed' };
+      }
+      previousSeq = entry.seq;
+    }
+  }
+  const sequenceCount = new Set([
+    ...j.events.map((event) => event.seq),
+    ...j.mirrors.map((mirror) => mirror.seq),
+  ]).size;
+  if (sequenceCount !== j.events.length + j.mirrors.length) {
     return { ok: false, reason: 'malformed' };
   }
   const entries: Array<{ seq: number; kind: 'event' | 'mirror'; payload: JournalEvent | JournalMirrorSample }> = [
@@ -175,7 +381,59 @@ export async function verifyJournalChain(
   for (const entry of entries) {
     head = await sha256Hex(journalEntryCanonical(entry.payload, entry.kind, head));
   }
-  return { ok: head === j.chainHead, ...(head === j.chainHead ? {} : { reason: 'tampered' as const }) };
+  if (head !== j.chainHead) return { ok: false, reason: 'tampered' };
+  if (typeof j.chainHeadSig !== 'string' || j.chainHeadSig.length === 0) {
+    return requireSignature ? { ok: false, reason: 'unsigned-head' } : { ok: true };
+  }
+  if (j.chainHeadSigAlgorithm !== undefined && j.chainHeadSigAlgorithm !== 'RS256') {
+    return { ok: false, reason: 'bad-signature' };
+  }
+  // K6-04: a signature IS present, so this caller has been handed a claim it
+  // cannot check. `return { ok: true }` here made an unverified signature
+  // indistinguishable from a verified one — and MissionTheaterModal takes
+  // exactly this path whenever the JWKS fetch fails, so a forged head over an
+  // intact chain rendered like a good one. "Cannot verify" is not "verified":
+  // fail closed with a distinct reason. A journal with NO signature never
+  // reaches here — that is the legitimate chain-only verdict just above.
+  if (publicKey === undefined) return { ok: false, reason: 'gateway-key-unavailable' };
+  // JOURNAL-1: `webcrypto-unavailable` was DECLARED in the ChainVerdict union
+  // and rendered by MissionTheaterModal, but nothing could ever return it —
+  // `sha256Hex` always falls back to pure JS, and a missing `crypto.subtle`
+  // made signature verification return false, so the UI reported "the gateway
+  // signature is invalid" when the truth was "cannot verify in this context"
+  // (a plain-HTTP LAN, where `subtle` is absent). Distinguish them here.
+  if (!hasWebCryptoSubtle()) {
+    return { ok: false, reason: 'webcrypto-unavailable' };
+  }
+  const signatureValid = await verifyJournalHeadSignature(j.chainHead, j.chainHeadSig, publicKey);
+  return signatureValid ? { ok: true } : { ok: false, reason: 'bad-signature' };
+}
+
+/**
+ * Recompute the chain in true append order. A legacy journal that carries NO
+ * signature keeps the historical chain-only verdict (nothing was claimed that
+ * is not checked here). A journal that DOES carry a signature but is verified
+ * without a publicKey returns ok:false/'gateway-key-unavailable' (K6-04) —
+ * supply the key to opt into signature checking, where a supplied signature
+ * is mandatory-valid.
+ */
+export async function verifyJournalChain(
+  j: JournalChainInput,
+  publicKey?: string,
+): Promise<ChainVerdict> {
+  return verifyJournalHead(j, publicKey, false);
+}
+
+/**
+ * Strict signed-journal verification. Chain validity is checked first, then
+ * RS256 presence and validity are required. Legacy unsigned journals retain
+ * the historical `verifyJournalChain` verdict but cannot pass this entry point.
+ */
+export async function verifySignedJournal(
+  j: JournalChainInput,
+  publicKey: string,
+): Promise<ChainVerdict> {
+  return verifyJournalHead(j, publicKey, true);
 }
 
 /** Compact channel extractor for mirror samples (the debrief overlay set). */

@@ -171,7 +171,7 @@ describe('ADV-03 PushToTalkSession result handling (cumulative event shape)', ()
     expect(calls).toEqual(['match:PROPULSION_PURGE_VALVE']);
   });
 
-  it('a clean match beats a needsConfirm alternative in the same result', () => {
+  it('a clean match beats a lower-confidence clean alternative', () => {
     const calls: string[] = [];
     const events: RecognizerEvents = {
       onMatch: (m) => calls.push(`match:${m.command}:${m.needsConfirm}`),
@@ -188,6 +188,79 @@ describe('ADV-03 PushToTalkSession result handling (cumulative event shape)', ()
     ]);
     (session as unknown as { handleResult: (e: unknown) => void }).handleResult(ev);
     expect(calls).toEqual(['match:PROPULSION_PURGE_VALVE:false']);
+  });
+
+  it('a low-confidence clean alternative cannot displace a higher-confidence one', () => {
+    // Defence-in-depth for the ADV-03 confirm gate. The shipped grammar has
+    // no phrase that is currently ambiguous (probed: every COMMAND_PHRASES
+    // entry resolves needsConfirm=false), so this branch cannot be reached
+    // today. It is pinned because a future phrase addition could make a
+    // low-confidence alternative able to clear the confirm gate and execute a
+    // command unprompted — the exact ADV-03 defect.
+    const calls: string[] = [];
+    const events: RecognizerEvents = {
+      onMatch: (m) => calls.push(`match:${m.command}:${m.needsConfirm}`),
+      onNoMatch: (t) => calls.push('nomatch:' + t),
+      onError: () => {},
+      onEnd: () => {},
+    };
+    const session = new PushToTalkSession(events);
+    // Both alternatives clean → highest confidence wins, never a 0.31 match.
+    const ev = resultEvent([
+      [
+        { transcript: 'purge valve', confidence: 0.31 },
+        { transcript: 'switch wheel spare', confidence: 0.95 },
+      ],
+    ]);
+    (session as unknown as { handleResult: (e: unknown) => void }).handleResult(ev);
+    expect(calls).toEqual(['match:ADCS_SWITCH_WHEEL_SPARE:false']);
+  });
+});
+
+describe('ADV-03 confirm-word hardening', () => {
+  beforeEach(() => {
+    voiceIO.clearPendingConfirm();
+  });
+
+  const pending = () => ({
+    command: 'ADCS_ENTER_SAFE_HOLD' as const,
+    transcript: 'save hold',
+    confidence: null as number | null,
+    needsConfirm: true,
+  });
+
+  it('rejects prefix-shaped words that are not affirmations', () => {
+    for (const bad of ['going around the orbit', "yesterday's log", 'goosebumps', 'gopher']) {
+      voiceIO.setPendingConfirm(pending());
+      expect(voiceIO.tryResolveConfirmWord(bad)).toBeNull();
+      // A non-affirmation from the owning burst still CANCELS (documented
+      // contract: null when the word was cancel-shaped).
+      expect(voiceIO.getPendingConfirm()).toBeNull();
+    }
+  });
+
+  it('accepts a plain affirmation and a short filler form', () => {
+    voiceIO.setPendingConfirm(pending());
+    expect(voiceIO.tryResolveConfirmWord('confirm')?.command).toBe('ADCS_ENTER_SAFE_HOLD');
+    voiceIO.setPendingConfirm(pending());
+    expect(voiceIO.tryResolveConfirmWord('yes do it')?.command).toBe('ADCS_ENTER_SAFE_HOLD');
+  });
+
+  it('a DIFFERENT burst cannot resolve a pending confirm, and the pending survives', () => {
+    voiceIO.setPendingConfirm(pending(), 1);
+    // Burst 2 says "yes" — must neither resolve nor cancel.
+    expect(voiceIO.tryResolveConfirmWord('yes', 2)).toBeNull();
+    expect(voiceIO.getPendingConfirm()?.command).toBe('ADCS_ENTER_SAFE_HOLD');
+    // The owning burst still can.
+    expect(voiceIO.tryResolveConfirmWord('yes', 1)?.command).toBe('ADCS_ENTER_SAFE_HOLD');
+  });
+
+  it('dispose() clears a stale pending confirm', () => {
+    voiceIO.setPendingConfirm(pending());
+    voiceIO.dispose();
+    expect(voiceIO.getPendingConfirm()).toBeNull();
+    // A later "yes" must not execute the previous session's command.
+    expect(voiceIO.tryResolveConfirmWord('yes')).toBeNull();
   });
 });
 

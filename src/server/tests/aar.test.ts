@@ -262,6 +262,49 @@ describe('W47: POST /api/aar', () => {
       .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(got.status).toBe(404);
   });
+
+  // K6R-09: the route was authenticated but NOT rate limited, so one seat could
+  // append aar.jsonl as fast as the disk allowed. The log is append-only and
+  // every GET reads it whole, so write volume is also a read-volume amplifier for
+  // every other operator. The budget is keyed on the VERIFIED operatorId, so a
+  // fresh identity per test is all the isolation this needs.
+  it('caps POST /api/aar per operator at 30/min and leaves the rest of the room unaffected', async () => {
+    const { __test__ } = await import('../src/server.js');
+    __test__.aarPostRateLimiter.clear();
+    __test__.resetGlobalRateLimitForTest();
+    __test__.resetAuthRateLimitForTest();
+    // A dedicated operatorId: the budget is keyed on the verified operatorId,
+    // so a unique one is all the isolation this needs — mintToken() would share
+    // FC-AAR-TRAINEE with every other case in this file and starve them.
+    const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
+    const algo = HAS_RS256 ? 'RS256' : 'HS256';
+    const sign = (operatorId: string, role: 'trainee' | 'observer') => jwt.sign(
+      { operatorId, role, callsign: 'AAR-LIMIT' },
+      key,
+      { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m', issuer: 'orbitdeck-server', audience: 'orbitdeck-client' },
+    );
+    const auth = `Bearer ${sign('FC-AAR-LIMITER', 'trainee')}`;
+    let first429: number | null = null;
+    for (let i = 1; i <= 32; i++) {
+      __test__.resetGlobalRateLimitForTest();
+      __test__.resetAuthRateLimitForTest();
+      const res = await request(app).post('/api/aar').set('authorization', auth)
+        .send(aarFixture({ id: `AAR-LIMIT-${i}` }));
+      if (res.status === 429 && first429 === null) first429 = i;
+      if (i <= 30) expect(res.status, `POST ${i}`).toBe(201);
+      else expect(res.status, `POST ${i}`).toBe(429);
+    }
+    expect(first429).toBe(31);
+
+    // A DIFFERENT operator is unaffected — the key is the operatorId, not the
+    // room or the address.
+    const otherRes = await request(app).post('/api/aar')
+      .set('authorization', `Bearer ${sign('FC-AAR-LIMITER-OTHER', 'observer')}`)
+      .send(aarFixture({ id: 'AAR-LIMIT-OTHER' }));
+    expect(otherRes.status).toBe(201);
+    // The shared budget from the block above must not have leaked into it.
+    expect(first429).toBe(31);
+  });
 });
 
 describe('W54: GET /api/aar/:id/verify', () => {

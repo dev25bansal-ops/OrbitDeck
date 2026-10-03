@@ -44,11 +44,26 @@ export interface ParsedCommand {
   suggestions?: string[];
 }
 
+/**
+ * Edit-distance sentinel for a pair the caller bailed out of measuring.
+ *
+ * The pre-fix code returned a bare `99`, a magic number that then fed BOTH the
+ * `d <= 3` acceptance test in suggestCommands AND the `a.d - b.d` sort. 99 is
+ * not a distance any real string pair can have for these short command names,
+ * so the sort behaved correctly by luck rather than by construction — and any
+ * future change that widened the vocabulary past ~99 characters of mutual
+ * distance would have silently started ranking unmeasured pairs as "closest".
+ * An explicit infinity is self-evidently safe for both comparisons and sorts.
+ */
+const UNREACHABLE_DISTANCE = Number.POSITIVE_INFINITY;
+
 /** Levenshtein edit distance (small strings; same DP shape voiceIOService uses). */
 function editDistance(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
-  if (Math.abs(m - n) > 8) return 99; // cheap early-out for hopeless pairs
+  // Cheap early-out: a pair this far apart can never be within the suggestion
+  // threshold, so measuring it exactly would only cost time.
+  if (Math.abs(m - n) > 8) return UNREACHABLE_DISTANCE;
   const dp = Array.from({ length: n + 1 }, (_, j) => j);
   for (let i = 1; i <= m; i++) {
     let prev = dp[0];
@@ -97,6 +112,72 @@ const NEAR_MISS_HINT: Record<NumericNearMissKind, string> = {
   'multiple-dots': 'exactly one decimal point is allowed',
   'sign-duplication': 'one leading sign or none',
 };
+
+/** How a `name=value` pair was interpreted. */
+export type CoercedValue =
+  | { kind: 'number'; value: number }
+  | { kind: 'text'; value: string }
+  | { kind: 'error'; error: string };
+
+/**
+ * THE single value-coercion routine for both command parsers (K3-23).
+ *
+ * `parseCommand` (the terminal) and `parseCommandSnippet` (the launch-checklist
+ * step) used to coerce the same `name=value` pair two different ways, so the
+ * two surfaces disagreed about what a given command means. Four measured cases
+ * from the pre-fix code:
+ *
+ *   value     parseCommand (terminal)        parseCommandSnippet (checklist)
+ *   ────────  ─────────────────────────────  ──────────────────────────────────
+ *   0xFF      OK, sends the TEXT "0xFF"      ERR (hex rejected)
+ *   1e999     ERR (not finite)               OK, sends the TEXT "1e999"   ← worst
+ *   25.       ERR (trailing dot)             OK, sends the NUMBER 25
+ *   1.2.3     ERR (multiple dots)            OK, sends the TEXT "1.2.3"
+ *
+ * The `1e999` row is the one that could bite a spacecraft: an operator typing an
+ * overflowing exponent into the checklist got a silently STRINGIFIED value
+ * uplinked to the twin, where the terminal would have refused the same input.
+ *
+ * The terminal is authoritative: it has the stricter grammar (it rejects
+ * near-miss numerics outright and never uplinks them as text). This routine
+ * implements that grammar, and the checklist now defers to it, so the checklist
+ * cannot accept a command the terminal would refuse — or vice versa.
+ */
+export function coerceParamValue(key: string, value: string): CoercedValue {
+  if (value === '') return { kind: 'error', error: `Parameter "${key}" has no value.` };
+
+  // Hex is rejected by BOTH surfaces: the command vocabulary is decimal/text
+  // only, and a hex literal that reaches the twin as a string is a silent type
+  // change rather than a parse failure.
+  if (/^0x[0-9a-f]+$/i.test(value)) {
+    return { kind: 'error', error: `Parameter "${key}" has a hex value ("${value}") — decimal or text only.` };
+  }
+
+  if (NUMERIC_LITERAL.test(value)) {
+    const num = Number(value);
+    // Overflowing literals ("1e999") match the grammar but evaluate to Infinity.
+    // Rejecting here is what the terminal already did and the checklist did not.
+    if (!Number.isFinite(num)) {
+      return { kind: 'error', error: `Parameter "${key}" is not finite (${value}).` };
+    }
+    return { kind: 'number', value: num };
+  }
+
+  // A numeric near-miss must not silently wire up as text — reject the whole
+  // line naming the parameter and the expected form.
+  const nearMiss = describeNumericNearMiss({ key, value });
+  if (nearMiss) {
+    return {
+      kind: 'error',
+      error:
+        `Ambiguous numeric parameter "${nearMiss.key}" ("${nearMiss.value}") — ` +
+        `${NEAR_MISS_HINT[nearMiss.kind]}. Expected form: "${nearMiss.expected}". ` +
+        `Uplink NOT sent; re-enter as a dot-decimal literal or quoted text.`,
+    };
+  }
+
+  return { kind: 'text', value };
+}
 
 /**
  * W54 (audit 1.5): classify a k=v pair whose value FAILED `NUMERIC_LITERAL`.
@@ -186,32 +267,12 @@ export function parseCommand(raw: string, vocabulary: readonly string[]): Parsed
     }
     const key = pt.slice(0, eq);
     const value = pt.slice(eq + 1);
-    if (value === '') {
-      return { ok: false, error: `Parameter "${key}" has no value.` };
-    }
-    if (NUMERIC_LITERAL.test(value)) {
-      const num = Number(value);
-      if (!Number.isFinite(num)) {
-        return { ok: false, error: `Parameter "${key}" is not finite (${value}).` };
-      }
-      params[key] = num;
-    } else {
-      // W54 (audit 1.5): a numeric NEAR-MISS must not silently wire-up as
-      // text. Reject the whole line naming the parameter and the expected
-      // form — the console renders it as an amber typed warning, and the
-      // raw string never reaches the twin.
-      const nearMiss = describeNumericNearMiss({ key, value });
-      if (nearMiss) {
-        return {
-          ok: false,
-          error:
-            `Ambiguous numeric parameter "${nearMiss.key}" ("${nearMiss.value}") — ` +
-            `${NEAR_MISS_HINT[nearMiss.kind]}. Expected form: "${nearMiss.expected}". ` +
-            `Uplink NOT sent; re-enter as a dot-decimal literal or quoted text.`,
-        };
-      }
-      params[key] = value;
-    }
+    // Single shared coercion (K3-23): this is the AUTHORITATIVE grammar. The
+    // launch-checklist parser defers to it, so the terminal and the checklist
+    // can no longer accept and reject different literals for the same command.
+    const coerced = coerceParamValue(key, value);
+    if (coerced.kind === 'error') return { ok: false, error: coerced.error };
+    params[key] = coerced.value;
   }
 
   return { ok: true, command: match, params };
@@ -280,12 +341,7 @@ export function historyNav(entries: readonly string[], cursor: number, dir: 'up'
 
 /** T+HHH:MM:SS mission stamp from mission-elapsed ms (negative clamps to 0). */
 export function formatTplus(tMs: number): string {
-  const totalS = Math.max(0, Math.floor(tMs / 1000));
-  const h = Math.floor(totalS / 3600);
-  const m = Math.floor((totalS % 3600) / 60);
-  const s = totalS % 60;
-  const pad = (n: number, w = 2) => String(n).padStart(w, '0');
-  return `T+${pad(h, 3)}:${pad(m)}:${pad(s)}`;
+  return formatMissionClockMs(tMs, CLOCK_3H);
 }
 
 /** One mono console line: `[T+000:01:02] > RAW | OUTCOME | message`. */
@@ -296,6 +352,7 @@ export function formatEcho(entry: CommandLogEntry): string {
 // ── seat-aware console access (W6C, A07 MINOR-1; B06 A07 MAJOR-1) ─────────
 
 import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
+import { CLOCK_3H, formatMissionClockMs } from './missionClockFormat';
 
 export type ConsoleAccessLabel = 'FLIGHT OPS' | 'TRAINEE OPS' | 'READ-ONLY' | 'SOLO' | 'SEAT PENDING';
 
@@ -442,17 +499,21 @@ export function decideUplinkRoute(inputs: UplinkRouteInputs): UplinkRoute {
 
 /**
  * Correlation window for the gateway's execution report (A07 BLOCKER-1).
- * The gateway's telecommand_executed frame carries NO nonce (see
- * src/shared/roomEvents.ts RemoteEffect — commandName/parameters/by/role
- * only), so command+nonce matching is impossible without a server change
- * (out of scope: shared is read-only here). Documented choice: accept the
- * FIRST telecommand_executed whose commandName matches, within this window
- * of our uplink; any gateway error frame inside the window is attributed
- * to our uplink (fail-closed). Cross-talk caveat: a concurrent identical
- * command from another seat can satisfy the match — the ACK is then
- * "a copy of this command executed", not provably "mine". This is still
- * strictly honest compared to the old bystander ACK, and the window caps
- * the ambiguity horizon.
+ *
+ * AUDIT HIGH-2 correction: the gateway's telecommand_executed frame carries
+ * NO nonce (src/shared/roomEvents.ts RemoteEffect — commandName, parameters,
+ * by/executedBy, role; server.ts:3093 emits exactly those plus a timestamp),
+ * so commandName-only matching let two seats uplinking the same command
+ * cross-satisfy each other and print a false OK. The frame DOES carry the
+ * seat identity (`by` = the uplinker's operatorId) and the exact parameters
+ * that were sent, and this module now correlates on all three against an
+ * explicit in-flight queue (PendingUplink / matchUplinkAck) instead of on
+ * commandName alone. No new protocol field is invented.
+ *
+ * Residual (needs a server-side nonce, out of scope here): a TRAINEE seat's
+ * operatorId is minted server-side (SEC-01 — the client never sees it), so
+ * seatIdForRole returns null for it and such a seat cannot PROVE an ACK is
+ * its own; it still requires an exact parameter match. See the audit note.
  */
 export const GATEWAY_ACK_WINDOW_MS = 5_000;
 
@@ -462,6 +523,117 @@ export function isCommandEffect(
   commandName: string,
 ): boolean {
   return effect.type === 'command' && effect.commandName === commandName;
+}
+
+// ── AUDIT HIGH-2: in-flight uplink queue + seat-scoped ACK correlation ──────
+
+/** One uplink this seat has emitted and is still waiting on. */
+export interface PendingUplink {
+  /** Monotonic local sequence; FIFO tiebreak when two names collide. */
+  seq: number;
+  /** The exact command name handed to sendTelecommand. */
+  commandName: string;
+  /** The exact parameters object handed to sendTelecommand. */
+  parameters: Record<string, unknown>;
+  /**
+   * The gateway operatorId this seat can PROVE it owns, i.e. the name this
+   * client itself asked the gateway to mint the room token for
+   * (socketService.ts:168). null when the gateway minted a server-side
+   * identity the client never receives (every trainee seat, SEC-01).
+   */
+  seatId: string | null;
+}
+
+/**
+ * The operatorId a seat's own room token carries, or null when the identity
+ * is server-minted and therefore unknowable client-side. Only instructor and
+ * observer seats choose their own name; a trainee token sends no operatorId.
+ */
+export function seatIdForRole(role: string | null): string | null {
+  if (role === 'instructor') return 'ROOM-INSTRUCTOR';
+  if (role === 'observer') return 'ROOM-OBSERVER';
+  return null;
+}
+
+/** Shallow structural equality over the flat string/number param maps uplinks carry. */
+function sameUplinkParams(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
+}
+
+/**
+ * Match one gateway `command` effect against this seat's in-flight uplinks.
+ *
+ * AUDIT HIGH-2: correlation is no longer commandName-only. The effect must be
+ * a command effect, must echo the EXACT parameters we sent (the gateway
+ * returns the parsed payload verbatim), and — whenever this seat can prove its
+ * own operatorId — must be attributed to that seat. A different seat's ACK
+ * for the same command name returns null, so it can no longer print a false
+ * OK for our uplink. Oldest matching entry wins (FIFO).
+ */
+export function matchUplinkAck(
+  queue: readonly PendingUplink[],
+  effect: { type: string; commandName?: string; parameters?: Record<string, unknown>; by?: string },
+): PendingUplink | null {
+  if (effect.type !== 'command' || typeof effect.commandName !== 'string') return null;
+  for (const entry of queue) {
+    if (entry.commandName !== effect.commandName) continue;
+    if (!sameUplinkParams(entry.parameters, effect.parameters ?? {})) continue;
+    if (entry.seatId !== null && effect.by !== entry.seatId) continue;
+    return entry;
+  }
+  return null;
+}
+
+// ── AUDIT HIGH-3: a gateway REJECT is not a transport FAULT ────────────────
+
+/**
+ * Gateway error codes the telecommand_uplink handler actually emits
+ * (server.ts telecommand_uplink: RBAC authorizeCommandAction, the command
+ * rate limiter, TelecommandSchema, room lookup, seat membership, live host).
+ * Anything OUTSIDE this set (AUTH / CONNECT from socketService's transport
+ * handlers, or a code belonging to another domain) is NOT evidence that the
+ * gateway refused THIS uplink.
+ */
+export const UPLINK_REJECTION_CODES: ReadonlySet<string> = new Set([
+  'FORBIDDEN',
+  'NOT_AUTHORIZED',
+  'RATE_LIMITED',
+  'VALIDATION_ERROR',
+  'NOT_FOUND',
+  'NOT_IN_ROOM',
+  'NO_HOST',
+]);
+
+export interface RoomFaultVerdict {
+  /** 'reject' = the gateway refused the uplink; 'fault' = anything else. */
+  kind: 'reject' | 'fault';
+  outcome: CommandOutcome;
+  /** Operator-facing line for the console scrollback. */
+  message: string;
+}
+
+/**
+ * AUDIT HIGH-3: classify a room error frame before blaming it on the
+ * in-flight command. Previously EVERY error became `GATEWAY REJECT …`, so a
+ * dropped socket (AUTH/CONNECT) or another surface's rate-limit warning was
+ * indistinguishable from the gateway refusing THIS telecommand. A non-reject
+ * is reported as a fault whose outcome is UNKNOWN — the uplink may still have
+ * reached the gateway, and saying so is the honest line.
+ */
+export function classifyRoomError(err: { code?: string; message?: string }): RoomFaultVerdict {
+  const code = err.code ?? '';
+  const detail = err.message ?? code ?? 'uplink rejected';
+  if (code !== '' && UPLINK_REJECTION_CODES.has(code)) {
+    return { kind: 'reject', outcome: 'REJECT', message: `GATEWAY REJ — ${detail}` };
+  }
+  return {
+    kind: 'fault',
+    outcome: 'ERR',
+    message: `UPLINK FAULT (${code || 'no code'}) — ${detail}. Uplink outcome UNKNOWN: it may or may not have reached the gateway.`,
+  };
 }
 
 // ── Tab-completion helpers (A07 MAJOR-5 / NIT-1) ───────────────────────────
@@ -517,7 +689,21 @@ export interface ParsedSnippet {
  */
 export function parseCommandSnippet(snippet: string): ParsedSnippet {
   const match = snippet.match(/^([A-Z0-9_]+)\s*(?:\((.*)\))?$/);
-  if (!match) return { name: snippet.trim(), params: {}, isQueryOnly: false };
+  if (!match) {
+    // AUDIT HIGH-1: this was the ONE failure path in the function that
+    // returned a name with no `error`, so a snippet outside the grammar
+    // ("eps_isolate(cell=2)", "CMD x=1", "CMD(", "") sailed through as a
+    // COMMAND NAME with empty params. Both callers abort the uplink on
+    // `error` (ParsedSnippet's documented contract); without it a malformed
+    // snippet was still NAMED as a command and uplinked as-is. Fail closed
+    // exactly like every sibling path below.
+    return {
+      name: snippet.trim(),
+      params: {},
+      isQueryOnly: false,
+      error: `Malformed snippet "${snippet.trim()}" — expected NAME or NAME(key=value).`,
+    };
+  }
   const name = match[1]!;
   const isQueryOnly = name.startsWith('TELEMETRY_QUERY_');
   const params: Record<string, unknown> = {};
@@ -542,14 +728,14 @@ export function parseCommandSnippet(snippet: string): ParsedSnippet {
       if (key === '') {
         return { name, params: {}, isQueryOnly, error: 'Parameter name is empty.' };
       }
-      if (raw === '') {
-        return { name, params: {}, isQueryOnly, error: `Parameter "${key}" has no value.` };
+      // Single shared coercion (K3-23): the checklist now applies the terminal's
+      // authoritative grammar, so an overflowing exponent can no longer be
+      // stringified and uplinked from here while the terminal refuses it.
+      const coerced = coerceParamValue(key, raw);
+      if (coerced.kind === 'error') {
+        return { name, params: {}, isQueryOnly, error: coerced.error };
       }
-      if (/^0x[0-9a-f]+$/i.test(raw)) {
-        return { name, params: {}, isQueryOnly, error: `Parameter "${key}" has a hex value ("${raw}") — decimal or text only.` };
-      }
-      const num = Number(raw);
-      params[key] = Number.isFinite(num) ? num : raw;
+      params[key] = coerced.value;
     }
   }
   return { name, params, isQueryOnly };

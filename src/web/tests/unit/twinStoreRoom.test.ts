@@ -38,11 +38,12 @@ vi.mock('../../src/services/socketService', () => ({
 }));
 
 import { twinStore } from '../../src/state/twinStore';
-import { sendHostState } from '../../src/services/socketService';
+import { sendHostRelease, sendHostState } from '../../src/services/socketService';
 
 describe('ENH-07 twinStore room integration', () => {
   beforeEach(() => {
     vi.mocked(sendHostState).mockClear();
+    vi.mocked(sendHostRelease).mockClear();
     twinStore.stopHosting();
     twinStore.stopFollowing();
   });
@@ -80,6 +81,28 @@ describe('ENH-07 twinStore room integration', () => {
     expect(after.version).toBeGreaterThan(versionBefore);
   });
 
+  it('rejects an older mirror frame after a newer frame', () => {
+    const newer = { ...twinStore.getSnapshot().state, missionTimeSeconds: 5678 };
+    twinStore.startFollowing();
+
+    captured.mirror[0]({
+      state: newer,
+      alarms: [],
+      missionTimeSeconds: 5678,
+      from: 'host-seat',
+      ts: 2000,
+    });
+    captured.mirror[0]({
+      state: { ...newer, missionTimeSeconds: 1234 },
+      alarms: [],
+      missionTimeSeconds: 1234,
+      from: 'host-seat',
+      ts: 1000,
+    });
+
+    expect(twinStore.getSnapshot().state.missionTimeSeconds).toBe(5678);
+  });
+
   it('streams committed snapshots while HOSTING and stops on stopHosting', () => {
     twinStore.startHosting();
     const mirrorHandler = captured.mirror[0];
@@ -98,6 +121,76 @@ describe('ENH-07 twinStore room integration', () => {
     twinStore.stopHosting();
     twinStore.overrideAlarms([]);
     expect(sendHostState).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the server-side host seat when switching directly to FOLLOW', () => {
+    twinStore.startHosting();
+    expect(sendHostRelease).not.toHaveBeenCalled();
+
+    twinStore.startFollowing();
+
+    expect(twinStore.isHosting()).toBe(false);
+    expect(twinStore.isFollowing()).toBe(true);
+    expect(sendHostRelease).toHaveBeenCalledWith('ROOM-1');
+  });
+
+  it('runs the local ticker without tearing mirrored state, then resumes local ingest', async () => {
+    vi.useFakeTimers();
+    try {
+      twinStore.startFollowing();
+      const firstMirror = {
+        ...twinStore.getSnapshot().state,
+        missionTimeSeconds: 246810,
+      };
+      captured.mirror[0]({
+        state: firstMirror,
+        alarms: [],
+        missionTimeSeconds: firstMirror.missionTimeSeconds,
+        from: 'host-seat',
+        ts: Date.now(),
+      });
+
+      twinStore.startTicker();
+      const mirroredState = twinStore.getLastState();
+      const mirroredSnapshot = twinStore.getSnapshot();
+      await vi.advanceTimersByTimeAsync(100);
+
+      // The real local transport tick is ignored while following: neither the
+      // imperative journal clock nor the shared render snapshot may switch to
+      // the follower's private twin.
+      expect(twinStore.getLastState()).toBe(mirroredState);
+      expect(twinStore.getSnapshot().state).toBe(mirroredState);
+      expect(twinStore.getSnapshot().version).toBe(mirroredSnapshot.version);
+
+      // The reverse path remains authoritative: a later host mirror updates
+      // state even while the local ticker continues to run.
+      const secondMirror = {
+        ...firstMirror,
+        missionTimeSeconds: 135791,
+      };
+      const versionBeforeMirror = twinStore.getSnapshot().version;
+      captured.mirror[0]({
+        state: secondMirror,
+        alarms: [],
+        missionTimeSeconds: secondMirror.missionTimeSeconds,
+        from: 'host-seat',
+        ts: Date.now(),
+      });
+      expect(twinStore.getLastState()).toBe(secondMirror);
+      expect(twinStore.getSnapshot().state).toBe(secondMirror);
+      expect(twinStore.getSnapshot().version).toBeGreaterThan(versionBeforeMirror);
+
+      // Once FOLLOW ends, the next local transport push is consumed again.
+      twinStore.stopFollowing();
+      twinStore.transport.requestSnapshot();
+      expect(twinStore.getLastState()).not.toBe(secondMirror);
+      expect(twinStore.getSnapshot().state).not.toBe(secondMirror);
+      expect(twinStore.getSnapshot().state.missionTimeSeconds).not.toBe(secondMirror.missionTimeSeconds);
+    } finally {
+      twinStore.stopTicker();
+      twinStore.stopFollowing();
+      vi.useRealTimers();
+    }
   });
 
   it('D-29: hosting teardown retires ONLY the mirror push', () => {
@@ -121,22 +214,72 @@ describe('ENH-07 twinStore room integration', () => {
   });
 
   it('applies host_command intents: inject normalizes, clear clears, command executes', async () => {
-    // Unknown fault vocabulary falls back (normalizeFaultType → null → default).
-    captured.hostCommand[0]({ kind: 'inject', faultType: 'TOTALLY_UNKNOWN_FAULT', intensity: 1.2, from: 'x', role: 'trainee', ts: 0 });
-    // clear is transport-routed (no state assertion needed; must not throw).
-    captured.hostCommand[0]({ kind: 'clear', from: 'x', role: 'trainee', ts: 0 });
-    // command goes through the async execute path (unknown cmd → {success:false} shape).
-    await captured.hostCommand[0]({ kind: 'command', commandName: 'NOT_A_REAL_COMMAND', parameters: {}, from: 'x', role: 'instructor', ts: 0 });
-    expect(true).toBe(true); // reached without throwing = intents accepted
+    // WAVE-5: this test ended in `expect(true).toBe(true)`. Its name promised
+    // three behaviours and asserted NONE of them — the inject normalization was
+    // never checked at all. Each claim is now asserted against real state.
+    //
+    // HOST MODE IS REQUIRED. `onHostCommand` returns immediately unless this
+    // seat is hosting (twinStore.ts:240 `if (!this.hosting) return`), so
+    // without `startHosting()` the handler is a no-op and every assertion below
+    // is vacuous. The suite's `beforeEach` calls `stopHosting()`, so each test
+    // must opt back in.
+    twinStore.startHosting();
+    twinStore.clearAllFaults();
+    expect(twinStore.twin.getActiveFaults()).toEqual([]);
+
+    // 1. inject: an unknown fault vocabulary must normalize to the FALLBACK
+    //    type (twinStore.ts:254) — not inject the raw string, not be rejected.
+    captured.hostCommand[0]({ kind: 'inject', faultType: 'TOTALLY_UNKNOWN_FAULT', intensity: 1.2, from: 'x', role: 'instructor', ts: 0 });
+    const afterInject = twinStore.twin.getActiveFaults();
+    expect(afterInject.length).toBe(1);
+    expect(afterInject[0].type).toBe('RW2_BEARING_DEGRADATION');
+
+    // 2. clear: must actually CLEAR, not merely not throw.
+    captured.hostCommand[0]({ kind: 'clear', from: 'x', role: 'instructor', ts: 0 });
+    expect(twinStore.twin.getActiveFaults()).toEqual([]);
+
+    // 3. command: an unknown command goes through the async execute path and
+    //    must SETTLE rather than throw out of the handler.
+    await expect(
+      captured.hostCommand[0]({ kind: 'command', commandName: 'NOT_A_REAL_COMMAND', parameters: {}, from: 'x', role: 'instructor', ts: 0 }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('a TRAINEE seat cannot inject — the RBAC gate rejects before any mutation', () => {
+    // The companion test asserted only `.not.toThrow()`, which cannot fail for a
+    // wrong-but-silent implementation. RBAC is a real claim: assert that a
+    // trainee's inject leaves the fault list EMPTY (twinStore.ts:243-247).
+    //
+    // This test is only meaningful while HOSTING: `onHostCommand` returns
+    // before the RBAC check when `!this.hosting`, so without `startHosting()`
+    // it passed for the wrong reason and would keep passing if the entire
+    // RBAC block were deleted. `beforeEach` calls `stopHosting()`.
+    twinStore.startHosting();
+    twinStore.clearAllFaults();
+    captured.hostCommand[0]({ kind: 'inject', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1, from: 'x', role: 'trainee', ts: 0 });
+    expect(twinStore.twin.getActiveFaults()).toEqual([]);
   });
 
   it('non-host seats toast remote effects; host applies them', () => {
-    // Non-host: must not throw (toast path).
+    // Non-host: must not throw (toast path) and must NOT touch twin state.
+    twinStore.clearAllFaults();
     expect(() =>
       captured.remoteEffect[0]({ type: 'anomaly', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1, by: 'INSTR-1' })
     ).not.toThrow();
+    expect(twinStore.twin.getActiveFaults()).toEqual([]);
     expect(() =>
       captured.remoteEffect[0]({ type: 'command', commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM', parameters: {}, by: 'INSTR-1', role: 'instructor' })
     ).not.toThrow();
+
+    // K5-18 — the HOST half, which the old test never asserted. It stopped at
+    // `.not.toThrow()`, so a host handler that swallowed every payload (toasted
+    // and applied nothing) passed the headline test. Replaying the SAME payloads
+    // while hosting must move twin state.
+    twinStore.startHosting();
+    captured.remoteEffect[0]({ type: 'anomaly', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1, by: 'INSTR-1' });
+    expect(
+      twinStore.twin.getActiveFaults().length,
+      'a HOST must APPLY the remote anomaly to the twin, not merely toast it',
+    ).toBeGreaterThan(0);
   });
 });

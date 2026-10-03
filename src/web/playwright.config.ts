@@ -1,5 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// The unmocked-API guard in tests/e2e/_fixtures.ts is ON by default, so an e2e spec
+// that reaches an API route nothing mocks fails instead of logging a silent ECONNREFUSED.
+// Set E2E_STRICT_UNMOCKED=0 to downgrade it to a warning while authoring a new spec.
+process.env.E2E_STRICT_UNMOCKED ??= '1';
+
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: false,
@@ -24,9 +29,10 @@ export default defineConfig({
   webServer: {
     command: 'npm run dev',
     url: 'http://localhost:5173',
-    // Reuse an already-running vite dev server (dev machines / fleet agents);
-    // Playwright starts one itself when nothing listens on the port.
-    reuseExistingServer: true,
+    // K8A-09: reuse an already-running vite dev server on a dev machine, but
+    // never in CI — there a stale listener on :5173 would silently serve the
+    // run against whatever that process was last serving.
+    reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000,
   },
 });

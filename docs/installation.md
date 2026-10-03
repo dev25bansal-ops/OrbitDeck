@@ -40,7 +40,7 @@ Edit `src/server/.env` before running. The variables and what they do:
 | `DISABLE_STREAMS` | Set `1` to skip the live-telemetry dataset stream warm-up at boot. |
 | `ORBITDECK_TEST` | Set `1` to force test mode (silent logs) outside `NODE_ENV=test`. |
 | `ORBITDECK_REPO_ROOT` | Optional absolute path to the directory containing `datasets/`. The server auto-detects it by walking up from its own location; set it when running a copied `dist/`. |
-| `TWIN_RUNTIME` | **Dead variable — not read by any code.** Listed in `.env.example` from the build-plan roadmap (`js-fallback`/`mps`/`compiled`); setting it has no effect. Flagged for removal in a cleanup wave. |
+| `TWIN_RUNTIME` | **Dead variable — not read by any code.** Listed in `.env.example` from the build-plan roadmap (`js-fallback`/`mps`/`compiled`); setting it has no effect. `.env.example` carries the same disclosure and points at `src/models/twin/README.md`, which is what reserves the value — so it stays documented rather than silently deleted. |
 
 ### 1.2 Minting an instructor token
 
@@ -103,7 +103,7 @@ already covered by `.gitignore`.
 | Typecheck web | `cd src/web && npx tsc -b` | exit 0 |
 | Typecheck server | `cd src/server && npx tsc --noEmit` | exit 0 |
 | E2E (Playwright) | `cd src/web && npx playwright test` | specs/tests: `health.json` `e2e` fields; runs as a real chromium CI job with 1 retry (`ci.yml` web-e2e job, landed Wave 34) |
-| C++ twin harness | `cd src/models/twin && cmake -S . -B build && cmake --build build --config Release && ctest --test-dir build` | 33 assertions pass |
+| C++ twin harness | `cd src/models/twin && cmake -S . -B build && cmake --build build --config Release && ctest --test-dir build` | C++ gates pass; the TS↔C++ parity gate is RED until a golden vector is captured. Add `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF` only to formally descope the parity claim. |
 
 Notes:
 
@@ -126,8 +126,11 @@ TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) \
 ```
 
 Topology: nginx (port 8080) serves the built SPA and proxies `/api/*` and
-`/socket.io/*` to the Node server. The server container also publishes port
-4000 directly, so the API is reachable at http://localhost:4000 as well. Only
+`/socket.io/*` to the Node server. The server is reachable ONLY through that
+proxy — its `ports:` mapping is commented out in `docker-compose.yml`, so port
+4000 is deliberately NOT published on the host. (An earlier revision of this
+document claimed otherwise; `README.md` and the compose file's own comment were
+already correct.) Only
 `TOKEN_REGISTRATION_SECRET` is compose-mandatory (`:?` in `docker-compose.yml`)
 so privileged token issuance can never ship silently disabled. `JWT_SECRET` is
 optional (`:-`) because an RS256 PEM keypair may be supplied instead; the
@@ -170,7 +173,7 @@ behaviour on a fresh clone.
 | Server tests fail with `EADDRINUSE` / port 4000 errors | Parallel vitest workers collide on port 4000. Run `npx vitest run --no-file-parallelism` (the `npm test` script already does), and stop any dev server still listening on 4000. |
 | `403 Privileged role issuance disabled` when minting an instructor token | `TOKEN_REGISTRATION_SECRET` is unset on the server, or the request's `registrationSecret` does not match it. Set it in `.env` and restart `npm run dev`. |
 | `403 Invalid registrationSecret` | The secret sent in the request body differs from `TOKEN_REGISTRATION_SECRET`. Copy it exactly from `src/server/.env`. |
-| Telemetry endpoints return `503` | Datasets are not installed under `datasets/raw/` (or the server cannot find the repo root — set `ORBITDECK_REPO_ROOT`). This is the designed graceful path; the rest of the app works. `/api/health` also reports 503 for the first ~5–10 s after boot while the space-weather/TLE caches warm up, or when upstream feeds are unreachable. |
+| Telemetry endpoints return `503` | Datasets are not installed under `datasets/raw/` (or the server cannot find the repo root — set `ORBITDECK_REPO_ROOT`). This is the designed graceful path; the rest of the app works. `/api/health` itself is liveness-only and always answers 200 `OPERATIONAL` once the listener is up (`server.ts` `/api/health` has no 503 path); the warming-up 503s belong to `/api/streams/live` and `/api/streams/tles`. |
 | Socket connects but commands are rejected | Check the JWT role: trainees may only send a trainee-allowlisted command set; fault injection and privileged uplinks require an instructor token minted with the registration secret. |
 | 3D viewer shows a blank scene on a virtual machine / CI runner | The GPU capability probe detected a software rasteriser (SwiftShader, llvmpipe, etc.) and disabled image-based lighting and normal maps to keep the context alive. Run on real hardware for the full fidelity stack. |
 | Vite dev server port busy | Another Vite instance (often a Playwright webServer) is on 5173; stop it or let Playwright reuse the running server. |

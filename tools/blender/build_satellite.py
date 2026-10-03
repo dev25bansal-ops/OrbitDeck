@@ -1,5 +1,5 @@
 # OrbitDeck satellite authoring script — Blender 4.x headless.
-# Run: "D:\tools\blender-4.3.2-windows-x64\blender.exe" --background --python tools/blender/build_satellite.py
+# Run (from the repo root): blender --background --python tools/blender/build_satellite.py
 #
 # Builds an aerospace-grade, photorealistic smallsat digital twin in DEPLOYED configuration
 # and exports glTF 2.0 (.glb) for OrbitDeck's 3D visualization pipeline.
@@ -17,7 +17,8 @@
 #   PANEL_PORT_1..3, PANEL_STARBOARD_1..3, PANEL_*_BACK_*, PANEL_*_HINGE_*
 #   RW_1..RW_4 (flywheel rotors with live speed rotation, RW_2 thermal fault glow, RW_4 spare)
 #   RW_1_HOUSING..RW_4_HOUSING, RW_TRUSS_* (mounting brackets & space frame)
-#   ST_1, ST_2, ST_1_LENS, ST_2_LENS (star trackers with lock-loss alert shaders)
+#   ST_1_LENS, ST_2_LENS (star-tracker objective lenses with lock-loss alert
+#                    shaders; "ST_1"/"ST_2" are build config keys, not object names)
 #   PAYLOAD_CAMERA, PAYLOAD_BAFFLE, PAYLOAD_LENS, PAYLOAD_SPIDER_* (optical telescope)
 #   DISH, DISH_FEED_STRUT, DISH_FEED_HORN, DISH_GIMBAL, DISH_TRIPOD_*
 #   THRUSTER_1..THRUSTER_4 (RCS thruster pods at bus corners)
@@ -30,9 +31,12 @@ import math
 import os
 import bpy
 
+# K7-29: derive the default output from this file's own location so the build
+# works on any checkout or OS. ORBITDECK_GLTF_OUT still overrides it.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_PATH = os.environ.get(
     "ORBITDECK_GLTF_OUT",
-    r"D:\OrbitDeck\src\web\public\models\satellite\satellite.glb",
+    os.path.join(_REPO_ROOT, "src", "web", "public", "models", "satellite", "satellite.glb"),
 )
 
 # ---------------------------------------------------------------- scene setup
@@ -64,6 +68,7 @@ MAT_COPPER = make_mat("BOOM_ROD_COPPER", (0.78, 0.42, 0.20), 0.82, 0.32)
 MAT_GOLD_PLATE = make_mat("GOLD_PLATING", (0.90, 0.72, 0.25), 0.95, 0.22)
 MAT_THERMAL_BLACK = make_mat("THERMAL_BLACK_ANODIZE", (0.02, 0.02, 0.025), 0.30, 0.75)
 MAT_TAPE = make_mat("MLI_TAPE", (0.88, 0.88, 0.82), 0.10, 0.60)
+MAT_ELASTOMER = make_mat("SILICONE_ELASTOMER", (0.06, 0.06, 0.07), 0.0, 0.85)
 
 def add_box(name, size, loc, mat, rot=(0, 0, 0), parent=None):
     bpy.ops.mesh.primitive_cube_add(size=1, location=loc, rotation=rot)
@@ -118,21 +123,11 @@ def add_torus(name, major_radius, minor_radius, loc, mat, rot=(0, 0, 0), major_s
         obj.matrix_parent_inverse = parent.matrix_world.inverted()
     return obj
 
-def add_bolts(name, center, radius, count, mat, axis='Z', bolt_r=0.008, bolt_h=0.012):
-    """Bolt circle: `count` fastener heads evenly spaced on a circle of `radius`."""
-    for i in range(count):
-        ang = 2 * math.pi * i / count
-        bx = center[0] + math.cos(ang) * radius
-        by = center[1] + math.sin(ang) * radius
-        bz = center[2]
-        if axis == 'Z':
-            add_cyl(f"{name}_BOLT_{i+1}", bolt_r, bolt_h, (bx, by, bz), mat, vertices=6)
-        elif axis == 'Y':
-            add_cyl(f"{name}_BOLT_{i+1}", bolt_r, bolt_h, (bx, center[1], bz + math.sin(ang) * radius * 0),
-                    mat, rot=(math.pi / 2, 0, 0), vertices=6)
-        else:
-            add_cyl(f"{name}_BOLT_{i+1}", bolt_r, bolt_h, (center[0], by, bz), mat, rot=(0, math.pi / 2, 0), vertices=6)
-
+# Bolt circles are built inline at each site rather than through a shared
+# helper: the reaction-wheel hub and star-tracker flange circles live in a
+# rotated local frame, and the hatch fasteners are a 2x2 rectangle, not a
+# circle. K7-32 removed the unused add_bolts helper instead of wiring it up -
+# its axis="Y" branch also collapsed every bolt onto a single point.
 # ==============================================================================
 # 1. MAIN BUS & STRUCTURAL AIRFRAME
 # ==============================================================================
@@ -377,7 +372,7 @@ for name, loc, rot in rw_configs:
         d_ang = math.radians(90 + di * 120)
         add_cyl(f"{name}_ISOLATOR_{di+1}", 0.014, 0.012,
                 (loc[0] - 0.045, loc[1] + math.cos(d_ang) * 0.10, loc[2] + math.sin(d_ang) * 0.10),
-                MAT_BEACON, vertices=10)
+                MAT_ELASTOMER, vertices=10)
 
 # Tetrahedral structural truss frame connecting the 4 wheels
 add_cyl("RW_TRUSS_1", 0.012, 0.46, (0.62, 0.01, 0.38), MAT_BOOM, rot=(math.pi / 2, 0, 0), vertices=8)
@@ -576,8 +571,86 @@ add_sphere("LED_BEACON", 0.025, (0.12, 0.10, 0.98), MAT_BEACON, segments=16, rin
 add_torus("LED_BEACON_COLLAR", 0.032, 0.005, (0.12, 0.10, 0.965), MAT_CARBON, major_segments=16)
 
 # ==============================================================================
-# 11. GLTF EXPORT
+# 11. NODE NAMING CONTRACT GATE + GLTF EXPORT
 # ==============================================================================
+# The names below are load-bearing: SatelliteModelGLTF.tsx resolves live
+# telemetry parts, kinematic pivots and fault shaders by exact object name, so a
+# silent rename here exports a GLB whose meshes quietly stop being wired up.
+# K7-21: the contract was documented in the header comment and never checked.
+#
+# Each entry is (contract label, accepted object names). ANY ONE accepted name
+# satisfies that label, which mirrors the consumer's own alias tolerance - e.g.
+# SatelliteModelGLTF.tsx matches a star-tracker lens with /ST_1_LENS/i OR the
+# bare ST_1, so either satisfies "ST_1_LENS".
+NODE_NAMING_CONTRACT = (
+    ("BUS",                   ("BUS",)),
+    ("BUS_RAIL_*",            ("BUS_RAIL_-1_-1", "BUS_RAIL_-1_1",
+                                "BUS_RAIL_1_-1", "BUS_RAIL_1_1")),
+    ("RADIATOR",              ("RADIATOR",)),
+    ("RADIATOR_TRIM",         ("RADIATOR_TRIM",)),
+    ("RADIATOR_LOUVER_*",     ("RADIATOR_LOUVER_1", "RADIATOR_LOUVER_2",
+                                "RADIATOR_LOUVER_3", "RADIATOR_LOUVER_4")),
+    ("SOLAR_ARRAY_PORT",      ("SOLAR_ARRAY_PORT",)),
+    ("SOLAR_ARRAY_STARBOARD", ("SOLAR_ARRAY_STARBOARD",)),
+    ("PANEL_PORT_1..3",       ("PANEL_PORT_1", "PANEL_PORT_2", "PANEL_PORT_3")),
+    ("PANEL_STARBOARD_1..3",  ("PANEL_STARBOARD_1", "PANEL_STARBOARD_2",
+                                "PANEL_STARBOARD_3")),
+    ("PANEL_*_BACK_*",        ("PANEL_PORT_BACK_1", "PANEL_PORT_BACK_2",
+                                "PANEL_PORT_BACK_3", "PANEL_STARBOARD_BACK_1",
+                                "PANEL_STARBOARD_BACK_2", "PANEL_STARBOARD_BACK_3")),
+    ("PANEL_*_HINGE_*",       ("PANEL_PORT_HINGE_1", "PANEL_PORT_HINGE_2",
+                                "PANEL_STARBOARD_HINGE_1", "PANEL_STARBOARD_HINGE_2")),
+    ("RW_1..RW_4",            ("RW_1", "RW_2", "RW_3", "RW_4")),
+    ("RW_*_HOUSING",          ("RW_1_HOUSING", "RW_2_HOUSING",
+                                "RW_3_HOUSING", "RW_4_HOUSING")),
+    ("RW_TRUSS_*",            ("RW_TRUSS_1", "RW_TRUSS_2", "RW_TRUSS_3",
+                                "RW_TRUSS_4", "RW_TRUSS_5", "RW_TRUSS_6")),
+    ("ST_1_LENS",             ("ST_1_LENS", "ST_1")),
+    ("ST_2_LENS",             ("ST_2_LENS", "ST_2")),
+    ("PAYLOAD_CAMERA",        ("PAYLOAD_CAMERA",)),
+    ("PAYLOAD_BAFFLE",        ("PAYLOAD_BAFFLE",)),
+    ("PAYLOAD_LENS",          ("PAYLOAD_LENS",)),
+    ("PAYLOAD_SPIDER_*",      ("PAYLOAD_SPIDER_1", "PAYLOAD_SPIDER_2",
+                                "PAYLOAD_SPIDER_3", "PAYLOAD_SPIDER_4")),
+    ("DISH",                  ("DISH",)),
+    ("DISH_FEED_STRUT",       ("DISH_FEED_STRUT",)),
+    ("DISH_FEED_HORN",        ("DISH_FEED_HORN",)),
+    ("DISH_GIMBAL",           ("DISH_GIMBAL",)),
+    ("DISH_TRIPOD_*",         ("DISH_TRIPOD_0", "DISH_TRIPOD_120", "DISH_TRIPOD_240")),
+    ("THRUSTER_1..4",         ("THRUSTER_1", "THRUSTER_2", "THRUSTER_3", "THRUSTER_4")),
+    ("BOOM_MAG",              ("BOOM_MAG",)),
+    ("BOOM_MAG_TIP",          ("BOOM_MAG_TIP",)),
+    ("TORQUER_X/Y/Z",         ("TORQUER_X", "TORQUER_Y", "TORQUER_Z")),
+    ("GPS_1",                 ("GPS_1",)),
+    ("GPS_2",                 ("GPS_2",)),
+    ("ANTENNA_OMNI_1",        ("ANTENNA_OMNI_1",)),
+    ("ANTENNA_OMNI_2",        ("ANTENNA_OMNI_2",)),
+    ("LED_BEACON",            ("LED_BEACON",)),
+)
+
+
+def assert_node_naming_contract():
+    """Fail the build when a contract node has no object, naming every miss.
+
+    Runs after the geometry is built and before the glTF export, so a
+    contract-breaking rename fails loudly here instead of shipping a GLB whose
+    node names no longer resolve in SatelliteModelGLTF.tsx.
+    """
+    missing = []
+    for label, accepted in NODE_NAMING_CONTRACT:
+        if not any(bpy.data.objects.get(name) is not None for name in accepted):
+            missing.append(label + " (none of: " + ", ".join(accepted) + ")")
+    if missing:
+        raise RuntimeError(
+            "[orbitdeck] Node Naming Contract violated: %d of %d contract entries have "
+            "no object in the build -> %s"
+            % (len(missing), len(NODE_NAMING_CONTRACT), "; ".join(missing))
+        )
+    return len(NODE_NAMING_CONTRACT)
+
+
+assert_node_naming_contract()
+
 bpy.ops.object.select_all(action='SELECT')
 os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
 bpy.ops.export_scene.gltf(
@@ -588,7 +661,15 @@ bpy.ops.export_scene.gltf(
     export_materials='EXPORT',
 )
 
-tri_count = sum(
-    len(obj.data.polygons) for obj in bpy.data.objects if obj.type == 'MESH'
+poly_count = 0
+tri_count = 0
+for obj in bpy.data.objects:
+    if obj.type != 'MESH':
+        continue
+    obj.data.calc_loop_triangles()
+    poly_count += len(obj.data.polygons)
+    tri_count += len(obj.data.loop_triangles)
+print(
+    f"[orbitdeck] exported {OUT_PATH} - {len(bpy.data.objects)} objects, "
+    f"{poly_count} polygons, {tri_count} triangles"
 )
-print(f"[orbitdeck] exported {OUT_PATH} — {len(bpy.data.objects)} objects, ~{tri_count} tris")

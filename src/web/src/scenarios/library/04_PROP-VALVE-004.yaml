@@ -19,13 +19,11 @@ inject:
   parameters:
     pressure_ramp_rate_bar_per_sec: 0.12
     terminal_pressure_bar: 22.5
-    burst_threshold_bar: 25.0
 
 telemetry_signatures:
   - parameter: PROP_TANK_PRESSURE_BAR
     nominal_envelope: [14.0, 18.0]
     warning_threshold: 21.0
-    critical_threshold: 23.5
     apid: 0x501
   - parameter: PROP_CHAMBER_TEMP_C
     nominal_envelope: [15.0, 30.0]

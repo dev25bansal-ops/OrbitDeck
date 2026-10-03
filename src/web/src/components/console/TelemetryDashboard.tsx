@@ -32,6 +32,31 @@ const CMD_PURGE_VALVE: FlightCommand = 'PROPULSION_PURGE_VALVE';
 const CMD_SWITCH_WHEEL_SPARE: FlightCommand = 'ADCS_SWITCH_WHEEL_SPARE';
 const CMD_ENTER_SAFE_HOLD: FlightCommand = 'ADCS_ENTER_SAFE_HOLD';
 
+/**
+ * K4-19: the alarmed telemetry-sampling path keeps the extra FDIR fidelity it exists
+ * for, but it must not silently restore the full 10 Hz chart-update rate that the M-3
+ * throttle removed. 250 ms ~= 4 Hz: an order of magnitude below the 10 Hz parent
+ * tick, so an annunciating transient is still resolved on the strip chart while the
+ * throttle intent (bounded chart allocations per minute) survives the alarm case.
+ */
+const ALARM_SAMPLE_MIN_INTERVAL_MS = 250;
+
+/**
+ * HIGH (audit 2026-09-30): a missing RW-2 reading must render as
+ * unavailable, not throw. `state.reactionWheels[1]?.currentDrawAmps.toFixed(3)`
+ * only optional-chained the ARRAY INDEX, so a frame that carries the RW-2 node
+ * without the field (or with it null) reached `.toFixed` on undefined/null and
+ * the TypeError escaped to the root ErrorBoundary, blanking the whole console.
+ * A missing reading is a legitimate state, not an exception: the twin telemetry
+ * layer models it as nullable (twinStoreHooks.ts:233-243 -> `?? null`) and the
+ * 3D hotspot renders 'RW-2: NO DATA' for it (Satellite3DViewerR3F.tsx:331-333).
+ * `typeof`/`Number.isFinite` also reject NaN, which renders 'NaN' rather than
+ * throwing but is equally not a measurement.
+ */
+function readTelemetry(value: number | undefined, digits: number): string {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : 'NO DATA';
+}
+
 // PERF-01 (2026-09-13): recharts used to be imported statically here, dragging
 // the whole charts-* vendor chunk (~400 KB min) onto the critical path via
 // WorkspaceGrid → App. The chart subtree is now a separate module loaded with
@@ -72,9 +97,17 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
   const [soundMuted, setSoundMuted] = useState(audioManager.getIsMuted());
   useEffect(() => audioManager.subscribe(setSoundMuted), []);
   const [commandInput, setCommandInput] = useState('');
-  const [commandLogs, setCommandLogs] = useState<{ time: string; text: string; success: boolean }[]>([
-    { time: 'T-00:02:15', text: 'CCSDS TM/TC SYNC OK — 100 Hz PHYSICS / 10 Hz TELEMETRY', success: true },
-    { time: 'T-00:01:40', text: 'DOWNLINK CARRIER LOCKED (2.048 Mbps) — ISTRAC GS-1', success: true },
+  // K4-48: this log list PREPENDS (pushLog puts the newest entry at the head), so a
+  // positional key (`key={idx}`) re-binds every surviving row to a DIFFERENT entry on
+  // each push — React then reuses the previous row's DOM and text for another
+  // command and drops its state, and two rows can briefly share one identity. Every
+  // entry therefore carries a monotonic id minted once at creation; the key is that
+  // id, never the position. The counter lives in a ref so the id is stable across
+  // re-renders and is never reset by a re-rendered list.
+  const nextLogIdRef = useRef(2);
+  const [commandLogs, setCommandLogs] = useState<{ id: number; time: string; text: string; success: boolean }[]>([
+    { id: 1, time: 'T-00:02:15', text: 'CCSDS TM/TC SYNC OK — 100 Hz PHYSICS / 10 Hz TELEMETRY', success: true },
+    { id: 2, time: 'T-00:01:40', text: 'DOWNLINK CARRIER LOCKED (2.048 Mbps) — ISTRAC GS-1', success: true },
   ]);
 
   // B06 (A07 MAJOR-1): seat truth from the room socket (same minimal pattern
@@ -105,25 +138,54 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
   // Telemetry History Accumulator for Real-Time Charts — M-3 fix: throttle 10Hz → 1Hz
   // Before: useEffect([state]) pushed on every 10Hz state update → child double-renders 10×/s (300 allocs/min)
-  // After: sample only when floor(missionTimeSeconds) advances or on active alarm (preserves FDIR fidelity)
+  // After (nominal): sample once per second, when floor(missionTimeSeconds) advances.
+  // K4-19: the alarm branch used to be an unconditional `hasAlarm || ...`, so ONE active
+  // alarm silently restored the pre-M-3 behaviour — setHistory ran on every one of the
+  // 10 Hz parent updates (10 allocs/s = 600 allocs/min) for the whole duration of the alarm.
+  // The alarm path now samples at most once per ALARM_SAMPLE_MIN_INTERVAL_MS, which keeps
+  // the FDIR fidelity the branch exists for without discarding the throttle.
   const lastSampleSecondRef = useRef<number>(-1);
+  const lastAlarmSampleAtRef = useRef<number>(-Infinity);
+  // K4-30: the RW-2 tiles read `state.reactionWheels[1]` (array POSITION) while this
+  // accumulator read `find(w => w.id === 2)` (wheel IDENTITY). Those disagree the moment
+  // the array is not exactly [RW1, RW2, RW3] in id order — after ADCS_SWITCH_WHEEL_SPARE
+  // promotes RW-4, or any frame that omits or reorders a wheel — so a tile could show
+  // another wheel's current/temperature (and raise a false RW-2 alarm) while the strip
+  // chart plotted RW-2's real numbers. Resolve RW-2 ONCE, by id, so the value on the tile
+  // is the value on the chart by construction.
+  const rw2 = state.reactionWheels.find((w) => w.id === 2);
+  // `rw2` is `ReactionWheel | undefined` (the twin telemetry layer models a wheel node
+  // as nullable), so the tiles below compare `(rw2?.x ?? 0) > threshold`, NOT
+  // `rw2?.x > threshold`: an ABSENT reading must land BELOW the threshold and render
+  // nominal rather than annunciate. The `?? 0` also keeps the comparison strictly
+  // numeric under strictNullChecks (TS18048); runtime behaviour when the reading IS
+  // present is unchanged.
   // oxlint-disable-next-line react(set-state-in-effect)
   useEffect(() => {
     const curSec = Math.floor(state.missionTimeSeconds);
     const hasAlarm = state.activeAlarmsCount > 0;
-    const shouldSample = hasAlarm || curSec !== lastSampleSecondRef.current;
+    const isNewMissionSecond = curSec !== lastSampleSecondRef.current;
+    // Wall clock, not the mission clock: the parent re-renders at 10 Hz regardless of how
+    // fast (or frozen) missionTimeSeconds advances, and the goal here is to bound RENDER
+    // rate, not mission seconds.
+    const alarmIntervalElapsed =
+      Date.now() - lastAlarmSampleAtRef.current >= ALARM_SAMPLE_MIN_INTERVAL_MS;
+    const shouldSample = hasAlarm
+      ? isNewMissionSecond || alarmIntervalElapsed
+      : isNewMissionSecond;
     if (!shouldSample) return;
     lastSampleSecondRef.current = curSec;
+    if (hasAlarm) lastAlarmSampleAtRef.current = Date.now();
 
     const rw1 = state.reactionWheels.find((w) => w.id === 1)?.currentDrawAmps || 0;
-    const rw2 = state.reactionWheels.find((w) => w.id === 2)?.currentDrawAmps || 0;
+    const rw2Amps = rw2?.currentDrawAmps || 0;
     const rw3 = state.reactionWheels.find((w) => w.id === 3)?.currentDrawAmps || 0;
-    const rw2Temp = state.reactionWheels.find((w) => w.id === 2)?.temperatureC || 0;
+    const rw2Temp = rw2?.temperatureC || 0;
 
     const newPt: TelemetryPoint = {
       time: new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }),
       rw1_amps: parseFloat(rw1.toFixed(3)),
-      rw2_amps: parseFloat(rw2.toFixed(3)),
+      rw2_amps: parseFloat(rw2Amps.toFixed(3)),
       rw3_amps: parseFloat(rw3.toFixed(3)),
       rw2_temp: parseFloat(rw2Temp.toFixed(1)),
       bat_soc: parseFloat(state.battery.stateOfChargePct.toFixed(1)),
@@ -137,7 +199,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
       if (next.length > 30) next.shift();
       return next;
     });
-  }, [state]);
+  }, [state, rw2]);
 
   const toggleSound = () => {
     // L-8 fix: drive the audio manager directly; the subscription installed above
@@ -153,7 +215,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
   const pushLog = (text: string, success: boolean) => {
     const nowStr = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setCommandLogs(prev => [{ time: nowStr, text, success }, ...prev.slice(0, 15)]);
+    setCommandLogs(prev => [{ id: ++nextLogIdRef.current, time: nowStr, text, success }, ...prev.slice(0, 15)]);
   };
 
   const handleSendCommand = async (cmdToRun?: string) => {
@@ -287,9 +349,9 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">RW-2 MOTOR CURRENT</div>
                 <div className={`text-sm font-extrabold mt-0.5 ${
-                  state.reactionWheels[1]?.currentDrawAmps > 0.6 ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
+                  (rw2?.currentDrawAmps ?? 0) > 0.6 ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
                 }`}>
-                  {state.reactionWheels[1]?.currentDrawAmps.toFixed(3)} A
+                  {readTelemetry(rw2?.currentDrawAmps, 3)} A
                 </div>
                 <div className="text-[10px] text-mcc-dim mt-1">Threshold: &lt; 0.50 A</div>
               </div>
@@ -297,9 +359,9 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">RW-2 TEMPERATURE</div>
                 <div className={`text-sm font-extrabold mt-0.5 ${
-                  state.reactionWheels[1]?.temperatureC > 35 ? 'text-mcc-critical' : 'text-mcc-nominal'
+                  (rw2?.temperatureC ?? 0) > 35 ? 'text-mcc-critical' : 'text-mcc-nominal'
                 }`}>
-                  {state.reactionWheels[1]?.temperatureC.toFixed(1)} °C
+                  {readTelemetry(rw2?.temperatureC, 1)} °C
                 </div>
                 <div className="text-[10px] text-mcc-dim mt-1">Bearing Friction Bay</div>
               </div>
@@ -348,9 +410,10 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">CELL #2 TEMPERATURE</div>
                 <div className={`text-sm font-extrabold mt-0.5 ${
-                  state.battery.cells[1]?.temperatureC > 40 ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
+                  // NEW-POSCELL: cell #2 by id — index 1 was correct only by seed order.
+                  (state.battery.cells.find((c) => c.id === 2)?.temperatureC ?? 0) > 40 ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
                 }`}>
-                  {state.battery.cells[1]?.temperatureC.toFixed(1)} °C
+                  {state.battery.cells.find((c) => c.id === 2)?.temperatureC.toFixed(1)} °C
                 </div>
                 <div className="text-[10px] text-mcc-dim mt-1">Limit: 45°C</div>
               </div>
@@ -491,8 +554,8 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
         {/* Command Output Log */}
         <div className="bg-mcc-void h-16 rounded-lg p-2 overflow-y-auto font-mono text-[10px] text-mcc-text space-y-0.5 border border-mcc-line shadow-inner">
-          {commandLogs.map((log, idx) => (
-            <div key={idx} className={log.success ? 'text-mcc-nominal' : 'text-mcc-critical'}>
+          {commandLogs.map(log => (
+            <div key={log.id} className={log.success ? 'text-mcc-nominal' : 'text-mcc-critical'}>
               <span className="text-mcc-dim">[{log.time}]</span> {log.text}
             </div>
           ))}

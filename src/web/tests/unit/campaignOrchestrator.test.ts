@@ -6,6 +6,7 @@ import {
   reportCampaignFDIRTiming,
   takeCampaignFDIRTiming,
   clearCampaignFDIRTiming,
+  validateCampaignAgainstSchema,
 } from '../../src/scenarios/campaignOrchestrator';
 import type { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
 import type { AARRecord, FDIRScenario, FDIRStep } from '../../src/types/satellite';
@@ -111,6 +112,77 @@ scenarios:
     const campaign = CampaignOrchestrator.parseYaml(JSON.stringify(makeCampaign(['SCN-A'])));
     expect(campaign.campaign_id).toBe('test-campaign');
     expect(campaign.scenarios[0].scenario_id).toBe('SCN-A');
+  });
+});
+
+describe('Campaign offset validation', () => {
+  it('keeps chronology anchored to the last valid entry when an earlier entry is rejected', () => {
+    const campaign = makeCampaign(['SCN-A', 'SCN-B', 'SCN-C'], {
+      ats: ['T+00:00', 'T+02:00', 'T+01:00'],
+    });
+    campaign.scenarios[1].inject.fault = 'NOT_A_FAULT';
+    const orchestrator = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A'), makeScenario('SCN-B'), makeScenario('SCN-C')]);
+
+    expect(validateCampaignAgainstSchema(campaign)).toContain(
+      '/scenarios/1/inject/fault: "NOT_A_FAULT" is not a supported fault',
+    );
+    expect(validateCampaignAgainstSchema(campaign)).not.toContain(
+      '/scenarios/2/at: must be chronologically after the previous scenario',
+    );
+
+    const result = orchestrator.loadCampaign(campaign);
+    expect(result.campaign?.scenarios.map((scenario) => scenario.scenario_id)).toEqual(['SCN-A', 'SCN-C']);
+  });
+});
+
+describe('Campaign fault references (Scenarios I-9)', () => {
+  it('normalizes a supported alias before the campaign is installed', () => {
+    const campaign = makeCampaign(['SCN-A']);
+    campaign.scenarios[0].inject.fault = 'FRICTION_RAMP';
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    const result = orch.loadCampaign(campaign);
+    expect(result.ok).toBe(true);
+    expect(result.rejected).toHaveLength(0);
+    expect(result.campaign?.scenarios[0].inject.fault).toBe('RW2_BEARING_DEGRADATION');
+  });
+
+  it('rejects an unknown fault before scheduling', () => {
+    const campaign = makeCampaign(['SCN-A']);
+    campaign.scenarios[0].inject.fault = 'NOT_A_FAULT';
+    expect(validateCampaignAgainstSchema(campaign)).toContain(
+      '/scenarios/0/inject/fault: "NOT_A_FAULT" is not a supported fault',
+    );
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    const result = orch.loadCampaign(campaign);
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.rejected).toHaveLength(1);
+    expect(result.rejected[0].errors).toContain(
+      '/scenarios/0/inject/fault: "NOT_A_FAULT" is not a supported fault',
+    );
+  });
+
+  it('forwards authored inject parameters to the twin', async () => {
+    vi.useFakeTimers();
+    const twin = makeTwin();
+    const campaign = makeCampaign(['SCN-A']);
+    campaign.scenarios[0].inject.onset_s = 0;
+    campaign.scenarios[0].inject.parameters = {
+      friction_rate_per_sec: 0.01,
+      corrupted_pattern_matching: true,
+    };
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(campaign);
+    orch.start();
+
+    await vi.advanceTimersByTimeAsync(FIRST_SCENARIO_MS + 1);
+
+    expect(twin.injectFault).toHaveBeenCalledWith('RW2_BEARING_DEGRADATION', 1, {
+      friction_rate_per_sec: 0.01,
+      corrupted_pattern_matching: true,
+    });
+    orch.destroy();
+    vi.useRealTimers();
   });
 });
 
@@ -827,5 +899,23 @@ describe('CampaignOrchestrator D05 — sequencing, progress & callbacks (fake ti
     expect(progress.completed).toHaveLength(0);
     expect(progress.skipped).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0); // nothing left armed
+  });
+
+  it('clears the active scenario when the last entry is skipped at runtime', () => {
+    const onComplete = vi.fn();
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-NOPE']));
+    orch.on('campaignComplete', onComplete);
+
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const progress = onComplete.mock.calls[0][0] as CampaignProgress;
+    expect(progress.isRunning).toBe(false);
+    expect(progress.currentScenario).toBeNull();
+    expect(progress.scenarioStartAt).toBeNull();
+    expect(progress.skipped).toHaveLength(1);
+    expect(progress.skipped[0].scenarioId).toBe('SCN-NOPE');
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

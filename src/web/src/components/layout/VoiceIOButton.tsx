@@ -18,6 +18,8 @@ import React from 'react';
 import { Mic, MicOff, Volume2, Square } from 'lucide-react';
 import { twinStore } from '../../state/twinStore';
 import { voiceIO, PushToTalkSession, type VoiceMatch } from '../../services/voiceIOService';
+import { getRoomRole, isRoomConnected } from '../../services/socketService';
+import { consoleAccess } from '../mcc/commandConsoleLogic';
 import { showToast } from '../../utils/toast';
 
 const CONFIRM_TIMEOUT_MS = 15_000;
@@ -33,6 +35,39 @@ export const VoiceIOButton: React.FC = () => {
   const recognitionAvailable = voiceIO.isRecognitionAvailable();
 
   const executeMatch = (match: VoiceMatch) => {
+    // ADV-03: the voice path called twinStore.executeCommand directly, with no
+    // seat-authority gate. An OBSERVER seat (canUplink:false) could execute a
+    // command by voice, and a FOLLOWER seat mutated its own bystander twin and
+    // showed a success toast for a command that never reached the host. The
+    // keyboard command path already consults `consoleAccess` — reuse it rather
+    // than inventing a second policy.
+    //
+    // `roomConnected` is NOT optional here. Omitting it made a seat whose role
+    // is not yet asserted (the connect race, where `getRoomRole()` is still
+    // null) resolve to `consoleAccess(null, false)` => `{ canUplink: true,
+    // label: 'SOLO', allowedCommands: FLIGHT_COMMANDS }` — the FULL instructor
+    // vocabulary — while the keyboard console simultaneously showed
+    // `SEAT PENDING` and failed closed. `CommandConsole.tsx:151` and
+    // `TelemetryDashboard.tsx:103` both pass the flag; voice must too.
+    const access = consoleAccess(getRoomRole(), isRoomConnected());
+    if (!access.canUplink) {
+      showToast(`Voice uplink not permitted for this seat (${access.label}).`, 'warning');
+      return;
+    }
+    // `canUplink` is a seat-level permission; `allowedCommands` is the
+    // per-seat vocabulary. Without this check a TRAINEE seat passes the gate
+    // and can voice a command the gateway RBAC will reject.
+    if (!access.allowedCommands.includes(match.command)) {
+      showToast(
+        `${match.command} is not authorized for this seat (${access.label}).`,
+        'warning',
+      );
+      return;
+    }
+    if (twinStore.isFollowing()) {
+      showToast('Voice uplink unavailable while following another seat.', 'warning');
+      return;
+    }
     showToast(`VOICE UPLINK: ${match.command}…`, 'info');
     void twinStore.executeCommand(match.command).then((result) => {
       showToast(result.message, result.success ? 'success' : 'warning');
@@ -46,9 +81,23 @@ export const VoiceIOButton: React.FC = () => {
     }
   };
 
-  const setConfirm = (match: VoiceMatch | null) => {
+  // `burstId` is PushToTalkSession.burstId, a monotonic NUMBER (see
+  // voiceIOService). It must stay `number` end to end: the service guard is
+  // `burstId !== undefined && burstId !== this.pendingConfirmBurstId`, so a
+  // string here would never equal the number the session issued and the
+  // cross-burst confirm check would silently never fire.
+  const setConfirm = (match: VoiceMatch | null, burstId?: number) => {
     clearConfirmTimer();
-    voiceIO.setPendingConfirm(match);
+    // Bind the pending confirm to the burst that produced it, so a DIFFERENT
+    // press-to-talk (ambient audio, a second operator) cannot resolve it.
+    //
+    // `burstId` is passed in EXPLICITLY by the session callbacks rather than
+    // read from `sessionRef.current`. Those callbacks null `sessionRef.current`
+    // as their first act, so reading the ref here always yielded `undefined` —
+    // and the service guard is `if (burstId !== undefined && ...)`, so
+    // `undefined` short-circuited the check entirely and the cross-burst
+    // confirm attack still worked.
+    voiceIO.setPendingConfirm(match, burstId);
     latestConfirm.current = match;
     setPendingConfirm(match);
     if (match) {
@@ -61,20 +110,20 @@ export const VoiceIOButton: React.FC = () => {
     }
   };
 
-  const handleMatch = (match: VoiceMatch) => {
+  const handleMatch = (match: VoiceMatch, burstId?: number) => {
     if (match.needsConfirm) {
-      setConfirm(match);
+      setConfirm(match, burstId);
       voiceIO.speak(`Did you mean ${match.command.replace(/_/g, ' ')}? Say confirm or cancel.`);
       return;
     }
     executeMatch(match);
   };
 
-  const handleNoMatch = (transcript: string) => {
+  const handleNoMatch = (transcript: string, burstId?: number) => {
     // Confirmation words are not grammar phrases — they land HERE. Resolve
     // the pending confirm from the raw transcript when one is pending.
     if (voiceIO.getPendingConfirm()) {
-      const accepted = voiceIO.tryResolveConfirmWord(transcript);
+      const accepted = voiceIO.tryResolveConfirmWord(transcript, burstId);
       if (accepted) {
         clearConfirmTimer();
         latestConfirm.current = null;
@@ -82,7 +131,7 @@ export const VoiceIOButton: React.FC = () => {
         executeMatch(accepted);
         return;
       }
-      setConfirm(null);
+      setConfirm(null, burstId);
       showToast('Voice uplink cancelled.', 'info');
       return;
     }
@@ -99,25 +148,31 @@ export const VoiceIOButton: React.FC = () => {
     setListening(true);
     const session = new PushToTalkSession({
       onMatch: (match) => {
+        // Capture the burst id FIRST. The next line nulls `sessionRef.current`,
+        // so anything reading the ref from here on sees `undefined` — and the
+        // service's cross-burst guard is skipped for `undefined`. `session` is
+        // fully constructed before any callback can fire, so this is safe.
+        const burstId = session.burstId;
         setListening(false);
         sessionRef.current = null;
         // A grammar match while a confirm is pending REPLACES the pending
         // match (never silently cancels): ambiguous-then-clear speech is the
         // natural "say it again properly" flow.
         if (voiceIO.getPendingConfirm() && match.needsConfirm) {
-          handleMatch(match);
+          handleMatch(match, burstId);
           return;
         }
         if (voiceIO.getPendingConfirm()) {
           // A new CLEAR command while pending: drop the pending and run it.
-          setConfirm(null);
+          setConfirm(null, burstId);
         }
-        handleMatch(match);
+        handleMatch(match, burstId);
       },
       onNoMatch: (transcript) => {
+        const burstId = session.burstId;
         setListening(false);
         sessionRef.current = null;
-        handleNoMatch(transcript);
+        handleNoMatch(transcript, burstId);
       },
       onError: (message) => {
         setListening(false);
@@ -161,6 +216,15 @@ export const VoiceIOButton: React.FC = () => {
       window.removeEventListener('keyup', onKeyUp);
       stopSession();
       clearConfirmTimer();
+      // ADV-03: the old cleanup cancelled the 15 s timer but left
+      // `pendingConfirm` alive on the module singleton. Switching view
+      // unmounted the header; returning and saying "yes" then resolved the
+      // PREVIOUS session's command with no visible prompt. Clear it, and tear
+      // down the mute subscription (a one-way ratchet until now).
+      voiceIO.clearPendingConfirm();
+      latestConfirm.current = null;
+      setPendingConfirm(null);
+      voiceIO.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

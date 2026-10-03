@@ -177,6 +177,40 @@ describe('countdownController - auto-hold arbiter', () => {
   });
 });
 
+describe('non-finite clock guard (K3-33)', () => {
+  it('computeSequenceView shows an explicitly-idle board for a clock that is not reporting', () => {
+    // Pre-fix, tSec=+Infinity made every `deltaS <= 0` comparison true, so a
+    // malformed clock rendered the WHOLE sequence PASS with
+    // isTerminalReached=true — a plausible-looking GO board built from a
+    // broken clock. A clock that is not reporting must never read as
+    // "every node is done".
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const v = computeSequenceView(MINI, bad);
+      expect(v.rows.every((r) => r.status === 'PENDING')).toBe(true);
+      expect(v.isTerminalReached).toBe(false);
+      expect(v.nextMilestone?.id).toBe('go');
+    }
+  });
+
+  it('drops milestones with a non-finite tOffsetS instead of sorting on NaN', () => {
+    const polluted = [...MINI, ms(Number.NaN, { id: 'bad-clock' })];
+    const v = computeSequenceView(polluted, 0);
+    expect(v.rows.map((r) => r.milestone.id)).toEqual(['go', 'hold', 'ign', 'lift', 'clear']);
+    expect(v.rows.every((r) => Number.isFinite(r.deltaS))).toBe(true);
+  });
+
+  it('countdownController never demands a hold from a broken clock', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(countdownController(bad, true, MINI).shouldHold).toBeNull();
+    }
+  });
+
+  it('a HOLD_POINT with a non-finite tOffsetS is not arbitrated', () => {
+    const bad = ms(Number.NaN, { id: 'hold-bad', kind: 'HOLD_POINT' });
+    expect(countdownController(0, true, [bad, ...MINI]).shouldHold).toBeNull();
+  });
+});
+
 describe('formatOffsetLabel', () => {
   it('renders T-/T+ stamps with total minutes', () => {
     expect(formatOffsetLabel(-600)).toBe('T-10:00');

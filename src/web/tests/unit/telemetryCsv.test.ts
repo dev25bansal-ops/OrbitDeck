@@ -60,6 +60,15 @@ describe('telemetry CSV export helpers (WEB-B22, pure logic)', () => {
     );
   });
 
+  it('neutralizes formula-like unparseable timestamps before CSV output', () => {
+    expect(formatIsoTimestamp('=1+1')).toBe("'=1+1");
+    expect(formatIsoTimestamp('=1+1,2')).toBe("\"'=1+1,2\"");
+    // A-05e: leading whitespace/control chars are stripped by Excel before it
+    // evaluates a cell, so " =1+1" and "\t=cmd" must also be neutralized.
+    expect(formatIsoTimestamp(' =1+1')).toBe("' =1+1");
+    expect(formatIsoTimestamp('\t=1+1')).toBe("'\t=1+1");
+  });
+
   it('falls back to an ISO timestamp only when a history entry lacks mission time', () => {
     expect(formatIsoTimestamp('2026-09-05T10:01:15Z')).toBe('2026-09-05T10:01:15.000Z');
     expect(formatIsoTimestamp('not-a-date')).toBe('not-a-date'); // unparseable → returned as-is
@@ -80,6 +89,9 @@ describe('telemetry CSV export helpers (WEB-B22, pure logic)', () => {
         propulsion: { tankPressureBar: 21.2 },
       },
     } as unknown as TelemetrySnapshot;
-    expect(buildHistoryCsvRow(snapshot).startsWith('2026-09-05T10:01:15.000Z,NaN,')).toBe(true);
+    // A-05e: a non-finite mission time now emits an EMPTY cell, not the literal
+    // "NaN" the previous implementation produced (which was internally
+    // inconsistent with the clamping T+ timestamp and unparseable downstream).
+    expect(buildHistoryCsvRow(snapshot).startsWith('2026-09-05T10:01:15.000Z,,')).toBe(true);
   });
 });

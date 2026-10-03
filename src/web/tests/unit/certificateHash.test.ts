@@ -57,14 +57,18 @@ describe('certificate hash input (FEAT-4)', () => {
 });
 
 describe('computeCertificateHash (FEAT-4)', () => {
-  it('returns a 64-char lowercase hex digest when crypto.subtle is available', async () => {
-    if (!globalThis.crypto?.subtle) return; // environment without WebCrypto — component shows "unavailable"
+  // K5-17: the old body did `if (!globalThis.crypto?.subtle) return;`, which
+  // reported PASS with zero assertions on an environment without WebCrypto.
+  // skipIf records the case as SKIPPED, so 'cannot run' is distinguishable
+  // from 'passed'.
+  it.skipIf(!globalThis.crypto?.subtle)(
+    'returns a 64-char lowercase hex digest when crypto.subtle is available',
+    async () => {
     const hash = await computeCertificateHash('canonical-input');
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('is stable for the same input', async () => {
-    if (!globalThis.crypto?.subtle) return;
+  it.skipIf(!globalThis.crypto?.subtle)('is stable for the same input', async () => {
     const a = await computeCertificateHash('same-input');
     const b = await computeCertificateHash('same-input');
     expect(a).toBe(b);

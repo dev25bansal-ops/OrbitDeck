@@ -33,6 +33,11 @@
  *    hold-to-talk); aria-keyshortcuts documents it.
  *  - MINOR-m6/n1/n6: progressbar semantics on the TX bar, mixer refs
  *    written from an effect, channel selector as a radiogroup.
+ *
+ * K3R audit wave (2026-09-30):
+ *  - K3R-40: the channel radiogroup is ONE tab stop — roving tabindex
+ *    plus Arrow/Home/End — with the PassLutTable focus-visible ring.
+ *  - K3R-41: the transcript stamp uses a finite guard, not a null guard.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Radio, Volume2, VolumeX } from 'lucide-react';
@@ -44,6 +49,7 @@ import {
   DEFAULT_LOOP_CHANNELS,
   PTT_MAX_TX_MS,
   buildCalloutsFor,
+  filterTranscript,
   formatMissionStamp,
   initialPttState,
   makeTranscriptEntry,
@@ -76,6 +82,20 @@ const KIND_TAG: Record<LoopChannelKind, string> = {
   UHF: 'text-mcc-accent border-mcc-accent/40',
 };
 
+/**
+ * K3R-40: ARIA radiogroup authoring practice — the group is one Tab stop
+ * and the arrow keys move the selection. Both axes resolve (the selector is
+ * a row, so Left/Right are primary, but Up/Down must not be dead keys on a
+ * rotated layout); Home/End go to the ends. Space/Enter are deliberately
+ * NOT intercepted — they stay native <button type="button"> activation.
+ */
+const CHANNEL_ROVING_STEP: Readonly<Record<string, number>> = Object.freeze({
+  ArrowLeft: -1,
+  ArrowRight: 1,
+  ArrowUp: -1,
+  ArrowDown: 1,
+});
+
 export interface VoiceLoopProps {
   /** Optional wrapper classes (placement is the integrator's call). */
   className?: string;
@@ -87,6 +107,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
   const clock = useMissionClock();
   const [channelId, setChannelId] = useState(DEFAULT_LOOP_CHANNELS[0]!.id);
   const [draft, setDraft] = useState('');
+  const [transcriptQuery, setTranscriptQuery] = useState('');
   const [ptt, setPtt] = useState<PttState>(initialPttState);
   const [volume, setVolume] = useState(0.9);
   const [muted, setMuted] = useState(false);
@@ -97,6 +118,11 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     voiceSession.getSnapshot,
   );
   const transcript = session.transcript;
+  const filteredTranscript = useMemo(
+    () => (compact ? transcript : filterTranscript(transcript, transcriptQuery)),
+    [compact, transcript, transcriptQuery],
+  );
+  const hasTranscriptQuery = transcriptQuery.trim().length > 0;
 
   const pttRef = useRef<PttState>(ptt);
   const latchedRef = useRef(false);
@@ -245,8 +271,17 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     pttRef.current = next;
     latchedRef.current = false;
     setPtt(next);
+    // K3R-41: null is not the only absent state here. A corrupt clock
+    // reference makes tSec NaN or +/-Infinity, and `?? 0` passes both
+    // straight through Math.round() into the SHARED transcript, where every
+    // other VoiceLoop window reads the non-finite tMs. House predicate for
+    // this exact job is CommandConsole.tsx (`Number.isFinite(clock.metSeconds)
+    // ? Math.round(x * 1000) : 0`); 0 reads honestly as "early mission",
+    // while a real 0 or a negative tSec is a legitimate time and is never
+    // treated as absent.
+    const stampTMs = tSec !== null && Number.isFinite(tSec) ? Math.round(tSec * 1000) : 0;
     voiceSession.append(
-      makeTranscriptEntry(voiceSession.nextEntryId(), channelId, 'FLIGHT', msg, Math.round((tSec ?? 0) * 1000), 'OUT'),
+      makeTranscriptEntry(voiceSession.nextEntryId(), channelId, 'FLIGHT', msg, stampTMs, 'OUT'),
     );
     speakLoop(msg);
     return true;
@@ -298,6 +333,35 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     });
   };
 
+  /**
+   * K3R-40: roving tabindex for the channel radiogroup. An arrow key moves
+   * BOTH the selection and the focus, so the group works like a native radio
+   * set: one Tab stop in, arrows inside, Tab out. The focus move happens in
+   * this EVENT handler via a live DOM query — never through a ref written
+   * during render, which would break the rules of hooks.
+   */
+  const handleChannelGroupKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Keyed TX locks the whole deck (the buttons are disabled); arrows must
+    // not switch loops underneath an open mic.
+    if (txActive) return;
+    const count = DEFAULT_LOOP_CHANNELS.length;
+    if (count === 0) return;
+    const step = CHANNEL_ROVING_STEP[e.key];
+    const current = Math.max(0, DEFAULT_LOOP_CHANNELS.findIndex((c) => c.id === channelId));
+    let next = -1;
+    if (step !== undefined) next = (current + step + count) % count;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = count - 1;
+    if (next < 0 || next >= count) return;
+    const target = DEFAULT_LOOP_CHANNELS[next];
+    if (!target) return;
+    e.preventDefault();
+    setChannelId(target.id);
+    e.currentTarget
+      .querySelector<HTMLElement>(`[data-testid="vo-channel-${target.id}"]`)
+      ?.focus();
+  };
+
   const txProgress = pttTxProgress(ptt, pttNowMs());
   const remainingS = Math.max(0, Math.ceil((PTT_MAX_TX_MS - (pttNowMs() - ptt.startedAtMs)) / 1000));
   const txPct = Math.round(txProgress * 100);
@@ -337,9 +401,16 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         </div>
       )}
 
-      {/* Channel selector (A04 n6: radiogroup — one selected loop at a time) */}
+      {/* Channel selector (A04 n6: radiogroup — one selected loop at a time;
+          K3R-40: one tab stop via roving tabindex + Arrow/Home/End) */}
       {!compact && (
-        <div className="flex items-stretch gap-1" role="radiogroup" aria-label="Loop channels">
+        <div
+          className="flex items-stretch gap-1"
+          role="radiogroup"
+          aria-label="Loop channels"
+          aria-orientation="horizontal"
+          onKeyDown={handleChannelGroupKeyDown}
+        >
           {DEFAULT_LOOP_CHANNELS.map((c) => {
             const active = c.id === channelId;
             return (
@@ -348,10 +419,13 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
                 type="button"
                 role="radio"
                 aria-checked={active}
+                // K3R-40: roving tabindex — the checked radio carries the
+                // group's single Tab stop, the rest leave the tab order.
+                tabIndex={active ? 0 : -1}
                 data-testid={`vo-channel-${c.id}`}
                 disabled={txActive}
                 onClick={() => setChannelId(c.id)}
-                className={`flex-1 px-1.5 py-1 rounded border text-[9px] font-bold tracking-widest transition-colors ${
+                className={`flex-1 px-1.5 py-1 rounded border text-[9px] font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info focus-visible:ring-inset ${
                   active
                     ? `border-mcc-info/60 bg-mcc-info/10 text-mcc-text ${KIND_TAG[c.kind]}`
                     : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text'
@@ -364,6 +438,31 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         </div>
       )}
 
+      {/* Transcript search: full-size operator surface only. */}
+      {!compact && (
+        <div className="flex items-stretch gap-1.5">
+          <input
+            type="search"
+            data-testid="vo-transcript-search"
+            value={transcriptQuery}
+            onChange={(e) => setTranscriptQuery(e.target.value)}
+            placeholder="Search transcript…"
+            aria-label="Search loop transcript"
+            className="flex-1 min-w-0 px-2 py-1 rounded border border-mcc-line bg-mcc-void text-mcc-text text-[10px] placeholder:text-mcc-dim/60 focus:outline-none focus:border-mcc-info/60"
+          />
+          <button
+            type="button"
+            data-testid="vo-transcript-filter-reset"
+            onClick={() => setTranscriptQuery('')}
+            disabled={!hasTranscriptQuery}
+            aria-label="Reset transcript filter"
+            className="px-2 py-1 rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text disabled:opacity-50"
+          >
+            RESET
+          </button>
+        </div>
+      )}
+
       {/* Transcript log */}
       <div
         ref={logRef}
@@ -372,12 +471,17 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         aria-label="Loop transcript"
         className={`mcc-inset rounded overflow-y-auto flex-1 min-h-0 ${compact ? 'max-h-full' : 'max-h-56'} px-1.5 py-1 flex flex-col gap-0.5`}
       >
-        {transcript.length === 0 && (
+        {transcript.length === 0 && !hasTranscriptQuery && (
           <p className="text-[9px] text-mcc-dim italic px-0.5">
             Loop quiet — callouts roll in as the clock crosses each node.
           </p>
         )}
-        {transcript.map((e) => (
+        {filteredTranscript.length === 0 && hasTranscriptQuery && (
+          <p data-testid="vo-transcript-empty" className="text-[9px] text-mcc-caution italic px-0.5">
+            No transcript lines match “{transcriptQuery}”.
+          </p>
+        )}
+        {filteredTranscript.map((e) => (
           <div
             key={e.id}
             data-testid="vo-line"

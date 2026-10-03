@@ -43,6 +43,58 @@ export {
 } from './thermalPalette';
 
 
+/* ==================================================================== */
+/* Deterministic noise (K4-31, audit 2026-09-30)                        */
+/* ==================================================================== */
+
+/**
+ * mulberry32 — tiny seeded PRNG: 32-bit state, one uniform [0,1) draw per call.
+ *
+ * K4-31 replaced the per-pixel `Math.random()` in the gold-MLI noise loop with
+ * a stream from this generator so the albedo is byte-stable across loads
+ * instead of re-rolling on every cache miss (a cached texture no longer looks
+ * different from the one a later session would have produced).
+ *
+ * Why a LOCAL helper instead of the reuse the audit suggests:
+ *  - `RealisticSpaceEnvironment.tsx:99` declares mulberry32 as a module-private
+ *    `function` (NOT exported) inside a React/R3F `<Canvas>` child component.
+ *    Importing it would need a new export on that component plus a
+ *    component→component edge, and it would drag React/three/R3F into a pure
+ *    Canvas2D texture module that the procedural-texture worker also loads.
+ *  - `src/state/pollSequencer.ts:64` does export an identical generator, but it
+ *    belongs to the mission-poll state domain; a 3D texture generator importing
+ *    a state store is the wrong dependency direction (and would pull that
+ *    module into the worker bundle).
+ * A private 10-line pure helper keeps this module dependency-free, which is
+ * exactly what the worker / sync-fallback split in this file requires.
+ */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Fixed seed for the gold-MLI micro-crease noise. Changing it is a deliberate
+ * art change (it re-rolls the whole crinkle pattern); it is NOT a per-load
+ * value — that is the point of K4-31.
+ */
+const GOLD_MLI_NOISE_SEED = 0x9e3779b9;
+/**
+ * NEW-PTX-2: the same rationale as GOLD_MLI_NOISE_SEED. The environment starfield
+ * used three `Math.random()` draws per star, so every regeneration painted a
+ * different sky and a worker path could disagree with the fallback it was meant
+ * to mirror. The seed is the FNV-1a 32-bit offset basis purely as a fixed,
+ * arbitrary constant — nothing hashes it.
+ */
+const STARFIELD_SEED = 0x811c9dc5;
+const STARFIELD_COUNT = 500;
+
+
 // Gold MLI diffuse with anisotropic brush gradient. colorSpace=SRGBColorSpace. Cache: gold_mli_diffuse_v4_aniso.
 /**
  * Gold Kapton MLI Foil Texture (Crinkled thermal blanket with gold tape seams)
@@ -131,13 +183,20 @@ export function getGoldMLITexture(): THREE.CanvasTexture {
   // Micro-creases noise — biased slightly along the brush axis (TL→BR) so
   // the crinkles also follow the manufacturing direction rather than looking
   // isotropic. The i*0.07 vs j*0.13 ratio gives the directional bias.
+  //
+  // K4-31: the random term is a seeded mulberry32 stream advanced exactly once
+  // per pixel in this fixed iteration order, so the crinkle pattern is
+  // reproducible (identical bytes on every load / every fresh cache) instead of
+  // re-rolled by Math.random. Same amplitude and same distribution as before —
+  // only the source of the draw changes.
   const imgData = ctx.getImageData(0, 0, size, size);
   const data = imgData.data;
+  const creaseNoise = mulberry32(GOLD_MLI_NOISE_SEED);
   for (let i = 0; i < data.length; i += 4) {
     const px = (i / 4) % size;
     const py = Math.floor(i / 4 / size);
     const along = px * 0.07 + py * 0.13; // diagonal-correlated crinkles
-    const n = (Math.sin(along) + Math.cos(along * 1.6) + (Math.random() - 0.5)) * 12;
+    const n = (Math.sin(along) + Math.cos(along * 1.6) + (creaseNoise() - 0.5)) * 12;
     data[i] = Math.min(255, Math.max(0, data[i] + n));
     data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + n * 0.8));
     data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + n * 0.3));
@@ -667,11 +726,14 @@ export function getSpaceEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Tex
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
-  // Starfield in the upper hemisphere
-  for (let i = 0; i < 500; i++) {
-    const x = Math.random() * w;
-    const y = Math.random() * h * 0.52;
-    const a = Math.random() * 0.85;
+  // Starfield in the upper hemisphere. NEW-PTX-2: one seeded stream advanced in
+  // a fixed order, so the sky is byte-identical across regenerations and a
+  // worker path cannot disagree with the fallback it is meant to mirror.
+  const starfield = mulberry32(STARFIELD_SEED);
+  for (let i = 0; i < STARFIELD_COUNT; i++) {
+    const x = starfield() * w;
+    const y = starfield() * h * 0.52;
+    const a = starfield() * 0.85;
     ctx.fillStyle = `rgba(255,255,255,${a})`;
     ctx.fillRect(x, y, 1.1, 1.1);
   }
@@ -1213,7 +1275,11 @@ function _kaptonBrushedAnisotropicSync(width: number, height: number): THREE.Can
  * because CanvasTexture is a concrete subtype.
  */
 export function getSolarCellAntiReflective(width = 512, height = 512): THREE.CanvasTexture {
-  const cacheKey = 'solar-cell-anti-reflective';
+  // Dimension-parameterised, matching getCarbonFiberTwill (333) and
+  // getKaptonBrushedAnisotropic (1039): a single fixed key served a
+  // 512x512 call to every later caller, so getSolarCellAntiReflective(1024)
+  // silently returned the 512x512 canvas wrapped in a fresh texture.
+  const cacheKey = `solar-cell-anti-reflective-${width}x${height}`;
   if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
 
   const w = width;

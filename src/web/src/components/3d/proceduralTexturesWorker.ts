@@ -2,9 +2,11 @@
  * Main-thread wrapper around the Kapton brushed-anisotropic texture worker.
  *
  * Owns the worker lifecycle (one worker instance per page), the in-flight
- * request map (id -> { resolve, reject }), and the shared promise cache so
- * every caller of getKaptonBrushedAnisotropicInWorker() awaits the same
- * image bitmap instead of spawning duplicate work.
+ * request map (id -> { resolve, reject }), and the size-keyed promise cache
+ * so every caller of getKaptonBrushedAnisotropicInWorker() asking for the
+ * SAME width x height awaits one image bitmap instead of spawning duplicate
+ * work. Callers asking for a DIFFERENT size get their own bitmap (K4-07) —
+ * the cache is keyed `${width}x${height}`, not a single shared slot.
  *
  * Fallback: if the worker fails to load (Safari < 16.4 has no
  * OffscreenCanvas in workers, and some environments lack Worker entirely),
@@ -26,7 +28,7 @@ const pending: Map<number, PendingRequest> = new Map();
  *  replying must not leave promises pending forever. */
 const REQUEST_TIMEOUT_MS = 5000;
 const timeouts: Map<number, ReturnType<typeof setTimeout>> = new Map();
-let cachedBitmapPromise: Promise<ImageBitmap> | null = null;
+const cachedBitmapPromises = new Map<string, Promise<ImageBitmap>>();
 
 /**
  * Reject every in-flight request and drop the dead/failed worker so the next
@@ -49,41 +51,37 @@ function failWorker(err: Error): void {
     workerInstance = null;
   }
 }
-/** The ImageBitmap the cached promise resolved to (null until it resolves).
- *  Tracked so it can be `.close()`d — ImageBitmaps hold GPU-backed memory
- *  that GC does not reclaim promptly (A16-H1). */
-let resolvedBitmap: ImageBitmap | null = null;
+/** Every resolved ImageBitmap the cache still hands out, keyed `${w}x${h}`.
+ *  Tracked so each can be `.close()`d — ImageBitmaps hold GPU-backed memory
+ *  that GC does not reclaim promptly (A16-H1). A Set, not a single slot: the
+ *  cache is dimension-keyed, so more than one bitmap can be live at once.
+ *  Iteration order is insertion order, so the earliest (oldest) bitmap is
+ *  released first when the cache has to drop one. */
+const resolvedBitmaps = new Set<ImageBitmap>();
 
 /**
- * Replace the tracked bitmap, releasing the previous one. `ImageBitmap.close()`
- * is only safe while no live THREE texture still samples the bitmap; we only
- * replace after `__resetKaptonWorkerCache()` (tests / teardown), so the old
- * wrapper texture is already dropped by the caller.
+ * Track a freshly resolved bitmap so it can be released on reset.
+ * `ImageBitmap.close()` is only safe while no live THREE texture still samples
+ * the bitmap; we only drop them after `__resetKaptonWorkerCache()` (tests /
+ * teardown), by which point the caller has dropped its wrapper texture.
  */
 function setResolvedBitmap(next: ImageBitmap): void {
-  if (resolvedBitmap && resolvedBitmap !== next) {
-    try {
-      resolvedBitmap.close();
-    } catch {
-      /* already closed / not closeable in this environment */
-    }
-  }
-  resolvedBitmap = next;
+  resolvedBitmaps.add(next);
 }
 
 /** Test/dev helper: forget the cached bitmap (closing it), tear down the
  *  worker and forget the shared promise so the next call starts from a clean
  *  slate. Mirrors `__resetGpuCapabilities()`. */
 export function __resetKaptonWorkerCache(): void {
-  cachedBitmapPromise = null;
-  if (resolvedBitmap) {
+  cachedBitmapPromises.clear();
+  for (const bitmap of resolvedBitmaps) {
     try {
-      resolvedBitmap.close();
+      bitmap.close();
     } catch {
       /* ignore */
     }
-    resolvedBitmap = null;
   }
+  resolvedBitmaps.clear();
   if (workerInstance) {
     try {
       workerInstance.terminate();
@@ -209,10 +207,20 @@ export function getKaptonBrushedAnisotropicInWorker(
   width = 1024,
   height = 1024
 ): Promise<THREE.CanvasTexture> {
-  if (cachedBitmapPromise) {
-    return cachedBitmapPromise.then((bitmap) => wrapBitmap(bitmap, width, height));
+  // Cache is keyed by the requested size, mirroring the caller's own
+  // dimension-keyed entry in proceduralTextures.ts. The single-slot cache
+  // this replaces served the FIRST size ever requested to every later
+  // caller: getKaptonBrushedAnisotropic(512, 512) after the default 1024
+  // resolved returned a 1024x1024 bitmap wrapped in a fresh texture and
+  // the only signal was a console.warn — a silent resolution mismatch, plus
+  // a second worker round-trip and a second GPU-backed ImageBitmap for
+  // work that was already done.
+  const key = `${width}x${height}`;
+  const existing = cachedBitmapPromises.get(key);
+  if (existing) {
+    return existing.then((bitmap) => wrapBitmap(bitmap, width, height));
   }
-  cachedBitmapPromise = requestBitmap(width, height)
+  const promise = requestBitmap(width, height)
     .then((bitmap) => {
       setResolvedBitmap(bitmap);
       return bitmap;
@@ -220,10 +228,11 @@ export function getKaptonBrushedAnisotropicInWorker(
     .catch((err) => {
       // Reset so a later caller can retry (e.g. after the worker module loads
       // lazily on a slow first navigation).
-      cachedBitmapPromise = null;
+      cachedBitmapPromises.delete(key);
       throw err;
     });
-  return cachedBitmapPromise.then((bitmap) => wrapBitmap(bitmap, width, height));
+  cachedBitmapPromises.set(key, promise);
+  return promise.then((bitmap) => wrapBitmap(bitmap, width, height));
 }
 
 function wrapBitmap(bitmap: ImageBitmap, width: number, height: number): THREE.CanvasTexture {

@@ -130,9 +130,4 @@ describe('FrameBudgetOverlay — percentile math', () => {
     frameTimeQuantile(FIXED_MS, 0.95);
     expect(FIXED_MS).toEqual(frozen);
   });
-
-  it('fps derived from p50 matches 1000/p50', () => {
-    const p50 = 16.7;
-    expect(1000 / p50).toBeCloseTo(59.9, 0);
-  });
 });

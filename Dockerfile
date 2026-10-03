@@ -43,12 +43,19 @@ RUN npm ci
 COPY src/web/ ./
 COPY src/shared/ /repo/src/shared/
 # W68: VaultViewerModal imports 5 vault markdowns from src/data/vault-snapshot/
-# via Vite ?raw. That snapshot dir is GENERATED — the root .gitignore "data/"
-# rule keeps it out of git — by scripts/copy-vault-docs.mjs, the same step
-# `npm run build` runs as prebuild. We reproduce it here from the canonical
-# vault docs (only these two directories enter the build context; the
-# .dockerignore whitelists them at mirrored depth). The script warns-and-
-# continues if a doc is missing, falling back to the last snapshot.
+# via Vite ?raw. They used to resolve with 5-level `../` escapes into
+# ../../OrbitDeckVault, which hard-fails any build context that does not carry
+# the vault as a sibling (CI checkouts, Docker). scripts/copy-vault-docs.mjs —
+# the same step `npm run build` runs as prebuild — snapshots those 5 docs INTO
+# the web package so the app builds from its own tree. The snapshots are
+# COMMITTED, not ignored: the root .gitignore deliberately anchors `/data/` at
+# repo root only, because an unanchored `data/` used to swallow real source
+# under src/web/src/data. Only these two vault directories enter the build
+# context; .dockerignore re-includes them at mirrored depth. D-18: a missing or
+# renamed source doc now FAILS this build (exit 1) — it previously shipped last
+# month's text behind a one-line warning — and the copied set is recorded in
+# .vault-doc-digests.json, which `node scripts/copy-vault-docs.mjs --check`
+# re-validates against the vault sources.
 COPY "OrbitDeckVault/10 Research/" "/repo/OrbitDeckVault/10 Research/"
 COPY "OrbitDeckVault/30 Competitors/" "/repo/OrbitDeckVault/30 Competitors/"
 RUN node scripts/copy-vault-docs.mjs && npx vite build
@@ -109,4 +116,19 @@ CMD ["node", "dist/server/src/server.js"]
 FROM nginx:1.27-alpine AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=web-build /repo/src/web/dist /usr/share/nginx/html
+# K7-03: the TLS listener in nginx.conf needs a certificate to exist at config-
+# load time, or nginx refuses to start. Ship a self-signed dev certificate so
+# `docker compose up` works out of the box; a real deployment mounts its own
+# chain over /etc/nginx/certs (see the commented override in docker-compose.yml).
+RUN apk add --no-cache openssl \
+ && mkdir -p /etc/nginx/certs \
+ && openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+      -keyout /etc/nginx/certs/privkey.pem \
+      -out    /etc/nginx/certs/fullchain.pem \
+      -subj "/CN=orbitdeck.local" \
+      -addext "subjectAltName=DNS:localhost,DNS:orbitdeck.local,IP:127.0.0.1" \
+ && apk del openssl \
+ && chmod 600 /etc/nginx/certs/privkey.pem
+
 EXPOSE 80
+EXPOSE 443

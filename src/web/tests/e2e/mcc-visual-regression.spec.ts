@@ -33,7 +33,7 @@
  * the 1 Hz NOW line, and either segment/hold glyphs or honest empty-lane
  * markers (never a silently empty gantt).
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 import type { Locator } from '@playwright/test';
 
 /** % of captured pixels whose luminance exceeds `lumFloor` (0..255). */
@@ -48,6 +48,25 @@ const SPREAD_FLOOR = 4;
 /** Axis text / trace pixels reach ≈ 175; paper+bands alone cap at ≈ 99
  *  (caution edge). 120 proves text or trace actually rasterized. */
 const MAX_LUM_FLOOR = 120;
+
+// -- K5-08: deterministic Kp fixture ---------------------------------------
+// The Kp corner badge renders only when a Kp reading exists. Rather than let
+// ambient NOAA availability pick the assertion branch, this spec fulfils the
+// feeds itself with a fixed reading. Kp 6.7 sits in the STORM band
+// (5.0 <= kp < 7.0 => 'STORM G1+', groundWallMath.kpBand), so the expected
+// label is derived from the injected number rather than hard-coded prose.
+//
+// TWO routes are needed, because the badge reads the telemetry store and the
+// twin feeds that through physicsEngine.fetchViaProxyOrDirect (physicsEngine.ts:219):
+// `/api/spaceweather` FIRST, direct NOAA only as the fallback. Routing NOAA
+// alone left the badge on ambient server state — measured red, see the inline
+// note on the routes below.
+const KP_FIXTURE_KP = 6.7;
+const KP_FIXTURE_BAND_LABEL = 'STORM G1+';
+const KP_FEED_URL = '**/noaa-planetary-k-index.json';
+
+// K5-09: bounded wait for the Gantt NOW line before the degraded branch.
+const NOW_LINE_WAIT_MS = 10_000;
 
 /**
  * Scroll into view with detach-resilience: the MCC console re-renders at
@@ -134,6 +153,71 @@ async function statsForPng(page: import('@playwright/test').Page, b64: string): 
 test('strip canvas pixel envelope + GroundTrackWall / MissionTimeline structural SVG checks', async ({ page }, testInfo) => {
   test.setTimeout(90_000); // total budget for this spec: load + settle + capture
 
+  // K5-08: pin the Kp feed BEFORE the app boots so the badge is driven by this
+  // test's data, not by whether NOAA happened to answer. Payload is the SWPC
+  // string-tuple shape that parseKpFromNoaa accepts; the LAST row is the
+  // reading that gets classified.
+  await page.route(KP_FEED_URL, async (route) => {
+    const stamp = new Date().toISOString();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        ['time_tag', 'Kp', 'a_running', 'station_count'],
+        [stamp, '2.7', '12', '4'],
+        [stamp, String(KP_FIXTURE_KP), '150', '4'],
+      ]),
+    });
+  });
+  // K5-08 (measured RED 2026-10-01, before this route existed): the NOAA route
+  // above only intercepts the BROWSER's direct fetch, and the badge never reads
+  // that. physicsEngine.ts:219-231 tries `/api/spaceweather` first and falls back
+  // to the direct NOAA call only when the proxy throws, so with the OrbitDeck
+  // server reachable the routed URL is never requested at all — the fixture was
+  // inert and the assertion branch was STILL chosen by ambient server state,
+  // which is precisely what K5-08 named. Route the primary path as well.
+  // Payload is the contract `parseLiveSpaceWeather` validates (physicsEngine.ts:98):
+  // kpIndex must be a finite number within [0, 9]; anything else degrades to NO DATA.
+  await page.route('**/api/spaceweather', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ kpIndex: KP_FIXTURE_KP, xray: null }),
+    });
+  });
+  // K5-08 (measured RED 2026-10-01, before this route existed): neither of the
+  // two routes above is the one the badge actually reads. The chain is
+  //   GroundTrackWall kpReading  <- ConsoleLayout.tsx:309 useTelemetryStore(selectKp)
+  //   <- telemetryStore.ts:86 liveTelemetryService.fetchLiveStreams()
+  //   <- liveTelemetryService.ts:527 fetch('/api/streams/live')
+  // i.e. the badge is fed by the ORBITDECK SERVER's live-stream aggregate, not by
+  // physicsEngine's `/api/spaceweather` and not by the browser's direct NOAA call.
+  // With no server listening (the documented `npm run e2e` starts vite only --
+  // playwright.config.ts webServer command is `npm run dev`) that fetch rejects,
+  // snapshot.kp stays null, kpReading is undefined and the badge never renders —
+  // so the branch was STILL chosen by ambient server state, which is precisely
+  // what K5-08 named. This route makes the aggregate deterministic instead.
+  // Payload is `LiveStreamData` (liveTelemetryService.ts:601-608); the timestamp
+  // is stamped now so kpOverlayInfo does not mark the reading stale.
+  await page.route('**/api/streams/live', async (route) => {
+    const stamp = new Date().toISOString();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'ok',
+        kp: {
+          latest: { kp: KP_FIXTURE_KP, timestamp: stamp },
+          history: [{ kp: KP_FIXTURE_KP, timestamp: stamp }],
+          fetchedAt: stamp,
+        },
+        xray: null,
+        solarWind: null,
+        f107: null,
+        tles: null,
+      }),
+    });
+  });
   await page.goto('/?view=mcc'); // docked default; strips sit in the FLIGHT grid
   await expect(page.getByTestId('mcc-workspace')).toBeVisible({ timeout: 10000 });
 
@@ -201,20 +285,26 @@ test('strip canvas pixel envelope + GroundTrackWall / MissionTimeline structural
     await expect(stationMarkers.nth(i)).toHaveAttribute('data-visible', /^[01]$/);
   }
 
-  // W50 surface: the Kp band label. It lives in the HTML corner badge — a
-  // sibling of the svg (GroundTrackWall.tsx:356+) — and renders only while
-  // a Kp reading exists (quiet default hides it when no server SWPC feed is
-  // present), so the assertion is conditional on data presence, mirroring
-  // the keyboard spec's degraded-scenario branches.
+  // K5-08: the Kp band label. It lives in the HTML corner badge — a sibling
+  // of the svg (GroundTrackWall.tsx:420+) — and renders only while a Kp
+  // reading exists, so the branch used to be chosen by AMBIENT server state:
+  // with NOAA unreachable the badge was simply absent and the assertion
+  // degraded to an attachment, so a missing Kp LAYER was never a failure.
+  // Both feeds the twin actually consults are now routed (see above), so the
+  // badge MUST be present AND must carry the band derived from OUR data. A
+  // regression that drops the layer, or breaks the band mapping, is now red.
+  // A Kp of 6.7 is deliberately a storm-band value: it is unmistakable in the
+  // report and cannot be confused with the quiet default.
   const kpLabel = page.getByTestId('kp-band-label');
-  if (await kpLabel.isVisible().catch(() => false)) {
-    await expect(kpLabel).toContainText(/Kp/i);
-  } else {
-    testInfo.attach('kp-badge-absent', {
-      body: JSON.stringify({ message: 'Kp badge hidden: no Kp reading (quiet default)' }, null, 2),
-      contentType: 'application/json',
-    });
-  }
+  await expect(
+    kpLabel,
+    `Kp corner badge absent although this test fulfilled /api/streams/live with Kp=${KP_FIXTURE_KP}. ` +
+      `The Kp layer is a required render for this view; it must never degrade to an annotation.`,
+  ).toBeVisible({ timeout: 20000 });
+  // The label must be the band THIS test injected. If the band mapping
+  // (groundWallMath.kpBand) regresses, this goes red instead of silently
+  // accepting whatever label appeared.
+  await expect(kpLabel).toContainText(KP_FIXTURE_BAND_LABEL);
 
   const wallCapture = await captureWithRetry(wallSvg);
   await testInfo.attach('ground-wall-capture', {
@@ -247,13 +337,18 @@ test('strip canvas pixel envelope + GroundTrackWall / MissionTimeline structural
   await expect(page.getByTestId('timeline-fit-btn')).toBeVisible();
 
   // NOW line: the gantt's 1 Hz live overlay. It renders only while the
-  // mission clock runs (`nowX !== null`, MissionTimeline.tsx:744) — a
-  // stopped-clock boot (scenario paused) legitimately has none. Poll
-  // generously, then degrade to an annotation instead of a false negative.
+  // mission clock runs (`nowX !== null`, MissionTimeline.tsx:744).
+  // K5-09: the check used to be a single instantaneous isVisible() taken
+  // right after the panel became visible, so on any boot where the clock
+  // had not started ticking yet the assertion was a NO-OP that reported
+  // nothing. It now WAITS (bounded) for the line to appear, and only the
+  // genuine stopped-clock boot — where the line never appears inside the
+  // timeout — takes the annotated branch.
   const nowLine = page.getByTestId('timeline-now-line');
   const nowAppeared = await nowLine
     .first()
-    .isVisible()
+    .waitFor({ state: 'visible', timeout: NOW_LINE_WAIT_MS })
+    .then(() => true)
     .catch(() => false);
   if (nowAppeared) {
     await expect(nowLine).toHaveCount(1);

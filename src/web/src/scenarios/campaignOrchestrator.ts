@@ -5,10 +5,12 @@
  */
 
 import { parse as parseYamlPackage } from 'yaml'; // WEB-B13: real dependency, was only reachable via undefined globalThis.jsyaml
-import { FDIRScenario, AARRecord, SpacecraftModel } from '../types/satellite';
+import { FDIRScenario, AARRecord, SpacecraftModel, InjectParams } from '../types/satellite';
 import { SCENARIO_LIBRARY } from './scenarioLibrary';
 // A11 MINOR-8: the AAR score formula now lives in ONE pure scorer (scoring.ts).
 import { computeFdirScore } from './scoring';
+import { normalizeFaultType } from '@shared/faultNames';
+import { normalizeInjectParams } from './faultRouting';
 
 /**
  * ENH-03: the orchestrator only ever INJECTS faults into the twin — it never
@@ -18,15 +20,22 @@ import { computeFdirScore } from './scoring';
  * proxy (twinStore.twin) satisfy. Keeps working unchanged in unit tests.
  */
 export interface TwinFaultInjector {
-  injectFault(fault: string, intensity: number): void;
+  injectFault(fault: string, intensity: number, params?: InjectParams): void;
   clearAllFaults(): void;
 }
 
 export interface CampaignScenario {
   at: string; // "T+00:00"
-  scenario_id: string; // SCN-ADCS-01
+  /**
+   * K2-10: optional at runtime BY DESIGN — D-25 validation deliberately does not require
+   * it (see CAMPAIGN_SCENARIO_REQUIRED) and runScenario() handles a missing/empty id via
+   * the FEAT-8 path. It was declared required here, so writes like the AAR's scenarioId
+   * carried `undefined` through a type that claimed `string`. Mirrors
+   * components/mcc/timelineMath.ts, which already models it as optional.
+   */
+  scenario_id?: string; // SCN-ADCS-01
   title: string;
-  inject: { fault: string; intensity: number; onset_s: number };
+  inject: { fault: string; intensity: number; onset_s: number; parameters?: Record<string, unknown> };
   pass?: { station: string; aos: string; los: string; max_elevation_deg: number };
   fdir_phase: string;
   time_limit_s: number;
@@ -159,6 +168,26 @@ const CAMPAIGN_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})$/;
 /** Routes an error line back to the scenario entry that produced it. */
 const CAMPAIGN_ENTRY_ERROR_PATTERN = /^\/scenarios\/(\d+)(?:\/|:)/;
 
+/**
+ * K2-10: prefix for the AAR scenarioId sentinel written when a campaign entry legitimately
+ * omitted `scenario_id` (D-25 does not require it). Chosen against the consumers of
+ * AARRecord.scenarioId:
+ *  - server POST /api/aar requires z.string().min(1).max(128) — null/undefined would 400,
+ *    so the write must stay a non-empty string (src/server/src/server.ts AarRecordSchema);
+ *  - shared/aarCanonicalization.ts embeds scenarioId in the signed certificate hash — a
+ *    defined string keeps the key present instead of JSON.stringify silently dropping it;
+ *  - AfterActionReviewModal matches /^SCN-([A-Z]+)/ and === 'SCN-ADCS-01', and every real
+ *    library id is 'SCN-*' — this prefix can never collide with or be mistaken for one.
+ * The `at` suffix is a validated "T+HH:MM" and D-25 enforces strictly-increasing `at`, so
+ * each unresolved entry of a loaded campaign gets a distinct sentinel.
+ */
+const UNRESOLVED_AAR_SCENARIO_ID_PREFIX = 'UNRESOLVED:';
+
+/** Sentinel `AARRecord.scenarioId` for a campaign entry that carried no scenario id. */
+function unresolvedAarScenarioId(at: string): string {
+  return `${UNRESOLVED_AAR_SCENARIO_ID_PREFIX}${at}`;
+}
+
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -235,6 +264,11 @@ function validateCampaignScenarioEntry(rawScenario: unknown, index: number, erro
       checkRequiredStrings(inject, CAMPAIGN_INJECT_REQUIRED, `${path}/inject`, errors);
       if (inject['fault'] !== undefined && !isNonEmptyString(inject['fault'])) {
         errors.push(`${path}/inject/fault: must be a non-empty string`);
+      } else if (inject['fault'] !== undefined && normalizeFaultType(inject['fault']) === null) {
+        errors.push(`${path}/inject/fault: "${String(inject['fault'])}" is not a supported fault`);
+      }
+      if (inject['parameters'] !== undefined && !isPlainObject(inject['parameters'])) {
+        errors.push(`${path}/inject/parameters: must be a mapping`);
       }
       checkNumber(inject['intensity'], `${path}/inject/intensity`, errors, { positive: false });
       checkNumber(inject['onset_s'], `${path}/inject/onset_s`, errors, { positive: false });
@@ -319,7 +353,20 @@ export function validateCampaignAgainstSchema(raw: unknown): string[] {
   } else {
     // An empty scenario list stays VALID: the orchestrator completes it immediately, and a
     // zero-inject rehearsal campaign is a legitimate document.
-    scenarios.forEach((entry, i) => validateCampaignScenarioEntry(entry, i, errors));
+    let previousAtSeconds: number | null = null;
+    scenarios.forEach((entry, i) => {
+      const errorCountBefore = errors.length;
+      validateCampaignScenarioEntry(entry, i, errors);
+      if (errors.length > errorCountBefore) return;
+      if (!isPlainObject(entry)) return;
+      const atSeconds = parseAtToSeconds(entry['at']);
+      if (atSeconds === null) return;
+      if (previousAtSeconds !== null && atSeconds <= previousAtSeconds) {
+        errors.push(`/scenarios/${i}/at: must be chronologically after the previous scenario`);
+        return;
+      }
+      previousAtSeconds = atSeconds;
+    });
   }
   return errors;
 }
@@ -481,8 +528,17 @@ export class CampaignOrchestrator {
       rejected.flatMap((r) => r.errors),
     );
     const validScenarios = inspection.validScenarios ?? [];
+    const normalizedScenarios = validScenarios.map((scenario) => {
+      const normalizedFault = normalizeFaultType(scenario.inject.fault);
+      return normalizedFault && normalizedFault !== scenario.inject.fault
+        ? { ...scenario, inject: { ...scenario.inject, fault: normalizedFault } }
+        : scenario;
+    });
+    const scenariosChanged = normalizedScenarios.some((scenario, index) => scenario !== validScenarios[index]);
     const loaded: Campaign =
-      rejected.length === 0 ? campaign : { ...campaign, scenarios: validScenarios };
+      rejected.length === 0 && !scenariosChanged
+        ? campaign
+        : { ...campaign, scenarios: normalizedScenarios };
 
     this.campaign = loaded;
     this.progress = {
@@ -587,6 +643,17 @@ export class CampaignOrchestrator {
     // this guard means the campaign bypassed validation (a raw `progress.campaign` write).
     // Skip the entry with a recorded reason instead of the old silent `0` → T+0 inject.
     const atSeconds = parseAtToSeconds(sc.at);
+    if (atSeconds === null) {
+      const reason = `invalid 'at' value "${String(sc.at)}" (D-25) — not scheduled`;
+      console.error(`[Campaign] ${reason} — skipping '${sc.title}'`);
+      this.progress.skipped.push({
+        scenarioId: sc.scenario_id || null,
+        title: sc.title,
+        reason,
+      });
+      this.scheduleNext(index + 1);
+      return;
+    }
     const prevSeconds = index === 0 ? 0 : parseAtToSeconds(this.campaign.scenarios[index - 1].at);
     if (atSeconds === null || prevSeconds === null) {
       const reason = `invalid 'at' value "${String(sc.at)}" (D-25) — not scheduled`;
@@ -641,12 +708,29 @@ export class CampaignOrchestrator {
     // wrong scenario. The library[0] fallback is kept ONLY for a missing/empty scenario_id,
     // and that fallback is recorded in the result too.
     if (!sc.scenario_id) {
+      // K2-08: the library is injectable and may be EMPTY — `scenarioLibrary[0]` is then
+      // undefined, which beginScenario would hand to onScenarioStart inside a setTimeout
+      // callback (a subscriber dereferencing the checklist throws there, invisibly to
+      // callers, and the campaign timer chain dies mid-run). An unresolvable step in this
+      // file is handled exactly one way (see the unknown-id branch below and the D-25
+      // invalid-'at' branches in scheduleNext): warn, record the skip, clear the active
+      // scenario stamps, and schedule the next index.
+      const fallback = this.scenarioLibrary[0];
+      if (!fallback) {
+        const reason = 'scenario_id missing and the scenario library is empty — no fallback scenario available (K2-08)';
+        console.warn(`[Campaign] ${reason} — skipping '${sc.title}'`);
+        this.progress.skipped.push({ scenarioId: null, title: sc.title, reason });
+        this.progress.currentScenario = null;
+        this.progress.scenarioStartAt = null;
+        this.scheduleNext(index + 1);
+        return;
+      }
       this.progress.skipped.push({
         scenarioId: null,
         title: sc.title,
         reason: 'scenario_id missing — defaulted to first library scenario (FEAT-8)',
       });
-      this.beginScenario(sc, this.scenarioLibrary[0]);
+      this.beginScenario(sc, fallback);
       return;
     }
     const fdir = this.scenarioLibrary.find((s) => s.id === sc.scenario_id);
@@ -657,6 +741,8 @@ export class CampaignOrchestrator {
         title: sc.title,
         reason: 'scenario_id not found in library — skipped (FEAT-8)',
       });
+      this.progress.currentScenario = null;
+      this.progress.scenarioStartAt = null;
       this.scheduleNext(index + 1);
       return;
     }
@@ -687,7 +773,12 @@ export class CampaignOrchestrator {
     this.pendingInjectScenario = null;
     this.injectDueAt = null;
     if (!sc) return;
-    this.twin.injectFault(sc.inject.fault, sc.inject.intensity);
+    const params = normalizeInjectParams(sc.inject.parameters);
+    if (Object.keys(params).length > 0) {
+      this.twin.injectFault(sc.inject.fault, sc.inject.intensity, params);
+    } else {
+      this.twin.injectFault(sc.inject.fault, sc.inject.intensity);
+    }
     console.log(`[Campaign] Injected ${sc.inject.fault} @ ${sc.at} — ${sc.title}`);
   }
 
@@ -756,7 +847,12 @@ export class CampaignOrchestrator {
     const effectiveTimeLimitS = Math.max(sc.time_limit_s, stepBudgetS);
 
     const aar: AARRecord = {
-      scenarioId: sc.scenario_id,
+      // K2-10: AARRecord.scenarioId is a non-null `string`, but this path is reachable from a
+      // campaign entry whose scenario_id was missing or empty (FEAT-8 fallback run) — the
+      // bare write used to put `undefined`/`''` into that field. `||` matches runScenario's
+      // own `!sc.scenario_id` falsy check, so any entry that took the fallback records the
+      // collision-safe UNRESOLVED sentinel here instead.
+      scenarioId: sc.scenario_id || unresolvedAarScenarioId(sc.at),
       scenarioTitle: sc.title,
       startTime: this.progress.scenarioStartAt,
       endTime: Date.now(),

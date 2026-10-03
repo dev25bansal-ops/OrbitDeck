@@ -30,6 +30,61 @@
 // [value, lags x5 (1,2,3,5,10), diffs x4 (1,2,3,5), roll20 mean/std/min/max/range, roll60 mean/std, roll20 median, zeros pad]
 export const MAX_FEATURES = 26;
 
+/**
+ * The 26-dim vector is 18 real features + an 8-dim zero pad.
+ * `train_on_real_data.py` emits `np.zeros((n, 26))` and appends `0.0` for the
+ * pad; the scaler confirms it — `featureScales[18..25] === 1.0` and
+ * `featureMeans[18..25] === 0.0` in mlTrainedModelsMetadata.json.
+ */
+export const REAL_FEATURE_COUNT = 18;
+export const PAD_FEATURE_COUNT = MAX_FEATURES - REAL_FEATURE_COUNT;
+
+/** The probe's "obviously anomalous" level. Kept in one place so the worker's
+ *  probe and any test of it cannot drift. */
+export const PROBE_ANOMALY_LEVEL = 10;
+
+/**
+ * Build the 2-row label-domain probe (all-normal, all-anomalous) through the
+ * SAME 18-real + 8-zero-pad contract used in production.
+ *
+ * The previous probe filled all 26 dims with 10, which pushed 10s into the
+ * eight padding dimensions — a distribution shift the model never saw during
+ * training, and enough to make an all-inlier response ambiguous.
+ */
+export function buildProbeRows(): Float32Array {
+  const rows = new Float32Array(2 * MAX_FEATURES);
+  for (let d = 0; d < REAL_FEATURE_COUNT; d++) rows[MAX_FEATURES + d] = PROBE_ANOMALY_LEVEL;
+  return rows;
+}
+
+/**
+ * Only the four bundled detectors may be loaded by the worker.
+ * The filename class is deliberately strict (no whitespace, no traversal, no
+ * query/fragment) so a caller cannot smuggle a different resource past the
+ * allowlist.
+ */
+export const MODEL_URL_PATTERN = /^\/models\/onnx\/[A-Za-z0-9._-]+\.onnx$/;
+
+export function isExpectedModelUrl(url: unknown): url is string {
+  return typeof url === 'string' && MODEL_URL_PATTERN.test(url);
+}
+
+/**
+ * Worker-side input gate. The main thread only ever builds URLs from a
+ * hardcoded map, but the worker is a separate trust boundary: assert both the
+ * URL shape and the exact feature dimensionality before touching ORT, so a
+ * wrong-shaped vector fails loudly instead of being silently misread.
+ */
+export function assertInferenceInput(modelUrl: unknown, features: unknown): void {
+  if (!isExpectedModelUrl(modelUrl)) {
+    throw new Error(`worker: refusing unexpected model URL ${JSON.stringify(modelUrl)}`);
+  }
+  const len = (features as { length?: unknown } | null | undefined)?.length;
+  if (len !== MAX_FEATURES) {
+    throw new Error(`worker: feature vector has ${String(len)} dims, expected exactly MAX_FEATURES=${MAX_FEATURES}`);
+  }
+}
+
 /** Worker → main response payload for one tensor output (plain object, clone-safe). */
 export type WorkerOutputTensor = { data: ArrayLike<number> | BigInt64Array; dims?: number[] };
 
@@ -175,6 +230,18 @@ export function resolveLabelDomain(labels: number[]): LabelDomain {
   return 'unknown';
 }
 
+/**
+ * True only when the probe actually discriminated the label encoding.
+ *
+ * `ambiguous-all-inlier` means both probe rows came back inlier, so the graph
+ * may be 0/1 OR -1/+1 and the two readings disagree on every real anomaly.
+ * Treating it as -1/+1 (the old default) silently classified label 1 — a REAL
+ * anomaly under a 0/1 graph — as nominal, with no fallback and no note.
+ */
+export function isLabelDomainResolved(domain: LabelDomain): boolean {
+  return domain === 'zero-one' || domain === 'minus-one-plus-one';
+}
+
 /** WEB-B17 (a): map a raw ONNX label to isAnomaly given the empirically detected domain. */
 export function isAnomalyFromLabel(label: number, domain: LabelDomain): boolean {
   switch (domain) {
@@ -182,8 +249,15 @@ export function isAnomalyFromLabel(label: number, domain: LabelDomain): boolean 
       return label === 1;
     case 'minus-one-plus-one':
       return label === -1;
+    case 'ambiguous-all-inlier':
+      // Refuse to guess. The caller must fall back to the statistical detector
+      // rather than report a confidently-wrong verdict.
+      throw new Error(
+        `isAnomalyFromLabel: label domain is ambiguous (both probes inlier); refusing to guess -1/+1`,
+      );
     default:
-      // 'unknown' / 'ambiguous-all-inlier' → legacy assumption (skl2onnx documented -1/+1)
+      // 'unknown' — the probe never produced usable labels. Legacy assumption
+      // (skl2onnx documents -1/+1); the service still falls back on a note.
       return label === -1;
   }
 }

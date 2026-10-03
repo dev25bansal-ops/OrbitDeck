@@ -1,3 +1,8 @@
+# ARCHIVAL REFERENCE TEMPLATE -- documentation / provenance only (K7-35).
+# The scenario the simulator actually loads is the canonical library copy at
+# src/web/src/scenarios/library/04_PROP-VALVE-004.yaml. No loader reads this file,
+# so edits here never change product behaviour -- they only keep this archived
+# template internally consistent.
 scenario_id: prop-manifold-overpressure-004
 code: PROP-VALVE-004
 title: "RCS Cold-Gas Manifold Overpressure & Pneumatic Purge"
@@ -18,13 +23,11 @@ inject:
   parameters:
     pressure_ramp_rate_bar_per_sec: 0.12
     terminal_pressure_bar: 22.5
-    burst_threshold_bar: 25.0
 
 telemetry_signatures:
   - parameter: "PROP_TANK_PRESSURE_BAR"
     nominal_envelope: [14.0, 18.0]
     warning_threshold: 21.0
-    critical_threshold: 23.5
     apid: 0x501
   - parameter: "PROP_VALVE_STATE"
     nominal_value: "Closed"
@@ -50,11 +53,20 @@ fdir_checklist:
   - id: step_verify_prop
     phase: verify
     label: "3. Verify Tank Pressure Normalization < 18 Bar"
-    description: "Confirm manifold pressure settles between 15.0 and 17.5 Bar with nominal chamber temperatures."
+    description: "Confirm manifold pressure settles back inside the nominal envelope, 15.0 to 17.5 Bar, and that PROP_VALVE_STATE reports the purge valve commanded Open."
     time_limit_s: 40
     consequence_if_delayed: "Secondary overpressure excursion."
 
 acceptance_criteria:
   - "Tank pressure stabilized under 18 Bar"
-  - "No delta-V attitude perturbation"
-  - "Propellant loss < 0.15 kg"
+  # K7-19: "No delta-V attitude perturbation" and "Propellant loss < 0.15 kg" were
+  # removed. No engine in this repo models a propellant mass, a tank inventory,
+  # a delta-V budget or a thruster impulse -- orbitdeck_twin_model.cpp exposes only
+  # orbit / ADCS / EPS state, and the TypeScript twin has no propulsion mass model
+  # either. A criterion nobody can measure or falsify is not a hard criterion, it
+  # is decoration. They are replaced below with two criteria that ARE observable
+  # on the declared telemetry_signatures surface, so the scenario keeps four
+  # graded criteria and stays hard.
+  - "Tank pressure back inside the nominal envelope [14.0, 18.0] Bar"
+  - "PROP_VALVE_STATE reports the purge valve Open (nominal Closed)"
+  - "Pressure remains below the 21.0 Bar warning level with no re-excursion"

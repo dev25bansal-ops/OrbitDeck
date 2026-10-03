@@ -530,12 +530,23 @@ describe('extendTimeline (W54-M6 hold/REV composition)', () => {
     expect(out.segments).toBe(base.segments);
   });
 
-  it('hold extension EARLY-RETURNS: REV bars are NOT merged (original quirk preserved)', () => {
+  it('merges REV bars even when a hold widens the window (W54-A1: the badge must match the render)', () => {
+    // This test previously PINNED the defect: it was named "hold extension
+    // EARLY-RETURNS: REV bars are NOT merged (original quirk preserved)" and
+    // asserted the revs were DROPPED. MissionTimeline.tsx renders
+    // `REVS {revSegs.length}` from the UNMERGED array while drawing none of
+    // them, so the badge claimed revs the operator could not see. A hold is a
+    // WINDOW request; it must not silently drop data the caller passed in.
     const base = mkBase(-600, 3600);
     const rev = [{ id: 'rev-1', lane: 'REV' as TimelineLane, label: 'REV 1', startS: 10_000, endS: 20_000, kind: 'rev' as const }];
     const out = extendTimeline(base, [mkHold(-700)], rev);
-    expect(out).toMatchObject({ tMin: -700, tMax: 3600 });
-    expect(out.segments).toBe(base.segments); // no REV merged on the early return
+    // The hold widens tMin to the hold time, and the rev extends tMax to the
+    // rev's end. Both requests are honoured — the hold is a WINDOW request, so
+    // it must never shrink the span the segments need.
+    expect(out.tMin).toBe(-700);
+    expect(out.tMax).toBe(20_000);
+    expect(out.segments).toHaveLength(base.segments.length + 1);
+    expect(out.segments.map((s) => s.id)).toContain('rev-1');
   });
 
   it('merges REV bars sorted by startS and re-derives the extent', () => {

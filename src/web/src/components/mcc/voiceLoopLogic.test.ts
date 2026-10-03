@@ -20,6 +20,7 @@ import {
   TRANSCRIPT_CAP,
   appendTranscript,
   buildCalloutsFor,
+  filterTranscript,
   formatMissionStamp,
   initialPttState,
   loopbackLevel,
@@ -32,6 +33,7 @@ import {
   resolveCalloutTimeS,
   splitCalloutRelease,
   voiceSession,
+  type PttState,
   type TranscriptEntry,
 } from './voiceLoopLogic';
 
@@ -172,6 +174,61 @@ describe('PTT state machine', () => {
   });
 });
 
+// ── NEW-VLL-2: a non-finite PTT clock must HOLD, never fabricate ─────────
+
+describe('PTT tick/progress — non-finite clock (NEW-VLL-2)', () => {
+  const tx = pttRequestTx(initialPttState(), 0);
+
+  it('a +Infinity tick does NOT fabricate the 30 s auto-cutoff', () => {
+    // RED INPUT pre-fix: `+Infinity - 0 >= PTT_MAX_TX_MS` is TRUE, so one
+    // corrupt tick cut a LIVE burst — the driver (VoiceLoop.tsx :242-248) then
+    // cancelled the speech and raised "PTT AUTO-CUTOFF". The row only described
+    // a benign HOLD; +Infinity is the opposite and is the real bug.
+    expect(pttTick(tx, Number.POSITIVE_INFINITY)).toBe(tx);
+  });
+
+  it('a NaN / -Infinity tick holds the burst on the same reference', () => {
+    // GREEN ON BOTH BYTE SETS: `NaN >= cap` and `-Infinity >= cap` are already
+    // false. Pinned here as a declared HOLD contract (the row's "becomes a real
+    // bug the moment the branch gains an else"), not as an accident of IEEE
+    // comparison. Sensitivity is carried by the +Infinity and anchor cases.
+    expect(pttTick(tx, Number.NaN)).toBe(tx);
+    expect(pttTick(tx, Number.NEGATIVE_INFINITY)).toBe(tx);
+  });
+
+  it('a burst keyed on a corrupt anchor is held, not cut off on the next tick', () => {
+    // RED INPUT pre-fix: startedAtMs = -Infinity gives elapsed +Infinity, so
+    // EVERY finite tick returned IDLE — the burst could not be held at all.
+    const negInfAnchor: PttState = { phase: 'TX', startedAtMs: Number.NEGATIVE_INFINITY };
+    expect(pttTick(negInfAnchor, 5_000)).toBe(negInfAnchor);
+    const nanAnchor: PttState = { phase: 'TX', startedAtMs: Number.NaN };
+    expect(pttTick(nanAnchor, 5_000)).toBe(nanAnchor);
+  });
+
+  it('elapsed/progress stay finite for every non-finite clock reading', () => {
+    // RED INPUT pre-fix: NaN → elapsed NaN → progress NaN, which React renders
+    // as `aria-valuenow="NaN"` (VoiceLoop.tsx :521) and as an invalid CSS width
+    // (:528); +Infinity → elapsed +Infinity, progress pinned at 1 (a fabricated
+    // "at the limit" reading).
+    for (const nowMs of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(pttTxElapsedMs(tx, nowMs)).toBe(0);
+      expect(pttTxProgress(tx, nowMs)).toBe(0);
+    }
+    const nanAnchor: PttState = { phase: 'TX', startedAtMs: Number.NaN };
+    expect(pttTxElapsedMs(nanAnchor, 5_000)).toBe(0);
+    expect(pttTxProgress(nanAnchor, 5_000)).toBe(0);
+  });
+
+  it('finite clocks are untouched: half at 15 s, cutoff at exactly 30 s', () => {
+    // The guard must not soften the safety limit it sits next to.
+    expect(pttTxElapsedMs(tx, 15_000)).toBe(15_000);
+    expect(pttTxProgress(tx, 15_000)).toBe(0.5);
+    expect(pttTick(tx, PTT_MAX_TX_MS - 1)).toBe(tx);
+    expect(pttTick(tx, PTT_MAX_TX_MS).phase).toBe('IDLE');
+    expect(pttTick(tx, PTT_MAX_TX_MS + 5_000).phase).toBe('IDLE');
+  });
+});
+
 describe('transcript bookkeeping', () => {
   const entry = (id: string, tMs: number): TranscriptEntry =>
     makeTranscriptEntry(id, 'ag-primary', 'FLIGHT', `msg ${id}`, tMs, 'OUT');
@@ -196,6 +253,34 @@ describe('transcript bookkeeping', () => {
   it('makeTranscriptEntry carries every field through', () => {
     const e = makeTranscriptEntry('x', 'pad-intercom', 'RANGE', 'copy', -1500, 'IN');
     expect(e).toEqual({ id: 'x', channel: 'pad-intercom', from: 'RANGE', text: 'copy', tMs: -1500, dir: 'IN' });
+  });
+});
+
+describe('filterTranscript', () => {
+  const entries: TranscriptEntry[] = [
+    makeTranscriptEntry('early', 'ag-primary', 'FLIGHT', 'Vehicle on internal power.', -60_000, 'IN'),
+    makeTranscriptEntry('middle', 'pad-intercom', 'RANGE', 'Range is GO for launch.', -120_000, 'IN'),
+    makeTranscriptEntry('late', 'ag-primary', 'TTC', 'Telemetry nominal.', 30_000, 'IN'),
+  ];
+
+  it('returns every entry for an empty query without reordering the chronology', () => {
+    const result = filterTranscript(entries, '');
+    expect(result.map((item) => item.id)).toEqual(['early', 'middle', 'late']);
+    expect(result).not.toBe(entries);
+  });
+
+  it('ignores surrounding query whitespace and still matches case-insensitively', () => {
+    expect(filterTranscript(entries, '  nOmInAl  ').map((item) => item.id)).toEqual(['late']);
+  });
+
+  it('matches transcript text case-insensitively and preserves input order', () => {
+    expect(filterTranscript(entries, 'rAnGe').map((item) => item.id)).toEqual(['middle']);
+    expect(filterTranscript(entries, 'NOMINAL').map((item) => item.id)).toEqual(['late']);
+  });
+
+  it('does not mutate the source list when filtering', () => {
+    filterTranscript(entries, 'vehicle');
+    expect(entries.map((item) => item.id)).toEqual(['early', 'middle', 'late']);
   });
 });
 
@@ -356,5 +441,78 @@ describe('voiceSession store (A04 M3)', () => {
       DEFAULT_CALLSCRIPT.find((c) => c.id === 'vo-liftoff')!,
     ]);
     expect(due).toHaveLength(0);
+  });
+});
+
+// ── NEW-VLL-1: a non-finite mission clock must HOLD, never release ───────
+
+describe('buildCalloutsFor — non-finite mission clock (NEW-VLL-1)', () => {
+  it('a NaN clock releases 0 of the 10 pending callouts', () => {
+    // The input that makes the pre-fix scheduler red: tSec = NaN, reachable
+    // from a corrupted liftoffAtMs (missionClock.ts:130 publishes
+    // tMinusSeconds = -NaN, which is NaN and NOT null, so the driver guard
+    // `tSec === null` cannot catch it). Pre-fix `tOffsetS > tSec` is false
+    // for every node, so ALL unreleased callouts came back due at once.
+    expect(DEFAULT_CALLSCRIPT).toHaveLength(10);
+    expect(buildCalloutsFor(Number.NaN, EMPTY)).toEqual([]);
+  });
+
+  it('a +Infinity clock holds the pass instead of releasing everything', () => {
+    expect(buildCalloutsFor(Number.POSITIVE_INFINITY, EMPTY)).toEqual([]);
+  });
+
+  it('a -Infinity clock holds the pass (nothing is due at minus forever)', () => {
+    expect(buildCalloutsFor(Number.NEGATIVE_INFINITY, EMPTY)).toEqual([]);
+  });
+
+  it('zero and negative tSec stay legitimate mission times, never missing', () => {
+    expect(dueIds(-600)).toEqual(['vo-seq-start']);
+    expect(dueIds(0)).toContain('vo-liftoff');
+    expect(dueIds(-60)).toEqual(['vo-seq-start', 'vo-final-go', 'vo-internal-power']);
+  });
+
+  it('a callout with a non-finite node offset is skipped, never due', () => {
+    const ghostNode = { ...DEFAULT_PSLV_SEQUENCE[0]!, id: 'ghost-node', tOffsetS: Number.NaN };
+    const ghost = { ...DEFAULT_CALLSCRIPT[0]!, id: 'vo-ghost', milestoneId: 'ghost-node' };
+    const due = buildCalloutsFor(
+      3600,
+      EMPTY,
+      [...DEFAULT_PSLV_SEQUENCE, ghostNode],
+      [...DEFAULT_CALLSCRIPT, ghost],
+    );
+    expect(due.map((d) => d.callout.id)).not.toContain('vo-ghost');
+    expect(due.every((d) => Number.isFinite(d.tOffsetS))).toBe(true);
+  });
+
+  it('a NaN tick burns nothing: the pending script survives the next tick', () => {
+    expect(buildCalloutsFor(Number.NaN, EMPTY)).toEqual([]);
+    // After the clock heals, the same callouts are still releasable.
+    expect(dueIds(0)).toContain('vo-liftoff');
+  });
+});
+
+describe('splitCalloutRelease + voiceSession.boot — non-finite clock (NEW-VLL-1)', () => {
+  beforeEach(() => {
+    voiceSession.reset();
+  });
+
+  it('a NaN boot split yields neither silent ids nor a live replay', () => {
+    expect(splitCalloutRelease(Number.NaN, EMPTY)).toEqual({ silentIds: [], due: [] });
+  });
+
+  it('a NaN clock marks no callout released through the driver path', () => {
+    const due = buildCalloutsFor(Number.NaN, voiceSession.getSnapshot().releasedIds);
+    voiceSession.markReleased(due.map((d) => d.callout.id));
+    expect(voiceSession.getSnapshot().releasedIds.size).toBe(0);
+    expect(voiceSession.getSnapshot().transcript).toHaveLength(0);
+  });
+
+  it('a NaN boot tick does not consume the once-per-run boot pass', () => {
+    // Pre-fix this returned [] AND set booted = true, so the run's real first
+    // finite clock never got the A04 m1 stale-callout adoption: a
+    // mid-mission remount replayed the stale script WITH speech.
+    expect(voiceSession.boot(Number.NaN)).toEqual([]);
+    expect(voiceSession.boot(-300)).toEqual(['vo-seq-start']);
+    expect(voiceSession.boot(-300)).toEqual([]); // still once per run
   });
 });

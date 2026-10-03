@@ -4,9 +4,11 @@
  *
  * Markup + local state only: all merging/sorting/filtering lives in the pure
  * alarmHistory module (unit-tested), same discipline as MasterAlarmPanel +
- * alarmLogic. The dialog chrome (role="dialog", aria-modal, focus trap,
- * Esc-to-close) comes from the shared <Modal> primitive in ModalLayer — this
- * file renders content only, no overlay of its own.
+ * alarmLogic. This window is NOT in the modal registry, so it renders its own
+ * fixed overlay and must therefore declare the dialog semantics itself — the
+ * shared <Modal> primitive in ModalLayer only wraps registry-owned dialogs.
+ * The overlay root below carries role="dialog" + aria-modal="true" to match
+ * what it actually paints. (Esc-to-close stays with the host window manager.)
  *
  * Data reality (honesty contract): AlarmItem carries ONE timestamp (raise
  * time). ACK/CLEAR transition times are unknown to the data model, so those
@@ -55,8 +57,15 @@ const TransitionsCell: React.FC<{ entry: AlarmTimelineEntry; epochMs: number | n
   epochMs,
 }) => (
   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    {/* Keyed on the transition's ordinal within THIS entry, not the array index
+        alone: React reuses DOM nodes by key, and with a bare `i` the cell for a
+        RAISED that later gains an ACK and a CLEAR reused the first span's node
+        for the new event, so the transition text could momentarily render under
+        the previous event's styling before the browser settled (K3R-52). The
+        id+transition pair is unique per lifecycle event and stable across
+        re-renders. */}
     {entry.events.map((ev, i) => (
-      <span key={i} className="whitespace-nowrap">
+      <span key={`${entry.id}-${i}-${ev.transition}`} className="whitespace-nowrap">
         <span className="text-mcc-text tabular-nums">{formatTransitionTime(ev.atMs, epochMs)}</span>{' '}
         <span className={`font-bold ${TRANSITION_STYLE[ev.transition] ?? 'text-mcc-dim'}`}>
           {ev.transition}
@@ -83,6 +92,8 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
   return (
     <section
       data-testid="alarm-history-modal"
+      role="dialog"
+      aria-modal="true"
       aria-label="Alarm history review"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
     >
@@ -129,13 +140,25 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
           </span>
         </div>
 
-        {/* Timeline table */}
+        {/* Timeline table. The scrollable region below is `overflow-y-auto` alone in
+            the pre-fix markup: that gives mouse-wheel scrolling only, so a
+            keyboard user who tabs into this dialog had no way to reach rows
+            below the fold and a long mission's history was unreachable without
+            a mouse. tabIndex={0} makes the region itself focusable so arrow and
+            Page keys scroll it, and role+aria-label name it for assistive tech
+            (K3R-51). */}
         {visible.length === 0 ? (
           <div className="flex-1 flex items-center justify-center px-4 py-10 text-[11px] font-mono tracking-widest text-mcc-nominal">
             No alarms recorded this mission
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-2">
+          <div
+            className="flex-1 overflow-y-auto p-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info"
+            tabIndex={0}
+            role="region"
+            aria-label="Alarm lifecycle history"
+            data-testid="alarm-history-scroll"
+          >
             <table className="w-full text-left text-[10px] font-mono border-collapse">
               <thead>
                 <tr className="text-mcc-dim tracking-widest">

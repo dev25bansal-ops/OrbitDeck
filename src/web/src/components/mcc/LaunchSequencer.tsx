@@ -121,7 +121,18 @@ export interface GoNoGoConflict {
  * - Only while the poll is POLLING. IDLE / COMPLETE / ABORTED → [] (COMPLETE
  *   means every NO-GO was cleared; the panel's own banner covers the hold).
  * - A row conflicts when its milestone.owner matches (case-insensitively)
- *   the NO-GO console's id OR callsign (FLIGHT↔flight, TTC↔ttc, GUID↔guid).
+ *   the NO-GO console's id OR callsign. K3-31 measured this against the two
+ *   shipped rosters (`DEFAULT_PSLV_SEQUENCE` × `DEFAULT_POLL_CONSOLES`, the
+ *   six `CONSOLE_POSITIONS` seats lower-cased): exactly 2 of the 10 owner
+ *   strings have a seat — FLIGHT (id `flight`, 3 rows) and TTC (id `ttc`,
+ *   1 row) — so 4 of the 21 rows are cueable. The other 8 owners (RANGE,
+ *   STAGE1-4, GUID, POWER, LEOP) are disjoint BY DESIGN, not a missed match:
+ *   the poll never canvasses those stations, so they have no NO-GO answer to
+ *   conflict with. Do NOT "repair" this with an owner→console lookup table —
+ *   it would assert a correlation the round never asked about. The overlap is
+ *   pinned against the real roster (not a 2-entry test fixture) by
+ *   `correlateGoNoGoConflicts` on production consoles below, so a rename on
+ *   either side fails a test instead of silently shrinking the cueable set.
  * - DONE rows are excluded: the cue is about steps still ahead.
  */
 export function correlateGoNoGoConflicts(
@@ -273,8 +284,27 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
   // (SPACECRAFT SEPARATION at T+1320 was the alternative LEOP trigger, but
   // it precedes power-positive, so using it would walk LEOP→NOMINAL_OPS
   // backwards; telem-nominal is the chronologically sensible anchor.)
-  // Each crossing fires setPhase exactly once, tracked in a ref that is
-  // cleared when the clock goes cold (RESET) so a re-run re-applies them.
+  // Each crossing fires setPhase at most once PER MOUNT — the ref is
+  // per-instance, so a remount mid-mission re-applies the crossings already
+  // behind us (K3-32, 2026-10-02, measured not assumed). That remount is
+  // reachable without a code change: MccWorkspace's wmMode ternary unmounts the
+  // whole docked rail, full panel included, on DOCKED → WINDOW MANAGER.
+  // Re-applying is END-STATE IDEMPOTENT here for two reasons, and both are load
+  // bearing if either side changes:
+  //   1. the loop walks PHASE_CROSSINGS in declared order, which for
+  //      DEFAULT_PSLV_SEQUENCE is also chronological (power-positive T+1800 →
+  //      NOMINAL_OPS, then telem-nominal T+3600 → LEOP), so a mid-mission
+  //      remount lands on exactly the phase a continuous run had reached;
+  //   2. setPhase has ONE production caller — this effect (grep: no other
+  //      `missionClock.setPhase(` outside this file and the suites), so a
+  //      re-assert can never clobber a phase some other module owned.
+  // Pinned by the remount tests. CAVEAT: `sequence` is an override prop that no
+  // production caller passes today. If someone orders the two crossing ids the
+  // other way round, reason 1 dies (declared ≠ chronological) and a remount can
+  // settle on the earlier-declared phase; sort the crossings by tOffsetS before
+  // applying in that case.
+  // The ref is cleared when the clock goes cold (RESET / BEGIN COUNTDOWN from
+  // cold), so a re-run of the same mount re-applies them from scratch.
   // A05 BLOCKER-1a: compact never actuates. A05 MAJOR-3a: while the clock
   // is HELD the crossing is SKIPPED WITHOUT consuming the ref — applying
   // (or deferring) it now would let `resume()` restore the pre-hold phase

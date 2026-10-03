@@ -253,9 +253,40 @@ describe('twinStore scenario lifecycle', () => {
     twinStore.handleSelectScenario(SCENARIO_LIBRARY[0]);
     expect(twinStore.getScenarioRunId()).toBe(runId0 + 1);
     expect(twinStore.getActiveScenario().id).toBe(SCENARIO_LIBRARY[0].id);
-    await advanceTicks(3);
-    // RW2_BEARING_DEGRADATION (library[0]) raises alarms through the twin.
-    expect(twinStore.getSnapshot().alarms.length).toBeGreaterThanOrEqual(0);
+    // Budget: SCENARIO_LIBRARY[0].triggerTimeSeconds delays injection, then
+    // the physics ramp adds ~3.3 s — 100 twin ticks (10 s) covers both, the
+    // same budget the sibling startup-fault case below proves is sufficient.
+    await advanceTicks(100);
+    // K5-05: the old assertion was `toBeGreaterThanOrEqual(0)` — a tautology
+    // that passed with zero alarms while the comment claimed RW-2 alarms were
+    // raised. The budget above is the documented trigger delay plus the physics
+    // ramp, NOT the old 3 ticks, which was never enough for any alarm.
+    const scenarioAlarms = twinStore.getSnapshot().alarms;
+    expect(
+      scenarioAlarms.length,
+      'RW2_BEARING_DEGRADATION must raise at least one alarm within its 10 s ' +
+        '(triggerTimeSeconds + ~3.3 s ramp) budget; zero alarms means fault routing is dead.',
+    ).toBeGreaterThan(0);
+    expect(
+      scenarioAlarms.some((a) => /rw-?2/i.test(a.title ?? '') || /rw2/i.test(a.id)),
+      `the raised alarm must be the RW-2 one, got: ${JSON.stringify(scenarioAlarms.map((a) => a.id))}`,
+    ).toBe(true);
+  });
+
+  it('honors authored scenario onset and cancels a superseded timer', async () => {
+    twinStore.startTicker();
+    const scenario = { ...SCENARIO_LIBRARY[0], triggerTimeSeconds: 5, faultType: 'RW2_BEARING_DEGRADATION' };
+    twinStore.handleSelectScenario(scenario);
+    expect(twinStore.getMissionEventJournal().filter((event) => event.kind === 'inject')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(twinStore.getMissionEventJournal().filter((event) => event.kind === 'inject')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(twinStore.getMissionEventJournal().filter((event) => event.kind === 'inject')).toHaveLength(1);
+
+    twinStore.handleSelectScenario({ ...scenario, id: 'SCN-ADCS-RESET', triggerTimeSeconds: 1 });
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(twinStore.getActiveScenario().id).toBe('SCN-ADCS-RESET');
+    expect(twinStore.getMissionEventJournal().filter((event) => event.kind === 'inject')).toHaveLength(1);
   });
 
   it('startup fault arming injects RW2_BEARING_DEGRADATION after 1.5 s', async () => {

@@ -41,6 +41,14 @@ if (HAS_RS256) {
   process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-unit-tests';
 }
 
+/**
+ * K6-04: the gateway signs EVERY exported journal, and a signature that is never
+ * checked can no longer report ok:true. These assertions therefore verify the
+ * chain AND the RS256 signature against the gateway public key — strictly more
+ * than the chain-only verdict they asserted before the K6-04 fix.
+ */
+const GATEWAY_PUBLIC_KEY: string | undefined = HAS_RS256 ? process.env.JWT_PUBLIC_KEY : undefined;
+
 let serverUrl = '';
 let httpServer: import('http').Server;
 
@@ -114,7 +122,7 @@ describe('ADV-02 room session journal', () => {
     expect(j.events[0].kind).toBe('session');
     expect(j.events[0].actor).toBe('JT-INSTR');
     expect(j.chainHead).not.toBe('GENESIS');
-    const verdict = await verifyJournalChain(j);
+    const verdict = await verifyJournalChain(j, GATEWAY_PUBLIC_KEY);
     expect(verdict.ok).toBe(true);
   });
 
@@ -143,7 +151,7 @@ describe('ADV-02 room session journal', () => {
     expect(inject!.role).toBe('instructor');
     expect(inject!.faultType).toBe('RW2_BEARING_DEGRADATION');
     expect(inject!.intensity).toBeCloseTo(1.5, 5);
-    const verdict = await verifyJournalChain(j);
+    const verdict = await verifyJournalChain(j, GATEWAY_PUBLIC_KEY);
     expect(verdict.ok).toBe(true);
   });
 
@@ -200,7 +208,7 @@ describe('ADV-02 room session journal', () => {
       expect(first.channels.globalHealth).toBeCloseTo(88.5, 5);
       expect(first.channels.socPct).toBeCloseTo(71.2, 5);
       expect(first.alarms).toBe(2);
-      const verdict = await verifyJournalChain(j);
+      const verdict = await verifyJournalChain(j, GATEWAY_PUBLIC_KEY);
       expect(verdict.ok).toBe(true);
     } finally {
       host.disconnect();
@@ -229,8 +237,9 @@ describe('ADV-02 room session journal', () => {
       ...j,
       events: j.events.map((e) => (e.kind === 'inject' ? { ...e, actor: 'SOMEONE-ELSE' } : e)),
     };
-    const verdict = await verifyJournalChain(tampered);
+    const verdict = await verifyJournalChain(tampered, GATEWAY_PUBLIC_KEY);
     expect(verdict.ok).toBe(false);
+    expect(verdict.reason).toBe('tampered');
   });
 
   it('REGRESSION (audit critical): an event BETWEEN mirror samples still verifies — seal order is true append order', async () => {
@@ -268,7 +277,7 @@ describe('ADV-02 room session journal', () => {
       const seqs = [...j.events.map((e) => e.seq), ...j.mirrors.map((m) => m.seq)].sort((a, b) => a - b);
       for (let i = 1; i < seqs.length; i++) expect(seqs[i]).toBeGreaterThan(seqs[i - 1]);
       // THE assertion the audit critical demanded: honest interleaved journal verifies.
-      const verdict = await verifyJournalChain(j);
+      const verdict = await verifyJournalChain(j, GATEWAY_PUBLIC_KEY);
       expect(verdict.ok).toBe(true);
     } finally {
       sock.disconnect();
@@ -310,7 +319,7 @@ describe('ADV-02 room session journal', () => {
     expect(status).toBe(200);
     const j = body as RoomJournal;
     expect(j.events.some((e) => e.kind === 'inject')).toBe(true);
-    const verdict = await verifyJournalChain(j);
+    const verdict = await verifyJournalChain(j, GATEWAY_PUBLIC_KEY);
     expect(verdict.ok).toBe(true);
   });
 
@@ -348,7 +357,7 @@ describe('ADV-02 room session journal', () => {
     expect(cmd!.parameters?.ok).toBe('small scalar kept');
     expect(cmd!.parameters?.blob).toBeUndefined();
     expect(cmd!.parameters?.nested).toBeUndefined();
-    const verdict = await verifyJournalChain(j);
+    const verdict = await verifyJournalChain(j, GATEWAY_PUBLIC_KEY);
     expect(verdict.ok).toBe(true);
   });
 });

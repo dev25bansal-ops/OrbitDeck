@@ -43,6 +43,7 @@ import {
 import {
   getStripPaper,
   setStripPaper,
+  stripPaperCacheKey,
   type StripPaperInputs,
 } from './stripPaperCache';
 
@@ -84,6 +85,38 @@ const PAD_L = 34; // left gutter for min/max labels
 const PAD_B = 4; // bottom sliver
 const MAX_DPR = 2;
 
+/**
+ * K3-10: pure wrap-break decision in TIME terms, exported for the colocated
+ * equivalence spec. The old expression `|x - prevX| > plotW * 0.5` with
+ * x = plotX + wrapTimeToX(tMs, epoch, windowMs, plotW) reduces exactly to
+ * `|offset(curr) - offset(prev)| > windowMs / 2` — the plot width cancels, so
+ * a "narrow plot" can never cause the break; the true trigger is a
+ * sample-to-sample advance of more than half the window. Both of
+ * wrapTimeToX's guard semantics are reproduced: a non-positive window or
+ * width maps every sample to the same x (delta 0, the pen never lifts), and
+ * a non-finite sample maps to x = plotX, which is the null pipeline below.
+ */
+export function shouldLiftPen(
+  prevTMs: number,
+  currTMs: number,
+  epochMs: number,
+  windowMs: number,
+  widthPx: number,
+): boolean {
+  if (!(windowMs > 0)) return false;
+  if (!(widthPx > 0)) return false;
+  const offset = (tMs: number): number | null =>
+    Number.isFinite(tMs) && Number.isFinite(epochMs)
+      ? (((tMs - epochMs) % windowMs) + windowMs) % windowMs
+      : null;
+  const a = offset(prevTMs);
+  const b = offset(currTMs);
+  if (a === null && b === null) return false;
+  const pa = a === null ? 0 : a;
+  const pb = b === null ? 0 : b;
+  return Math.abs(pb - pa) > windowMs / 2;
+}
+
 export function StripChart({
   title,
   unit,
@@ -102,6 +135,12 @@ export function StripChart({
   // frame and survives the sliding source window; advanceSweepClock re-pins
   // it on empty history or a >5 s backward jump (mission restart).
   const sweepClockRef = useRef<SweepClock | null>(null);
+  // AUDIT HIGH-5 (consumer half): this instance's OWN rendered paper, keyed.
+  // A stable key short-circuits the global lookup AND the render, so a frame
+  // that changed nothing allocates nothing. The canvas is painted only on the
+  // miss path, right after allocation, and never mutated again — which is
+  // what makes sharing the reference with the global cache safe.
+  const paperRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -139,8 +178,18 @@ export function StripChart({
         rangeMin: rng.min,
         nominal: nom ?? null,
         hasLimits: lim != null,
+        // W54-A1: everything the paper PAINTS must be in the cache key —
+        // otherwise a sibling channel with a different sweep window or a
+        // different redline blits this channel's canvas and misinforms.
+        windowS: winS,
+        warnLow: lim?.warnLow,
+        warnHigh: lim?.warnHigh,
+        redlineLow: lim?.redlineLow,
+        redlineHigh: lim?.redlineHigh,
       };
-      let paper = getStripPaper(cacheKey);
+      const paperKey = stripPaperCacheKey(cacheKey);
+      const own = paperRef.current;
+      let paper = own !== null && own.key === paperKey ? own.canvas : getStripPaper(cacheKey);
       if (paper === null) {
         paper = document.createElement('canvas');
         paper.width = bw;
@@ -219,6 +268,9 @@ export function StripChart({
         }
         setStripPaper(cacheKey, paper);
       }
+      // Own the paper either way (freshly painted OR a cache hit) so the next
+      // frame with the same key does no lookup and no allocation.
+      paperRef.current = { key: paperKey, canvas: paper };
       // The recording-canvas harness used by the D-36 motion tests exposes only
       // moveTo/lineTo — guard the blit for minimal 2d backends (real browsers
       // always have drawImage).
@@ -247,18 +299,19 @@ export function StripChart({
           ctx.lineJoin = 'round';
           ctx.beginPath();
           let penDown = false;
-          let prevX = 0;
+          let prevT = 0;
           for (const s of pts) {
             const x = plotX + wrapTimeToX(s.tMs, epoch, windowMs, plotW);
             const y = plotY + sampleToY(s.value, rng, plotH);
-            // A big backward jump means the pen wrapped to a new lap: break.
-            if (!penDown || x - prevX < -plotW * 0.5 || x - prevX > plotW * 0.5) {
+            // K3-10: wrap decision in time terms — shouldLiftPen is provably
+            // equivalent to the old |x - prevX| > plotW * 0.5 test.
+            if (!penDown || shouldLiftPen(prevT, s.tMs, epoch, windowMs, plotW)) {
               ctx.moveTo(x, y);
               penDown = true;
             } else {
               ctx.lineTo(x, y);
             }
-            prevX = x;
+            prevT = s.tMs;
           }
           ctx.stroke();
           ctx.restore();
@@ -355,7 +408,11 @@ export function StripChart({
             'text-sm font-mono tabular-nums leading-none whitespace-nowrap',
             redline ? 'text-mcc-critical animate-pulse' : caution ? 'text-mcc-caution' : 'text-mcc-info',
           ].join(' ')}
-          aria-live="polite"
+          // W54-A1: the readout updates at 1 Hz, so `aria-live="polite"` would
+          // interrupt a screen reader every second. `LaunchSequencer.tsx:360-364`
+          // fixed exactly this with `aria-live="off"`; StripChart was missed.
+          // The `role="img"` + label below still expose the value on focus.
+          aria-live="off"
         >
           {readout}
           <span className="text-[9px] text-mcc-dim ml-1">{unit}</span>

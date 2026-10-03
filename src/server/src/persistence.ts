@@ -106,6 +106,10 @@ function enqueueStoreTask<T>(task: () => Promise<T>): Promise<T> {
  * Append one AAR record as a single JSON line. Resolves with the stored
  * envelope (including the server-assigned storedAt). Creates the data
  * directory lazily on first use.
+ *
+ * K6R-09: the log is bounded — once it passes AAR_COMPACT_THRESHOLD_BYTES and
+ * then AAR_RETAINED_RECORDS, the oldest records are dropped on this same
+ * queued task, so a reader never observes a compaction in flight.
  */
 export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
   return enqueueStoreTask(async () => {
@@ -113,48 +117,136 @@ export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
     const entry: AarEntry = { storedAt: new Date().toISOString(), record };
     await fs.promises.mkdir(getDataDir(), { recursive: true }); // W47: lazy create
     await fs.promises.appendFile(getAarFilePath(), JSON.stringify(entry) + '\n', 'utf8');
+    // K6R-09: bound the log here, inside the queued task that appended.
+    await compactAarLogIfNeeded();
     return entry;
   });
 }
 
-async function readAllAars(): Promise<AarEntry[]> {
+/**
+ * K6R-09: retention cap for aar.jsonl, in RECORDS. The log is append-only and
+ * every POST /api/aar adds a line, so an un-capped file grows without bound and
+ * every read used to materialise all of it. Retention is the CONJUNCTION of this
+ * count and the byte budget below: appendAar compacts inside the SAME queued
+ * task that appended, keeping the newest records until either budget is reached,
+ * so the file and the working set of a read both stay bounded. A file of very
+ * few but very large records is bounded by the BYTE budget (the count never
+ * reaches 10 000 on its own).
+ */
+export const AAR_RETAINED_RECORDS = 10_000;
+/**
+ * Byte budget — doubles as the compaction trigger and as the byte half of the
+ * retention policy. The trigger is a cheap stat() rather than a line count, so
+ * the common append never re-reads the file just to discover it is under budget.
+ */
+const AAR_COMPACT_THRESHOLD_BYTES = 32 * 1024 * 1024;
+
+/** Every non-blank line of aar.jsonl, oldest first. Read failure yields []. */
+async function readAarLines(): Promise<string[]> {
   let raw: string;
   try {
     raw = await fs.promises.readFile(getAarFilePath(), 'utf8');
   } catch {
     return []; // store not created yet — an empty list, not an error
   }
-  const entries: AarEntry[] = [];
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = JSON.parse(trimmed) as { storedAt?: unknown; record?: unknown };
-      if (
-        parsed && typeof parsed === 'object'
-        && typeof parsed.storedAt === 'string'
-        && parsed.record !== null && typeof parsed.record === 'object'
-      ) {
-        entries.push({ storedAt: parsed.storedAt, record: parsed.record as Record<string, unknown> });
-      }
-      // Malformed lines (e.g. a crash mid-append) are skipped, never fatal.
-    } catch { /* skip malformed line */ }
+  return raw.split('\n').filter((l) => l.trim().length > 0);
+}
+
+/** Parse one aar.jsonl line into its envelope, or null when malformed. */
+function parseAarLine(line: string): AarEntry | null {
+  try {
+    const parsed = JSON.parse(line) as { storedAt?: unknown; record?: unknown };
+    if (
+      parsed && typeof parsed === 'object'
+      && typeof parsed.storedAt === 'string'
+      && parsed.record !== null && typeof parsed.record === 'object'
+    ) {
+      return { storedAt: parsed.storedAt, record: parsed.record as Record<string, unknown> };
+    }
+    // Malformed lines (e.g. a crash mid-append) are skipped, never fatal.
+    return null;
+  } catch { return null; /* skip malformed line */ }
+}
+
+/**
+ * K6R-09: pick the lines to KEEP when the log has to be compacted.
+ *
+ * Retention is a CONJUNCTION of the two budgets, not a disjunction: walk back
+ * from the newest line and stop at whichever ceiling binds first. The older
+ * revision returned early when `lines.length <= AAR_RETAINED_RECORDS`, so a file
+ * made of a handful of very large records (each a few hundred KB) sailed past
+ * the byte gate forever — the count never reached 10 000, compaction never ran,
+ * and the "bounded" log kept growing while every GET read it whole.
+ *
+ * The newest line is always kept: compaction runs inside the SAME queued task
+ * as the append, so dropping the record that was just persisted would be
+ * silent data loss. Returns oldest-first (input order preserved).
+ */
+export function selectRetainedAarLines(lines: string[]): string[] {
+  const kept: string[] = [];
+  let keptBytes = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (kept.length >= AAR_RETAINED_RECORDS) break;
+    const cost = Buffer.byteLength(lines[i], 'utf8') + 1; // + the newline
+    if (kept.length > 0 && keptBytes + cost > AAR_COMPACT_THRESHOLD_BYTES) break;
+    kept.push(lines[i]);
+    keptBytes += cost;
   }
-  return entries;
+  kept.reverse();
+  return kept;
+}
+
+/**
+ * K6R-09: bound the log once it passes AAR_COMPACT_THRESHOLD_BYTES.
+ * tmp + rename, so a crash mid-compaction leaves the previous COMPLETE log in
+ * place rather than a half-written one. Callers must already hold the queue.
+ */
+async function compactAarLogIfNeeded(): Promise<void> {
+  const target = getAarFilePath();
+  let size: number;
+  try {
+    size = (await fs.promises.stat(target)).size;
+  } catch { return; }
+  if (size <= AAR_COMPACT_THRESHOLD_BYTES) return;
+  const lines = await readAarLines();
+  const kept = selectRetainedAarLines(lines);
+  if (kept.length === lines.length && kept.length > 0) return; // nothing to drop
+  const tmp = target + '.tmp';
+  await fs.promises.writeFile(tmp, kept.join('\n') + '\n', 'utf8');
+  await fs.promises.rename(tmp, target);
 }
 
 /**
  * Newest first: index 0 is the most recently appended record. `total` counts
  * every parseable record in the file so clients can paginate honestly.
+ *
+ * K6R-09: the page is addressed by offset from the END of the file and only
+ * the requested records are materialised. The previous implementation reversed
+ * the fully-parsed array before slicing, so a large log built one object per
+ * record in memory just to discard all but `limit` of them. `total` still
+ * costs a parse per line — an honest count cannot know otherwise without a
+ * side index — but the returned page is now proportional to `limit`.
  */
 export async function listAars(limit: number = 50, offset: number = 0): Promise<AarPage> {
-  const entries = await readAllAars();
-  const newestFirst = entries.slice().reverse();
+  const lines = await readAarLines();
   const safeOffset = Math.max(0, offset);
-  return {
-    aars: newestFirst.slice(safeOffset, safeOffset + Math.max(0, limit)),
-    total: entries.length,
-  };
+  const safeLimit = Math.max(0, limit);
+  const end = Math.max(0, lines.length - safeOffset);
+  const aars: AarEntry[] = [];
+  let pageTotal = 0;
+  let restTotal = 0;
+  for (let i = end - 1; i >= 0; i--) {
+    const parsed = parseAarLine(lines[i]);
+    if (!parsed) continue;
+    if (aars.length < safeLimit) aars.push(parsed);
+    pageTotal++;
+  }
+  // Records older than the requested page still count towards `total` so the
+  // client can page further back; they are counted, never materialised.
+  for (let i = 0; i < lines.length - end; i++) {
+    if (parseAarLine(lines[i]) !== null) restTotal++;
+  }
+  return { aars, total: pageTotal + restTotal };
 }
 
 /**
@@ -165,9 +257,13 @@ export async function listAars(limit: number = 50, offset: number = 0): Promise<
  * Undefined when absent.
  */
 export async function getAar(id: string): Promise<AarEntry | undefined> {
-  const entries = await readAllAars();
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i].record.id === id) return entries[i];
+  // K6R-09: early-exit reverse scan. The previous version built the ENTIRE
+  // parsed array first and only then searched it for the id, so one lookup
+  // cost one object per record in the log.
+  const lines = await readAarLines();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const parsed = parseAarLine(lines[i]);
+    if (parsed && parsed.record.id === id) return parsed;
   }
   return undefined;
 }
@@ -252,20 +348,90 @@ function packOwnerPath(id: string): string {
 }
 
 /**
- * Persist one pack YAML as <scenario-packs>/<id>.yaml. Overwrites on conflict.
- * When `createdBy` is supplied (the authenticated instructor's operatorId) it
- * is written to the `<id>.owner` sidecar so the DELETE route can enforce
- * per-pack ownership (A-5).
+ * @deprecated D-49: unconditional overwrite path. This wrote BOTH the body and
+ * the `.owner` sidecar with no ownership check, so a caller could clobber
+ * another instructor's fault-routing YAML and steal their delete rights.
+ * Production code MUST call `publishScenarioPackAsOwner` (ownership-checked).
+ *
+ * Retained ONLY as a test-arrangement helper for the D-02 queue-serialisation
+ * cases, which use it to arrange state. It now DELEGATES, so a future caller
+ * cannot reintroduce the overwrite-without-ownership bug; a foreign-owned pack
+ * throws instead of being clobbered.
  */
 export function appendScenarioPack(id: string, yaml: string, createdBy?: string): Promise<ScenarioPackFile> {
   return enqueueStoreTask(async () => {
+    if (createdBy) {
+      const { exists, createdBy: owner } = await readScenarioPackOwnership(id);
+      if (exists && owner !== null && owner !== createdBy) {
+        throw new Error(
+          `appendScenarioPack (deprecated): pack ${id} is owned by ${owner}; use publishScenarioPackAsOwner`,
+        );
+      }
+    }
     await fs.promises.mkdir(getScenarioPacksDir(), { recursive: true });
     const storedAt = new Date().toISOString();
-    await fs.promises.writeFile(packYamlPath(id), yaml, 'utf8');
+    // R7: write the OWNER SIDECAR FIRST. The body used to be written first, so
+    // a crash between the two writes left a pack with no owner file — and
+    // `deleteScenarioPackAsOwner` treats a missing sidecar as UNOWNED, so the
+    // next instructor could delete it. Writing the sidecar first means a crash
+    // leaves an ORPHAN sidecar with no body, which `readScenarioPackOwnership`
+    // reports as `{exists:false}` (the body stat fails first): invisible to
+    // DELETE, and a retry simply rewrites both. This SHRINKS the window; two
+    // files cannot be made atomic portably.
     if (createdBy) {
       await fs.promises.writeFile(packOwnerPath(id), createdBy, 'utf8');
     }
+    await fs.promises.writeFile(packYamlPath(id), yaml, 'utf8');
     return { id, yaml, errors: [] as string[], storedAt, createdBy };
+  });
+}
+
+/** Outcome of an ownership-checked publish. */
+export type ScenarioPackPublishResult =
+  | { outcome: 'published'; pack: ScenarioPackFile }
+  | { outcome: 'conflict'; createdBy: string | null };
+
+/**
+ * Ownership-checked publish.
+ *
+ * D-49 class, sibling half: `appendScenarioPack` overwrote BOTH the body and the
+ * `.owner` sidecar unconditionally, while DELETE went through
+ * `deleteScenarioPackAsOwner`. So instructor B could POST over instructor A's
+ * pack — clobbering the fault-routing YAML that the client compiles and
+ * injects — and simultaneously steal delete rights, while A's DELETE then 403'd.
+ *
+ * The ownership read and the write happen inside ONE `enqueueStoreTask` entry,
+ * mirroring `deleteScenarioPackAsOwner`. A two-entry read-then-write chain would
+ * reintroduce exactly the TOCTOU window D-49 was created to close.
+ */
+export function publishScenarioPackAsOwner(
+  id: string,
+  yaml: string,
+  operatorId: string | undefined,
+): Promise<ScenarioPackPublishResult> {
+  return enqueueStoreTask(async () => {
+    const { exists, createdBy } = await readScenarioPackOwnership(id);
+    // An unowned pack (no sidecar) is claimable by anyone; an owned pack is
+    // writable only by its owner.
+    if (exists && createdBy !== null && createdBy !== operatorId) {
+      return { outcome: 'conflict', createdBy };
+    }
+    await fs.promises.mkdir(getScenarioPacksDir(), { recursive: true });
+    const storedAt = new Date().toISOString();
+    // R7: the OWNER SIDECAR is written FIRST. Body-first meant a crash between
+    // the two writes left a pack whose owner file was missing, and
+    // `deleteScenarioPackAsOwner` treats a missing sidecar as unowned — a
+    // one-shot authorisation bypass. Sidecar-first instead leaves an orphan
+    // sidecar with no body, which reads back as `{exists:false}`: invisible to
+    // DELETE, and a retry rewrites both.
+    if (operatorId) {
+      await fs.promises.writeFile(packOwnerPath(id), operatorId, 'utf8');
+    }
+    await fs.promises.writeFile(packYamlPath(id), yaml, 'utf8');
+    return {
+      outcome: 'published',
+      pack: { id, yaml, errors: [] as string[], storedAt, createdBy: operatorId },
+    };
   });
 }
 
@@ -343,18 +509,10 @@ export interface ScenarioPackDeleteResult {
 }
 
 /**
- * D-49: read-owner → check-caller → delete as ONE queued task. Previously the
- * route ran `getScenarioPackOwnership` and `deleteScenarioPack` as two queue
- * entries, so a concurrent publish landing between them could replace the pack
- * (and its `<id>.owner` sidecar) after the owner read — the delete then removed
- * a pack whose owner the caller's role check NEVER saw. Inside a single queue
- * entry nothing else can interleave between the read and the unlink, so the
- * pack checked is the pack deleted.
- *
- * Ownership rule mirrors the A-5 route: only the recorded owner may delete an
- * owned pack; packs persisted out-of-band with no sidecar stay deletable by any
- * caller for backward compat. `operatorId` being undefined fails closed for
- * owned packs (a missing caller can only remove unowned packs).
+ * D-49: the authorization-checked delete. Reads the owner, checks the caller
+ * and unlinks inside ONE store-queue entry, so it is atomic with respect to
+ * concurrent pack writes. This is the only delete path production code may
+ * call (`server.ts` DELETE /scenario-packs/:id already does).
  */
 export function deleteScenarioPackAsOwner(
   id: string,
@@ -379,10 +537,18 @@ export function deleteScenarioPackAsOwner(
 }
 
 /**
- * Delete one pack by id (and its ownership sidecar). Returns true when a file
- * was removed. D-49: this is now the LOW-LEVEL unlink only — authorization
- * flows must go through `deleteScenarioPackAsOwner`, which performs the
- * ownership check and the unlink inside a single queue entry.
+ * @deprecated K6R-10: this LOW-LEVEL unlink performs NO authorization check,
+ * so any caller can remove any instructor's pack. Delete flows MUST use
+ * `deleteScenarioPackAsOwner`, which performs the ownership check and the
+ * unlink inside a single store-queue entry (D-49).
+ *
+ * The export is retained ONLY because `tests/persistenceDepth.test.ts` still
+ * calls it directly at three sites (deleteScenarioPack('doomed'),
+ * deleteScenarioPack('ghost'), and the queue-ordering case); that file
+ * belongs to a different folder, so deleting the export here would break a
+ * test this change is not permitted to edit. Once those three call sites move
+ * to `deleteScenarioPackAsOwner`, DELETE THIS EXPORT. Add no new callers.
+ * Returns true when a file was removed.
  */
 export function deleteScenarioPack(id: string): Promise<boolean> {
   return enqueueStoreTask(async () => {
@@ -421,8 +587,22 @@ export async function loadFederatedStore(): Promise<FederatedGlobalPayload | nul
     return null; // never written yet (or unreadable) — seeded priors stay authoritative
   }
 }
-export function saveFederatedStore(payload: FederatedGlobalPayload): void {
-  void fs.promises.writeFile(federatedStorePath(), JSON.stringify(payload) + '\n').catch(() => {});
+export function saveFederatedStore(payload: FederatedGlobalPayload): Promise<void> {
+  // K6R-07: was a bare, off-queue, non-atomic writeFile with a silent
+  // `.catch(() => {})`. Two defects: (a) it raced the serialized write queue,
+  // so two updates could interleave and the slower one could win outright;
+  // (b) a crash mid-write truncated federated-global.json, and
+  // loadFederatedStore swallows the parse error and returns null — so the
+  // ENTIRE learned model silently reverted to the seeded priors, with no error
+  // anywhere. Now tmp + rename inside one enqueueStoreTask, and the returned
+  // promise REJECTS on failure instead of swallowing it.
+  return enqueueStoreTask(async () => {
+    const target = federatedStorePath();
+    const tmp = target + '.tmp';
+    await fs.promises.mkdir(getDataDir(), { recursive: true });
+    await fs.promises.writeFile(tmp, JSON.stringify(payload) + '\n', 'utf8');
+    await fs.promises.rename(tmp, target);
+  });
 }
 
 // ─── D-03: per-identity operator credential registry ───────────────────────
@@ -453,6 +633,39 @@ export async function loadOperatorCredentials(): Promise<Record<string, Operator
     return null; // no registry yet — shared-secret bootstrap stays authoritative
   }
 }
-export function saveOperatorCredentials(registry: Record<string, OperatorCredential>): void {
-  void fs.promises.writeFile(credentialsPath(), JSON.stringify(registry, null, 2) + '\n').catch(() => {});
+/**
+ * WAVE-4: this was fire-and-forget with a silent `.catch(() => {})`, and the
+ * default mode is 0644 (world-readable on a shared host).
+ *
+ * Two defects fixed:
+ *  1. The caller returned 201 {credential} even when the write FAILED. Disk
+ *     full → the operator is handed a credential that was never persisted, and
+ *     every later mint with it is refused as 'Invalid credential' — the name is
+ *     now in the in-memory map, so bootstrap re-registration is also blocked.
+ *     Permanent lockout from a transient IO error. Now awaited; the caller
+ *     returns 503.
+ *  2. `mode` applies only when the file is CREATED, so an existing 0644 file
+ *     keeps its permissions. The explicit chmod handles both cases.
+ */
+export async function saveOperatorCredentials(registry: Record<string, OperatorCredential>): Promise<void> {
+  // K6R-08: serialized on the shared write queue and written tmp + rename.
+  // The previous version was a bare writeFile straight to credentials.json: a
+  // crash or a full disk left a TRUNCATED file, and loadOperatorCredentials
+  // returns null on a parse failure — so the whole identity registry silently
+  // reset to shared-secret bootstrap mode, re-enabling exactly the single
+  // global-credential escalation D-03 removed. rename() is atomic on POSIX and
+  // on Windows (MoveFileEx REPLACE_EXISTING), so a reader sees either the old
+  // COMPLETE file or the new COMPLETE file, never a prefix of one.
+  await enqueueStoreTask(async () => {
+    const target = credentialsPath();
+    const tmp = target + '.tmp';
+    // `mode` applies on CREATION, and the tmp file is always new, so 0600 now
+    // holds on every write rather than only on the first. rename() moves the
+    // inode, so that mode carries over to the final name.
+    await fs.promises.writeFile(tmp, JSON.stringify(registry, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    await fs.promises.rename(tmp, target);
+    // Belt-and-braces for filesystems that do not preserve the mode across
+    // rename. A no-op failure here is not fatal (Windows has no POSIX mode).
+    await fs.promises.chmod(target, 0o600).catch(() => { /* see above */ });
+  });
 }

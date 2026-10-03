@@ -18,6 +18,7 @@ import { FrameBudgetProbe, FrameBudgetChip, isPerfOverlayEnabled } from './Frame
 import { OrbitalMotionRig, FrameMode } from './OrbitalMotionRig';
 import RealisticSpaceEnvironment, { sceneSunState } from './RealisticSpaceEnvironment';
 import GroundStationCones from './GroundStationCones';
+import GroundStationBeams from './GroundStationBeams';
 import CommandEchoLayer from './CommandEchoLayer';
 import { ViewShading } from './SatelliteModel';
 import SatelliteModelGltfOrProcedural from './SatelliteModelGLTF';
@@ -92,6 +93,13 @@ type CameraPreset = 'default' | 'nadir' | 'solar' | 'adcs';
 /** Audit 2.1a: pending ECI->LVLH zoom re-clamp request. When the user
  *  returns to LVLH while zoomed past LVLH_MAX_DISTANCE, the clamp is
  *  animated (smoothstep distance lerp) instead of OrbitControls' hard snap. */
+// Module-scope scratch for the re-clamp rig (same shape as FLARE_SCRATCH
+// below): FrameClampRig’s useFrame runs on EVERY frame of the ~20 s lerp,
+// so `cam.position.clone()` there allocated a Vector3 per frame for the
+// whole animation. The value is read and written inside the one frame — it
+// never escapes — so one shared instance is correct.
+const CLAMP_SCRATCH = new THREE.Vector3();
+
 interface FrameClampRequest {
   startDist: number;
   startAt: number;
@@ -120,7 +128,7 @@ function FrameClampRig({
     const elapsed = performance.now() - req.startAt;
     const t = Math.min(elapsed / FRAME_CLAMP_LERP_MS, 1);
     const eased = t * t * (3 - 2 * t); // smoothstep: zero velocity at both ends
-    const dir = cam.position.clone().sub(controls.target);
+    const dir = CLAMP_SCRATCH.copy(cam.position).sub(controls.target);
     if (dir.lengthSq() < 1e-8) {
       req.done = true;
       clampRef.current = null;
@@ -165,9 +173,32 @@ function CinematicRig({
   // React state, so the parent never re-renders during the dolly.
   const flareSpriteRef = useRef<THREE.Sprite | null>(null);
   const flareMatRef = useRef<THREE.SpriteMaterial | null>(null);
-  // Cache-mutating generator, memoized per mount (folder convention: never
-  // call texture generators in render scope un-memoized).
-  const flareTex = useMemo(() => getSunLensFlare(), []);
+  // Cache-mutating generator, memoized (folder convention: never call texture
+  // generators in render scope un-memoized).
+  // K4-09: getSunLensFlare() paints a 1024² canvas through eight stacked
+  // radial/linear gradient layers — on the order of a million main-thread
+  // canvas ops. The sprite it feeds is only rendered while `active` (the
+  // `return active ? ... : null` below), so building it on every viewer mount
+  // was wasted work for every session that never played the cinematic.
+  // Gating the memo on `active` moves the build onto the render that first
+  // activates the cinematic — the activation frame, and before the sprite
+  // mounts, so the map is never momentarily null on a visible sprite.
+  const flareTex = useMemo(() => (active ? getSunLensFlare() : null), [active]);
+
+  // K4-36: the material is captured IMPERATIVELY (the lazy-capture block
+  // inside useFrame below), so React never clears this ref when the
+  // <sprite> unmounts — it kept pointing at the previous playthrough’s
+  // DISPOSED SpriteMaterial. Because re-capture is gated on
+  // `!flareMatRef.current`, a SECOND cinematic never re-bound: the freshly
+  // mounted sprite kept its JSX defaults (opacity 0 / visible false) and
+  // the lens flare never appeared again for the rest of the session. Clear
+  // it on every deactivation (and on unmount) so the next activation binds
+  // the sprite it just mounted. The completion-frame hide at
+  // elapsed >= CINEMATIC_TOTAL_DURATION_S still runs BEFORE React commits,
+  // so the flare still fades out on the landing frame.
+  useEffect(() => () => {
+    flareMatRef.current = null;
+  }, [active]);
 
   useFrame(({ clock }) => {
     const controls = controlsRef.current;
@@ -413,25 +444,84 @@ const BusIntegrityBadge: React.FC = React.memo(function BusIntegrityBadge() {
   );
 });
 
-/** Shared "twin not painting" fallback — used by the ErrorBoundary (throw
- *  path) and the context-loss branch (event path, with a restore button).
- *  A02 NIT (audit): the boundary fallback must read as an alert to AT. */
-const ViewerUnavailable: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => (
-  <div role="alert" className="relative w-full h-full bg-slate-900 flex items-center justify-center text-slate-200 font-mono text-xs border border-slate-300 rounded-xl">
-    <div className="text-center p-4">
-      <div className="text-amber-300 font-bold mb-1">3D Digital Twin Unavailable</div>
-      <div className="text-slate-400">WebGL context lost or shader compile failed. Telemetry + 2D views are still active.</div>
-      {onRetry && (
-        <button
-          onClick={onRetry}
-          className="mt-3 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold transition cursor-pointer"
-        >
-          Restore 3D View
-        </button>
-      )}
+/** Shared "twin not painting" fallback — used by the context-loss branch
+ *  (event path: the cause IS known, and a restore button is offered) and by
+ *  the throw paths (cause NOT known). A02 NIT (audit): the boundary fallback
+ *  must read as an alert to AT.
+ *
+ *  K4-33: the copy used to assert "WebGL context lost or shader compile
+ *  failed" for EVERY throw in this subtree — a plain TypeError in a toolbar
+ *  read as a GPU fault, and the real message was thrown away. The cause is
+ *  stated only when it is actually known (an ¹onRetry¹ means the
+ *  `contextlost` event fired); otherwise it says so, and `error` carries the
+ *  message that was actually caught. */
+const ViewerUnavailable: React.FC<{ onRetry?: () => void; error?: string | null }> = ({
+  onRetry,
+  error,
+}) => {
+  const causeKnown = onRetry !== undefined;
+  return (
+    <div role="alert" className="relative w-full h-full bg-slate-900 flex items-center justify-center text-slate-200 font-mono text-xs border border-slate-300 rounded-xl">
+      <div className="text-center p-4">
+        <div className="text-amber-300 font-bold mb-1">3D Digital Twin Unavailable</div>
+        <div className="text-slate-400">
+          {causeKnown
+            ? 'WebGL context lost or shader compile failed.'
+            : 'The 3D view stopped on an error — cause unknown.'}{' '}
+          Telemetry + 2D views are still active.
+        </div>
+        {error && (
+          <pre className="mt-2 max-w-md overflow-auto rounded border border-slate-700 bg-slate-950/70 p-2 text-left text-[11px] text-amber-200">
+            {error}
+          </pre>
+        )}
+        {onRetry && (
+          <button
+            onClick={onRetry}
+            className="mt-3 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold transition cursor-pointer"
+          >
+            Restore 3D View
+          </button>
+        )}
+      </div>
     </div>
-  </div>
-);
+  );
+};
+
+/** K4-33: the shared <ErrorBoundary> renders a fixed `fallback` NODE, so it can
+ *  never hand the caught error down — the 3D panel therefore had no way to
+ *  show what actually went wrong. This boundary is deliberately a few lines
+ *  narrower: it keeps the message and hands it to ViewerUnavailable, which then
+ *  reports the cause as unknown instead of inventing a GPU fault. The shared
+ *  ErrorBoundary stays OUTSIDE it, unchanged, as the net for anything thrown
+ *  above this point. */
+interface ViewerErrorBoundaryProps {
+  children: React.ReactNode;
+}
+
+interface ViewerErrorBoundaryState {
+  message: string | null;
+}
+
+class ViewerErrorBoundary extends React.Component<
+  ViewerErrorBoundaryProps,
+  ViewerErrorBoundaryState
+> {
+  state: ViewerErrorBoundaryState = { message: null };
+
+  static getDerivedStateFromError(error: unknown): ViewerErrorBoundaryState {
+    return { message: error instanceof Error ? error.message : String(error) };
+  }
+
+  componentDidCatch(error: unknown, info: React.ErrorInfo): void {
+    console.error('[Satellite3DViewerR3F] Uncaught error:', error, info.componentStack);
+  }
+
+  render(): React.ReactNode {
+    if (this.state.message !== null) return <ViewerUnavailable error={this.state.message} />;
+    return this.props.children;
+  }
+}
 
 /**
  * Memoized canvas subtree: re-renders ONLY when its props change, and every
@@ -583,6 +673,22 @@ const CanvasStage: React.FC<{
               altitudeKm={orbitStatic.altitudeKm}
               quality={quality}
             />
+
+            {/* K4-04: the uplink-beam layer ships complete but was never mounted.
+                It MUST sit inside the same earthSpinRef group as the cones: its
+                station anchors and sub-satellite endpoint are computed in the
+                earth-local skin frame, so the group quaternion that
+                RealisticSpaceEnvironment syncs every frame is what keeps the beams
+                glued to a spinning globe. Props per its MOUNT CONTRACT (lines
+                11-29): the live stateRef read imperatively, the SAME
+                satelliteWorldPosRef the orbital rig publishes into, the static
+                altitude fallback, and the resolved quality tier. */}
+            <GroundStationBeams
+              stateRef={stateRef}
+              satelliteWorldPosRef={satelliteWorldPosRef}
+              altitudeKm={orbitStatic.altitudeKm}
+              quality={quality}
+            />
           </group>
 
           <FollowCamRig
@@ -630,6 +736,11 @@ const CanvasStage: React.FC<{
 });
 
 
+// K4-10: how many animation frames the post-context-loss pose restore is
+// willing to wait for R3F to attach the fresh OrbitControls before giving
+// up. ~130 ms at 60 Hz — comfortably longer than the measure → root
+// create → reconciler render chain R3F runs on the remount.
+const POSE_RESTORE_MAX_FRAMES = 8;
 
 /**
  * Top-level R3F viewer.
@@ -670,6 +781,10 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   // Honest context-loss state: the fallback below is now reachable for the
   // case its copy already promised (driver recycled the WebGL context).
   const [contextLost, setContextLost] = useState(false);
+  // K4-10: bumped by the restore button. Not render output — it exists so
+  // the pose effect above re-runs against the controls of the NEW canvas
+  // (see the restore effect). 0 means "never restored".
+  const [canvasGeneration, setCanvasGeneration] = useState(0);
   const controlsRef = useRef<any>(null);
   // W101: orbital time compression + ECI follow-cam state.
   const [timeCompression, setTimeCompression] = useState<number>(ORBIT_TIME_COMPRESSION_DEFAULT);
@@ -791,22 +906,22 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
 
   // W101: returning to LVLH snaps the satellite to the origin — reset the orbit
   // target so the camera doesn't keep staring at the last ECI position.
-  useEffect(() => {
-    if (!controlsRef.current) return;
-    if (cinematicActive) return; // the dolly owns position/target
+  // K4-10: extracted to a callback so the context-loss restore re-applies the
+  // EXACT same pose + clamp instead of duplicating (and drifting from) it.
+  const applyFrameModePose = useCallback((controls: any) => {
     if (frameMode === 'lvlh') {
-      controlsRef.current.target.set(0, 0, 0);
+      controls.target.set(0, 0, 0);
     } else {
       // ECI: pull back to a full-orbit overview (Earth center + offset).
-      controlsRef.current.target.set(...EARTH_GROUP_POSITION);
-      controlsRef.current.object.position.set(...CAMERA_ECI_OVERVIEW_POSITION);
+      controls.target.set(...EARTH_GROUP_POSITION);
+      controls.object.position.set(...CAMERA_ECI_OVERVIEW_POSITION);
     }
     // AUDIT 2.1a: previously OrbitControls' per-frame clamp hard-snapped the
     // camera inward when returning to LVLH zoomed past LVLH_MAX_DISTANCE.
     // Now the clamp is animated (FrameClampRig) while maxDistance stays wide.
     if (frameMode === 'lvlh') {
-      const cam = controlsRef.current.object;
-      const dist = cam.position.distanceTo(controlsRef.current.target);
+      const cam = controls.object;
+      const dist = cam.position.distanceTo(controls.target);
       if (dist > LVLH_MAX_DISTANCE + 1e-3) {
         clampRef.current = { startDist: dist, startAt: performance.now() };
         setClampAnimating(true);
@@ -818,8 +933,46 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
       clampRef.current = null;
       setClampAnimating(false);
     }
-    controlsRef.current.update();
-  }, [frameMode, cinematicActive]);
+    controls.update();
+  }, [frameMode]);
+
+  useEffect(() => {
+    if (!controlsRef.current) return;
+    if (cinematicActive) return; // the dolly owns position/target
+    applyFrameModePose(controlsRef.current);
+  }, [applyFrameModePose, cinematicActive]);
+
+  // K4-10: a context-loss restore remounts <CanvasStage/> onto a fresh GL
+  // context, which rebuilds the camera at the Canvas default pose
+  // (`[3.8, 2.4, 4.2]`, target 0,0,0) and a fresh OrbitControls. `frameMode`
+  // lives in THIS component, so it survives the remount — which is exactly
+  // the bug: restoring while in ECI left the toolbar reading "ECI" over a
+  // camera still aimed at the origin, so the frame-mode badge and the actual
+  // view silently diverged. The effect above cannot repair it either, because
+  // neither of its deps changed.
+  //
+  // `controlsRef.current` is only populated once R3F has rendered the scene
+  // into the new context, which lands at least one commit AFTER this
+  // component re-renders — so a bare dependency on the restore is not
+  // enough. The pose is therefore (re)applied on the next animation frame,
+  // bounded by POSE_RESTORE_MAX_FRAMES, until the new controls exist.
+  useEffect(() => {
+    if (canvasGeneration === 0) return; // nothing restored yet
+    let attempts = 0;
+    let handle = 0;
+    const apply = () => {
+      const controls = controlsRef.current;
+      if (!controls) {
+        attempts += 1;
+        if (attempts < POSE_RESTORE_MAX_FRAMES) handle = requestAnimationFrame(apply);
+        return;
+      }
+      // The dolly still owns position/target if a cinematic is running.
+      if (!cinematicActive) applyFrameModePose(controls);
+    };
+    handle = requestAnimationFrame(apply);
+    return () => { if (handle) cancelAnimationFrame(handle); };
+  }, [canvasGeneration, applyFrameModePose, cinematicActive]);
 
   const setCameraPreset = (preset: CameraPreset) => {
     if (!controlsRef.current) return;
@@ -858,8 +1011,18 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     setContextLost(true);
   }, [xrStore]);
 
+  const handleContextRestore = useCallback(() => {
+    // K4-10: clearing `contextLost` remounts <CanvasStage/> onto a fresh GL
+    // context. The generation bump is what re-arms the pose-restore effect:
+    // without it the frame-mode badge and the camera silently diverge (an
+    // "ECI" badge over a camera still aimed at the origin).
+    setContextLost(false);
+    setCanvasGeneration((g) => g + 1);
+  }, []);
+
   return (
     <ErrorBoundary fallback={<ViewerUnavailable />}>
+      <ViewerErrorBoundary>
       <div className="relative w-full h-full bg-slate-950 overflow-hidden border border-slate-300 rounded-xl shadow-lg flex flex-col select-none">
         {/* Top Viewport Header Bar (Title on Left, Attitude Compass on Right) */}
         <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none gap-2">
@@ -1055,9 +1218,9 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
                 setXrActive,
               );
             }}
-            disabled={xrSupported === false}
+            disabled={xrSupported !== true}
             className={`p-1.5 text-white rounded-lg text-xs font-mono font-bold flex items-center justify-center shadow transition ${
-              xrSupported === false
+              xrSupported !== true
                 ? 'bg-slate-600 opacity-40 cursor-not-allowed'
                 : 'bg-indigo-600 hover:bg-indigo-700 active:scale-95'
             }`}
@@ -1135,7 +1298,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
         {/* Context lost → unmount the dead canvas, show the honest fallback
             with a one-click restore (fresh mount = fresh GL context). */}
         {contextLost ? (
-          <ViewerUnavailable onRetry={() => setContextLost(false)} />
+          <ViewerUnavailable onRetry={handleContextRestore} />
         ) : (
           <CanvasStage
             orbitStatic={orbitStatic}
@@ -1186,6 +1349,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
           </div>
         </div>
       </div>
+      </ViewerErrorBoundary>
     </ErrorBoundary>
   );
 };

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 import type { FrameBudgetStats } from '../../src/components/3d/FrameBudgetOverlay';
 
 type StatsWithQuality = FrameBudgetStats & { quality: { tier: number; label: string; source: string } };
@@ -39,6 +39,64 @@ const P95_ABS_CEILING_MS = Number(process.env.PERF_ABS_CEILING_MS ?? 1000);
 // the gate MUST run — a pinned-budget environment may never skip.
 const P95_BUDGET_EXPLICITLY_SET = process.env.PERF_P95_BUDGET_MS !== undefined;
 
+// K5-02: a degraded runner must ACKNOWLEDGE that the strict budget was not
+// evaluated. Degrading to the hard ceiling keeps a catastrophic regression out
+// (a 20x regression to ~950 ms p95 is still caught), but it is 5x looser than
+// the 200 ms budget, so an unreported skip is a silent hole in the gate. The
+// acknowledgement is an operator/CI decision: set PERF_ALLOW_DEGRADED_SKIP=1
+// to let this suite pass on a runner that cannot hold the strict budget.
+// Unset (the default), a degraded run fails loudly with the measured numbers
+// and the machine-readable status line attached to the test result.
+const PERF_ALLOW_DEGRADED_SKIP = process.env.PERF_ALLOW_DEGRADED_SKIP === '1';
+
+// K5-02: one stable-prefix line so a CI job can parse the outcome instead of
+// scraping prose. `budgetEvaluated: false` means the strict p95 budget was
+// NOT evaluated on this run.
+const GATE_STATUS_PREFIX = 'ORBITDECK_PERF_GATE_STATUS';
+
+type GateStatus = {
+  spec: string;
+  test: string;
+  budgetEvaluated: boolean;
+  skipReason: string;
+  budgetMs: number;
+  assertedCeilingMs: number;
+  acknowledged: boolean;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  fps: number | null;
+};
+
+async function emitGateStatus(
+  status: Omit<GateStatus, 'spec' | 'test'>,
+  testName: string
+): Promise<void> {
+  const full: GateStatus = { spec: 'tests/e2e/perf.spec.ts', test: testName, ...status };
+  const line = `${GATE_STATUS_PREFIX} ${JSON.stringify(full)}`;
+  console.log(line);
+  await test.info().attach('frame-budget-gate-status', {
+    body: JSON.stringify(full, null, 2),
+    contentType: 'application/json',
+  });
+}
+
+function failUnevaluatedBudget(msg: string): never {
+  throw new Error(
+    msg +
+    '\n' +
+    `The strict p95 budget of ${P95_BUDGET_MS} ms was NOT evaluated on this run. ` +
+    `Either fix the runner, or set PERF_ALLOW_DEGRADED_SKIP=1 to acknowledge that this ` +
+    `environment is allowed to run without the strict budget (the ${P95_ABS_CEILING_MS} ms ` +
+    'hard ceiling was asserted instead). See the ' +
+    GATE_STATUS_PREFIX +
+    ' line above.'
+  );
+}
+
+// Single source of truth for the machine-readable gate status (K5-02) so the
+// emitted test field can never drift from the test name below.
+const TEST_NAME = '3D frame budget: probe publishes, tier resolves, p95 under budget';
+
 test('3D frame budget: probe publishes, tier resolves, p95 under budget', async ({ page }) => {
   test.setTimeout(120_000); // cold start + warmup gate + fresh window on software GL
   await page.goto('/?perf=1');
@@ -70,12 +128,11 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
   expect(stats!.quality.tier).toBeGreaterThanOrEqual(0);
   expect(['safe', 'reduced', 'full']).toContain(stats!.quality.label);
   // CI runs on SwiftShader → tier 0 ("safe"). Local hardware → tier 2.
-  if (stats!.quality.source === 'probe') {
-    // Only assert the strict mapping for probe-sourced tiers; overrides
-    // (?quality=) may legitimately differ.
-    // (No hard assert here — the renderer string is environment-dependent.
-    // The mapping itself is unit-tested in qualityTiers.test.ts.)
-  }
+  // CI runs on SwiftShader -> tier 0 ("safe"). Local hardware -> tier 2.
+  // Only probe-sourced tiers could assert the strict mapping; overrides
+  // (?quality=) may legitimately differ, and the renderer string is
+  // environment-dependent. The mapping itself is unit-tested in
+  // qualityTiers.test.ts.
 
   // Audit 1.4: make the skip decision itself auditable. The warmup skip
   // below and the degraded-regime skip further down are ONLY legal when BOTH
@@ -159,6 +216,23 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
     // so a null snapshot here is a page crash, not a warmup regime: fail.
     expect(snap).not.toBeNull();
     expect(snap!.p95Ms).toBeLessThan(P95_ABS_CEILING_MS);
+    // K5-02: the ceiling held, but the strict budget was never evaluated. Emit
+    // the machine-readable status, then fail unless this run acknowledged up
+    // front that a degraded runner is acceptable (PERF_ALLOW_DEGRADED_SKIP=1).
+    await emitGateStatus(
+      {
+        budgetEvaluated: false,
+        skipReason: 'warmup starvation: renderer never held >5 fps',
+        budgetMs: P95_BUDGET_MS,
+        assertedCeilingMs: P95_ABS_CEILING_MS,
+        acknowledged: PERF_ALLOW_DEGRADED_SKIP,
+        p50Ms: snap!.p50Ms,
+        p95Ms: snap!.p95Ms,
+        fps: snap!.fps,
+      },
+      TEST_NAME
+    );
+    if (!PERF_ALLOW_DEGRADED_SKIP) failUnevaluatedBudget(msg);
     return;
   }
 
@@ -195,6 +269,23 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
     await test.info().attach('frame-budget-skipped', { body: msg, contentType: 'text/plain' });
     // Audit 1.4b: the degraded-regime skip degrades to a hard ceiling.
     expect(warm!.p95Ms).toBeLessThan(P95_ABS_CEILING_MS);
+    // K5-02: the ceiling held but the strict budget was NOT evaluated. Emit the
+    // machine-readable status, then fail unless this run acknowledged up front
+    // that a degraded runner is acceptable (PERF_ALLOW_DEGRADED_SKIP=1).
+    await emitGateStatus(
+      {
+        budgetEvaluated: false,
+        skipReason: `degraded software-GL runner (p50=${warm!.p50Ms.toFixed(1)}ms)`,
+        budgetMs: P95_BUDGET_MS,
+        assertedCeilingMs: P95_ABS_CEILING_MS,
+        acknowledged: PERF_ALLOW_DEGRADED_SKIP,
+        p50Ms: warm!.p50Ms,
+        p95Ms: warm!.p95Ms,
+        fps: warm!.fps,
+      },
+      TEST_NAME
+    );
+    if (!PERF_ALLOW_DEGRADED_SKIP) failUnevaluatedBudget(msg);
   } else {
     if ((warm!.p50Ms ?? 0) > 150) {
       // Degraded, but the skip is NOT legal here — the gate asserts strictly,
@@ -207,6 +298,21 @@ test('3D frame budget: probe publishes, tier resolves, p95 under budget', async 
       await test.info().attach('frame-budget-skip-rejected', { body: msg, contentType: 'text/plain' });
     }
     expect(warm!.p95Ms).toBeLessThan(P95_BUDGET_MS);
+    // K5-02: record that the strict budget WAS evaluated, so a CI job can tell
+    // a real green run from a degraded one without scraping the log.
+    await emitGateStatus(
+      {
+        budgetEvaluated: true,
+        skipReason: 'none: strict p95 budget asserted',
+        budgetMs: P95_BUDGET_MS,
+        assertedCeilingMs: P95_BUDGET_MS,
+        acknowledged: PERF_ALLOW_DEGRADED_SKIP,
+        p50Ms: warm!.p50Ms,
+        p95Ms: warm!.p95Ms,
+        fps: warm!.fps,
+      },
+      TEST_NAME
+    );
   }
 });
 

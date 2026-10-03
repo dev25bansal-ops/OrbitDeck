@@ -78,7 +78,11 @@ export function getThermalColorFromString(
   state: 'nominal' | 'warning' | 'critical' | 'emergency' | 'offline' | 'recovering'
 ): THREE.Color | string {
   switch (state) {
-    case 'nominal':   return getThermalColor(35);  // green-yellow zone
+    // K4-39: this comment used to claim a "green-yellow zone". False for this
+    // ramp — 35 C normalises to 0.458, just past the 0.45 red stop, so nominal
+    // renders DEEP RED (rgb ~ 0.858, 0.119, 0.097). The canonical 6-stop ramp is
+    // left as-is: making nominal read cool is a palette decision, not a comment fix.
+    case 'nominal':   return getThermalColor(35);  // red zone (0.458 on the ironbow ramp)
     case 'warning':   return getThermalColor(60);  // orange zone
     case 'critical':  return getThermalColor(85);  // yellow-white zone
     case 'emergency': return getThermalColor(100); // white-hot

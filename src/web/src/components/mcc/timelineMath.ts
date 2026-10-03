@@ -11,8 +11,19 @@
  * campaignOrchestrator.ts parseAtToSeconds() (HH:MM → h*3600 + m*60, so the
  * campaign's terminal "T+12:00" is 12 HOURS = 43200 s, matching the
  * "12-Hour LEOP Rehearsal" title) and extends it with the optional third
- * :SS group the pass stamps carry. The orchestrator's own 2-group regex
- * silently DROPS the SS of "T+00:02:30" (→120 s); this parser keeps it (→150 s).
+ * :SS group the pass stamps carry.
+ *
+ * K3-52 (2026-09-30): this header used to claim the orchestrator's 2-group
+ * regex "silently DROPS the SS of T+00:02:30 (→120 s)". That was WRONG and
+ * has been removed. campaignOrchestrator.ts:159 declares
+ * CAMPAIGN_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})$/ — ANCHORED, so
+ * "T+00:02:30" does not match at all and parseAtToSeconds returns null
+ * (verified by evaluating the pattern: 0 / 4500 / null for "T+00:00" /
+ * "T+01:15" / "T+00:02:30"). null is the correct answer for its own D-25
+ * contract — a scenario `at` is T+HH:MM only, and "never schedule a
+ * malformed `at` at T+0" is exactly what null buys. This parser still keeps
+ * the :SS group, because the GS pass bars are drawn from aos/los, which the
+ * orchestrator never parses.
  *
  * W6C (2026-09-19): fifth lane 'REV' — buildRevSegments() turns the
  * GroundTrackSample stream (utils/passLut shape) into one bar per orbital
@@ -77,7 +88,12 @@ export interface CampaignJsonInput {
 }
 
 export interface BuildTimelineInput {
-  /** Campaign document (pslv-c59.json shape); null/undefined → no OPS lane. */
+  /**
+   * Campaign document (pslv-c59.json shape); null/undefined → no OPS lane.
+   * W69 NEW-TLM-2: a missing document AND a `scenarios` container that is not
+   * an array (an object or a string in a hand-edited pack) both land the same
+   * way — no OPS rows, no throw. See toRows.
+   */
   campaignJson?: CampaignJsonInput | null;
   /** Launch/LEOP milestones (tOffsetS is already signed-MET-relative). */
   milestones?: readonly Milestone[];
@@ -130,23 +146,103 @@ export const MAX_TICKS = 12;
 // ── parsing ─────────────────────────────────────────────────────────────────
 
 /**
+ * Campaign stamp grammar: "T+HH:MM", optionally with an ":SS" group. K3-51:
+ * ANCHORED (the orchestrator's own CAMPAIGN_AT_PATTERN is anchored too, so a
+ * stamp embedded in surrounding prose no longer parses as a time) and the
+ * minute/second fields are range-checked in parseCampaignAt below — "T+01:75"
+ * is not one hour seventy-five minutes, it is not a time.
+ */
+const CAMPAIGN_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})(?::(\d{2}))?$/;
+
+/** Fields the pattern above cannot rule out but the calendar can. */
+const SECONDS_PER_MINUTE = 60;
+const SECONDS_PER_HOUR = 3600;
+
+/**
  * Campaign stamp → signed MET seconds. "T+HH:MM" and "T+HH:MM:SS" are both
- * accepted; unparseable/missing input yields 0 (same contract as
- * campaignOrchestrator's parseAtToSeconds).
+ * accepted; a missing, malformed or out-of-range stamp yields 0. The 0 rather
+ * than null of campaignOrchestrator's parseAtToSeconds is deliberate: its
+ * callers must be able to SKIP a bad scenario, whereas a timeline segment
+ * needs a number, and a zero-length segment at T+0 is the honest "no placement
+ * known" rendering. Surrounding whitespace is trimmed, not rejected.
+ *
+ * W68 NEW-TLM-1: TOTAL over whatever it is handed. A truthy non-string
+ * (`300`, `{}`, `true`) used to clear the `!at` gate and throw
+ * `TypeError: at.trim is not a function` out of the strip; it now lands on the
+ * same 0 as every other malformed stamp, which is also how the sibling
+ * campaignOrchestrator.ts parseAtToSeconds guards it (`typeof at !== 'string'`).
+ * The parameter type stays `string | null | undefined`: this is defence-in-depth
+ * for an UNVALIDATED document, not licence for a typed caller to pass a number
+ * (same "unreachable today, pinned as the contract of an exported pure function"
+ * stance this module already takes for the timeToX NaN guard). Rejected
+ * alternative — validate `at` at load and refuse the pack — has nothing to hook
+ * into here: the only app-code source is a static JSON import
+ * (MissionTimeline.tsx:37 and :373) where a numeric `at` is already a tsc
+ * TS2322 error, and buildTimeline returns a Timeline with no error channel.
+ * Behaviour delta: a `String` object is a non-string, so it now yields 0
+ * where it parsed before.
  */
 export function parseCampaignAt(at: string | null | undefined): number {
-  if (!at) return 0;
-  const m = at.match(/T\+(\d+):(\d+)(?::(\d+))?/);
+  if (typeof at !== 'string' || !at) return 0;
+  const m = CAMPAIGN_AT_PATTERN.exec(at.trim());
   if (!m) return 0;
   const [, hRaw, mRaw, sRaw] = m;
   const h = parseInt(hRaw ?? '0', 10);
   const min = parseInt(mRaw ?? '0', 10);
   const s = sRaw !== undefined ? parseInt(sRaw, 10) : 0;
   if (!Number.isFinite(h) || !Number.isFinite(min) || !Number.isFinite(s)) return 0;
-  return h * 3600 + min * 60 + s;
+  // K3-51: 60 is EXCLUDED — "T+00:59" is the last legal minute, "T+01:00" is
+  // the next hour. Before this check "T+01:60" parsed to 7200 s, i.e. a stamp
+  // one hour past its own boundary silently became a different, later time.
+  if (min >= SECONDS_PER_MINUTE || s >= SECONDS_PER_MINUTE) return 0;
+  return h * SECONDS_PER_HOUR + min * SECONDS_PER_MINUTE + s;
 }
 
 // ── builder ─────────────────────────────────────────────────────────────────
+
+/** Shared empty container for `toRows`; `never[]` so it fits every row type. */
+const NO_ROWS: readonly never[] = [];
+
+/**
+ * W69 NEW-TLM-2: the container guard the builders at this module's boundary
+ * needed. `?? []` was already trying to say "no rows for this lane" — `:91`
+ * documents `campaignJson` null/undefined → no OPS lane — but it only fires on
+ * null/undefined, so an object or a string where a hand-edited pack should have
+ * had an array still reached `.forEach` / `for…of` and threw
+ * `TypeError: scenarios.forEach is not a function` out of the strip's `useMemo`
+ * (MissionTimeline.tsx:371), taking EVERY lane down with it — the same defect
+ * class K3R-41 closed with `?? 0` in the voice loop, one frame above the
+ * `parseCampaignAt` totality guard.
+ *
+ * Boundary rule: guard at the boundary, trust the interior. `toRows` covers the
+ * arrays a caller OUTSIDE this module hands a builder (campaign document,
+ * milestone list, pass rows, ground-track samples). It is deliberately NOT
+ * applied to `extendTimeline` / `visibleSegments`, whose arrays are this
+ * module's own output — re-guarding an invariant the boundary already
+ * establishes is dead code by the same argument that removed MINUTES_PER_HOUR.
+ * Tolerance rather than load-time validation, for the reasons `parseCampaignAt`
+ * already gives: `buildTimeline` returns a `Timeline` with no error channel, so
+ * a rejected document has nowhere to land, and the bundled pack is a static
+ * JSON import where a mistyped container is a tsc TS2322 error before runtime.
+ * The `campaignOrchestrator.ts` D-25 validator that MissionTimeline bypasses is
+ * the asymmetry this leaves open — a different wave's row, see report-W69.
+ */
+function toRows<T>(value: unknown): readonly T[] {
+  return Array.isArray(value) ? value : NO_ROWS;
+}
+
+/**
+ * A row has to be an OBJECT: `null`/`undefined` throws on the first field read
+ * and a bare primitive carries no fields, so neither can become a bar. This is
+ * NOT the leaf rule — an entry that EXISTS but has an unparseable `at` is kept
+ * and parks at T+0, because we know a scenario is there and only its placement
+ * is unknown. An entry that does not exist would be a fabricated bar, so it is
+ * skipped. Callers guard inside the loop, never with a `filter`, so the `i`
+ * behind `ops-<i>` / `gs-c-<i>` / `ms-` ids stays the source-array index.
+ */
+function isRow(value: unknown): boolean {
+  return typeof value === 'object' && value !== null;
+}
 
 /**
  * Compose the whole-mission segment set on one signed-MET axis.
@@ -156,13 +252,20 @@ export function parseCampaignAt(at: string | null | undefined): number {
  * - Campaign passes (sc.pass.aos/los) → GS bars, directly on the MET axis.
  * - Live PassRows → GS bars via (epochMs − metEpochMs)/1000; dropped when
  *   metEpochMs is not finite (no honest placement exists without it).
+ *
+ * W69 NEW-TLM-2: TOTAL over the containers it iterates. A non-array `scenarios`
+ * / `milestones` / `passes`, and a null or primitive entry inside one, yield no
+ * rows for that lane instead of a TypeError that takes the whole strip (every
+ * lane) down with it — see toRows / isRow for the boundary rule and the entry
+ * vs leaf distinction. Source indexes survive, so `ms-` / `ops-<i>` / `gs-c-<i>`
+ * ids still name the same position.
  */
 export function buildTimeline(input: BuildTimelineInput = {}): Timeline {
   const { campaignJson, milestones, passes, metEpochMs } = input;
   const segments: TimelineSegment[] = [];
 
-  for (const m of milestones ?? []) {
-    if (!Number.isFinite(m.tOffsetS)) continue;
+  for (const m of toRows<Milestone>(milestones)) {
+    if (!isRow(m) || !Number.isFinite(m.tOffsetS)) continue;
     segments.push({
       id: `ms-${m.id}`,
       lane: m.tOffsetS <= LEOP_BOUNDARY_S ? 'LAUNCH' : 'LEOP',
@@ -173,8 +276,9 @@ export function buildTimeline(input: BuildTimelineInput = {}): Timeline {
     });
   }
 
-  const scenarios = campaignJson?.scenarios ?? [];
+  const scenarios = toRows<CampaignScenarioInput>(campaignJson?.scenarios);
   scenarios.forEach((sc, i) => {
+    if (!isRow(sc)) return;
     const startS = parseCampaignAt(sc.at);
     const limit = sc.time_limit_s;
     segments.push({
@@ -201,7 +305,8 @@ export function buildTimeline(input: BuildTimelineInput = {}): Timeline {
   });
 
   if (typeof metEpochMs === 'number' && Number.isFinite(metEpochMs)) {
-    (passes ?? []).forEach((row, i) => {
+    toRows<PassRow>(passes).forEach((row, i) => {
+      if (!isRow(row)) return;
       if (!Number.isFinite(row.aosMs) || !Number.isFinite(row.losMs)) return;
       const startS = (row.aosMs - metEpochMs) / 1000;
       const endS = Math.max((row.losMs - metEpochMs) / 1000, startS);
@@ -252,6 +357,8 @@ export function buildTimeline(input: BuildTimelineInput = {}): Timeline {
  * Contract:
  * - Non-finite samples are dropped, input is sorted ascending by tMs (same
  *   hygiene as computePasses); < 2 usable samples → [].
+ * - W69 NEW-TLM-2: a NON-ARRAY `trackSamples`, or a null/primitive entry inside
+ *   one, is not a sample — same toRows/isRow boundary rule as buildTimeline.
  * - Non-finite met0Ms → [] (no honest placement, mirrors the live-pass rule).
  * - The first segment opens at the first sample (even mid-revolution) and a
  *   trailing PARTIAL revolution is kept as its own segment — it is real
@@ -263,10 +370,13 @@ export function buildRevSegments(
   met0Ms: number,
 ): TimelineSegment[] {
   if (!Number.isFinite(met0Ms)) return [];
-  const samples = trackSamples
+  const samples = toRows<GroundTrackSample>(trackSamples)
     .filter(
       (s) =>
-        Number.isFinite(s.tMs) && Number.isFinite(s.latDeg) && Number.isFinite(s.lonDeg),
+        isRow(s) &&
+        Number.isFinite(s.tMs) &&
+        Number.isFinite(s.latDeg) &&
+        Number.isFinite(s.lonDeg),
     )
     .slice()
     .sort((a, b) => a.tMs - b.tMs);
@@ -347,14 +457,26 @@ const HOLD_LABEL_MAX_TOKENS = 2;
 
 /**
  * C08: abbreviate a hold label for the tight LAUNCH lane, deterministic and
- * pure. Digits merge into the preceding token ("STAGE 1" → "S1") and the
- * result is capped at HOLD_LABEL_MAX_TOKENS after the leading "HOLD":
- * "STAGE 1 PRESSURE NORMAL" → "HOLD S1 PRESS".
+ * pure. A leading "HOLD" (plus a following "AT"/"FOR") is stripped first, so
+ * the function is IDEMPOTENT for a milestone already named "HOLD …" — the
+ * canonical "HOLD" prefix is re-added exactly once. Digits merge into the
+ * preceding token ("STAGE 1" → "S1") and the result is capped at
+ * HOLD_LABEL_MAX_TOKENS after the leading "HOLD":
+ * "STAGE 1 PRESSURE NORMAL" → "HOLD S1 PRESS"
+ * "HOLD STAGE 1 PRESSURE NORMAL" → "HOLD S1 PRESS" (same, not "HOLD HOLD S1").
  */
 export function abbreviateHoldLabel(label: string): string {
   const words = label.trim().toUpperCase().split(/\s+/).filter(Boolean);
+  // K3-48: an un-stripped leading "HOLD" consumed one of the two token slots,
+  // so "HOLD STAGE 1 PRESSURE NORMAL" rendered as "HOLD HOLD S1" — doubled
+  // AND truncated, losing the pressure qualifier entirely.
+  let start = 0;
+  if (words[0] === 'HOLD') {
+    start = 1;
+    if (words[1] === 'AT' || words[1] === 'FOR') start = 2;
+  }
   const tokens: string[] = [];
-  for (const w of words) {
+  for (const w of words.slice(start)) {
     if (/^\d+$/.test(w) && tokens.length > 0) {
       tokens[tokens.length - 1] = (tokens[tokens.length - 1] ?? '') + w;
       continue;
@@ -385,8 +507,8 @@ export function buildHoldMarkers(
   if (!Number.isFinite(axisEpochMs)) return [];
   const released = holdSnapshot?.released;
   const markers: HoldMarker[] = [];
-  for (const m of milestones) {
-    if (m.kind !== 'HOLD_POINT' || !Number.isFinite(m.tOffsetS)) continue;
+  for (const m of toRows<Milestone>(milestones)) {
+    if (!isRow(m) || m.kind !== 'HOLD_POINT' || !Number.isFinite(m.tOffsetS)) continue;
     markers.push({
       id: `hold-marker-${m.id}`,
       lane: 'LAUNCH',
@@ -451,12 +573,20 @@ export function tickMarks(tMin: number, tMax: number): number[] {
   return ticks;
 }
 
+/** Rendered by formatTickLabel/formatMetClock when the time is not a number. */
+const INVALID_TICK_LABEL = 'T--:--';
+const INVALID_MET_CLOCK = 'T+--:--:--';
+
 /**
  * Tick stamp: "T-HH:MM" / "T+HH:MM" (total hours), liftoff reads "TLO".
  * A03 NIT-11: the hour is zero-padded to 2 digits so ticks line up with the
  * formatMetClock seek-flash style (T-00:15, not T-0:15).
+ * K3-50: the finite guard matches formatMetClock's. Without it a non-finite
+ * bound reached the window header and the tick rail as the literal "T+NaN:NaN"
+ * (Math.floor(NaN/60) and NaN % 60 are both NaN, and String(NaN) is "NaN").
  */
 export function formatTickLabel(tS: number): string {
+  if (!Number.isFinite(tS)) return INVALID_TICK_LABEL;
   if (Math.abs(tS) < 1) return 'TLO';
   const sign = tS < 0 ? 'T-' : 'T+';
   const totalMin = Math.floor(Math.abs(tS) / 60);
@@ -557,11 +687,38 @@ export interface SeekResult {
 }
 
 /**
+ * Exact nearest-frame scan, used when the binary search's ascending-order
+ * precondition does not hold (K3-53). Same rule as the search: nearest wins,
+ * ties prefer the EARLIER index.
+ */
+function linearNearestIndex(samples: readonly { tMs: number }[], targetMs: number): number {
+  let best = 0;
+  let bestDist = Math.abs((samples[0]?.tMs ?? 0) - targetMs);
+  for (let i = 1; i < samples.length; i++) {
+    const d = Math.abs((samples[i]?.tMs ?? 0) - targetMs);
+    if (d < bestDist) {
+      // strict `<` keeps the earlier frame on a tie, as the search does
+      best = i;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+/**
  * Binary-search the index of the frame whose `tMs` is nearest `targetMs`.
  * `samples` MUST be ascending by `tMs` (the store's history is chronological).
  * Clamps to the first/last frame when the target falls outside the sampled
  * span; ties prefer the earlier frame. Returns -1 on empty input or a
  * non-finite target.
+ *
+ * K3-53: that ordering requirement was documented but never checked, so a
+ * disordered array silently returned a wrong frame. The precondition is now
+ * verified once (NaN entries are neither ascending nor descending, so they
+ * leave the search's behaviour exactly as it was) and a failure falls back to
+ * an exact linear scan. Indexes always refer to the ORIGINAL array either
+ * way — sorting a copy, as buildRevSegments does, would return an index the
+ * caller cannot use.
  */
 export function nearestHistoryIndex(
   samples: readonly { tMs: number }[],
@@ -569,6 +726,11 @@ export function nearestHistoryIndex(
 ): number {
   const n = samples.length;
   if (n === 0 || !Number.isFinite(targetMs)) return -1;
+  for (let i = 1; i < n; i++) {
+    if ((samples[i]?.tMs ?? Number.NaN) < (samples[i - 1]?.tMs ?? Number.NaN)) {
+      return linearNearestIndex(samples, targetMs);
+    }
+  }
   let lo = 0;
   let hi = n - 1;
   while (lo <= hi) {
@@ -631,9 +793,15 @@ export function xToTime(x: number, tMin: number, tMax: number, width: number): n
   return tMin + frac * span;
 }
 
-/** Signed-MET seconds → "T+HH:MM:SS" / "T-HH:MM:SS" clock stamp (seek flash). */
+/**
+ * Signed-MET seconds → "T+HH:MM:SS" / "T-HH:MM:SS" clock stamp (seek flash).
+ * K3-49: a non-finite time returns INVALID_MET_CLOCK, not "T+00:00:00". The
+ * old fallback was pixel-for-pixel the LIFTOFF stamp, so a frame time that
+ * could not be converted was displayed to the operator as a hard, confident
+ * "we are at T+0" — the worst possible direction for a fabricated clock.
+ */
 export function formatMetClock(tS: number): string {
-  if (!Number.isFinite(tS)) return 'T+00:00:00';
+  if (!Number.isFinite(tS)) return INVALID_MET_CLOCK;
   const sign = tS < 0 ? 'T-' : 'T+';
   const a = Math.floor(Math.abs(tS));
   const h = Math.floor(a / 3600);
@@ -678,12 +846,14 @@ export const LANE_EMPTY: Record<TimelineLane, string> = {
  * - Hold markers ride the LAUNCH lane; their extents merge only when they
  *   fall OUTSIDE the existing span (FIT then shows the upcoming hold without
  *   wasting window on nothing new).
- * - When holds extend the span the base returns with the widened window and
- *   NO REV merge — the original component's early return, preserved so the
- *   render contract is unchanged.
- * - Otherwise REV segments join the base set (sorted by startS) and the
- *   extent is re-derived over the merged list; the degenerate-span guard
- *   widens tMax to tMin + 1 s.
+ * - REV segments join the base set (sorted by startS) and the extent is
+ *   re-derived over the merged list; the degenerate-span guard widens tMax to
+ *   tMin + 1 s.
+ * - W54-A1: the REV merge now runs on BOTH paths. It used to be skipped when a
+ *   hold widened the window, so `MissionTimeline.tsx` kept rendering
+ *   `REVS {revSegs.length}` from the UNMERGED array while drawing none of them
+ *   — the badge claimed revs the operator could not see. A hold must be able
+ *   to widen the window without hiding data the caller explicitly passed in.
  */
 export function extendTimeline(
   base: Timeline,
@@ -696,11 +866,12 @@ export function extendTimeline(
     if (m.startS < tMin) tMin = m.startS;
     if (m.startS > tMax) tMax = m.startS;
   }
-  if (tMin !== base.tMin || tMax !== base.tMax) {
+  const holdsWidened = tMin !== base.tMin || tMax !== base.tMax;
+  if (revSegs.length === 0) {
+    if (!holdsWidened) return base;
     if (tMax - tMin < 1) tMax = tMin + 1;
     return { ...base, tMin, tMax };
   }
-  if (revSegs.length === 0) return base;
   const segments = [...base.segments, ...revSegs].sort((a, b) => a.startS - b.startS);
   let lo = Number.POSITIVE_INFINITY;
   let hi = Number.NEGATIVE_INFINITY;
@@ -709,7 +880,15 @@ export function extendTimeline(
     const end = s.endS ?? s.startS;
     if (end > hi) hi = end;
   }
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return base;
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+    if (!holdsWidened) return base;
+    if (tMax - tMin < 1) tMax = tMin + 1;
+    return { ...base, tMin, tMax };
+  }
+  // A hold is a WINDOW request, not a data source: the segment extent wins, but
+  // never shrink below the hold-widened span the caller asked for.
+  if (lo > tMin) lo = tMin;
+  if (hi < tMax) hi = tMax;
   if (hi - lo < 1) hi = lo + 1;
   return { segments, tMin: lo, tMax: hi };
 }
@@ -724,22 +903,29 @@ export interface NowClockInput {
 /**
  * Signed console time driving the NOW line: MET once liftoff is in, −T-
  * through the count, null while the clock is cold.
+ *
+ * K3-34: "cold" also covers a clock that has started but is reporting a
+ * non-finite field. The old `tMinusSeconds !== null` test let NaN/−Infinity
+ * through as a signed time, and autoWindow then built a NaN window — which
+ * timeToX resolved to the plot centre for EVERY segment, collapsing the whole
+ * Gantt onto one column. 0 is a real value (the countdown just ended) and is
+ * still returned, not treated as cold.
  */
 export function signedNowSeconds(clock: NowClockInput): number | null {
-  return clock.liftoffReached
-    ? clock.metSeconds
-    : clock.tMinusSeconds !== null
-      ? -clock.tMinusSeconds
-      : null;
+  if (clock.liftoffReached) {
+    return Number.isFinite(clock.metSeconds) ? clock.metSeconds : null;
+  }
+  if (clock.tMinusSeconds === null || !Number.isFinite(clock.tMinusSeconds)) return null;
+  return -clock.tMinusSeconds;
 }
 
 /**
  * The AUTO follow window: T-15 min … T+2 h around now (the DEFAULT_T_MIN_S /
  * DEFAULT_T_MAX_S constants hold those offsets); falls back to the full
- * timeline extent while the clock is cold (nowS null).
+ * timeline extent while the clock is cold (nowS null or non-finite).
  */
 export function autoWindow(nowS: number | null, tl: Timeline): TimelineWindow {
-  if (nowS === null) return { min: tl.tMin, max: tl.tMax };
+  if (nowS === null || !Number.isFinite(nowS)) return { min: tl.tMin, max: tl.tMax };
   return { min: nowS + DEFAULT_T_MIN_S, max: nowS + DEFAULT_T_MAX_S };
 }
 
@@ -782,7 +968,14 @@ export function seekFlashText(
 ): string {
   const toAxis = (twinS: number): string =>
     formatMetClock(twinSecToAxis(twinS, axisEpochMs, twinStartEpochMs));
-  if (res.outcome === 'SEEK') return `SEEK → ${toAxis(res.snappedMs / 1000)}`;
+  // K3-49: name the unconvertible case rather than let it inherit the marker
+  // silently — the flash chip is the only place the operator learns the seek
+  // did not land on a real frame time.
+  if (res.outcome === 'SEEK') {
+    return Number.isFinite(res.snappedMs)
+      ? `SEEK → ${toAxis(res.snappedMs / 1000)}`
+      : `SEEK → ${INVALID_MET_CLOCK}`;
+  }
   if (live.length === 0) return 'OUT OF BUFFER (no frames)';
   const first = live[0]?.timeSec ?? 0;
   const last = live[live.length - 1]?.timeSec ?? 0;

@@ -32,7 +32,7 @@ Single-player rehearsal is a demo; instructor-led team drills with live inject c
 
 ### P4 — The India moat
 Data residency (AWS Mumbai), IN-SPACe/ISTRAC adjacency, rupee pricing, DPIIT/StartupTN credibility. Slingshot sells dollars to USG primes; this is structurally hard for them to follow.
-- **Move:** keep the multi-instance scaling story honest ([[Issue Catalog 2026-09-05]] SRV-H2 — Redis read-through), then claim "deployable in-region, per-tenant" credibly.
+- **Move:** keep the multi-instance scaling story honest, then claim "deployable in-region, per-tenant" credibly. `SRV-H2` — cited here as "Redis read-through" — is **not an ID in [[Issue Catalog 2026-09-05]]**: its High table lists SRV-H1, SRV-H3, SRV-H4, SRV-H5, SRV-H6 (17 rows), never SRV-H2. The read-through it names now exists in code: `src/server/src/server.ts:784` (`await this.redis.get(...)`), `:863` (`process.env.REDIS_URL ? new RedisSessionStore() : new InMemorySessionStore()`), `:1048` and `:1060` (Socket.IO Redis adapter, logging "Redis adapter enabled for horizontal scale"). Both are gated on `REDIS_URL` being set, so the honest 2026-09-30 claim is "Redis read-through and socket adapter implemented; inactive unless `REDIS_URL` is set". (ID `SRV-H3` is the separate PG Pool leak, not this.)
 - **Pricing anchor:** team seats below the OpenC3 $33k–100k/yr ceiling; ~$6,500/class training anchor from STRATEGIC_ANALYSIS — abandon the refuted per-satellite ₹20L model ([[Corrected Claims v2]] C4).
 
 ### P5 — Trust artifacts: verifiable AARs and certificates

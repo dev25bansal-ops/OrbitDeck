@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 
 // A15/D01: video-wall big-screen spec — canvas-free via ?view=wall.
 //

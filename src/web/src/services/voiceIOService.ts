@@ -130,6 +130,15 @@ export function matchCommandPhrase(transcript: string): VoiceMatch | null {
 
 /** Spoken-form templates for alarm severities (prefix flavor only — the alarm
  *  title carries the substance). */
+/**
+ * ADV-03: minimum recognizer confidence for an alternative to be trusted
+ * enough to CLEAR a needsConfirm gate. Speech output is an untrusted input
+ * channel (ambient audio, another operator, a replayed recording), so a
+ * low-confidence alternative must never be able to execute a command that a
+ * better-scoring alternative flagged as needing confirmation.
+ */
+const MIN_TRUSTED_CONFIDENCE = 0.6;
+
 const SEVERITY_PREFIX: Record<AlarmItem['severity'], string> = {
   warning: 'Caution',
   critical: 'Warning',
@@ -143,8 +152,12 @@ class VoiceIOService {
   private annunciationEnabled = false;
   /** Latest snapshot alarms for the pending-confirm readback. */
   private pendingConfirm: VoiceMatch | null = null;
+  /** ADV-03: which press-to-talk burst owns `pendingConfirm` (null = unbound). */
+  private pendingConfirmBurstId: number | null = null;
   /** Mute-flush subscription (silence must stop queued speech too). */
   private unsubscribeMute: (() => void) | null = null;
+  /** ADV-03: utterances this service owns, so it never cancels someone else's. */
+  private ownedUtterances = 0;
 
   // ── capability probes ──────────────────────────────────────────────────
   /** Uncached probe: property-presence checks are cheap and always current
@@ -197,14 +210,22 @@ class VoiceIOService {
       if (alarm.acknowledged || alarm.cleared) continue;
       this.speakAlarm(alarm);
     }
-    // Bound the seen-set: drop ids no longer in the live list first, then
-    // keep the newest if still over cap. Eviction is keyed to live-list
-    // membership so a resident alarm can never be re-spoken by eviction.
+    // Bound the seen-set. ADV-03 fix: the old code filtered to live ids and
+    // then `.slice(-400)`, keeping the NEWEST 400. With more than 400
+    // concurrently unacknowledged alarms the OLDEST LIVE alarm was dropped and
+    // re-announced on every tick — a permanent loop precisely during a mass
+    // fault cascade. The docstring claimed this "can never" happen. Cap only
+    // the historical ids; the live set is never sliced.
     if (this.spokenAlarmIds.size > 400) {
       const live = new Set(alarms.map((a) => a.id));
-      this.spokenAlarmIds = new Set(
-        [...this.spokenAlarmIds].filter((id) => live.has(id)).slice(-400)
-      );
+      const liveKept = new Set<string>();
+      const historical: string[] = [];
+      for (const id of this.spokenAlarmIds) {
+        if (live.has(id)) liveKept.add(id);
+        else historical.push(id);
+      }
+      // Cap only the non-live (already-resolved) ids.
+      this.spokenAlarmIds = new Set([...liveKept, ...historical.slice(-400)]);
     }
   }
 
@@ -236,6 +257,14 @@ class VoiceIOService {
       utter.rate = 1.05;
       utter.volume = 0.9;
       utter.lang = 'en-US';
+      // ADV-03: track ownership so cancelQueuedSpeech() can avoid flushing
+      // utterances this service did not queue (e.g. the MCC VoiceLoop's).
+      this.ownedUtterances += 1;
+      const release = () => {
+        this.ownedUtterances = Math.max(0, this.ownedUtterances - 1);
+      };
+      utter.addEventListener('end', release);
+      utter.addEventListener('error', release);
       synth.speak(utter);
     } catch {
       // Speech must never break the console.
@@ -244,6 +273,12 @@ class VoiceIOService {
 
   /** Flush queued speech (mute transition) — silence must be immediate. */
   private cancelQueuedSpeech(): void {
+    // ADV-03: `window.speechSynthesis.cancel()` is GLOBAL — it flushes every
+    // window's queue. The MCC VoiceLoop documents exactly this hazard and
+    // guards it by checking whether it owns any utterances; this service had no
+    // such guard, so muting the header while a launch countdown was speaking
+    // truncated it mid-word. Only cancel when we own something.
+    if (this.ownedUtterances === 0) return;
     try {
       window.speechSynthesis?.cancel();
     } catch {
@@ -268,12 +303,30 @@ class VoiceIOService {
    * match's transcript for the accept list (harmless overlap with the
    * command path — "confirm" itself never grammars).
    */
-  tryResolveConfirmWord(rawTranscript: string): VoiceMatch | null {
+  tryResolveConfirmWord(rawTranscript: string, burstId?: number): VoiceMatch | null {
     const pending = this.pendingConfirm;
     if (!pending) return null;
+    // ADV-03: a pending confirm is bound to the press-to-talk burst that
+    // created it. Without this, burst 1's "save hold" is still pending when a
+    // DIFFERENT burst (ambient audio, a second operator, a replayed recording)
+    // says "yes" — and that second burst executes the first one's command with
+    // no visible prompt. A mismatched burst leaves the pending intact so the
+    // legitimate owner can still resolve it.
+    if (burstId !== undefined && this.pendingConfirmBurstId !== null && burstId !== this.pendingConfirmBurstId) {
+      return null;
+    }
+    // From here the transcript belongs to the owning burst, so it may resolve
+    // OR cancel the pending — the documented contract is "null when the word
+    // was cancel-shaped", which DROPS the pending. (Only a burst mismatch
+    // above leaves it intact, so the legitimate owner can still answer.)
     this.pendingConfirm = null;
+    this.pendingConfirmBurstId = null;
     const normalized = rawTranscript.toLowerCase().trim();
-    if (!/^(confirm|confirmed|confirm it|execute|yes|go|affirmative)\b/.test(normalized)) return null;
+    // ADV-03: the old regex was a bare prefix match with no end anchor, so
+    // "going around the orbit", "yesterday's log" and "goosebumps" all resolved
+    // a pending confirm. Require the affirmation to BE the utterance (plus at
+    // most two filler words).
+    if (!isAffirmation(normalized)) return null;
     return { ...pending, needsConfirm: false };
   }
 
@@ -281,13 +334,42 @@ class VoiceIOService {
   clearPendingConfirm(): VoiceMatch | null {
     const pending = this.pendingConfirm;
     this.pendingConfirm = null;
+    this.pendingConfirmBurstId = null;
     return pending;
   }
 
-  /** Register a recognition result as the new pending confirm (or none). */
-  setPendingConfirm(match: VoiceMatch | null): void {
+  /** Register a recognition result as the new pending confirm (or none).
+   *  `burstId` binds it to one press-to-talk session (see tryResolveConfirmWord). */
+  setPendingConfirm(match: VoiceMatch | null, burstId?: number): void {
     this.pendingConfirm = match;
+    this.pendingConfirmBurstId = match ? (burstId ?? null) : null;
   }
+
+  /** Tear down the mute subscription and any owned speech (component unmount). */
+  dispose(): void {
+    this.unsubscribeMute?.();
+    this.unsubscribeMute = null;
+    this.cancelQueuedSpeech();
+    this.pendingConfirm = null;
+    this.pendingConfirmBurstId = null;
+  }
+}
+
+/**
+ * ADV-03: is this utterance an affirmation of a pending confirm?
+ * The whole utterance must be the affirm token plus at most two filler words.
+ * This rejects "going around the orbit", "yesterday's log" and "goosebumps",
+ * which a bare prefix match accepted.
+ */
+const AFFIRM_TOKENS = new Set([
+  'confirm', 'confirmed', 'execute', 'yes', 'yeah', 'yep',
+  'go', 'affirmative', 'proceed', 'do it', 'ok', 'okay',
+]);
+
+export function isAffirmation(normalized: string): boolean {
+  const words = normalized.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 3) return false;
+  return AFFIRM_TOKENS.has(words[0] ?? '');
 }
 
 // ── IN: the push-to-talk recognizer ─────────────────────────────────────────
@@ -337,7 +419,13 @@ export interface RecognizerEvents {
  * ever fire onMatch; free dictation is discarded as onNoMatch, so voice can
  * never invent a command the keyboard path would reject.
  */
+/** ADV-03: monotonic burst identity source (see PushToTalkSession.burstId). */
+let burstCounter = 0;
+
 export class PushToTalkSession {
+  /** ADV-03: identity of THIS recognition burst. A pending confirm is bound to
+   *  it, so a different burst cannot resolve it. */
+  readonly burstId: number = ++burstCounter;
   private recognition: MinimalSpeechRecognition | null = null;
   private stopped = false;
   /** High-water mark of processed result indices (session-local): the spec's
@@ -415,9 +503,21 @@ export class PushToTalkSession {
         const match = matchCommandPhrase(alt.transcript);
         if (match) {
           const withConfidence: VoiceMatch = { ...match, confidence: alt.confidence ?? null };
+          // ADV-03: the old predicate preferred a `!needsConfirm` alternative
+          // UNCONDITIONALLY. A low-confidence alternative could therefore
+          // displace a high-confidence one that needed confirmation, and the
+          // command then executed with NO prompt: alternatives
+          // [{'save hold', 0.95}, {'switch to spare wheel', 0.31}] fired
+          // ADCS_SWITCH_WHEEL_SPARE directly. A clean match may only displace a
+          // needsConfirm peer when it clears MIN_TRUSTED_CONFIDENCE itself.
+          const displacesConfirmGate =
+            !withConfidence.needsConfirm &&
+            best !== null &&
+            best.needsConfirm &&
+            (withConfidence.confidence ?? 0) >= MIN_TRUSTED_CONFIDENCE;
           if (
             !best ||
-            (!withConfidence.needsConfirm && best.needsConfirm) ||
+            displacesConfirmGate ||
             (withConfidence.needsConfirm === best.needsConfirm &&
               (withConfidence.confidence ?? 0) > (best.confidence ?? 0))
           ) {

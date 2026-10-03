@@ -345,20 +345,25 @@ jobs:
       - name: Freshness gate — committed health.json matches the measured run
         run: node tools/generate_health.cjs --check
 
+      # WAVE-4: these three steps ran `python outputs/validate_issue_catalog.py`,
+      # but `/outputs/` is gitignored (.gitignore:55) — so on a clean checkout
+      # the file does not exist and Python exits 2 ("can't open file"). The job
+      # the README calls the mechanism that prevents doc rot was unconditionally
+      # RED. The validator now lives in tools/ and is version-controlled.
       - name: Issue-catalog inventory validation (root catalog)
-        run: python outputs/validate_issue_catalog.py
+        run: python tools/validate_issue_catalog.py
 
       - name: Doc-fact self-test — the checker must see planted stale numbers
-        run: python outputs/validate_issue_catalog.py --self-test
+        run: python tools/validate_issue_catalog.py --self-test
 
       - name: Doc-fact gate — live docs link health.json, never misquote it
-        run: python outputs/validate_issue_catalog.py --facts
+        run: python tools/validate_issue_catalog.py --facts
 
   # ---------------------------------------------------------------------------
-  # (b3) D-15: Playwright E2E — the 10-spec suite was claimed as a gate in the
-  #      README but never ran in CI. Runs against vite dev (auto-started by the
-  #      webServer block in playwright.config.ts), chromium only, 1 worker,
-  #      1 CI retry, forbidOnly on.
+  # (b3) D-15: Playwright E2E — 15 spec files / 23 tests under src/web/tests/e2e.
+  #      MEASURED green locally on 2026-09-30: 23 passed in 2.1 min. Runs against
+  #      vite dev (webServer block in playwright.config.ts) with NO gateway on
+  #      :4000; tests/e2e/_fixtures.ts turns an unmocked /api call into a red test.
   # ---------------------------------------------------------------------------
   web-e2e:
     name: Web — Playwright E2E (chromium)
@@ -385,7 +390,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run E2E suite (vite dev auto-started by config)
-        run: npm run e2e
+        run: npm run e2e:ci
 
   # ---------------------------------------------------------------------------
   # (b2) A14/M2: docker-smoke — both image targets must actually BUILD, and the
@@ -446,12 +451,18 @@ jobs:
       # A12/H1: the browser fetches /models/onnx/* from src/web/public —
       # verify those deployed copies still byte-match the parity-checked
       # src/models/ml/onnx artifacts (digests recorded in metadata).
-      - name: Verify deployed ONNX matches parity ONNX (A12/H1)
-        run: python tools/sync_onnx_to_public.py --check
-
+      #
+      # WAVE-4: this step ran BEFORE actions/setup-python. The script is pure
+      # stdlib today (hashlib/json/shutil), so it happened to work on the
+      # runner's default interpreter — but it is one import away from breaking,
+      # and a green gate that depends on an unprepared interpreter is fragile.
+      # Python is now provisioned FIRST.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Verify deployed ONNX matches parity ONNX (A12/H1)
+        run: python tools/sync_onnx_to_public.py --check
 
       - name: Install ML dependencies
         run: pip install --no-cache-dir numpy pandas scikit-learn joblib skl2onnx onnxruntime

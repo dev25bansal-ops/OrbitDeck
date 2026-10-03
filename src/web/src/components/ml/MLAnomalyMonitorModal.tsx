@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { SatelliteState } from '../../types/satellite';
 import { mlAnomalyDetectorService, getTrainedChannelId, MLInferenceResult } from '../../services/mlAnomalyDetectorService';
 import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAIMER, FEDERATED_ROUND_DISCLAIMER, RoundError } from '../../services/federatedLearningService';
@@ -141,7 +141,14 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
     // so a thin view that exposes only the last N frames is sufficient.
     const cap = Math.min(200, collected);
     const start = collected - cap;
-    const windowRing = new TelemetryRingBuffer(cap, liveRing.getCapacity() ? 32 : 32);
+    // K4-18: TelemetryRingBuffer's signature is (capacity, channels), so the SECOND
+    // arg is the CHANNEL COUNT, not a capacity. 32 is the fixed telemetry vector
+    // width shared by the live ring (twinStore.ts:183 `new TelemetryRingBuffer(600,
+    // 32)`); each copied frame carries exactly 32 channels, so the window must be
+    // sized at 32 too or `push` truncates it. The old
+    // `liveRing.getCapacity() ? 32 : 32` was degenerate (both branches 32) AND read
+    // the wrong property — a 600-frame capacity used as if it sized the channels.
+    const windowRing = new TelemetryRingBuffer(cap, 32);
     for (let i = 0; i < cap; i++) {
       const frame = liveRing.getFrame(start + i);
       if (!frame) continue;
@@ -187,7 +194,14 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   // every 100ms), which tore down the 400ms interval before it ever fired → cards stuck NOMINAL.
   // Read live values through a ref instead; interval created once on mount.
   const stateRef = useRef(state);
-  stateRef.current = state;
+  // BUG-01 / K4-46: mirror `state` into the ref in a layout effect, NEVER during
+  // render — a render-phase write can commit a torn snapshot into the 400 ms
+  // inference interval below under concurrent rendering. This is the identical
+  // fix ccsds/CCSDSPacketInspectorModal.tsx:69-72 applies (no dep array: run after
+  // every commit so the ref always holds the latest rendered state).
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  });
   const busyRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
@@ -217,7 +231,8 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
           s.attitude.ratesDegS[2],
           rw2 ? rw2.speedRpm : 1800
         ];
-        const cell2 = s.battery.cells[1];
+        // NEW-POSCELL: cell #2 by its declared id — index 1 was correct only by seed order.
+        const cell2 = s.battery.cells.find((c) => c.id === 2);
         const epsVector = [
           s.battery.busVoltageV,
           s.battery.totalCurrentAmps,
@@ -226,12 +241,16 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
           s.battery.stateOfChargePct,
           array1PowerW
         ];
+        // NEW-POSCELL: named nodes by ThermalNodeId, not pack position. The fallback
+        // values are the physicsEngine nominal seeds of those named nodes
+        // (OBC 28.5, BAT 21.6, PAYLOAD 18.2, RW_BOX 23.5, TX_S_BAND 34.2) — kept as the
+        // fail-to-nominal seed, never re-derived from an array index.
         const thermalVector = [
-          s.thermalNodes[0]?.temperatureC || 28.5,
-          s.thermalNodes[1]?.temperatureC || 21.6,
-          s.thermalNodes[2]?.temperatureC || 18.2,
-          s.thermalNodes[3]?.temperatureC || 23.5,
-          s.thermalNodes[4]?.temperatureC || 34.2,
+          s.thermalNodes.find((n) => n.id === 'OBC')?.temperatureC ?? 28.5,
+          s.thermalNodes.find((n) => n.id === 'BAT')?.temperatureC ?? 21.6,
+          s.thermalNodes.find((n) => n.id === 'PAYLOAD')?.temperatureC ?? 18.2,
+          s.thermalNodes.find((n) => n.id === 'RW_BOX')?.temperatureC ?? 23.5,
+          s.thermalNodes.find((n) => n.id === 'TX_S_BAND')?.temperatureC ?? 34.2,
           s.spaceWeather.atmosphericDensityKgM3 * 1e12
         ];
         // 2. One batched inference round-trip for the whole tick
@@ -266,13 +285,31 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   const [engineReady, setEngineReady] = useState(false);
   const [, setTick] = useState(0);
   useEffect(() => {
-    mlAnomalyDetectorService.initialize().then(() => {
-      setEngineReady(true);
-      setTick(t => t + 1);
-    });
+    // WAVE-3: this promise had NO `.catch` and no unmount guard. A rejected
+    // `initialize()` was an unhandled rejection, and the badge stayed pinned to
+    // "Loading ONNX engines in worker…" for the whole session with no way to
+    // tell a slow load from a permanently failed one. An unmount during init
+    // also called setState on a dead component.
+    let cancelled = false;
+    mlAnomalyDetectorService.initialize()
+      .then(() => {
+        if (cancelled) return;
+        setEngineReady(true);
+        setTick(t => t + 1);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        console.warn('[MLAnomalyMonitor] ONNX init failed — showing the statistical fallback', err);
+        setEngineReady(false);
+        setTick(t => t + 1);
+      });
     const statusPoll = setInterval(() => setTick(t => t + 1), 1000);
     const statusPollStop = setTimeout(() => clearInterval(statusPoll), 4000);
-    return () => { clearInterval(statusPoll); clearTimeout(statusPollStop); };
+    return () => {
+      cancelled = true;
+      clearInterval(statusPoll);
+      clearTimeout(statusPollStop);
+    };
   }, []);
   // Honest three-state badge: loading (worker inits in flight) / live / fallback.
   const workerStillLoading = mlAnomalyDetectorService.initInFlight;
@@ -527,6 +564,11 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {Object.entries(modelCatalog).map(([sub, meta]: [string, any]) => {
                     const status = engineStatuses.find(s => s.subsystem === sub);
+                    // K4-17: the "retrained on real data" claim is only honest when a
+                    // model's OWN metadata substantiates it. Per-model evaluation.computedAt
+                    // is that evidence; absent it, render an explicit unverified state
+                    // (the top-level metadata.retrainedOn does NOT prove THIS model).
+                    const retrainedAt = meta.evaluation?.computedAt as string | undefined;
                     return (
                     <tr key={sub}>
                       <td className="p-3 font-bold text-sky-700">{sub}</td>
@@ -539,10 +581,22 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                         </span>
                       </td>
                       <td className="p-3 text-slate-500">
-                        <span className="flex items-center space-x-1 text-emerald-600 font-bold">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>RETRAINED ON REAL DATA</span>
-                        </span>
+                        {retrainedAt ? (
+                          <span
+                            className="flex items-center space-x-1 text-emerald-600 font-bold"
+                            title={`Real-data retrain evaluated ${retrainedAt}`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>RETRAINED ON REAL DATA · {retrainedAt.slice(0, 10)}</span>
+                          </span>
+                        ) : (
+                          <span
+                            className="flex items-center space-x-1 text-amber-600 font-bold"
+                            title="No per-model evaluation record in metadata — real-data retrain not verified for this model"
+                          >
+                            <span>UNVERIFIED</span>
+                          </span>
+                        )}
                       </td>
                     </tr>
                     );

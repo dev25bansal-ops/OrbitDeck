@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 
 // D-36 / D-53: does the strip pen actually travel in a real browser, and at what
 // rate? The live pass that started this measured *pixel hashes* and could not

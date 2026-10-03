@@ -2,6 +2,19 @@ import React, { useState } from 'react';
 import {
   Book, AlertTriangle, X, Search
 } from 'lucide-react';
+import { FOD_THRESHOLDS } from '@shared/fodThresholds';
+
+/**
+ * K4-21: the battery-cell runaway numbers shown in FOD-EPS-01 are rendered FROM
+ * the shared flight-rule constant the twin actually gates on — `isFodBatteryEmergency`
+ * (`src/shared/fodThresholds.ts`) is called by the fault branch at
+ * `sim/physicsEngine.ts:997` and its temperature term is this very `emergencyTempC`.
+ * They used to be retyped as prose, which is how the rulebook and the instructor
+ * control came to disagree (45 °C here, 55 °C there). Same single-source pattern the
+ * SARASWATI service already uses (`services/saraswatiToolUseService.ts:183`).
+ * Pinned by `FlightOpsRulebookModal.test.tsx`.
+ */
+const EPS_CELL = FOD_THRESHOLDS.eps.batteryCell;
 
 interface FlightOpsRulebookModalProps {
   onClose: () => void;
@@ -36,7 +49,7 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
       id: 'FOD-EPS-01',
       subsystem: 'EPS',
       title: 'Battery Cell Internal Short & Thermal Runaway',
-      triggerCondition: 'T_cell > 45°C AND V_cell < 3.2V during nominal charge cycle',
+      triggerCondition: `T_cell > ${EPS_CELL.emergencyTempC}°C AND V_cell < ${EPS_CELL.emergencyVoltageV}V during nominal charge cycle`,
       hazardLevel: 'EMERGENCY',
       immediateAction: 'Command PDU solid-state relay bypass (EPS_ISOLATE_BATTERY_CELL) and engage non-essential load shedding.',
       consequenceOfDelay: 'Thermal propagation to adjacent cells causing irreversible battery pack explosion and total vehicle loss.',
@@ -122,12 +135,24 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
                 <h2 className="text-sm font-bold text-slate-900">
                   FLIGHT OPERATIONS DIRECTIVE (FOD) MALFUNCTION & FDIR RULEBOOK
                 </h2>
-                <span className="bg-sky-50 text-sky-800 border border-sky-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
-                  NASA / ISRO Standard
+                {/* K4-14: this badge read "NASA / ISRO Standard" over content that
+                 *  nowhere in this repo is credited to either agency. The rules derive
+                 *  from OrbitDeck's own note "OrbitDeckVault/40 Build/FOD Malfunction
+                 *  Rulebook.md" (tags: operations, fdir, procedures, standards), which
+                 *  cites no external standard and stops at FOD-PROP-01; the THERMAL/COMMS
+                 *  rules below were authored here (W42). Honest relabel, same treatment
+                 *  FEAT-10 gave the fleet footer ("Static demo dataset — live fleet
+                 *  telemetry is on the roadmap", ConstellationFleetView.tsx) and FEAT-11
+                 *  gave this modal's empty state. */}
+                <span
+                  data-testid="rulebook-provenance"
+                  className="bg-sky-50 text-sky-800 border border-sky-300 text-[10px] px-2 py-0.5 rounded-full font-bold"
+                >
+                  Training scenario pack
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Official Subsystem Malfunction Decision Trees · Telemetry Thresholds · Uplink Command Constraints
+              <p data-testid="rulebook-subtitle" className="text-[11px] text-slate-500 mt-0.5">
+                Subsystem malfunction decision trees authored for this console · Telemetry Thresholds · Uplink Command Constraints
               </p>
             </div>
           </div>
@@ -226,10 +251,24 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
           ))}
         </div>
 
-        {/* Footer */}
+        {/* Footer — K4-14: the left span asserted "Compliant with SpaceOps Mission
+         *  Control Guidelines & ECSS-E-ST-70C". The only other ECSS-E-ST-70C mention in
+         *  this repo is a roadmap item for a future AAR qualification export
+         *  (OrbitDeckVault/40 Build/…Strategic Roadmap.md §3.2, "Implementation
+         *  Approach"), i.e. planned work, not a certification record — so compliance
+         *  could not be substantiated and is now stated as origin instead. The right
+         *  span's "Automatic Decision Tree Validation Enabled" described checks that DO
+         *  exist (tests/unit/rulebookCommands.test.ts, plus the threshold contracts in
+         *  tests/unit/scenarioThresholdConsistency.test.ts and
+         *  tests/unit/fodThresholdPhysicsContract.test.ts); it now names what they
+         *  validate instead of announcing a feature. */}
         <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
-          <span>Compliant with SpaceOps Mission Control Guidelines & ECSS-E-ST-70C</span>
-          <span>Automatic Decision Tree Validation Enabled</span>
+          <span data-testid="rulebook-disclaimer">
+            Training scenario pack authored for this console — not a certified NASA, ISRO or ECSS-E-ST-70C procedure
+          </span>
+          <span data-testid="rulebook-validation">
+            Thresholds and uplink commands are machine-checked against the digital twin
+          </span>
         </div>
       </div>
     </div>

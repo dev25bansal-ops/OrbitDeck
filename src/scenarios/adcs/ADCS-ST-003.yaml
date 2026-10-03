@@ -1,3 +1,8 @@
+# ARCHIVAL REFERENCE TEMPLATE -- documentation / provenance only (K7-35).
+# The scenario the simulator actually loads is the canonical library copy at
+# src/web/src/scenarios/library/03_ADCS-ST-003.yaml. No loader reads this file,
+# so edits here never change product behaviour -- they only keep this archived
+# template internally consistent.
 scenario_id: adcs-star-tracker-lock-loss-003
 code: ADCS-ST-003
 title: "Primary Star Tracker Optical Lock Loss & Attitude Drift"
@@ -62,12 +67,20 @@ fdir_checklist:
   - id: step_verify_st
     phase: verify
     label: "4. Verify Dual Star Tracker Lock & 3D Globe Alignment"
-    description: "Confirm both Star Trackers report >12 tracked stars, valid quaternions, and attitude error <0.02 deg."
+    description: "Confirm ST-1 restored to >14 tracked stars and ST-2 holding >12, both quaternions valid, and attitude error < 0.02 deg."
     time_limit_s: 45
     consequence_if_delayed: "Incomplete verification risks secondary lock loss."
 
 acceptance_criteria:
   - "Navigation switched to ST-2 without attitude divergence"
-  - "ST-1 rebooted and restored to >14 tracked stars"
-  - "Attitude errors bounded < 0.05 deg"
+  # K7-17: the two tracked-star numbers read as contradictory thresholds on one
+  # quantity. They are not -- they bound different trackers, and the scoping is
+  # now explicit in both places: ST-1 must come back ABOVE the 12-star floor it
+  # fell through (acceptance bar 14) while ST-2 only has to HOLD the nominal
+  # floor. Neither number was relaxed.
+  - "ST-1 rebooted and restored to >14 tracked stars (ST-2 holding >12)"
+  # K7-17: the verify step said < 0.02 deg while this criterion said < 0.05 deg
+  # for the same quantity. One number now: the stricter operator-verified
+  # 0.02 deg, so the bar the operator is told to verify IS the grading bar.
+  - "Attitude errors bounded < 0.02 deg"
   - "Downlink RF link maintained throughout sequence"

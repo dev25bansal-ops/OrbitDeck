@@ -5,7 +5,7 @@ title: "Li-Ion Battery Cell #2 Thermal Runaway Excursion"
 subsystem: eps
 difficulty: Elevated
 summary: >-
-  Internal short in Battery Cell #2 causes rapid exothermic heating (>55°C) and voltage
+  Internal short in Battery Cell #2 causes rapid exothermic heating (>45°C) and voltage
   degradation. Immediate solid-state relay bypass and emergency non-essential load shedding
   required before thermal propagation.
 historical_analog: "Mars Global Surveyor battery overheating incident (2006) and commercial smallsat EPS failures."
@@ -24,9 +24,8 @@ inject:
 
 telemetry_signatures:
   - parameter: EPS_BAT_CELL2_TEMP_C
-    nominal_envelope: [18.0, 26.0]
+    nominal_envelope: [15.0, 25.0]
     critical_threshold: 45.0
-    emergency_threshold: 55.0
     apid: 0x202
   - parameter: EPS_BAT_CELL2_VOLTAGE_V
     nominal_envelope: [3.8, 4.15]

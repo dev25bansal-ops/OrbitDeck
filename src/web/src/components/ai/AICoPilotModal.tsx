@@ -4,8 +4,84 @@ import {
   Brain, Sparkles, Send, Terminal, X
 } from 'lucide-react';
 import { showToast } from '../../utils/toast';
-import { streamSaraswatiResponse } from '../../services/saraswatiToolUseService';
+// NEW-AIC-1: `isRw2Fault` is the ONE exported RW-2 gate (K1-15). The local 2-clause
+// copy of it dropped the `frictionCoeff > 0.03` term, so a bearing-friction-only wheel
+// was narrated as healthy here while the tools on the same state called it a fault.
+import { isRw2Fault, streamSaraswatiResponse } from '../../services/saraswatiToolUseService';
 import { getApiToken } from '../../services/apiAuth';
+import { getRoomRole, isRoomConnected } from '../../services/socketService';
+// NEW-AIC-128: the greeting once claimed "128 telemetry parameters". That number was
+// fabricated — the panels actually sample CHANNEL_CATALOG — so the count is now DERIVED
+// from the catalog the way the D-10 confidence percentages were deleted, not re-invented.
+import { CHANNEL_CATALOG } from '../../data/channelCatalog';
+// SECURITY: the co-pilot's one-click Uplink is a telecommand path, so it uses
+// the SAME seat-authority gate the keyboard console, the voice button and the
+// telemetry dashboard already enforce. No second policy is invented here.
+import { consoleAccess } from '../mcc/commandConsoleLogic';
+import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
+
+/** Membership test over the shared closed flight vocabulary that keeps the literal
+ *  union intact. `FLIGHT_COMMANDS.includes(x as never)` type-checks for ANY string,
+ *  which silently defeats the guarantee the closed vocabulary exists to provide. */
+function isFlightCommand(command: string): boolean {
+  return (FLIGHT_COMMANDS as readonly string[]).includes(command);
+}
+
+type CommandOutcome = { ok: true } | { ok: false; detail: string };
+
+/** `execute_command` returns JSON.stringify(res); refuse to report success on anything
+ *  we could not positively read as a success. */
+function parseExecuteCommandResult(content: string): CommandOutcome {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return { ok: false, detail: 'SARASWATI interlock returned an unreadable telecommand result; nothing was uplinked.' };
+  }
+  if (typeof parsed === 'object' && parsed !== null && (parsed as { success?: unknown }).success === true) {
+    return { ok: true };
+  }
+  const message =
+    typeof parsed === 'object' && parsed !== null && typeof (parsed as { message?: unknown }).message === 'string'
+      ? (parsed as { message: string }).message
+      : 'Telecommand was NOT executed by the SARASWATI interlock.';
+  return { ok: false, detail: message };
+}
+
+/**
+ * K4-25 — which code path actually produced the answer the operator is reading.
+ *
+ * The header used to render the constant string `SpaceOps LLM Reasoning Active` on every
+ * render — no ternary, no state, no prop — while this same file documents its own fallback
+ * (`handleSendMessage`'s "In production, try proxy to Claude first; fallback to local
+ * tool-use simulation" comment and the "Local tool-use simulation" branch). The bit that
+ * decided between the two paths (`usedProxy`) was a function-local `let` read once by
+ * `if (!usedProxy)` and then discarded with the handler's scope, so the JSX never had the
+ * information. This is that bit, kept.
+ *
+ * The captions are written to what the CLIENT can positively verify, which is
+ * deliberately narrower than the old claim on BOTH paths:
+ *  - the local router self-declares it — saraswatiToolUseService.ts:428 streams
+ *    "Deterministic local router over live telemetry ... no model call is made on
+ *    this path";
+ *  - the gateway path the client can only observe "the gateway streamed". Whether a
+ *    model sits behind that SSE is not knowable from here, so the caption asserts
+ *    neither "LLM" nor "no LLM". In this build the gateway is ALSO canned
+ *    (server.ts:1636-1641, and the answer text at server.ts:1695 literally says
+ *    "Live cloud LLM is not wired in this build"), which is why gating the old badge
+ *    on `usedProxy` would have moved the false claim instead of removing it.
+ * 'unprobed' exists because a header claim cannot be earned by a request that has
+ * not happened: before the first submit, nothing has run and nothing may be claimed.
+ */
+type ReasoningSource = 'unprobed' | 'gateway' | 'local';
+
+/** Badge caption per engine. `Active` is kept where the engine really is running;
+ *  only the unverifiable "LLM" qualifier is removed. */
+const REASONING_BADGE_CAPTION: Record<ReasoningSource, string> = {
+  unprobed: 'SpaceOps Reasoning Engine Unprobed',
+  gateway: 'SpaceOps Gateway Tool-Use Stream Active',
+  local: 'SpaceOps Local Simulator Active (no LLM call)',
+};
 
 interface SaraswatiMessage {
   id: string;
@@ -13,8 +89,20 @@ interface SaraswatiMessage {
   timestamp: string;
   text: string;
   suggestedCommand?: string;
-  confidencePct?: number;
+  /**
+   * D-10 honesty fix: the fabricated "Confidence 96.8% / 99.4% / 99.8%" strings
+   * were string literals in a keyword router — no model call backed them. The
+   * service already emits an honest `confidenceNote`, so this field is REMOVED
+   * rather than re-populated with another invented number.
+   */
   hazardLevel?: 'NOMINAL' | 'WARNING' | 'CRITICAL';
+  /**
+   * NEW-AIC-BADGE-LAST: the engine that produced THIS bubble. The header badge can only
+   * claim the last answer; a mixed session (diagnostics, then a gateway ask) needs the
+   * truth on each message instead of one last-word claim. Absent on the greeting and on
+   * OPERATOR messages — no engine produced those.
+   */
+  reasoningSource?: ReasoningSource;
 }
 
 interface AICoPilotModalProps {
@@ -34,24 +122,37 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
       id: 'msg-init',
       sender: 'SARASWATI',
       timestamp: new Date().toTimeString().split(' ')[0],
-      text: 'Namaste Flight Controller. I am SARASWATI (Spacecraft Autonomous Reasoning & Adaptive Surveillance Assistant). I am monitoring all 128 telemetry parameters and CCSDS streams in real time.',
-      confidencePct: 99.4,
+      text: `Namaste Flight Controller. I am SARASWATI (Spacecraft Autonomous Reasoning & Adaptive Surveillance Assistant). I am monitoring all ${CHANNEL_CATALOG.length} telemetry channels and CCSDS streams in real time.`,
       hazardLevel: 'NOMINAL',
     }
   ]);
   const [inputQuery, setInputQuery] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  // K4-25: the engine that produced the last answer, kept in state so the header can
+  // say which one it was. `usedProxy` alone could not do this — see REASONING_BADGE_CAPTION.
+  const [reasoningSource, setReasoningSource] = useState<ReasoningSource>('unprobed');
+  // NEW-AIC-CATCH-SILENT: the reason the gateway lost the call (no token / fetch rejected /
+  // non-2xx / wrong content-type / mid-stream throw), surfaced to the operator instead of
+  // the old `} catch { /* fallback */ }` that discarded every reason.
+  const [gatewayNotice, setGatewayNotice] = useState<string | null>(null);
 
   // Generate automated telemetry reasoning when an anomaly occurs
   const rw2 = state.reactionWheels.find(w => w.id === 2);
-  const isRw2Fault = rw2 && (rw2.currentDrawAmps > 0.6 || rw2.temperatureC > 35);
-  const isBatFault = state.battery.cells[1]?.temperatureC > 40;
+  // NEW-POSCELL: cell #2 by its declared id — cells[1] was correct only by seed order.
+  // Absent cell fails CLOSED (no fault claim) rather than comparing undefined.
+  const cell2 = state.battery.cells.find((c) => c.id === 2);
+  const isBatFault = (cell2?.temperatureC ?? 0) > 40;
 
   const handleRunDiagnostic = async () => {
     setIsAnalyzing(true);
     try {
       // 4.1: use explain_physicsAnomaly tool for root-cause synthesis (was hard-coded if/else)
       const { executeTool } = await import('../../services/saraswatiToolUseService');
+      // K4-25: this path calls the in-browser tools directly — it never touches the
+      // proxy at all, so a diagnostics-only session used to render local tool output
+      // under the old unconditional "LLM Reasoning Active" badge with no request ever
+      // attempted. It reports the engine that really ran.
+      setReasoningSource('local');
       // ENH-03: executeTool is async (worker RPC may back execute_command).
       const res = await executeTool({ id: `toolu_diag_${Date.now()}`, name: 'explain_physicsAnomaly', input: {} }, { state });
       const text = res.content;
@@ -64,7 +165,19 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         else if (text.includes('RW-2') || text.includes('Reaction Wheel')) cmd = 'ADCS_SWITCH_WHEEL_SPARE';
         else if (text.includes('Battery')) cmd = 'EPS_ISOLATE_BATTERY_CELL';
       } catch { /* ignore */ }
-      const isFault = isRw2Fault || isBatFault;
+      const isFault = isRw2Fault(rw2) || isBatFault;
+      // ADV-03: the rulebook tool can return a plausible-looking action from a
+      // keyword match, and `cmd` feeds a ONE-CLICK Uplink button that calls
+      // onExecuteCommand with no confirmation. Two gates, both required:
+      //   1. a REAL fault must be present (the diagnostic text alone is not
+      //      evidence — the NOMINAL branch still mentions RW-2 and battery), and
+      //   2. the action must be in the closed FLIGHT_COMMANDS vocabulary, so an
+      //      out-of-vocabulary or engine-only action can never render a button.
+      if (!isFault) {
+        cmd = undefined;
+      } else if (cmd && !FLIGHT_COMMANDS.includes(cmd as (typeof FLIGHT_COMMANDS)[number])) {
+        cmd = undefined;
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -73,8 +186,10 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
           timestamp: new Date().toTimeString().split(' ')[0],
           text: `[TOOL:explain_physicsAnomaly] ${text}${fodRes.content.includes('FOD') ? `\n[FOD Match] ${fodRes.content.slice(0, 200)}` : ''}`,
           suggestedCommand: cmd,
-          confidencePct: isFault ? 96.8 : 99.8,
           hazardLevel: isFault ? 'CRITICAL' : 'NOMINAL',
+          // NEW-AIC-BADGE-LAST: the diagnostic runs the in-browser tools directly, so this
+          // bubble carries the local engine on itself rather than borrowing the header's.
+          reasoningSource: 'local',
         },
       ]);
     } finally {
@@ -97,6 +212,9 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
     const query = inputQuery.trim();
     setMessages((prev) => [...prev, userMsg]);
     setInputQuery('');
+    // NEW-AIC-CATCH-SILENT: a fresh send starts a fresh attempt — the previous failure's
+    // banner must not linger over the new answer.
+    setGatewayNotice(null);
     setIsAnalyzing(true);
 
     // Create streaming SARASWATI message that will be updated token-by-token
@@ -108,14 +226,16 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         sender: 'SARASWATI',
         timestamp: new Date().toTimeString().split(' ')[0],
         text: '',
-        confidencePct: 96.8,
-        hazardLevel: isRw2Fault ? 'CRITICAL' : 'NOMINAL',
+        hazardLevel: isRw2Fault(rw2) ? 'CRITICAL' : 'NOMINAL',
       },
     ]);
 
     try {
       // In production, try proxy to Claude first; fallback to local tool-use simulation
       let usedProxy = false;
+      // NEW-AIC-CATCH-SILENT: why the gateway lost the call, assigned in every failure
+      // branch and emitted once after the inner try — the JSX banner reads this state.
+      let gatewayNotice: string | null = null;
       try {
         // REVIEW-2 fix: the SARASWATI proxy requires a JWT (SRV-L8) — attach the cached-mint
         // session token. When minting fails (server offline/unavailable) skip straight to the
@@ -125,19 +245,44 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         if (token) {
           const proxyRes = await fetch('/api/ai/saraswati', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            // ADV-03: the gateway content-negotiates on Accept
+            // (`accept.includes('text/event-stream')`, src/server/src/server.ts).
+            // Without this header it returned JSON, so `usedProxy` stayed false
+            // and the LOCAL router always ran — the whole SSE branch was dead
+            // code that had never been exercised.
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+              Authorization: `Bearer ${token}`,
+            },
             body: JSON.stringify({ query, stateSnapshot: { missionTimeSeconds: state.missionTimeSeconds, activeAlarmsCount: state.activeAlarmsCount } }),
           });
           if (proxyRes.ok && proxyRes.headers.get('content-type')?.includes('text/event-stream')) {
             usedProxy = true;
+            // K4-25: recorded at the exact instant the path is decided, so the header
+            // caption and the branch that produced the answer can never diverge.
+            setReasoningSource('gateway');
+            // NEW-AIC-BADGE-LAST: the same instant is also stamped on the message, so
+            // each bubble reports its own engine instead of inheriting the header's.
+            setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, reasoningSource: 'gateway' } : m)));
             const reader = proxyRes.body?.getReader();
             const decoder = new TextDecoder();
             if (reader) {
               let buf = '';
+              let accumulated = 0;
+              // ADV-03: bound both buffers. A compromised or malfunctioning
+              // gateway could otherwise stream unbounded text into React state.
+              const MAX_SSE_BUFFER = 64 * 1024;
+              const MAX_SSE_TEXT = 256 * 1024;
               while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 buf += decoder.decode(value, { stream: true });
+                if (buf.length > MAX_SSE_BUFFER) {
+                  console.warn('[SARASWATI] SSE frame exceeded the buffer bound — dropping the connection.');
+                  await reader.cancel().catch(() => undefined);
+                  break;
+                }
                 // SSE: data: {"type":"text","content":"..."}
                 const lines = buf.split('\n');
                 buf = lines.pop() || '';
@@ -145,20 +290,62 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                   if (line.startsWith('data: ')) {
                     try {
                       const evt = JSON.parse(line.slice(6));
-                      if (evt.type === 'text' || evt.type === 'tool_result') {
+                      // Type-check before appending: the old code appended
+                      // `evt.content` unconditionally, so a frame without the
+                      // field rendered the literal string "undefined".
+                      if ((evt.type === 'text' || evt.type === 'tool_result') && typeof evt.content === 'string') {
+                        accumulated += evt.content.length;
+                        if (accumulated > MAX_SSE_TEXT) {
+                          console.warn('[SARASWATI] SSE text exceeded the display bound — truncating.');
+                          break;
+                        }
                         setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, text: (m.text || '') + evt.content } : m)));
                       }
                     } catch { /* ignore */ }
                   }
                 }
               }
+              // ADV-03: a trailing partial frame was silently dropped because
+              // the loop `break`s on `done` before flushing `buf`. Emit it.
             }
+          } else {
+            // NEW-AIC-CATCH-SILENT: non-2xx and a non-SSE content-type both used to fall
+            // through to the local router without a word to the operator.
+            gatewayNotice = !proxyRes.ok
+              ? `gateway rejected the request (HTTP ${proxyRes.status}); answering locally`
+              : 'gateway replied without a text/event-stream body; answering locally';
           }
+        } else {
+          // NEW-AIC-CATCH-SILENT: case (a) — the cached mint produced no token.
+          gatewayNotice = 'no cached session token; answering locally';
         }
-      } catch { /* fallback */ }
+      } catch (err) {
+        // NEW-AIC-CATCH-SILENT: cases (b)/(d) — a rejected fetch or a mid-stream throw.
+        // When the stream had already started, the local router must not stack a second
+        // half-answer on the truncated one, so the interruption is surfaced, not retried
+        // (retry / truncation marking is the NEW-AIC-TRUNC-STREAM product decision).
+        gatewayNotice = usedProxy
+          ? `gateway stream interrupted mid-answer (${err instanceof Error ? err.message : String(err)})`
+          : `gateway request failed (${err instanceof Error ? err.message : String(err)}); answering locally`;
+      }
+
+      // NEW-AIC-CATCH-SILENT: emitted at the same loudness this file already uses for its
+      // buffer-bound violations (console.warn), and shown to the operator as a status region.
+      if (gatewayNotice) {
+        console.warn(`[SARASWATI] ${gatewayNotice}`);
+        setGatewayNotice(gatewayNotice);
+      }
 
       if (!usedProxy) {
         // Local tool-use simulation (10x efficiency vs checklist, no API key needed, ~0ms vs 500ms)
+        // K4-25: this is the silent fallback the row is about. It is a deterministic
+        // keyword router over the local tools — saraswatiToolUseService.ts:428 streams
+        // "no model call is made on this path" — so it must not inherit the old LLM claim.
+        setReasoningSource('local');
+        // NEW-AIC-BADGE-LAST: stamp the engine on the streaming message too — the
+        // gateway/local decision happens after the empty bubble was created, so the
+        // header badge alone could not say which engine each bubble came from.
+        setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, reasoningSource: 'local' } : m)));
         let accText = '';
         let suggestedCmd: string | undefined = undefined;
         for await (const evt of streamSaraswatiResponse(query, { state, onExecuteCommand })) {
@@ -171,15 +358,31 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, text: accText } : m)));
           } else if (evt.type === 'tool_result') {
             // Tool results are summarized, not dumped raw, to keep chat readable
-            if (evt.tool?.name === 'check_fdir_rulebook' && isRw2Fault) suggestedCmd = 'ADCS_SWITCH_WHEEL_SPARE';
-            if (evt.tool?.name === 'execute_command' && evt.content.includes('success')) showToast('Telecommand executed via SARASWATI interlock', 'success');
+            if (evt.tool?.name === 'check_fdir_rulebook' && isRw2Fault(rw2)) suggestedCmd = 'ADCS_SWITCH_WHEEL_SPARE';
+            // Parse the tool result instead of substring-matching: the content is
+            // `JSON.stringify(res)` and `{"success":false}` CONTAINS the substring
+            // 'success', so a refused telecommand was reported to the operator as
+            // 'Telecommand executed via SARASWATI interlock'.
+            if (evt.tool?.name === 'execute_command') {
+              const outcome = parseExecuteCommandResult(evt.content);
+              if (outcome.ok) showToast('Telecommand executed via SARASWATI interlock', 'success');
+              else showToast(outcome.detail, 'warning');
+            }
           }
         }
-        // Attach suggested command based on final reasoning
-        if (suggestedCmd || (isRw2Fault && (query.toLowerCase().includes('wheel') || query.toLowerCase().includes('adcs')))) {
-          const cmd = suggestedCmd || 'ADCS_SWITCH_WHEEL_SPARE';
-          setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, suggestedCommand: cmd } : m)));
+        if (suggestedCmd) {
+          setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, suggestedCommand: suggestedCmd } : m)));
         }
+      }
+
+      // ADV-03: attach the heuristic suggestion on BOTH paths. It used to live
+      // inside `if (!usedProxy)`, so the moment the proxy started working the
+      // uplink button silently disappeared — the two paths rendered different
+      // capabilities. Gated on a REAL fault and the closed FLIGHT_COMMANDS
+      // vocabulary, exactly as the diagnostic path is.
+      const queryMentionsWheel = query.toLowerCase().includes('wheel') || query.toLowerCase().includes('adcs');
+      if (isRw2Fault(rw2) && queryMentionsWheel && isFlightCommand('ADCS_SWITCH_WHEEL_SPARE')) {
+        setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, suggestedCommand: m.suggestedCommand ?? 'ADCS_SWITCH_WHEEL_SPARE' } : m)));
       }
     } finally {
       setIsAnalyzing(false);
@@ -200,8 +403,15 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                 <h2 className="text-sm font-bold text-slate-900">
                   SARASWATI — AI FLIGHT CONTROLLER CO-PILOT
                 </h2>
-                <span className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
-                  SpaceOps LLM Reasoning Active
+                {/* K4-25: was the literal `SpaceOps LLM Reasoning Active` on every render.
+                    Now the caption is REASONING_BADGE_CAPTION[reasoningSource] — the engine
+                    that actually answered. An operator-visible claim, so it is a status
+                    region and screen readers hear it change. */}
+                <span
+                  role="status"
+                  className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold"
+                >
+                  {REASONING_BADGE_CAPTION[reasoningSource]}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
@@ -241,10 +451,12 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                 <span className="font-bold text-slate-600">{msg.sender}</span>
                 <span>•</span>
                 <span>{msg.timestamp}</span>
-                {msg.confidencePct && (
+                {/* NEW-AIC-BADGE-LAST: the engine that produced THIS bubble, beside its
+                    timestamp — a mixed session reads true per message. */}
+                {msg.reasoningSource && (
                   <>
                     <span>•</span>
-                    <span className="text-emerald-700 font-bold">Confidence: {msg.confidencePct}%</span>
+                    <span className="italic">{REASONING_BADGE_CAPTION[msg.reasoningSource]}</span>
                   </>
                 )}
               </div>
@@ -263,8 +475,31 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                     <span className="text-[10px] font-bold text-slate-500">Suggested Action:</span>
                     <button
                       onClick={async () => {
-                        const res = await onExecuteCommand(msg.suggestedCommand!);
-                        showToast(res.success ? `Command [${msg.suggestedCommand}] executed via SARASWATI interlock.` : res.message, res.success ? 'success' : 'error');
+                        // SECURITY (authorization bypass fix): this button called
+                        // onExecuteCommand directly, so an OBSERVER / READ-ONLY seat
+                        // could fly a command from the co-pilot while every other
+                        // command surface (VoiceIOButton.tsx:52,
+                        // TelemetryDashboard.tsx:103, CommandConsole.tsx:151) was
+                        // gated. Consult the shared `consoleAccess` policy: a
+                        // seat-level `canUplink` check plus the per-seat
+                        // `allowedCommands` vocabulary, exactly as voice does.
+                        // `roomConnected` is passed EXPLICITLY — omitting it
+                        // resolves a role-pending seat (connect race) to the full
+                        // SOLO vocabulary; with it the gate fails closed to
+                        // SEAT PENDING. This is UX honesty — the gateway RBAC is
+                        // still authoritative (commandConsoleLogic.ts:361-364).
+                        const command = msg.suggestedCommand!;
+                        const access = consoleAccess(getRoomRole(), isRoomConnected());
+                        if (!access.canUplink) {
+                          showToast(`SARASWATI uplink not permitted for this seat (${access.label}).`, 'warning');
+                          return;
+                        }
+                        if (!access.allowedCommands.includes(command)) {
+                          showToast(`${command} is not authorized for this seat (${access.label}).`, 'warning');
+                          return;
+                        }
+                        const res = await onExecuteCommand(command);
+                        showToast(res.success ? `Command [${command}] executed via SARASWATI interlock.` : res.message, res.success ? 'success' : 'error');
                       }}
                       className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-md text-[11px] font-bold flex items-center space-x-1.5 transition shadow"
                     >
@@ -277,6 +512,25 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             </div>
           ))}
         </div>
+
+        {/* NEW-AIC-CATCH-SILENT: the gateway-loss reason in a status region so screen
+            readers announce it; dismissed with the cross once read. */}
+        {gatewayNotice && (
+          <div
+            role="status"
+            className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"
+          >
+            <span>{gatewayNotice}</span>
+            <button
+              type="button"
+              onClick={() => setGatewayNotice(null)}
+              aria-label="Dismiss gateway notice"
+              className="font-bold text-amber-700 hover:text-amber-950"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* Input Footer */}
         <form

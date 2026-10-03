@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 
 // A15/D01: launch-sequencer end-to-end spec — canvas-free via ?view=mcc.
 //
@@ -81,13 +81,37 @@ test('sequencer: begin countdown → auto-hold at T-60 → RELEASE GO resumes th
 
   // Give the resumed clock one 1 Hz publish, then read the end state — again
   // in ONE round-trip.
-  await new Promise((r) => setTimeout(r, 2500));
+  // K5-13: the fixed 2500 ms sleep was a guess at the 1 Hz publish, and the
+  // 'clock resumed' check only asserted the text CHANGED — a clock that jumped
+  // the wrong way passed. Parse the hero clock and assert it DECREASED, polled
+  // with a bounded timeout instead of a blind wait.
+  const heroSeconds = (text: string): number => {
+    const m = /^T-(\d{2}):(\d{2})$/.exec(text.trim());
+    return m ? Number(m[1]) * 60 + Number(m[2]) : Number.NaN;
+  };
+  const frozenSeconds = heroSeconds(frozen.frozen);
+  expect(
+    Number.isFinite(frozenSeconds),
+    `frozen hero clock must read T-MM:SS, got "${frozen.frozen}"`,
+  ).toBe(true);
+
+  await expect
+    .poll(
+      async () =>
+        heroSeconds(
+          await page.evaluate(() =>
+            document.querySelector('[data-testid="hero-clock"]')?.textContent ?? 'MISSING',
+          ),
+        ),
+      { timeout: 10000, intervals: [250] },
+    )
+    .toBeLessThan(frozenSeconds);
+
   const after = await page.evaluate(() => ({
     banners: document.querySelectorAll('[data-testid="auto-hold-banner"]').length,
     hero: document.querySelector('[data-testid="hero-clock"]')?.textContent ?? 'MISSING',
   }));
   expect(after.banners, 'banner unmounts once the hold point is released').toBe(0);
-  expect(after.hero).not.toBe(frozen.frozen); // clock resumed counting down
   expect(after.hero).toMatch(/^T-\d{2}:\d{2}$/);
 
   expect(errors, `unexpected page errors: ${errors.join('\n')}`).toHaveLength(0);

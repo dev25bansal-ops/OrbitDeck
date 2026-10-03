@@ -126,11 +126,47 @@ describe('D-03 register → per-identity credential', () => {
   });
 
   it('a registered identity cannot mint a DIFFERENT privileged role', async () => {
-    await post('/api/auth/register', { operatorId: 'OP-CRED-ROLE', role: 'instructor' }, { 'x-registration-secret': 'test-bootstrap-secret' });
-    const mint = await post('/api/auth/token', { operatorId: 'OP-CRED-ROLE', role: 'instructor', credential: 'irrelevant' });
-    expect(mint.status).toBe(403); // wrong credential masks the role error; try the real one:
-    const reg = await credentialsMod.loadOperatorCredentials();
-    expect(reg!['OP-CRED-ROLE'].role).toBe('instructor');
+    const reg = await post(
+      '/api/auth/register',
+      { operatorId: 'OP-CRED-ROLE', role: 'instructor' },
+      { 'x-registration-secret': 'test-bootstrap-secret' },
+    );
+    expect(reg.status).toBe(201);
+    const credential = String(reg.json.credential);
+    const stored = await credentialsMod.loadOperatorCredentials();
+    expect(stored!['OP-CRED-ROLE'].role).toBe('instructor');
+
+    // Control 1 - a wrong credential is refused. This was the ONLY 403 this
+    // test used to assert, and it is produced by the CREDENTIAL check, which
+    // sits ABOVE the role comparison: it never reached the branch the test is
+    // named for.
+    const wrongCred = await post('/api/auth/token', {
+      operatorId: 'OP-CRED-ROLE', role: 'observer', credential: 'irrelevant',
+    });
+    expect(wrongCred.status).toBe(403);
+    expect(String(wrongCred.json.error)).toMatch(/credential/i);
+
+    // Control 2 - the branch this test is NAMED for. Holding the REAL, correct
+    // credential for an identity registered as `instructor`, the holder must not
+    // be able to re-mint itself into a DIFFERENT privileged role. Only the
+    // server's role-mismatch guard (entry.role !== requestedRole) can turn this
+    // into a 403; with that guard removed this mint answers 200 with
+    // role: 'observer' and a working token.
+    const mint = await post('/api/auth/token', {
+      operatorId: 'OP-CRED-ROLE', role: 'observer', credential,
+    });
+    expect(mint.status).toBe(403);
+    expect(String(mint.json.error)).toMatch(/registered as instructor, not observer/i);
+    expect(mint.json.token).toBeUndefined();
+
+    // The refusal is ROLE-specific, not credential-specific: the same holder
+    // minting its OWN registered role still works, so the 403 above cannot be
+    // explained by the credential being rejected.
+    const own = await post('/api/auth/token', {
+      operatorId: 'OP-CRED-ROLE', role: 'instructor', credential,
+    });
+    expect(own.status).toBe(200);
+    expect(jwt.decode(own.json.token)).toMatchObject({ operatorId: 'OP-CRED-ROLE', role: 'instructor' });
   });
 });
 
@@ -195,16 +231,81 @@ describe('D-03 rotation + revocation', () => {
     const anon = await post('/api/auth/revoke', { operatorId: 'OP-ROT' });
     expect(anon.status).toBe(401);
   });
+
+  it('WAVE-4: rotation does NOT silently un-revoke a revoked identity', async () => {
+    // The register handler wrote `revokedAt: undefined` on every rotation, so
+    // rotating a credential CLEARED its revocation — an operator an instructor
+    // had deliberately disabled could re-enable themselves with one call.
+    // Revocation is a separate decision made only through /api/auth/revoke.
+    const fresh = await post(
+      '/api/auth/register',
+      { operatorId: 'OP-UNREVOKE', role: 'instructor' },
+      { 'x-registration-secret': 'test-bootstrap-secret' },
+    );
+    expect(fresh.status).toBe(201);
+    const cred2 = String(fresh.json.credential);
+
+    const auth = await post('/api/auth/token', { operatorId: 'OP-UNREVOKE', role: 'instructor', credential: cred2 });
+    expect(auth.status).toBe(200);
+    const revoke = await post('/api/auth/revoke', { operatorId: 'OP-UNREVOKE' }, bearer(auth.json.token));
+    expect(revoke.status).toBe(200);
+
+    // The holder of the CURRENT credential rotates it (instructor JWT required).
+    const rotate = await post(
+      '/api/auth/register',
+      { operatorId: 'OP-UNREVOKE', role: 'instructor' },
+      bearer(auth.json.token),
+    );
+    expect(rotate.status).toBe(200);
+    expect(rotate.json.revoked).toBe(true);
+
+    // The new credential must still be refused — the identity stays revoked.
+    const afterRotate = await post('/api/auth/token', {
+      operatorId: 'OP-UNREVOKE', role: 'instructor', credential: String(rotate.json.credential),
+    });
+    expect(afterRotate.status).toBe(403);
+    expect(String(afterRotate.json.error)).toMatch(/revoked/i);
+  });
 });
 
 describe('D-04 per-IP mint budget', () => {
-  it('caps token issuance at 10 per window per address', async () => {
-    for (let i = 0; i < 10; i++) {
-      const { status } = await post('/api/auth/token', { role: 'trainee' });
+  it('caps token issuance at TOKEN_MINT_MAX per window per address', async () => {
+    // WAVE-4: the cap moved 10 -> 120. At 10, the shipped classroom deployment
+    // (trust proxy = 1, so 30 students behind one NAT share a key) locked out
+    // students 11-30 for ten minutes. The KEY is unchanged and must stay
+    // per-IP: a compound `ip|operatorId` key would hand one IP a fresh budget
+    // per identity, re-introducing the identity-rotation bypass D-04 exists to
+    // close. The distinct ids below are the regression test for that.
+    const { __test__ } = await import('../src/server.js');
+    __test__.tokenMintRateLimiter.clear();
+    __test__.resetAuthRateLimitForTest(); __test__.resetGlobalRateLimitForTest();
+    // The legacy express layer (20/min, same loopback key) is a BACKSTOP in
+    // front of the mint budget and fires at request 21 — correct layering, so
+    // reset it inside the loop to reach the mint budget under test.
+    for (let i = 0; i < __test__.TOKEN_MINT_MAX; i++) {
+      __test__.resetAuthRateLimitForTest(); __test__.resetGlobalRateLimitForTest();
+      const { status } = await post('/api/auth/token', { role: 'trainee', operatorId: `OP-BUDGET-${i}` });
       expect(status, `mint ${i + 1}`).toBe(200);
     }
-    const { status, json } = await post('/api/auth/token', { role: 'trainee' });
+    const { status, json } = await post('/api/auth/token', { role: 'trainee', operatorId: 'OP-BUDGET-OVER' });
     expect(status).toBe(429);
     expect(String(json.error)).toMatch(/rate limited/i);
+  });
+
+  it('a malformed body is refunded and does not consume the shared budget', async () => {
+    // The budget was charged BEFORE schema validation, so a burst of junk from
+    // one NAT-shared address could burn the window and return 400/403 — the
+    // client never learned it had been throttled.
+    const { __test__ } = await import('../src/server.js');
+    __test__.tokenMintRateLimiter.clear();
+    __test__.resetAuthRateLimitForTest(); __test__.resetGlobalRateLimitForTest();
+    for (let i = 0; i < 25; i++) {
+      __test__.resetAuthRateLimitForTest(); __test__.resetGlobalRateLimitForTest();
+      const { status } = await post('/api/auth/token', { role: 12345 });
+      expect(status, `junk ${i + 1}`).toBe(400);
+    }
+    __test__.resetAuthRateLimitForTest(); __test__.resetGlobalRateLimitForTest();
+    const ok = await post('/api/auth/token', { role: 'trainee', operatorId: 'OP-AFTER-JUNK' });
+    expect(ok.status).toBe(200);
   });
 });

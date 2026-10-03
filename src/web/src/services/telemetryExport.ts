@@ -23,7 +23,20 @@ import type { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 export const TELEMETRY_CSV_HEADER =
   'Timestamp,MissionTimeSec,AltKm,Lat,Lng,RollRate,PitchRate,YawRate,RW1CurrentA,RW2CurrentA,RW2TempC,BusVoltageV,BatterySocPct,TankPressureBar\n';
 
-/** Unified export timestamp (WEB-B22): T+MM:SS derived from mission time. */
+/**
+ * Unified export timestamp (WEB-B22): T+MM:SS derived from mission time.
+ *
+ * NEW-TCLK-1 (lead U3 2026-10-02) — this stamp is NOT a wrapper around
+ * ./components/mcc/missionClockFormat, and it must not become one. The shared
+ * module owns `T±HH:MM:SS`; this column is hours-free TOTAL MINUTES
+ * (`3725 s -> "T+62:05"`), which its `Math.floor((s % 3600) / 60)` arithmetic can
+ * never emit, and a non-finite time clamps to `T+00:00` here instead of rendering
+ * the invalid placeholder. Both shapes are pinned by
+ * tests/unit/telemetryCsv.test.ts:18-22 as an export ARTIFACT, so adopting the
+ * shared width would silently rewrite every row past the first hour.
+ * The decision and the full stamp census live in the missionClockFormat.ts
+ * header (ANTI-DIVERGENCE CONVENTION); read it before writing a seventh clock.
+ */
 export function formatTPlusTimestamp(timeSec: number): string {
   const total = Number.isFinite(timeSec) ? Math.max(0, Math.floor(timeSec)) : 0;
   const mins = Math.floor(total / 60);
@@ -31,11 +44,25 @@ export function formatTPlusTimestamp(timeSec: number): string {
   return `T+${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+/** Prefix formula-like cells and quote delimiters before CSV output. */
+export function sanitizeCsvCell(value: string): string {
+  let safe = value;
+  // Leading whitespace and C0 control characters are stripped by Excel and
+  // LibreOffice BEFORE they decide whether a cell is a formula, so a cell
+  // reading " =1+1" (leading space) or "\t=cmd" (leading tab) would still
+  // evaluate. Test the first significant character, not the literal first
+  // character, and prefix the WHOLE cell so the leading space cannot hide the
+  // quote we add.
+  if (/^[\s\u0000-\u001f]*[=+\-@]/.test(safe)) safe = `'${safe}`;
+  if (/[",\r\n]/.test(safe)) safe = `"${safe.replace(/"/g, '""')}"`;
+  return safe;
+}
+
 /** WEB-B22 fallback: mission time unavailable → ISO from the stored wall-clock
- *  stamp (returned as-is when it cannot be parsed at all). */
+ * stamp (escaped when it cannot be parsed and may be attacker/legacy-sourced). */
 export function formatIsoTimestamp(wallClock: string): string {
   const parsed = new Date(wallClock).getTime();
-  return Number.isNaN(parsed) ? wallClock : new Date(parsed).toISOString();
+  return sanitizeCsvCell(Number.isNaN(parsed) ? wallClock : new Date(parsed).toISOString());
 }
 
 /** WEB-B22: prefer the source with the longer span; ties go to the ring
@@ -47,7 +74,14 @@ export function pickTelemetryCsvSource(ringSpanSec: number, historySpanSec: numb
 /** One CSV row from a 10 Hz ring frame (timestamps unified to T+MM:SS). */
 export function buildRingCsvRow(frame: { timeSec: number; values: ArrayLike<number> }): string {
   const v = frame.values;
-  return `${formatTPlusTimestamp(frame.timeSec)},${frame.timeSec.toFixed(1)},${v[0].toFixed(1)},${v[1].toFixed(3)},${v[2].toFixed(3)},${v[3].toFixed(4)},${v[4].toFixed(4)},${v[5].toFixed(4)},${v[6].toFixed(3)},${v[7].toFixed(3)},${v[8].toFixed(1)},${v[9].toFixed(2)},${v[10].toFixed(1)},${v[11].toFixed(1)}\n`;
+  // A-05e: guard every numeric cell. The old `.toFixed()` chain emitted the
+  // literal string "NaN" for a non-finite or missing value, producing rows that
+  // were internally inconsistent (the sibling timestamp formatter clamps to
+  // T+00:00, so a NaN row read "T+00:00,...,NaN,...") and were unparseable by
+  // strict CSV readers. Emit an EMPTY cell instead.
+  const n = (value: number, digits: number): string =>
+    Number.isFinite(value) ? value.toFixed(digits) : '';
+  return `${formatTPlusTimestamp(frame.timeSec)},${n(frame.timeSec, 1)},${n(v[0], 1)},${n(v[1], 3)},${n(v[2], 3)},${n(v[3], 4)},${n(v[4], 4)},${n(v[5], 4)},${n(v[6], 3)},${n(v[7], 3)},${n(v[8], 1)},${n(v[9], 2)},${n(v[10], 1)},${n(v[11], 1)}\n`;
 }
 
 /** One CSV row from a 1 Hz history snapshot (timestamps unified to T+MM:SS). */
@@ -56,10 +90,14 @@ export function buildHistoryCsvRow(snapshot: TelemetrySnapshot): string {
   const timestamp = Number.isFinite(snapshot.timeSec)
     ? formatTPlusTimestamp(snapshot.timeSec)
     : formatIsoTimestamp(snapshot.timestamp);
-  const rw1 = s.reactionWheels.find((w) => w.id === 1)?.currentDrawAmps || 0;
-  const rw2 = s.reactionWheels.find((w) => w.id === 2)?.currentDrawAmps || 0;
-  const rw2Temp = s.reactionWheels.find((w) => w.id === 2)?.temperatureC || 0;
-  return `${timestamp},${s.missionTimeSeconds.toFixed(1)},${s.altitudeKm.toFixed(1)},${s.latitudeDeg.toFixed(3)},${s.longitudeDeg.toFixed(3)},${s.attitude.ratesDegS[0].toFixed(4)},${s.attitude.ratesDegS[1].toFixed(4)},${s.attitude.ratesDegS[2].toFixed(4)},${rw1.toFixed(3)},${rw2.toFixed(3)},${rw2Temp.toFixed(1)},${s.battery.busVoltageV.toFixed(2)},${s.battery.stateOfChargePct.toFixed(1)},${s.propulsion.tankPressureBar.toFixed(1)}\n`;
+  // A-05e: a missing wheel is genuinely absent, not zero — the old `|| 0`
+  // conflated "RW-1 reports 0.000 A" with "RW-1 is not in the snapshot".
+  const rw1 = s.reactionWheels.find((w) => w.id === 1)?.currentDrawAmps;
+  const rw2 = s.reactionWheels.find((w) => w.id === 2)?.currentDrawAmps;
+  const rw2Temp = s.reactionWheels.find((w) => w.id === 2)?.temperatureC;
+  const n = (value: number | undefined, digits: number): string =>
+    value === undefined || !Number.isFinite(value) ? '' : value.toFixed(digits);
+  return `${timestamp},${n(s.missionTimeSeconds, 1)},${n(s.altitudeKm, 1)},${n(s.latitudeDeg, 3)},${n(s.longitudeDeg, 3)},${n(s.attitude.ratesDegS[0], 4)},${n(s.attitude.ratesDegS[1], 4)},${n(s.attitude.ratesDegS[2], 4)},${n(rw1, 3)},${n(rw2, 3)},${n(rw2Temp, 1)},${n(s.battery.busVoltageV, 2)},${n(s.battery.stateOfChargePct, 1)},${n(s.propulsion.tankPressureBar, 1)}\n`;
 }
 
 /** Assemble the full CSV document from both buffers (pure — no DOM). */

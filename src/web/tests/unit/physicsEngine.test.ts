@@ -66,6 +66,47 @@ describe('SatelliteDigitalTwin (I1/I2/I16)', () => {
     twin.destroy();
   });
 
+  it('honors authored propulsion ramp and terminal parameters', () => {
+    const twin = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: false });
+    twin.injectFault('PROPULSION_OVERPRESSURE', 1, {
+      pressure_ramp_rate_bar_per_sec: 0.5,
+      terminal_pressure_bar: 30,
+    });
+    for (let i = 0; i < 100; i++) twin.update(0.1);
+
+    expect(twin.getStateRef().propulsion.tankPressureBar).toBeGreaterThan(21);
+    twin.destroy();
+  });
+
+  it('preserves the RW-2 warning debounce across checkpoint restore', () => {
+    const source = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: false });
+    source.injectFault('RW2_BEARING_DEGRADATION', 1, {
+      friction_rate_per_sec: 0.0015,
+    });
+    // DETERMINISM-1: run past the deterministic warning threshold instead of a
+    // hard-coded tick count. The old `40` only worked because the noise draw at
+    // that exact tick happened to clear the 3-frame debounce; any change to the
+    // seed function moved the crossing point and broke a test that was never
+    // really about the checkpoint. Assert the FAULT is latched and the debounce
+    // counter survives the round-trip, which is what the test name claims.
+    let warnTicks = 0;
+    for (let i = 0; i < 80; i++) {
+      source.update(0.1);
+      if (source.getAlarms().some((alarm) => alarm.id === 'adcs_rw2_warn')) break;
+      warnTicks++;
+    }
+    expect(source.getAlarms().some((alarm) => alarm.id === 'adcs_rw2_warn')).toBe(true);
+
+    const restored = new SatelliteDigitalTwin(undefined, { enableLiveFeeds: false });
+    restored.restoreCheckpoint(source.exportCheckpoint());
+    // The restored twin must not need to re-accumulate the debounce: the
+    // warning is already latched, so the very next tick keeps it.
+    restored.update(0.1);
+    expect(restored.getAlarms().some((alarm) => alarm.id === 'adcs_rw2_warn')).toBe(true);
+    source.destroy();
+    restored.destroy();
+  });
+
   it('keeps emergency load shedding active across physics ticks', () => {
     const twin = new SatelliteDigitalTwin();
     const before = twin.getStateRef().battery.totalCurrentAmps;
@@ -179,11 +220,11 @@ describe('SatelliteDigitalTwin — recovery semantics (WEB-B1/B2/B23)', () => {
     twin.destroy();
   });
 
-  it('WEB-B23: exports frozen canonical FDIR thresholds', () => {
-    expect(THRESHOLDS.rw2Current).toEqual({ warnAmps: 0.55, critAmps: 0.85 });
-    expect(THRESHOLDS.rw2Temp).toEqual({ warnC: 35, critC: 45 });
-    expect(THRESHOLDS.batteryCell2Temp).toEqual({ warnC: 35, critC: 45 });
-    expect(THRESHOLDS.tankPressure).toEqual({ warnBar: 21.0, critBar: 23.0 });
+  it('WEB-B23: exports frozen FOD-backed thresholds without inventing propulsion criticality', () => {
+    expect(THRESHOLDS.rw2Current).toEqual({ warnAmps: 0.55, critAmps: 0.85, warnConsecutiveFrames: 3 });
+    expect(THRESHOLDS.rw2Temp).toEqual({ critC: 45 });
+    expect(THRESHOLDS.batteryCell2Temp).toEqual({ emergencyTempC: 45, emergencyVoltageV: 3.2 });
+    expect(THRESHOLDS.tankPressure).toEqual({ warnBar: 21 });
     expect(Object.isFrozen(THRESHOLDS)).toBe(true);
     expect(Object.isFrozen(THRESHOLDS.rw2Current)).toBe(true);
   });
@@ -460,17 +501,14 @@ describe('SatelliteDigitalTwin — battery power balance (WEB-B20)', () => {
 });
 
 describe('Division 1 Hardening & FDIR Telecommands', () => {
-  it('propulsion overpressure reaches critical burst threshold (>23.0 bar)', () => {
+  it('keeps propulsion overpressure at the FOD warning tier', () => {
     const twin = new SatelliteDigitalTwin();
     twin.injectFault('PROPULSION_OVERPRESSURE', 1.0);
-    // 45s * 0.12 = 5.4 bar; 18.2 + 5.4 = 23.6 bar > 23.0 bar critical
     for (let i = 0; i < 450; i++) twin.update(0.1);
     const prop = twin.getState().propulsion;
-    expect(prop.tankPressureBar).toBeGreaterThan(23.0);
-    expect(prop.status).toBe('emergency');
-    const critAlarm = twin.getAlarms().find(a => a.id === 'prop_overpressure_crit');
-    expect(critAlarm).toBeDefined();
-    expect(critAlarm!.severity).toBe('emergency');
+    expect(prop.tankPressureBar).toBeGreaterThan(21);
+    expect(prop.status).toBe('warning');
+    expect(twin.getAlarms().some(a => a.id === 'prop_overpressure_crit')).toBe(false);
     twin.destroy();
   });
 

@@ -4,6 +4,10 @@ import {
   Terminal, Filter, CheckCircle2, AlertTriangle, X
 } from 'lucide-react';
 import { ErrorBoundary } from '../ErrorBoundary';
+// NEW-CCS-1: the RW-2 fault gate is the single exported predicate (K1-15,
+// saraswatiToolUseService.ts:118). Imported here rather than re-stated: the local
+// 2-clause copy dropped `frictionCoeff > 0.03` and so under-flagged ADCS anomalies.
+import { isRw2Fault } from '../../services/saraswatiToolUseService';
 
 interface CCSDSPacket {
   packetId: string;
@@ -92,8 +96,14 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
 
       const chosen = apids[Math.floor(Math.random() * apids.length)];
       const rw2 = state.reactionWheels.find(w => w.id === 2);
-      const isRw2Fault = rw2 && (rw2.currentDrawAmps > 0.6 || rw2.temperatureC > 35);
-      const hasAnomaly = (chosen.sub === 'ADCS' && Boolean(isRw2Fault)) || (chosen.sub === 'EPS' && state.battery.cells[1]?.temperatureC > 40);
+      // NEW-CCS-1: one gate, shared with the SARASWATI tools. The local copy this replaces
+      // was `rw2 && (amps > 0.6 || temp > 35)` — `boolean | undefined`, hence the
+      // `Boolean(...)` wrapper; the exported predicate is strict `boolean`, so the wrapper
+      // is gone. The EPS branch still yields `boolean | undefined` and is still collapsed
+      // once, at `hasAnomaly: Boolean(hasAnomaly)` below — unchanged.
+      // NEW-POSCELL: cell #2 by its declared id; absent cell fails CLOSED.
+      const cell2 = state.battery.cells.find((c) => c.id === 2);
+      const hasAnomaly = (chosen.sub === 'ADCS' && isRw2Fault(rw2)) || (chosen.sub === 'EPS' && ((cell2?.temperatureC ?? 0) > 40));
 
       // Construct CCSDS primary header (6 bytes) + secondary header (6 bytes time) + payload — I15: real framing
       const version = 0; // 3 bits

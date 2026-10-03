@@ -173,14 +173,23 @@ describe('D24: refreshTelemetrySnapshot', () => {
     expect(callCount).toBe(1); // only one actual fetch
   });
 
-  it('isTelemetryRefreshInFlight reflects the guard state', async () => {
+  it('isTelemetryRefreshInFlight reflects the guard state AND the guard engaged', async () => {
+    // K5-15: the old version asserted the flag was false BEFORE and AFTER, which is
+    // exactly what a build whose guard never engages also reports. callCount is the
+    // observable that distinguishes the two.
+    let callCount = 0;
     vi.mocked(liveTelemetryService.fetchLiveStreams).mockImplementation(async () => {
+      callCount += 1;
       expect(isTelemetryRefreshInFlight()).toBe(true);
       return { kp: null, xray: null, solarWind: null, f107: null, tles: null } as never;
     });
 
     expect(isTelemetryRefreshInFlight()).toBe(false);
-    await refreshTelemetrySnapshot();
+    const first = refreshTelemetrySnapshot();
+    const second = refreshTelemetrySnapshot(); // must be skipped by the guard
+    await Promise.all([first, second]);
+
     expect(isTelemetryRefreshInFlight()).toBe(false);
+    expect(callCount, 'the overlapping refresh must never reach the network').toBe(1);
   });
 });

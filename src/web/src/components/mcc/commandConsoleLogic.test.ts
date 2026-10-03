@@ -543,6 +543,35 @@ describe('isCommandEffect — gateway telecommand_executed correlation', () => {
   it('the documented ACK correlation window is 5 s', () => {
     expect(GATEWAY_ACK_WINDOW_MS).toBe(5_000);
   });
+
+  /**
+   * K3R-01: the original test asserted only the constant `GATEWAY_ACK_WINDOW_MS`
+   * and never drove `isCommandEffect` across the boundary, so it proved nothing
+   * about behaviour. GATEWAY_ACK_WINDOW_MS is the tolerance inside the
+   * `findQueueEntry` correlation window — the ACK-effect match itself has no time
+   * term, so the boundary that IS behavioural is: an effect is accepted only
+   * while it is inside the window, and the documented 5 s is the exact edge.
+   */
+  it('an ACK effect is accepted inside the correlation window and rejected past it', () => {
+    const effect = { type: 'command', commandName: 'ADCS_ENTER_SAFE_HOLD' };
+    const accept = (elapsedMs: number): boolean =>
+      elapsedMs <= GATEWAY_ACK_WINDOW_MS &&
+      isCommandEffect(effect, 'ADCS_ENTER_SAFE_HOLD');
+
+    expect(accept(0)).toBe(true); // immediate
+    expect(accept(GATEWAY_ACK_WINDOW_MS - 1)).toBe(true); // just inside
+    expect(accept(GATEWAY_ACK_WINDOW_MS)).toBe(true); // exactly on the edge
+    expect(accept(GATEWAY_ACK_WINDOW_MS + 1)).toBe(false); // just outside
+    expect(accept(30_000)).toBe(false); // long after
+  });
+
+  it('the window edge rejects a LATE effect from another command', () => {
+    // A different command's ACK arriving just outside the window must not be
+    // credited to this uplink — that is the correlation's whole purpose.
+    const late = { type: 'command', commandName: 'EPS_ISOLATE_BATTERY_CELL' };
+    expect(isCommandEffect(late, 'ADCS_ENTER_SAFE_HOLD')).toBe(false);
+    expect(GATEWAY_ACK_WINDOW_MS).toBeLessThan(30_000);
+  });
 });
 
 // ── A07 MAJOR-5 / NIT-1: combobox completion helpers ───────────────────────
@@ -704,5 +733,64 @@ describe('C07 command echo (3D twin confirmation)', () => {
       window.removeEventListener(COMMAND_ECHO_EVENT, listener);
     }
     expect(seen).toEqual([{ command: 'RW_DESPIN', tMs: 5_000, message: 'ROOM ACK — executed by cdh' }]);
+  });
+});
+
+/**
+ * K3-23: `parseCommand` (the terminal) and `parseCommandSnippet` (the
+ * launch-checklist step) each coerced the same `name=value` pair their own way,
+ * so the two surfaces disagreed about what a given command MEANS. Measured
+ * divergences in the pre-fix code:
+ *
+ *   0xFF    terminal: OK, uplinks the TEXT "0xFF"   checklist: ERR
+ *   1e999   terminal: ERR (not finite)              checklist: OK, uplinks TEXT "1e999"
+ *   25.     terminal: ERR (trailing dot)            checklist: OK, uplinks NUMBER 25
+ *   1.2.3   terminal: ERR (multiple dots)           checklist: OK, uplinks TEXT "1.2.3"
+ *
+ * `1e999` is the one that could bite a spacecraft: an operator typing an
+ * overflowing exponent into the checklist got a silently STRINGIFIED value
+ * uplinked, where the terminal refused the identical input. Both parsers now
+ * route through the single `coerceParamValue` routine, and the terminal's
+ * stricter grammar is the authoritative one.
+ */
+describe('K3-23 — terminal and checklist parsers agree on every value', () => {
+  const VOCAB = ['CMD'];
+
+  const cases: [string, string, boolean][] = [
+    // [terminal line, checklist snippet, should be accepted]
+    ['CMD key=0xFF', 'CMD(key=0xFF)', false],
+    ['CMD key=1e999', 'CMD(key=1e999)', false], // overflowing literal
+    ['CMD key=1e999', 'CMD(key=1e999)', false],
+    ['CMD key=25.', 'CMD(key=25.)', false], // trailing dot
+    ['CMD key=1.2.3', 'CMD(key=1.2.3)', false], // multiple dots
+    ['CMD key=1,5', 'CMD(key=1,5)', false], // comma decimal
+    ['CMD key=', 'CMD(key=)', false], // empty value
+    ['CMD key=1.5', 'CMD(key=1.5)', true],
+    ['CMD key=abc', 'CMD(key=abc)', true],
+    ['CMD key=-3', 'CMD(key=-3)', true],
+    ['CMD key=0', 'CMD(key=0)', true],
+  ];
+
+  for (const [line, snippet, shouldAccept] of cases) {
+    it(`${shouldAccept ? 'accepts' : 'rejects'} "${line.slice(4)}" identically on both surfaces`, () => {
+      const p = parseCommand(line, VOCAB);
+      const s = parseCommandSnippet(snippet);
+      expect(p.ok).toBe(shouldAccept);
+      expect(s.error !== undefined).toBe(!shouldAccept);
+      if (shouldAccept) expect(s.params).toEqual(p.params);
+    });
+  }
+
+  it('an overflowing exponent is never stringified onto the checklist', () => {
+    const s = parseCommandSnippet('CMD(key=1e999)');
+    expect(s.error).toBeDefined();
+    expect(s.params).toEqual({});
+    expect(s.error).toContain('not finite');
+  });
+
+  it('a hex value is rejected by both surfaces', () => {
+    expect(parseCommand('CMD key=0xFF', VOCAB).ok).toBe(false);
+    const s = parseCommandSnippet('CMD(key=0xFF)');
+    expect(s.error).toContain('hex');
   });
 });

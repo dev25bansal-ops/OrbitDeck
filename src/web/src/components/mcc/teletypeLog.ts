@@ -12,26 +12,31 @@
  */
 import type { AlarmItem } from '../../types/satellite';
 import type { TelemetrySnapshot } from '../../types/replay';
+import type { MissionClockFormat } from './missionClockFormat';
+import { formatMissionClock } from './missionClockFormat';
 
 /** Rolling-paper depth: 300 lines ≈ 5 min of HK at 1 Hz plus event spatter. */
 export const TTY_RING_CAP = 300;
 
 // ── mission-clock stamp ──────────────────────────────────────────────────────
 
+/**
+ * The teletype's clock contract (K3-21). Three-digit hours, unsigned, and a
+ * non-finite input renders as `T+000:00:00` — deliberately NOT the shared
+ * `CLOCK_3H` default of `invalid`: teletypeLog.test.ts pins that cold-clock
+ * reading on the paper roll, so this surface keeps its own historical
+ * contract. The arithmetic lives ONCE in ./missionClockFormat; what is left
+ * here is the thin wrapper, exactly like alarmLogic.ts and groundWallMath.ts.
+ */
+const TELETYPE_CLOCK: MissionClockFormat = {
+  hoursWidth: 3,
+  signed: false,
+  nonFinite: 'zero',
+};
+
 /** Seconds-since-epoch-of-mission → "T+HHH:MM:SS" (3-digit hours, floored). */
 export function formatTPlus(seconds: number): string {
-  const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
-  const hh = Math.floor(total / 3600);
-  const mm = Math.floor((total % 3600) / 60);
-  const ss = total % 60;
-  return (
-    'T+' +
-    String(hh).padStart(3, '0') +
-    ':' +
-    String(mm).padStart(2, '0') +
-    ':' +
-    String(ss).padStart(2, '0')
-  );
+  return formatMissionClock(seconds, TELETYPE_CLOCK);
 }
 
 /** Fixed-decimal field with the hardcopy blank for non-finite values. */
@@ -132,18 +137,19 @@ export function ttySignature(snap: Pick<TeletypeFeedInput, 'history'>): string {
   return `t${last ? last.timeSec : 'none'}`;
 }
 
-/** Placeholder so a CLEAR whose alarm object left the list still prints. */
-const clearedGhost = (id: string): AlarmItem => ({
-  id,
-  timestamp: 0,
-  subsystem: 'obc',
-  component: id,
-  severity: 'warning',
-  title: 'ALARM',
-  message: '',
-  acknowledged: true,
-  cleared: true,
-});
+/**
+ * A CLEAR whose alarm object has already rolled off the list has no record
+ * left to print (K3-47). The delta used to be rendered from a fabricated
+ * AlarmItem — the REAL subsystem `obc`, the id dressed up as a component and
+ * the title `ALARM` — none of which the fleet ever reported, so the hardcopy
+ * carried an OBC attribution an operator could not tell from a real one.
+ * Nothing is invented now: the id is the only datum that survives, every
+ * field the store no longer supplies prints as `----` (the same blank
+ * `field()` uses for a missing reading), and NO RECORD tells the reader the
+ * line was reconstructed from the id alone.
+ */
+const formatGhostClearLine = (id: string, tMs: number): string =>
+  'ALM  ' + formatTPlus(tMs / 1000) + '  ---- ' + id.toUpperCase() + ' NO RECORD — CLEARED';
 
 /**
  * One printout pass: the newest frame's HK line plus RAISE/CLEAR deltas of
@@ -160,14 +166,30 @@ export function buildFeed(
   const active = activeAlarmIds(snap.alarms);
   const lines: string[] = [formatHkLine(frame)];
   // alarms list is newest-first (unshift); reverse for chronological print.
-  for (const a of [...snap.alarms].reverse()) {
+  const chrono = [...snap.alarms].reverse();
+  for (const a of chrono) {
     if (active.has(a.id) && !prevAlarmIds.has(a.id)) lines.push(formatEventLine(a, 'RAISE', tMs));
   }
-  for (const id of prevAlarmIds) {
-    if (!active.has(id)) {
-      const a = snap.alarms.find((x) => x.id === id) ?? clearedGhost(id);
-      lines.push(formatEventLine(a, 'CLEAR', tMs));
-    }
+  // CLEAR deltas print in the SAME chronological order as the RAISEs above
+  // (K3-46). `prevAlarmIds` is a Set whose iteration order is whatever the
+  // caller last built it from — TeletypeWindow feeds back
+  // `activeAlarmIds(feed.alarms)`, which preserves the store newest-first
+  // array order — so iterating it printed the clears newest-first while
+  // the raises a few lines above printed oldest-first: one printout running
+  // backwards in its middle. Re-derive the raises' own ordering key (the
+  // alarm's position in the reversed alarms array) instead of trusting the
+  // Set. A clear whose alarm has already left the list has no chronological
+  // position at all, so it prints last rather than being interleaved into an
+  // order that is known to be correct.
+  const chronoRank = new Map<string, { alarm: AlarmItem; rank: number }>();
+  chrono.forEach((alarm, rank) => chronoRank.set(alarm.id, { alarm, rank }));
+  const cleared = [...prevAlarmIds]
+    .filter((id) => !active.has(id))
+    .map((id) => ({ id, rank: chronoRank.get(id)?.rank ?? Number.MAX_SAFE_INTEGER }))
+    .sort((x, y) => x.rank - y.rank || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  for (const c of cleared) {
+    const alarm = chronoRank.get(c.id)?.alarm;
+    lines.push(alarm ? formatEventLine(alarm, 'CLEAR', tMs) : formatGhostClearLine(c.id, tMs));
   }
   return lines;
 }

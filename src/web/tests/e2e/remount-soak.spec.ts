@@ -40,7 +40,7 @@
  *    A real leak of even a few textures per cycle would blow past both
  *    this budget and the probe's 120 MB limit long before cycle 20.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from './_fixtures';
 import type { Page } from '@playwright/test';
 import type { FrameBudgetStats } from '../../src/components/3d/FrameBudgetOverlay';
 
