@@ -316,8 +316,18 @@ describe('ENH-04: scenario pack routes', () => {
 });
 
 describe('ENH-05: demo-critical metrics', () => {
+  // W56: /metrics is gated behind the mission-token auth (server.ts
+  // app.get('/metrics')). The two scrapes below present a token; their bodies
+  // are asserted exactly as before, and the unauthenticated 401 contract lives
+  // in tests/w56MetricsAuth.test.ts.
+  function scrape(): request.Test {
+    return request(app)
+      .get('/metrics')
+      .set('authorization', `Bearer ${mint('instructor', 'FC-ENH05-SCRAPE')}`);
+  }
+
   it('renders the four new metric families on /metrics', async () => {
-    const res = await request(app).get('/metrics');
+    const res = await scrape();
     expect(res.status).toBe(200);
     for (const sample of [
       'orbitdeck_room_lifecycle_total{phase="created"} ',
@@ -367,7 +377,7 @@ describe('ENH-05: demo-critical metrics', () => {
     // covered by the room-lifecycle test; here we verify the histogram render).
     const push = testState.injectAlarmLatencySamples;
     push.push(10, 20, 30);
-    const res = await request(app).get('/metrics');
+    const res = await scrape();
     const countLine = res.text.split('\n').find((l) => l.startsWith('orbitdeck_inject_alarm_ms_count'));
     expect(countLine).toBeDefined();
     expect(Number(countLine!.split(' ').pop())).toBeGreaterThanOrEqual(3);

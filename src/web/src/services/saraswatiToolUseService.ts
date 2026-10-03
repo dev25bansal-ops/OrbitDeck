@@ -11,6 +11,7 @@ import { THRESHOLDS } from '../sim/physicsEngine';
  */
 
 import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
+import { ADCS_FAULT_TRIP_CURRENT_AMPS } from '@shared/fodThresholds';
 
 export interface ToolDefinition {
   name: string;
@@ -113,10 +114,20 @@ type ReactionWheel = SatelliteState['reactionWheels'][number];
  * Deliberately not re-expressed through `THRESHOLDS`: that object publishes
  * `rw2Current.warnAmps/critAmps` and `rw2Temp.critC` only (no friction tier), and
  * switching the tiers here would be a FOD contract change, not a de-duplication.
- * The 0.6 A / 35 degC / 0.03 mu literals stay exactly as they were, in one place.
+ *
+ * The CURRENT term now reads the shared `ADCS_FAULT_TRIP_CURRENT_AMPS` (W56 / Wave-51
+ * S6): 0.6 A is a FOD threshold, and it is now stated in exactly one place
+ * (`src/shared/fodThresholds.ts`) instead of being restated here. The 35 degC /
+ * 0.03 mu terms keep their literals — the rulebook tiers those separately and the
+ * shared table does not publish them (see the note at fodThresholds.ts:91-95).
  */
 export function isRw2Fault(rw2: ReactionWheel | undefined): boolean {
-  return Boolean(rw2 && (rw2.currentDrawAmps > 0.6 || rw2.temperatureC > 35 || rw2.frictionCoeff > 0.03));
+  return Boolean(
+    rw2 &&
+      (rw2.currentDrawAmps > ADCS_FAULT_TRIP_CURRENT_AMPS ||
+        rw2.temperatureC > 35 ||
+        rw2.frictionCoeff > 0.03),
+  );
 }
 
 /**

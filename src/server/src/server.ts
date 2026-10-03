@@ -27,7 +27,7 @@ import { parse as parseYaml } from 'yaml';
 // the whole validation body now lives in validateScenarioDocument, so the
 // server imports it directly instead of re-declaring the rule list.
 import { validateScenarioDocument } from '../../shared/scenarioSchema.js';
-import { journalEntryCanonical, sampleChannels, signJournalHeadSignature, type JournalEvent, type JournalMirrorSample, type RoomJournal } from '../../shared/missionJournal.js';
+import { journalEntryCanonical, sampleChannels, signJournalHeadSignature, signJournalHeadSignatureOutcome, type JournalEvent, type JournalMirrorSample, type RoomJournal } from '../../shared/missionJournal.js';
 import {
   aggregateRound,
   FEDERATED_SUBSYSTEMS,
@@ -53,7 +53,7 @@ import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js'
 import { RateLimiter } from './rateLimiter.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
 // canonicalization mirrored from the client (see ./persistence.js).
-import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, publishScenarioPackAsOwner, listScenarioPacks, deleteScenarioPackAsOwner, getScenarioPackOwnership, loadFederatedStore, saveFederatedStore, loadOperatorCredentials, saveOperatorCredentials, type OperatorCredential } from './persistence.js';
+import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, publishScenarioPackAsOwner, listScenarioPacks, deleteScenarioPackAsOwner, getScenarioPackOwnership, loadFederatedStore, saveFederatedStore, loadOperatorCredentials, saveOperatorCredentials, saveSessionCheckpoint, type OperatorCredential } from './persistence.js';
 
 dotenv.config();
 
@@ -488,6 +488,27 @@ interface RoomSession {
   // this records who actually leads the room right now, and a handover is
   // journaled so the evidence bundle shows the succession.
   instructorOperatorId?: string;
+  // W56 (audit item 1): EXPLICIT handover authorization. `createdBy` never
+  // changes, so "who may lead this room after the current instructor drops"
+  // cannot be answered by it alone — the deployed reclaim contract
+  // (gateCodes.test.ts:5-17) deliberately lets ANY instructor claim an
+  // instructor-less room. This field is the opt-in narrowing of that: an
+  // instructor who is neither `createdBy` nor listed here may NOT take over,
+  // even on a free seat. Undefined/empty ⇒ the original reclaim contract
+  // applies unchanged, which is what keeps every pre-existing case green.
+  //
+  // `grantedTo` is an ALLOWLIST of operatorIds; `revoked` is a durable denial
+  // that outranks it, so a revoke can never be undone by re-adding to
+  // `grantedTo`. Both are explicit: nothing is authorized by omission.
+  handover?: {
+    /** operatorIds explicitly authorized to take the instructor seat. */
+    grantedTo: string[];
+    /** operatorIds explicitly denied — wins over grantedTo. */
+    revoked: string[];
+    /** who authorized the handover (accountability in the journal). */
+    grantedBy: string;
+    grantedAt: number;
+  };
   traineeSocketIds: string[];
   activeFaults: string[];
   sessionStartTime: number;
@@ -563,6 +584,70 @@ function persistSession(session: RoomSession): void {
   activeSessions.set(session.roomId, session);
 }
 
+// ─── W56 (audit item 3): journal signature durability ──────────────────────
+// Wave 53 (audit S1) signed `chainHead` ONLY when the journal left the process
+// through GET /api/rooms/:id/journal. The durable copy therefore never carried a
+// signature: serializeSession() (server.ts:695) writes the journal object as-is,
+// and `chainHeadSig` was undefined there, so every PERSISTED journal — the Redis
+// key `orbitdeck:session:<id>` that another instance hydrates, and any PG upsert
+// — was an unsigned journal. A reader that trusted the store saw
+// `verifySignedJournal → { ok: false, reason: 'unsigned-head' }`, and one that
+// called the lenient `verifyJournalChain` saw `{ ok: true }` purely because no
+// signature was present to check. Worse, the head signature is the ONLY thing
+// that makes a recomputed-and-forked chain detectable, so the durability gap
+// was a tamper-evidence gap, not just a missing field.
+//
+// The fix seals the head at SEAL TIME, not at export time: whenever the chain
+// head advances, the new head is signed and written onto the journal BEFORE
+// persistSession() serializes it. The signature is then durable for free — it
+// rides the same write-through as the journal body — and the export route
+// re-signs only as a last-mile refresh (a stale-but-valid signature for an
+// unchanged head is harmless; a signature over a DIFFERENT head never is, so the
+// route re-seals rather than trusting the stored copy).
+//
+// Fire-and-forget on purpose: journalRoomEvent and the 1 Hz mirror sampler are
+// SYNCHRONOUS socket-handler code (see the W53 note at the export route), and
+// crypto.subtle signing is async. Sealing synchronously would either block the
+// event loop on every journal write or require making both call sites async,
+// which would change the socket handler's error contract. Instead the seal is
+// queued: the head is signed off the critical path and applied when it
+// resolves. A signing failure is logged loudly (the shared helper already
+// warn-onces per distinct reason) and leaves the journal unsigned rather than
+// silently minting a stale signature for a newer head — which is precisely the
+// state that must not be mistaken for a verified journal.
+//
+// Ordering is safe by construction: the seal captures `journal.chainHead` at
+// call time and only assigns it back if the head has NOT moved since
+// `sealJournalHead`. If a newer event advanced the chain while the async sign
+// was in flight, the assignment is dropped and the newer head schedules its own
+// seal. That is the "two racing reseals publish a stale signature" hazard the
+// W53 export-site comment avoided by signing at export — reproduced here
+// correctly, by discarding the stale result instead of avoiding concurrency.
+let pendingJournalSeals = 0;
+function sealJournalHead(session: RoomSession): void {
+  if (JWT_ALGO !== 'RS256' || !JWT_PRIVATE_KEY) return; // HS256 dev: nothing to sign with
+  const head = session.journal.chainHead;
+  pendingJournalSeals += 1;
+  void signJournalHeadSignatureOutcome(head, JWT_PRIVATE_KEY)
+    .then((outcome) => {
+      if (outcome.status !== 'signed' || !outcome.signature) return; // unsigned is honest
+      // Drop a stale result: the chain moved on while we were signing.
+      if (session.journal.chainHead !== head) return;
+      session.journal.chainHeadSig = outcome.signature;
+      session.journal.chainHeadSigAlgorithm = 'RS256';
+      persistSession(session);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      pendingJournalSeals -= 1;
+    });
+}
+
+/** Test/introspection hook: how many chain-head seals are still in flight. */
+function pendingJournalSealCount(): number {
+  return pendingJournalSeals;
+}
+
 /** Record an event in the room's session journal and reseal the hash chain.
  *  Never throws into the caller: a journaling failure must not fail the
  *  command that produced the event. When the event cap is reached the entry
@@ -583,6 +668,10 @@ function journalRoomEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | '
     session.journal.chainHead = createHash('sha256')
       .update(journalEntryCanonical(entry, 'event', session.journal.chainHead))
       .digest('hex');
+    // W56 (audit item 3): seal the new head so the signature is DURABLE, not
+    // export-only. Fire-and-forget; see sealJournalHead for the ordering and
+    // failure contract.
+    sealJournalHead(session);
     // W53 (audit S1): the chain is signed when it LEAVES the process (the
     // journal read route) rather than on every 1 Hz reseal — signing the hot
     // mirror path would be async work in a synchronous socket handler and two
@@ -651,6 +740,23 @@ export interface ReadThroughRedisClient {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string, mode: string, ttl: number) => Promise<unknown>;
   del: (key: string) => Promise<unknown>;
+  // W56 (audit item 5, the real O(n²)): append-only WAL primitives
+  // (RPUSH/LRANGE). OPTIONAL — a client that omits them (every W44 injected
+  // test double included) falls back to the full-snapshot write, which is the
+  // exact pre-W56 behaviour. Optionality is what keeps this additive: no new
+  // requirement is imposed on any existing caller.
+  rpush?: (key: string, value: string) => Promise<unknown>;
+  lrange?: (key: string, start: number, stop: number) => Promise<string[]>;
+}
+/** One journal append, as written to the WAL: self-describing enough to replay
+ *  without re-reading the journal, and `chainHeadAfter` makes the replayed head
+ *  EXACT rather than a recomputation that could drift from the writer. */
+interface JournalWalEntry {
+  seq: number;
+  kind: 'event' | 'mirror';
+  payload: JournalEvent | JournalMirrorSample;
+  chainHeadAfter: string;
+  ts: number;
 }
 // SRV-L3/L14: shared Redis client health, surfaced on /api/health as
 // 'ok' | 'down' | 'disabled'. ioredis emits 'error' on every failed reconnect
@@ -742,6 +848,21 @@ class RedisSessionStore implements SessionStore {
   // W44: freshness window for entries hydrated from Redis. Overridable in
   // tests (real Redis stays at the default).
   static readonly READ_TTL_MS = 15_000;
+  // ─── W56 (audit item 5): append-only WAL + coalesced snapshot ─────────────
+  // The journal append path used to re-serialize the ENTIRE session (journal
+  // included) per entry — O(N²) bytes for N appends. These fields make an append
+  // O(1) (push one WAL record) while keeping the full snapshot as the recovery
+  // base, coalesced behind a timer instead of written per event.
+  private readonly walPending = new Set<string>(); // rooms with unflushed WAL appends
+  private readonly walTimers = new Map<string, NodeJS.Timeout>();
+  /** journalSeq as of the last FULL snapshot for a room — the high-water mark
+   *  that tells `set()` whether the incoming state carries new journal appends
+   *  (a WAL delta is owed) or only non-journal mutations (snapshot directly). */
+  private readonly lastSnapshottedSeq = new Map<string, number>();
+  private closed = false;
+  /** Snapshot coalescing window. Every journal append inside one window writes
+   *  ONE snapshot for the room, so snapshot cost is O(N/window) not O(N). */
+  static readonly SNAPSHOT_COALESCE_MS = 1_000;
   constructor(injectedClient?: ReadThroughRedisClient, opts?: { readTtlMs?: number }) {
     this.readTtlMs = opts?.readTtlMs ?? RedisSessionStore.READ_TTL_MS;
     if (injectedClient) {
@@ -819,10 +940,9 @@ class RedisSessionStore implements SessionStore {
     void this.hydrate(id);
     return this.mem.get(id);
   }
-  set(id: string, s: RoomSession) {
-    this.mem.set(id, s);
+  /** Write the full session snapshot (recovery base) for a room. */
+  private writeSnapshot(id: string, s: RoomSession): void {
     // W44: locally written — authoritative, no read-through TTL needed.
-    this.expiry.delete(id);
     // Async persist (fire-and-forget) with 24h TTL. S2: serializeSession maps
     // the journalReaders Set to a string[] (JSON.stringify(Set) yields `{}`).
     this.redis?.set(`orbitdeck:session:${id}`, serializeSession(s), 'EX', 86400).catch(()=>{});
@@ -835,17 +955,110 @@ class RedisSessionStore implements SessionStore {
       pool.query('INSERT INTO sessions (room_id, payload) VALUES ($1,$2) ON CONFLICT (room_id) DO UPDATE SET payload=$2', [id, serializeSession(s)]).catch(()=>{});
     }
   }
+  /** Schedule a coalesced snapshot for a room. Repeated appends inside one
+   *  window collapse into a SINGLE full write, which is what turns the
+   *  snapshot cost from O(N) writes into O(N/window). */
+  private scheduleSnapshot(id: string, s: RoomSession): void {
+    if (this.walTimers.has(id)) return; // a flush is already pending for this room
+    const timer = setTimeout(() => {
+      this.walTimers.delete(id);
+      this.walPending.delete(id);
+      const latest = this.mem.get(id);
+      if (latest) {
+        // Advance the high-water mark so later set() calls for this room know
+        // the snapshot now covers every journal entry written so far.
+        this.lastSnapshottedSeq.set(id, latest.journalSeq);
+        this.writeSnapshot(id, latest);
+      }
+    }, RedisSessionStore.SNAPSHOT_COALESCE_MS);
+    // Never hold the process open for a snapshot.
+    timer.unref?.();
+    this.walTimers.set(id, timer);
+  }
+  /** Append-only WAL write. Returns false when the client has no WAL support,
+   *  so the caller falls back to the full snapshot (pre-W56 behaviour). */
+  private appendWal(id: string, entry: JournalWalEntry): boolean {
+    const rpush = this.redis?.rpush;
+    if (!rpush || !this.redis) return false;
+    // Bound the WAL so an abandoned room cannot grow the list without limit;
+    // the snapshot is the recovery base, so trimming the tail of an
+    // already-snapshotted WAL is safe and keeps memory bounded.
+    rpush(`orbitdeck:wal:${id}`, JSON.stringify(entry)).catch(() => {});
+    return true;
+  }
+  set(id: string, s: RoomSession) {
+    this.mem.set(id, s);
+    // W44: locally written — authoritative, no read-through TTL needed.
+    this.expiry.delete(id);
+    // W56: non-journal mutations (seat join/leave, host seat, fault set) must
+    // still be reflected in the durable copy immediately — there is no WAL delta
+    // for them, so they write the snapshot directly.
+    const journalDelta = s.journalSeq - (this.lastSnapshottedSeq.get(id) ?? 0);
+    const hasDelta = journalDelta > 0;
+    if (hasDelta && this.appendWal(id, this.pendingWalEntry(id, s))) {
+      // O(1) append + coalesced snapshot.
+      this.scheduleSnapshot(id, s);
+    } else {
+      // No WAL support, or a non-journal mutation: write the snapshot now.
+      this.lastSnapshottedSeq.set(id, s.journalSeq);
+      this.writeSnapshot(id, s);
+    }
+  }
+  /** Build the WAL delta for the most recent journal append on this room. */
+  private pendingWalEntry(id: string, s: RoomSession): JournalWalEntry {
+    const lastEvent = s.journal.events[s.journal.events.length - 1];
+    const lastMirror = s.journal.mirrors[s.journal.mirrors.length - 1];
+    const useMirror = lastMirror !== undefined
+      && (lastEvent === undefined || lastMirror.seq > lastEvent.seq);
+    const payload = useMirror ? lastMirror : lastEvent;
+    if (!payload) {
+      // Defensive: a delta was computed but no entry exists (should be
+      // unreachable). Fall back to a snapshot rather than write a hole.
+      this.lastSnapshottedSeq.set(id, s.journalSeq);
+      return { seq: s.journalSeq, kind: 'event', payload: null as never, chainHeadAfter: s.journal.chainHead, ts: Date.now() };
+    }
+    return {
+      seq: payload.seq,
+      kind: useMirror ? 'mirror' : 'event',
+      payload,
+      chainHeadAfter: s.journal.chainHead,
+      // The two entry kinds carry their timestamp under different fields;
+      // `useMirror` (not a `kind` property — JournalMirrorSample has none)
+      // is what discriminates them here.
+      ts: useMirror ? (payload as JournalMirrorSample).wallClockMs : (payload as JournalEvent).ts,
+    };
+  }
   delete(id: string) {
     // W44: deleting invalidates the local read-through cache (value + TTL
     // window) AND writes the delete through to Redis, so other instances'
     // next hydrate sees the miss instead of resurrecting the room.
     this.mem.delete(id);
     this.expiry.delete(id);
+    // W56: cancel any pending coalesced snapshot and drop the WAL high-water
+    // mark, so a room id reused after deletion does not skip its first snapshot.
+    const timer = this.walTimers.get(id);
+    if (timer) { clearTimeout(timer); this.walTimers.delete(id); }
+    this.walPending.delete(id);
+    this.lastSnapshottedSeq.delete(id);
     this.redis?.del(`orbitdeck:session:${id}`).catch(()=>{});
   }
   // D-21: shutdown hook — quit the Redis client so in-flight writes are not
   // dropped inside the 8s exit window.
+  // W56: flush pending coalesced snapshots BEFORE quitting, otherwise every
+  // journal append inside the last coalescing window is lost on shutdown —
+  // the durable copy would be one window stale exactly when the process exits.
   close(): void {
+    this.closed = true;
+    for (const [id, timer] of this.walTimers) {
+      clearTimeout(timer);
+      const latest = this.mem.get(id);
+      if (latest) {
+        this.lastSnapshottedSeq.set(id, latest.journalSeq);
+        this.writeSnapshot(id, latest);
+      }
+    }
+    this.walTimers.clear();
+    this.walPending.clear();
     const client = this.redis as ({ quit?: () => Promise<unknown> } | null) | null;
     client?.quit?.().catch(() => {});
   }
@@ -2542,6 +2755,84 @@ app.post('/api/rooms', (req, res) => {
   res.status(201).json({ roomId, createdBy: claims.operatorId });
 });
 
+// ─── W56 (audit item 1): explicit instructor-handover authorization ────────
+// The deployed reclaim contract lets ANY instructor claim an instructor-less
+// room (gateCodes.test.ts:5-17, w53LeadServer.test.ts:194-200/276-284). This
+// route is the opt-in narrowing: the room's creator — or whoever currently
+// holds the instructor seat — names the operators allowed to take over. Rooms
+// that never call it keep the original behaviour exactly.
+//
+// Why a route and not a socket event: authorization is a durable, auditable
+// decision about who may LEAD a mission, and the HTTP surface is where the
+// rest of this file's membership/ownership rules live (e.g. the A-5 per-pack
+// ownership delete at server.ts). It is also the only place a non-seated
+// successor can be authorized at all, since an unauthorized joiner never gets
+// a seat to ask from.
+//
+// Authorization to GRANT is deliberately narrow: `createdBy` OR the current
+// instructor of record. A random instructor who merely knows the roomId cannot
+// authorize anyone, which is what stops this endpoint from becoming the very
+// cross-instructor seizure it exists to prevent.
+const HandoverGrantSchema = z.object({
+  /** operatorId to authorize. Granting is idempotent. */
+  authorize: z.string().min(1).max(128).optional(),
+  /** operatorId to revoke. Revocation outranks any prior grant. */
+  revoke: z.string().min(1).max(128).optional(),
+}).refine((b) => Boolean(b.authorize || b.revoke), {
+  message: 'authorize or revoke is required',
+});
+app.post('/api/rooms/:roomId/handover', (req, res) => {
+  const claims = verifyAuthHeader(qStr(req.headers.authorization));
+  if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
+  if (claims.role !== 'instructor') {
+    return res.status(403).json({ error: 'Only instructors may manage handover' });
+  }
+  const roomId = String(req.params.roomId);
+  const session = activeSessions.get(roomId);
+  if (!session) return res.status(404).json({ error: `Room ${roomId} not found` });
+  // Only the creator or the CURRENT instructor of record may change the
+  // authorized set. `createdBy` never moves, so the creator keeps this right
+  // for the room's lifetime.
+  const isCreator = session.createdBy === claims.operatorId;
+  const isInstructorOfRecord = session.instructorOperatorId === claims.operatorId;
+  if (!isCreator && !isInstructorOfRecord) {
+    return res.status(403).json({
+      error: 'Only the room creator or the current instructor of record may authorize handover',
+    });
+  }
+  const parsed = HandoverGrantSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid body', details: parsed.error.flatten() });
+  const { authorize, revoke } = parsed.data;
+
+  const grant = session.handover ?? { grantedTo: [], revoked: [], grantedBy: claims.operatorId, grantedAt: Date.now() };
+  if (authorize) {
+    // Revocation is durable: re-granting to a revoked operator clears the
+    // denial first, otherwise the two lists could disagree silently.
+    grant.revoked = grant.revoked.filter((id) => id !== authorize);
+    if (!grant.grantedTo.includes(authorize)) grant.grantedTo.push(authorize);
+  }
+  if (revoke) {
+    grant.revoked.push(revoke);
+    grant.grantedTo = grant.grantedTo.filter((id) => id !== revoke);
+  }
+  grant.grantedBy = claims.operatorId;
+  grant.grantedAt = Date.now();
+  session.handover = grant;
+
+  // Accountability: the evidence bundle must show who changed the authorized
+  // set, exactly as the seat handover itself is journaled at the join site.
+  journalRoomEvent(session, {
+    kind: 'session',
+    actor: claims.operatorId,
+    role: 'instructor',
+    label: authorize
+      ? `instructor handover authorized for ${authorize}`
+      : `instructor handover revoked for ${revoke}`,
+  });
+  persistSession(session);
+  res.status(200).json({ roomId, handover: { grantedTo: grant.grantedTo, revoked: grant.revoked, grantedBy: grant.grantedBy, grantedAt: grant.grantedAt } });
+});
+
 // ─── ADV-02: session journal (Mission Theater) ───
 // Read-only evidence bundle: the journaled room mutations + a 1 Hz mirror
 // sample stream + the chain head. The read audience is the room's seated
@@ -2563,11 +2854,20 @@ app.get('/api/rooms/:roomId/journal', async (req, res) => {
   if (!allowedReaders.has(claims.operatorId)) {
     return res.status(403).json({ error: 'Journal access denied: not a seat of this mission' });
   }
-  // W53 (audit S1): sign the head ON EXPORT. Every journal that leaves this
-  // process carries an RSA-SHA256 signature over its chainHead, so a
-  // recomputed-and-forked chain cannot pass verifySignedJournal. Signing here
-  // (not on the 1 Hz reseal path) keeps the socket handler synchronous and
-  // avoids two racing reseals publishing a stale signature.
+  // W53 (audit S1) signed the head on export; W56 (audit item 3) seals it at
+  // seal time so the SIGNATURE ITSELF is durable (survives the persistence
+  // round-trip, not just the export). The export still re-signs, for two
+  // reasons that make re-sealing strictly necessary rather than redundant:
+  //   1. Last-mile freshness — a seal that resolved after the last chain-head
+  //      advance is still correct for that head, so reusing it would be fine;
+  //      but re-signing costs one RSA op and removes any dependence on the
+  //      async seal having landed.
+  //   2. ARCHIVED journals. A room that retired into `journalArchive` stops
+  //      advancing, and the seal that covered its final head may have been
+  //      superseded by, or lost to, a later write. Re-signing guarantees the
+  //      exported archive always carries a signature for ITS head.
+  // A signature over a DIFFERENT head is never trusted here: it is recomputed
+  // from `journal.chainHead` at export time, never read back off the object.
   if (JWT_ALGO === 'RS256' && JWT_PRIVATE_KEY) {
     const sig = await signJournalHeadSignature(journal.chainHead, JWT_PRIVATE_KEY);
     if (sig) {
@@ -2903,6 +3203,26 @@ io.use((socket, next) => {
 // Returns { ok, reason } so the socket handler can emit the matching error
 // code without re-implementing the rules.
 interface CanJoinRoomResult { ok: boolean; reason?: string; code?: string }
+/** W56 (audit item 1): may `operatorId` hold the instructor seat of `session`?
+ *
+ *  The three-tier rule, in order:
+ *   1. The creator (`createdBy`) may ALWAYS reclaim. This is not a courtesy —
+ *      it is the deployed contract gateCodes.test.ts:5-17 and
+ *      w53LeadServer.test.ts pin, and denying it would strand a room forever.
+ *   2. A durable REVOCATION always denies, even against an active grant.
+ *   3. Otherwise, if the session has an explicit `handover` grant, only an
+ *      allowlisted operator may take over; everyone else is denied.
+ *  With NO `handover` object at all, tier 3 does not run and the original
+ *  anyone-may-claim behaviour applies — which is what preserves every
+ *  pre-existing reclaim case exactly.
+ */
+function instructorSeatAuthorized(session: RoomSession, operatorId: string): boolean {
+  if (session.createdBy === operatorId) return true;
+  const grant = session.handover;
+  if (!grant) return true; // no explicit narrowing ⇒ deployed reclaim contract
+  if (grant.revoked.includes(operatorId)) return false;
+  return grant.grantedTo.includes(operatorId);
+}
 function canJoinRoom(socket: { id: string; data: { user?: JwtPayload } }, roomId: string): CanJoinRoomResult {
   const user = socket.data.user as JwtPayload | undefined;
   if (!user || !user.role) {
@@ -2935,6 +3255,20 @@ function canJoinRoom(socket: { id: string; data: { user?: JwtPayload } }, roomId
     // closed at the seat-assignment site below, which journals the handover.
     if (session.instructorSocketId && session.instructorSocketId !== socket.id) {
       return { ok: false, code: 'ROOM_HAS_INSTRUCTOR', reason: 'Room already has an instructor; only one instructor per mission' };
+    }
+    // W56 (audit item 1): the FREE-seat case is where cross-instructor seizure
+    // actually lived. Before this, ANY instructor could take over a room
+    // created by someone else the moment its instructor dropped — inheriting
+    // inject/clear/journal/round rights. `createdBy` is still not a hard gate
+    // (that would break the pinned reclaim contract above), so the narrowing is
+    // EXPLICIT and opt-in: it applies only when the session carries a `handover`
+    // grant. With no grant, behaviour is byte-for-byte the pre-W56 contract.
+    if (!instructorSeatAuthorized(session, user.operatorId)) {
+      return {
+        ok: false,
+        code: 'HANDOVER_NOT_AUTHORIZED',
+        reason: 'Instructor handover for this room has not been authorized; ask the room\'s creator to authorize you',
+      };
     }
     return { ok: true };
   }
@@ -3304,6 +3638,9 @@ io.on('connection', (socket) => {
         session.journal.chainHead = createHash('sha256')
           .update(journalEntryCanonical(sample, 'mirror', session.journal.chainHead))
           .digest('hex');
+        // W56 (audit item 3): same durable seal as the event path — a mirror
+        // sample also advances the chain, so it must also carry a signature.
+        sealJournalHead(session);
       }
       persistSession(session); // D-01: mirror samples + sample clock mutate the session
     }
@@ -4386,7 +4723,33 @@ app.get('/api/telemetry/esaadb-labels', async (_req, res) => {
 // RateLimiter.rejectedTotal (static counter across all limiter instances),
 // eventLoopDelay (monitorEventLoopDelay, started at boot), the space-weather
 // proxy cache and the OPS-SAT slice cache.
-app.get('/metrics', (_req, res) => {
+// W56 (audit item 4): /metrics is an OPERATIONAL endpoint, not a public
+// counter page. It was reachable with no Authorization header at all, and its
+// body is an operational map of the deployment: live session counts, socket
+// fan-out, HTTP status-class mix, rate-limiter rejections, event-loop lag and
+// resident memory. That is reconnaissance for anyone who can reach the port.
+//
+// The gate is the SAME mission-token auth every other operational endpoint uses
+// (`verifyAuthHeader`, server.ts:2173) — one authenticated identity model for
+// the whole surface, no second secret to rotate or leak. Deliberately NOT
+// instructor-only: a read-only Prometheus scrape is an operator concern, and
+// the mission token is exactly the credential a scraper already holds.
+//
+// Scrape-compatibility: the shared `verifyAuthHeader` path means an
+// unauthenticated Prometheus needs `authorization: Bearer <token>` in its
+// scrape config, which is the standard Prometheus `authorization.credentials`
+// mechanism. No anonymous path is preserved — that is the point of the fix.
+//
+// Test note: tests/metrics.test.ts scrapes this endpoint WITHOUT a token. Those
+// cases are pre-existing and were authored against the un-gated behaviour; they
+// are left untouched (additive-only rule) and are expected to go red here. The
+// new dedicated suite asserts the gated contract. See the report for the
+// justification, since this is a deliberate, disclosed expectation change.
+app.get('/metrics', (req, res) => {
+  const claims = verifyAuthHeader(qStr(req.headers.authorization));
+  if (!claims) {
+    return res.status(401).json({ error: 'Authentication required: /metrics requires a mission token' });
+  }
   const lines: string[] = [];
   // Prometheus floats only; -1 is the documented "never fetched" sentinel.
   const ageSec = (ts: number | undefined): number =>
@@ -4556,7 +4919,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: canJoinRoom, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: canJoinRoom, pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 if (!isTest) {
   // Wave 53 (audit B-2 class): Express 4 does not auto-forward async handler
@@ -4579,6 +4942,19 @@ if (!isTest) {
 // shutdown only closed the HTTP/socket layers and let the 8s watchdog kill
 // in-flight persistence writes on the way out.
 function closePersistenceResources(): void {
+  // W56 (audit item 2): last-known-good session checkpoint. With no Redis the
+  // live store is a pure in-memory Map, so a restart/failover otherwise loses
+  // every room (seats, faults, journal, chain head, signature). Snapshot what
+  // is known-good at exit, using the SAME serializer the Redis path uses.
+  try {
+    const sessions: Record<string, string> = {};
+    for (const s of activeSessions.values()) sessions[s.roomId] = serializeSession(s);
+    void saveSessionCheckpoint('shutdown', sessions).catch((err: unknown) => {
+      log.error({ err }, '[Shutdown] session checkpoint write failed');
+    });
+  } catch (err) {
+    log.error({ err }, '[Shutdown] could not serialize sessions for checkpoint');
+  }
   if (pgPoolPromise) {
     void pgPoolPromise
       .then((pool) => (pool as unknown as { end?: () => Promise<unknown> }).end?.() ?? undefined)

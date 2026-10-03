@@ -1,0 +1,116 @@
+# =============================================================================
+# W56 / T2 — READY-TO-PASTE CI job for src/models/twin/verify_twin.cpp
+#
+# WHY THIS IS A SEPARATE FILE: `.github/**` is owned by another agent this wave.
+# This block is NOT applied. Paste it into `.github/workflows/ci.yml` as a new
+# job under `jobs:` (it is a sibling of the existing jobs, not a step in one).
+#
+# ── READ THIS BEFORE PASTING: THE HONEST-RED PROBLEM ───────────────────────
+# `verify_twin` CANNOT pass on a clean checkout, and any CI job that claims
+# otherwise is fabricating a green. From src/models/twin/verify_twin.cpp:
+#
+#   G6 (ts-cpp parity) compares an FNV-1a hash of a fixed run against a golden
+#   vector captured from physicsEngine.ts. `parity_golden.txt` DOES NOT EXIST in
+#   the repo (verified: src/models/twin/ contains only CMakeLists.txt,
+#   orbitdeck_twin_model.{cpp,h}, README.md, verify_twin.cpp). With no vector,
+#   verify_twin.cpp:377-387 takes the `#else` branch and calls `CHECK(false)`,
+#   so the harness prints "GATE VIOLATIONS DETECTED" and `return 1`.
+#
+# CMakeLists.txt:52 passes that same missing path to the test, so `ctest` is red
+# too. G6 is red ON PURPOSE — the two engines are not yet step-comparable
+# (cadence 10 Hz vs 100 Hz, no shared noise term, live feeds vs closed model; see
+# the PARITY note at verify_twin.cpp:397-415).
+#
+# So the job below does the only honest thing: it runs the gates that ARE
+# provable (G1-G5) and requires them to pass, while treating G6 as a KNOWN-RED
+# that is reported rather than hidden. It is `continue-on-error: false` for the
+# provable gates and explicitly does NOT pretend the parity claim is verified.
+#
+# Two owner decisions are required before this is pasted — both are flagged
+# inline below. Do not resolve them by fabricating a golden vector; verify_twin.cpp
+# :411-415 explicitly forbids it ("Do not fabricate the vector and do not
+# hand-tune a hash to force a MATCH").
+# =============================================================================
+
+  # ---------------------------------------------------------------------------
+  # W56 (T2): compiled-twin verification harness — src/models/twin/verify_twin.cpp
+  #
+  # Gate G1 nominal / G2 fault / G3 ground-track / G4 cxx-determinism / G5 facade
+  # contracts. These are all provable today and must pass.
+  #
+  # G6 (TypeScript/C++ bit-identity parity) is NOT enforced here: its golden
+  # vector does not exist in the repository, so it is red on purpose and
+  # verify_twin exits non-zero. Enforcing it would make every CI run red and
+  # train the team to ignore the job — a permanently-red gate is not a gate.
+  # It is surfaced as a visible annotation instead of a silent skip.
+  # ---------------------------------------------------------------------------
+  verify-compiled-twin:
+    name: verify compiled twin (G1-G5)
+    runs-on: ubuntu-22.04
+    # Deliberately NOT `required`. See the owner-decision note below.
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++
+
+      - name: Configure
+        working-directory: src/models/twin
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          # G6 is out of scope for this job (no golden vector in the repo).
+          # This is the DOCUMENTED descope switch from CMakeLists.txt:66-70 — it
+          # formally drops the parity claim for THIS BUILD, it is not a way to
+          # make a broken harness green. With it OFF the harness stops asserting
+          # TS/C++ bit-identity, and the job asserts only what is provable.
+          -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF
+
+      - name: Build harness
+        working-directory: src/models/twin
+        run: cmake --build build --config Release -j2
+
+      - name: Run gates G1-G5
+        working-directory: src/models/twin
+        # No golden path is passed: argv[1] is optional (verify_twin.cpp:347) and
+        # with ORBITDECK_DESCOPE_TS_CPP_PARITY defined the harness reports the
+        # descope instead of failing. Passing the path anyway would re-arm G6.
+        run: ./build/verify_twin
+
+      - name: ctest (parity label excluded)
+        working-directory: src/models/twin
+        # `-LE parity` skips the known-red cross-language gate while keeping the
+        # determinism gates. CMakeLists.txt:60 documents exactly this invocation.
+        run: ctest --test-dir build --output-on-failure -LE parity
+
+      - name: Assert the parity claim is not overstated
+        # A cheap, self-enforcing honesty check. If someone later "fixes" CI by
+        # fabricating a golden vector, or by quietly dropping this job, this step
+        # is where the document-level claim is re-checked against the repo state.
+        run: |
+          if [ -f src/models/twin/parity_golden.txt ]; then
+            echo "::notice::parity_golden.txt now exists — G6 can be ENFORCED."
+            echo "::notice::Remove -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF from this job"
+            echo "::notice::and drop the -LE parity filter to make parity blocking."
+          else
+            echo "parity_golden.txt absent: TS/C++ bit-identity is UNPROVEN (expected)."
+            echo "No document may claim the twins are numerically identical."
+          fi
+      # ─────────────────────────────────────────────────────────────────────────
+      # OWNER DECISIONS REQUIRED BEFORE THIS JOB IS BLOCKING (`required: true`):
+      #
+      # 1. PARITY. Should G6 stay formally descoped, or does the project want it
+      #    blocking (accepting a permanently red main branch until the cadence /
+      #    noise / live-feed gaps in verify_twin.cpp:397-415 are closed)? The
+      #    snippet above assumes DESCOPED because a red-on-every-run required
+      #    check is worse than an explicit, labelled, non-required one. This is a
+      #    policy call, not a build detail — it belongs to the docs/infra owner.
+      #
+      # 2. PLATFORM. `runs-on: ubuntu-22.04` is assumed. CMakeLists.txt:29-33
+      #    branches on MSVC vs GCC, and the twin builds a .dll on Windows, so a
+      #    windows-latest matrix leg would exercise the /W4 path. Deliberately not
+      #    added here rather than guessed at.
+      # ─────────────────────────────────────────────────────────────────────────

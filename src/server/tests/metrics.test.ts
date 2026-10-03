@@ -62,9 +62,21 @@ function metricValue(body: string, samplePrefix: string): number {
   return Number(line!.split(' ').pop());
 }
 
+/** W56: /metrics is now behind the same mission-token auth as the other
+ *  operational endpoints (server.ts app.get('/metrics')). Every scrape below
+ *  therefore presents a token. This STRENGTHENS the suite: it still asserts the
+ *  full 200 + Prometheus body, and it now additionally proves the gated path
+ *  serves authenticated scrapers (the unauthenticated contract is asserted in
+ *  tests/w56MetricsAuth.test.ts). */
+function scrape(operatorId = 'FC-METRICS-SCRAPE'): request.Test {
+  return request(app)
+    .get('/metrics')
+    .set('authorization', `Bearer ${mintInstructor(operatorId)}`);
+}
+
 describe('GET /metrics (W46)', () => {
   it('returns 200 with Prometheus text format and every required metric family', async () => {
-    const res = await request(app).get('/metrics');
+    const res = await scrape();
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/plain');
     expect(res.headers['content-type']).toContain('version=0.0.4');
@@ -95,7 +107,7 @@ describe('GET /metrics (W46)', () => {
       .set('authorization', `Bearer ${token}`)
       .send({ roomId: 'METRICS-ROOM-1', scenarioId: 'SCN-ADCS-01', spacecraftId: 'pixxel-firefly-01' });
     expect(created.status).toBe(201);
-    const res = await request(app).get('/metrics');
+    const res = await scrape('FC-METRICS-INST');
     expect(metricValue(res.text, 'orbitdeck_active_sessions '))
       .toBe(testState.activeSessions.size());
     expect(metricValue(res.text, 'orbitdeck_active_sessions ')).toBeGreaterThanOrEqual(1);
@@ -104,7 +116,7 @@ describe('GET /metrics (W46)', () => {
   it('counts completed requests by status class (2xx and 4xx)', async () => {
     await request(app).get('/api/health'); // 200 → 2xx
     await request(app).get('/api/definitely-not-a-route'); // 404 → 4xx
-    const res = await request(app).get('/metrics');
+    const res = await scrape();
     expect(metricValue(res.text, 'orbitdeck_http_requests_total{status_class="2xx"}')).toBeGreaterThanOrEqual(1);
     expect(metricValue(res.text, 'orbitdeck_http_requests_total{status_class="4xx"}')).toBeGreaterThanOrEqual(1);
   });
@@ -116,12 +128,12 @@ describe('GET /metrics (W46)', () => {
     expect(rl.hit('metrics-probe-key')).toBe(true);
     expect(rl.hit('metrics-probe-key')).toBe(false); // over cap → rejected
     expect(RateLimiter.rejectedTotal).toBe(before + 1);
-    const res = await request(app).get('/metrics');
+    const res = await scrape();
     expect(metricValue(res.text, 'orbitdeck_rate_limited_total ')).toBe(RateLimiter.rejectedTotal);
   });
 
   it('exposes numeric event-loop lag quantiles and resident memory', async () => {
-    const res = await request(app).get('/metrics');
+    const res = await scrape();
     const p50 = metricValue(res.text, 'orbitdeck_event_loop_lag_ms{quantile="0.5"}');
     const p95 = metricValue(res.text, 'orbitdeck_event_loop_lag_ms{quantile="0.95"}');
     const max = metricValue(res.text, 'orbitdeck_event_loop_lag_ms{quantile="1"}');

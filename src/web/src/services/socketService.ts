@@ -413,6 +413,49 @@ export function isRoomConnected(): boolean {
  */
 let wakeListenersInstalled = false;
 
+/**
+ * W56: a budget on wake-triggered re-authentication.
+ *
+ * `onWake` is wired to BOTH `visibilitychange` and `online`, and those two are
+ * routinely fired for the same recovery — a tab restored from the background with
+ * the interface up, or a machine that drops and restores its NIC. Each call tore
+ * down the socket, cleared the token cache and minted a fresh room token. A single
+ * user-visible recovery could therefore mint several tokens, and a flapping link
+ * (or a machine whose `online` event repeats) could do so unboundedly: each cycle
+ * is an authenticated POST against the gateway. That is an amplification the client
+ * controls, so it is budgeted here.
+ *
+ * The budget is a sliding window rather than a lifetime cap, because the whole
+ * point of the wake path is to keep working across a long rehearsal — a hard
+ * lifetime cap would leave a reconnecting seat permanently unable to recover.
+ *
+ * The decision is a PURE function so it can be pinned directly: `onWake` is a
+ * module-private closure that is only reachable through real DOM events, and a
+ * budget that can only be tested by dispatching `visibilitychange` twice is a budget
+ * nobody verifies. `WAKE_REAUTH_MIN_INTERVAL_MS` is exported for the same reason.
+ */
+export const WAKE_REAUTH_MIN_INTERVAL_MS = 30_000;
+
+/** Last accepted wake re-auth (epoch ms). Module-private state, not exported. */
+let lastWakeReauthAtMs = -Infinity;
+
+/**
+ * Whether a wake observed at `nowMs` is allowed to re-authenticate.
+ *
+ * Pure: it takes the clock and the last accepted wake as arguments so the sliding
+ * window is testable without faking global time or dispatching DOM events.
+ * Callers must only apply the answer (assign `lastWakeReauthAtMs`) when it is true.
+ */
+export function shouldReauthOnWake(
+  nowMs: number,
+  lastWakeReauthMs: number,
+  minIntervalMs: number = WAKE_REAUTH_MIN_INTERVAL_MS,
+): boolean {
+  if (!Number.isFinite(nowMs)) return false;
+  if (!Number.isFinite(lastWakeReauthMs)) return true; // first wake ever
+  return nowMs - lastWakeReauthMs >= minIntervalMs;
+}
+
 function installWakeListeners(): void {
   if (wakeListenersInstalled || typeof document === 'undefined') return;
   wakeListenersInstalled = true;
@@ -421,6 +464,8 @@ function installWakeListeners(): void {
     // believes it is in a room.
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (!lastJoinParams) return;
+    if (!shouldReauthOnWake(Date.now(), lastWakeReauthAtMs)) return;
+    lastWakeReauthAtMs = Date.now();
     clearApiToken();
     roomTokenCache = null;
     roomTokenExpiresAtMs = null;

@@ -605,6 +605,89 @@ export function saveFederatedStore(payload: FederatedGlobalPayload): Promise<voi
   });
 }
 
+// ─── W56 (audit item 2): last-known-good session checkpoint ──────────────────
+// HONEST SCOPE — read this before assuming more was delivered.
+//
+// The Wave 51 item asked for "mission state survives failover via a checkpoint
+// seed path that actually has a producer". Verified against the tree: there is
+// NO checkpoint subsystem in this folder (`restoreCheckpoint`, `missionState`,
+// `seedCheckpoint` have ZERO occurrences under src/server), and — decisively —
+// the SERVER DOES NOT HOLD MISSION STATE AT ALL. The physics/sim twin is the
+// hosting web client (`hostSocketId` in the RoomSession); the gateway relays
+// mirror_state frames and journals a 1 Hz SAMPLE of them. There is therefore no
+// server-side mission-state producer to checkpoint: writing one here would mean
+// inventing state this process does not have, and the client-side producer
+// belongs to src/web, which this wave assigns to another agent.
+//
+// What IS honestly fixable in-folder, and is implemented below: with no Redis
+// configured, `activeSessions` is a pure in-memory Map (server.ts InMemorySession
+// Store), so a restart or a failover loses EVERY live room — seats, faults, the
+// journal, the chain head and now the signature. That is a real, reproducible
+// data-loss window entirely inside this folder, and a last-known-good checkpoint
+// written on shutdown is the strongest honest mitigation available here.
+//
+// Persistence discipline mirrors the K6R-07 fix above: tmp + rename inside ONE
+// queued task, so a crash mid-write can never truncate the checkpoint, and the
+// returned promise REJECTS rather than swallowing the error.
+export interface SessionCheckpoint {
+  /** Wall-clock when the checkpoint was taken. */
+  savedAt: number;
+  /** Why it was written — 'shutdown' in production, 'test' in suites. */
+  reason: string;
+  /** roomId → serializeSession() payload (exactly what Redis would hold). */
+  sessions: Record<string, string>;
+}
+function sessionCheckpointPath(): string {
+  return path.join(getDataDir(), 'session-checkpoint.json');
+}
+/**
+ * Write the last-known-good session checkpoint atomically.
+ *
+ * `sessions` is a map of roomId → the already-serialized session payload, so
+ * the caller keeps ownership of serialization (and the Set→array mapping that
+ * only server.ts knows about).
+ */
+export function saveSessionCheckpoint(reason: string, sessions: Record<string, string>): Promise<void> {
+  const payload: SessionCheckpoint = { savedAt: Date.now(), reason, sessions };
+  return enqueueStoreTask(async () => {
+    const target = sessionCheckpointPath();
+    const tmp = target + '.tmp';
+    await fs.promises.mkdir(getDataDir(), { recursive: true });
+    await fs.promises.writeFile(tmp, JSON.stringify(payload) + '\n', 'utf8');
+    // tmp + rename ⇒ a crash mid-write leaves the PREVIOUS checkpoint intact
+    // rather than a truncated file that loadSessionCheckpoint would discard.
+    await fs.promises.rename(tmp, target);
+  });
+}
+/**
+ * Read the checkpoint back. Returns null when there is none, it is unreadable,
+ * or it is malformed — the caller then falls back to an empty store rather than
+ * crashing. Never throws.
+ */
+export async function loadSessionCheckpoint(): Promise<SessionCheckpoint | null> {
+  try {
+    const raw = await fs.promises.readFile(sessionCheckpointPath(), 'utf8');
+    const parsed = JSON.parse(raw) as Partial<SessionCheckpoint> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.savedAt !== 'number' || typeof parsed.sessions !== 'object' || parsed.sessions === null) return null;
+    // Every value must be a serialized session string; a corrupt entry is
+    // dropped rather than handed back as a session that would crash hydrate().
+    const sessions: Record<string, string> = {};
+    for (const [roomId, value] of Object.entries(parsed.sessions as Record<string, unknown>)) {
+      if (typeof value === 'string') sessions[roomId] = value;
+    }
+    return { savedAt: parsed.savedAt, reason: typeof parsed.reason === 'string' ? parsed.reason : 'unknown', sessions };
+  } catch {
+    return null; // never written yet, or unreadable — an empty store is the honest fallback
+  }
+}
+/** Remove the checkpoint (room lifecycle / operator-requested discard). */
+export function clearSessionCheckpoint(): Promise<void> {
+  return enqueueStoreTask(async () => {
+    await fs.promises.unlink(sessionCheckpointPath()).catch(() => undefined);
+  });
+}
+
 // ─── D-03: per-identity operator credential registry ───────────────────────
 // The registration secret was ONE global credential: whoever held it could
 // mint a token for ANY operatorId with ANY privileged role (impersonating a

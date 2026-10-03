@@ -6,11 +6,22 @@
  * picker all import this list, so THEY cannot drift from one another.
  *
  * Honest scope note: the physics engine's executeCommand switch accepts a
- * SUPERSET of this list (it additionally handles EPS_ENABLE/DISABLE_
- * EMERGENCY_SHEDDING aliases, EPS_RESTORE_PAYLOAD_POWER and SET_ATTITUDE_MODE
- * — legacy/FOD-rulebook paths). Commands in that superset can appear in a
- * recorded mission journal; the debrief branch editor deliberately offers
- * only the flight-qualified vocabulary above.
+ * SUPERSET of this list (it additionally handles EPS_DISABLE_EMERGENCY_SHEDDING,
+ * EPS_RESTORE_PAYLOAD_POWER and SET_ATTITUDE_MODE — legacy/FOD-rulebook paths).
+ * Commands in that superset can appear in a recorded mission journal; the debrief
+ * branch editor deliberately offers only the flight-qualified vocabulary above.
+ *
+ * S7 (W56): "engine accepts it" is NOT the same as "an operator can send it", and
+ * treating them as the same produced a real dead end. A command in
+ * ENGINE_ONLY_COMMANDS has NO uplink surface at all (every picker enumerates
+ * FLIGHT_COMMANDS), so a scenario pack that cites one instructs an operator to do
+ * something no button, voice phrase or completion can perform. The engine handles
+ * it and the server RBAC gate lets an instructor through, which made the command
+ * reachable ONLY by hand-crafting a socket event — reachable, but undiscoverable,
+ * and therefore invisible to the schema validator (the reference was always valid).
+ * `commandVocabularyValidation.ts` now audits exactly this gap and fails on a new
+ * occurrence; EPS_ENABLE_EMERGENCY_SHEDDING was promoted out of it below because
+ * two shipped packs order its use.
  *
  * B06 (A07 MAJOR-1, 2026-09-19): ADCS_SWITCH_SECONDARY_STAR_TRACKER was
  * PROMOTED into this list. It is genuinely flight-qualified — the physics
@@ -31,12 +42,26 @@ export const FLIGHT_COMMANDS = [
   'ADCS_RESET_STAR_TRACKER',
   'TELEMETRY_QUERY_ADCS_SUBSYSTEM',
   'ADCS_SWITCH_SECONDARY_STAR_TRACKER',
+  // S7 (W56): PROMOTED from ENGINE_ONLY_COMMANDS. It was cited as a step's
+  // `command_snippet` by src/scenarios/eps/EPS-BAT-002.yaml:64 (and the library
+  // twin 02_EPS-BAT-002.yaml:67), the engine implements it
+  // (physicsEngine.ts:603, latched via `loadSheddingActive`), and FOD-EPS-01 names
+  // it as the immediate operator action — yet NO uplink surface offered it: the
+  // room picker, debrief branch editor, AI co-pilot and the console/voice/dashboard
+  // gates all enumerate FLIGHT_COMMANDS only. An instructor following the pack
+  // had no button, no voice phrase and no completion: a dead end the schema
+  // validator could never catch, because the command was always VALID — it was
+  // merely unreachable. Its sibling EPS_SHED_NONESSENTIAL_LOADS is already in this
+  // list and is handled by the SAME engine case (physicsEngine.ts:607), so leaving
+  // the more capable enable-command engine-only was inconsistent.
+  // NOT added to TRAINEE_ALLOWED_COMMANDS: shedding is a major EPS action, and the
+  // server RBAC gate (server.ts:1148) keeps it instructor-only.
+  'EPS_ENABLE_EMERGENCY_SHEDDING',
 ] as const;
 
 export type FlightCommand = (typeof FLIGHT_COMMANDS)[number];
 
 export const ENGINE_ONLY_COMMANDS = [
-  'EPS_ENABLE_EMERGENCY_SHEDDING',
   'EPS_DISABLE_EMERGENCY_SHEDDING',
   'EPS_RESTORE_PAYLOAD_POWER',
   'SET_ATTITUDE_MODE',
@@ -78,4 +103,10 @@ export const VOICE_COMMAND_PHRASES: Record<FlightCommand, readonly string[]> = {
   ADCS_RESET_STAR_TRACKER: ['reset star tracker', 'A D C S reset star tracker'],
   TELEMETRY_QUERY_ADCS_SUBSYSTEM: ['telemetry query', 'query telemetry', 'telemetry query A D C S'],
   ADCS_SWITCH_SECONDARY_STAR_TRACKER: ['switch to secondary star tracker', 'switch star tracker two', 'designate secondary star tracker', 'A D C S switch secondary star tracker'],
+  // S7 (W56): the voice phrase for the command promoted above. Without this the
+  // push-to-talk grammar would have had NO way to reach a command the room picker
+  // and console now offer — the exact half-wired state this promotion exists to
+  // close. Present on every FlightCommand by the Record type, which is what
+  // guarantees the voice surface cannot silently fall behind the keyboard one.
+  EPS_ENABLE_EMERGENCY_SHEDDING: ['enable emergency shedding', 'emergency load shedding', 'shed power', 'E P S enable emergency shedding'],
 };

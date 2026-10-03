@@ -31,6 +31,29 @@ export interface CertificateHashRecord {
   totalSteps?: unknown;
   telemetryLogCount?: unknown;
   certNumber?: unknown;
+  /**
+   * S1 (W56): the canonical mission-success assessment, produced by
+   * `canonicalAssessment()` in `successCriteriaWiring.ts`.
+   *
+   * OPTIONAL AND ABSENT-BY-DEFAULT, and that is load-bearing in two directions:
+   *
+   *  1. BACKWARD COMPATIBILITY. A record with no assessment key serialises to
+   *     byte-identical output to the pre-W56 canonicalization, so every
+   *     certificate hash already issued stays verifiable. This is why the field is
+   *     added LAST in the object literal below and why `undefined` is simply
+   *     omitted by JSON.stringify rather than being normalised to `null` — a
+   *     `null` would have changed the byte string and silently invalidated the
+   *     historical record set.
+   *
+   *  2. NO FABRICATED VERIFICATION. An AAR whose mission success could not be
+   *     machine-assessed simply carries no field, and therefore no claim. The
+   *     hash does not imply "criteria verified" — it implies exactly "these are
+   *     the fields that existed". A client that WANTS the criteria covered by the
+   *     signature must compute the assessment and pass it here; the server
+   *     recomputes from the same shared function, so a mismatch is a hash
+   *     mismatch, which is the correct fail-closed outcome.
+   */
+  successAssessment?: unknown;
 }
 
 /**
@@ -84,5 +107,11 @@ export function buildCertificateHashInput(
     stepsCompleted: normalizeHashField('stepsCompleted', record.stepsCompleted),
     totalSteps: normalizeHashField('totalSteps', record.totalSteps),
     telemetryLogCount: normalizeHashField('telemetryLogCount', record.telemetryLogCount),
+    // S1 (W56): the mission-success assessment, LAST so that a record without one
+    // serialises exactly as it did before this field existed. `undefined` is
+    // omitted by JSON.stringify, so the historical byte string is preserved; a
+    // present value changes the hash, which is the point — the criteria verdict is
+    // then covered by the signature instead of sitting outside it.
+    successAssessment: record.successAssessment,
   });
 }

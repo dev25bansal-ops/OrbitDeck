@@ -11,8 +11,30 @@ import {
 } from '../../shared/commandVocabulary.js';
 
 describe('D23: FLIGHT_COMMANDS', () => {
-  it('contains exactly 8 flight-qualified commands', () => {
-    expect(FLIGHT_COMMANDS.length).toBe(8);
+  it('contains exactly 9 flight-qualified commands', () => {
+    // S7 (W56): was 8. EPS_ENABLE_EMERGENCY_SHEDDING was PROMOTED from
+    // ENGINE_ONLY_COMMANDS — two scenario packs instruct the operator to uplink it
+    // (src/scenarios/eps/EPS-BAT-002.yaml:64) and the engine implements it
+    // (physicsEngine.ts:603), yet no uplink surface offered it, so the command was
+    // reachable only by hand-typing an RPC. The count pin is kept (it still catches
+    // an accidental addition or removal); only the expected value moved, because the
+    // promotion is the deliberate act and the pin was never the thing under test.
+    expect(FLIGHT_COMMANDS.length).toBe(9);
+  });
+
+  it('includes the S7-promoted emergency load shedding command', () => {
+    // Regression guard for the dead end itself: if this command is ever demoted
+    // back to ENGINE_ONLY while a pack still cites it, an instructor following
+    // EPS-BAT-002 has no button, no voice phrase and no completion again.
+    expect(FLIGHT_COMMANDS).toContain('EPS_ENABLE_EMERGENCY_SHEDDING');
+    expect(VOICE_COMMAND_PHRASES.EPS_ENABLE_EMERGENCY_SHEDDING.length)
+      .toBeGreaterThanOrEqual(2);
+  });
+
+  it('does NOT put emergency shedding on the trainee whitelist (instructor-only)', () => {
+    // The promotion grants an uplink SURFACE, not trainee authority: load shedding
+    // is a major EPS action and the server RBAC gate must keep it instructor-only.
+    expect(TRAINEE_ALLOWED_COMMANDS).not.toContain('EPS_ENABLE_EMERGENCY_SHEDDING');
   });
 
   it('all entries are SCREAMING_SNAKE_CASE', () => {

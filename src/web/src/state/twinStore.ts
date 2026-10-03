@@ -37,6 +37,12 @@ import { audioManager } from '../utils/audioManager';
 import { getTwinTransport, TwinTransport } from '../sim/twinTransport';
 import { SatelliteDigitalTwin } from '../sim/physicsEngine';
 import { loadScenarioPacks } from '../services/scenarioPackService';
+// S1 (W56): the mission-success assessment. Until this import existed the whole
+// evaluator stack (`successCriteria.ts` + `successCriteriaWiring.ts`) had ZERO
+// production consumers — a "Qualification Certificate of FDIR Operational
+// Competency" was issued with no machine evaluation of any stated pass condition,
+// and `success_criteria` was carried from the scenario pack to nowhere.
+import { assessMissionSuccess, canonicalAssessment } from '@shared/successCriteriaWiring';
 // ENH-07: multiplayer room integration. Mirrors and remote effects land in the
 // SAME store render path as local telemetry (single render path for local and
 // remote truth); the host relay streams this store's snapshots to the room.
@@ -839,7 +845,39 @@ class TwinStore {
       : s.globalHealth < 60 ? 'Mission Impaired'
       : 'Recovered';
 
-    const record: AARRecord = {
+    // S1 (W56): machine-assess the mission's own stated pass conditions. This is
+    // the first and only production consumer of the criteria evaluator — before it
+    // existed, `success_criteria` travelled from the scenario pack into the AAR's
+    // absence, and the certificate was signed over a record that said nothing about
+    // whether the run actually met the conditions the scenario author wrote down.
+    //
+    // The evidence is the run's own telemetry: the final state plus the 1 Hz
+    // presentation history oldest-first, which is what the "maintained throughout"
+    // rules read. `elapsedSeconds` is the same value the score already uses, so the
+    // assessment and the score cannot disagree about how long the run took.
+    //
+    // A criteria-free pack yields `not-assessed`. That is an HONEST verdict (an
+    // empty list verifies nothing) but it is NOT evidence about the mission, and
+    // writing it into the record would change the canonical input — and therefore
+    // the certificate hash — of every criteria-free run, invalidating hashes that
+    // were issued over records whose bytes did not change. So the field is
+    // omitted, not set: `undefined` is dropped by JSON.stringify, which is exactly
+    // what `aarCanonicalization.ts` documents as load-bearing. A certificate then
+    // makes no success claim it cannot back, and pre-existing hashes verify.
+    const criteria = this.activeScenario.successCriteria;
+    const assessment =
+      criteria.length > 0
+        ? assessMissionSuccess(
+            { scenarioId: this.activeScenario.id, successCriteria: criteria },
+            {
+              state: s,
+              history: this.snap.history.map((h) => h.state),
+              elapsedSeconds: elapsed,
+            },
+          )
+        : null;
+
+    const record: AARRecord & { successAssessment?: string } = {
       scenarioId: this.activeScenario.id,
       scenarioTitle: this.activeScenario.title,
       startTime: Date.now() - elapsed * 1000,
@@ -864,6 +902,9 @@ class TwinStore {
         thermal: s.thermalNodes.some(n => n.temperatureC > n.maxTempLimitC) ? 70 : 98,
         comms: s.rf.carrierLock ? 100 : 60,
       },
+      // Present only when the pack stated criteria we could evaluate; `undefined`
+      // keeps the key out of the canonical JSON entirely (see the note above).
+      successAssessment: assessment ? canonicalAssessment(assessment) : undefined,
     };
     this.setAarRecord(record);
   };

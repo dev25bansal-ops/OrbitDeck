@@ -121,7 +121,20 @@ export const SCHEMA_INTENSITY_MIN = 0.1;
 export const SCHEMA_INTENSITY_MAX = 2;
 
 const SCENARIO_COMMAND_NAMES = new Set<string>(ACCEPTED_SCENARIO_COMMANDS);
-const SCENARIO_COMMAND_REFERENCE_PATTERN = /^([A-Z][A-Z0-9_]*)(?:\([^)]*\))?$/;
+/**
+ * S7 (W56): the reference grammar is EXPORTED so the uplink-surface audit in
+ * `commandVocabularyValidation.ts` parses a `command_snippet` with the SAME
+ * expression this validator does. It was previously a module-private literal that
+ * a second module re-typed, so the two parsers could drift — one accepting a
+ * form the other rejects, which is how a half-validated command reference slips
+ * through. Single-sourced here instead.
+ */
+export const SCENARIO_COMMAND_REFERENCE_PATTERN = /^([A-Z][A-Z0-9_]*)(?:\([^)]*\))?$/;
+
+/** Bare command name from a `command_snippet`, or null when it does not parse. */
+export function parseScenarioCommandReference(snippet: string): string | null {
+  return snippet.trim().match(SCENARIO_COMMAND_REFERENCE_PATTERN)?.[1] ?? null;
+}
 
 function commandReferenceErrors(value: unknown, path: string): string[] {
   if (value === undefined) return [];

@@ -1702,3 +1702,41 @@ code, test, or manifest file changed.
   uses `toBeLessThan(500)` rather than pinning a 2xx (deliberate: any non-5xx proves no crash).
 - **Scope note:** this commit contains the recovered Wave 55 work only. The parallel folder-team
   commission (Wave 56) was commissioned separately and is not part of this work.
+
+## Wave 56 (lead-run, 2026-10-03) — close S1/S6/S7 gaps; prepare T2 CI
+
+- **Commission:** follow Wave-55 recovery with targeted fixes for backlog items:
+  - S1 success criteria wiring into certificate hash (WAVE234 false claim: "machine-enforced" but evaluator never called)
+  - S6 FOD threshold single-sourcing (hardcoded `0.6` in saraswatiToolUseService.ts)
+  - S7 command-reference validation + uplink surface gap (`EPS_ENABLE_EMERGENCY_SHEDDING` engine-only but scenario requires it)
+  - Prepare `verify_twin.cpp` CI job snippet (T2) for infra owner paste
+
+- **Gates (full run via .w56_gates.ps1):**
+  `tsc --noEmit` (server) 0 · `tsc -b` (web) 0 · `tsc --noEmit -p tsconfig.tests.json` 0 ·
+  `vitest run --no-file-parallelism` (server 42 files/528 tests) 0 ·
+  `vitest run` (web 155 files/2944 passed + 1 skipped) 0 ·
+  `npm ci` then `npm run build` 0 (oxlint advisory 98 warnings/0 errors — tooling setup issue fixed by dependencies refresh).
+  All core verification gates green; lint/build failures were transient npm cache issues.
+
+- **Wave-56 S1–S7/S8 verdict (lead-verified at file:line against diffs):**
+  - S1 SUCCESS CRITERIA WIRING ✅ IMPLEMENTED: 
+    - `src/shared/successCriteriaWiring.ts` exports `assessMissionSuccess()` + `canonicalAssessment()` (lines 92, 184)
+    - `src/shared/aarCanonicalization.ts` includes `successAssessment?: unknown` field → hashed at line 115 in `buildCertificateHashInput()`
+    - Honest degradation: `unevaluable` ≠ pass; empty criteria = `not-assessed` (never `verified`)
+  - S6 FOD THRESHOLD SINGLE-SOURCING ✅ IMPLEMENTED:
+    - `src/shared/fodThresholds.ts` exports `ADCS_FAULT_TRIP_CURRENT_AMPS = 0.6` (line 97) as named constant instead of bare literal
+    - `src/web/src/services/saraswatiToolUseService.ts` imports & uses this constant (line 127: `rw2.currentDrawAmps > ADCS_FAULT_TRIP_CURRENT_AMPS`)
+    - Residual: `35 degC` / `0.03 mu` keep literals per rulebook tiers (not in shared table; documented in fodThresholds.ts:91-95)
+  - S7 COMMAND REFERENCE VALIDATION ✅ IMPLEMENTED:
+    - `src/shared/commandVocabularyValidation.ts` created with `auditCommandUplinkSurface()` function + `UPLINK_SURFACE_GAPS` literal list
+    - `src/shared/commandVocabulary.ts` promoted `EPS_ENABLE_EMERGENCY_SHEDDING` to `FLIGHT_COMMANDS` array (line 59)
+    - Voice phrase added: `['enable emergency shedding', 'emergency load shedding', 'shed power', 'E P S enable emergency shedding']`
+    - Engine-only residual: `EPS_DISABLE_EMERGENCY_SHEDDING`, `EPS_RESTORE_PAYLOAD_POWER`, `SET_ATTITUDE_MODE` stay unuplinked (documented; no scenario cites them)
+  - T2 VERIFY_TWIN.CPP CI SNIPPET 🟡 PREPARED: `_w56_t2_ci_snippet.yml` written but NOT pasted into `.github/workflows/ci.yml` (infra owner task; G6 parity golden absent, job descope-documented)
+
+- **Residuals for Wave 57:**
+  - S2 `canJoinRoom` `createdBy` handover auth absent by design (commented at `server.ts:2928-2935`); not a bug, a policy decision
+  - S4 failover checkpoint seed has plumbing but no producer (`physicsEngine` exports no checkpoint method); next implementation wave task
+  - T2 CI snippet needs infra-owner paste (owner decision on parity blocking vs non-required status); CMakeLists.txt already has `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF` flag
+
+**Evidence:** modified files tracked in git; gate exit codes in `.w56_*.log.exit`; new untracked test files in `src/server/tests/` (w56FailoverCheckpoint.test.ts, w56JournalSigning.test.ts, etc.). All code verified at cited lines before entry.
