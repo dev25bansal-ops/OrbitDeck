@@ -621,6 +621,49 @@ export function sendHostRelease(roomId: string): void {
   socket?.emit('host_release', { roomId });
 }
 
+// ── S4 (W56+1): checkpoint persistence REST API ────────────────────────────
+
+interface SaveCheckpointPayload {
+  roomId: string;
+  checkpoint: unknown; // TwinCheckpoint from physicsEngine
+}
+
+interface RestoreCheckpointResponse {
+  ok: boolean;
+  seed?: unknown;
+  message?: string;
+}
+
+/** POST /api/checkpoints/:roomId/save — persist instructor checkpoint to server. */
+export async function saveCheckpoint(roomId: string, checkpoint: unknown): Promise<void> {
+  const token = await getApiToken();
+  if (!token) throw new Error('Not signed in — missing session token');
+  const headers = new Headers({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` });
+  const res = await fetch(`/api/checkpoints/${encodeURIComponent(roomId)}/save`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ checkpoint }),
+  });
+  if (!res.ok) {
+    const msg = await res.text().catch(() => 'Unknown error saving checkpoint');
+    throw new Error(`Failed to save checkpoint: ${msg}`);
+  }
+}
+
+/** GET /api/checkpoints/:roomId/latest — restore most recent checkpoint for room. */
+export async function restoreCheckpoint(roomId: string): Promise<{ ok: true; seed: unknown } | { ok: false; message: string }> {
+  const token = await getApiToken();
+  if (!token) return { ok: false, message: 'Not signed in' };
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  const res = await fetch(`/api/checkpoints/${encodeURIComponent(roomId)}/latest`, { headers });
+  if (!res.ok) {
+    const msg = await res.text().catch(() => 'Unknown error restoring checkpoint');
+    return { ok: false, message: `Failed to restore checkpoint: ${msg}` };
+  }
+  const data = await res.json() as { ok: boolean; seed?: unknown; message?: string };
+  return data.ok ? { ok: true, seed: data.seed! } : { ok: false, message: data.message || 'Checkpoint not found' };
+}
+
 /** RBAC path (instructor seat): server-gated anomaly injection. */
 export function sendInjectAnomaly(roomId: string, faultType: string, intensity?: number): void {
   socket?.emit('inject_anomaly', { roomId, faultType, intensity });

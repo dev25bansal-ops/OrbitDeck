@@ -35,7 +35,7 @@ import { resolveScenarioFault } from '../scenarios/faultRouting';
 import { showToast } from '../utils/toast';
 import { audioManager } from '../utils/audioManager';
 import { getTwinTransport, TwinTransport } from '../sim/twinTransport';
-import { SatelliteDigitalTwin } from '../sim/physicsEngine';
+import { SatelliteDigitalTwin, type TwinCheckpoint } from '../sim/physicsEngine';
 import { loadScenarioPacks } from '../services/scenarioPackService';
 // S1 (W56): the mission-success assessment. Until this import existed the whole
 // evaluator stack (`successCriteria.ts` + `successCriteriaWiring.ts`) had ZERO
@@ -722,6 +722,11 @@ class TwinStore {
     this.activeFaultLedger.clear();
     this.journalEvent('clear', { label: 'Clear all faults' });
   };
+
+  /** S4 (W56+1): export full mission state for server-side persistence. */
+  async exportCheckpoint(): Promise<TwinCheckpoint> {
+    return this.transport.exportCheckpoint();
+  }
 
   // ── escape hatches (API compatibility; the old hook exposed raw setters) ─
   /** Write-through state override (paused/replay tooling; no live caller). */

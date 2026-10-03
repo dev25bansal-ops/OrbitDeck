@@ -41,7 +41,8 @@ export type PhysicsWorkerRequest =
         | 'injectFault'
         | 'clearAllFaults'
         | 'acknowledgeAlarm'
-        | 'setSpacecraftModel';
+        | 'setSpacecraftModel'
+        | 'exportCheckpoint'; // S4 (W56+1): export mission state for server persistence
       args: unknown[];
     }
   // ADV-01: counterfactual branch run. A ONE-OFF worker instance is spawned
@@ -152,6 +153,9 @@ function handleCall(id: number, method: string, args: unknown[]): void {
       case 'setSpacecraftModel':
         t.setSpacecraftModel(args[0] as SpacecraftModel);
         result = null;
+        break;
+      case 'exportCheckpoint': // S4 (W56+1): export mission state for server persistence
+        result = t.exportCheckpoint();
         break;
       default:
         throw new Error(`physics.worker: unknown method '${method}'`);

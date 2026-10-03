@@ -29,13 +29,16 @@
  */
 
 import type { SatelliteState, AlarmItem, SpacecraftModel, InjectParams } from '../types/satellite';
-import { SatelliteDigitalTwin, type TwinCheckpoint } from './physicsEngine';
+import { SatelliteDigitalTwin } from './physicsEngine';
 import type { PhysicsWorkerRequest, PhysicsWorkerResponse } from './physics.worker';
 
 export interface CommandResult {
   success: boolean;
   message: string;
 }
+
+/** S4 (W56+1): result type for checkpoint export. */
+export type TwinCheckpoint = import('./physicsEngine').TwinCheckpoint;
 
 const WORKER_CALL_TIMEOUT_MS = 5000;
 /** Worker-boot grace: if no snapshot arrives within this window after the
@@ -172,6 +175,8 @@ export interface TwinTransport {
   flush(): Promise<void>;
   /** Apply a pre-failover checkpoint seed before normal operation resumes. */
   applyCheckpointSeed(seed: TwinCheckpointSeedPayload): void;
+  /** S4 (W56+1): export full mission state for server-side persistence. */
+  exportCheckpoint(): Promise<TwinCheckpoint>;
   dispose(): void;
 }
 
@@ -408,20 +413,20 @@ export class WorkerClient implements TwinTransport {
      * seed to the fresh main-thread fallback before exposing it. */
   }
 
-  executeCommand(cmd: string, params?: Record<string, unknown>): Promise<CommandResult> {
-    return this.call('executeCommand', [cmd, params ?? {}]);
-  }
-
-  private call(method: 'executeCommand', args: unknown[]): Promise<CommandResult> {
+  /** Generic call for result-bearing worker requests (executeCommand + checkpoint export). */
+  private call<T extends CommandResult | TwinCheckpoint>(method: 'executeCommand' | 'exportCheckpoint', args: unknown[]): Promise<T> {
     const id = this.nextId++;
-    return new Promise<CommandResult>((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const timer = window.setTimeout(() => {
-        // Keep the resolver with the command until failover transfers ownership.
         this.die(`RPC timeout (${method} after ${WORKER_CALL_TIMEOUT_MS}ms)`);
       }, WORKER_CALL_TIMEOUT_MS);
-      this.pending.set(id, { resolve, reject, timer, method, args });
+      this.pending.set(id, { resolve: resolve as any, reject: reject as any, timer, method, args });
       this.post({ type: 'call', id, method, args });
     });
+  }
+
+  executeCommand(cmd: string, params?: Record<string, unknown>): Promise<CommandResult> {
+    return this.call('executeCommand', [cmd, params ?? {}]);
   }
 
   injectFault(fault: string, intensity: number, params: InjectParams = {}): void {
@@ -442,6 +447,11 @@ export class WorkerClient implements TwinTransport {
   setSpacecraftModel(model: SpacecraftModel): void {
     this.trackMutation({ kind: 'setSpacecraftModel', model });
     this.post({ type: 'call', id: this.nextId++, method: 'setSpacecraftModel', args: [model] });
+  }
+
+  /** S4 (W56+1): export full mission state for server-side persistence. */
+  async exportCheckpoint(): Promise<TwinCheckpoint> {
+    return this.call('exportCheckpoint', []);
   }
 
   dispose(): void {
@@ -590,6 +600,11 @@ export class MainThreadTwinTransport implements TwinTransport {
         this.twin.setSpacecraftModel(m.model);
         break;
     }
+  }
+
+  /** S4 (W56+1): export full mission state for server-side persistence. */
+  async exportCheckpoint(): Promise<TwinCheckpoint> {
+    return this.twin.exportCheckpoint();
   }
 
   async flush(): Promise<void> {
@@ -791,6 +806,11 @@ export class AutoTwinTransport implements TwinTransport {
 
   setSpacecraftModel(model: SpacecraftModel): void {
     this.impl.setSpacecraftModel(model);
+  }
+
+  /** S4 (W56+1): export full mission state for server-side persistence. */
+  async exportCheckpoint(): Promise<TwinCheckpoint> {
+    return this.impl.exportCheckpoint();
   }
 
   async flush(): Promise<void> {
