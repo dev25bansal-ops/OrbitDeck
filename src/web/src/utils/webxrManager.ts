@@ -6,6 +6,13 @@
  */
 
 import { showToast } from './toast';
+// W65: the APPS-42 matcher is the shared push-to-talk matcher — the same
+// `matchCommandPhrase` the console/voice surface uses, over the same
+// `VOICE_COMMAND_PHRASES` vocabulary (single-sourced in
+// @shared/commandVocabulary). The pre-fix hand-rolled 2-command subset here
+// had silently diverged from the 9-command flight vocabulary, so 7 of 9
+// commands were inexpressible in AR.
+import { matchCommandPhrase } from '../services/voiceIOService';
 
 export interface ThermalOverlayData {
   id: string;
@@ -19,6 +26,12 @@ class WebXRManager {
   private hitTestSource: XRHitTestSource | null = null;
   private refSpace: XRReferenceSpace | null = null;
   private speechRecognition: unknown = null;
+  /** W65: the command awaiting operator confirmation after an ambiguous
+   *  (`needsConfirm`) voice match — null when nothing is pending. A subsequent
+   *  "orbitdeck …" utterance is resolved as a confirmation/cancel for this
+   *  candidate before fresh command matching is attempted. Voice is an input
+   *  method, never a bypass around the confirm guardrail (see voiceIOService). */
+  private pendingConfirmCommand: string | null = null;
   /** A16-H3: session-state notifier so the React call site can keep the XR
    *  button's aria-label / active state truthful (the singleton has no
    *  render cycle of its own). */
@@ -215,22 +228,60 @@ class WebXRManager {
       rec.interimResults = false;
       rec.lang = 'en-US';
       rec.onresult = (e: unknown) => {
-        const ev = e as { results: { [i: number]: { [j: number]: { transcript: string } } }; resultIndex: number };
+        const ev = e as { results: { [i: number]: { [j: number]: { transcript: string } }; }; resultIndex: number };
         const transcript = ev.results[ev.resultIndex]?.[0]?.transcript?.toLowerCase() || '';
-        if (transcript.includes('orbitdeck')) {
-          if (transcript.includes('thermal') || transcript.includes('temperature')) {
-            showToast('Voice: showing thermal overlay', 'info');
-            document.getElementById('orbitdeck-xr-overlay')?.scrollIntoView();
-          } else if (transcript.includes('isolate') && transcript.includes('battery')) {
-            showToast('Voice APPS-42: EPS_ISOLATE_BATTERY_CELL', 'success');
-            onCommand?.('EPS_ISOLATE_BATTERY_CELL');
-          } else if (transcript.includes('wheel') || transcript.includes('spare')) {
-            showToast('Voice APPS-42: ADCS_SWITCH_WHEEL_SPARE', 'success');
-            onCommand?.('ADCS_SWITCH_WHEEL_SPARE');
-          } else {
-            showToast(`Voice: "${transcript.slice(0, 40)}"`, 'info');
+        // W65: strip the "orbitdeck" address word so matchCommandPhrase can parse it.
+        const stripped = transcript.replace(/^orbitdeck\s+/, '').trim();
+        if (!stripped) return;
+
+        // Warm path: resolve a pending confirm ("yes"/"confirm") before fresh
+        // command matching. This avoids executing a wrong command when the
+        // operator answered a previous ambiguity.
+        if (this.pendingConfirmCommand) {
+          const affirmed = /^confirm|confirmed|execute|yes|yeah|yep$/i.test(stripped);
+          if (affirmed) {
+            this.pendingConfirmCommand = null;
+            showToast(`Voice APPS-42: ${stripped} confirmed`, 'success');
+            onCommand?.(stripped);
+            return;
+          }
+          if (/^no|cancel$/.test(stripped)) {
+            this.pendingConfirmCommand = null;
+            console.log('[Web Speech] voice confirm cancelled');
+            return;
           }
         }
+
+        // View-action FIRST (show the overlay), then command matching.
+        // "show thermal" / "show temperature" are never actuated spacecraft commands.
+        if (stripped.includes('thermal') || stripped.includes('temperature')) {
+          showToast('Voice: showing thermal overlay', 'info');
+          document.getElementById('orbitdeck-xr-overlay')?.scrollIntoView();
+          return;
+        }
+
+        // Command recognition: reuse the canonical matcher over the shared vocabulary
+        // (the same `matchCommandPhrase` the console/voice surface uses). The prefix-stripped
+        // transcript is passed directly; matchCommandPhrase applies exact-match first
+        // (edit distance 0), then fuzzy within budget 2, with confusability guards
+        // (near-miss runners-up trigger `needsConfirm`). An unambiguous hit executes;
+        // a near-miss sets a pending confirm that can be resolved with "yes"/"confirm".
+        const match = matchCommandPhrase(stripped);
+        if (!match) {
+          showToast(`Voice APPS-42: "${stripped.slice(0, 40)}" — unrecognized, retrying.`, 'warning');
+          return;
+        }
+        if (match.needsConfirm && match.runnerUp) {
+          this.pendingConfirmCommand = match.command;
+          showToast(
+            `Voice APPS-42: did you mean "${match.runnerUp}" → ${match.command}? Say "confirm" or "yes".`,
+            'warning',
+          );
+          return;
+        }
+
+        // Unambiguous hit — dispatch through the caller's callback; toast fired by the executor, not here.
+        onCommand?.(match.command);
       };
       rec.onend = () => {
         // Auto-restart while XR session active

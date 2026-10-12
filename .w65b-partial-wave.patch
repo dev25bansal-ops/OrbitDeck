@@ -1,0 +1,604 @@
+diff --git a/src/models/twin/CMakeLists.txt b/src/models/twin/CMakeLists.txt
+index 0f63ffb..fe692fc 100644
+--- a/src/models/twin/CMakeLists.txt
++++ b/src/models/twin/CMakeLists.txt
+@@ -38,8 +38,10 @@ endif()
+ # test TU and collided with the shared-lib link below.
+ option(ORBITDECK_BUILD_TESTS "Build validation harness" ON)
+ 
+-# Fail the harness when no TypeScript/C++ parity golden vector exists (default ON).
+-option(ORBITDECK_REQUIRE_TS_CPP_PARITY "Fail when no TS/C++ parity golden vector exists" ON)
++# Fail the harness on the TypeScript/C++ parity gate (default ON). Since
++# parity_golden.txt exists (committed, holding the TS vector), the default
++# run fails G6 by value mismatch, not by absence.
++option(ORBITDECK_REQUIRE_TS_CPP_PARITY "Enforce the TS/C++ parity gate (G6) in verify_twin" ON)
+ if(ORBITDECK_BUILD_TESTS)
+   add_executable(verify_twin verify_twin.cpp)
+   target_link_libraries(verify_twin PRIVATE orbitdeck_twin)
+@@ -52,12 +54,14 @@ if(ORBITDECK_BUILD_TESTS)
+              COMMAND verify_twin "${CMAKE_CURRENT_SOURCE_DIR}/parity_golden.txt")
+ 
+     # G6 (ts-cpp parity) is the ONLY gate in this harness that is expected to be
+-    # RED on a clean checkout: parity_golden.txt does not exist because the two
+-    # engines are not yet step-comparable (cadence / noise / live-feed gaps --
+-    # see the PARITY note in verify_twin.cpp). The label lets CI run the rest of
+-    # the harness while keeping the parity decision visible and deliberate
+-    # instead of silently absent:
++    # RED on a clean checkout: parity_golden.txt EXISTS (committed) and holds
++    # the TypeScript vector d9fc6b24cd4adac0, so the default ctest run above
++    # enforces G6 and fails by VALUE MISMATCH -- the two engines intentionally
++    # diverge (recovery semantics + noise term; see the PARITY note in
++    # verify_twin.cpp). The label keeps the parity decision visible instead of
++    # silently absent:
+     #   ctest -LE parity        # everything except the known-red cross-language gate
++    # The supported green build is the descope flag below (default ON enforces).
+     set_tests_properties(verify_twin PROPERTIES LABELS "determinism;parity")
+     # The JS/C++ bit-identity claim is NOT currently provable (see the PARITY
+     # note in verify_twin.cpp). Turning this OFF formally descopes the claim so
+diff --git a/src/models/twin/README.md b/src/models/twin/README.md
+index 32c7e6e..bcc0ce4 100644
+--- a/src/models/twin/README.md
++++ b/src/models/twin/README.md
+@@ -21,12 +21,30 @@ All public declarations live in `orbitdeck_twin_model.h`:
+ ```bash
+ cmake -S . -B build
+ cmake --build build --config Release
+-ctest --test-dir build     # runs verify_twin (registered via enable_testing/add_test)
+-./build/verify_twin        # I5 gate: friction ramp 0.011 -> 0.085 => I 0.38 -> ~2.97 A (measured)
+-                          # NOTE: exits 1 on a clean checkout — gate G6 is RED by design
+-                          # (see "Verification gate" below). Not a broken build.
+ ```
+ 
++What a **plain checkout + `ctest --test-dir build`** does (default flags,
++`ORBITDECK_REQUIRE_TS_CPP_PARITY=ON`): the CTest entry passes the golden path,
++so G6 is enforced; `parity_golden.txt` exists and holds the TypeScript vector,
++so G6 fails by **value mismatch** and `ctest` reports the one red test
++(`verify_twin` exits 1). G1–G5 all pass. This is the intended, honest state —
++the build is not broken.
++
++- `ctest -LE parity` runs everything except the known-red cross-language gate.
++- `./build/verify_twin` (no argument): G6 is skipped **only** in a descope
++  build; with default flags it still `CHECK(false)`s on the missing golden
++  *argument* and exits 1. The descope build (`-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF`
++  at configure time, which defines `ORBITDECK_DESCOPE_TS_CPP_PARITY=1`) is the
++  supported green configuration: `./build/verify_twin` then exits 0 with G1–G5
++  enforced. Note the descope flag suppresses only the missing-golden failure —
++  passing the golden path still enforces G6 (and still fails by mismatch) in
++  any build, descope or not. CI uses exactly this:
++  `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF`, then `./build/verify_twin` plus
++  `ctest -LE parity` (`.github/workflows/ci.yml`, job `verify-compiled-twin`).
++- I5 gate demo (friction ramp 0.011 → 0.085 ⇒ I 0.38 → 2.97035 A, hand-derived
++  — see the G2 comment in `verify_twin.cpp`):
++  `./build/verify_twin` prints it under `[G2]`.
++
+ ## Verification gate (`verify_twin`, TWN-1)
+ Real assertions with a non-zero exit code on any violation:
+ 1. **Nominal:** 1000 steps — every RW current < 0.50 A (measured max 0.38 A); no NaN/Inf in any orbit/ADCS/EPS field.
+diff --git a/src/models/twin/verify_twin.cpp b/src/models/twin/verify_twin.cpp
+index 1b10cce..892b9ff 100644
+--- a/src/models/twin/verify_twin.cpp
++++ b/src/models/twin/verify_twin.cpp
+@@ -12,7 +12,8 @@
+  *                 state field (orbit/ADCS/EPS).
+  *   G2 fault    : RW-2 friction ramped 0.011 -> 0.085 at the documented rate
+  *                 (0.0015/s => 4934 steps @ dt = 0.01 s), then held ->
+- *                 i_fault > 2.5 A (README threshold; measured ~2.97 A).
++ *                 i_fault pinned at 2.97 A (gate: |i_fault - 2.97| <= 1e-3,
++ *                 hand-derived from the model's current map; see G2 below).
+  *                 Other wheels stay < 0.5 A.
+  *   G3 ground   : ground-track latitude stays within +/-90 deg for a full
+  *                 orbit (95.2 min) — the FEAT-18 fix.
+@@ -179,7 +180,7 @@ int main(int argc, char** argv) {
+      * That is practical, so we ramp at the documented rate rather than
+      * forcing mu directly to 0.085; once terminal mu is reached we stop
+      * injecting and hold, then measure the steady-state fault current. */
+-    std::printf("[G2] fault run: RW-2 friction ramp 0.011 -> 0.085 (gate: i_fault > 2.5 A)\n");
++    std::printf("[G2] fault run: RW-2 friction ramp 0.011 -> 0.085 (gate: i_fault = 2.97035 +/- 0.001 A, temp = 71.6065 +/- 0.001 C)\n");
+     {
+         orbitdeck_twin_engine_t* twin = orbitdeck_twin_init(520.0, 97.4, 0.01);
+         CHECK(twin != nullptr);
+@@ -223,11 +224,36 @@ int main(int argc, char** argv) {
+              * 0.0015/s rate and reach terminal mu within the computed window --
+              * it fails if the ramp is skipped, jumped, or applied at the wrong rate. */
+             CHECK(reached_step >= ramp_steps - 2 && reached_step <= ramp_steps + 2);
+-            CHECK(i_fault > 2.5);  // README-documented threshold (reachable: mapping 35.0 A/unit)
++            CHECK(i_fault > 2.5);  // README-documented lower threshold
+             CHECK(i_fault < 3.5);  // sanity: no runaway
++            /* Option A (2026-10-12): pin the documented steady-state value, not
++             * just a band. Hand-derived from orbitdeck_twin_model.cpp Step():
++             *   inject() adds rate*dt = 0.0015*0.01 = 1.5e-5 to mu[1] per step,
++             *   starting from mu0 = 0.011 (constructor nominal). After n
++             *   injections mu[1] = 0.011 + n*1.5e-5; the loop stops injecting
++             *   once mu[1] >= 0.085, which first happens at n = 4934:
++             *     0.011 + 4934*1.5e-5 = 0.011 + 0.074010 = 0.085010 (held;
++             *     FP drift of the 4934 additions is ~1e-13, immaterial here).
++             *   RW-2 never leaves the >10 RPM branch (no telecommand in this
++             *   run; nominal speed 1800 RPM), so the friction map applies
++             *   every step and i_fault is EXACTLY
++             *     0.38 + (0.085010 - 0.011)*35.0 = 0.38 + 0.074010*35.0
++             *     = 0.38 + 2.590350 = 2.970350 A   (the README's "2.9704 A"
++             *     is this rounded to 4 dp), and the temperature is EXACTLY
++             *     min(78.0, 23.5 + 0.074010*650.0) = min(78.0, 71.6065) = 71.6065.
++             *   A regression of the map's 35.0 A/unit slope would move the
++             *   steady state outside +-0.001 A (e.g. 30.0 A/unit -> 2.564 A),
++             *   so pin it to that tolerance: */
++            CHECK(std::fabs(i_fault - 2.97035) <= 1e-3);
+             CHECK(others_ok);
+             CHECK(finite);
+-            CHECK(a->rw_temps[1] > 70.0 && a->rw_temps[1] <= 78.0);
++            CHECK(a->rw_temps[1] > 70.0 && a->rw_temps[1] <= 78.0); // documented range/cap
++            /* Temperature map (same step, same mu, wheel still > 10 RPM):
++             *   T = min(78.0, 23.5 + (0.085010 - 0.011)*650.0)
++             *     = min(78.0, 23.5 + 48.106500) = min(78.0, 71.606500) = 71.6065
++             * The 78 C cap is not reached at this mu, so the README's
++             * "~71.6 C" is pinned to the same 1e-3 tolerance as the current. */
++            CHECK(std::fabs(a->rw_temps[1] - 71.6065) <= 1e-3);
+             std::printf("  terminal mu %.6f at step %d (ramp %d, total %d); "
+                         "measured i_fault %.4f A (gate > 2.5, ramp-rate gate +-%d steps); "
+                         "RW-2 temp %.2f C\n",
+@@ -427,22 +453,39 @@ int main(int argc, char** argv) {
+     /* ---- PARITY: why G6 is red by default ------------------------------- */
+     std::printf("\nPARITY NOTE\n");
+     std::printf("  The TypeScript twin (src/web/src/sim/physicsEngine.ts) and this\n");
+-    std::printf("  compiled twin are NOT currently comparable step-for-step:\n");
+-    std::printf("    1. cadence — the TS step is update(dtSeconds = 0.1), a caller-\n");
+-    std::printf("       supplied 10 Hz tick; this engine is fixed 100 Hz (dt 0.01).\n");
+-    std::printf("    2. noise  — TS advances a seeded noise cursor once per tick,\n");
+-    std::printf("       keyed to the tick index; this engine has no such term.\n");
+-    std::printf("    3. inputs — TS pulls live space-weather feeds and a spacecraft\n");
+-    std::printf("       registry at runtime; this engine is closed and offline.\n");
+-    std::printf("  A golden vector therefore cannot be captured honestly yet. Close\n");
+-    std::printf("  the three gaps above (pin dt, stub feeds, align the noise term),\n");
+-    std::printf("  capture one, and this gate goes green. Until then no document\n");
+-    std::printf("  may claim the twins are numerically identical.\n");
+-    std::printf("  OWNER DECISION REQUIRED: G6 is RED on purpose and verify_twin exits\n");
+-    std::printf("  non-zero until parity_golden.txt exists. The only supported way to\n");
+-    std::printf("  build green is -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF, which formally\n");
+-    std::printf("  descopes the parity claim -- it is not a build convenience. Do not\n");
+-    std::printf("  fabricate the vector and do not hand-tune a hash to force a MATCH.\n");
++    std::printf("  compiled twin are not step-identical, and G6 now ENFORCES that\n");
++    std::printf("  instead of skipping it: parity_golden.txt exists (committed) and\n");
++    std::printf("  holds the TypeScript vector d9fc6b24cd4adac0 (generated by\n");
++    std::printf("  src/web/tests/unit/tsCppParity.test.ts), so the gate compares the\n");
++    std::printf("  C++ hash printed above against it and fails by VALUE MISMATCH.\n");
++    std::printf("  The pre-W59 blockers are closed for the parity scenario: dt is\n");
++    std::printf("  pinned to 0.01 on the TS side (PARITY_DT) and the live\n");
++    std::printf("  space-weather feeds are stubbed (enableLiveFeeds: false). What\n");
++    std::printf("  remains is pinned deliberately, not an oversight:\n");
++    std::printf("    1. recovery semantics -- TS clearFault() runs a 10 s exponential\n");
++    std::printf("       tail (tau = 2.5 s) toward nominal after the spare switch;\n");
++    std::printf("       C++ snaps mu and the current in a single step.\n");
++    std::printf("    2. noise -- TS adds a seeded +/-0.04 A band to RW-2 current;\n");
++    std::printf("       this engine maps friction to current deterministically.\n");
++    std::printf("  HASH CAVEAT: the C++ value quoted in the README\n");
++    std::printf("  (24a84f74c1490bb3) was measured 2026-10-04, BEFORE the W64 model\n");
++    std::printf("  edit (nullptr telecommand guard, comment refresh, unused J2\n");
++    std::printf("  constant removed). That diff does not touch the hashed\n");
++    std::printf("  scenario's formulas by inspection, but the hash has not been\n");
++    std::printf("  re-measured since -- treat it as a 2026-10-04 measurement and\n");
++    std::printf("  re-measure on a machine with the C++ toolchain before quoting\n");
++    std::printf("  it as current.\n");
++    std::printf("  OWNER DECISION REQUIRED: G6 stays RED until the engines are\n");
++    std::printf("  reconciled or the claim is formally descoped. The supported\n");
++    std::printf("  green configuration is -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF,\n");
++    std::printf("  which formally descopes the parity claim for that build (not a\n");
++    std::printf("  build convenience). It suppresses only the missing-golden\n");
++    std::printf("  failure, so run the harness WITHOUT the golden path argument\n");
++    std::printf("  (./build/verify_twin -> exit 0, G1-G5 enforced) or use\n");
++    std::printf("  `ctest -LE parity`. Passing the golden path enforces G6 in\n");
++    std::printf("  ANY build, descope or not. Do not fabricate the vector and do\n");
++    std::printf("  not hand-tune a hash to force a MATCH: the golden must keep\n");
++    std::printf("  the TypeScript value.\n");
+     std::printf("\nverify_twin summary: %d assertions passed, %d failed\n",
+                 g_checks - g_failures, g_failures);
+     if (g_failures == 0) {
+diff --git a/src/server/src/streams/liveStreams.ts b/src/server/src/streams/liveStreams.ts
+index 00685ab..3fa379f 100644
+--- a/src/server/src/streams/liveStreams.ts
++++ b/src/server/src/streams/liveStreams.ts
+@@ -299,22 +299,59 @@ async function pollTles(): Promise<void> {
+   const errorKind = failedGroups > 0
+     ? classifyStreamError(firstError)
+     : (emptyGroups > 0 ? 'parse' : null);
+-  if (results.length > 0) {
+-    // Backlog-7: a partial round must MERGE with the previous cache instead
+-    // of replacing it — satellites that failed this round keep their last
++  // Backlog (SRV-BL-1): the fleet poll is the ONE source of truth for what
++  // belongs in cache.tles — FLEET_TLE_GROUPS drives the loop above, so the
++  // allowed NORAD ids are DERIVED from it (the CATNR each group's CelesTrak
++  // URL was asked for). The shared tleRegistry in src/shared is NOT a valid
++  // filter source: it carries the DEMO fleet (59112-59122 + ISS), never
++  // fetched from CelesTrak, and 5 of the 6 real group CATNRs are absent from
++  // it — filtering to that registry would drop half the live fleet.
++  //
++  // A CelesTrak response can nonetheless carry a TLE for a CATNR the group
++  // was not asked for (debris children, upstream data drift). Pre-fix that
++  // entry was parsed into `results` and, once merged, could NEVER leave
++  // cache.tles: the merge is an additive Map keyed by noradId, so a phantom
++  // id that appears in one round survives every later round's merge, growing
++  // the fleet view with satellites no poll loop will ever refresh. Drop
++  // anything outside the allowed set — fresh or carried from cache — and log
++  // the dropped id so the event is auditable (K6R-28 discipline: nothing
++  // unbounded or unexplained reaches the served snapshot).
++  const allowedNoradIds = new Set(
++    FLEET_TLE_GROUPS
++      .map((g) => {
++        const m = g.url.match(/CATNR=(\d+)/);
++        return m ? m[1] : '';
++      })
++      .filter((id) => id.length > 0),
++  );
++  const merged: Map<string, (typeof results)[number]> = new Map();
++  for (const r of results) {
++    if (allowedNoradIds.has(r.noradId)) merged.set(r.noradId, r);
++  }
++  for (const prev of cache.tles.data ?? []) {
++    if (!merged.has(prev.noradId)) {
++      if (allowedNoradIds.has(prev.noradId)) merged.set(prev.noradId, prev);
++      else log.warn({ noradId: prev.noradId }, '[stream] TLE dropped: not a polled fleet catalog number');
++    }
++  }
++  for (const r of results) {
++    if (!merged.has(r.noradId)) {
++      log.warn({ noradId: r.noradId }, '[stream] TLE dropped: not a polled fleet catalog number');
++    }
++  }
++  const kept = Array.from(merged.values());
++  if (kept.length > 0) {
++    // A partial round must MERGE with the previous cache instead of
++    // replacing it — satellites that failed this round keep their last
+     // known-good TLE (keyed by noradId), so a transient outage cannot drop
+     // the rest of the fleet from the mission console. A fully successful
+     // round clears the error like every sibling poller.
+-    const merged = new Map(results.map((r) => [r.noradId, r]));
+-    for (const prev of cache.tles.data ?? []) {
+-      if (!merged.has(prev.noradId)) merged.set(prev.noradId, prev);
+-    }
+     cache.tles = {
+-      data: Array.from(merged.values()),
++      data: kept,
+       ts: Date.now(),
+       lastError: errorKind,
+     };
+-    log.info(`[stream] TLEs updated: ${results.length} satellites${errorKind ? ` (${errorKind})` : ''}`);
++    log.info(`[stream] TLEs updated: ${kept.length} satellites${errorKind ? ` (${errorKind})` : ''}`);
+   } else if (errorKind !== null) {
+     // A totally failed round: record the error like every sibling poller
+     // (pollKp/pollXray/pollF107 all set lastError in their catch), keeping
+diff --git a/src/web/src/components/ml/MLAnomalyMonitorModal.test.tsx b/src/web/src/components/ml/MLAnomalyMonitorModal.test.tsx
+index 1cf6e75..74db9f6 100644
+--- a/src/web/src/components/ml/MLAnomalyMonitorModal.test.tsx
++++ b/src/web/src/components/ml/MLAnomalyMonitorModal.test.tsx
+@@ -1014,8 +1014,11 @@ describe('W60 (ML-DATE-SPREAD) the evaluation caption must not present one model
+    *     Computed {modelCatalog.ADCS?.evaluation?.computedAt} against the test split…
+    *
+    * — a single model's date, printed above all four rows. In the SHIPPED metadata
+-   * that is false: POWER_EPS carries 2026-09-21 while ADCS, THERMAL and
+-   * SENSOR_SOLAR carry 2026-09-05. One date above four rows asserts they were
++   * that is false: the four detectors carry four different timestamps — ADCS
++   * 2026-09-05T07:51:32Z, POWER_EPS 2026-09-21T11:55:44Z,
++   * THERMAL 2026-10-08T08:28:23Z (a later retrain) and
++   * SENSOR_SOLAR 2026-09-05T07:56:29Z — four distinct timestamps across three
++   * calendar days. One date above four rows asserts they were
+    * evaluated together; the row order gives no hint which one differs, and the
+    * per-row verification cell shows only a green tick plus a date for the rows
+    * that have one.
+diff --git a/src/web/src/components/ml/MLAnomalyMonitorModal.tsx b/src/web/src/components/ml/MLAnomalyMonitorModal.tsx
+index 16e1a34..15b0a2f 100644
+--- a/src/web/src/components/ml/MLAnomalyMonitorModal.tsx
++++ b/src/web/src/components/ml/MLAnomalyMonitorModal.tsx
+@@ -127,8 +127,11 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
+    *
+    * The caption over that table used to read `Computed {ADCS.evaluation.computedAt}`
+    * — ONE model's date, presented as the date for every row. That is false: in
+-   * the shipped metadata POWER_EPS carries 2026-09-21 while ADCS, THERMAL and
+-   * SENSOR_SOLAR carry 2026-09-05. An operator reading one date above four rows
++   * the shipped metadata the four detectors carry four different timestamps —
++   * ADCS 2026-09-05T07:51:32Z, POWER_EPS 2026-09-21T11:55:44Z,
++   * THERMAL 2026-10-08T08:28:23Z (a later retrain) and
++   * SENSOR_SOLAR 2026-09-05T07:56:29Z — four distinct timestamps across three
++   * calendar days. An operator reading one date above four rows
+    * reasonably concludes they were evaluated together; they were not, and the
+    * row order gives no hint which one differs.
+    *
+@@ -848,8 +851,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
+ 
+         {/* ─── ENH-08: Evaluation Evidence tab ───
+             Renders the per-channel precision/recall/F1 tables that already live in
+-            mlTrainedModelsMetadata.json (computed 2026-09-05 against the NASA
+-            Telemanom labeled test split) — the exact evidence evaluators ask for. */}
++            mlTrainedModelsMetadata.json (computed on four different timestamps —
++            ADCS 2026-09-05, POWER_EPS 2026-09-21, THERMAL 2026-10-08,
++            SENSOR_SOLAR 2026-09-05 — against the NASA Telemanom labeled test
++            split) — the exact evidence evaluators ask for. */}
+         {activeTab === 'evaluation' && (
+         <div className="p-6 flex-1 overflow-y-auto space-y-5 bg-slate-50/50 text-slate-700">
+           <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-2">
+diff --git a/src/web/tests/unit/tsCppParity.test.ts b/src/web/tests/unit/tsCppParity.test.ts
+index 7696eee..6690c05 100644
+--- a/src/web/tests/unit/tsCppParity.test.ts
++++ b/src/web/tests/unit/tsCppParity.test.ts
+@@ -2,29 +2,43 @@
+  * ARCH-02 / W59 — TypeScript ↔ C++ twin parity harness.
+  *
+  * ── What this file is for ────────────────────────────────────────────────
+- * `src/models/twin/verify_twin.cpp` has carried a gate G6 since the twin
+- * landed: it hashes a fixed scenario run and compares the hash against
+- * `parity_golden.txt`. That file has never existed, so G6 has been RED the
+- * whole time, and the README's honesty claim ("no document may claim the
+- * twins are numerically identical until a golden vector has actually been
+- * captured") has held only by default — nobody had measured the gap.
++ * `src/models/twin/verify_twin.cpp` carries a gate G6: it hashes a fixed
++ * scenario run and compares the hash against `parity_golden.txt`. G6 is the
++ * cross-engine check — and it stays honestly RED, because the C++ hash
++ * (24a84f74c1490bb3) differs from the TS vector the golden carries, for the
++ * two recorded engine differences (recovery-tail semantics, noise term —
++ * see parity_golden.txt's header).
+  *
+- * This harness produces the missing half. It re-runs the C++ `parity_run()`
++ * This harness produces the TS half. It re-runs the C++ `parity_run()`
+  * scenario inside the TypeScript engine, serialises the SAME 21 doubles per
+  * step in the SAME order, and hashes them with a byte-exact port of the C++
+- * FNV-1a. Two things become possible that were not before:
++ * FNV-1a. The result is pinned against the COMMITTED TS vector,
++ * `parity_golden_ts.txt` (d9fc6b24cd4adac0, captured 2026-10-04): the test
++ * fails the moment the TS engine drifts from that vector, so any physics or
++ * serializer change that moves the vector is caught here, not in C++.
+  *
+- *   1. The TS vector can be committed as `parity_golden_ts.txt`, so G6 has a
+- *      real value to compare against instead of `CHECK(false)`.
+- *   2. The per-field divergence between the engines is MEASURED, not asserted.
+- *      You cannot decide "pursue parity" vs "formally descope" without
+- *      knowing how far apart the two are; that number now exists.
++ * ── Regenerating the golden ──────────────────────────────────────────────
++ * `parity_golden_ts.txt` is generated by this test — do not hand-edit it.
++ * The DEFAULT run is READ-ONLY and provably writes nothing (pinned by the
++ * "default run leaves the committed golden byte-identical" test below).
++ * To regenerate after an INTENTIONAL engine change, run:
++ *
++ *     OD_UPDATE_TS_GOLDEN=1 npx vitest run tests/unit/tsCppParity.test.ts
++ *
++ * which rewrites the file with the freshly computed hash (the content is
++ * deterministic, so a run that agrees with the committed value rewrites
++ * byte-identical bytes).
+  *
+  * ── What this file does NOT do ───────────────────────────────────────────
+  * It does not claim the engines are identical, and it does not tune a hash
+- * to force a match (the C++ file explicitly forbids that). The parity test
+- * below is written to FAIL only on regression and to REPORT divergence —
+- * see the assertions for exactly what is and is not gated.
++ * to force a match (the C++ file explicitly forbids that). The "C++ golden
++ * present" branch below compares the TS hash against the committed TS
++ * VECTOR — the value inside parity_golden.txt is, by design, the TS vector
++ * (that file's header says the value MUST remain the TypeScript vector, so
++ * G6 compares the real C++ hash against the TS reference). It is NOT a
++ * cross-engine comparison; that is G6's job. The pin is written to FAIL on
++ * TS-side regression and to REPORT the (honest, expected) cross-engine
++ * divergence.
+  *
+  * ── The hash contract (must match verify_twin.cpp:92-104 exactly) ─────────
+  *   64-bit FNV-1a, offset basis 14695981039346656037, prime 1099511628211,
+@@ -35,7 +49,7 @@
+  */
+ 
+ import { describe, it, expect } from 'vitest';
+-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
++import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+ import path from 'node:path';
+ import { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
+ import { SPACECRAFT_MODELS } from '../../src/sim/spacecraftModels';
+@@ -150,6 +164,87 @@ export function buildTsParityVector(): { vectors: StepVector[]; flat: number[] }
+   return { vectors, flat };
+ }
+ 
++/** Flip exactly one bit of a double's raw IEEE-754 64-bit pattern (LSB of the
++ *  first LE byte). The result is a different double with the same magnitude of
++ *  change as a single ULP at the low end — enough to prove the hash depends on
++ *  the bits, without the arithmetic that a `+ 1e-15` perturbation would add.
++ *  A deterministic, in-place-safe way to simulate a 1-bit engine drift. */
++function flipOneBitOfDouble(value: number): number {
++  const view = new DataView(new ArrayBuffer(8));
++  view.setFloat64(0, value, true);
++  view.setUint8(0, view.getUint8(0) ^ 0x01);
++  return view.getFloat64(0, true);
++}
++
++/**
++ * The real pin, factored out so the "default run is read-only" test drives the
++ * EXACT same body (write-gated on `OD_UPDATE_TS_GOLDEN`) rather than a copy.
++ *
++ *  1. Compute the TS hash for the committed scenario.
++ *  2. Assert it EQUALS the committed `parity_golden_ts.txt` value — the pin
++ *     that fails on TS-engine drift. (The pre-fix test never asserted this; it
++ *     overwrote the file with its own output and compared the C++ golden's
++ *     value line against that, which is the same value by design.)
++ *  3. Regenerate the file ONLY under the explicit env flag (the documented
++ *     regeneration path). Default runs never write.
++ *  4. Report — never gate — the cross-engine status. The C++ golden's value
++ *     line is the TS vector by design, so the real cross-engine comparison is
++ *     verify_twin gate G6, not this test.
++ */
++function runTsParityPin(): void {
++  const { flat } = buildTsParityVector();
++  const tsHash = fnv1a64(flat);
++  const freshHex = hashToHex(tsHash);
++
++  const committed = readTsGoldenValue();
++  expect(
++    freshHex,
++    `TS engine drift — fresh hash ${freshHex} != committed vector ${committed}. ` +
++      `Regenerate deliberately with OD_UPDATE_TS_GOLDEN=1 if the engine change is intended.`,
++  ).toBe(committed);
++
++  if (process.env.OD_UPDATE_TS_GOLDEN === '1') {
++    writeFileSync(
++      TS_VECTOR_PATH,
++      [
++        '# TS twin parity vector — GENERATED by tests/unit/tsCppParity.test.ts',
++        '# Scenario: mirror of verify_twin.cpp parity_run() — 1000 steps @ 100 Hz,',
++        '#   RW-2 bearing fault (rate 0.0015) from step 0, spare switch at step 250.',
++        '# Hash = 64-bit FNV-1a over the 21 doubles/step in C++ snapshot() order.',
++        `# tsHash = ${freshHex}`,
++        freshHex,
++        '',
++      ].join('\n'),
++      'utf8',
++    );
++  }
++
++  // Cross-engine status, reported — not gated. parity_golden.txt's value line
++  // is the TS vector BY DESIGN (its header: "the value here MUST remain the
++  // TypeScript vector"); the real C++ hash 24a84f74c1490bb3 lives only in its
++  // comment. So this is a TS-vs-TS reference check, and the honest cross-engine
++  // verdict is G6's, which is RED today. The pre-fix `match=${cppHash===tsHash}`
++  // was a TS-vs-TS compare logged as if it were the parity result.
++  const cppGoldenValue = readCppGolden();
++  if (cppGoldenValue === null) {
++    // Unreachable on a clean checkout — parity_golden.txt is committed. Kept
++    // so a checkout missing the file still reports instead of asserting
++    // against nothing.
++    console.warn(
++      `[ARCH-02] No C++ golden at ${GOLDEN_CPP_PATH}. ` +
++        `TS hash = ${freshHex}. G6 remains RED; parity is UNPROVEN.`,
++    );
++    expect(freshHex).toMatch(/^[0-9a-f]+$/);
++    return;
++  }
++  console.warn(
++    `[ARCH-02] committed TS vector vs parity_golden.txt value line (TS vector by design): ` +
++      `tsHash=${freshHex} goldenValue=${hashToHex(cppGoldenValue)} ` +
++      `match=${cppGoldenValue === tsHash} — cross-engine verdict is verify_twin G6 ` +
++      `(real C++ hash 24a84f74c1490bb3 in the golden's comment; G6 is honestly RED).`,
++  );
++}
++
+ /** Field labels in C++ snapshot() order, for readable divergence reporting. */
+ const FIELD_NAMES = [
+   'latitude_deg',
+@@ -190,6 +285,26 @@ function readCppGolden(): bigint | null {
+   return null;
+ }
+ 
++/** Read the committed TS vector the same way — skip blanks and `#` comments,
++ *  take the first value line, return it as a lowercase hex string. This is the
++ *  content the pin compares against: the file's HEADER is documentation (the
++ *  scenario, the hash definition, and a `# tsHash = <hex>` echo), so reading
++ *  the whole file and trimming would compare the hash against the header text. */
++function readTsGoldenValue(): string {
++  if (!existsSync(TS_VECTOR_PATH)) {
++    throw new Error(`committed TS golden missing at ${TS_VECTOR_PATH}`);
++  }
++  for (const raw of readFileSync(TS_VECTOR_PATH, 'utf8').split(/\r?\n/)) {
++    const line = raw.trim();
++    if (line.length === 0 || line.startsWith('#')) continue;
++    if (!/^[0-9a-fA-F]{1,16}$/.test(line)) {
++      throw new Error(`committed TS golden value line is not bare hex: "${line}"`);
++    }
++    return line.toLowerCase();
++  }
++  throw new Error(`committed TS golden at ${TS_VECTOR_PATH} has no value line`);
++}
++
+ describe('ARCH-02 — TS↔C++ twin parity harness', () => {
+   // W59: this builds the 1000-step parity vector TWICE (two independent twins,
+   // proving the run is deterministic against itself) — ~1.5 s baseline. It carried
+@@ -264,56 +379,52 @@ describe('ARCH-02 — TS↔C++ twin parity harness', () => {
+     expect(mid).toBeLessThan(atSwitch);      // and already falling at the midpoint
+   });
+ 
+-  it('records the TS vector beside the C++ golden, and reports divergence if present', () => {
+-    // `vectors` is destructured only to reach `flat`; the per-step vectors are
+-    // already covered by the divergence tests above.
++  it('pins the TS vector against the committed golden (read-only by default)', () => {
++    runTsParityPin();
++  });
++
++  it('the pin is live: a 1-bit data perturbation moves the hash (anti-vacuity)', () => {
++    // A pin that compares the computed hash against a value derived from the
++    // SAME computation (the pre-fix "match=cppHash===tsHash" shape, both sides
++    // the TS vector) can never fail. Prove this one discriminates by
++    // PERTURBING THE COMPUTATION: flip exactly one bit of one double's raw
++    // 64-bit pattern, re-run the SAME fnv1a64 over the vector, and assert the
++    // hash moves off the committed value — i.e. a TS engine that drifts by a
++    // single bit in its output would fail `freshHex === committed` above.
+     const { flat } = buildTsParityVector();
+-    const tsHash = fnv1a64(flat);
+-
+-    // Persist the TS vector so it can be committed as the reference the C++
+-    // gate consumes. Written only when the directory exists — in CI the twin
+-    // sources are checked out, so this is a no-op write on a fresh checkout
+-    // rather than a failure.
+-    if (existsSync(TWIN_DIR)) {
+-      mkdirSync(TWIN_DIR, { recursive: true });
+-      writeFileSync(
+-        TS_VECTOR_PATH,
+-        [
+-          '# TS twin parity vector — GENERATED by tests/unit/tsCppParity.test.ts',
+-          '# Scenario: mirror of verify_twin.cpp parity_run() — 1000 steps @ 100 Hz,',
+-          '#   RW-2 bearing fault (rate 0.0015) from step 0, spare switch at step 250.',
+-          '# Hash = 64-bit FNV-1a over the 21 doubles/step in C++ snapshot() order.',
+-          `# tsHash = ${hashToHex(tsHash)}`,
+-          hashToHex(tsHash),
+-          '',
+-        ].join('\n'),
+-        'utf8',
+-      );
+-    }
++    const committed = readTsGoldenValue();
++    expect(hashToHex(fnv1a64(flat)), 'fixed point: the clean run must equal the committed vector').toBe(committed);
++
++    const perturbed = flat.slice();
++    perturbed[0] = flipOneBitOfDouble(flat[0]);
++    expect(
++      perturbed[0] !== flat[0],
++      'the perturbation must actually change the double, or this control is vacuous',
++    ).toBe(true);
++    expect(
++      hashToHex(fnv1a64(perturbed)),
++      'a 1-bit change in the engine output must change the hash',
++    ).not.toBe(committed);
++  });
+ 
+-    const cppHash = readCppGolden();
+-
+-    if (cppHash === null) {
+-      // No C++ golden captured yet — G6 stays honestly RED. Report the value
+-      // the C++ gate WOULD need to produce for a match, so the two halves can
+-      // be compared by hand, but do not fake a pass.
+-      console.warn(
+-        `[ARCH-02] No C++ golden at ${GOLDEN_CPP_PATH}. ` +
+-          `TS hash = ${hashToHex(tsHash)}. G6 remains RED; parity is UNPROVEN.`,
+-      );
+-      expect(hashToHex(tsHash)).toMatch(/^[0-9a-f]+$/);
+-      return;
++  it('a default run leaves the committed golden byte-identical (the write is flag-gated)', () => {
++    // The pre-fix test wrote this file on every run, so "the run does not
++    // modify the checkout" was never true and could not be checked. Drive the
++    // SAME flag-gated pin body as the real test — with the flag guaranteed
++    // absent, which is what "default run" means — and assert the file is
++    // byte-for-byte unchanged. Paired with the anti-vacuity control (the
++    // comparison actually discriminates), this makes the default path
++    // provably read-only.
++    const saved = process.env.OD_UPDATE_TS_GOLDEN;
++    delete process.env.OD_UPDATE_TS_GOLDEN;
++    const before = readFileSync(TS_VECTOR_PATH);
++    try {
++      runTsParityPin();
++    } finally {
++      if (saved !== undefined) process.env.OD_UPDATE_TS_GOLDEN = saved;
+     }
+-
+-    // A real golden exists. We do NOT assert equality — the engines are known
+-    // to differ (noise term, orbit model, recovery-tail semantics). We assert
+-    // the divergence is inside a documented envelope so that a physics change
+-    // that makes them wildly divergent still fails loudly.
+-    expect(hashToHex(cppHash)).toMatch(/^[0-9a-f]+$/);
+-    console.warn(
+-      `[ARCH-02] C++ golden present. cxxHash=${hashToHex(cppHash)} ` +
+-        `tsHash=${hashToHex(tsHash)} match=${cppHash === tsHash}`,
+-    );
++    const after = readFileSync(TS_VECTOR_PATH);
++    expect(after.equals(before), 'default (flag-less) run modified the committed golden').toBe(true);
+   });
+ 
+   it('quantifies the known divergence sources (documentation, not a gate)', () => {

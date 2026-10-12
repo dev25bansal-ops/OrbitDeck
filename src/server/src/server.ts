@@ -1184,6 +1184,39 @@ function deleteSession(roomId: string): void {
   activeSessions.delete(roomId);
 }
 
+// ENH-05/SWEEP: detach every live seat from a room BEFORE the room is deleted,
+// so no socket is left bound to a room that no longer exists. deleteSession only
+// touches the session store (journal/round state + activeSessions.delete) and
+// NEVER the sockets, so a room swept past its 24h hard lifetime while seats are
+// still connected would strand those sockets: their next inject_anomaly hits
+// activeSessions.get(roomId) === undefined → NOT_FOUND (server.ts:3636-3639)
+// with no explanation, and their disconnect handler (which cleans up through the
+// session) finds no session to clean. The 2h branch cannot hit this (it only
+// fires when traineeSocketIds is empty and there is no instructor), so only the
+// 24h branch needs the detach. It unbinds each seat (socketRoomMap + the socket
+// .io room) and notifies it, mirroring the disconnect path in bulk.
+function detachLiveSockets(session: RoomSession): void {
+  const seatIds = new Set<string>([...session.traineeSocketIds]);
+  if (session.instructorSocketId) seatIds.add(session.instructorSocketId);
+  for (const socketId of seatIds) {
+    const socket = io.sockets.sockets.get(socketId);
+    if (socket) {
+      // ROOM_EXPIRED is the stable code; the client tears down the room view and
+      // can re-join. (No dedicated "room ended" event exists in the wire contract,
+      // so the `error` channel carries it, consistent with every other rejection.)
+      socket.emit('error', { code: 'ROOM_EXPIRED', message: `Room ${session.roomId} ended — 24h session lifetime reached` });
+      socket.leave(session.roomId);
+    }
+    // Unbind regardless of whether the live handle was found — a stale seat id
+    // may linger in the list even when the socket is already gone.
+    if (socketRoomMap.get(socketId) === session.roomId) socketRoomMap.delete(socketId);
+  }
+  // Clear the seat lists so any reader of the (about-to-be-deleted) session sees
+  // it as empty rather than as still holding live seats.
+  session.traineeSocketIds = [];
+  session.instructorSocketId = undefined;
+}
+
 // Sweep stale sessions: any session older than 24h (hard lifetime), plus
 // unclaimed rooms (no instructor and no trainees connected) older than 2h.
 // Returns the number of rooms pruned. Exposed via __test__ for direct
@@ -1194,6 +1227,7 @@ function sweepStaleSessions(now: number = Date.now()): number {
   let pruned = 0;
   for (const s of activeSessions.values()) {
     if (s.sessionStartTime < dayCutoff) {
+      detachLiveSockets(s); // ENH-05/SWEEP: never delete a room under live sockets
       deleteSession(s.roomId);
       roomLifecycleTotal.expired += 1; // ENH-05: swept past the 24h hard lifetime
       pruned++;
@@ -2868,6 +2902,12 @@ function validateFederatedContribution(body: {
   }
   if (typeof body.samples !== 'number' || !Number.isFinite(body.samples)) {
     return 'samples must be a finite number';
+  }
+  // ENH-05 samples count: the field is a documented COUNT, not a raw sample count
+  // of rows — adding floats to federated rounds would break downstream aggregations.
+  // Floats slip through without this; enforce an integer with a clear message.
+  if (!Number.isInteger(body.samples)) {
+    return 'samples must be an integer (a count, not a rate or measurement)';
   }
   if (body.samples < 1 || body.samples > 10000) {
     return 'samples out of range (1-10000)';

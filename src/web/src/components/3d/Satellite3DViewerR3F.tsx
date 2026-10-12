@@ -9,6 +9,7 @@ import {
   Thermometer, Navigation, Compass, Activity, Orbit, Glasses, Play
 } from 'lucide-react';
 import { webxrManager } from '../../utils/webxrManager';
+import { VoiceCommandExecutor } from '../../components/mcc/voiceUplink';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { useTwinStateRef, useTwinOrbitStatic, useTwinRw2Telemetry, useTwinViewerPins, useTwinHealth, useTwinReactionWheels, useTwinAttitude } from '../../state/twinStoreHooks';
 import { getChannel } from '../../data/channelCatalog';
@@ -1217,7 +1218,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               }
               await webxrManager.enterAR(
                 stateRef.current.thermalNodes.map((n) => ({ id: n.id, name: n.name, temperatureC: n.temperatureC, status: n.status })),
-                (cmd) => document.dispatchEvent(new CustomEvent('orbitdeck-voice-command', { detail: cmd })),
+                (cmd) => document.dispatchEvent(new CustomEvent('orbitdeck-voice-command', { detail: { command: cmd } })),
                 setXrActive,
               );
             }}
@@ -1351,6 +1352,13 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             <BusIntegrityBadge />
           </div>
         </div>
+
+        {/* W65: VoiceCommandExecutor listens for orbitdeck-voice-command events
+            (detail={command}). Dispatched by webxrManager.onCommand with the
+            canonical {command} shape; it runs commands through the twinStore/gateway
+            uplink path and fires toast-once-at-execution-time (never before).
+            Mounted here so all AR voice interactions reach execution. */}
+        <VoiceCommandExecutor />
       </div>
       </ViewerErrorBoundary>
     </ErrorBoundary>

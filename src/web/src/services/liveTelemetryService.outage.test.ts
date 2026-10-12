@@ -1,36 +1,48 @@
 /**
- * W59: a dead OPS-SAT backend must be VISIBLE, and reported once per outage.
+ * W59 + A-05b: a dead OPS-SAT backend must be VISIBLE, cached rows kept serving, and an expiry
+ * verdict surfaced after CACHED_VALUE_TTL_MS (10 min).
  *
- * THE DEFECT
+ * THE DEFECT — W59 / OUTAGE VISIBILITY
  * ──────────
- * `refreshOpssatCache` caught every failure with a bare catch whose only content
- * was a "keep stale cache" comment. Keeping the stale cache is the right degrade
- * and was not what changed — what changed is that the catch said NOTHING, so an
- * outage was indistinguishable from healthy streaming:
+ * `refreshOpssatCache` caught every failure with a bare catch whose only content was a
+ * "keep stale cache" comment. Keeping the stale cache is the right degrade (see FIFTH INPUT) and
+ * was not what changed — what changed is that the catch said NOTHING, so an outage was
+ * indistinguishable from healthy streaming:
  *
- *   - the cache stays warm, so `getNextEsaTelemetryFrame()` keeps serving the
- *     SAME frozen 200 rows indefinitely;
- *   - those rows are real rows, not the `NODATA`/`ERROR` sentinels, so the
- *     streaming modal's "Frames received" counter keeps incrementing;
+ *   - the cache stays warm, so `getNextEsaTelemetryFrame()` keeps serving the SAME frozen 200
+ *     rows indefinitely;
+ *   - those rows are real rows, not the `NODATA`/`ERROR` sentinels, so the streaming modal's
+ *     "Frames received" counter keeps incrementing;
  *   - `LiveStreamData.dataSourceNames` still lists the ESA feed as live.
  *
- * An hour-long gateway outage therefore rendered as a healthy "live" stream of
- * stale data with no log line anywhere.
+ * An hour-long gateway outage therefore rendered as a healthy "live" stream of stale data with no
+ * log line anywhere. That visibility fix stands unchanged: the first failed refresh emits a once-
+ * deduped console.warn with context.
  *
  * WHY THE WARN IS LATCHED (and why the latch is NOT reset in a `finally`)
  * ──────────────────────────────────────────────────────────────────────
- * `refreshOpssatCache` is driven by a 500 ms interval, so an un-deduped warn
- * emits ~2 lines/second and trains the console to ignore the one that matters.
- * The latch clears on the next SUCCESSFUL refresh instead, which re-arms the
- * warning for a recovered-then-broken cycle. An earlier draft reset it in a
- * `finally`, which runs immediately after the catch — clearing the latch inside
- * the same tick and making the dedupe a no-op. That version is exactly the noise
- * this change exists to remove, and the "reports an outage ONCE" test below is
- * what proves it.
+ * `refreshOpssatCache` is driven by a 500 ms interval, so an un-deduped warn emits ~2 lines/second
+ * and trains the console to ignore the one that matters. The latch clears on the next SUCCESSFUL
+ * refresh instead, which re-arms the warning for a recovered-then-broken cycle. An earlier draft
+ * reset it in a `finally`, which runs immediately after the catch — clearing the latch inside the
+ * same tick and making the dedupe a no-op. That version is exactly the noise this change exists to
+ * remove, and the "reports an outage ONCE" test below is what proves it.
  *
- * HARNESS: `liveTelemetryService` is a module singleton; each test resets the
- * reader state it depends on (the same shape tests/unit/liveTelemetryService.
- * test.ts uses) and stubs `globalThis.fetch`.
+ * THE FIX — FIFTH INPUT / A-05b TTL VERDICT
+ * ─────────────────────────────────────────
+ * FIFTH INPUT: stale OPSSAT cache shown "live" during an outage. The outage harness itself keeps
+ * serving the frozen 200 rows when refresh fails — "Keeping the stale cache is the right degrade" —
+ * but now the service stamps the last good page landing (`opssatCacheSetAtMs`, same shape as Kp/X-
+ * ray), exposes `opssatCacheIsFresh()` as its public freshness gate, and returns false once
+ * `Date.now() - opssatCacheSetAtMs >= CACHED_VALUE_TTL_MS`. This verdict arrives in the modal via
+ * the LIVE HEADER BADGE and reuses the existing 'Ingest Stale' vocabulary rather than inventing a
+ * new state. The frozen rows continue being served (that is unchanged); only the badge stops
+ * calling them live once their stamp ages past the TTL.
+ *
+ * HARNESS: `liveTelemetryService` is a module singleton; each test resets the reader state it
+ * depends on (the same shape tests/unit/liveTelemetryService.test.ts uses, including both reset
+ * sites per TRAP 1) and stubs `globalThis.fetch`. All TTL measures use the house fake-timer
+ * pattern (`vi.setSystemTime`) so time drift cannot falsify the verdicts.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { liveTelemetryService } from './liveTelemetryService';
@@ -171,5 +183,99 @@ describe('W59: an OPS-SAT outage is reported once, not silently and not per tick
     await liveTelemetryService.getNextEsaTelemetryFrame();
 
     expect(warn.mock.calls.filter((c) => String(c[0]).includes('OPS-SAT refresh failed'))).toHaveLength(0);
+  });
+
+  it('FIFTH INPUT — after a good refresh, isOpssatCacheIsFresh returns true until TTL expires', async () => {
+    // GREEN without the fix: on a successful page landing, opssatCacheSetAtMs gets stamped.
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+      if (url.includes('/opssat?')) {
+        return jsonResponse({
+          rows: [{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 41.2, anomaly: 0 }],
+          pagination: { returned: 1, totalRows: 1, offset: 0 },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    state.opssatRefreshInFlight = null;
+    await liveTelemetryService.getNextEsaTelemetryFrame();
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(true);
+  });
+
+  it('FIFTH INPUT — after a failed refresh, the last-good stamp survives and isFresh stays true until TTL', async () => {
+    // RED if the accessor were `(()) => true` for all time: we fake time past the TTL.
+    // Must be vi.setSystemTime (not setTimeout), per TRAP 2: Date.now()-based TTL measures against real time.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-25T00:00:00Z'));
+
+    // Good refresh → stamp lands at t0.
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+      if (url.includes('/opssat?')) {
+        return jsonResponse({
+          rows: [{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 41.2, anomaly: 0 }],
+          pagination: { returned: 1, totalRows: 1, offset: 0 },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    state.opssatRefreshInFlight = null;
+    await liveTelemetryService.getNextEsaTelemetryFrame();
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(true);
+
+    // Outage begins: next refresh fails but the cache STAYS. Stale verdict is false immediately.
+    failingOpssatFetch();
+    state.opssatRefreshInFlight = null;
+    await liveTelemetryService.getNextEsaTelemetryFrame();
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(true); // not yet expired
+
+    // Advance to +11min: past CACHED_VALUE_TTL_MS → stale.
+    vi.setSystemTime(new Date('2026-09-25T00:11:00Z'));
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(false);
+
+    vi.useRealTimers();
+  });
+
+  it('FIFTH INPUT — recovery resets the stamp so a subsequent outage starts fresh', async () => {
+    // After bad → good → bad, the stamp should move on the good page.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-25T00:00:00Z'));
+
+    failingOpssatFetch();
+    state.opssatRefreshInFlight = null;
+    await liveTelemetryService.getNextEsaTelemetryFrame();
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(true); // stamp from BEFORE the failure (t0)
+
+    // Recovery: successful refresh moves the stamp forward.
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/opssat/channels')) return jsonResponse({ channels: ['battery_temp'] });
+      if (url.includes('/opssat?')) {
+        return jsonResponse({
+          rows: [{ channel: 'battery_temp', timestamp: '2026-09-22T00:00:00Z', value: 41.2, anomaly: 0 }],
+          pagination: { returned: 1, totalRows: 1, offset: 0 },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    vi.setSystemTime(new Date('2026-09-25T00:05:00Z'));
+    state.opssatRefreshInFlight = null;
+    await liveTelemetryService.getNextEsaTelemetryFrame();
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(true); // stamp moved to t+5min
+
+    // Second outage: now expires ~5 min later than the first.
+    failingOpssatFetch();
+    vi.setSystemTime(new Date('2026-09-25T00:11:00Z'));
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(true); // still within 10 min of t+5
+
+    vi.setSystemTime(new Date('2026-09-25T00:16:00Z'));
+    expect(liveTelemetryService.opssatCacheIsFresh()).toBe(false);
+
+    vi.useRealTimers();
   });
 });

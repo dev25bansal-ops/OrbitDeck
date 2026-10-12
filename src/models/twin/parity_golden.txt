@@ -5,7 +5,18 @@
 # rather than merely asserted. Measured 2026-10-04 on both engines:
 #
 #   TS  (physicsEngine.ts) : d9fc6b24cd4adac0   <- this file
-#   C++ (verify_twin)      : 24a84f74c1490bb3
+#   C++ (verify_twin)      : 24a84f74c1490bb3   (W64 caveat below)
+#
+# The C++ value above was measured 2026-10-04, BEFORE commit b60b28b (W64)
+# edited orbitdeck_twin_model.cpp/.h (nullptr telecommand guard, comment
+# refresh, unused J2 constant removed). That diff touches none of the
+# hashed scenario's formulas by inspection, so the value is expected
+# unchanged, but the harness has not been re-run since (no C++ toolchain
+# on the box that made the edit). Treat it as a 2026-10-04 measurement and
+# re-measure it on a machine with the toolchain before quoting it as
+# current. The TS value is re-verified on every web test run by
+# src/web/tests/unit/tsCppParity.test.ts, so it stays current as long as
+# that suite is green.
 #
 # `verify_twin` therefore reports MISMATCH and exits non-zero. That is the
 # correct, honest state: the engines are NOT numerically identical today, and

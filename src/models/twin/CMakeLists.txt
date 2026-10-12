@@ -38,26 +38,32 @@ endif()
 # test TU and collided with the shared-lib link below.
 option(ORBITDECK_BUILD_TESTS "Build validation harness" ON)
 
-# Fail the harness when no TypeScript/C++ parity golden vector exists (default ON).
-option(ORBITDECK_REQUIRE_TS_CPP_PARITY "Fail when no TS/C++ parity golden vector exists" ON)
+# Fail the harness on the TypeScript/C++ parity gate (default ON). Since
+# parity_golden.txt exists (committed, holding the TS vector), the default
+# run fails G6 by VALUE MISMATCH, not by absence.
+option(ORBITDECK_REQUIRE_TS_CPP_PARITY "Enforce the TS/C++ parity gate (G6) in verify_twin" ON)
 if(ORBITDECK_BUILD_TESTS)
   add_executable(verify_twin verify_twin.cpp)
   target_link_libraries(verify_twin PRIVATE orbitdeck_twin)
 
   # TWN-4: register the harness with CTest (non-zero exit code fails the test)
   enable_testing()
-    # G6 needs the TS-derived golden vector; passing the path makes the gate
-    # hard-fail (rather than silently skip) when it has never been captured.
+    # G6 needs the TS-derived golden vector. Passing the path enforces the
+    # gate (rather than leaving it to the missing-golden path, which only
+    # hard-fails in default builds): the file exists, so this compares the
+    # C++ hash against the committed TypeScript value.
     add_test(NAME verify_twin
              COMMAND verify_twin "${CMAKE_CURRENT_SOURCE_DIR}/parity_golden.txt")
 
     # G6 (ts-cpp parity) is the ONLY gate in this harness that is expected to be
-    # RED on a clean checkout: parity_golden.txt does not exist because the two
-    # engines are not yet step-comparable (cadence / noise / live-feed gaps --
-    # see the PARITY note in verify_twin.cpp). The label lets CI run the rest of
-    # the harness while keeping the parity decision visible and deliberate
-    # instead of silently absent:
+    # RED on a clean checkout: parity_golden.txt EXISTS (committed) and holds
+    # the TypeScript vector d9fc6b24cd4adac0, so the default ctest run above
+    # enforces G6 and fails by VALUE MISMATCH -- the two engines intentionally
+    # diverge (recovery semantics + noise term; see the PARITY note in
+    # verify_twin.cpp). The label keeps the parity decision visible instead of
+    # silently absent:
     #   ctest -LE parity        # everything except the known-red cross-language gate
+    # The supported green build is the descope flag below (default ON enforces).
     set_tests_properties(verify_twin PROPERTIES LABELS "determinism;parity")
     # The JS/C++ bit-identity claim is NOT currently provable (see the PARITY
     # note in verify_twin.cpp). Turning this OFF formally descopes the claim so

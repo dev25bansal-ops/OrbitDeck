@@ -35,6 +35,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { webxrManager } from './webxrManager';
 import type { ThermalOverlayData } from './webxrManager';
+// W65: the shared vocabulary for the anti-vacuity pin (must be imported from @shared/commandVocabulary).
+import { FLIGHT_COMMANDS, VOICE_COMMAND_PHRASES } from '@shared/commandVocabulary';
+// The matcher used by webxrManager (and the console/voice surfaces) — single-sourced.
+import { matchCommandPhrase } from '../services/voiceIOService';
 
 const OVERLAY_ID = 'orbitdeck-xr-overlay';
 
@@ -302,6 +306,43 @@ describe('webxrManager — APPS-42 transcript handling', () => {
     const cmds = await enterWithSpy();
     expect(() => built!.say('orbitdeck deploy the solar panels')).not.toThrow();
     expect(cmds, 'an unknown command was invented and issued').toEqual([]);
+  });
+
+  // W65 ANTI-VACUITY: every FLIGHT_COMMANDS phrase must be recognized by matchCommandPhrase.
+  // The old code had TWO hardcoded branches ("thermal"/"wheel"), which silently excluded
+  // SEVEN of the nine shared vocabulary phrases (safe hold, shed loads, purge valve,
+  // reset star tracker, telemetry query, switch secondary star tracker, emergency shedding).
+  // This pin catches divergence whenever the shared vocabulary grows but AR doesn't:
+  // any new phrase not handled here fails immediately. The pattern follows the house
+  // anti-vacuity style: non-empty catalog guard before coverage loops
+  // (channelExtractorReturnContract.test.ts:46) and dynamic import of VOICE_COMMAND_PHRASES
+  // (tests/unit/voiceIO.test.ts:111).
+  it('covers all VOICE_COMMAND_PHRASES — zero out-of-sync commands (anti-vacuity)', () => {
+    // Guard: if the shared catalog were ever emptied this loop wouldn't fire;
+    // we'd lose the entire voice surface. Fail loudly if that happens.
+    expect(Object.keys(VOICE_COMMAND_PHRASES).length, 'VOICE_COMMAND_PHRASES must have entries').toBeGreaterThan(0);
+    expect(Object.keys(VOICE_COMMAND_PHRASES).length).toBe(FLIGHT_COMMANDS.length);
+
+    // Verify each command phrase can be matched by the same `matchCommandPhrase` used in startSpeech.
+    const seenCommands = new Set<string>();
+    for (const [command, phrases] of Object.entries(VOICE_COMMAND_PHRASES)) {
+      for (const phrase of phrases as string[]) {
+        // Strip the address word exactly as startSpeech does.
+        const stripped = `orbitdeck ${phrase}`.replace(/^orbitdeck\s+/, '').trim().toLowerCase();
+        // Skip view-actions — they should NOT match a flight command (they're intentional exclusions).
+        if (stripped.includes('thermal') || stripped.includes('temperature')) continue;
+        // Core invariant: matchCommandPhrase must recognize the stripped phrase AND return its command.
+        const match = matchCommandPhrase(stripped);
+        // Every non-view-action phrase either matches successfully or is genuinely unrecognized.
+        // We assert success here because these are SHIPPED phrases in the shared grammar.
+        expect(match, `voice phrase "${stripped}" did not match`).not.toBeNull();
+        expect(match?.command).toBe(command);
+        seenCommands.add(command);
+      }
+    }
+    // Every command must appear in at least one recognized phrase.
+    // If missing, the voice surface diverges from the shared grammar (7/9 was the old bug).
+    expect(seenCommands.size, 'some VOICE_COMMAND_PHRASES commands are silent/unrecognized').toBe(FLIGHT_COMMANDS.length);
   });
 });
 

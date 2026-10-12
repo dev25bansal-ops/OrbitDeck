@@ -497,6 +497,7 @@ interface ReaderState {
   opssatFrameIndex: number;
   opssatCacheOffset: number;
   opssatCacheTotal: number;
+  opssatCacheSetAtMs: number; // FIFTH INPUT: freshness stamp (TRAP 1)
   esaAdbChannels: string[];
   esaAdbChannelIdx: number;
   esaAdbRowOffset: number;
@@ -517,6 +518,7 @@ const resetReaderState = (): void => {
   s.opssatFrameIndex = 0;
   s.opssatCacheOffset = 0;
   s.opssatCacheTotal = 0;
+  s.opssatCacheSetAtMs = 0; // FIFTH INPUT: reset TTL stamp (TRAP 1)
   s.esaAdbChannels = [];
   s.esaAdbChannelIdx = 0;
   s.esaAdbRowOffset = 0;

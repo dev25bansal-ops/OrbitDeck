@@ -122,6 +122,14 @@ const FLEET_TLE_GROUPS = [
   { key: 'cartosat2', name: 'CARTOSAT-2', url: 'https://celestrak.org/NORAD/elements/gp.php?CATNR=37486&FORMAT=TLE' },
 ];
 
+// The allowed-NORAD set for the merge, derived from FLEET_TLE_GROUPS — the
+// SAME const that drives the poll loop, so a group added to the fleet is
+// automatically allowed and no second list can drift out of sync. The NORAD
+// id is the CATNR query parameter each group URL already carries.
+const FLEET_NORAD_IDS = new Set(
+  FLEET_TLE_GROUPS.map((g) => g.url.match(/CATNR=(\d+)/)?.[1]).filter((n): n is string => n !== undefined),
+);
+
 async function fetchJson<T>(url: string, timeoutMs = 5000): Promise<T | null> {
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), timeoutMs);
@@ -306,8 +314,25 @@ async function pollTles(): Promise<void> {
     // the rest of the fleet from the mission console. A fully successful
     // round clears the error like every sibling poller.
     const merged = new Map(results.map((r) => [r.noradId, r]));
+    const droppedIds: string[] = [];
     for (const prev of cache.tles.data ?? []) {
-      if (!merged.has(prev.noradId)) merged.set(prev.noradId, prev);
+      // FLEET-DRIFT: a cache entry whose NORAD id no longer exists in ANY
+      // upstream body (decommissioned satellite, CelesTrak id change, or a
+      // spoofed upstream) must not survive the merge — the merge exists to
+      // ride out a FAILED group, not to resurrect ids the fleet never polled.
+      // Without this guard every cached id is permanent: the first poll seeds
+      // it, and it can never be evicted because the merge only ADDS. The filter
+      // applies ONLY to these cache re-adoptions, never to the freshly-parsed
+      // `results` above: a group can legitimately answer with more than one TLE
+      // (debris children), and those live child objects must not be dropped.
+      if (FLEET_NORAD_IDS.has(prev.noradId) && !merged.has(prev.noradId)) {
+        merged.set(prev.noradId, prev);
+      } else if (!merged.has(prev.noradId)) {
+        droppedIds.push(prev.noradId);
+      }
+    }
+    if (droppedIds.length > 0) {
+      log.warn(`[stream] TLE merge: dropped ${droppedIds.length} cached satellite(s) absent from every FLEET_TLE_GROUPS upstream: ${droppedIds.join(', ')}`);
     }
     cache.tles = {
       data: Array.from(merged.values()),

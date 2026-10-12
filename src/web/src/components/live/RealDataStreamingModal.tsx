@@ -31,17 +31,21 @@ interface RealDataStreamingModalProps {
 /**
  * K4-16: `getNextEsaTelemetryFrame()` never rejects. Every failure path resolves a frame whose
  * `channel` carries an in-band sentinel and whose `timestamp` is a locally generated wall clock
- * (services/liveTelemetryService.ts:428 and :440 → 'NODATA', :449 → 'ERROR'). Only a real corpus
- * row (":442-447") carries the OPS-SAT acquisition time.
+ * (services/liveTelemetryService.ts:421 and :433 → 'NODATA', :442 → 'ERROR'). Only a real corpus
+ * row (":435-440") carries the OPS-SAT acquisition time.
  *
  * Those sentinels are the sole failure signal this component can see, so they — not `esaFeed`
  * nullness — decide the ingest status. Gating on nullness alone would print
  * "Frame Verified · Backend Stream Active" on the very first ERROR/NODATA tick, because after one
  * 500 ms poll `esaFeed` is non-null even with the backend down.
  *
- * "stale" is deliberately NOT modelled: there is no last-good-frame receipt clock in state, and
- * comparing the mission-time CSV timestamp against `Date.now()` would false-negative on a healthy
- * stream. That missing signal belongs to the feed contract, not to this JSX.
+ * Staleness IS now modelled, but the signal lives in the SERVICE, not here: the
+ * reader stamps the last good OPS-SAT page (`opssatCacheSetAtMs`) and exposes
+ * `opssatCacheIsFresh()` (a TTL gate, `CACHED_VALUE_TTL_MS`). The component reads
+ * that verdict rather than comparing the mission-time CSV timestamp against
+ * `Date.now()` — that comparison would false-negative on a healthy stream, which
+ * is exactly the K4-16 prohibition. An expired verdict reuses the existing
+ * 'Ingest Stale' vocabulary (liveHeaderBadge) instead of inventing a new state.
  */
 const OPSSAT_NO_ROWS_CHANNEL = 'NODATA';
 const OPSSAT_REQUEST_FAILED_CHANNEL = 'ERROR';
@@ -49,17 +53,17 @@ const OPSSAT_REQUEST_FAILED_CHANNEL = 'ERROR';
 /**
  * W59: the OPS-SAT poll was started from a bare `setInterval(async () => …, 500)`
  * with NO in-flight guard, and `getNextEsaTelemetryFrame()` awaits real network
- * I/O (`AbortSignal.timeout(8_000)`, liveTelemetryService.ts:36/:385/:431).
+ * I/O (`AbortSignal.timeout(8_000)`, liveTelemetryService.ts:36/:406/:456).
  *
  * WHY THAT IS A LEAK, NOT A NIT. A 500 ms interval against an 8 s timeout
  * admits up to 16 overlapping requests. Each of them runs
- * `opssatFrameIndex++` (liveTelemetryService.ts:399) AFTER its own await, so on
+ * `opssatFrameIndex++` (liveTelemetryService.ts:424) AFTER its own await, so on
  * a cold cache the operator sees frames 1, 3, 5, 7 … and the corpus is walked
  * at ~4x the authored cadence; worse, each concurrent response independently
- * trips the cycle-end `refreshOpssatCache()` (`:401-403`), stacking up to 16
+ * trips the cycle-end `refreshOpssatCache()` (`:426-428`), stacking up to 16
  * overlapping page fetches on the cache refresh. The service's own in-flight
- * guard (`opssatRefreshInFlight`, `:428`) dedupes the REFRESH but NOT the frame
- * poll — the cursor advance at `:399` is still raced.
+ * guard (`opssatRefreshInFlight`, `:453`) dedupes the REFRESH but NOT the frame
+ * poll — the cursor advance at `:424` is still raced.
  *
  * FIX: self-scheduling `setTimeout` gated on an in-flight flag. The next tick is
  * only armed once the previous one has settled, so exactly one request is ever
@@ -94,17 +98,40 @@ const STREAM_POLL_MS = 30000;
  * `streamPollSettled` is the missing signal — it is set on the FIRST completion of `loadStreams`
  * (payload or not), which is the only moment the component actually knows anything about the
  * stream poll. Four honest states fall out of it plus the two existing signals.
+ *
+ * FIFTH INPUT — OPS-SAT cache staleness. A dead OPS-SAT backend does NOT null out `liveStreams`
+ * (that feed is NOAA/CelesTrak, a separate poll), so the four states above cannot see an
+ * OPS-SAT-only outage: the frozen 200-row cache keeps producing REAL (non-sentinel) rows and the
+ * badge stays "Live External Ingest Active" for the whole outage. The service now carries the
+ * one missing clock — `opssatCacheSetAtMs` behind `opssatCacheIsFresh()`, stamped when a good
+ * page lands and TTL-gated on `CACHED_VALUE_TTL_MS` — and that verdict arrives here as
+ * `esaCacheStale`. When it trips, the badge takes the EXISTING 'Ingest Stale — last poll failed'
+ * arm (same text and tone as the stream-error arm, a distinct title naming the expired OPS-SAT
+ * cache) rather than a new state string. The frozen rows keep being SERVED — the outage test
+ * (liveTelemetryService.outage.test.ts) pins "Keeping the stale cache is the right degrade" —
+ * only the badge stops calling them live.
  */
 function liveHeaderBadge(
   liveStreams: LiveStreamData | null,
   streamError: string | null,
   streamPollSettled: boolean,
+  esaCacheStale: boolean,
 ): { text: string; tone: string; title: string } {
   if (!streamPollSettled) {
     return {
       text: 'Connecting to Backend…',
       tone: 'bg-amber-50 text-amber-800 border-amber-300',
       title: 'Waiting for the first live-stream poll to return.',
+    };
+  }
+  if (esaCacheStale) {
+    // The OPS-SAT cache has been frozen past CACHED_VALUE_TTL_MS — its rows are still on
+    // screen and still being served, but no refresh has landed within the TTL. Reuse the
+    // existing stale vocabulary; do not invent a fifth badge state.
+    return {
+      text: 'Ingest Stale — last poll failed',
+      tone: 'bg-amber-50 text-amber-800 border-amber-300',
+      title: 'The OPS-SAT telemetry cache is frozen — no successful refresh within the TTL.',
     };
   }
   if (liveStreams && !streamError) {
@@ -361,7 +388,11 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const esaChannelStateLabel = esaIngest === 'awaiting-first-frame'
     ? (isLoading ? 'Connecting...' : 'No frame received yet')
     : '—';
-  const liveHeader = liveHeaderBadge(liveStreams, streamError, streamPollSettled);
+  // FIFTH INPUT — OPS-SAT cache staleness. The reader stamps `opssatCacheSetAtMs` on every good
+  // page landing; this reads that gate so the header can distinguish "OPS-SAT frozen" from
+  // "NOAA/CelesTrak stream stale". Same TTL as Kp/X-ray (`CACHED_VALUE_TTL_MS`).
+  const esaCacheStale = !liveTelemetryService.opssatCacheIsFresh();
+  const liveHeader = liveHeaderBadge(liveStreams, streamError, streamPollSettled, esaCacheStale);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">

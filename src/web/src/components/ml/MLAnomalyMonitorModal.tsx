@@ -127,8 +127,9 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
    *
    * The caption over that table used to read `Computed {ADCS.evaluation.computedAt}`
    * — ONE model's date, presented as the date for every row. That is false: in
-   * the shipped metadata POWER_EPS carries 2026-09-21 while ADCS, THERMAL and
-   * SENSOR_SOLAR carry 2026-09-05. An operator reading one date above four rows
+   * the shipped metadata ADCS and SENSOR_SOLAR carry 2026-09-05, POWER_EPS carries
+   * 2026-09-21, and THERMAL carries 2026-10-08 — THREE distinct evaluation dates.
+   * An operator reading one date above four rows
    * reasonably concludes they were evaluated together; they were not, and the
    * row order gives no hint which one differs.
    *
@@ -848,8 +849,9 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
 
         {/* ─── ENH-08: Evaluation Evidence tab ───
             Renders the per-channel precision/recall/F1 tables that already live in
-            mlTrainedModelsMetadata.json (computed 2026-09-05 against the NASA
-            Telemanom labeled test split) — the exact evidence evaluators ask for. */}
+            mlTrainedModelsMetadata.json (computed against the NASA Telemanom labeled
+            test split on 2026-09-05 for ADCS and SENSOR_SOLAR, 2026-09-21 for
+            POWER_EPS, and 2026-10-08 for THERMAL) — the exact evidence evaluators ask for. */}
         {activeTab === 'evaluation' && (
         <div className="p-6 flex-1 overflow-y-auto space-y-5 bg-slate-50/50 text-slate-700">
           <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-2">

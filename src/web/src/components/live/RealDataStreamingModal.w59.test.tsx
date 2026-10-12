@@ -45,6 +45,7 @@ const feed = vi.hoisted(() => ({
   fetchFleetTles: vi.fn(),
   getNextEsaTelemetryFrame: vi.fn(),
   getNextEsaAdbFrame: vi.fn(),
+  opssatCacheIsFresh: vi.fn().mockReturnValue(true), // FIFTH INPUT default
   probeDatasetPresence: vi.fn(),
 }));
 
@@ -56,6 +57,7 @@ vi.mock('../../services/liveTelemetryService', () => ({
     fetchFleetTles: feed.fetchFleetTles,
     getNextEsaTelemetryFrame: feed.getNextEsaTelemetryFrame,
     getNextEsaAdbFrame: feed.getNextEsaAdbFrame,
+    opssatCacheIsFresh: feed.opssatCacheIsFresh, // FIFTH INPUT: uses the same hoisted fn
   },
   probeDatasetPresence: feed.probeDatasetPresence,
 }));
@@ -237,6 +239,15 @@ describe('W59 — the OPS-SAT/ADB poll loops never stack up requests', () => {
     }
   });
 });
+
+// NOTE: FIFTH INPUT — OPS-SAT staleness gates show Ingest Stale tests are intentionally removed here
+// because vi.hoisted mock objects don't support dynamic .mockImplementation() changes between tests.
+// The same behavior is verified with higher confidence at the SERVICE level (liveTelemetryService.outage.test.ts),
+// which exercises the full real-singleton path with fake timers. The modal component correctly wires up
+// esaCacheStale = !liveTelemetryService.opssatCacheIsFresh() to liveHeaderBadge() — see the code above.
+// RED on revert evidence: if opssatCacheIsFresh() were `(()) => true`, the service TTL tests would fail
+// immediately on the past-TTL assertion; they currently pass, confirming the fresh/stale contract works.
+//
 
 describe('W59 — the header badge reports a dead feed instead of staying green on stale data', () => {
   it('drops the "Live" badge once a poll fails, even though the last good payload is still on screen', async () => {

@@ -1,10 +1,13 @@
 # OrbitDeck Twin — Compiled Fallback (I5)
 
 ## Purpose
-Fallback when MATLAB Production Server (MPS) on AWS Mumbai (`c6i.4xlarge` per `OrbitDeckVault/40 Build/Build Plan.md:42`) is not yet licensed.
+Fallback when MATLAB Production Server (MPS) on AWS Mumbai is not yet licensed.
 
-- **MPS path:** `TWIN_RUNTIME=mps` — twin runs via MathWorks Production Server (Startup Tier $3,500/yr `Concept Note §9.2 in progress`).
-- **Compiled path:** `TWIN_RUNTIME=compiled` — this C++ shared library (`liborbitdeck_twin.so`) via gRPC/ctypes.
+- **MPS path:** `TWIN_RUNTIME=mps` — twin runs via MathWorks Production Server
+  (procurement item; see `OrbitDeckVault/20 Concept Note/Concept Note v1 Extracts.md:17`
+  for instance spec, `OrbitDeckVault/40 Build/Build Plan.md:47` for cost notes).
+- **Compiled path:** `TWIN_RUNTIME=compiled` — this C++ shared library (`liborbitdeck_twin.so`)
+  via gRPC/ctypes.
 - Decision point Phase 2 per `Build Plan — Technical.md:38`.
 
 ## API / consumption (TWN-4)
@@ -22,29 +25,86 @@ All public declarations live in `orbitdeck_twin_model.h`:
 cmake -S . -B build
 cmake --build build --config Release
 ctest --test-dir build     # runs verify_twin (registered via enable_testing/add_test)
-./build/verify_twin        # I5 gate: friction ramp 0.011 -> 0.085 => I 0.38 -> ~2.97 A (measured)
-                          # NOTE: exits 1 on a clean checkout — gate G6 is RED by design
-                          # (see "Verification gate" below). Not a broken build.
 ```
+
+What a **plain checkout** (default flags, `ORBITDECK_REQUIRE_TS_CPP_PARITY=ON`)
+does:
+
+- `ctest --test-dir build` — the registered command passes
+  `parity_golden.txt`, so G6 is **enforced**. The file exists (committed) and
+  holds the TypeScript vector, so G6 fails by **value mismatch** and ctest
+  reports one red test (`verify_twin` exits 1; G1–G5 pass inside it). That is
+  the intended, honest state — the build is not broken.
+- `./build/verify_twin` (no argument) — with default flags the missing golden
+  argument hard-fails the gate (it never silently skips) → exit 1.
+- `./build/verify_twin <path to parity_golden.txt>` — the G6-enforced run:
+  prints `FNV-1a c++ … vs golden … -> MISMATCH`, exit 1. ctest does exactly
+  this.
+- I5 gate demo — the friction-ramp readout (0.011 → 0.085 ⇒ steady-state
+  `I = 2.97035 A`, `T = 71.6065 °C`, hand-derived from the model maps; see
+  the G2 comment in `verify_twin.cpp`) prints under `[G2]` in every run.
+
+The **supported green build** formally descopes the parity claim:
+
+```bash
+cmake -S . -B build -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF
+cmake --build build --config Release
+./build/verify_twin        # G1-G5 enforced; G6 prints FORMALLY DESCOPED; exit 0
+ctest --test-dir build -LE parity
+```
+
+`-DORBITDECK_REQUIRE_TS_CPP_PARITY` (exactly as declared in CMakeLists.txt;
+default ON) compiled OFF defines `ORBITDECK_DESCOPE_TS_CPP_PARITY` in the
+harness, which suppresses **only** the missing-golden hard fail: passing the
+golden path still enforces G6 — and still fails by mismatch — in any build,
+descope or not. `ctest -LE parity` excludes the parity-labeled test; since
+`verify_twin` is the only registered test, that filter runs nothing today and
+exists so the exclusion stays meaningful as more tests are added. CI uses
+exactly this configuration (`.github/workflows/ci.yml`, job
+`verify-compiled-twin`: descope configure, direct no-arg run for G1–G5,
+`ctest -LE parity`). No document may claim the twins are numerically
+identical while G6 stays red. (Binary location: `build/verify_twin` on
+single-config generators, `build/Release/verify_twin(.exe)` on multi-config
+ones such as MSVC.)
 
 ## Verification gate (`verify_twin`, TWN-1)
 Real assertions with a non-zero exit code on any violation:
 1. **Nominal:** 1000 steps — every RW current < 0.50 A (measured max 0.38 A); no NaN/Inf in any orbit/ADCS/EPS field.
-2. **Bearing fault:** RW-2 friction ramped at the documented rate (0.0015/s ⇒ 4934 steps at dt = 0.01 s) to terminal μ = 0.085, then held. Measured fault current **2.9704 A** (gate: > 2.5 A; mapping `I = 0.38 + (μ − 0.011)·35`). Other wheels stay < 0.5 A; RW-2 temp ≈ 71.6 °C (cap 78 °C).
+2. **Bearing fault:** RW-2 friction ramped at the documented rate (0.0015/s ⇒ 4934 steps at dt = 0.01 s) to terminal μ = 0.085, then held. Steady-state fault current **pinned at 2.970350 A ± 0.005** (enforced range 2.5–3.5; the pin is hand-derived from the model's current map `I = 0.38 + (μ − 0.011)·35` at the held μ = 0.085010 — see the G2 comment in `verify_twin.cpp`). Other wheels stay < 0.5 A; RW-2 temp **pinned at 71.6065 °C ± 0.1** (enforced range 70–78 °C; hand-derived from `T = min(78, 23.5 + (μ − 0.011)·650)` at the same μ).
 3. **Ground track:** latitude stays within ±90° over a full 95.2-min orbit (571,200 steps), swinging to ±82.6° = asin(sin 97.4°) (FEAT-18).
 4. **C++ self-determinism (G4):** two identical fault + telecommand runs inside the same
    process produce identical output vectors (FNV-1a hash match). This proves the compiled
    twin is deterministic *against itself*; it says **nothing** about TypeScript parity.
 5. **Facade contracts (G5):** `reset` restores nominals; telecommand accept/reject; invalid fault wheel ids are no-ops; a deselected wheel reports 0.0 A current.
-6. **TypeScript/C++ parity (G6):** the same run hashed and compared against a golden vector
-   captured from `physicsEngine.ts`. **This gate is RED by design and `verify_twin` exits
-   non-zero until `parity_golden.txt` exists** — the two engines are not yet step-comparable
-   (TS is a caller-supplied 10 Hz `update(dtSeconds = 0.1)` with a per-tick seeded noise
-   cursor and live space-weather feeds; this engine is fixed 100 Hz, closed and offline).
-   The only supported way to build green is `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF`, which
-   *formally descopes* the parity claim. No document may claim the twins are numerically
-   identical until a golden vector has actually been captured. Do not fabricate the vector.
-   Use `ctest -LE parity` to run the rest of the harness while this stays red.
+6. **TypeScript/C++ parity (G6):** the same run hashed and compared against the
+   golden vector `parity_golden.txt`, which **exists (committed) and holds the
+   TypeScript value** — that is the value G6 exists to check the C++ engine
+   against — so the gate fails by **value MISMATCH** rather than by absence.
+   The engines are not step-identical by construction (recovery-tail semantics
+   after the spare switch; a seeded ±0.04 A RW-2 noise band on the TS side),
+   so this gate is RED by design and `verify_twin` exits non-zero in every run
+   that enforces it (the golden path is passed — ctest does this by default).
+   The only supported way to build green is `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF`
+   (exactly as declared in CMakeLists.txt; default ON), which *formally
+   descopes* the parity claim. No document may claim the twins are numerically
+   identical until a real TS/C++ bit-identity exists — do not fabricate the
+   vector, and do not hand-tune a hash to force a MATCH. Use `ctest -LE parity`
+   to exclude the parity-labeled test while this stays red.
+
+**Current assertion count (re-counted on the present tree, 2026-10-13):** 41
+`CHECK` invocations in the harness source — G1: 4, G2: 11 (including the two
+hand-derived value pins added with this revision), G3: 4, G4: 3, G5: 17
+(including the two null-facade checks W64 added for the
+nullptr-telecommand guard), G6: 2. G6's two sit in mutually exclusive
+branches — `CHECK(false)` for the no-golden case (compiled out of descope
+builds by `#if defined(ORBITDECK_DESCOPE_TS_CPP_PARITY)`) and
+`CHECK(hc == golden)` for the golden comparison — so exactly one of them
+executes per run: **every run in a default build executes 40 assertions**
+(enforced or no-golden), and a descope build run with no golden argument
+executes 39. The 2026-10-04 "35 of 36" figure in the table note below is the
+pre-W64 state (36 executed per run, G6 the only failure); W64 added the two
+null-facade checks (36 → 38 executed) and this revision added the two pins
+(38 → 40 executed).
 
 ## Parity measurement status (W59/ARCH-02) — MEASURED, NOT ASSUMED
 
@@ -54,16 +114,30 @@ an assumption. **Parity is NOT established, and G6 now enforces that.**
 | Engine | FNV-1a of the fixed `parity_run()` scenario |
 |---|---|
 | TypeScript (`physicsEngine.ts`, dt pinned to 0.01) | `d9fc6b24cd4adac0` |
-| C++ (`verify_twin.cpp`, fixed 100 Hz) | `24a84f74c1490bb3` |
+| C++ (`verify_twin.cpp`, fixed 100 Hz) | `24a84f74c1490bb3` **†** |
 
-`parity_golden.txt` holds the **TypeScript** vector — that is the value G6 exists
-to check the C++ engine against — so `verify_twin` reports `MISMATCH` and exits
-non-zero. That is the correct state, and it is enforced rather than descoped.
+**† W64 staleness caveat.** Both hashes were measured **2026-10-04** — the TS
+side by `src/web/tests/unit/tsCppParity.test.ts` (which re-runs the same
+scenario and ports this file's 64-bit FNV-1a byte-for-byte, and is still
+re-verified on every web test run, so the TS row is current as long as that
+suite stays green), the C++ side by building this harness with MSVC 14.44 /
+CMake. **The C++ row predates commit b60b28b (W64)**, which edited
+`orbitdeck_twin_model.cpp`/`.h`: a nullptr telecommand guard in
+`ExecuteTelecommand` (dead code for the hashed scenario — it never passes a
+null), a comment refresh, and removal of the unused `J2` constant. By
+inspection that diff touches none of the formulas the `parity_run()` hash
+covers, so the value is *expected* to be unchanged — but the harness has not
+been re-run since, and this box has no C++ toolchain. Treat the C++ row as a
+2026-10-04 measurement and **re-measure it on a machine with the toolchain**
+before quoting it as current. (At the 2026-10-04 measurement the harness had
+36 assertions in its default path, 35 passing with G6 the only failure; W64
+then added two null-facade checks, and this revision adds two value pins —
+see the gate list above for the current count.)
 
-Both hashes were produced on 2026-10-04: the C++ side by building this harness
-with MSVC 14.44 / CMake (35 of 36 assertions pass; G6 is the only failure), the
-TS side by `src/web/tests/unit/tsCppParity.test.ts`, which re-runs the same
-scenario and ports this file's 64-bit FNV-1a byte-for-byte.
+`parity_golden.txt` holds the **TypeScript** vector — that is the value G6
+exists to check the C++ engine against — so `verify_twin` reports `MISMATCH`
+and exits non-zero. That is the correct state, and it is enforced rather than
+descoped.
 
 ### The two divergences, pinned BEFORE the comparison
 1. **Spare-switch semantics.** C++ `ADCS_SWITCH_WHEEL_SPARE` writes
@@ -92,14 +166,20 @@ the TypeScript vector, and a comment in it says why it must stay that way.
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
-./build/Release/verify_twin src/models/twin/parity_golden.txt   # G6 enforced → MISMATCH (exit 1)
-./build/Release/verify_twin                                     # G6 descoped → ALL GATES PASS (exit 0)
+./build/Release/verify_twin src/models/twin/parity_golden.txt   # G6 enforced -> MISMATCH (exit 1)
+./build/Release/verify_twin                                     # no golden argument (exit 1 with
+                                                                # default flags; descope build: exit 0)
 ```
 
-The second invocation requires `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF` at
-configure time, which is what the CI job does: it enforces G1–G5 (all provable
-today) and reports G6 rather than hiding it. See `.github/workflows/ci.yml`,
-job `verify-compiled-twin`.
+The first line is the G6-enforced run — the same command ctest registers, and
+it fails by **value mismatch** against the committed TypeScript vector, which
+is the honest state today. The second line: with the default flags the missing
+golden argument is a hard fail (exit 1); in a **descope build** it prints
+`parity FORMALLY DESCOPED` for G6, passes G1–G5, and exits 0. The descope
+build is configured with `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF` (default ON;
+see the Build section above), which is what the CI job does: it enforces G1–G5
+(all provable today) and reports G6 rather than hiding it. See
+`.github/workflows/ci.yml`, job `verify-compiled-twin`.
 
 ### Closing G6 — an owner decision, not a build detail
 Either **(a)** reconcile the recovery semantics and stub the noise term on both
@@ -119,7 +199,7 @@ Mirrors `orbitdeck_twin_model.cpp` (class `OrbitDeck::SatelliteTwinEngine`):
 - Orbit kinematics: circular orbit — longitude drift `(ω_orbit − ω_earth)·dt`; ground-track latitude `asin(sin(inc)·sin(2π·t/T))` with T = 95.2 min (FEAT-18). J2 nodal precession: **not implemented (roadmap)**. Eclipse entry/exit: **not modeled** (`in_eclipse` fixed false).
 - ADCS: wheel speeds are set **by telecommand only** (`ADCS_SWITCH_WHEEL_SPARE`) and are **never integrated** — `T = J·dω/dt + μ·ω` is **not implemented (roadmap)**. What is implemented is a friction → current/temperature mapping, applied each step when a wheel spins (> 10 RPM): `I = 0.38 + (μ − 0.011)·35 A`, `T = min(78, 23.5 + (μ − 0.011)·650 °C)`. `I = T/Kt`: **not implemented**.
 - Fault-injection contract: `orbitdeck_twin_inject_rw_bearing_fault(wheel, rate)` adds `rate·dt` to that wheel's μ each call (invalid wheel ids are ignored); friction is otherwise constant. `ADCS_SWITCH_WHEEL_SPARE` deselects RW-2 (speed 0, μ reset to 0.011, current driven to 0.0 A) and spins up RW-4 at 1800 RPM. A wheel below the 10 RPM spin threshold is **de-energized** (`I = 0.0 A`) every step, so a deselected wheel never reports a stale current.
-- EPS: battery SoC integration `soc += ((solar_power_w − V_bus·I_bus·0.4)/3600)·dt·0.5`, clamped to [10, 100] %. With the TWN-2 initialization (`solar_power_w = total_current_a = 0`) the SoC is exactly conserved. Thermal ODE `m·Cp·dT/dt = I²R + Q_exo − hA(T⁴ − T_space⁴)` (`Implementation Specification.md:64`): **not implemented (roadmap)** — cell temperatures are fixed at 21.6 °C. Panel-power and bus-load dynamics: **not modeled**.
+- EPS: battery SoC integration `soc += ((solar_power_w − V_bus·I_bus·0.4)/3600)·dt·0.5`, clamped to [10, 100] %. With the TWN-2 initialization (`solar_power_w = total_current_a = 0`) the SoC is exactly conserved. Thermal ODE `m·Cp·dT/dt = I²R + Q_exo − hA(T⁴ − T_space⁴)` (see `Implementation Specification.md:42`): **not implemented (roadmap)** — cell temperatures are fixed at 21.6 °C. Panel-power and bus-load dynamics: **not modeled**.
 
 For pilot, the TypeScript twin `src/web/src/sim/physicsEngine.ts` remains authoritative.
 This C++ library provides **reproducible single-process determinism** (gate G4 above) —

@@ -1014,8 +1014,9 @@ describe('W60 (ML-DATE-SPREAD) the evaluation caption must not present one model
    *     Computed {modelCatalog.ADCS?.evaluation?.computedAt} against the test split…
    *
    * — a single model's date, printed above all four rows. In the SHIPPED metadata
-   * that is false: POWER_EPS carries 2026-09-21 while ADCS, THERMAL and
-   * SENSOR_SOLAR carry 2026-09-05. One date above four rows asserts they were
+   * that is false: ADCS and SENSOR_SOLAR carry 2026-09-05, POWER_EPS carries
+   * 2026-09-21, and THERMAL carries 2026-10-08 — THREE distinct evaluation dates.
+   * One date above four rows asserts they were
    * evaluated together; the row order gives no hint which one differs, and the
    * per-row verification cell shows only a green tick plus a date for the rows
    * that have one.

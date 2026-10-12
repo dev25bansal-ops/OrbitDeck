@@ -12,8 +12,11 @@
  *                 state field (orbit/ADCS/EPS).
  *   G2 fault    : RW-2 friction ramped 0.011 -> 0.085 at the documented rate
  *                 (0.0015/s => 4934 steps @ dt = 0.01 s), then held ->
- *                 i_fault > 2.5 A (README threshold; measured ~2.97 A).
- *                 Other wheels stay < 0.5 A.
+ *                 i_fault pinned to the hand-derived steady state
+ *                 0.38 + (0.085010 - 0.011) * 35 = 2.970350 A (enforced
+ *                 2.5 < i < 3.5 plus a +-0.005 A pin), RW-2 temp pinned to
+ *                 23.5 + 0.074010 * 650 = 71.6065 C (enforced 70 < t <= 78
+ *                 plus a +-0.1 C pin). Other wheels stay < 0.5 A.
  *   G3 ground   : ground-track latitude stays within +/-90 deg for a full
  *                 orbit (95.2 min) — the FEAT-18 fix.
  *   G4 cxx-determ : two identical C++ runs produce identical output vectors
@@ -22,11 +25,17 @@
  *                 TypeScript parity; G6 is that gate.
  *   G5 facade     : reset returns state to nominals; telecommand contract;
  *                 fault-injection wheel-id guard.
- *   G6 ts-cpp     : FNV-1a of the same run against a golden vector captured
- *                 from physicsEngine.ts. RED unless that vector exists — see
- *                 the PARITY note printed at the end of this harness.
+ *   G6 ts-cpp     : FNV-1a of the same run against parity_golden.txt, which
+ *                 exists (committed) and holds the TypeScript vector — the
+ *                 C++ value differs, so the gate is RED by value MISMATCH
+ *                 when the golden path is passed. Without the path it
+ *                 hard-fails in a default build, or prints FORMALLY DESCOPED
+ *                 in a descope build (-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF).
+ *                 See the PARITY note printed at the end of this harness.
  *
- * Replicates the intent of tests/numerical/verify_twin_physics.py:
+ * Replicates the intent of the original numerical gate spec (the Python script
+ * tests/numerical/verify_twin_physics.py no longer exists in the repo; its
+ * acceptance criteria are the thresholds below):
  *   i_nom < 0.50 A, i_fault > 2.50 A (RW2 friction 0.011 -> 0.085)
  */
 
@@ -179,7 +188,9 @@ int main(int argc, char** argv) {
      * That is practical, so we ramp at the documented rate rather than
      * forcing mu directly to 0.085; once terminal mu is reached we stop
      * injecting and hold, then measure the steady-state fault current. */
-    std::printf("[G2] fault run: RW-2 friction ramp 0.011 -> 0.085 (gate: i_fault > 2.5 A)\n");
+    std::printf("[G2] fault run: RW-2 friction ramp 0.011 -> 0.085 "
+               "(gate: 2.5 < i_fault < 3.5, pinned 2.970350 +/- 0.005 A; "
+               "temp 70 < t <= 78, pinned 71.6065 +/- 0.1 C)\n");
     {
         orbitdeck_twin_engine_t* twin = orbitdeck_twin_init(520.0, 97.4, 0.01);
         CHECK(twin != nullptr);
@@ -217,20 +228,55 @@ int main(int argc, char** argv) {
             const orbitdeck_adcs_state_t* a = orbitdeck_twin_get_adcs(twin);
             CHECK(reached_step > 0);
             CHECK(a->rw_frictions[1] >= mu_terminal && a->rw_frictions[1] < 0.086);
-            /* Ramp-progress gate (K7-31): replaced the redundant `i_fault > 2.0`,
-             * which the stricter `> 2.5` below already subsumed. This one is a
-             * DIFFERENT claim: friction must actually climb at the documented
-             * 0.0015/s rate and reach terminal mu within the computed window --
-             * it fails if the ramp is skipped, jumped, or applied at the wrong rate. */
+            /* Ramp-progress gate (K7-31): replaced the redundant `i_fault > 2.0`
+             * check, which the stricter `> 2.5` range bound below this block
+             * already subsumed (and which the value pin further below tightens
+             * still more). This check is a DIFFERENT claim: friction must
+             * actually climb at the documented 0.0015/s rate and reach terminal
+             * mu within the computed window -- it fails if the ramp is skipped,
+             * jumped, or applied at the wrong rate, and it is the only gate on
+             * the RAMP itself. */
             CHECK(reached_step >= ramp_steps - 2 && reached_step <= ramp_steps + 2);
             CHECK(i_fault > 2.5);  // README-documented threshold (reachable: mapping 35.0 A/unit)
             CHECK(i_fault < 3.5);  // sanity: no runaway
             CHECK(others_ok);
             CHECK(finite);
+            /* Option A (2026-10-13): pin the documented steady-state value, not
+             * just a band. Hand-derived from orbitdeck_twin_model.cpp Step():
+             *   inject() adds rate*dt = 0.0015*0.01 = 1.5e-5 to mu[1] per
+             *   step, from mu0 = 0.011 (constructor nominal). After n
+             *   injections mu[1] = 0.011 + n*1.5e-5; the loop stops injecting
+             *   once the read value is >= 0.085, which first happens at
+             *   n = 4934 (4934*1.5e-5 = 0.074010):
+             *     0.011 + 0.074010 = 0.085010.  FP drift bound: the stored
+             *     1.5e-5 increment is off by at most ~8.7e-22 (half an ULP
+             *     at its magnitude, 2^-70), and each addition rounds within
+             *     ~7e-18 (half an ULP of the final ~0.085 sum);
+             *     worst-case accumulated over 4934 steps < 5e-14 in mu,
+             *     i.e. < 2e-12 A and < 3e-11 C in the mapped values -- at
+             *     least nine orders of magnitude below the 0.005 A / 0.1 C
+             *     tolerances below. The stop point is robust: at n = 4933
+             *     the value sits 1.5e-5 BELOW 0.085, so the loop cannot
+             *     stop early, and 1.5e-5 >> 5e-14, so it cannot overshoot.
+             *   RW-2 never leaves the >10 RPM branch in this run (no
+             *   telecommand; nominal speed 1800 RPM), so the friction maps
+             *   apply every step and the held i_fault is EXACTLY
+             *     0.38 + (0.085010 - 0.011)*35.0 = 0.38 + 0.074010*35.0
+             *     = 0.38 + 2.590350 = 2.970350 A, and the held temperature
+             *     23.5 + 0.074010*650.0 = 23.5 + 48.1065 = 71.6065 C.
+             *   (The once-measured 2.9704 A / ~71.6 C readout is these
+             *   hand-derived values rounded to 4 dp / 1 dp, not an
+             *   independent derivation.) The pre-existing range checks --
+             *   2.5 < i < 3.5 above and 70 < temp <= 78 between the pins
+             *   below -- stay in force; the two pins are a strict superset
+             *   of coverage. */
+            CHECK(std::fabs(i_fault - 2.970350) <= 0.005);
             CHECK(a->rw_temps[1] > 70.0 && a->rw_temps[1] <= 78.0);
+            CHECK(std::fabs(a->rw_temps[1] - 71.6065) <= 0.1);
             std::printf("  terminal mu %.6f at step %d (ramp %d, total %d); "
-                        "measured i_fault %.4f A (gate > 2.5, ramp-rate gate +-%d steps); "
-                        "RW-2 temp %.2f C\n",
+                        "measured i_fault %.4f A (pinned 2.970350 +/- 0.005; "
+                        "gate > 2.5, ramp-rate gate +-%d steps); "
+                        "RW-2 temp %.2f C (pinned 71.6065 +/- 0.1)\n",
                         a->rw_frictions[1], reached_step, ramp_steps, total_steps,
                         i_fault, ramp_steps, a->rw_temps[1]);
             orbitdeck_twin_destroy(twin);
@@ -411,8 +457,8 @@ int main(int argc, char** argv) {
 #else
             std::printf("  FAIL: no golden vector from the TypeScript twin.\n");
             std::printf("        JS/C++ bit-identity is UNPROVEN. This gate is RED on\n");
-            std::printf("        purpose. See the PARITY note below for what must be\n");
-            std::printf("        closed before a vector can be captured.\n");
+            std::printf("        purpose. See the PARITY note below for why the\n");
+            std::printf("        engines diverge and what closing G6 requires.\n");
             CHECK(false);
 #endif
         } else {
@@ -427,22 +473,36 @@ int main(int argc, char** argv) {
     /* ---- PARITY: why G6 is red by default ------------------------------- */
     std::printf("\nPARITY NOTE\n");
     std::printf("  The TypeScript twin (src/web/src/sim/physicsEngine.ts) and this\n");
-    std::printf("  compiled twin are NOT currently comparable step-for-step:\n");
-    std::printf("    1. cadence — the TS step is update(dtSeconds = 0.1), a caller-\n");
-    std::printf("       supplied 10 Hz tick; this engine is fixed 100 Hz (dt 0.01).\n");
-    std::printf("    2. noise  — TS advances a seeded noise cursor once per tick,\n");
-    std::printf("       keyed to the tick index; this engine has no such term.\n");
-    std::printf("    3. inputs — TS pulls live space-weather feeds and a spacecraft\n");
-    std::printf("       registry at runtime; this engine is closed and offline.\n");
-    std::printf("  A golden vector therefore cannot be captured honestly yet. Close\n");
-    std::printf("  the three gaps above (pin dt, stub feeds, align the noise term),\n");
-    std::printf("  capture one, and this gate goes green. Until then no document\n");
-    std::printf("  may claim the twins are numerically identical.\n");
-    std::printf("  OWNER DECISION REQUIRED: G6 is RED on purpose and verify_twin exits\n");
-    std::printf("  non-zero until parity_golden.txt exists. The only supported way to\n");
-    std::printf("  build green is -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF, which formally\n");
-    std::printf("  descopes the parity claim -- it is not a build convenience. Do not\n");
-    std::printf("  fabricate the vector and do not hand-tune a hash to force a MATCH.\n");
+    std::printf("  compiled twin are not step-identical, and G6 ENFORCES that\n");
+    std::printf("  instead of skipping it: parity_golden.txt exists (committed)\n");
+    std::printf("  and holds the TypeScript vector d9fc6b24cd4adac0 (generated by\n");
+    std::printf("  src/web/tests/unit/tsCppParity.test.ts), so the gate compares\n");
+    std::printf("  the C++ hash printed above against it and fails by VALUE\n");
+    std::printf("  MISMATCH. The pre-W59 blockers are closed for the parity\n");
+    std::printf("  scenario: dt is pinned to 0.01 on the TS side (PARITY_DT) and\n");
+    std::printf("  the live space-weather feeds are stubbed (enableLiveFeeds:\n");
+    std::printf("  false). What remains is pinned deliberately, not an oversight:\n");
+    std::printf("    1. recovery -- TS clearFault() runs a 10 s exponential tail\n");
+    std::printf("       (tau = 2.5 s) toward nominal after the spare switch;\n");
+    std::printf("       this engine snaps mu and the current in a single step.\n");
+    std::printf("    2. noise  -- TS adds a seeded +/-0.04 A band to RW-2 current;\n");
+    std::printf("       this engine maps friction to current deterministically.\n");
+    std::printf("  HASH CAVEAT: the C++ hash quoted in the README and the\n");
+    std::printf("  golden's header (24a84f74c1490bb3) was measured 2026-10-04,\n");
+    std::printf("  BEFORE the W64 model edit (nullptr telecommand guard, comment\n");
+    std::printf("  refresh, unused J2 constant removed). That diff does not touch\n");
+    std::printf("  the hashed scenario's formulas by inspection, but the hash has\n");
+    std::printf("  not been re-measured since: treat it as a 2026-10-04\n");
+    std::printf("  measurement and re-measure on a machine with the C++ toolchain\n");
+    std::printf("  before quoting it as current.\n");
+    std::printf("  OWNER DECISION REQUIRED: G6 is RED by value MISMATCH on purpose\n");
+    std::printf("  and verify_twin exits non-zero in every run that enforces it\n");
+    std::printf("  (the golden path is passed; ctest does this by default). The\n");
+    std::printf("  only supported green build is\n");
+    std::printf("  -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF, which formally descopes\n");
+    std::printf("  the parity claim -- it is not a build convenience. Do not\n");
+    std::printf("  fabricate the vector and do not hand-tune a hash to force a\n");
+    std::printf("  MATCH.\n");
     std::printf("\nverify_twin summary: %d assertions passed, %d failed\n",
                 g_checks - g_failures, g_failures);
     if (g_failures == 0) {

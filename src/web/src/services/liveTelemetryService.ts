@@ -231,6 +231,13 @@ class LiveTelemetryService {
   private opssatRowsCache: OpssatFrame[] = [];
   private opssatCacheOffset = 0;
   private opssatCacheTotal = 0;
+  // A-05b mirror for the OPS-SAT row cache: the wall-clock instant the last
+  // GOOD page landed. A failed refresh never re-stamps it, so after
+  // CACHED_VALUE_TTL_MS the frozen rows can be told apart from a live walk —
+  // see opssatCacheIsFresh(). (The Kp/X-ray pair above uses the same
+  // shape: value written and setAtMs stamped together, on the success path
+  // only.)
+  private opssatCacheSetAtMs = 0;
   // A-05c: single-flight latch for the OPS-SAT page fetch. See refreshOpssatCache.
   private opssatRefreshInFlight: Promise<void> | null = null;
   /** W59: outage latch — set on the first failed refresh, cleared on the next
@@ -263,6 +270,20 @@ class LiveTelemetryService {
   /** A-05b / NEW-LTS-1: the X-ray feed's own staleness gate — see kpCacheIsFresh(). */
   private xrayCacheIsFresh(): boolean {
     return this.cachedXraySetAtMs !== 0 && Date.now() - this.cachedXraySetAtMs < CACHED_VALUE_TTL_MS;
+  }
+
+  /**
+   * A-05b mirror for the OPS-SAT row cache — PUBLIC, because the OPS-SAT row
+   * cache (unlike Kp/X-ray) is still SERVED after a failed refresh: the rows
+   * are real corpus data and the documented degrade is to keep showing them
+   * (see liveTelemetryService.outage.test.ts), not to blank them to NODATA.
+   * The freshness verdict is therefore the consumer's responsibility, and the
+   * consumer (RealDataStreamingModal) is the only place that can say so.
+   * Same shape as kpCacheIsFresh(): stamped on a good page, 0 until then,
+   * `Date.now()` against the stamp, same CACHED_VALUE_TTL_MS.
+   */
+  public opssatCacheIsFresh(): boolean {
+    return this.opssatCacheSetAtMs !== 0 && Date.now() - this.opssatCacheSetAtMs < CACHED_VALUE_TTL_MS;
   }
 
   // Sync accessor for cached X-ray flux (Report 2: solar panel glow).
@@ -444,7 +465,17 @@ class LiveTelemetryService {
           // Never let an empty page destroy a good cache: the wedge below is
           // what made this terminal, and a transient empty page must not be
           // allowed to blank the stream either.
-          if (rows.length > 0) this.opssatRowsCache = rows;
+          if (rows.length > 0) {
+            this.opssatRowsCache = rows;
+            // A-05b mirror: stamp exactly where fresh data lands — the same
+            // condition that stamps cachedKpSetAtMs/cachedXraySetAtMs (value
+            // written and setAtMs written together, on the success path only).
+            // A failed refresh never reaches this line, so after an outage
+            // begins the stamp holds the last good page's instant until
+            // isOpssatCacheFresh() expires it. An empty page (rows.length 0)
+            // leaves both cache and stamp untouched.
+            this.opssatCacheSetAtMs = Date.now();
+          }
           // C-3 fix: advance offset by returned count, not by echoing the same
           // offset (was `offset || 0` → the same 200 rows forever).
           const nextOffset = reqOffset + returned;

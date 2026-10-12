@@ -50,6 +50,7 @@ vi.mock('../../services/liveTelemetryService', () => ({
     fetchFleetTles: feed.fetchFleetTles,
     getNextEsaTelemetryFrame: feed.getNextEsaTelemetryFrame,
     getNextEsaAdbFrame: feed.getNextEsaAdbFrame,
+    opssatCacheIsFresh: vi.fn().mockReturnValue(true), // FIFTH INPUT: default = fresh
   },
   probeDatasetPresence: feed.probeDatasetPresence,
 }));
