@@ -5,11 +5,14 @@
  */
 
 import { parse as parseYamlPackage } from 'yaml'; // WEB-B13: real dependency, was only reachable via undefined globalThis.jsyaml
-import { FDIRScenario, AARRecord, SpacecraftModel, InjectParams } from '../types/satellite';
+import { FDIRScenario, AARRecord, InjectParams } from '../types/satellite';
 import { SCENARIO_LIBRARY } from './scenarioLibrary';
 // A11 MINOR-8: the AAR score formula now lives in ONE pure scorer (scoring.ts).
 import { computeFdirScore } from './scoring';
 import { normalizeFaultType } from '@shared/faultNames';
+// W59-CAMP-1: fdir_phase is bounded by the scenario DSL's own phase vocabulary rather than a
+// second list here, so the campaign cannot accept a phase name the scenario schema rejects.
+import { SCHEMA_PHASES } from '@shared/scenarioSchema';
 import { normalizeInjectParams } from './faultRouting';
 
 /**
@@ -51,6 +54,26 @@ export interface Campaign {
   ground_stations: string[];
   aar_baseline: { expert_time_seconds: number; average_operator_time_seconds: number; basis?: string };
   scenarios: CampaignScenario[];
+}
+
+/**
+ * W59 (ISS-14): narrow the campaign's free-text `aar_baseline.basis` to the literal
+ * union `AARRecord.seniorBaselineComparison.basis` accepts.
+ *
+ * `basis` is OPTIONAL on the campaign document and typed `string` there, because a
+ * campaign is authored data — an unrecognised value is a document problem, not a
+ * crash. The AAR record's field is a closed union, so the two cannot be reconciled by
+ * the type system alone; this is the boundary.
+ *
+ * It returns `undefined` for anything it does not recognise, INCLUDING a missing
+ * value. That is the honest direction to fail: an unrecognised basis drops the
+ * qualifier and the renderer falls back to "basis not stated" — it never silently
+ * promotes an unknown basis to a measurement. Adding a new basis to the union means
+ * teaching THIS function about it, so a new claim cannot appear in the UI without
+ * someone deciding what it is called.
+ */
+function campaignBaselineBasis(basis: string | undefined): 'planning_estimate' | undefined {
+  return basis === 'planning_estimate' ? 'planning_estimate' : undefined;
 }
 
 // W24 FEAT-8: scenarios that could not be resolved are reported here instead of being
@@ -137,6 +160,29 @@ function parseAtToSeconds(at: unknown): number | null {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
+/**
+ * W59-CAMP-1: mission clock → seconds for a ground-station contact stamp, which may carry
+ * seconds ("T+00:02:30"). Mirrors components/mcc/timelineMath.ts's parseCampaignAt, which is
+ * the consumer that draws these stamps onto the timeline: it accepts (0, 60) minutes and
+ * seconds, so a stamp this function called valid but that function rendered as 0 — or one
+ * this function rejected while the canonical campaign ships it — would be a disagreement
+ * between the two readers of the same field. Returns null for anything unparseable, never 0,
+ * matching parseAtToSeconds.
+ */
+function parsePassAtToSeconds(at: unknown): number | null {
+  if (typeof at !== 'string') return null;
+  const m = at.match(CAMPAIGN_PASS_AT_PATTERN);
+  if (!m) return null;
+  const hours = parseInt(m[1], 10);
+  const minutes = parseInt(m[2], 10);
+  const seconds = m[3] === undefined ? 0 : parseInt(m[3], 10);
+  // 60 is EXCLUDED at both levels, so "T+01:60" cannot become an hour past its own boundary.
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || !Number.isFinite(seconds)) return null;
+  if (minutes >= SECONDS_PER_MINUTE || seconds >= SECONDS_PER_MINUTE) return null;
+  const total = hours * 3600 + minutes * SECONDS_PER_MINUTE + seconds;
+  return total >= 0 ? total : null;
+}
+
 // ── D-25: campaign DSL runtime validation ────────────────────────────────────
 // Hand-rolled required/type/finite subset in the same style as
 // scenarios/loader.ts::validateScenarioAgainstSchema — zod is not a src/web dependency.
@@ -164,6 +210,32 @@ const CAMPAIGN_PASS_REQUIRED = ['station', 'aos', 'los', 'max_elevation_deg'] as
 
 /** Mission clock offset: "T+HH:MM" (hours 1-4 digits, minutes exactly two). */
 const CAMPAIGN_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})$/;
+
+/**
+ * MISSION-PRECISION offset: "T+HH:MM" or "T+HH:MM:SS". A `pass.aos`/`pass.los` is a
+ * ground-station contact, so it has to say WHEN inside the minute the station is acquired —
+ * "T+00:02" cannot say, and src/campaigns/pslv-c59.yaml ships every pass with seconds
+ * ("T+00:02:30"). The consumer already reads it this way: components/mcc/timelineMath.ts's
+ * parseCampaignAt uses exactly this pattern.
+ *
+ * W59-CAMP-1: the per-scenario `at` deliberately keeps CAMPAIGN_AT_PATTERN (D-25's own
+ * `T+HH:MM` contract, which the shipped campaign and every existing test depend on), while
+ * the pass stamps use this wider one. Reusing the narrow pattern for the pass stamps is the
+ * bug this closes: it accepted only a subset of the stamps the canonical campaign file
+ * actually ships, and reported each one as "must be a T+HH:MM mission offset" — advice that
+ * was wrong, since "T+00:02:30" is precisely the correct form.
+ */
+const CAMPAIGN_PASS_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})(?::(\d{2}))?$/;
+
+const SECONDS_PER_MINUTE = 60;
+
+/**
+ * A ground station's elevation as seen from the spacecraft. Zero means the station is on the
+ * horizon (the instant of first contact) and 90 means it is directly overhead — so the open
+ * interval is (0, 90). src/campaigns/pslv-c59.yaml's ten passes span 36.9-71.4 degrees, well
+ * inside it.
+ */
+const MAX_PASS_ELEVATION_DEG = 90;
 
 /** Routes an error line back to the scenario entry that produced it. */
 const CAMPAIGN_ENTRY_ERROR_PATTERN = /^\/scenarios\/(\d+)(?:\/|:)/;
@@ -196,8 +268,89 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim() !== '';
 }
 
+/**
+ * Mission clock → wall-clock scale for the campaign scheduler.
+ *
+ * A 12 h campaign is compressed to ~120 s of demo runtime (1 h → 10 s); setting
+ * VITE_CAMPAIGN_REALTIME=true runs it at 1:1.
+ *
+ * W59: this was inlined as the same ternary in scheduleNext AND beginScenario. Two copies
+ * meant the scenario advance and the fault inject could be compressed by DIFFERENT factors,
+ * which shifts every inject relative to the scenario it belongs to — and inject timing is
+ * precisely what the FDIR exercise measures. One reader, one factor.
+ */
+function campaignTimeCompression(): number {
+  const env = (import.meta as unknown as { env?: Record<string, string> }).env;
+  return env?.VITE_CAMPAIGN_REALTIME === 'true' ? 1 : 0.0027; // 12h -> 120s
+}
+
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
+}
+
+/**
+ * W59 (ISS-21): accept a caller-supplied metric only when it is a REAL finite number,
+ * otherwise substitute `fallback` and say so on stderr.
+ *
+ * Why a substitution and not a rejection: completeCurrentScenario is the product's
+ * "operator clicked Complete" path. Refusing the whole AAR because one optional metric
+ * arrived non-finite would discard a run the operator actually performed; silently
+ * writing the bad value through would put NaN into a signed certificate. So the value is
+ * neutralised, the record keeps its existing `isSynthetic` provenance claim, and the
+ * substitution is loud — this repo's rule is "surfaced, never silent".
+ *
+ * `where`/`at` name the source so the log points at a specific scenario in a 10-entry
+ * campaign rather than at "some campaign metric".
+ */
+function finiteOrFallback(
+  value: number | undefined,
+  fallback: number,
+  where: string,
+  at: string,
+): number {
+  if (value === undefined || Number.isFinite(value)) return value ?? fallback;
+  console.error(
+    `[Campaign] ${at}: non-finite ${where} (${String(value)}) is not a usable metric — ` +
+      `substituting ${fallback}; the run's other metrics are unaffected`,
+  );
+  return fallback;
+}
+
+/**
+ * W59: the first step-completion `seconds` that is a real number, or null when there is
+ * none. Checklist order is preserved (FDIRChecklistPanel completes steps in order), so the
+ * first finite entry is the earliest measurement that can be trusted.
+ */
+function firstFiniteStepSeconds(completions?: CampaignStepCompletion[]): number | null {
+  for (const completion of completions ?? []) {
+    if (isFiniteNumber(completion.seconds)) return completion.seconds;
+  }
+  return null;
+}
+
+/**
+ * W59: sum the resolved scenario's step budgets, ignoring non-finite entries.
+ *
+ * A non-finite `timeLimitSeconds` is dropped rather than zeroed: treating "no usable
+ * budget" as "zero budget" would WIDEN the operator's allowance the wrong way for a
+ * failed step and NARROW it for a passing one, and either way it silently changes the
+ * Recovered/Mission-Impaired verdict. Dropping the unusable entry leaves the remaining
+ * budgets intact, which is the honest partial answer. Returns Infinity only when every
+ * declared budget is non-finite — the caller treats that as "no step budget" and falls
+ * back to the campaign's own limit.
+ */
+function sumFiniteStepBudgets(steps: FDIRScenario['steps']): number {
+  let total = 0;
+  for (const step of steps) {
+    if (isFiniteNumber(step.timeLimitSeconds)) total += step.timeLimitSeconds;
+    else {
+      console.warn(
+        `[Campaign] scenario step '${step.id}' carries a non-finite timeLimitSeconds ` +
+          `(${String(step.timeLimitSeconds)}) — excluded from the AAR step budget`,
+      );
+    }
+  }
+  return Number.isFinite(total) ? total + 30 : Number.POSITIVE_INFINITY;
 }
 
 function typeOfValue(v: unknown): string {
@@ -232,7 +385,28 @@ function checkNumber(
   }
 }
 
-function validateCampaignScenarioEntry(rawScenario: unknown, index: number, errors: string[]): void {
+/**
+ * W59-CAMP-1: the ground_stations ids this campaign declares, or null when the list is
+ * malformed (the document-level check reports that, and a station cross-check against a
+ * broken list would invent errors that are really about the list).
+ */
+function declaredStationIds(raw: Record<string, unknown>): ReadonlySet<string> | null {
+  const stations = raw['ground_stations'];
+  if (!Array.isArray(stations)) return null;
+  const ids = new Set<string>();
+  for (const station of stations) {
+    if (!isNonEmptyString(station)) return null;
+    ids.add(station);
+  }
+  return ids;
+}
+
+function validateCampaignScenarioEntry(
+  rawScenario: unknown,
+  index: number,
+  errors: string[],
+  stationIds: ReadonlySet<string> | null,
+): void {
   const path = `/scenarios/${index}`;
   if (!isPlainObject(rawScenario)) {
     errors.push(`${path}: campaign scenario must be a mapping, got ${typeOfValue(rawScenario)}`);
@@ -253,6 +427,21 @@ function validateCampaignScenarioEntry(rawScenario: unknown, index: number, erro
   }
   if (rawScenario['fdir_phase'] !== undefined && !isNonEmptyString(rawScenario['fdir_phase'])) {
     errors.push(`${path}/fdir_phase: must be a non-empty string`);
+  } else if (rawScenario['fdir_phase'] !== undefined) {
+    // W59-CAMP-1: fdir_phase is REQUIRED (CAMPAIGN_SCENARIO_REQUIRED) but was only ever
+    // checked for being a non-empty string, so "nonexistent-phase-xyz" compiled clean. It is
+    // the phase the campaign claims the operator is in, and the phases it can legitimately
+    // claim are the four the scenario DSL itself defines (SCHEMA_PHASES in
+    // shared/scenarioSchema.ts) — src/scenarios/library/04_PROP-VALVE-004.yaml ships detect /
+    // recover / verify, and psLV-c59.yaml ships all four. This is a vocabulary bound, NOT a
+    // library cross-check: whether the phase matches the particular resolved scenario is a
+    // modelling question the validator deliberately does not make, so an entry is never
+    // rejected for disagreeing with a checklist it may not resolve.
+    if (!SCHEMA_PHASES.includes(rawScenario['fdir_phase'] as never)) {
+      errors.push(
+        `${path}/fdir_phase: "${String(rawScenario['fdir_phase'])}" not in ${SCHEMA_PHASES.join('|')}`,
+      );
+    }
   }
   checkNumber(rawScenario['time_limit_s'], `${path}/time_limit_s`, errors, { positive: true });
 
@@ -284,12 +473,55 @@ function validateCampaignScenarioEntry(rawScenario: unknown, index: number, erro
       if (pass['station'] !== undefined && !isNonEmptyString(pass['station'])) {
         errors.push(`${path}/pass/station: must be a non-empty string`);
       }
-      for (const key of ['aos', 'los'] as const) {
-        if (pass[key] !== undefined && !isNonEmptyString(pass[key])) {
-          errors.push(`${path}/pass/${key}: must be a non-empty string`);
+      // W59-CAMP-1: a pass names a station this campaign declared. Nothing checked it, so
+      // `pass.station: "SVALBARD-77"` validated clean and the station id went straight onto
+      // the MCC timeline's GS lane (components/mcc/timelineMath.ts, `label: p.station`), where
+      // it renders as a real contact bar against a station this mission never listed.
+      if (stationIds && isNonEmptyString(pass['station']) && !stationIds.has(pass['station'])) {
+        errors.push(
+          `${path}/pass/station: "${pass['station']}" is not one of this campaign's ground_stations ` +
+            `(${Array.from(stationIds).join(', ')})`,
+        );
+      }
+      // W59-CAMP-1: AOS/LOS are both mission stamps and both D-25-REQUIRED once a pass exists,
+      // but neither was checked for being a stamp at all, and their ORDER was never read. An
+      // aos after its los is not a contact, it is a bar drawn backwards: timelineMath already
+      // defends itself by dropping the end (`endS: losS >= aosS ? losS : null`) and leaving an
+      // open-ended bar, so the defect is silent — an open-ended pass on the timeline is a real
+      // shape, not a visibly broken one.
+      const aosS = parsePassAtToSeconds(pass['aos']);
+      const losS = parsePassAtToSeconds(pass['los']);
+      for (const [key, seconds] of [
+        ['aos', aosS],
+        ['los', losS],
+      ] as const) {
+        if (pass[key] !== undefined && seconds === null) {
+          errors.push(
+            `${path}/pass/${key}: "${String(pass[key])}" must be a "T+HH:MM" or "T+HH:MM:SS" mission offset`,
+          );
         }
       }
-      checkNumber(pass['max_elevation_deg'], `${path}/pass/max_elevation_deg`, errors, { positive: false });
+      if (aosS !== null && losS !== null && losS < aosS) {
+        errors.push(`${path}/pass: los ("${String(pass['los'])}") must not precede aos ("${String(pass['aos'])}")`);
+      }
+      if (pass['max_elevation_deg'] !== undefined) {
+        checkNumber(pass['max_elevation_deg'], `${path}/pass/max_elevation_deg`, errors, {
+          positive: false,
+        });
+        // W59-CAMP-1: the negative half was already covered by checkNumber; this is the upper
+        // half. An elevation past the zenith is not a bad station, it is a number the MCC
+        // timeline prints verbatim ("maxEl 181°") and the ground-pass planner cannot resolve.
+        const elevation = pass['max_elevation_deg'];
+        if (
+          typeof elevation === 'number' &&
+          Number.isFinite(elevation) &&
+          elevation > MAX_PASS_ELEVATION_DEG
+        ) {
+          errors.push(
+            `${path}/pass/max_elevation_deg: must not exceed ${MAX_PASS_ELEVATION_DEG} degrees (the zenith), got ${elevation}`,
+          );
+        }
+      }
     }
   }
 
@@ -354,9 +586,10 @@ export function validateCampaignAgainstSchema(raw: unknown): string[] {
     // An empty scenario list stays VALID: the orchestrator completes it immediately, and a
     // zero-inject rehearsal campaign is a legitimate document.
     let previousAtSeconds: number | null = null;
+    const stationIds = declaredStationIds(raw);
     scenarios.forEach((entry, i) => {
       const errorCountBefore = errors.length;
-      validateCampaignScenarioEntry(entry, i, errors);
+      validateCampaignScenarioEntry(entry, i, errors, stationIds);
       if (errors.length > errorCountBefore) return;
       if (!isPlainObject(entry)) return;
       const atSeconds = parseAtToSeconds(entry['at']);
@@ -386,10 +619,29 @@ export interface CampaignDiagnostic {
 }
 
 /**
+ * W59: ring capacity for the campaign diagnostics list, matching loader.ts's
+ * LOADER_DIAGNOSTICS_CAP. The array is module-level, so it outlives every campaign; a
+ * host that re-parses a broken campaign on each catalog refresh (the mirror of the
+ * scenarioPackService path that capped loaderDiagnostics) grew it without bound. The
+ * console.error in inspectCampaign is NOT a substitute: nothing drains that either, and
+ * this array is the one a diagnostics panel or a test reads.
+ */
+export const CAMPAIGN_DIAGNOSTICS_CAP = 200;
+
+/**
  * Diagnostics for every campaign that failed D-25 validation — same "surfaced, never
  * silent" contract as loader.ts::loaderDiagnostics.
  */
 export const campaignDiagnostics: CampaignDiagnostic[] = [];
+
+/** Bounded append (drop-oldest) — the only writer of campaignDiagnostics. */
+function recordCampaignDiagnostics(source: string, errors: string[]): void {
+  if (!errors.length) return;
+  campaignDiagnostics.push({ source, errors });
+  if (campaignDiagnostics.length > CAMPAIGN_DIAGNOSTICS_CAP) {
+    campaignDiagnostics.splice(0, campaignDiagnostics.length - CAMPAIGN_DIAGNOSTICS_CAP);
+  }
+}
 
 /** Outcome of loadCampaign(): ok=false means nothing was loaded. */
 export interface CampaignLoadResult {
@@ -453,11 +705,6 @@ function inspectCampaign(raw: unknown, source: string): CampaignInspection {
     for (const line of entry.errors) console.error(`[Campaign] D-25 rejected scenario (${source}) ${line}`);
   }
   return { documentErrors: [], rejected, validScenarios, totalCount: rawScenarios.length };
-}
-
-function recordCampaignDiagnostics(source: string, errors: string[]): void {
-  if (!errors.length) return;
-  campaignDiagnostics.push({ source, errors });
 }
 
 export class CampaignOrchestrator {
@@ -630,46 +877,27 @@ export class CampaignOrchestrator {
   private scheduleNext(index: number) {
     if (!this.campaign || !this.progress) return;
     if (index >= this.campaign.scenarios.length) {
-      this.progress.isRunning = false;
-      this.finished = true; // W24 WEB-B12: marks resume() as a no-op after completion
-      this.scenarioDueAt = null;
-      this.scheduledScenarioIndex = null;
-      this.onCampaignComplete?.(this.progress);
-      console.log('[Campaign] Complete — AAR briefing ready');
+      this.finishCampaign();
       return;
     }
     const sc = this.campaign.scenarios[index];
     // D-25: loadCampaign() rejects a malformed `at` before anything is scheduled, so reaching
     // this guard means the campaign bypassed validation (a raw `progress.campaign` write).
     // Skip the entry with a recorded reason instead of the old silent `0` → T+0 inject.
+    //
+    // W59: the offset is resolved ONCE, for the entry AND its predecessor, and a single
+    // `skipUnschedulable` helper performs the skip. This used to be two near-identical
+    // 10-line blocks with the same reason string; the second one re-tested `atSeconds === null`
+    // (already known non-null at that point) to cover only `prevSeconds`. Two copies of a
+    // skip means two places for the `progress.skipped` shape and the console line to drift.
     const atSeconds = parseAtToSeconds(sc.at);
-    if (atSeconds === null) {
-      const reason = `invalid 'at' value "${String(sc.at)}" (D-25) — not scheduled`;
-      console.error(`[Campaign] ${reason} — skipping '${sc.title}'`);
-      this.progress.skipped.push({
-        scenarioId: sc.scenario_id || null,
-        title: sc.title,
-        reason,
-      });
-      this.scheduleNext(index + 1);
-      return;
-    }
     const prevSeconds = index === 0 ? 0 : parseAtToSeconds(this.campaign.scenarios[index - 1].at);
     if (atSeconds === null || prevSeconds === null) {
-      const reason = `invalid 'at' value "${String(sc.at)}" (D-25) — not scheduled`;
-      console.error(`[Campaign] ${reason} — skipping '${sc.title}'`);
-      this.progress.skipped.push({
-        scenarioId: sc.scenario_id || null,
-        title: sc.title,
-        reason,
-      });
-      this.scheduleNext(index + 1);
+      this.skipUnschedulable(sc, index, prevSeconds);
       return;
     }
     const delayMs = (atSeconds - prevSeconds) * 1000;
-    // For demo, compress 12h campaign into 12*10s = 120s (1h → 10s) unless VITE_CAMPAIGN_REALTIME=true
-    const compress = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_CAMPAIGN_REALTIME === 'true' ? 1 : 0.0027; // 12h → 120s
-    const compressedDelay = Math.max(3000, delayMs * compress);
+    const compressedDelay = Math.max(3000, delayMs * campaignTimeCompression());
 
     // BUG-06: scheduleNext is reachable while the campaign is PAUSED —
     // completeCurrentScenario() can be called during a pause (its UI button is not
@@ -694,6 +922,45 @@ export class CampaignOrchestrator {
       this.scheduledScenarioIndex = null;
       this.runScenario(this.campaign!.scenarios[index], index);
     }, compressedDelay);
+  }
+
+  /**
+   * W59: terminal state for a campaign whose last index has been scheduled past. Extracted
+   * from scheduleNext so the "what marks a campaign finished" contract lives in one place:
+   * `finished` is what makes resume() a no-op after completion (W24 WEB-B12), and the wake
+   * pair must be cleared or a later pause/resume finds a dueAt in the past.
+   */
+  private finishCampaign(): void {
+    if (!this.progress) return;
+    this.progress.isRunning = false;
+    this.finished = true; // W24 WEB-B12: marks resume() as a no-op after completion
+    this.scenarioDueAt = null;
+    this.scheduledScenarioIndex = null;
+    this.onCampaignComplete?.(this.progress);
+    console.log('[Campaign] Complete — AAR briefing ready');
+  }
+
+  /**
+   * W59: the ONE way an entry is dropped for an unusable mission offset. `prevSeconds` is
+   * passed in because a malformed PREVIOUS entry is as fatal to this one as a malformed
+   * current one, and the two used to be two copies of this block with the same message.
+   * Recorded in progress.skipped (never silent) and hands over to the next index so the
+   * timer chain survives.
+   */
+  private skipUnschedulable(sc: CampaignScenario, index: number, prevSeconds: number | null): void {
+    if (!this.progress) return;
+    const which = prevSeconds === null && parseAtToSeconds(sc.at) !== null ? 'the preceding entry' : 'this entry';
+    const reason =
+      `invalid 'at' offset: this scenario declares "${String(sc.at)}" and the preceding entry ` +
+      `resolves to ${prevSeconds === null ? 'no offset' : `${prevSeconds} s`} (D-25) — ` +
+      `not scheduled, because the gap to ${which} cannot be computed`;
+    console.error(`[Campaign] ${reason} — skipping '${sc.title}'`);
+    this.progress.skipped.push({
+      scenarioId: sc.scenario_id || null,
+      title: sc.title,
+      reason,
+    });
+    this.scheduleNext(index + 1);
   }
 
   private runScenario(sc: CampaignScenario, index: number) {
@@ -754,7 +1021,7 @@ export class CampaignOrchestrator {
     // Schedule fault injection after onset_s (also compressed).
     // W24 FEAT-7: keep the handle + wake time so pause() cancels the injection and
     // resume() re-arms only the remaining delay.
-    const compress = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_CAMPAIGN_REALTIME === 'true' ? 1 : 0.0027;
+    const compress = campaignTimeCompression();
     // BUG-06 residual: a re-begin must never orphan a live inject handle. Pre-fix this
     // assignment overwrote injectTimer without clearing it, so any path reaching
     // beginScenario with an inject already pending (e.g. the resume-path duplicate
@@ -794,7 +1061,37 @@ export class CampaignOrchestrator {
     if (!this.campaign || !this.progress || !this.progress.currentScenario || this.progress.scenarioStartAt === null) return null;
     const sc = this.progress.currentScenario;
     const durationSeconds = (Date.now() - this.progress.scenarioStartAt) / 1000;
-    const baseline = this.campaign.aar_baseline;
+    // W59: `baseline` moved into buildAAR with the rest of the record construction — it is
+    // read in exactly one place now, so there is no second handle on campaign state here.
+
+    // W59 (ISS-21): coerce the caller-supplied run metrics ONCE, here, at the boundary.
+    // Every downstream consumer is arithmetic (`elapsed * 0.3`, `rejected * 4`,
+    // `100 - penalty`), and arithmetic on a non-finite input does not error — it
+    // produces a number that is merely wrong. Observed before this guard:
+    //   completeCurrentScenario({ elapsedSeconds: NaN, alarmsRaised: NaN })
+    //     -> reactionTimeSeconds  NaN
+    //     -> subsystemIntegrityPcts  { adcs: NaN, eps: NaN, thermal: NaN, comms: NaN }
+    // NaN is the one value that survives every downstream comparison (including the
+    // `durationSeconds <= effectiveTimeLimitS` verdict, which a NaN duration makes
+    // silently false) and then renders as "NaN" in the AAR panel. It is also a
+    // coordinate in the certificate hash, and buildCertificateHashInput THROWS on a
+    // non-finite field by deliberate fail-closed design
+    // (src/shared/aarCanonicalization.ts) — so one bad metric made the whole
+    // after-action record un-signable. Before the fix, integrity was NaN on EVERY
+    // subsystem while `status` could still read 'Recovered': the record simultaneously
+    // claimed a healthy recovery and carried no health numbers at all.
+    //
+    // The direction of the fix is "measure, degrade, say so" — never "throw": the
+    // operator pressed a button mid-run and the run's AAR must still be produced. A
+    // non-finite caller value falls back to the SAME neutral default the no-real-data
+    // branch uses for that field, the record's `isSynthetic` claim is already carried
+    // on it, and the substitution is reported on stderr rather than swallowed.
+    const caller = {
+      elapsedSeconds: finiteOrFallback(opts.elapsedSeconds, durationSeconds, 'elapsedSeconds', sc.at),
+      rejectedCommands: finiteOrFallback(opts.rejectedCommands, 0, 'rejectedCommands', sc.at),
+      alarmsRaised: finiteOrFallback(opts.alarmsRaised, 0, 'alarmsRaised', sc.at),
+      hesitationCount: finiteOrFallback(opts.hesitationCount, 0, 'hesitationCount', sc.at),
+    };
 
     const stepCompletions = opts.stepCompletions;
     const hasRealData =
@@ -803,85 +1100,7 @@ export class CampaignOrchestrator {
       opts.rejectedCommands !== undefined ||
       opts.alarmsRaised !== undefined;
 
-    let stepsCompleted: number;
-    let totalSteps: number;
-    let reactionTimeSeconds: number;
-    let subsystemIntegrityPcts: AARRecord['subsystemIntegrityPcts'];
-
-    if (hasRealData) {
-      // W24 FEAT-6: derive every metric from the actual run.
-      stepsCompleted = stepCompletions?.length ?? 0;
-      totalSteps = this.resolveLibraryScenario(sc)?.steps.length ?? stepsCompleted;
-      // Reaction time = real detect-phase duration, i.e. when the FIRST (detect) step completed.
-      reactionTimeSeconds = stepCompletions?.[0]?.seconds ?? opts.elapsedSeconds ?? durationSeconds * 0.3;
-      // Deterministic integrity model: start at 100 and subtract a documented penalty per
-      // rejected uplink (4 pts), missed step (6 pts) and raised alarm (2 pts), clamped to
-      // [0, 100]. The value is uniform across subsystems — per-subsystem telemetry stays in
-      // the twin (useSatelliteState) and is out of scope for the campaign AAR.
-      const missedSteps = Math.max(0, totalSteps - stepsCompleted);
-      const penalty = (opts.rejectedCommands ?? 0) * 4 + missedSteps * 6 + (opts.alarmsRaised ?? 0) * 2;
-      const integrity = Math.max(0, Math.min(100, 100 - penalty));
-      subsystemIntegrityPcts = { adcs: integrity, eps: integrity, thermal: integrity, comms: integrity };
-    } else {
-      // DEMO-ONLY FALLBACK (W24 FEAT-6): synthetic placeholder metrics for runs with no
-      // interactive FDIR checklist data. These are NOT measured values — never present
-      // them as real operator performance; they only keep demo campaigns rendering.
-      stepsCompleted = 3;
-      totalSteps = 3;
-      reactionTimeSeconds = durationSeconds * 0.3;
-      subsystemIntegrityPcts = { adcs: 96, eps: 94, thermal: 98, comms: 100 };
-    }
-
-    // A11 MINOR-7: the "Recovered" verdict must not contradict the checklist's own
-    // budget. The campaign's time_limit_s is a shorthand (e.g. 30 s for SCN-PROP-04)
-    // while the resolved library scenario's steps can declare a much larger total
-    // (45+60+40 = 145 s). An operator who stays inside EVERY step's declared limit
-    // would still be marked "Mission Impaired" by the campaign line alone. The
-    // effective limit is therefore max(campaign time_limit_s, sum of resolved step
-    // time_limit_s + 30 s slack); when the scenario id does not resolve, only the
-    // campaign limit applies (no step budget exists to widen it).
-    const resolvedScenario = this.resolveLibraryScenario(sc);
-    const stepBudgetS = resolvedScenario
-      ? resolvedScenario.steps.reduce((sum, st) => sum + (st.timeLimitSeconds ?? 0), 0) + 30
-      : 0;
-    const effectiveTimeLimitS = Math.max(sc.time_limit_s, stepBudgetS);
-
-    const aar: AARRecord = {
-      // K2-10: AARRecord.scenarioId is a non-null `string`, but this path is reachable from a
-      // campaign entry whose scenario_id was missing or empty (FEAT-8 fallback run) — the
-      // bare write used to put `undefined`/`''` into that field. `||` matches runScenario's
-      // own `!sc.scenario_id` falsy check, so any entry that took the fallback records the
-      // collision-safe UNRESOLVED sentinel here instead.
-      scenarioId: sc.scenario_id || unresolvedAarScenarioId(sc.at),
-      scenarioTitle: sc.title,
-      startTime: this.progress.scenarioStartAt,
-      endTime: Date.now(),
-      durationSeconds,
-      status: durationSeconds <= effectiveTimeLimitS ? 'Recovered' : 'Mission Impaired',
-      // A11 MINOR-8: 'campaign' scoring model (time vs expert baseline + 5 pts per
-      // hesitation) — formula canonical in scenarios/scoring.ts.
-      score: computeFdirScore('campaign', {
-        elapsedSeconds: durationSeconds,
-        expertSeconds: baseline.expert_time_seconds,
-        hesitationCount: opts.hesitationCount ?? 0,
-      }),
-      reactionTimeSeconds,
-      stepsCompleted,
-      totalSteps,
-      hesitationCount: opts.hesitationCount || 0,
-      mistakes: opts.mistakes || [],
-      seniorBaselineComparison: {
-        expertTimeSeconds: baseline.expert_time_seconds,
-        averageOperatorTimeSeconds: baseline.average_operator_time_seconds,
-        userTimeSeconds: durationSeconds,
-      },
-      // Still a proxy (10 logs/s) — real per-run log counts live in the ring buffer, which
-      // the campaign orchestrator has no access to (see useSatelliteState AAR builder).
-      telemetryLogCount: Math.floor(durationSeconds * 10),
-      subsystemIntegrityPcts,
-      // ARCH-03: explicitly flag when AAR metrics are from the demo fallback
-      isSynthetic: !hasRealData,
-    };
+    const aar = this.buildAAR(sc, durationSeconds, { caller, stepCompletions, hasRealData }, opts.mistakes ?? []);
     this.progress.completed.push({ scenario: sc, aar });
     this.onAAR?.(aar);
     // BUG-06: the completed scenario's pending fault inject must not survive into the
@@ -901,6 +1120,149 @@ export class CampaignOrchestrator {
     return aar;
   }
 
+/**
+   * W59: build the AAR record for a completed run. Split out of completeCurrentScenario,
+   * which was ~150 lines carrying four concerns (input coercion, metric derivation, the
+   * verdict budget, and the record literal); the coercion now happens once at the
+   * completeCurrentScenario boundary and the rest is here, so the record's shape is
+   * readable in one place.
+   *
+   * The `caller` metrics are ALREADY finite (see finiteOrFallback); `hasRealData` decides
+   * whether the numbers are measured or the documented demo fallback.
+   */
+  private buildAAR(
+    sc: CampaignScenario,
+    durationSeconds: number,
+    metrics: {
+      caller: {
+        elapsedSeconds: number;
+        rejectedCommands: number;
+        alarmsRaised: number;
+        hesitationCount: number;
+      };
+      stepCompletions?: CampaignStepCompletion[];
+      hasRealData: boolean;
+    },
+    mistakes: string[],
+  ): AARRecord {
+    const baseline = this.campaign!.aar_baseline;
+    const { caller, stepCompletions, hasRealData } = metrics;
+
+    let stepsCompleted: number;
+    let totalSteps: number;
+    let reactionTimeSeconds: number;
+    let subsystemIntegrityPcts: AARRecord['subsystemIntegrityPcts'];
+
+    if (hasRealData) {
+      // W24 FEAT-6: derive every metric from the actual run.
+      stepsCompleted = stepCompletions?.length ?? 0;
+      totalSteps = this.resolveLibraryScenario(sc)?.steps.length ?? stepsCompleted;
+      // Reaction time = real detect-phase duration, i.e. when the FIRST (detect) step completed.
+      // W59: read the first FINITE `seconds` in checklist order rather than stepCompletions[0]
+      // - a panel whose first step reported an unset clock would otherwise poison the reaction
+      // time while the remaining steps were perfectly good measurements. Only LEADING
+      // non-finite entries are skipped; stepsCompleted still counts every completion.
+      reactionTimeSeconds = firstFiniteStepSeconds(stepCompletions) ?? caller.elapsedSeconds ?? durationSeconds * 0.3;
+      // Deterministic integrity model: start at 100 and subtract a documented penalty per
+      // rejected uplink (4 pts), missed step (6 pts) and raised alarm (2 pts), clamped to
+      // [0, 100]. The value is uniform across subsystems - per-subsystem telemetry stays in
+      // the twin (useSatelliteState) and is out of scope for the campaign AAR.
+      const missedSteps = Math.max(0, totalSteps - stepsCompleted);
+      const penalty = caller.rejectedCommands * 4 + missedSteps * 6 + caller.alarmsRaised * 2;
+      // caller.* is already finite and missedSteps is a clamped integer, so penalty cannot be
+      // non-finite here. The guard is the fail-closed backstop that stops a future edit from
+      // putting an unvalidated number back into this expression: an integrity of NaN is
+      // indistinguishable from "no integrity data" at every render site.
+      const integrity = Number.isFinite(penalty)
+        ? Math.max(0, Math.min(100, 100 - penalty))
+        : 0;
+      subsystemIntegrityPcts = { adcs: integrity, eps: integrity, thermal: integrity, comms: integrity };
+    } else {
+      // DEMO-ONLY FALLBACK (W24 FEAT-6): synthetic placeholder metrics for runs with no
+      // interactive FDIR checklist data. These are NOT measured values - never present them
+      // as real operator performance; they only keep demo campaigns rendering.
+      stepsCompleted = 3;
+      totalSteps = 3;
+      reactionTimeSeconds = durationSeconds * 0.3;
+      subsystemIntegrityPcts = { adcs: 96, eps: 94, thermal: 98, comms: 100 };
+    }
+
+    // A11 MINOR-7: the "Recovered" verdict must not contradict the checklist's own budget.
+    // The campaign's time_limit_s is a shorthand (e.g. 30 s for SCN-PROP-04) while the
+    // resolved library scenario's steps can declare a much larger total (45+60+40 = 145 s).
+    // An operator who stays inside EVERY step's declared limit would still be marked
+    // "Mission Impaired" by the campaign line alone. The effective limit is therefore
+    // max(campaign time_limit_s, sum of resolved step time_limit_s + 30 s slack); when the
+    // scenario id does not resolve, only the campaign limit applies.
+    //
+    // W59: `st.timeLimitSeconds ?? 0` only defends against undefined. The loader now rejects a
+    // non-finite time_limit_s at compile time, but the library is INJECTABLE - an embedder (or
+    // a hand-built FDIRScenario in a test) can supply NaN or Infinity - and a single NaN
+    // poisons the whole reduce: stepBudgetS is NaN, Math.max(time_limit_s, NaN) is NaN, and
+    // `durationSeconds <= NaN` is false, so EVERY completed scenario is stamped
+    // 'Mission Impaired' with no stated reason.
+    const resolvedScenario = this.resolveLibraryScenario(sc);
+    const stepBudgetS = resolvedScenario ? sumFiniteStepBudgets(resolvedScenario.steps) : 0;
+    const effectiveTimeLimitS = Number.isFinite(stepBudgetS)
+      ? Math.max(sc.time_limit_s, stepBudgetS)
+      : sc.time_limit_s;
+
+    // W59: expert_time_seconds is campaign-authored data. It reaches the validator through
+    // validateCampaignAgainstSchema when a campaign is loaded normally, but an embedder that
+    // installs a campaign another way can carry NaN - and computeFdirScore would return NaN, a
+    // score that compares false against every threshold and still renders. Guarded at the same
+    // boundary as the caller metrics.
+    const expertTimeSeconds = finiteOrFallback(
+      baseline.expert_time_seconds,
+      0,
+      'expert_time_seconds',
+      sc.at,
+    );
+
+    return {
+      // K2-10: AARRecord.scenarioId is a non-null `string`, but this path is reachable from a
+      // campaign entry whose scenario_id was missing or empty (FEAT-8 fallback run) - the
+      // bare write used to put `undefined`/`''` into that field. `||` matches runScenario's
+      // own `!sc.scenario_id` falsy check, so any entry that took the fallback records the
+      // collision-safe UNRESOLVED sentinel here instead.
+      scenarioId: sc.scenario_id || unresolvedAarScenarioId(sc.at),
+      scenarioTitle: sc.title,
+      startTime: this.progress!.scenarioStartAt!,
+      endTime: Date.now(),
+      durationSeconds,
+      status: durationSeconds <= effectiveTimeLimitS ? 'Recovered' : 'Mission Impaired',
+      // A11 MINOR-8: 'campaign' scoring model (time vs expert baseline + 5 pts per
+      // hesitation) - formula canonical in scenarios/scoring.ts.
+      score: computeFdirScore('campaign', {
+        elapsedSeconds: durationSeconds,
+        expertSeconds: expertTimeSeconds,
+        hesitationCount: caller.hesitationCount,
+      }),
+      reactionTimeSeconds,
+      stepsCompleted,
+      totalSteps,
+      hesitationCount: caller.hesitationCount,
+      mistakes,
+      seniorBaselineComparison: {
+        expertTimeSeconds,
+        averageOperatorTimeSeconds: baseline.average_operator_time_seconds,
+        userTimeSeconds: durationSeconds,
+        // W59 (ISS-14): the campaign's own `aar_baseline.basis` rides into the record. It was
+        // parsed and carried on the campaign type but then dropped on the floor here, which is
+        // why the baseline rendered as an unnamed standard even though the YAML that defines it
+        // says `planning_estimate` three fields above. Narrowed from the campaign's
+        // `string | undefined` to the record's literal union by campaignBaselineBasis() - an
+        // unrecognised or missing basis must fall through to "unknown", never to a measurement.
+        basis: campaignBaselineBasis(baseline.basis),
+      },
+      // Still a proxy (10 logs/s) - real per-run log counts live in the ring buffer, which the
+      // campaign orchestrator has no access to (see useSatelliteState AAR builder).
+      telemetryLogCount: Number.isFinite(durationSeconds) ? Math.floor(durationSeconds * 10) : 0,
+      subsystemIntegrityPcts,
+      // ARCH-03: explicitly flag when AAR metrics are from the demo fallback
+      isSynthetic: !hasRealData,
+    };
+  }
   private resolveLibraryScenario(sc: CampaignScenario): FDIRScenario | undefined {
     return sc.scenario_id ? this.scenarioLibrary.find((s) => s.id === sc.scenario_id) : undefined;
   }

@@ -23,6 +23,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { AlarmItem } from '../../types/satellite';
 import { MasterAlarmPanel } from './MasterAlarmPanel';
 
@@ -277,6 +278,39 @@ describe('alarm list rows', () => {
     expect(rows[2]!.textContent).toContain('CAUT');
     expect(rows[2]!.textContent).toContain('T+00:00:00');
     expect(rows[2]!.textContent).toContain('[adcs]'); // `uppercase` is CSS-only
+  });
+
+  it('carries the real T+ stamp on the FIRST committed frame when alarms exist at mount', () => {
+    // REGRESSION (W59 epoch refactor). The sticky epoch moved from a synchronous
+    // render-time fold to `useState(null)` + a passive `useEffect` keyed on
+    // [alarms]. A passive effect runs AFTER paint, so the first committed frame
+    // rendered with epochMs === null and every row printed "—" for one frame
+    // before the stamp appeared. This folder's discipline is "never render the
+    // wrong T+", so a seeded board must show its real stamp on frame 1.
+    //
+    // METHOD. A plain `render()` assertion cannot see the first frame: RTL wraps
+    // it in `act()`, which flushes the passive epoch effect before the test runs,
+    // so the board always reads converged here (see the T+ case above). The
+    // first committed frame, effects excluded, is exactly what SSR renders —
+    // `renderToStaticMarkup` runs the render body only, the same technique
+    // StripChart.test.tsx uses. The seeded list IS visible during that render:
+    // useTwinSlice seeds its cache through a lazy useState initializer and
+    // useSyncExternalStore reads it synchronously on the server path, so the
+    // board the operator sees at mount is the board this string is built from.
+    // Red-on-revert: with `useState(null)` the initializer hands back null, so
+    // frame 1 renders "—" and `toContain('T+00:00:00')` fails; with the lazy
+    // `missionEpochFor(alarms, null)` initializer frame 1 already carries it.
+    seed([
+      alarm({ id: 'OLD', timestamp: BASE, severity: 'warning', subsystem: 'adcs', title: 'RW warm' }),
+      alarm({ id: 'NEW', timestamp: BASE + 3_600_000, severity: 'emergency', subsystem: 'propulsion', title: 'Tank overpressure' }),
+    ]);
+    const markup = renderToStaticMarkup(<MasterAlarmPanel />);
+    // Both rows are stamped on frame 1 — the newest against the first alarm,
+    // the anchor alarm at T+0.
+    expect(markup).toContain('T+00:00:00');
+    expect(markup).toContain('T+01:00:00');
+    // And the honest no-epoch face ("—") does NOT appear anywhere on frame 1.
+    expect(markup).not.toContain('—');
   });
 
   it('an acknowledged row drops its ACK button for a static ACK marker', () => {

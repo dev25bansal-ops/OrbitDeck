@@ -44,6 +44,40 @@ const CHANNELS: Array<{ key: string; label: string; color: string }> = [
   { key: 'socPct', label: 'SoC (%)', color: '#ffc658' },
 ];
 
+/**
+ * W59 (THEATER-3): the CONSEQUENCE of a failed verification, chosen from WHY it failed.
+ *
+ * The reason string was already branch-aware (W59/JOURNAL-1 taught this panel to
+ * distinguish `gateway-key-unavailable` from `bad-signature`), but the sentence wrapped
+ * around it was not — every `ok: false` verdict was reported as "this recording is
+ * incomplete or has been altered. Do not use as evidence."
+ *
+ * That is wrong for two of the reasons, and wrong in the worst possible direction. When
+ * the gateway's JWKS cannot be fetched and the journal carries a signature,
+ * `verifyJournalChain` recomputes the chain, CONFIRMS the head matches, and then fails
+ * closed on the signature it cannot check (`gateway-key-unavailable`, per K6-04). Nothing
+ * was altered. Yet the panel told the operator this recording had been altered.
+ *
+ * The shared verifier's own comment names this as the one thing it exists to prevent:
+ * "a signature we could not check is NOT a tampered chain. Falling through to the default
+ * accused an intact journal of having been altered". So the accusation is confined to the
+ * reasons where an intact chain has actually been ruled out (`tampered`, `bad-signature`,
+ * `malformed`, `unsigned-head`), and the two "cannot verify HERE" reasons get a
+ * consequence that is equally strict — do not use as evidence — without the libel.
+ *
+ * Both arms refuse the session for evidence use. Only the claim about what happened to
+ * the recording differs, and it is now one the verification actually supports.
+ */
+const UNCHECKABLE_REASONS: ReadonlySet<string> = new Set([
+  'gateway-key-unavailable',
+  'webcrypto-unavailable',
+]);
+
+const verdictConsequence = (reason: string | null): string =>
+  reason && UNCHECKABLE_REASONS.has(reason)
+    ? 'the signature could not be checked in this browser context, so the recording is unverified — do not use as evidence.'
+    : 'this recording is incomplete or has been altered. Do not use as evidence.';
+
 interface TheaterProps {
   onClose: () => void;
   /** Room id to load (defaults to the room input below). */
@@ -55,6 +89,11 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
   const [journal, setJournal] = React.useState<RoomJournal | null>(null);
   const [chainOk, setChainOk] = React.useState<boolean | null>(null);
   const [chainReason, setChainReason] = React.useState<string | null>(null);
+  // W59 (THEATER-3): the RAW verifier reason, kept beside the operator-facing `chainReason`
+  // prose. The consequence sentence is chosen from THIS, not from the prose, because the
+  // prose is a sentence fragment and the verdict classes are a small closed set of machine
+  // strings — matching on prose would make the two branch in different places forever.
+  const [chainReasonCode, setChainReasonCode] = React.useState<string | null>(null);
   // JOURNAL-1: the gateway's public key could not be fetched, so the signature
   // was NOT checked. Distinct from "signature invalid" — the badge must never
   // read as a pass in this state.
@@ -71,6 +110,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
     setJournal(null);
     setChainOk(null);
     setChainReason(null);
+    setChainReasonCode(null);
     setGatewayKeyMissing(false);
     setPlaying(false);
     try {
@@ -103,6 +143,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
         : await verifyJournalChain(data);
       if (!publicKey) setGatewayKeyMissing(true);
       setChainOk(verdict.ok);
+      setChainReasonCode(verdict.ok ? null : verdict.reason ?? null);
       if (!verdict.ok && verdict.reason) {
         setChainReason(
           verdict.reason === 'webcrypto-unavailable'
@@ -188,6 +229,16 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
           <input
             value={roomId}
             onChange={(e) => setRoomId(e.target.value)}
+            // W59 (A11Y-3): the room-id field carried ONLY a `placeholder`. A placeholder is
+            // not an accessible name: it is not in the accessibility tree as a name, and a
+            // screen reader announces this field as "edit text, blank" — with the one string
+            // that WOULD have told an operator what to type hidden from the accessibility
+            // tree entirely. This field is the ONLY way to open a recorded session (the
+            // LOAD JOURNAL button stays disabled until it is non-empty), so an unnamed field
+            // here means an unopenable evidence artifact for a screen-reader or voice-control
+            // operator. `aria-label` names it permanently; the placeholder is kept because it
+            // is still the better instruction text and labelling does not require removing it.
+            aria-label="Room ID to load a recorded session journal for"
             placeholder="room id (e.g. room-demo-1)"
             style={{ flex: '1 1 220px', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(128,128,128,.4)' }}
           />
@@ -202,8 +253,10 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
 
         {journal && chainOk === false && (
           <p style={{ margin: 0, color: '#b91c1c', fontSize: 13, fontWeight: 600 }} role="alert">
-            ⚠ Journal chain verification FAILED ({chainReason ?? 'the sealed chain does not match the published head'})
-            — this recording is incomplete or has been altered. Do not use as evidence.
+            {/* W59 (THEATER-3): the consequence sentence is chosen from the reason, so a
+                session that could not be CHECKED is not reported as one that was
+                ALTERED. See `verdictConsequence`. */}
+            ⚠ Journal chain verification FAILED ({chainReason ?? 'the sealed chain does not match the published head'}) — {verdictConsequence(chainReasonCode)}
           </p>
         )}
 

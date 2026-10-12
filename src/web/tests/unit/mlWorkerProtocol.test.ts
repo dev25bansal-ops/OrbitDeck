@@ -3,7 +3,7 @@
  * Covers MAX_FEATURES, resolveLabelDomain, isAnomalyFromLabel,
  * and WorkerCallBookkeeper (begin/handleResponse/failAll/timeout/pendingCount).
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
   MAX_FEATURES,
   REAL_FEATURE_COUNT,

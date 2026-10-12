@@ -40,11 +40,24 @@ describe('Scenario YAML compiler (H-2)', () => {
     const doc = parseDocument('title: only-title\n');
     expect(doc.errors).toHaveLength(0);
     const data = doc.toJSON() as Record<string, unknown> | null;
-    if (data && typeof data === 'object') {
-      const missing = ['scenario_id', 'subsystem', 'difficulty', 'fdir_checklist', 'acceptance_criteria']
-        .filter((key) => !(key in data));
-      expect(missing).toContain('scenario_id');
-      expect(missing).toContain('fdir_checklist');
-    }
+    // No conditional guard here. The original wrapped these assertions in
+    // `if (data && typeof data === 'object')`, and a false branch skips
+    // EVERY assertion in the test — it reports GREEN while proving nothing
+    // (verified: forcing the branch false left this file 2/2 passing).
+    expect(data).toBeTruthy();
+    const parsed = data as Record<string, unknown>;
+    const missing = ['scenario_id', 'subsystem', 'difficulty', 'fdir_checklist', 'acceptance_criteria']
+      .filter((key) => !(key in parsed));
+    expect(missing).toContain('scenario_id');
+    expect(missing).toContain('fdir_checklist');
+    // Pin the FULL missing set, so a guard cannot silently shrink the list
+    // and quietly stop checking four of the five required keys.
+    expect(missing).toEqual([
+      'scenario_id',
+      'subsystem',
+      'difficulty',
+      'fdir_checklist',
+      'acceptance_criteria',
+    ]);
   });
 });

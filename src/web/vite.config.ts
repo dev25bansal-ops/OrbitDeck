@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
+// `.js` extension is required: tsconfig.node.json uses moduleResolution nodenext.
+import { perf01VendorDynamicImport } from './scripts/vite-plugin-perf01-vendor-dynamic-import.js'
 
 
 // https://vite.dev/config/
@@ -20,6 +22,12 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    // PERF-01 (W60): strip @pmndrs/xr's ONE dynamic import (the WebXR
+    // emulator) so rolldown no longer picks three-vendor as the home for Vite's
+    // shared preload helper — which was making the eager entry statically
+    // import three for a ~50-byte symbol. The emulator is unreachable here
+    // (`emulate: false` in Satellite3DViewerR3F.tsx); see the plugin header.
+    perf01VendorDynamicImport(),
   ],
   server: {
     port: 5173,
@@ -108,6 +116,28 @@ export default defineConfig({
     // (fleet MCC packages place their suites next to the module they test,
     // e.g. src/state/missionClock.test.ts). Additive — tests/unit is unchanged.
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
+    // W59/ISS-22: raise the per-test budget from vitest's 5 s default.
+    //
+    // Observed, reproducibly: running this suite alongside the server suite (the
+    // way a developer runs both, and the way a loaded CI runner does) stretched a
+    // 34 s run to 85 s, and several tests then failed on TIMEOUT rather than on
+    // anything they assert. The specific casualties were all LOAD, not logic:
+    //
+    //   src/state/twinStore.boot.test.ts  — awaits a dynamic import of twinStore
+    //   src/components/ai/AICoPilotModal.test.tsx — 1.6 s baseline
+    //   tests/unit/branchSimulator.test.ts — 2.3 s baseline
+    //   tests/unit/tsCppParity.test.ts     — builds the 1000-step vector twice
+    //
+    // None of those assertions is wall-clock dependent — they check hashes,
+    // finiteness, log output and physics values — so a timeout here is always the
+    // budget and never the subject. 20 s is ~10x the slowest baseline measured
+    // (2.3 s) while still turning a genuine hang red well before the 15-minute
+    // CI job limit.
+    //
+    // This is a load budget, deliberately not a per-file pile of overrides: the
+    // alternative — patching each file as it fails — is how a suite ends up with
+    // arbitrary numbers nobody can justify.
+    testTimeout: 20_000,
     coverage: {
       provider: 'v8',
       // Task #21 (Wave 40): 'json-summary' lets tools/generate_health.cjs read

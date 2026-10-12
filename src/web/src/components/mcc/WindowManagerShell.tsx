@@ -25,7 +25,7 @@
  *
  * All state mutations go through the W4A windowManager singleton contract.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   cascadeRect,
   windowManager,
@@ -162,49 +162,16 @@ const HELP_ROWS: ReadonlyArray<{ keys: string; what: string }> = [
   { keys: 'CTRL+ALT+M', what: 'MINIMIZE FOCUSED WINDOW' },
 ];
 
-/** D-40: an id is actionable for the keyboard WM only while it names a window
- *  that is open AND visible on this desk (a minimized one lives in the taskbar
- *  strip; a stale `focusedId` from a legacy payload names nothing at all). */
-function liveWindowId(
-  windows: readonly WindowState[],
-  id: string | null | undefined,
-): string | null {
-  if (id === null || id === undefined) return null;
-  return windows.some((w) => w.id === id && !w.minimized) ? id : null;
-}
-
-/** The window a DOM node sits inside, per the frame's own `data-window-id`, or
- *  null when it is outside every frame (shell chrome, desktop, body). */
-export function windowIdFromNode(node: Element | null | undefined): string | null {
-  const holder = node?.closest('[data-window-id]')?.getAttribute('data-window-id');
-  return typeof holder === 'string' && holder !== '' ? holder : null;
-}
-
 /**
- * Which window a keyboard WM action acts on (D-40). Resolution order:
- *  1. the store's `focusedId` — the window that was opened / raised / clicked
- *     into last, and the only answer that survives keyboard focus landing on
- *     the taskbar chrome or somewhere outside any frame. Focus arriving by Tab
- *     is fed into it by the shell's `focusin` listener, which is what makes it
- *     safe for this path to come FIRST: a keyboard operator who has tabbed into
- *     a background panel has already updated the record;
- *  2. the `[data-window-id]` ancestor of `document.activeElement` — kept as the
- *     next step for focus the store has not been told about yet (a portal
- *     rendering outside the frame, or a listener wired after the event);
- *  3. `topmostWindowId` — what the store used to be limited to answering.
- * An id is actionable only while it names an open, non-minimized window.
+ * W59: the D-40 keyboard-focus rule (`liveWindowId`, `windowIdFromNode`,
+ * `keyboardTargetId`) moved to the sibling `keyboardFocusTarget.ts`. All three
+ * are pure functions of (windows, node, id) — with them exported from this
+ * `.tsx`, `react/only-export-components` fired and Fast Refresh stopped
+ * hot-patching the console shell entirely. Re-exported (and imported) here
+ * because `WindowManagerShell.test.ts` imports the two exported symbols from
+ * './WindowManagerShell', and the shell itself still calls `liveWindowId`.
  */
-export function keyboardTargetId(
-  windows: readonly WindowState[],
-  focusedElement: Element | null,
-  focusedId: string | undefined,
-): string | null {
-  const focused = liveWindowId(windows, focusedId);
-  if (focused !== null) return focused;
-  const holder = liveWindowId(windows, windowIdFromNode(focusedElement));
-  if (holder !== null) return holder;
-  return topmostWindowId(windows);
-}
+import { keyboardTargetId, liveWindowId, windowIdFromNode } from './keyboardFocusTarget';
 
 // ── shell ────────────────────────────────────────────────────────────────────
 
@@ -230,10 +197,12 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     winId: string;
     title: string;
     left: number;
-    /** K3-68: the chip this popover is anchored to. Held so the anchor
-     *  offset can be RE-MEASURED when the chip strip scrolls; the open-time
-     *  rect alone left the popover pointing at the old pixel. */
-    anchor: HTMLButtonElement | null;
+    // K3-68 used to carry `anchor: HTMLButtonElement | null` here "so the anchor
+    // offset can be re-measured when the chip strip scrolls", but nothing ever
+    // READ it — the re-measure reads `moveMenuAnchorRef.current` (:526), and the
+    // only writer of `anchor` was the open call below. It retained a DOM node in
+    // React state for nothing and read as an affordance that did not exist, so
+    // it is gone; `moveMenuAnchorRef` is the single owner of the live anchor.
   } | null>(null);
   const [lastKeyAction, setLastKeyAction] = useState<WmKeyAction | null>(null);
   // n6 (A01 audit): press counter — press 0 lands on TILE_CYCLE[0] = grid.
@@ -247,8 +216,29 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   const moveRef = useRef<HTMLDivElement | null>(null);
   // m5 (A01 audit): positionId as seen by the LATEST render, so the save
   // effect's cleanup can tell "snap changed" from "console switched".
+  //
+  // W59: written in `useLayoutEffect`, never during render (the BUG-01
+  // discipline already used by CampaignRunner and CCSDSPacketInspectorModal):
+  // a render that is thrown away — StrictMode double-render, a concurrent
+  // render that gets preempted — used to leave its positionId here, so the
+  // next commit's cleanup compared against a position no render ever
+  // shipped and could either drop a pending flush or save under the wrong
+  // key.
+  //
+  // `useLayoutEffect` rather than `useEffect` is load-bearing for m5, not
+  // incidental. Within one commit React runs ALL layout effects (setup)
+  // before ANY passive cleanup; the save effect below is a passive `useEffect`
+  // whose cleanup is where `renderPosRef.current` is read. A passive setup
+  // would land AFTER that cleanup, so the ref would still be holding the
+  // PREVIOUS commit's positionId and the m5 flush would misfire on every
+  // console switch. Verified against react-dom-client.development.js:
+  // flushPendingEffects() = mutation -> layout -> spawned -> passive, and
+  // within the passive phase commitPassiveUnmountOnFiber precedes
+  // commitPassiveMountOnFiber.
   const renderPosRef = useRef(positionId);
-  renderPosRef.current = positionId;
+  useLayoutEffect(() => {
+    renderPosRef.current = positionId;
+  });
 
   // D-48: this view reads `twinStore.history` through the slice hooks, so it
   // declares the ticker lifecycle it depends on (start on mount, stop on
@@ -575,7 +565,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
           ? Math.max(0, btn.getBoundingClientRect().left - footer.getBoundingClientRect().left)
           : 0;
         moveMenuAnchorRef.current = btn;
-        return { winId: w.id, title: w.title, left, anchor: btn };
+        return { winId: w.id, title: w.title, left };
       });
       setMenuOpen(false);
       setHelpOpen(false);

@@ -48,12 +48,49 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     if (isLive || !isPlaying) return;
     const interval = setInterval(() => {
       const { index, length } = playbackRef.current;
-      const next = Math.min(Math.max(0, length - 1), index + 1);
+      // W59/ISS-31: a buffer with nothing left to play must retire the timer
+      // WITHOUT a seek.
+      //
+      // WHY: `handleSelectSpacecraft` / `handleSelectScenario` commit
+      // `{ history: [] }` and deliberately leave playbackIndex at its old
+      // (high) value — nothing clamps it (twinStore.ts:639). Two failure modes
+      // follow, both because the old code always issued onSeek():
+      //
+      //  - length 0: the old clamp `Math.max(0, length - 1)` evaluated to 0,
+      //    so next was 0 and the bar called onSeek(0) — an index into an EMPTY
+      //    array — while isPlaying was still true. The store's own
+      //    `handleSeek` then hits its `h[index]` guard and commits
+      //    playbackIndex 0, so the playhead read "frame 0 of 0".
+      //  - the singleton buffer: with exactly one frame there is nothing to
+      //    advance to, but the timer kept firing onSeek(last) every second.
+      //
+      // Retiring here stops the transport instead of parking it on a seek
+      // through a buffer that has been reset out from under it.
+      if (length <= 1) {
+        setIsPlaying(false);
+        return;
+      }
+      const last = length - 1;
+      // W59/ISS-31: clamp the *current* index, then advance. Advancing first
+      // and clamping after (`Math.min(Math.max(0, index), last) + 1`) seeks to
+      // last + 1 whenever the index is already at the end — one past the
+      // newest frame, i.e. out of range for the bar's own `max`.
+      const next = Math.min(Math.max(0, index) + 1, last);
       onSeek(next);
-      if (next >= Math.max(0, length - 1)) setIsPlaying(false);
+      if (next >= last) setIsPlaying(false);
     }, 1000 / playbackSpeed);
     return () => clearInterval(interval);
   }, [isLive, isPlaying, onSeek, playbackSpeed]);
+
+  // W59/ISS-31: leaving replay mode must also stop the transport. The timer
+  // effect above returns early when isLive, so a play state raised just before
+  // the operator pressed "RETURN LIVE" survived: the button showed LIVE while
+  // `isPlaying` stayed true, and the next switch back to replay auto-advanced
+  // frames the operator never started. Belt-and-braces alongside the explicit
+  // setIsPlaying(false) already on the LIVE button and the R key.
+  useEffect(() => {
+    if (isLive && isPlaying) setIsPlaying(false);
+  }, [isLive, isPlaying]);
 
   // §3.D quick-win: keyboard shortcuts for replay control.
   // Space = play/pause, ←/→ = step ±1 frame, R = return to live.
@@ -76,6 +113,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     }
 
     if (e.key === ' ') {
+      if (history.length === 0) return;
       e.preventDefault();
       if (isLive) {
         onToggleLive(false);
@@ -85,7 +123,8 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
       }
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
-      const last = Math.max(0, history.length - 1);
+      if (history.length === 0) return;
+      const last = history.length - 1;
       const base = isLive ? last : playbackIndex;
       const next = e.key === 'ArrowLeft' ? Math.max(0, base - 1) : Math.min(last, base + 1);
       onToggleLive(false);
@@ -94,7 +133,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     } else if (e.key === 'r' || e.key === 'R') {
       onToggleLive(true);
       setIsPlaying(false);
-      onSeek(Math.max(0, history.length - 1));
+      if (history.length > 0) onSeek(history.length - 1);
     }
     };
   });
@@ -106,18 +145,29 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
   }, []);
 
   const maxIndex = Math.max(0, history.length - 1);
-  const currentSnapshot = history[playbackIndex] || history[history.length - 1];
+  // W59/ISS-32: clamp the index BEFORE indexing. `history[playbackIndex]` with
+  // a stale out-of-range playbackIndex (a spacecraft/scenario switch commits
+  // `history: []` without resetting the index, twinStore.ts:639) returned
+  // undefined and the bar printed '--:--:--' — the operator's only clock
+  // readout — for every frame until the next seek happened to land in range.
+  const safeIndex = Math.min(Math.max(0, playbackIndex), maxIndex);
+  const currentSnapshot = history[safeIndex];
   // A07 NIT-2: keep the frame index while scanning — the old code re-ran
   // history.indexOf(evt) (O(n)) per bookmark per render; this is O(n) once.
   const bookmarkedEvents = history.flatMap((h, i) => (h.eventLabel ? [{ frame: i, evt: h }] : []));
   // A07 MINOR-2: the scrubber's visible position (live rides the newest frame).
-  const playheadIndex = isLive ? maxIndex : playbackIndex;
+  const playheadIndex = isLive ? maxIndex : safeIndex;
 
   return (
     <div className="bg-mcc-panel/95 backdrop-blur-md border-t border-mcc-line px-4 py-2 flex items-center justify-between font-mono text-xs z-30 shrink-0 select-none shadow-md">
       {/* Playback Controls */}
       <div className="flex items-center space-x-2 w-64 shrink-0">
+        {/* W59/ISS-32: icon-only controls need accessible names. Play/Pause
+            and the speed chips announced as bare "button"/"1x" with no state.
+            The e2e suite keys off the SCRUBBER label, so these additions are
+            additive and cannot collide with it. */}
         <button
+          type="button"
           onClick={() => {
             if (isLive) {
               onToggleLive(false);
@@ -126,6 +176,8 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
               setIsPlaying(!isPlaying);
             }
           }}
+          aria-label={!isLive && isPlaying ? 'Pause replay' : 'Play historical telemetry'}
+          aria-pressed={!isLive && isPlaying}
           className={`p-1.5 rounded-lg transition border shadow-sm ${
             !isLive && isPlaying
               ? 'bg-mcc-caution text-black border-mcc-caution'
@@ -133,15 +185,17 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           }`}
           title={`${isPlaying ? 'Pause Replay' : 'Play Historical Telemetry'} (Space) · ←/→ step frame · R return live`}
         >
-          {!isLive && isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          {!isLive && isPlaying ? <Pause className="w-3.5 h-3.5" aria-hidden="true" /> : <Play className="w-3.5 h-3.5" aria-hidden="true" />}
         </button>
 
         <button
+          type="button"
           onClick={() => {
             onToggleLive(true);
             setIsPlaying(false);
-            onSeek(maxIndex);
+            if (history.length > 0) onSeek(maxIndex);
           }}
+          aria-pressed={isLive}
           className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition flex items-center space-x-1.5 shadow-sm ${
             isLive
               ? 'bg-mcc-nominal/15 text-emerald-300 border-mcc-nominal/50 ring-2 ring-mcc-nominal/20'
@@ -154,10 +208,13 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
         {/* Speed Selector */}
         {!isLive && (
-          <div className="flex items-center bg-mcc-panel2 rounded-lg border border-mcc-line p-0.5 text-[10px]">
+          <div role="group" aria-label="Replay speed" className="flex items-center bg-mcc-panel2 rounded-lg border border-mcc-line p-0.5 text-[10px]">
             {([1, 2, 5] as const).map(s => (
               <button
                 key={s}
+                type="button"
+                aria-label={`Replay at ${s}x speed`}
+                aria-pressed={playbackSpeed === s}
                 onClick={() => setPlaybackSpeed(s)}
                 className={`px-2 py-0.5 rounded-md font-bold ${playbackSpeed === s ? 'bg-mcc-accent text-white shadow-sm' : 'text-mcc-dim'}`}
               >
@@ -188,6 +245,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             max={maxIndex}
             value={playheadIndex}
             onChange={(e) => {
+              if (history.length === 0) return;
               onToggleLive(false);
               setIsPlaying(false);
               onSeek(Number(e.target.value));
@@ -204,27 +262,28 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           {bookmarkedEvents.map(({ frame, evt }) => {
             const posPct = maxIndex > 0 ? (frame / maxIndex) * 100 : 0;
             const seekToBookmark = () => {
+              if (history.length === 0) return;
               onToggleLive(false);
+              setIsPlaying(false);
               onSeek(frame);
             };
             return (
-              <div
+              /* W59/ISS-32: this was a <div role="button"> — focusable and
+                 Enter/Space activatable, but it was not in the document's
+                 button order for Tab purposes in every browser and, more
+                 concretely, the sibling range input still held the pointer.
+                 It is now a real <button type="button">, which restores native
+                 activation, removes the hand-rolled key handler, and keeps the
+                 existing aria-label (so no query-by-label in another team's
+                 test changes). */
+              <button
                 key={frame}
+                type="button"
                 style={{ left: `${posPct}%` }}
                 className="absolute -top-1 w-2.5 h-4 bg-mcc-critical rounded-sm cursor-pointer hover:scale-125 transition shadow-sm"
                 title={evt.eventLabel}
-                /* A07 MINOR-2: clickable divs must be keyboard-reachable
-                   buttons, not mouse-only decoration. */
-                role="button"
-                tabIndex={0}
                 aria-label={`Jump to event: ${evt.eventLabel}`}
                 onClick={seekToBookmark}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    seekToBookmark();
-                  }
-                }}
               />
             );
           })}

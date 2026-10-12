@@ -618,3 +618,482 @@ describe('ENH-08 slider moves the z-score fallback decision line, not the model 
     expect(screen.getAllByText('NOMINAL').length).toBe(3);
   });
 });
+
+/**
+ * W59 — first coverage for the parts of this component the K4 suites never reached: the
+ * Evaluation Evidence tab, the engine-status badge, and the room-scoped federated round
+ * panel. All three are operator-facing, and two of them carry honesty claims.
+ *
+ * W59 (ML-LABEL-1) is the one the lead asked for specifically: `FEDERATED_PRIVACY_DISCLAIMER`
+ * and `FEDERATED_ROUND_DISCLAIMER` are the honesty surface of the whole federated-learning
+ * feature (W59/ISS-06 removed two "GDPR-compliant" comments because nothing supports them).
+ * Those two constants are imported, mocked and pinned in this file — but nothing asserted
+ * they are ever RENDERED. An imported-but-unrendered disclaimer is the same defect as a
+ * mis-worded one: the operator is left believing a privacy label exists when the panel shows
+ * none. These tests read them out of the DOM.
+ *
+ * W59 (ML-EVAL-2) is a data-honesty pin on the Evaluation tab. The subsystem-level table
+ * reads `evaluation.eventLevel`, where `labeledEvents` is a COUNT, while the per-channel
+ * table below reads `evaluation.perChannel[*].labeledEvents`, where it is an ARRAY OF ANOMALY
+ * TIME WINDOWS. The two shapes are easy to confuse and both land in the same panel. These
+ * tests read the shipped `mlTrainedModelsMetadata.json` and assert each subsystem's rendered
+ * detected/total equals its own metadata figures, so a future edit that transposes the two
+ * shapes fails here rather than quietly reporting the wrong recall.
+ *
+ * Gate policy (house rule, unchanged): ZERO jest-dom matchers.
+ */
+import mlTrainedModelsMetadata from '../../data/mlTrainedModelsMetadata.json';
+
+describe('W59 (ML-LABEL-1) both federated honesty labels are actually RENDERED', () => {
+  it('shows the privacy disclaimer verbatim, in the panel that describes the mechanism', () => {
+    mountModal();
+
+    const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    // The constant, not a paraphrase of it: this is the pinned string the service exports.
+    expect(text).toContain('Privacy label: privacy noise sigma=1e-4, not formal differential privacy.');
+    // It sits next to the block that describes the mechanism, so the operator reads the
+    // claim and its limit in the same place.
+    expect(text).toContain('FEDERATED LEARNING (ROOM-SCOPED ROUNDS)');
+  });
+
+  it('renders the round disclaimer as a badge, not only as a code comment', () => {
+    mountModal();
+
+    const badge = Array.from(document.querySelectorAll('span')).find(
+      (el) => el.textContent?.trim() === 'authenticated participants, non-private updates',
+    );
+    expect(badge, 'the FEDERATED_ROUND_DISCLAIMER badge must be in the DOM').toBeDefined();
+  });
+
+  // The two strings exist precisely because these claims are NOT supportable here. Assert
+  // the absence so a future "improvement" that reintroduces one is caught at the DOM.
+  it('states no compliance claim anywhere in the federated sections', () => {
+    mountModal();
+
+    const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    for (const banned of [/gdpr/i, /hipaa/i, /ccpa/i, /\bISO ?\d/i, /\bcertified\b/i, /\bcompliant\b/i]) {
+      expect(text, `compliance claim ${banned} rendered in the ML monitor`).not.toMatch(banned);
+    }
+    // Guard against vacuity: the panel must have really rendered.
+    expect(text.length).toBeGreaterThan(500);
+    expect(text).toContain('Train Local Delta & Contribute');
+  });
+
+  it('says a federated round needs a room instead of offering a dead button', () => {
+    room.getJoinedRoomId.mockReturnValue(null);
+    mountModal();
+
+    const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('Not in a mission room');
+    // No contribute/close controls without a room — the round panel must not render buttons
+    // that would silently no-op (both handlers early-return on a null room id).
+    expect(screen.queryByRole('button', { name: /Contribute to room round/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Close round/ })).toBeNull();
+  });
+});
+
+describe('W59 (ML-EVAL-2) Evaluation Evidence tab renders each level from its own metadata shape', () => {
+  it('shows the Evaluation Evidence tab on demand and returns to the monitor', () => {
+    mountModal();
+    // "Real-Time Monitor" is only mounted on the monitor tab.
+    expect(screen.queryByLabelText('Anomaly detection threshold (z-score fallback mode)')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Evaluation Evidence/ }));
+    expect(screen.queryByLabelText('Anomaly detection threshold (z-score fallback mode)')).toBeNull();
+    expect(document.body.textContent ?? '').toContain('Subsystem-Level Operating Points');
+
+    fireEvent.click(screen.getByRole('button', { name: /Real-Time Monitor/ }));
+    expect(screen.getByLabelText('Anomaly detection threshold (z-score fallback mode)')).toBeTruthy();
+  });
+
+  it('renders every subsystem row with its OWN labeled-event counts', () => {
+    svc.getModelCatalog.mockReturnValue(mlTrainedModelsMetadata.subsystems as unknown as ModelCatalog);
+    mountModal();
+    fireEvent.click(screen.getByRole('button', { name: /Evaluation Evidence/ }));
+
+    const body = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    for (const [sub, meta] of Object.entries(mlTrainedModelsMetadata.subsystems)) {
+      const ev = (
+        meta as { evaluation?: { eventLevel?: { labeledEvents?: number; labeledEventsDetected?: number } } }
+      ).evaluation;
+      if (!ev?.eventLevel) continue;
+      const { labeledEvents, labeledEventsDetected } = ev.eventLevel;
+      expect(body, `${sub} row must be present`).toContain(sub);
+      // The subsystem-level cell is detected/total, where the total is a COUNT.
+      expect(body, `${sub} detected/total`).toContain(`${labeledEventsDetected}/${labeledEvents}`);
+    }
+  });
+
+  it('renders the per-channel table with internally consistent event ratios', () => {
+    svc.getModelCatalog.mockReturnValue(mlTrainedModelsMetadata.subsystems as unknown as ModelCatalog);
+    mountModal();
+    fireEvent.click(screen.getByRole('button', { name: /Evaluation Evidence/ }));
+
+    // The per-channel block names itself; if it never renders, nothing below is asserted.
+    expect(document.body.textContent ?? '').toContain('Per-Channel Evaluation');
+
+    const rows = Array.from(document.querySelectorAll('tbody tr')).filter((r) =>
+      /^[A-Z]-\d+$/.test((r.querySelector('td')?.textContent ?? '').trim()),
+    );
+    expect(rows.length).toBeGreaterThan(10);
+
+    // Every detected/total cell must be internally consistent: a detector cannot hit more
+    // events than exist, and cannot report zero labeled events on a labeled channel. These
+    // are the visible symptoms of the two metadata shapes (count vs window-array) being
+    // transposed by accident, which is the failure this table is uniquely positioned to make.
+    const seen: string[] = [];
+    for (const r of rows) {
+      const channel = (r.querySelector('td')?.textContent ?? '').trim();
+      const cell = (r.querySelectorAll('td')[5]?.textContent ?? '').trim();
+      const m = /^(\d+)\/(\d+)$/.exec(cell);
+      if (!m) throw new Error(`malformed Labeled Events Hit cell for ${channel}: ${JSON.stringify(cell)}`);
+      expect(Number(m[2]), `${channel} claims fewer events than it hit (${cell})`).toBeGreaterThanOrEqual(
+        Number(m[1]),
+      );
+      expect(Number(m[2]), `${channel} reports zero labeled events`).toBeGreaterThan(0);
+      seen.push(`${channel}:${cell}`);
+    }
+    // Pin the one multi-window channel explicitly. G-7 carries THREE anomaly windows
+    // ([[3650,3750],[5050,5100],[7560,7675]]) and detected 3, so the cell must read 3/3 —
+    // which it does only because `labeledEventsDetected` counts windows too. A future
+    // generator that emits per-window hits would make this read 1/3 and fail here.
+    expect(seen).toContain('G-7:3/3');
+  });
+
+  it('reports the metadata own validation standard instead of a hardcoded corpus name', () => {
+    mountModal();
+    const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    const metadata = (
+      mlTrainedModelsMetadata as unknown as { metadata?: { validationStandard?: string } }
+    ).metadata;
+    expect(text).toContain(metadata?.validationStandard ?? '');
+  });
+});
+
+describe('W59 · engine badge reports the engine that is actually live', () => {
+  it('says the worker is unavailable when no ONNX session comes up', async () => {
+    svc.initialize.mockResolvedValue(fallbackStatuses());
+    mountModal();
+    await tick(0);
+    // initInFlight is stubbed false and init resolved, so the honest third state is the
+    // one that must render — not a permanent "loading".
+    expect(document.body.textContent ?? '').toContain('Z-Score Baseline (ONNX worker unavailable)');
+  });
+
+  it('counts live ONNX engines when the worker reports sessions', async () => {
+    svc.initialize.mockResolvedValue(fallbackStatuses());
+    svc.getModelStatuses.mockReturnValue(
+      SUBSYSTEMS.map((subsystem) => ({
+        subsystem,
+        mode: 'onnx-isolation-forest' as const,
+        modelType: 'IsolationForest(100 Trees)',
+        trainingSamples: 4000,
+        featuresCount: 26,
+        loaded: subsystem === 'ADCS' || subsystem === 'POWER_EPS',
+        trainedChannelId: 'A-1',
+        scoreTransform: null,
+      })),
+    );
+    mountModal();
+    await tick(0);
+    expect(document.body.textContent ?? '').toContain('ONNX IsolationForest (worker) — 2/4 engines live');
+  });
+
+  // W59 (A11Y-3): this badge changes on its own — "Starting ONNX engines…" ->
+  // "ONNX … 4/4 engines live", or -> "Z-Score Baseline (ONNX worker unavailable)". That
+  // last transition is the one that matters: the same anomaly score means something
+  // different once the trained model is gone and a window heuristic is answering, and it
+  // happens on a worker timeout with no user action. A screen-reader user is never told
+  // unless the badge is a status region. RED against the pre-fix bytes (a bare <span>).
+  it('exposes the engine badge as a status region so a seat hears a silent fallback', async () => {
+    svc.initialize.mockResolvedValue(fallbackStatuses());
+    mountModal();
+    await tick(0);
+
+    const status = document.querySelector('[role="status"]');
+    expect(status, 'the engine badge must be a live status region').not.toBeNull();
+    // …and it is the ENGINE badge, not some other status region on the page.
+    expect(status?.textContent ?? '').toContain('Z-Score Baseline');
+  });
+});
+// ─── W59 (NAN-3): an absent detector result is ABSENT, not "0.0% NOMINAL" ─────────
+describe('W59 · an unreadable detector reading is reported as absent, not invented', () => {
+  // This state is REACHABLE, not hypothetical. `adcsResult`/`epsResult`/`thermalResult`
+  // all initialise to `null`, and the 400 ms inference interval EARLY-RETURNS without
+  // setting any of them when `state.solarArrays[0]` is absent:
+  //
+  //     const array1PowerW = s.solarArrays[0]?.powerWatts;
+  //     if (array1PowerW === undefined) return;   // <- tick skipped entirely
+  //
+  // (That guard exists because feeding a fabricated 0 W into the EPS model would
+  // mis-detect — the code is RIGHT to skip. The renderer is what is wrong.)
+  //
+  // Before this fix each of the three subsystem cards rendered, for a result that does
+  // not exist yet:
+  //   • badge          "NOMINAL"            (line 457/496/535)
+  //   • score          "0.0%"               (line 465/504/543)
+  //   • bar width      0% of an EMERALD bar (line 473/512/551)
+  //   • confidence     "undefined%"         (line 477/516/555)
+  //
+  // A green bar at zero with "NOMINAL" beside it is the most reassuring possible reading,
+  // and it is what an operator sees for every subsystem in the window between opening the
+  // panel and the first successful inference — and forever, on the solar-array guard path.
+  // An absent measurement drawn as a perfect score is the same defect the AAR folder fixed
+  // for the debrief panel (W59/NAN-1/2), on the surface an operator reads DURING a run
+  // rather than after one.
+  const noTelemetry = (): SatelliteState => ({ ...BASE, solarArrays: [] });
+
+  const TITLES = ['ADCS Attitude Model', 'EPS Power Model', 'Thermal Control Model'];
+
+  /**
+   * A card-resolving element per subsystem title, for assertions about card TEXT and badges
+   * (which are safe to read from a shared ancestor). NOTE it resolves by substring match to a
+   * shared ANCESTOR, so it must NOT be used for per-card structural counts — see
+   * `subsystemCard` for that.
+   */
+  const cardsOf = (container: HTMLElement): HTMLElement[] => {
+    const text = container.textContent ?? '';
+    return TITLES.map((title) => {
+      if (!text.includes(title)) throw new Error(`no ${title} card rendered`);
+      const hit = Array.from(container.querySelectorAll('div')).find(
+        (d) => (d.textContent ?? '').includes(title) && d.querySelector('strong'),
+      );
+      if (!hit) throw new Error(`could not resolve the ${title} card`);
+      return hit;
+    });
+  };
+
+  /**
+   * The subsystem's OWN card, located by the card's own className signature
+   * (`p-4 rounded-xl border shadow-sm`) rather than by walking the title's ancestors.
+   *
+   * `cardsOf` resolves by substring match and returns a shared ANCESTOR of all three cards,
+   * so `querySelectorAll` against it also finds the other cards' tracks (measured: 3). Each
+   * card is pinned here individually so its OWN bar track can be asserted.
+   *
+   * The title is still checked against the returned element, so a card that renders the
+   * right chrome with the wrong subsystem's content fails rather than passing silently.
+   */
+  const subsystemCard = (container: HTMLElement, title: string): HTMLElement => {
+    const cards = Array.from(container.querySelectorAll<HTMLElement>('div')).filter(
+      (d) =>
+        d.className.includes('p-4') &&
+        d.className.includes('rounded-xl') &&
+        d.className.includes('shadow-sm') &&
+        d.className.includes('space-y-2.5'),
+    );
+    const own = cards.find((d) => (d.textContent ?? '').includes(title));
+    if (!own) {
+      throw new Error(
+        `could not resolve the ${title} card (found ${cards.length} subsystem cards)`,
+      );
+    }
+    return own;
+  };
+
+  /** The bar TRACK elements belonging to `card` itself. */
+  const tracksOwnedBy = (card: HTMLElement): HTMLElement[] =>
+    Array.from(card.querySelectorAll<HTMLElement>('div')).filter(
+      (d) => d.className.includes('bg-slate-100') && d.className.includes('overflow-hidden'),
+    );
+
+  it('renders "—" and a neutral bar for a detector that has not produced a reading', () => {
+    const { container } = mountModal(noTelemetry());
+
+    // Measured, not assumed: nothing has been inferred, so every card is in the absent state.
+    expect(batchCallCount()).toBe(0);
+
+    for (const card of cardsOf(container)) {
+      const text = (card.textContent ?? '').replace(/\s+/g, ' ');
+      // The score is NOT a number. Scoped to the "Anomaly Score:" line: a bare /0%/ over
+      // the whole card also matches unrelated percentages printed elsewhere on it, which
+      // would make this assertion fail for the wrong reason (it did, once).
+      // The em dash is immediately followed by "Display" (no separating space survives the
+      // whitespace collapse, since the score lives in its own <strong>), so the score is
+      // taken as "whatever sits between the label and the next word" rather than by class.
+      const scoreLine = text.match(/Anomaly Score:(.*?)Display confidence/)?.[1] ?? '';
+      expect(scoreLine, `no readable Anomaly Score line on this card: ${text}`).not.toBe('');
+      expect(scoreLine.trim(), 'an absent score must not begin with a digit').not.toMatch(/^\d/);
+      // The confidence is not "undefined%".
+      expect(text).not.toMatch(/undefined/);
+      // The absent marker is shown instead.
+      expect(text).toMatch(/—/);
+    }
+  });
+
+  it('does not draw an absent reading as NOMINAL, in any of the three cards', () => {
+    const { container } = mountModal(noTelemetry());
+
+    // "NOMINAL" is a VERDICT. With no inference result there is no verdict to render, and
+    // rendering one is the actual harm here — it is what an operator acts on.
+    const badges = cardsOf(container)
+      .map((c) => Array.from(c.querySelectorAll('span')).map((s) => s.textContent?.trim() ?? ''))
+      .flat()
+      .filter((t) => t.length > 0);
+
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges.filter((t) => t === 'NOMINAL')).toHaveLength(0);
+    expect(badges.filter((t) => t === 'ANOMALY DETECTED')).toHaveLength(0);
+  });
+
+  it('renders an empty bar track for an absent reading, never a filled green one', () => {
+    const { container } = mountModal(noTelemetry());
+
+    // The bar is a <div> whose inline width is the score. For an absent reading the track
+    // must be EMPTY — the fix renders no fill element at all rather than a 0%-wide one,
+    // because "0% width, emerald coloured" is still a drawn bar.
+    //
+    // VACUOUS-PASS FIX (this test previously asserted nothing). The fill is gated on
+    // `{adcsResult && (...)}`, so with noTelemetry() NO fill div exists. The old body
+    // collected those non-existent fills into an array and asserted
+    // `fills.every(d => !/bg-emerald-500/.test(d.className))` — and `every` over an EMPTY
+    // array is vacuously true. Measured: 0 width-bearing divs existed. The test therefore
+    // passed for the absent case AND would have passed if every bar had been emerald, so it
+    // could not go red on any regression of the property it names.
+    //
+    // The claim is now made positively, in the form that cannot pass on absence:
+    //   1. the empty TRACK exists for each card (so a missing track fails), and
+    //   2. it has NO fill child at all — `children.length === 0` is an equality, not a
+    //      universal quantifier, so an injected emerald fill fails it.
+    // The real-reading half is already pinned separately by 'still renders the real score
+    // and verdict once inference has run', which requires the fill to reappear.
+    for (const title of TITLES) {
+      const card = subsystemCard(container, title);
+      const ownTracks = tracksOwnedBy(card);
+      expect(ownTracks.length, `the ${title} card must render exactly one bar track`).toBe(1);
+      // An absent reading draws no fill: the track is empty. `children.length === 0` is an
+      // equality, so an injected emerald fill fails it.
+      expect(
+        ownTracks[0].children.length,
+        'an absent reading must leave the bar track with no fill element',
+      ).toBe(0);
+      // Belt and braces: no width-bearing div anywhere on the card may claim a fill width.
+      const widthDivs = Array.from(card.querySelectorAll<HTMLElement>('div[style*="width"]'));
+      expect(widthDivs.every((d) => (d.style.width ?? '') === '')).toBe(true);
+    }
+  });
+
+  // The paired positive control: the track IS fillable, and a real score fills it. This is
+  // what makes the assertion above meaningful — without it, "no fill exists" would also be
+  // true for a panel that never draws a bar at all.
+  it('fills the same track once a real score exists', async () => {
+    const { container } = mountModal();
+    await tick(500);
+
+    // ADCS — SCORE_BY_SUBSYSTEM.ADCS = 0.5.
+    const adcs = subsystemCard(container, 'ADCS Attitude Model');
+    const track = tracksOwnedBy(adcs)[0];
+    expect(track, 'the bar track must still exist once inference has run').toBeDefined();
+
+    const fill = track!.querySelector<HTMLElement>('div[style*="width"]');
+    expect(fill, 'a real reading must draw a fill inside the track').not.toBeNull();
+    // SCORE_BY_SUBSYSTEM.ADCS is 0.5, so barWidthFor yields exactly '50%'. Asserting the
+    // value (rather than only "not empty") is what pins the width to the score.
+    expect(fill!.style.width).toBe('50%');
+  });
+
+  // The other half of the contract: a REAL reading still renders normally. Without this,
+  // a "fix" that just blanked the whole panel would pass the three tests above.
+  it('still renders the real score and verdict once inference has run', async () => {
+    mountModal();
+    await tick(500);
+
+    expect(batchCallCount()).toBeGreaterThan(0);
+    const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    // A real inference produced a real score; the honest rendering is back.
+    expect(text).toMatch(/\d+\.\d%/);
+    expect(text).toMatch(/NOMINAL|ANOMALY DETECTED/);
+  });
+});
+
+describe('W60 (ML-DATE-SPREAD) the evaluation caption must not present one model\'s date as the table\'s', () => {
+  /**
+   * RED ON THE PRE-FIX BYTES. The caption over the Subsystem-Level Operating
+   * Points table read:
+   *
+   *     Computed {modelCatalog.ADCS?.evaluation?.computedAt} against the test split…
+   *
+   * — a single model's date, printed above all four rows. In the SHIPPED metadata
+   * that is false: POWER_EPS carries 2026-09-21 while ADCS, THERMAL and
+   * SENSOR_SOLAR carry 2026-09-05. One date above four rows asserts they were
+   * evaluated together; the row order gives no hint which one differs, and the
+   * per-row verification cell shows only a green tick plus a date for the rows
+   * that have one.
+   *
+   * `src/models/ml/mlMetadataHonesty.ts` names this exact hazard
+   * ("A single 'computed <date>' caption above the table implies one evaluation
+   * run; that was never true") and ships `distinctEvaluationDates` for it — but
+   * no UI imported that module, so nothing was gated. These pins assert the
+   * caption against the REAL metadata fixture, which is the mixed case.
+   *
+   * Sensitivity: restore the ADCS-only caption and the first assertion goes red
+   * (it finds ADCS's date with no mention of the second date or the row count).
+   */
+  const captionText = (): string => {
+    svc.getModelCatalog.mockReturnValue(
+      mlTrainedModelsMetadata.subsystems as unknown as ModelCatalog,
+    );
+    mountModal();
+    fireEvent.click(screen.getByRole('button', { name: /Evaluation Evidence/ }));
+    return (document.body.textContent ?? '').replace(/\s+/g, ' ');
+  };
+
+  it('names the date SPREAD when the models were evaluated on different dates', () => {
+    const dates = [
+      ...new Set(
+        Object.values(mlTrainedModelsMetadata.subsystems).map(
+          (m) => m.evaluation.computedAt.slice(0, 10),
+        ),
+      ),
+    ].sort();
+    // The fixture must actually be a spread, or this test asserts nothing.
+    expect(dates.length, 'fixture no longer mixes dates — the pin is vacuous').toBeGreaterThan(1);
+
+    const body = captionText();
+    for (const d of dates) {
+      expect(body, `caption must name evaluation date ${d}`).toContain(d);
+    }
+    // And it must say the rows differ rather than implying one shared run.
+    expect(body).toContain(`${dates.length} different dates`);
+    expect(body).toContain("each row's date is its own");
+  });
+
+  it('does NOT claim a single computed date for the mixed table', () => {
+    const adcsDate = mlTrainedModelsMetadata.subsystems.ADCS.evaluation.computedAt.slice(0, 10);
+    const body = captionText();
+    // The old caption's literal shape: "Computed 2026-09-05 against the test split".
+    // With a spread present, that sentence must not appear.
+    expect(
+      body.includes(`Computed ${adcsDate} against the test split`),
+      `caption still presents ADCS's ${adcsDate} as the table's single date`,
+    ).toBe(false);
+  });
+
+  it('still reports a SINGLE date when every model agrees on one', () => {
+    // The anti-false-negative control: the honest caption must not degenerate into
+    // always saying "different dates" — with a uniform catalog it reports the date.
+    const uniform = {
+      ADCS: {
+        ...mlTrainedModelsMetadata.subsystems.ADCS,
+        evaluation: {
+          ...mlTrainedModelsMetadata.subsystems.ADCS.evaluation,
+          computedAt: '2026-09-05T00:00:00Z',
+        },
+      },
+      POWER_EPS: {
+        ...mlTrainedModelsMetadata.subsystems.POWER_EPS,
+        evaluation: {
+          ...mlTrainedModelsMetadata.subsystems.POWER_EPS.evaluation,
+          computedAt: '2026-09-05T00:00:00Z',
+        },
+      },
+    };
+    svc.getModelCatalog.mockReturnValue(uniform as unknown as ModelCatalog);
+    mountModal();
+    fireEvent.click(screen.getByRole('button', { name: /Evaluation Evidence/ }));
+    const body = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+
+    expect(body).toContain('Computed 2026-09-05 against the test split');
+    expect(body).not.toContain('different dates');
+  });
+});

@@ -54,6 +54,30 @@ export interface CertificateHashRecord {
    *     mismatch, which is the correct fail-closed outcome.
    */
   successAssessment?: unknown;
+  /**
+   * W59 (ISS-18): the senior-baseline comparison the score was computed AGAINST.
+   *
+   * ADDED LAST, after `successAssessment`, and — like that field — it serialises to
+   * byte-identical output when absent, so a record that carries no baseline keeps the
+   * exact canonical form every pre-W59 certificate hash was issued over. The
+   * `undefined`-is-omitted rule (documented on `successAssessment`) is what makes
+   * this backward compatible rather than a silent mass-invalidation.
+   *
+   * WHY IT IS IN THE HASH AT ALL. Before this field the hash covered
+   * `durationSeconds` and `score` but NOT the baseline, and those two are not
+   * independent: `computeFdirScore` and the twinStore scoring model both subtract
+   * a multiple of `(elapsed − expertTimeSeconds)`. Changing the baseline therefore
+   * changed every score derived from it while leaving the certificate digest —
+   * the thing that is supposed to pin the record — completely unchanged. A
+   * signature is only worth the bytes it covers, so the benchmark a record is
+   * judged against now sits inside the covered bytes.
+   *
+   * The whole `seniorBaselineComparison` OBJECT is hashed rather than one numeric
+   * field on purpose: `basis` is part of what the record claims. An estimate
+   * labelled as an estimate must not be swappable with the same numbers labelled
+   * as a measurement without changing the digest.
+   */
+  seniorBaselineComparison?: unknown;
 }
 
 /**
@@ -90,6 +114,50 @@ function normalizeHashField(name: string, value: unknown): unknown {
   return value;
 }
 
+/**
+ * Canonicalise an object-valued field to a deep-copy whose keys are SORTED at
+ * every depth, with the same non-finite-number guard as the top-level scalars.
+ *
+ * W59/AAR-HASH: `seniorBaselineComparison` is hashed as a whole object, and the
+ * two sides of the socket hand DIFFERENT nested key orders to this function —
+ * the client (twinStore.ts) builds it expert-first, while the server persists
+ * the zod `.parse()` output, which reorders the nested object to schema order
+ * (average-first). `JSON.stringify` emits an object in INSERTION order, so
+ * byte-identical content in two key orders produced two different digests and
+ * `GET /api/aar/:id/verify` reported `matchesClientHash: false` for every
+ * baseline-bearing AAR the live console produced. The canonical form promised
+ * "stable key ordering" (file header) but only honoured it at the TOP level.
+ *
+ * Sorting at every depth makes the encoding content-deterministic: reordering a
+ * nested field (at any level) can no longer change the digest, while any change
+ * to a nested VALUE still does. The top-level key order of
+ * `buildCertificateHashInput` is deliberately untouched — it is the backward-
+ * compatibility contract that keeps every already-issued certificate
+ * verifiable — so this is applied to the nested field, not the outer object.
+ */
+function canonicalDeep(name: string, value: unknown): unknown {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error(
+        `certificate hash: non-finite value in field '${name}' (NaN/Infinity cannot be canonically serialised)`,
+      );
+    }
+    return value === 0 ? 0 : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, i) => canonicalDeep(`${name}[${i}]`, item));
+  }
+  if (value !== null && typeof value === 'object') {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(src).sort()) {
+      out[key] = canonicalDeep(`${name}.${key}`, src[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
 export function buildCertificateHashInput(
   record: CertificateHashRecord,
   certNumber: unknown = record.certNumber,
@@ -98,8 +166,13 @@ export function buildCertificateHashInput(
     certNumber: normalizeHashField('certNumber', certNumber),
     scenarioId: record.scenarioId,
     scenarioTitle: record.scenarioTitle,
-    startTime: record.startTime,
-    endTime: record.endTime,
+    // K7-30: startTime/endTime are `number` in AARRecord, so they go through the
+    // same non-finite guard as the other numeric fields. Without it, JSON.stringify
+    // maps NaN -> null, so a record with startTime: NaN and one with startTime: null
+    // serialised byte-identically — the exact NaN/null collision the note above is
+    // written to prevent, left live on the two fields the normalization skipped.
+    startTime: normalizeHashField('startTime', record.startTime),
+    endTime: normalizeHashField('endTime', record.endTime),
     durationSeconds: normalizeHashField('durationSeconds', record.durationSeconds),
     status: record.status,
     score: normalizeHashField('score', record.score),
@@ -113,5 +186,19 @@ export function buildCertificateHashInput(
     // present value changes the hash, which is the point — the criteria verdict is
     // then covered by the signature instead of sitting outside it.
     successAssessment: record.successAssessment,
+    // W59 (ISS-18): the baseline the score was computed against — LAST for the same
+    // reason `successAssessment` is last (see CertificateHashRecord above). A record
+    // WITHOUT the field serialises to exactly the pre-W59 byte string, so every hash
+    // already issued over a baseline-less record stays verifiable; a record that HAS
+    // one changes the digest, which is the point — see the note on why this field
+    // was outside the hash in the first place.
+    //
+    // W59/AAR-HASH: deep-canonicalised (sorted keys at every depth) because the client
+    // and server hand DIFFERENT nested key orders to this function — see canonicalDeep.
+    // `undefined` still collapses away (JSON.stringify omits it), preserving the
+    // baseline-less byte string the backward-compat contract depends on.
+    seniorBaselineComparison: record.seniorBaselineComparison === undefined
+      ? undefined
+      : canonicalDeep('seniorBaselineComparison', record.seniorBaselineComparison),
   });
 }

@@ -286,7 +286,7 @@ class TwinStore {
       // S1 M-3 (audit A10 M-3): `if (!this.hosting) return` — a seat that is
       // no longer hosting (seat released, race with stopHosting) must never
       // apply intents.
-      onHostCommand(async (cmd) => {
+      onHostCommand((cmd) => {
         if (!this.hosting) return;
         if (cmd.role === 'instructor') {
           // full authority
@@ -306,7 +306,25 @@ class TwinStore {
         } else if (cmd.kind === 'clear') {
           this.clearAllFaults();
         } else if (cmd.kind === 'command') {
-          if (cmd.commandName) await this.executeCommand(cmd.commandName, cmd.parameters);
+          if (!cmd.commandName) return;
+          // W59 (K1-12, third site): this callback used to be `async (cmd) =>
+          // { ... await this.executeCommand(...) }`. socketService fans out
+          // through `notify()`, whose try/catch catches only SYNCHRONOUS
+          // throws — an `async` callback converts every rejection after the
+          // first `await` into an unhandled rejection, and the console.error
+          // the RBAC/fault branches rely on never runs.
+          //
+          // `executeCommand` is a worker RPC: WorkerClient keeps a `reject`
+          // per pending call and rejects them all from `die()` (worker death,
+          // RPC timeout, dispose). So a host seat applying a peer's telecommand
+          // during a worker failover got a bare unhandled rejection and NO log
+          // line — the same failure K1-12 fixed at the boot and remote-effect
+          // sites, left open on the one path a live multi-seat session takes.
+          // Keep the handler SYNCHRONOUS (so `notify`'s try/catch still covers
+          // a synchronous throw) and own the promise explicitly.
+          void this.executeCommand(cmd.commandName, cmd.parameters).catch((err: unknown) => {
+            console.error(`[twinStore] Host command '${cmd.commandName}' failed to execute`, err);
+          });
         }
       }),
       // Server RBAC events (instructor seated at a second console): the
@@ -443,6 +461,30 @@ class TwinStore {
     if (announceAlarms) voiceIO.observeAlarms(alarms);
 
     // M-6 fix carried over: RW1/RW2 currents recorded, not hardcoded.
+    //
+    // W59 (honesty contract, same rule as the useTwinRw2Telemetry NO-DATA fix
+    // and the `buildHistoryCsvRow` A-05e fix): a wheel that is ABSENT from the
+    // snapshot is missing data, and this push used to record a plausible
+    // looking seed for it — `0.42` / `0.38` / `24.1`, which are the NOMINAL
+    // RW-1/RW-2 currents and temperature, not measurements. The twin always
+    // carries both wheels, so the fallback only fired on a FOREIGN snapshot —
+    // which is exactly the mirror path: `onMirrorState` feeds this same
+    // `ingestSnapshot`, so a host seat broadcasting a partial state wrote
+    // nominal numbers into this console's ring buffer as if telemetered.
+    //
+    // OPERATOR IMPACT: every ring-buffer consumer then reported a healthy RW-2
+    // while the telemetry said nothing — the CSV export
+    // (telemetryExport.buildRingCsvRow) emitted real-looking rows for a channel
+    // that was never received, and the federated-learning weight delta
+    // (federatedLearningService.trainLocal) averaged a seeded nominal into a
+    // model contribution sent to the room.
+    //
+    // `NaN` is the buffer's existing "no data" encoding and every reader
+    // already handles it: buildRingCsvRow emits an empty cell, and
+    // federatedLearningService's WEB-B16 guard skips non-finite values rather
+    // than averaging them in as 0. Only the genuinely-absent case changes
+    // here; a present wheel with a real reading still records that reading,
+    // and a present-but-NaN reading was already written through unchanged.
     const rw1 = state.reactionWheels.find((w) => w.id === 1);
     const rw2 = state.reactionWheels.find((w) => w.id === 2);
     this.ringBuffer.push(state.missionTimeSeconds, [
@@ -452,9 +494,9 @@ class TwinStore {
       state.attitude.ratesDegS[0],
       state.attitude.ratesDegS[1],
       state.attitude.ratesDegS[2],
-      rw1 ? rw1.currentDrawAmps : 0.42,
-      rw2 ? rw2.currentDrawAmps : 0.38,
-      rw2 ? rw2.temperatureC : 24.1,
+      rw1 ? rw1.currentDrawAmps : NaN,
+      rw2 ? rw2.currentDrawAmps : NaN,
+      rw2 ? rw2.temperatureC : NaN,
       state.battery.busVoltageV,
       state.battery.stateOfChargePct,
       state.propulsion.tankPressureBar,
@@ -614,8 +656,23 @@ class TwinStore {
     }
   }
 
-  /** ADV-01: journal access for the debrief — chronological mutation record. */
-  getMissionEventJournal = (): readonly MissionEvent[] => this.missionEvents;
+  /**
+   * ADV-01: journal access for the debrief — chronological mutation record.
+   *
+   * W59-E (state audit, boundary contract): this used to hand out the PRIVATE
+   * `this.missionEvents` array directly — the `readonly` in the return type is
+   * type-only (a cosmetic read-only), so a consumer could (a) mutate the store's
+   * live buffer through its "readonly" reference, and (b) hold a reference that
+   * `journalEvent` then `push()`es into in place (no new-reference signal for any
+   * equality/memo keyed on the array) and that REASSIGNS on cap eviction
+   * (`this.missionEvents = this.missionEvents.slice(...)`, twinStore.ts), silently
+   * freezing the holder on a pre-eviction array. There is no CURRENT production
+   * victim (MissionDebriefModal both `.slice()`s into local state), so this is the
+   * getter becoming what its `readonly` type already claimed to be — an immutable
+   * hand-out — not a fix for a live misbehaving UI. The cost is O(n) per read (n ≤
+   * MISSION_EVENTS_CAP = 5000), on a path only the debrief polls at 1 Hz.
+   */
+  getMissionEventJournal = (): readonly MissionEvent[] => [...this.missionEvents];
   /** ADV-01: fork-frame picker source (1 Hz presentation history). */
   getHistory = (): TelemetrySnapshot[] => this.snap.history;
 
@@ -631,6 +688,17 @@ class TwinStore {
     // run's timeline and must not seed the new run's counterfactuals.
     this.missionEvents = [];
     this.missionEventSeq = 0;
+    // W59-D: new mission context, too — the AAR record. The debrief and the
+    // Qualification Certificate are BOTH data-driven on `aarRecord !== null`
+    // (layout/modalRegistry.tsx), so without this a spacecraft swap — the
+    // store's OTHER "new run" boundary, which already clears the journal,
+    // ring buffer and fault ledger above — left the PREVIOUS vehicle's signed
+    // certificate and debrief on screen reading the new vehicle's telemetry.
+    // Same fix as W59-1 in handleSelectScenario. Deliberately NOT guarded by
+    // "model actually changed": a same-vehicle reselect still resets the
+    // engine to fresh nominals (this function's contract on every call), so
+    // it is a fresh run that retires the record too.
+    this.setAarRecord(null);
     // ADV-03: new mission context — re-enable spoken alarms for the new run
     // (fault alarm ids are stable strings, so once-only tracking must reset).
     voiceIO.resetSpokenAlarms();
@@ -642,9 +710,55 @@ class TwinStore {
   };
 
   handleSelectScenario = (sc: FDIRScenario): void => {
+    const previousScenarioId = this.activeScenario.id;
     this.activeScenario = sc;
     this.scenarioRunId += 1;
     this.disarmScenarioFault();
+    // W59-B: also retire the STARTUP fault timer. `armStartupFault` fires a
+    // hardcoded `RW2_BEARING_DEGRADATION` 1500 ms after `useSatelliteState`
+    // mounts, and `handleSelectScenario` cleared only the SCENARIO timer. So an
+    // operator who picked a scenario inside that 1.5 s window — which is the
+    // NORMAL path: the console mounts, the picker is the first thing they
+    // touch — had the boot fault injected into the run they had just started,
+    // up to a second after `handleSelectScenario` had already cleared
+    // `activeFaultLedger` and the mission journal.
+    //
+    // This is the stale-reference resurrection class, exactly: the timer holds a
+    // closure over a fault decision made before the run existed, and nothing
+    // in the new run's lifecycle had standing to cancel it.
+    //
+    // OPERATOR IMPACT: the run the operator just selected starts CLEAN on
+    // screen, then a second later RW-2 degrades and an alarm fires. The
+    // scenario's own checklist has no step for it, so the debrief scores a
+    // fault nobody injected on purpose, and `activeFaultLedger` reports a fault
+    // the selected scenario never declared.
+    //
+    // Symmetric with `disarmScenarioFault()` above, and with
+    // `handleSelectSpacecraft` — which already calls the scenario disarm for
+    // the same "new run, old timers" reason.
+    this.disarmStartupFault();
+    // W59: a scenario switch STARTS A NEW RUN, so the previous run's record
+    // must not outlive it. `setAarRecord` is the ONLY writer of `aarRecord`
+    // (twinStore.handleScenarioComplete, the campaign orchestrator via
+    // App.setAarRecord, handleRestartScenario) and nothing cleared it here —
+    // only `handleRestartScenario` did, and only because it happens to call
+    // setAarRecord(null) on the next line.
+    //
+    // OPERATOR IMPACT: the AAR debrief and the Qualification Certificate
+    // modals are both DATA-DRIVEN on `aarRecord !== null`
+    // (layout/modalRegistry.tsx `isOpen`). Selecting a different scenario
+    // left the PREVIOUS run's signed certificate and debrief on screen,
+    // reading the new run's scenario list and telemetry — a certificate
+    // whose scenarioId/scenarioTitle belong to the run before the one the
+    // operator just started. The stale record also survives into
+    // `handleScenarioComplete` only by luck of ordering, so the failure mode
+    // is a wrong-record-on-screen, not a lost record.
+    //
+    // Scoped to a REAL id change: `handleSelectScenario(sameScenario)` is a
+    // legitimate RESTART (ConsoleLayout's restart button routes through
+    // `handleRestartScenario`, which re-selects the same object) and must
+    // keep its existing behaviour — it clears explicitly on the next line.
+    if (previousScenarioId !== sc.id) this.setAarRecord(null);
     // ADV-01: a scenario restart is a new run — reset BOTH halves of the
     // branch-source state together (journal AND history). The old asymmetry
     // (journal cleared, history kept) let the debrief offer stale frames from
@@ -744,6 +858,19 @@ class TwinStore {
 
   setScenarioList = (next: FDIRScenario[]): void => {
     this.scenarioList = next;
+    // W59: replacing the list REPLACES the objects in it, and `activeScenario`
+    // is a captured reference to one of those objects, not an id. The pack
+    // loader dedupes BY ID (`byId.set(...)`), so re-publishing an edited pack
+    // under its existing id swaps the object while the id — and therefore the
+    // whole signature — is unchanged. Without this re-point, the console kept
+    // rendering the SUPERSEDED scenario object: the checklist steps, the
+    // success criteria and the fault type an operator executes against were
+    // the previous revision's, while the scenario PICKER beside them listed
+    // the new one. Only the ACTIVE scenario is re-pointed; selecting a
+    // different scenario is `handleSelectScenario`'s job.
+    const activeId = this.activeScenario.id;
+    const replacement = next.find((s) => s.id === activeId);
+    if (replacement) this.activeScenario = replacement;
     this.notifyScenario();
   };
 
@@ -763,8 +890,14 @@ class TwinStore {
       // library/pack id still wins here (added later), matching the pre-refresh
       // list order where the custom entry sat at the head.
       for (const custom of this.customScenarios) byId.set(custom.id, custom);
-      this.scenarioList = [...byId.values()];
-      this.notifyScenario();
+      const next = [...byId.values()];
+      // W59: route through `setScenarioList` rather than assigning the field,
+      // because that is the site that re-points `activeScenario` at the
+      // replacement object for a re-published pack id (see its note). An
+      // instructor who edits the ACTIVE scenario's pack must see the new
+      // steps/criteria on the console, not the superseded revision. The
+      // notifyScenario() inside is this method's existing final notification.
+      this.setScenarioList(next);
       if (invalid.length) {
         const detail = invalid.map((p) => `${p.id}: ${p.errors[0]}`).join('; ');
         showToast(`Scenario packs loaded with ${invalid.length} invalid pack(s) — ${detail}`, 'warning');
@@ -818,6 +951,47 @@ class TwinStore {
   }
 
   // ── AAR record (rare mutation, own listener set) ─────────────────────────
+  /**
+   * W59: mean ADCS health over the ACTIVE reaction wheels, or NaN when there is
+   * nothing to average.
+   *
+   * The expression this replaces was
+   *
+   *   wheels.reduce((acc, w) => acc + (w.isActive ? w.health : 0), 0)
+   *     / Math.max(1, wheels.filter(w => w.isActive).length)
+   *
+   * whose denominator guard bought a divide-by-zero at the price of a LIE. With
+   * no active wheel the numerator is 0 and `Math.max(1, 0)` turns the
+   * divide-by-zero into `0 / 1` — a confident **0% ADCS integrity** printed on a
+   * training record for a subsystem that was never read. `0` is a real health
+   * score and means "this subsystem is destroyed"; "no reading" means the
+   * opposite, and an operator reading an after-action review cannot tell them
+   * apart. This is the same honesty rule the rest of this file already follows
+   * (the `?? 24.1` RW-2 read, `buildRingCsvRow`'s A-05e empty-cell guard).
+   *
+   * NaN is the correct "unreadable" sentinel here rather than null because
+   * `AARRecord.subsystemIntegrityPcts.adcs` is typed `number` (src/types/
+   * satellite.ts:349) and BOTH renderers already treat a non-finite value as
+   * unreadable: `AfterActionReviewModal.fmtPct` renders '—' and
+   * `hasUnreadableIntegrity` raises the "partial readings" banner.
+   * `QualificationCertificateModal` likewise filters non-finite values out of
+   * its mean rather than letting them poison it. Coercing to a finite
+   * placeholder instead would re-introduce exactly the fabrication being fixed.
+   *
+   * SCOPE NOTE: this field is NOT part of `CertificateHashRecord`
+   * (src/shared/aarCanonicalization.ts:21-33), so a NaN here does not make the
+   * certificate un-signable — `normalizeHashField` never sees it. The sibling
+   * producer in campaignOrchestrator.ts:1073-1087 reaches the same NaN case by a
+   * different route and guards it with `finiteOrFallback`; the difference in
+   * blast radius is exactly the hash-field membership above.
+   */
+  private meanActiveWheelHealth(s: { reactionWheels: Array<{ isActive: boolean; health: number }> }): number {
+    const active = s.reactionWheels.filter((w) => w.isActive);
+    if (active.length === 0) return Number.NaN; // no reading — NOT a 0% health score
+    const sum = active.reduce((acc, w) => acc + w.health, 0);
+    return sum / active.length;
+  }
+
   /** H-3/C-4 fix carried over verbatim: build the AAR from REAL run metrics.
    *  Scoring model (documented in the AAR UI):
    *  100 base − 0.5×(elapsed − expert, clamped ≥0) − 10×rejectedCommands
@@ -834,8 +1008,16 @@ class TwinStore {
     const stepsDone = timing?.stepCompletions.length ?? this.activeScenario.steps.length;
     const totalSteps = this.activeScenario.steps.length;
     const rejected = timing?.rejectedCommands ?? 0;
+    // W59 (ISS-14): the baseline used to be read as a bare pair of numbers, so the
+    // record carried no statement of WHAT KIND of numbers they were and every
+    // renderer was free to present them as a standard. `basis` rides along into the
+    // record so the qualifier reaches every surface — including the certificate,
+    // where `aarCanonicalization.ts` now hashes this whole object (ISS-18).
+    // `DEFAULT_AAR_BASELINE` carries the same marker as the campaign's
+    // `aar_baseline.basis`, which is the source of truth for these figures.
     const expert = DEFAULT_AAR_BASELINE.expert_time_seconds;
     const avgOperator = DEFAULT_AAR_BASELINE.average_operator_time_seconds;
+    const baselineBasis = DEFAULT_AAR_BASELINE.basis;
 
     const timePenalty = Math.max(0, 0.5 * (elapsed - expert));
     const incompletePenalty = 5 * Math.max(0, totalSteps - stepsDone);
@@ -899,10 +1081,13 @@ class TwinStore {
         expertTimeSeconds: expert,
         averageOperatorTimeSeconds: avgOperator,
         userTimeSeconds: elapsed,
+        // W59 (ISS-14): propagate the basis qualifier into the record itself so it
+        // cannot be dropped on the way to the screen (see the note above).
+        basis: baselineBasis,
       },
       telemetryLogCount: this.ringBuffer.getCount(),
       subsystemIntegrityPcts: {
-        adcs: s.reactionWheels.reduce((acc, w) => acc + (w.isActive ? w.health : 0), 0) / Math.max(1, s.reactionWheels.filter(w => w.isActive).length),
+        adcs: this.meanActiveWheelHealth(s),
         eps: s.battery.status === 'critical' ? 55 : s.battery.cells.some(c => c.status === 'offline') ? 80 : 96,
         thermal: s.thermalNodes.some(n => n.temperatureC > n.maxTempLimitC) ? 70 : 98,
         comms: s.rf.carrierLock ? 100 : 60,

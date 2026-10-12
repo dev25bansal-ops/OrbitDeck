@@ -735,21 +735,54 @@ describe('ConsoleLayout · mission clock tiles', () => {
 });
 
 describe('ConsoleLayout · map tile', () => {
-  it('derives track samples, defaults a zero altitude to 550 km and hides the Kp overlay when telemetry is silent', async () => {
+  it('derives track samples, passes a zero altitude through raw, and hides the Kp overlay when telemetry is silent', async () => {
+    // W68: this test previously asserted that a zero altitude became 550. That
+    // was the magic-literal behaviour CORRECTNESS (F1) removed — `|| 550` also
+    // swallowed NaN, inventing an altitude for a frame that carried none, on the
+    // surface that decides station visibility. The raw value now reaches
+    // computePasses, and the fallback is stated once, in passLut.ts:137
+    // (`altitudeKm ?? DEFAULT_LEO_ALTITUDE_KM`), where `0` is a real altitude and
+    // only `undefined`/`null` fall back. So a zero here stays zero end to end.
     h.snap.state = { ...h.snap.state, altitudeKm: 0 };
     render(<ConsoleLayout position="FLIGHT" />);
 
     const wall = screen.getByTestId('panel-map');
     expect(wall.getAttribute('data-track')).toBe('3');
-    expect(wall.getAttribute('data-alt')).toBe('550');
+    expect(wall.getAttribute('data-alt')).toBe('0');
     expect(wall.getAttribute('data-sclat')).toBe('12.5');
     expect(wall.getAttribute('data-sclon')).toBe('-77.25');
     expect(wall.getAttribute('data-compact')).toBe('true');
     expect(wall.getAttribute('data-kp')).toBe('none');
-    // One LUT row per derived sample, over the real station registry.
-    expect(screen.getByTestId('panel-passlut').getAttribute('data-passes')).toBe('3');
-    expect(h.stationCount).toBeGreaterThan(0);
-    expect(h.passOptions).toEqual({ altitudeKm: 550 });
+    // The RAW altitude is forwarded, not the substituted default — this is the
+    // assertion that makes the F1 fix observable.
+    expect(h.passOptions).toEqual({ altitudeKm: 0 });
+    await settleLazyTiles();
+  });
+
+  it('passes a NaN altitude through raw to BOTH the wall and computePasses', async () => {
+    // The F1 NaN case, against the SHIPPED ConsoleLayout (the case above pins
+    // the ZERO case). ConsoleLayoutAltitude.test.tsx covers the same hazard but
+    // never renders ConsoleLayout — it re-derives the expression by hand, so
+    // reinstating `state.altitudeKm || 550` at ConsoleLayout.tsx:349 or :371
+    // left that file green. This case goes through the real component.
+    //
+    // NaN (a failed integration) is FALSY, so `|| 550` promoted it to a
+    // confident 550 km orbit: the wall drew a footprint radius and an
+    // "ALT 550 KM" header for a reading that does not exist, and the FLIGHT
+    // director's pass LUT filled with passes at up to 27 deg peak elevation.
+    h.snap.state = { ...h.snap.state, altitudeKm: Number.NaN };
+    render(<ConsoleLayout position="FLIGHT" />);
+
+    const wall = screen.getByTestId('panel-map');
+    // `String(NaN)` is 'NaN'; the substituted form would print '550'.
+    expect(
+      wall.getAttribute('data-alt'),
+      'F1: a NaN altitude was promoted to the nominal 550 km before reaching the wall. A NaN must arrive raw so the wall states (or omits) its own fallback.',
+    ).toBe('NaN');
+    expect(
+      h.passOptions,
+      'F1: a NaN altitude must reach computePasses raw. `??` names the fallback for absent input only; NaN passes through and yields no passes rather than a fabricated sky.',
+    ).toEqual({ altitudeKm: Number.NaN });
     await settleLazyTiles();
   });
 

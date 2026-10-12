@@ -39,8 +39,45 @@ export interface CriterionContext {
 const num = (v: unknown): string =>
   typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3) : String(v);
 
-const maxAbs = (xs: ReadonlyArray<number>): number =>
-  xs.reduce((m, x) => (Number.isFinite(x) ? Math.max(m, Math.abs(x)) : m), 0);
+const maxAbs = (xs: ReadonlyArray<number> | undefined): number => {
+  if (!Array.isArray(xs) || xs.length === 0) return Number.NaN;
+  let max = -Infinity;
+  for (const x of xs) {
+    if (typeof x !== 'number' || !Number.isFinite(x)) return Number.NaN;
+    max = Math.max(max, Math.abs(x));
+  }
+  return max;
+};
+
+/**
+ * Parse a criterion's own numeric capture group (`m[1]`) into a finite number.
+ *
+ * The numeric rules capture their threshold with `([\d.]+)`, which admits more
+ * than a number — `0.0.5`, `1.2.3`, a bare `.`. `Number("0.0.5")` is `NaN`, and
+ * EVERY comparison against `NaN` (`<`, `<=`, `>`, `>=`) is `false`, so an
+ * unguarded `Number(m[1])` drives the predicate straight into its `fail` branch:
+ * a criterion with a malformed number reported "definitively NOT met" on a
+ * healthy spacecraft, and that `fail` then flows into `failedCount` →
+ * `assessMissionSuccess` → the SIGNED certificate hash.
+ *
+ * That is the opposite of this module's honesty contract (see the header): an
+ * unmatchable criterion is `unevaluable`, never a pass AND never a fabricated
+ * fail. Non-finite TELEMETRY already degrades to `unevaluable` here (via
+ * maxAbs's `!Number.isFinite`); a non-finite THRESHOLD must be treated the same.
+ *
+ * Returns the parsed value when finite, otherwise a ready-to-return `unevaluable`
+ * verdict. The integer rules (`(\d+)` — Total recovery, Recovery completed, the
+ * two ST-1 thresholds) cannot produce `NaN`, so they are left unguarded; only
+ * the float-capture rules call this.
+ */
+function threshold(m: RegExpMatchArray, label: string): number | CriterionVerdict {
+  const v = Number(m[1]);
+  if (Number.isFinite(v)) return v;
+  return {
+    status: 'unevaluable',
+    reason: `criterion's own ${label} "${m[1]}" is not a number — cannot be evaluated`,
+  };
+}
 
 type Rule = (m: RegExpMatchArray, c: CriterionContext) => CriterionVerdict;
 
@@ -66,10 +103,12 @@ const ATTITUDE_DIVERGENCE_RATE_DEG_S = 0.05;
 const ATTITUDE_PERTURBATION_RATE_DEG_S = 0.005;
 
 export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
-  [/^RW-2 current draw drops to ([\d.]+)\s*A$/i, (m, c) => {
+  [/^RW-2 current draw drops to ([\d.]+)\s*A(?:\s+after\s+the\s+spare\s+switch)?$/i, (m, c) => {
     const w = c.state.reactionWheels.find((r) => r.id === 2);
     if (!w) return { status: 'unevaluable', reason: 'RW-2 not present in state' };
-    const v = Number(m[1]);
+    const t = threshold(m, 'current target');
+    if (typeof t !== 'number') return t;
+    const v = t;
     const rw = FOD_THRESHOLDS.adcs.rwCurrent;
     // K6R-15: a DEAD wheel also draws ~0 A, so `currentDrawAmps <= v` on its own
     // let a stopped wheel satisfy "current draw drops to X" — an operator saw a
@@ -109,21 +148,28 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
       ? { status: 'pass', observed: `RW-2 ${num(w.currentDrawAmps)} A` }
       : { status: 'fail', observed: `RW-2 ${num(w.currentDrawAmps)} A`, detail: `above ${v} A` };
   }],
-  [/^RW-4 successfully commanded to ([\d.]+)\s*RPM$/i, (m, c) => {
+  [/^RW-4 (?:successfully )?commanded to ([\d.]+)\s*RPM$/i, (m, c) => {
     const w = c.state.reactionWheels.find((r) => r.id === 4);
     if (!w) return { status: 'unevaluable', reason: 'RW-4 not present in state' };
-    const v = Number(m[1]);
+    const t = threshold(m, 'RPM target');
+    if (typeof t !== 'number') return t;
+    const v = t;
     return w.speedRpm >= v
       ? { status: 'pass', observed: `RW-4 ${num(w.speedRpm)} rpm` }
       : { status: 'fail', observed: `RW-4 ${num(w.speedRpm)} rpm`, detail: `below ${v} rpm` };
   }],
-  [/^Spacecraft body rates < ([\d.]+)°\/s$/i, (m, c) => {
-    const v = maxAbs(c.state.attitude.ratesDegS);
-    return v < Number(m[1])
+  [/^Spacecraft body rates < ([\d.]+)(?:°|\s*deg)\/s$/i, (m, c) => {
+    const t = threshold(m, 'rate limit');
+    if (typeof t !== 'number') return t;
+    const v = maxAbs(c.state.attitude?.ratesDegS);
+    if (!Number.isFinite(v)) {
+      return { status: 'unevaluable', reason: 'spacecraft attitude rates missing or non-finite' };
+    }
+    return v < t
       ? { status: 'pass', observed: `max |rate| ${num(v)} deg/s` }
       : { status: 'fail', observed: `max |rate| ${num(v)} deg/s`, detail: `not below ${m[1]}` };
   }],
-  [/^Total recovery executed under (\d+) seconds$/i, (m, c) => {
+  [/^Total recovery executed under (\d+)\s*seconds(?:\s*\([^)]*\))?$/i, (m, c) => {
     if (c.elapsedSeconds === undefined) return { status: 'unevaluable', reason: 'no elapsed time recorded' };
     return c.elapsedSeconds < Number(m[1])
       ? { status: 'pass', observed: `${c.elapsedSeconds.toFixed(1)} s` }
@@ -134,16 +180,20 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
     if (!cell) return { status: 'unevaluable', reason: 'battery cell 2 not present in state' };
     // There is no 'isolated' ComponentStatus — isolation is observable as the
     // cell's current collapsing, which is what the criterion's own number says.
-    const v = Number(m[1]);
+    const t = threshold(m, 'current target');
+    if (typeof t !== 'number') return t;
+    const v = t;
     return cell.currentDrawAmps <= v
       ? { status: 'pass', observed: `cell 2 @ ${num(cell.currentDrawAmps)} A` }
       : { status: 'fail', observed: `cell 2 @ ${num(cell.currentDrawAmps)} A`, detail: `not at or below ${v} A` };
   }],
   [/^Bus voltage maintained > ([\d.]+)\s*V$/i, (m, c) => {
+    const t = threshold(m, 'voltage limit');
+    if (typeof t !== 'number') return t;
     const samples = [c.state, ...(c.history ?? [])];
     if (samples.length < 2) return { status: 'unevaluable', reason: 'no history to prove "maintained"' };
     const min = Math.min(...samples.map((s) => s.battery.busVoltageV));
-    return min > Number(m[1])
+    return min > t
       ? { status: 'pass', observed: `min bus ${num(min)} V` }
       : { status: 'fail', observed: `min bus ${num(min)} V`, detail: `sagged to or below ${m[1]} V` };
   }],
@@ -151,7 +201,7 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
     status: 'unevaluable',
     reason: 'SatelliteState has no payload-power field, so this cannot be evaluated',
   })],
-  [/^Recovery completed within (\d+) seconds$/i, (m, c) => {
+  [/^Recovery completed within (\d+)\s*seconds(?:\s*\([^)]*\))?$/i, (m, c) => {
     if (c.elapsedSeconds === undefined) return { status: 'unevaluable', reason: 'no elapsed time recorded' };
     return c.elapsedSeconds <= Number(m[1])
       ? { status: 'pass', observed: `${c.elapsedSeconds.toFixed(1)} s` }
@@ -161,7 +211,10 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
     const st2 = c.state.starTrackers.find((s) => s.id === 2);
     if (!st2) return { status: 'unevaluable', reason: 'star tracker 2 not present in state' };
     if (!st2.locked) return { status: 'fail', observed: 'ST-2 not locked', detail: 'navigation not switched' };
-    const r = maxAbs(c.state.attitude.ratesDegS);
+    const r = maxAbs(c.state.attitude?.ratesDegS);
+    if (!Number.isFinite(r)) {
+      return { status: 'unevaluable', reason: 'spacecraft attitude rates missing or non-finite' };
+    }
     return r <= ATTITUDE_DIVERGENCE_RATE_DEG_S
       ? { status: 'pass', observed: `ST-2 locked, max |rate| ${num(r)} deg/s` }
       : { status: 'fail', observed: `ST-2 locked, max |rate| ${num(r)} deg/s`, detail: 'attitude diverged' };
@@ -179,14 +232,14 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
       ? { status: 'pass', observed: `ST-1 tracking ${st1.trackedStars} stars` }
       : { status: 'fail', observed: `ST-1 tracking ${st1.trackedStars} stars`, detail: `not above ${threshold}` };
   }],
-  [/^ST-1 rebooted and restored to >\s*(\d+)\s*tracked stars$/i, (m, c) => {
+  [/^ST-1 rebooted and restored to >\s*(\d+)\s*tracked stars(?:\s*\([^)]*\))?$/i, (m, c) => {
     const st1 = c.state.starTrackers.find((s) => s.id === 1);
     if (!st1) return { status: 'unevaluable', reason: 'star tracker 1 not present in state' };
     return st1.trackedStars > Number(m[1])
       ? { status: 'pass', observed: `ST-1 tracking ${st1.trackedStars} stars` }
       : { status: 'fail', observed: `ST-1 tracking ${st1.trackedStars} stars`, detail: `not above ${m[1]}` };
   }],
-  [/^Attitude errors bounded < ([\d.]+)°$/i, () => ({
+  [/^Attitude errors bounded < ([\d.]+)(?:°|\s*deg)$/i, () => ({
     status: 'unevaluable',
     reason: 'no attitude-error field in SatelliteState; the SPEC defines no proxy',
   })],
@@ -199,7 +252,9 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
       : { status: 'fail', observed: `${dropped}/${samples.length} samples unlocked`, detail: 'link dropped' };
   }],
   [/^Tank pressure stabilized under ([\d.]+)\s*Bar$/i, (m, c) => {
-    const limit = Number(m[1]);
+    const t = threshold(m, 'pressure limit');
+    if (typeof t !== 'number') return t;
+    const limit = t;
     const holdSeconds = c.sustainedSeconds ?? 10;
     const samples = [...(c.history ?? []), c.state];
     if (samples.length < 2) return { status: 'unevaluable', reason: 'no history to prove "stabilized"' };
@@ -234,8 +289,41 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
       ? { status: 'pass', observed: `peak ${num(peak)} bar sustained over ${spanSeconds.toFixed(1)} s (${window.length} samples)` }
       : { status: 'fail', observed: `peak ${num(peak)} bar over ${spanSeconds.toFixed(1)} s (${window.length} samples)`, detail: `not sustained under ${limit} bar for ${holdSeconds} s` };
   }],
+  [/^Tank pressure back inside the nominal envelope \[([\d.]+),\s*([\d.]+)\]\s*Bar$/i, (m, c) => {
+    // Two float captures: a malformed bound in EITHER slot makes the criterion
+    // unevaluable (a `p >= NaN` bound would otherwise report `fail`).
+    const min = Number(m[1]);
+    const max = Number(m[2]);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      return { status: 'unevaluable', reason: `envelope bounds "${m[1]}", "${m[2]}" are not both numbers — cannot be evaluated` };
+    }
+    const p = c.state.propulsion.tankPressureBar;
+    return p >= min && p <= max
+      ? { status: 'pass', observed: `pressure ${num(p)} bar` }
+      : { status: 'fail', observed: `pressure ${num(p)} bar`, detail: `outside [${min}, ${max}] bar` };
+  }],
+  [/^PROP_VALVE_STATE reports the purge valve (Open|Closed)(?:\s*\([^)]*\))?$/i, (m, c) => {
+    const expected = m[1].toLowerCase();
+    const actual = String(c.state.propulsion.valveState).toLowerCase();
+    return actual === expected
+      ? { status: 'pass', observed: `valveState is ${c.state.propulsion.valveState}` }
+      : { status: 'fail', observed: `valveState is ${c.state.propulsion.valveState}`, detail: `expected ${m[1]}` };
+  }],
+  [/^Pressure remains below the ([\d.]+)\s*Bar warning level(?:\s*with no re-excursion)?$/i, (m, c) => {
+    const t = threshold(m, 'warning level');
+    if (typeof t !== 'number') return t;
+    const limit = t;
+    const samples = [c.state, ...(c.history ?? [])];
+    const peak = Math.max(...samples.map((s) => s.propulsion.tankPressureBar));
+    return peak < limit
+      ? { status: 'pass', observed: `peak ${num(peak)} bar` }
+      : { status: 'fail', observed: `peak ${num(peak)} bar`, detail: `reached or exceeded ${limit} bar` };
+  }],
   [/^No delta-V attitude perturbation$/i, (_m, c) => {
-    const r = maxAbs(c.state.attitude.ratesDegS);
+    const r = maxAbs(c.state.attitude?.ratesDegS);
+    if (!Number.isFinite(r)) {
+      return { status: 'unevaluable', reason: 'spacecraft attitude rates missing or non-finite' };
+    }
     return r < ATTITUDE_PERTURBATION_RATE_DEG_S
       ? { status: 'pass', observed: `max |rate| ${num(r)} deg/s` }
       : { status: 'fail', observed: `max |rate| ${num(r)} deg/s`, detail: 'attitude was perturbed' };
@@ -244,8 +332,10 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
     if (c.initialPropellantKg === undefined) {
       return { status: 'unevaluable', reason: 'no initial propellant mass recorded' };
     }
+    const t = threshold(m, 'loss limit');
+    if (typeof t !== 'number') return t;
     const loss = c.initialPropellantKg - c.state.propulsion.propellantMassKg;
-    return loss < Number(m[1])
+    return loss < t
       ? { status: 'pass', observed: `loss ${num(loss)} kg` }
       : { status: 'fail', observed: `loss ${num(loss)} kg`, detail: `not under ${m[1]} kg` };
   }],

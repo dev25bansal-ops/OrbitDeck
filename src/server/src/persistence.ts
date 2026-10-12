@@ -243,7 +243,7 @@ export async function listAars(limit: number = 50, offset: number = 0): Promise<
   }
   // Records older than the requested page still count towards `total` so the
   // client can page further back; they are counted, never materialised.
-  for (let i = 0; i < lines.length - end; i++) {
+  for (let i = end; i < lines.length; i++) {
     if (parseAarLine(lines[i]) !== null) restTotal++;
   }
   return { aars, total: pageTotal + restTotal };
@@ -479,6 +479,21 @@ async function readAllScenarioPacks(): Promise<ScenarioPackFile[]> {
  * removing anything. `exists` reflects the `.yaml` body; `createdBy` is the
  * sidecar owner or null when the pack exists but has no recorded owner. Queued
  * so the pair can never be read torn between the two writes of a publish.
+ */
+/** Read the owner recorded for a scenario pack.
+ *
+ *  W59/ISS-16 correction: this was catalogued as dead code on the grounds that
+ *  `server.ts` imports it into its `__test__` surface but no production route
+ *  calls it. That was wrong — it is a real persistence primitive with two
+ *  passing tests (`persistenceDepth.test.ts`), not an orphan. What is true is
+ *  narrower and worth stating: **the owner check it exists to serve is not yet
+ *  enforced on the overwrite path.**
+ *
+ *  `POST /api/scenarios/packs` guards overwrites with its own owner lookup
+ *  (409 on a foreign pack), so the protection is not absent — it is duplicated
+ *  at the route rather than served from here. This function is the reusable
+ *  form; a future route that needs the same check should call it instead of
+ *  re-deriving the ownership rule a third time.
  */
 export function getScenarioPackOwnership(id: string): Promise<{ exists: boolean; createdBy: string | null }> {
   return enqueueStoreTask(() => readScenarioPackOwnership(id));

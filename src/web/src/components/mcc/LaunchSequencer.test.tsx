@@ -39,7 +39,8 @@ import {
   holdCoordinator,
   type Milestone,
 } from './launchSequence';
-import { LaunchSequencer, correlateGoNoGoConflicts } from './LaunchSequencer';
+import { LaunchSequencer } from './LaunchSequencer';
+import { correlateGoNoGoConflicts } from './launchGoNoGoCorrelation';
 // K3-31: the SHIPPED poll roster (six CONSOLE_POSITIONS seats, GoNoGoPoll.tsx:31-35
 // → pollSequencer.startPoll at GoNoGoPoll.tsx:123). Pinning the correlation to this
 // instead of only the 2-entry fixture below is what catches owner↔console drift.

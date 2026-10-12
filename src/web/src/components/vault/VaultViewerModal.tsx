@@ -17,8 +17,33 @@ interface VaultViewerModalProps {
   onClose: () => void;
 }
 
+/**
+ * The five vault documents, and the single source of truth for the `activeDoc` union.
+ *
+ * W59: the list used to be an inline array of object literals inside JSX, while
+ * `activeDoc`'s type was a hand-written string union declared separately at the
+ * `useState` call. Nothing connected the two, so adding a sixth document to the list
+ * would not have been a type error at the list — only at the render branches below it —
+ * and `setActiveDoc(doc.id as any)` silenced exactly that check. The `as any` is the
+ * evidence that the two lists were already drifting: it exists to make a wrong id
+ * compile. The `VAULT_DOCS` const below is typed `as const` so `VaultDocId` is DERIVED
+ * from the list rather than restated, and the click handler no longer needs a cast —
+ * a typo in an id is now a compile error instead of a silent no-op that leaves the panel
+ * showing the previously-selected document.
+ */
+const VAULT_DOCS = [
+  { id: 'claims', label: 'Corrected Claims (v2.0)', icon: Award, tag: 'CRITICAL' },
+  { id: 'slingshot', label: 'Slingshot Watch File', icon: ShieldAlert, tag: 'HIGH THREAT' },
+  { id: 'india', label: 'India Market & Constellations', icon: TrendingUp, tag: 'MARKET' },
+  { id: 'datasets', label: 'OPSSAT-AD & Telemetry Data', icon: Database, tag: 'VALIDATION' },
+  { id: 'evidence', label: 'Human Error Evidence Base', icon: Users, tag: 'ACADEMIC' },
+] as const;
+
+/** Derived from the list, so the union can never fall out of step with the documents. */
+type VaultDocId = typeof VAULT_DOCS[number]['id'];
+
 export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) => {
-  const [activeDoc, setActiveDoc] = useState<'claims' | 'slingshot' | 'india' | 'datasets' | 'evidence'>('claims');
+  const [activeDoc, setActiveDoc] = useState<VaultDocId>('claims');
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
@@ -32,7 +57,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
             <div>
               <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
                 <span>ORBITDECK KNOWLEDGE VAULT</span>
-                <span className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">Obsidian Sync</span>
+                <span className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">Build-Time Snapshot</span>
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Aug 2026 Global Research Sweep · 33 Agents · ~2,400 Primary Source Fetches
@@ -41,6 +66,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
           </div>
           <button
             onClick={onClose}
+            aria-label="Close OrbitDeck knowledge vault"
             className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
           >
             <X className="w-5 h-5" />
@@ -55,19 +81,19 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
               Core Intelligence Files
             </span>
 
-            {[
-              { id: 'claims', label: 'Corrected Claims (v2.0)', icon: Award, tag: 'CRITICAL' },
-              { id: 'slingshot', label: 'Slingshot Watch File', icon: ShieldAlert, tag: 'HIGH THREAT' },
-              { id: 'india', label: 'India Market & Constellations', icon: TrendingUp, tag: 'MARKET' },
-              { id: 'datasets', label: 'OPSSAT-AD & Telemetry Data', icon: Database, tag: 'VALIDATION' },
-              { id: 'evidence', label: 'Human Error Evidence Base', icon: Users, tag: 'ACADEMIC' },
-            ].map(doc => {
+            {VAULT_DOCS.map(doc => {
               const Icon = doc.icon;
               const isSelected = activeDoc === doc.id;
               return (
                 <button
                   key={doc.id}
-                  onClick={() => setActiveDoc(doc.id as any)}
+                  onClick={() => setActiveDoc(doc.id)}
+                  // W59 (A11Y-5): the five sidebar entries were visually distinguished only by a
+                  // background colour, so assistive tech saw five identical controls with no
+                  // indication which document was open. `aria-current` states it, and it is what lets
+                  // a screen-reader user navigate the list by state rather than by position. Only
+                  // the selected entry carries it, so exactly one is current at a time.
+                  aria-current={isSelected ? 'true' : undefined}
                   className={`w-full text-left px-3 py-2.5 rounded-lg flex items-center justify-between transition shadow-sm ${
                     isSelected
                       ? 'bg-sky-50 text-sky-900 font-bold border border-sky-400'
@@ -112,7 +138,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                       <span className="text-[10px] bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-md border border-emerald-300">Verified & Sourced</span>
                     </div>
                     <p className="text-slate-700">
-                      In the largest published NASA review, operations error accounted for <strong>38% of 1,580 Incident Surprise Anomaly (ISA) reports</strong> across JPL Voyager/Magellan missions (Bruno, Welz, Barnes & Sherif 1993, NASA NTRS 19940007062).
+                      In the largest published NASA review, operations error accounted for <strong>38% of 1,580 Incident Surprise Anomaly (ISA) reports</strong> across JPL Voyager/Magellan missions (Bruno, Welz, Sherif & Barnes, SOAR 1992 proceedings, published Feb 1993; NASA NTRS 19940007062).
                     </p>
                   </div>
 
@@ -165,8 +191,14 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
 
                 <div className="space-y-2.5">
                   {[
-                    { name: 'Pixxel Space', status: '6 commercial Fireflies flying in orbit; ~24 planned. IN-SPACe EO PPP lead.', priority: 'Anchor Target #1' },
-                    { name: 'GalaxEye Space', status: 'Mission Drishti launched May 3 2026 (OptoSAR hybrid imaging, heaviest private sat).', priority: 'Anchor Target #2' },
+                    // Reconciled 2026-10-11 to Constellation Fleet Specifications.md
+                    // (the source shipped below this card): Firefly-01 (Shakuntala) is
+                    // End-of-Life as of 2026-09-21 and Drishti-01 lost contact
+                    // 2026-07-07, recovery unlikely. The previous flat "flying in
+                    // orbit" / "launched May 3 2026" statuses contradicted the source
+                    // on the same panel — on the customer-pipeline surface.
+                    { name: 'Pixxel Space', status: '6 commercial Fireflies launched; Firefly-01 (Shakuntala) End-of-Life as of 2026-09-21, remainder in orbit; ~24 planned. IN-SPACe EO PPP lead.', priority: 'Anchor Target #1' },
+                    { name: 'GalaxEye Space', status: 'Mission Drishti-01 launched May 3 2026 (OptoSAR hybrid imaging, heaviest private sat); Lost Contact 2026-07-07, recovery unlikely — replacements being built.', priority: 'Anchor Target #2' },
                     { name: 'Digantara', status: 'SCOT flying since Jan 2025 (commercial space-based SSA). Lower telemetry friction.', priority: 'Anchor Target #3' },
                     { name: 'Dhruva Space', status: 'Full-stack platform: P-DoT, P-30 (TRL9), and ground station network in Hyderabad.', priority: 'Customer Target' },
                   ].map((cust, idx) => (
@@ -227,10 +259,14 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
               </div>
             )}
 
-            {/* M-11 fix: vault source markdown rendered via ?raw import — proves Obsidian Sync without hard-coded drift */}
+            {/* M-11 fix: vault source markdown rendered via ?raw import — the card
+                above and this source can be compared on one panel. W68: the text is
+                a BUILD-TIME SNAPSHOT (src/data/vault-snapshot/, refreshed by
+                scripts/copy-vault-docs.mjs on prebuild); nothing syncs at runtime,
+                so the label says snapshot rather than implying a live Obsidian link. */}
             <details className="mt-6 border border-slate-200 rounded-lg overflow-hidden">
               <summary className="cursor-pointer px-3 py-2 bg-slate-50 text-[10px] font-bold text-slate-600 hover:bg-slate-100">
-                Source Markdown (Obsidian Sync — {activeDoc} • M-11 ?raw import • updates without code change)
+                Source Markdown (build-time snapshot — {activeDoc} • M-11 ?raw import, refreshed at prebuild)
               </summary>
               <pre className="p-3 bg-slate-900 text-emerald-300 font-mono text-[10px] overflow-auto max-h-64 whitespace-pre-wrap break-words">
                 {activeDoc === 'claims' ? claimsRaw : activeDoc === 'slingshot' ? slingshotRaw : activeDoc === 'india' ? indiaRaw : activeDoc === 'datasets' ? datasetsRaw : evidenceRaw}

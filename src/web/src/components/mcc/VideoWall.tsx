@@ -47,10 +47,22 @@ const WallGroundTrack: React.FC<{ className?: string }> = ({ className = '' }) =
   const samples = useMemo(
     () => deriveTrackSamples(state),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [memoKey, state.spacecraftModel.id],
+    // CORRECTNESS (F2): `state.spacecraftModel.id` sat in the DEPENDENCY ARRAY,
+    // so it threw BEFORE deriveTrackSamples could reach its own honest
+    // no-track face — a COLD twin (the store commits a frame before the
+    // spacecraft model exists) took the whole tile down with a TypeError.
+    // `?.` matches the guard already shipped at MccWorkspace.tsx:119 and
+    // panelRegistry.ts:154; this site had simply drifted.
+    [memoKey, state.spacecraftModel?.id],
   );
   const passes = useMemo(
-    () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm || 550 }),
+    // CORRECTNESS (F1): `|| 550` turned a NaN altitude (a failed integration,
+    // falsy) into 550, so the video-wall pass LUT showed passes at up to 27 deg
+    // peak elevation for a frame carrying no altitude at all — a measurement
+    // invented from an absent reading. Hand the RAW value to computePasses and
+    // let its own `?? DEFAULT_LEO_ALTITUDE_KM` (passLut.ts:137) name the
+    // fallback once, in one place.
+    () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm }),
     [samples, state.altitudeKm],
   );
   return (
@@ -63,7 +75,7 @@ const WallGroundTrack: React.FC<{ className?: string }> = ({ className = '' }) =
           trackSamples={samples}
           scLat={state.latitudeDeg}
           scLon={state.longitudeDeg}
-          altitudeKm={state.altitudeKm || 550}
+          altitudeKm={state.altitudeKm}
           compact
           className="h-full"
         />
@@ -108,9 +120,15 @@ const ClockHero: React.FC = () => {
 };
 
 const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
-  const rows = useMemo(() => GROUND_STATIONS.map((s) => s.id), []);
+  // CORRECTNESS (F5): this used to be `const rows = useMemo(() =>
+  // GROUND_STATIONS.map((s) => s.id), [])`. GROUND_STATIONS is a module
+  // CONSTANT, so the memo could never invalidate — it recomputed nothing and
+  // guarded nothing — and `rows` was read only for `.length`. It was dead
+  // indirection over a constant. Read the roster directly: one fewer hook, and
+  // the station count is now visibly the roster's own count.
+  const stationCount = GROUND_STATIONS.length;
   // An empty roster has nothing to rotate: a bare modulo would be NaN.
-  const focusRow = rows.length > 0 ? focusIdx % rows.length : -1;
+  const focusRow = stationCount > 0 ? focusIdx % stationCount : -1;
   return (
     <section
       className="mcc-panel p-2 flex flex-col min-h-0 h-full"
@@ -118,7 +136,7 @@ const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
     >
       <header className="mcc-label flex items-baseline justify-between px-1 pb-1 text-[9px]">
         <span className="tracking-[0.2em]">GROUND NETWORK · ISTRAC / DSN</span>
-        <span className="tabular-nums">{rows.length} SITES</span>
+        <span className="tabular-nums">{stationCount} SITES</span>
       </header>
       <ul className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1">
         {GROUND_STATIONS.map((s, i) => {

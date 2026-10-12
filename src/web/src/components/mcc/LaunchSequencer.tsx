@@ -35,7 +35,9 @@ import { AlertTriangle, Check, Circle, Flag, Pause, Play, RotateCcw, Star } from
 import { missionClock, type MissionPhase } from '../../state/missionClock';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import { usePollSequencer } from '../../hooks/usePollSequencer';
-import type { PollConsole, PollState } from '../../state/pollSequencer';
+// W59: the poll-correlation helper that used to need `PollConsole`/`PollState`
+// here moved to `launchGoNoGoCorrelation.ts`; this file no longer references
+// either type, so the type-only import goes with it.
 import {
   DEFAULT_COUNTDOWN_S,
   DEFAULT_PSLV_SEQUENCE,
@@ -101,61 +103,14 @@ const ROW_SR_STATUS: Record<MilestoneStatus, string> = {
 };
 
 // ── W54-M6: GO/NO-GO poll correlation (audit 2.4 enhancement) ───────────────
-
-/**
- * One correlation cue: a not-yet-DONE sequencer step whose owning station is
- * NO-GO in the active GO/NO-GO poll. The panel renders an amber pulse dot
- * with a tooltip naming the conflicting position.
- */
-export interface GoNoGoConflict {
-  /** Milestone id (rows are keyed by it). */
-  milestoneId: string;
-  /** Human position label — "CALLSIGN (Role)" — for the tooltip. */
-  position: string;
-}
-
-/**
- * Pure derivation (W54-M6): which of the board's rows conflict with a NO-GO
- * answer in the live poll. Read-only wiring — the sequencer never actuates
- * the poll. Rules:
- * - Only while the poll is POLLING. IDLE / COMPLETE / ABORTED → [] (COMPLETE
- *   means every NO-GO was cleared; the panel's own banner covers the hold).
- * - A row conflicts when its milestone.owner matches (case-insensitively)
- *   the NO-GO console's id OR callsign. K3-31 measured this against the two
- *   shipped rosters (`DEFAULT_PSLV_SEQUENCE` × `DEFAULT_POLL_CONSOLES`, the
- *   six `CONSOLE_POSITIONS` seats lower-cased): exactly 2 of the 10 owner
- *   strings have a seat — FLIGHT (id `flight`, 3 rows) and TTC (id `ttc`,
- *   1 row) — so 4 of the 21 rows are cueable. The other 8 owners (RANGE,
- *   STAGE1-4, GUID, POWER, LEOP) are disjoint BY DESIGN, not a missed match:
- *   the poll never canvasses those stations, so they have no NO-GO answer to
- *   conflict with. Do NOT "repair" this with an owner→console lookup table —
- *   it would assert a correlation the round never asked about. The overlap is
- *   pinned against the real roster (not a 2-entry test fixture) by
- *   `correlateGoNoGoConflicts` on production consoles below, so a rename on
- *   either side fails a test instead of silently shrinking the cueable set.
- * - DONE rows are excluded: the cue is about steps still ahead.
- */
-export function correlateGoNoGoConflicts(
-  rows: readonly MilestoneViewRow[],
-  poll: Pick<PollState, 'phase' | 'consoles' | 'responses'>,
-): GoNoGoConflict[] {
-  if (poll.phase !== 'POLLING') return [];
-  const nogo = poll.consoles.filter((c) => poll.responses[c.id] === 'NOGO');
-  if (nogo.length === 0) return [];
-  const byOwner = new Map<string, PollConsole>();
-  for (const c of nogo) {
-    byOwner.set(c.id.toUpperCase(), c);
-    byOwner.set(c.callsign.toUpperCase(), c);
-  }
-  const conflicts: GoNoGoConflict[] = [];
-  for (const row of rows) {
-    if (row.status === 'DONE') continue;
-    const c = byOwner.get(row.milestone.owner.toUpperCase());
-    if (c === undefined) continue;
-    conflicts.push({ milestoneId: row.milestone.id, position: `${c.callsign} (${c.role})` });
-  }
-  return conflicts;
-}
+// W59: the correlation DERIVATION (GoNoGoConflict, correlateGoNoGoConflicts)
+// moved to the sibling `launchGoNoGoCorrelation.ts` — it is a pure function
+// over view rows, so keeping it here made every edit of this component a Fast
+// Refresh full reload. W59 CORRECTION: an earlier pass also re-exported the
+// symbol here to preserve `LaunchSequencer.test.tsx`'s import path; a re-export
+// re-triggers the rule rather than silencing it, so the suite now imports from
+// `launchGoNoGoCorrelation` directly.
+import { correlateGoNoGoConflicts, type GoNoGoConflict } from './launchGoNoGoCorrelation';
 
 const MilestoneRow: React.FC<{ row: MilestoneViewRow; conflict?: GoNoGoConflict }> = ({
   row,

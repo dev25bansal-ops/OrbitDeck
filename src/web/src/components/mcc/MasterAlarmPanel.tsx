@@ -140,14 +140,41 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
   // remain — never drifts forward as old alarms clear — and released back to
   // null once the list empties so a fresh run re-anchors at its own first
   // alarm (A04 MINOR-m3; the rule lives in missionEpochFor, unit-tested).
-  // M11 NIT-1 fix: the sticky-epoch fold lives in a useMemo keyed on
-  // `alarms` (recomputed only on real alarm changes) instead of mutating a
-  // ref unconditionally during every render pass.
-  const epochRef = useRef<number | null>(null);
-  const epochMs = useMemo(() => {
-    const next = missionEpochFor(alarms, epochRef.current);
-    epochRef.current = next;
-    return next;
+  // M11 NIT-1 fix: the sticky-epoch fold is no longer a per-render ref write —
+  // it is a one-time mount initializer plus an effect keyed on `alarms` (see
+  // below), so it recomputes only on real alarm-list changes.
+  //
+  // W59 (first-paint): the epoch is LAZY-INITIALISED from the same fold at
+  // mount — `useState(() => missionEpochFor(alarms, null))` — so the FIRST
+  // committed frame already carries the real T+ stamp for a board that had
+  // alarms at mount. The old `useState(null)` + effect form computed the epoch
+  // only in a passive effect, which runs AFTER paint, so frame 1 rendered every
+  // row "—" and the stamp appeared one frame late. The initializer is React's
+  // own "run once, memoised" mount-time creation — it is NOT a per-render fold,
+  // so the lint rationale for leaving the fold out of the render body stands:
+  // it runs exactly once, on the mount render, and is rolled back with that
+  // render if it is thrown away. The effect below still owns every
+  // [alarms]-driven update after mount.
+  const [epochMs, setEpochMs] = useState<number | null>(() => missionEpochFor(alarms, null));
+  // W59 (react/refs): the sticky epoch was folded inside a useMemo that both READ
+  // `epochRef.current` and WROTE it back during render. That is a real staleness
+  // bug, not a style nit: the fold depends on the PREVIOUS render's value, so the
+  // value the operator saw could be one render behind the alarms list driving it,
+  // and under React 18/19's repeated render passes (StrictMode, concurrent
+  // interruption/restart) the memo can run more than once per commit — and a
+  // ref write is NOT rolled back when a render is thrown away. `missionEpochFor`
+  // is MIN-dominant (it never returns a value above min(previous, alarms)), so a
+  // discarded speculative pass could still permanently move the epoch forward.
+  //
+  // The epoch is deliberately EXCLUDED from the effect dependency array below —
+  // not an oversight. Keying the effect on epochMs would feed the fold its own
+  // output: `missionEpochFor` is idempotent for a sticky epoch (min(prev, same
+  // alarms) === prev, so no setState and no loop), but if it ever returned a
+  // different value the effect would retrigger and the fold would keep walking.
+  // Keying on `alarms` — the only thing that can legitimately change the answer —
+  // gives exactly one recomputation per alarm-list transition.
+  useEffect(() => {
+    setEpochMs((prev) => missionEpochFor(alarms, prev));
   }, [alarms]);
 
   // Bell mute (mirrors the mccTones singleton so header/panel stay in sync).
@@ -156,7 +183,17 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
 
   // A04 M4: per-mount owner token — the annunciator ref-counts consumers,
   // so this instance's acquire/release can never silence a sibling window.
-  const toneOwner = useRef<object>({}).current;
+  //
+  // W59 (react/refs): this WAS `const toneOwner = useRef<object>({}).current;` —
+  // a ref read during render, flagged 4x by the rule. The token's entire job is
+  // to be a per-mount identity for mccTones' `Map<AnnunciatorTone, Set<ToneOwner>>`
+  // ref-count, and the value never needs to be render data at all. useState's
+  // lazy initialiser produces the identical "computed once, then frozen" lifetime
+  // with no ref read: both give an object created once per mount and stable for
+  // the component's whole life, which is the only property acquire/release needs
+  // (Set.has is by identity). StrictMode double-mount behaves the same way in both
+  // forms, since the mount-phase cleanup already releases the token.
+  const [toneOwner] = useState<object>(() => ({}));
 
   // Aural annunciator: loop follows unacked counts; ACK/mute stops it. Re-runs
   // on mute flips so unmuting re-arms still-unacked tones.

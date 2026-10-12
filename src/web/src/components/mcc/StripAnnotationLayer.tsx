@@ -51,7 +51,9 @@
  * layout). Fixing it properly is a StripChart change, not a change to this file.
  */
 import React from 'react';
-import { sampleToY } from './stripMath';
+// W59: `sampleToY` was only reached through `annotationPointY`, which now lives
+// in `annotationPointY.ts`; this component renders the layer and never maps a
+// value itself, so the import goes with it.
 
 /**
  * AUDIT HIGH-6: this overlay had drifted from the canvas it annotates. It
@@ -90,16 +92,19 @@ export interface AnnotationStripSpec {
   color: string;
 }
 
-/** Y position (CSS px, top-down) for a value inside a plot of `plotH`
- *  px, matching StripChart's own sampleToY mapping. */
-export function annotationPointY(
-  value: number,
-  rangeMax: number,
-  rangeMin: number,
-  plotH: number
-): number {
-  return sampleToY(value, { max: rangeMax, min: rangeMin }, plotH);
-}
+/**
+ * W59: `annotationPointY` moved to the sibling `annotationPointY.ts` so this
+ * component module exports only components and keeps a working Fast Refresh
+ * path. Re-exported here because `StripAnnotationLayer.test.tsx` and
+ * `tests/unit/stripChartMotion.test.tsx` both import it (directly, and via a
+ * dynamic import of this module) purely to pin the canvas mapping arithmetic.
+ *
+ * NOTE for the next reader of `StripAnnotationLayer.test.tsx`: that suite also
+ * imports `./StripChart.tsx?raw` and asserts on the STRIP CHART's markup
+ * (`<canvas …/>` classes, the `wrapRef` card div, role/aria-label), not on
+ * anything in this file. This split cannot invalidate those string assertions.
+ */
+import { annotationPointY } from './annotationPointY';
 
 interface StripAnnotationLayerProps {
   strips: ReadonlyArray<AnnotationStripSpec>;

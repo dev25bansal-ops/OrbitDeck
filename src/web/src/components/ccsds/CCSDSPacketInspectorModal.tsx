@@ -8,6 +8,25 @@ import { ErrorBoundary } from '../ErrorBoundary';
 // saraswatiToolUseService.ts:118). Imported here rather than re-stated: the local
 // 2-clause copy dropped `frictionCoeff > 0.03` and so under-flagged ADCS anomalies.
 import { isRw2Fault } from '../../services/saraswatiToolUseService';
+// W60 (CCS-THRESH): the engineering-values panel's red/green verdicts and the EPS arm of
+// the anomaly gate used to carry PRIVATE copies of thresholds the twin classifies with.
+// All of them are read here instead, so the panel cannot disagree with the fault model it
+// is reporting on. See the block comment at the RW-2 Current Draw row for what had drifted.
+import { ADCS_FAULT_TRIP_CURRENT_AMPS, isFodBatteryWarning } from '@shared/fodThresholds';
+import { THRESHOLDS } from '../../sim/physicsEngine';
+// W59: the two pure CCSDS frame rules (CRC-16-CCITT, the §4.2.2 per-APID
+// sequence counter) moved to the sibling `ccsdsFrameRules.ts` so this module
+// exports only its component. They were also re-exported here at first, which
+// re-triggers `react(only-export-components)` rather than silencing it — the
+// two suites now import them from their real home.
+import { crc16Ccitt, nextSequenceCount } from './ccsdsFrameRules';
+
+// An unreadable telemetry value is not a zero and must not be rendered or styled as healthy.
+const formatFinite = (value: number | null | undefined, digits: number): string =>
+  typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '—';
+
+const isFiniteDisplayValue = (value: unknown): boolean =>
+  typeof value === 'string' && value !== '—' && Number.isFinite(Number(value));
 
 interface CCSDSPacket {
   packetId: string;
@@ -19,32 +38,11 @@ interface CCSDSPacket {
   packetLength: number;
   hexDump: string;
   parsedValues: Record<string, any>;
-  hasAnomaly: boolean;
+  /** null means this synthetic packet has no matching telemetry verdict. */
+  hasAnomaly: boolean | null;
+  telemetryVerified: boolean;
   crcHex: string;
   crcPassed: boolean;
-}
-
-// I15: CRC-16-CCITT (poly 0x1021 = x16+x12+x5+1) for CCSDS frame validation per CCSDS 133.0-B-2 §4
-export function crc16Ccitt(bytes: number[]): number {
-  let crc = 0xFFFF;
-  for (const b of bytes) {
-    crc ^= (b << 8);
-    for (let i = 0; i < 8; i++) {
-      if (crc & 0x8000) crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
-      else crc = (crc << 1) & 0xFFFF;
-    }
-  }
-  return crc & 0xFFFF;
-}
-
-// FEAT-13: CCSDS 133.0-B-2 §4.2.2 requires the packet sequence count to be a per-APID
-// monotonically incrementing counter (14-bit, wraps at 16384) — not random values.
-// `counters` maps APID → next count; exported for unit testing.
-export function nextSequenceCount(counters: Map<number, number>, apid: number): number {
-  const current = counters.get(apid) ?? 0;
-  const count = current & 0x3FFF;
-  counters.set(apid, (count + 1) & 0x3FFF);
-  return count;
 }
 
 interface CCSDSPacketInspectorModalProps {
@@ -75,13 +73,13 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
     stateRef.current = state;
   });
 
-  // Generate synthetic but realistic CCSDS Space Packet Protocol (SPP) frames based on live satellite state
+  // Generates synthetic CCSDS Space Packet Protocol (SPP) frames from selected live-state fields.
   useEffect(() => {
     if (isPaused) return;
 
     const interval = setInterval(() => {
       const now = new Date();
-      const timeStr = now.toTimeString().split(' ')[0] + '.' + now.getMilliseconds().toString().padStart(3, '0');
+      const timeStr = now.toISOString().slice(11, 23);
       const state = stateRef.current;
 
       const apids = [
@@ -96,14 +94,25 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
 
       const chosen = apids[Math.floor(Math.random() * apids.length)];
       const rw2 = state.reactionWheels.find(w => w.id === 2);
-      // NEW-CCS-1: one gate, shared with the SARASWATI tools. The local copy this replaces
-      // was `rw2 && (amps > 0.6 || temp > 35)` — `boolean | undefined`, hence the
-      // `Boolean(...)` wrapper; the exported predicate is strict `boolean`, so the wrapper
-      // is gone. The EPS branch still yields `boolean | undefined` and is still collapsed
-      // once, at `hasAnomaly: Boolean(hasAnomaly)` below — unchanged.
-      // NEW-POSCELL: cell #2 by its declared id; absent cell fails CLOSED.
       const cell2 = state.battery.cells.find((c) => c.id === 2);
-      const hasAnomaly = (chosen.sub === 'ADCS' && isRw2Fault(rw2)) || (chosen.sub === 'EPS' && ((cell2?.temperatureC ?? 0) > 40));
+      const telemetryVerified = chosen.sub === 'ADCS'
+        ? Boolean(rw2) &&
+          [
+            state.attitude.ratesDegS[0], state.attitude.ratesDegS[1],
+            rw2?.currentDrawAmps, rw2?.temperatureC,
+          ].every((value) => typeof value === 'number' && Number.isFinite(value))
+        : chosen.sub === 'EPS'
+          ? cell2 !== undefined &&
+            [state.battery.busVoltageV, cell2.temperatureC, state.battery.stateOfChargePct]
+              .every((value) => typeof value === 'number' && Number.isFinite(value))
+          : false;
+      const hasAnomaly = !telemetryVerified
+        ? null
+        : chosen.sub === 'ADCS'
+          ? isRw2Fault(rw2)
+          : chosen.sub === 'EPS'
+            ? isFodBatteryWarning(cell2!.temperatureC)
+            : null;
 
       // Construct CCSDS primary header (6 bytes) + secondary header (6 bytes time) + payload — I15: real framing
       const version = 0; // 3 bits
@@ -114,17 +123,66 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
       const seqFlags = 3; // 3 = unsegmented
       const seqCount = nextSequenceCount(seqCountersRef.current, chosen.apid); // FEAT-13: monotonic per-APID counter (was Math.random)
       const seqField = ((seqFlags & 0x3) << 14) | seqCount;
-      // Packet length = (secondary hdr (6) + user data (14) + PECF CRC (2) - 1) per CCSDS 133.0-B-2 §4.1.4
+      // W59 (CCS-LEN): CCSDS 133.0-B-2 §4.1.4 defines the Packet Data Length field as the
+      // number of octets in the packet DATA field, minus one — and for a TM frame that
+      // field is the SECONDARY header plus the user data, and nothing else. The primary header
+      // (6) is explicitly excluded, and so is the frame CRC (2), which in TM sits outside the
+      // Space Packet. The old expression added both:
+      //
+      //   const pktLen = 6 + userDataLen + 2 - 1;   // 21 — commented "21 octets including 2-octet PECF"
+      //
+      // So every frame DECLARED 22 octets while carrying 28: the field was 6 too high and the
+      // comment restated the wrong number back to the reader. A decoder honouring the field
+      // truncates a 28-octet frame at 22, losing the tail of the user data — and it does so
+      // silently, on the modal whose entire job is showing a correct binary frame. The
+      // inspector's own "Packet Length: N Bytes" column was also the TOTAL frame size, so the
+      // two numbers on screen contradicted each other.
+      //
+      // Correct value: (secondary header 6 + user data) - 1 = 19.
       const userDataLen = 14;
-      const pktLen = 6 + userDataLen + 2 - 1; // 21 octets including 2-octet PECF
+      const secHdrLen = 6;
+      const crcLen = 2;
+      const pktLen = secHdrLen + userDataLen - 1;
+      // The octets actually emitted, so the declared field and the rendered "Packet Length"
+      // column are derived from ONE expression and cannot disagree again.
+      const frameLen = 6 + secHdrLen + userDataLen + crcLen; // 28 octets on the wire
       const headerBytes = [
         (packetIdField >> 8) & 0xFF, packetIdField & 0xFF,
         (seqField >> 8) & 0xFF, seqField & 0xFF,
         (pktLen >> 8) & 0xFF, pktLen & 0xFF,
       ];
+      // W59 (CCS-TIME): the secondary-header time code is packed as CCSDS 133.0-B-2 §4.2.2
+      // defines it — each field a packed BCD byte, most significant byte first. The
+      // previous code wrote the raw `Date` component values instead:
+      //
+      //   (now.getHours() & 0xFF), (now.getMinutes() & 0xFF), (now.getSeconds() & 0xFF)
+      //
+      // so 14:23:58.789 packed to `0e 17 3a 03 15 00`: 23 became 0x17 (23 decimal, not the
+      // nibbles 2:3 that BCD requires), and 58 became 0x3a, whose upper nibble collides with
+      // the low nibble. Two operator-visible faults follow:
+      //   - the hex dump — the entire surface this modal exists to show — cannot be
+      //     decoded back to a time by any CCSDS decoder, or by a human reading the bytes;
+      //   - because the true BCD value of the same field always occupies one octet, the frame
+      //     a decoder builds from these bytes desynchronises from the real wall clock, so the
+      //     displayed timestamps and the frame bytes cannot both be right.
+      //
+      // `packBcd` is fail-closed: it throws on a value that cannot be two packed BCD
+      // digits rather than emitting a malformed frame for the CRC to bless. Every field
+      // here is provably in range (hours ≤ 23, minutes/seconds ≤ 59, ms ≤ 999), so a throw would be a
+      // genuine invariant break, not a data condition.
+      const packBcd = (value: number): number => {
+        if (!Number.isInteger(value) || value < 0 || value > 99) {
+          throw new Error(`CCSDS time code: ${value} does not fit two packed BCD digits`);
+        }
+        return ((Math.floor(value / 10) << 4) | (value % 10)) & 0xFF;
+      };
       const timeBytes = [
-        (now.getHours() & 0xFF), (now.getMinutes() & 0xFF), (now.getSeconds() & 0xFF),
-        (now.getMilliseconds() >> 8) & 0xFF, now.getMilliseconds() & 0xFF, 0x00,
+        packBcd(now.getHours()),
+        packBcd(now.getMinutes()),
+        packBcd(now.getSeconds()),
+        (now.getMilliseconds() >> 8) & 0xFF,
+        now.getMilliseconds() & 0xFF,
+        0x00,
       ];
       const payloadBytes: number[] = [];
       for (let i = 0; i < userDataLen; i++) {
@@ -142,6 +200,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
         crcBytes[1] ^= 0xFF;
       }
       const allBytes = [...frameBytes, ...crcBytes];
+
       // M-1 fix: verify transmitted CRC (last 2 bytes) vs recomputed over allBytes.slice(0,-2)
       // Before: verifyCrc=crc16Ccitt(frameBytes), crcPassed=verifyCrc===crc always true → real corruption undetected
       const transmittedCrc = (allBytes[allBytes.length - 2] << 8) | allBytes[allBytes.length - 1];
@@ -157,21 +216,30 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
         apidName: chosen.name,
         subsystem: chosen.sub,
         sequenceCount: seqCount,
-        packetLength: allBytes.length,
+        // W59 (CCS-LEN): the TOTAL octets on the wire (primary header + secondary header
+        // + user data + frame CRC). `allBytes.length` computed the same number, but as a
+        // COUNT OF AN ARRAY while the header field above is a spec-derived constant —
+        // two independent expressions of one idea, which is how the field and the frame
+        // drifted apart in the first place. Both now read `frameLen`, and the test suite
+        // asserts (packetLengthField + 1) + primaryHeader + crc === this value, so the two
+        // cannot disagree without turning the suite red.
+        packetLength: frameLen,
         hexDump: hexBytes.join(' '),
         crcHex,
         crcPassed,
         parsedValues: {
           subsystem: chosen.sub,
-          rollRate: state.attitude.ratesDegS[0].toFixed(4),
-          pitchRate: state.attitude.ratesDegS[1].toFixed(4),
-          busVoltageV: state.battery.busVoltageV.toFixed(2),
-          rw2CurrentA: rw2?.currentDrawAmps.toFixed(3),
-          rw2TempC: rw2?.temperatureC.toFixed(1),
-          batterySocPct: state.battery.stateOfChargePct.toFixed(1),
-          tankPressureBar: state.propulsion.tankPressureBar.toFixed(1),
+          rollRate: formatFinite(state.attitude.ratesDegS[0], 4),
+          pitchRate: formatFinite(state.attitude.ratesDegS[1], 4),
+          busVoltageV: formatFinite(state.battery.busVoltageV, 2),
+          rw2CurrentA: formatFinite(rw2?.currentDrawAmps, 3),
+          rw2TempC: formatFinite(rw2?.temperatureC, 1),
+          batterySocPct: formatFinite(state.battery.stateOfChargePct, 1),
+          tankPressureBar: formatFinite(state.propulsion.tankPressureBar, 1),
         },
-        hasAnomaly: Boolean(hasAnomaly),
+        hasAnomaly,
+        telemetryVerified,
+
       };
 
       setPackets(prev => [newPkt, ...prev.slice(0, 40)]);
@@ -210,11 +278,11 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                   CCSDS 133.0-B-2 SPACE PACKET PROTOCOL (SPP) TELEMETRY STREAM INSPECTOR
                 </h2>
                 <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
-                  APID Ingest Live
+                  Synthetic TM Stream
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Binary Frame De-commutator · Transfer Frame Secondary Header · Real-Time Engineering Unit Calibrations
+                Synthetic CCSDS TM/SPP frames · state fields are illustrative, not decoded from payload bytes
               </p>
             </div>
           </div>
@@ -232,6 +300,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
             </button>
             <button
               onClick={onClose}
+              aria-label="Close CCSDS packet inspector"
               className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
             >
               <X className="w-5 h-5" />
@@ -243,8 +312,17 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
         <div className="bg-slate-100/70 px-6 py-2.5 border-b border-slate-200 flex items-center justify-between text-[11px]">
           <div className="flex items-center space-x-2">
             <Filter className="w-3.5 h-3.5 text-slate-500" />
-            <span className="text-slate-700 font-bold">APID Filter:</span>
+            <span className="text-slate-700 font-bold" id="ccsds-apid-filter-label">APID Filter:</span>
             <select
+              // W59 (A11Y-4): the "APID Filter" text is a bare `<span>`, NOT a `<label for>`.
+              // A sibling span is not programmatically associated with the control, so this
+              // select had no accessible name at all — a screen-reader user heard "combo box"
+              // with nothing indicating that changing it filters the packet table. It is also
+              // the only way to narrow the stream: it silently drops every packet whose APID
+              // does not match, so an operator who cannot tell what it filters is filtering
+              // the evidence blind. `aria-labelledby` names it from the visible text, so the
+              // name and the rendered label can never drift apart.
+              aria-labelledby="ccsds-apid-filter-label"
               value={selectedApid}
               onChange={(e) => setSelectedApid(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
               className="bg-white border border-slate-300 text-sky-800 px-3 py-1 rounded-lg text-[11px] font-bold focus:outline-none shadow-sm"
@@ -262,8 +340,8 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
 
           <div className="flex items-center space-x-3 text-[10px] text-slate-500 font-semibold">
             <span>Decoded Packets: <strong className="text-slate-800">{packets.length}</strong></span>
-            <span>Data Rate: <strong className="text-emerald-700">2.048 Mbps</strong></span>
-            <span>Framing: <strong className="text-sky-800">CCSDS TM/TC</strong></span>
+            <span>Data Rate: <strong className="text-emerald-700">Synthetic frame rate: 560 bps</strong></span>
+            <span>Framing: <strong className="text-sky-800">CCSDS TM/SPP only</strong></span>
           </div>
         </div>
 
@@ -287,8 +365,37 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                   return (
                     <tr
                       key={pkt.packetId}
+                      // W59 (A11Y-5): this row was a bare `<tr onClick>` — no tabIndex, no
+                      // key handler, no role. It is the ONLY way to choose which packet the
+                      // right-hand panel decodes, so before this change a keyboard operator
+                      // could not inspect a single frame: the hex dump, the CRC verdict and
+                      // the calibrated engineering values all stayed on whichever packet the
+                      // generator happened to emit last. Measured, not assumed — the row's
+                      // `tabIndex` was null and a query for any keyboard-reachable row
+                      // returned zero.
+                      //
+                      // Fixed the way the rest of this repo does it (TelemetryDashboard's
+                      // alarm ACK): an explicit `tabIndex={0}`, Enter AND Space activation
+                      // (a native <button> would give Enter for free but NOT Space, and
+                      // <tr> is required here for the table semantics), `aria-selected` so
+                      // the selection is announced rather than only drawn, and a label that
+                      // carries what the row IS rather than making a screen reader read five
+                      // bare cells. `role` is deliberately left off: a <tr> inside a table
+                      // already IS a row, and overriding it would break the header
+                      // association the screen reader relies on.
+                      tabIndex={0}
+                      aria-selected={isSelected}
+                      aria-label={`Inspect packet ${pkt.apidName}, APID 0x${pkt.apid.toString(16).toUpperCase()}, sequence ${pkt.sequenceCount}${pkt.hasAnomaly ? ', anomaly' : ''}${pkt.crcPassed ? '' : ', CRC failed'}`}
                       onClick={() => setActivePacket(pkt)}
-                      className={`cursor-pointer transition ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          // preventDefault on Space: the browser would otherwise scroll the
+                          // panel, moving the very row the operator just selected.
+                          e.preventDefault();
+                          setActivePacket(pkt);
+                        }
+                      }}
+                      className={`cursor-pointer transition focus:outline-none focus-visible:bg-sky-50 ${
                         isSelected
                           ? 'bg-sky-100/90 text-sky-900 font-bold shadow-sm'
                           : pkt.hasAnomaly
@@ -306,6 +413,8 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                             <AlertTriangle className="w-3 h-3" />
                             <span>CRC FAIL</span>
                           </span>
+                        ) : pkt.hasAnomaly === null ? (
+                          <span className="text-amber-700 text-[10px] font-bold">UNVERIFIED</span>
                         ) : pkt.hasAnomaly ? (
                           <span className="text-rose-600 text-[10px] flex items-center space-x-1 font-bold animate-pulse">
                             <AlertTriangle className="w-3 h-3" />
@@ -340,7 +449,12 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                   <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-600">
                     <div>Subsystem: <strong className="text-slate-900">{displayPacket.subsystem}</strong></div>
                     <div>Sequence Count: <strong className="text-slate-900">#{displayPacket.sequenceCount}</strong></div>
-                    <div>Packet Length: <strong className="text-slate-900">{displayPacket.packetLength} Bytes</strong></div>
+                    {/* W59 (CCS-LEN): the label names WHICH length. §4.1.4's packet data length is
+                        19; this column is the 28 octets on the wire. Two different numbers for
+                        two different things, and the old label gave no way to tell them apart. */}
+                    <div>Frame Length: <strong className="text-slate-900">{displayPacket.packetLength} Bytes</strong>
+                      <span className="text-slate-400 font-normal">(incl. 6-octet primary header + 2-octet frame CRC)</span>
+                    </div>
                     <div>CRC-16 (x<sup>16</sup>+x<sup>12</sup>+x<sup>5</sup>+1): <strong className={displayPacket.crcPassed ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>{displayPacket.crcHex} ({displayPacket.crcPassed ? 'PASSED' : 'FAILED'})</strong></div>
                   </div>
                 </div>
@@ -361,22 +475,26 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                     Calibrated Engineering Telemetry Parameters
                   </span>
                   <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2 text-[11px] shadow-sm">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">RW-2 Current Draw:</span>
-                      <span className={`font-bold ${
-                        Number(displayPacket.parsedValues.rw2CurrentA) > 0.6 ? 'text-rose-600 animate-pulse' : 'text-emerald-700'
-                      }`}>
-                        {displayPacket.parsedValues.rw2CurrentA} A
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">RW-2 Bearing Temp:</span>
-                      <span className={`font-bold ${
-                        Number(displayPacket.parsedValues.rw2TempC) > 35 ? 'text-rose-600' : 'text-emerald-700'
-                      }`}>
-                        {displayPacket.parsedValues.rw2TempC} °C
-                      </span>
-                    </div>
+                    <div>RW-2 Current Draw: <strong className={`font-bold ${
+          displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2CurrentA) &&
+          Number(displayPacket.parsedValues.rw2CurrentA) > ADCS_FAULT_TRIP_CURRENT_AMPS
+            ? 'text-rose-600 animate-pulse'
+            : displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2CurrentA)
+              ? 'text-emerald-700'
+              : 'text-slate-500'
+                    }`}>
+                      {displayPacket.parsedValues.rw2CurrentA} A
+                    </strong></div>
+                    <div>RW-2 Bearing Temp: <strong className={`font-bold ${
+                      displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2TempC) &&
+                      Number(displayPacket.parsedValues.rw2TempC) > THRESHOLDS.rw2Temp.critC
+                        ? 'text-rose-600'
+                        : displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2TempC)
+                          ? 'text-emerald-700'
+                          : 'text-slate-500'
+                    }`}>
+                      {displayPacket.parsedValues.rw2TempC} °C
+                    </strong></div>
                     <div className="flex justify-between">
                       <span className="text-slate-600">28V Regulated Bus Voltage:</span>
                       <span className="text-sky-800 font-bold">{displayPacket.parsedValues.busVoltageV} V</span>
@@ -389,6 +507,9 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                       <span className="text-slate-600">RCS Tank Transducer Pressure:</span>
                       <span className="text-slate-800 font-bold">{displayPacket.parsedValues.tankPressureBar} Bar</span>
                     </div>
+                    {!displayPacket.telemetryVerified && (
+                      <div className="text-amber-700 font-semibold">Telemetry unavailable or invalid — no health verdict.</div>
+                    )}
                   </div>
                 </div>
               </>

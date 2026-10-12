@@ -23,17 +23,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { StripSample } from './stripMath';
 
-const h = vi.hoisted(() => ({
-  series: new Map<string, StripSample[]>(),
-  stats: new Map<string, { min: number; max: number; avg: number; n: number }>(),
-}));
+// W59: the real hook returns IDENTITY-STABLE `getSeries`/`stats` (they are
+// instance arrows on the recorder singleton) and re-renders this panel at 1 Hz
+// because `version` changes. `h` mirrors that exactly — stable-identity
+// accessors plus a mutable counter — so a memo keyed WITHOUT `version` is
+// observable here rather than masked by a fresh closure on every tick.
+const h = vi.hoisted(() => {
+  const series = new Map<string, { tMs: number; value: number }[]>();
+  const stats = new Map<string, { min: number; max: number; avg: number; n: number }>();
+  return {
+    series,
+    stats,
+    version: 1,
+    getSeries: (id: string) => series.get(id) ?? [],
+    statsFor: (id: string) => stats.get(id) ?? { min: 0, max: 0, avg: 0, n: 0 },
+  };
+});
 
 vi.mock('../../hooks/useTrendRecorder', () => ({
   useTrendRecorder: () => ({
-    getSeries: (id: string) => h.series.get(id) ?? [],
-    stats: (id: string) => h.stats.get(id) ?? { min: 0, max: 0, avg: 0, n: 0 },
+    getSeries: h.getSeries,
+    stats: h.statsFor,
     isRecording: true,
-    version: 1,
+    version: h.version,
   }),
 }));
 
@@ -63,6 +75,7 @@ beforeEach(() => {
   h.stats.clear();
   h.series.set(ALT, flat(550.5));
   h.stats.set(ALT, { min: 550.5, max: 550.5, avg: 550.5, n: 10 });
+  h.version = 1;
 });
 
 afterEach(() => cleanup());
@@ -108,5 +121,55 @@ describe('TrendRecorder panel — stats group label grammar (K3R-38)', () => {
     cleanup();
     render(<TrendRecorder channelId={ALT} windowS={900} />);
     expect(screen.getByLabelText('Trend statistics, last 15 minutes')).not.toBe(null);
+  });
+});
+
+describe('W59 — the legend window min/max follows the 1 Hz recorder version', () => {
+  // RED PROOF: with `version` absent from the legend memo's dep array the row
+  // rendered below keeps showing the MIN/MAX captured when the panel opened,
+  // because the recorder folds each frame into its rings IN PLACE and `stats`
+  // is identity-stable — so `[selected, stats, selWindow]` is unchanged by a new
+  // reading and the memo never re-runs. Verified by reverting the fix: with the
+  // dep removed this assertion reads '550.5..550.5km' forever.
+  it('re-reads stats on every version bump instead of freezing at mount', () => {
+    const { rerender } = render(<TrendRecorder channelId={ALT} />);
+
+    const legendRow = (): string =>
+      screen.getByTestId(`trend-legend-${ALT}`).textContent ?? '';
+    const statsBlock = (): string => screen.getByTestId('trend-stats').textContent ?? '';
+
+    expect(legendRow()).toContain('550.5');
+    expect(statsBlock()).toContain('550.5km');
+
+    // One second of telemetry later: the ring's newest reading moved to 700 km.
+    // Props are byte-identical — only the recorder's 1 Hz version counter moved,
+    // exactly as in the live panel.
+    h.series.set(ALT, flat(700, 20));
+    h.stats.set(ALT, { min: 700, max: 700, avg: 700, n: 20 });
+    h.version = 2;
+    rerender(<TrendRecorder channelId={ALT} />);
+
+    // The legend is the per-channel window min/max an operator reads to judge
+    // how close a trace ran to its limits. It must agree with the live
+    // MIN/MAX/AVG/N grid immediately below it — both describe one window.
+    expect(legendRow()).toContain('700.0');
+    expect(statsBlock()).toContain('700.0km');
+
+    // The two sites must never disagree about the same window.
+    expect(legendRow()).toContain('700.0..700.0');
+    expect(legendRow()).toContain('700.0..700.0km');
+  });
+
+  it('keeps the legend in step across several consecutive 1 Hz ticks', () => {
+    const { rerender } = render(<TrendRecorder channelId={ALT} />);
+    for (const [tick, value] of [600, 650, 690].entries()) {
+      h.series.set(ALT, flat(value, 20));
+      h.stats.set(ALT, { min: value, max: value, avg: value, n: 20 });
+      h.version = tick + 2;
+      rerender(<TrendRecorder channelId={ALT} />);
+      expect(screen.getByTestId(`trend-legend-${ALT}`).textContent ?? '').toContain(
+        `${value.toFixed(1)}..`,
+      );
+    }
   });
 });

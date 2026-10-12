@@ -125,6 +125,13 @@ export function aggregateRound(
   const sorted = [...contributions].sort((a, b) =>
     a.operatorId < b.operatorId ? -1 : a.operatorId > b.operatorId ? 1 : 0
   );
+  for (const c of sorted) {
+    if (typeof c.samples !== 'number' || !Number.isFinite(c.samples) || c.samples < 1) {
+      throw new Error(
+        `aggregateRound: invalid sample count ${c.samples} for ${c.operatorId} — must be a positive finite number`,
+      );
+    }
+  }
   // Per-subsystem sample cap: median × 4 over the SORTED list (medians are
   // independent of arrival order — determinism holds).
   const computeCapped = (list: RoundContribution[]): Map<string, number> => {

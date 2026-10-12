@@ -233,6 +233,10 @@ class LiveTelemetryService {
   private opssatCacheTotal = 0;
   // A-05c: single-flight latch for the OPS-SAT page fetch. See refreshOpssatCache.
   private opssatRefreshInFlight: Promise<void> | null = null;
+  /** W59: outage latch — set on the first failed refresh, cleared on the next
+   *  SUCCESSFUL one, so a 500 ms poll loop reports an outage once instead of
+   *  twice a second. See the catch in refreshOpssatCache. */
+  private opssatRefreshWarned = false;
   private esaAdbChannels: string[] = [];
   private esaAdbChannelIdx = 0;
   private esaAdbRowOffset = 0;
@@ -455,7 +459,35 @@ class LiveTelemetryService {
           this.opssatCacheOffset = exhausted ? 0 : nextOffset;
           this.opssatCacheTotal = totalRows;
         }
-      } catch { /* keep stale cache */ }
+        // Re-arm the outage warning on the next SUCCESSFUL refresh, so a
+        // recovered-then-broken cycle is reported again rather than staying
+        // silent forever. Deliberately NOT in a `finally`: that runs immediately
+        // after the catch below, which would clear the latch within the same
+        // tick and make the dedupe a no-op (one warn per tick — the exact noise
+        // this change exists to remove).
+        this.opssatRefreshWarned = false;
+      } catch (err) {
+        // W59: warn-with-context, ONCE per outage rather than per tick. The
+        // rationale for keeping the stale cache is sound and is not what changed
+        // — what changed is that a completely silent catch made an hour-long
+        // gateway outage indistinguishable from healthy streaming: the cache
+        // stays warm, so `getNextEsaTelemetryFrame` keeps serving the same frozen
+        // 200 rows, and the modal's "Frames received" counter (which excludes
+        // only the NODATA/ERROR sentinels) keeps incrementing. Nothing anywhere
+        // says the data is stale.
+        //
+        // The latch matters: this runs on a 500 ms interval, so an un-deduped
+        // warn would emit ~2 lines/second and train the console to ignore the one
+        // line that matters — the same reasoning as
+        // `federatedLearningService.fetchRoundAccounting`, which keeps a
+        // console.debug for a per-tick poll failure.
+        if (!this.opssatRefreshWarned) {
+          this.opssatRefreshWarned = true;
+          console.warn(
+            `[liveTelemetryService] OPS-SAT refresh failed (${err instanceof Error ? err.message : String(err)}); serving the cached frame until the backend recovers.`,
+          );
+        }
+      }
     })();
     this.opssatRefreshInFlight = pending;
     try { await pending; } finally { this.opssatRefreshInFlight = null; }
@@ -517,6 +549,23 @@ class LiveTelemetryService {
     } catch { return null; }
   }
 
+  // 7b. Server-side ISS mirror + SatNOGS TLE mirror via the unified snapshot.
+  //
+  // Both read through fetchLiveStreams() (one GET /api/streams/live) instead of
+  // touching upstream directly, so per-field staleness stays single-sourced on
+  // the server: a stale/absent feed is null here, never a defaulted fix. This
+  // is the migration path off the direct wheretheiss.at call in
+  // fetchLiveSatelliteCoordinates() above, which is retained for offline use.
+  public async fetchIssMirror(): Promise<ServerIssPosition | null> {
+    const snapshot = await this.fetchLiveStreams();
+    return snapshot?.iss?.latest ?? null;
+  }
+
+  public async fetchSatnogsTles(): Promise<FleetTle[] | null> {
+    const snapshot = await this.fetchLiveStreams();
+    return snapshot?.satnogs?.satellites ?? null;
+  }
+
   // 8. ESA-ADB Mission 1 — catalog of converted telemetry channels
   public async fetchEsaAdbCatalog(): Promise<EsaAdbCatalog | null> {
     try {
@@ -547,8 +596,28 @@ class LiveTelemetryService {
       const page = await this.fetchEsaAdbChannel(channel, this.esaAdbRowOffset, 1);
       if (!page || page.rows.length === 0) return null;
       this.esaAdbRowOffset += 1;
-      // Jump to next channel after 200 rows of current
-      if (this.esaAdbRowOffset % 200 === 0) {
+      // W59: walk the channel using the SERVER'S row count, not a hardcoded 200.
+      //
+      // `EsaAdbPage.pagination.totalRows` is real data (the route computes it from
+      // the channel's indexed line count, server/routes/telemetry.ts:923) and this
+      // reader never read it. The old `offset % 200 === 0` therefore walked a fixed
+      // 200 rows per channel regardless of size, and since every ESA-ADB channel
+      // holds hundreds of thousands to ~19M rows (manifest.json: 76 channels,
+      // 487,448–19,286,353 rows, none under 200), the cursor never ran out — it
+      // just never left the FIRST channel. The "live" stream showed one frozen
+      // channel for roughly 90 hours at the 700 ms poll cadence, with 75 real
+      // channels never shown at all.
+      //
+      // Same shape as the sibling OPS-SAT reader (`refreshOpssatCache`, :421-462),
+      // which already advances by `pagination.returned` and treats a zero-length
+      // advance as end-of-data. Here the read is one row at a time, so the
+      // per-channel budget is `totalRows` and the wrap is the real end of the file.
+      const totalRows = page.pagination?.totalRows;
+      const channelExhausted =
+        typeof totalRows === 'number' && Number.isFinite(totalRows) && totalRows > 0
+          ? this.esaAdbRowOffset >= totalRows
+          : false;
+      if (channelExhausted) {
         this.esaAdbChannelIdx += 1;
         this.esaAdbRowOffset = 0;
       }
@@ -582,6 +651,20 @@ export interface LiveStreamData {
   solarWind: { latest: { density: number | null; speed: number | null; temperature: number | null; timestamp: string }; history: unknown[]; fetchedAt: string } | null;
   f107: { latest: { flux: number; timestamp: string }; history: { flux: number; timestamp: string }[]; fetchedAt: string } | null;
   tles: { satellites: FleetTle[]; fetchedAt: string } | null;
+  // B-plan hub feeds: optional so older snapshots (and existing test fixtures
+  // that only stub kp) keep typechecking. Absent/null = stale, never defaulted.
+  satnogs?: { satellites: FleetTle[]; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  iss?: { latest: ServerIssPosition; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  n2yo?: { satellites: FleetTle[]; fetchedAt: string; ageMs: number; stale: boolean } | null;
+}
+
+export interface ServerIssPosition {
+  latitude: number;
+  longitude: number;
+  altitudeKm: number;
+  velocityKmS: number;
+  timestamp: string;
+  fetchedAt: string;
 }
 
 export interface FleetTle {

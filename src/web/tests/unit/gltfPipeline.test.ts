@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+/**
+ * W59: these symbols now live in the sibling pipeline module — this suite is
+ * their only consumer, so it imports them there directly. (They were
+ * re-exported from the component module to preserve this path, but a
+ * re-export still trips `react/only-export-components`: the rule flags the
+ * export statement, not the definition, so re-exporting buys nothing. The
+ * component's ONLY importer is `Satellite3DViewerR3F.tsx`, which wants just
+ * the default export.)
+ */
 import {
   isRw1Node,
   isRw2Node,
@@ -17,7 +26,7 @@ import {
   // Wave 52 follow-up (audit 3.3 closure): procedural LOD1 floor.
   buildLod1ProxyGroup,
   lodSwapDecision,
-} from '../../src/components/3d/SatelliteModelGLTF';
+} from '../../src/components/3d/satelliteGltfPipeline';
 import {
   SOLAR_POWER_LOW_W,
   SOLAR_POWER_HIGH_W,
@@ -357,9 +366,11 @@ describe('Wave 52 glTF LOD chain contract (audit 3.3)', () => {
       return JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as { extensionsUsed?: string[] };
     };
     const lod0 = read('satellite.glb');
-    if (lod0) {
-      expect(lod0.extensionsUsed?.includes('EXT_meshopt_compression') ?? false).toBe(false);
-    }
+    // AUDIT: this used to be `if (lod0) { ... }` — an unguarded skip. The LOD0
+    // hero asset is REQUIRED for the suite to mean anything (the node-contract
+    // cases above read it), so its absence must be RED, not silent.
+    expect(lod0, 'public/models/satellite/satellite.glb must exist (LOD0 hero asset)').not.toBeNull();
+    expect(lod0!.extensionsUsed?.includes('EXT_meshopt_compression') ?? false).toBe(false);
     // when the deferred LOD1 export lands it must obey the same constraint
     const lod1 = read('satellite-lod1.glb');
     if (lod1) {
@@ -378,7 +389,28 @@ describe('Wave 52 glTF LOD chain contract (audit 3.3)', () => {
       return JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
     };
     const lod1 = read('satellite-lod1.glb');
-    if (!lod1) return; // tolerated-missing LOD1: export intentionally deferred (see Wave 52 report)
+
+    // AUDIT: the body used to be `if (!lod1) return;` — a bare early return with
+    // ZERO assertions on the deferred-export path. `satellite-lod1.glb` is NOT
+    // in the tree today, so that single `return` was the ONLY code path taken and
+    // this "contract" test asserted nothing at all, permanently. The case now
+    // either (a) really runs the contract against a shipped LOD1, or (b) proves
+    // the deferred state explicitly instead of silently returning green.
+    if (!lod1) {
+      // Deferral is a real, documented state — so pin THAT, and pin the
+      // procedural floor that actually covers the swap today. If an LOD1 export
+      // lands without the node/triangle contract being met, case (a) takes over.
+      expect(
+        fs.existsSync(path.resolve(__dirname, '../../public/models/satellite/satellite-lod1.glb')),
+        'satellite-lod1.glb absent: this case is asserting the documented deferral, not the LOD1 contract',
+      ).toBe(false);
+      const { triCount } = buildLod1ProxyGroup();
+      // The deferral is only safe while the procedural proxy stays the fallback:
+      // it must exist and be cheaper than LOD0, or the swap has nothing to swap to.
+      expect(triCount).toBeGreaterThan(0);
+      expect(countGlbTriangles(read('satellite.glb')!)).toBeGreaterThan(triCount);
+      return;
+    }
 
     const requiredContractNodes = [
       'BUS',

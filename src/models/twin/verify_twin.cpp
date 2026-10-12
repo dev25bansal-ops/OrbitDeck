@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <cstdlib>
 #include <vector>
 
@@ -312,6 +313,8 @@ int main(int argc, char** argv) {
 
             /* Telecommand contract. */
             CHECK(orbitdeck_twin_execute_telecommand(twin, "NOT_A_COMMAND") == 0);
+            CHECK(orbitdeck_twin_execute_telecommand(twin, nullptr) == 0);
+            CHECK(orbitdeck_twin_execute_telecommand(nullptr, "ADCS_SWITCH_WHEEL_SPARE") == 0);
             CHECK(orbitdeck_twin_execute_telecommand(twin, "ADCS_SWITCH_WHEEL_SPARE") == 1);
             a = orbitdeck_twin_get_adcs(twin);
             /* K7-05: the spare switch must DE-ENERGIZE RW-2, not just stop it.
@@ -352,21 +355,48 @@ int main(int argc, char** argv) {
             if (gf == nullptr) {
                 std::printf("  golden vector not found: %s\n", golden_path);
             } else {
-                char line[128];
+                char line[512];
                 while (std::fgets(line, sizeof(line), gf) != nullptr) {
                     if (std::strspn(line, " \t\r\n") == std::strlen(line)) continue;
                     if (line[0] == '#') continue;
+                    // W59: SKIP non-value lines instead of failing on the first
+                    // one. The golden file is prose-with-a-value (a long
+                    // `#`-comment header explaining what the number is, why it
+                    // does or does not match, and what closing parity requires).
+                    // A decorative separator line — e.g. a row of U+2500 box
+                    // characters in a `──── heading ────` — has no hex digits, so
+                    // `strtoull` returns 0 and the previous code treated that as
+                    // "malformed" and gave up on the WHOLE file, reporting a
+                    // missing golden even though a valid value sat further down.
+                    //
+                    // Only lines that look like they INTEND to be a value
+                    // (start with a hex digit) are parsed; anything else is
+                    // skipped, so a future prose line can never be mistaken for
+                    // a hash the way `deadbeef prose` was.
+                    const char* p = line;
+                    while (*p == ' ' || *p == '\t') ++p;
+                    if (!std::isxdigit(static_cast<unsigned char>(*p))) continue;
                     char* end = nullptr;
-                    const unsigned long long parsed = std::strtoull(line, &end, 16);
-                    const std::size_t digits = (end == nullptr) ? 0u : static_cast<std::size_t>(end - line);
-                    if (digits == 0u || digits > 16u) {
-                        std::printf("  golden vector malformed (%zu hex digits, want 1..16) in %s: %.60s\n",
-                                    digits, golden_path, line);
+                    const unsigned long long parsed = std::strtoull(p, &end, 16);
+                    const std::size_t digits = (end == nullptr) ? 0u : static_cast<std::size_t>(end - p);
+                    const char* trailing = (end == nullptr) ? p : end;
+                    while (*trailing != '\0' && (*trailing == ' ' || *trailing == '\t' || *trailing == '\r' || *trailing == '\n')) {
+                        ++trailing;
+                    }
+                    if (digits == 0u || digits > 16u || *trailing != '\0') {
+                        std::printf("  golden vector malformed (%zu hex digits, want 1..16 with no trailing data) in %s: %.60s\n",
+                                    digits, golden_path, p);
+                        have_hash = false;
+                        break;
+                    }
+                    if (have_hash) {
+                        std::printf("  golden vector malformed (multiple hashes; want exactly one) in %s: %.60s\n",
+                                    golden_path, p);
+                        have_hash = false;
                         break;
                     }
                     golden = static_cast<std::uint64_t>(parsed);
                     have_hash = true;
-                    break;
                 }
                 std::fclose(gf);
             }

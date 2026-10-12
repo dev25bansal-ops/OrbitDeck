@@ -238,11 +238,29 @@ describe('ENH-07 twinStore room integration', () => {
     captured.hostCommand[0]({ kind: 'clear', from: 'x', role: 'instructor', ts: 0 });
     expect(twinStore.twin.getActiveFaults()).toEqual([]);
 
-    // 3. command: an unknown command goes through the async execute path and
-    //    must SETTLE rather than throw out of the handler.
-    await expect(
+    // 3. command: an unknown command must reach the engine and SETTLE rather
+    //    than throw out of the handler.
+    //
+    //    W59: this used to be `await expect(captured.hostCommand[0](…))
+    //    .resolves.toBeUndefined()`. That asserted a Promise the handler has
+    //    never returned: `socketService.ts:346` registers
+    //    `s.on('host_command', (payload) => notify(hostCommandListeners, payload))`
+    //    and `notify` is declared `: void`, so the expression-bodied arrow has
+    //    always produced `undefined`. The `.resolves` was unfulfillable.
+    //
+    //    It also encoded the wrong contract. This handler was previously
+    //    `async`, and `notify`'s try/catch catches only SYNCHRONOUS throws — an
+    //    async listener turns every rejection after its first `await` into an
+    //    unhandled rejection that the catch never sees and never logs. It is now
+    //    deliberately synchronous, owning the worker's promise explicitly, so
+    //    "does not throw synchronously" is exactly the property worth pinning.
+    //
+    //    A non-existent command is refused downstream by the engine's default
+    //    branch (`CMD REJ: Unknown command`), not here — see ISS-26: this path
+    //    performs no vocabulary check of its own.
+    expect(() =>
       captured.hostCommand[0]({ kind: 'command', commandName: 'NOT_A_REAL_COMMAND', parameters: {}, from: 'x', role: 'instructor', ts: 0 }),
-    ).resolves.toBeUndefined();
+    ).not.toThrow();
   });
 
   it('a TRAINEE seat cannot inject — the RBAC gate rejects before any mutation', () => {

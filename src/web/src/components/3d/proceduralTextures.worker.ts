@@ -26,6 +26,38 @@ type ResponseMessage =
 declare const self: DedicatedWorkerGlobalScope;
 
 /**
+ * mulberry32 — tiny seeded PRNG: 32-bit state, one uniform [0,1) draw per call.
+ *
+ * K4-31 replaced a per-pixel `Math.random()` in the gold-MLI noise loop with a
+ * stream from this generator so the albedo is byte-stable across loads instead
+ * of re-rolling on every cache miss. The same defect survived in the Earth
+ * albedo grade: its 128x128 noise tile drew 16,384 `Math.random()` values per
+ * call, so the worker path and the synchronous fallback produced visibly
+ * different terrain mottling for the same input image, and the texture changed
+ * on every reload. This is a copy of the module-private generator in
+ * proceduralTextures.ts for the same reason that one is private there: the
+ * worker bundle must stay dependency-free.
+ */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Fixed seed for the Earth albedo terrain mottling. It MUST match
+ * EARTH_NOISE_SEED in proceduralTextures.earth.ts byte for byte, or the worker
+ * path and the fallback it exists to mirror will disagree — which is the whole
+ * point of the D-33 split. Changing it is a deliberate art change, not a
+ * per-load value.
+ */
+const EARTH_NOISE_SEED = 0x2545f491;
+
+/**
  * Synchronous paint of the diagonal brushed streaks + crinkles onto an
  * existing ImageData buffer. Mirrors the body of
  * _kaptonBrushedAnisotropicSync's per-pixel section exactly so the worker
@@ -130,6 +162,19 @@ export function handleEarthAlbedoGrade(
   width: number,
   height: number
 ): ImageData {
+  // W59: this path had NO capability guard, while the Kapton handler above
+  // starts with `typeof OffscreenCanvas === 'undefined'`. On a host without it
+  // (older Safari / Firefox) the bare `new OffscreenCanvas(...)` threw a
+  // ReferenceError whose MESSAGE ("OffscreenCanvas is not defined") leaked an
+  // implementation detail into the worker's error response, instead of the
+  // actionable "OffscreenCanvas unavailable" the sibling path reports. Both
+  // still reject and both still trigger the main-thread fallback, so this was
+  // a diagnostics-consistency defect rather than a crash — but the worker's
+  // error string is what the client's reject() carries, so it must mean the
+  // same thing on both paths.
+  if (typeof OffscreenCanvas === 'undefined') {
+    throw new Error('OffscreenCanvas unavailable');
+  }
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('OffscreenCanvas 2d context unavailable');
@@ -159,8 +204,9 @@ export function handleEarthAlbedoGrade(
   const nctx = noise.getContext('2d');
   if (!nctx) throw new Error('OffscreenCanvas 2d context unavailable');
   const nimg = nctx.createImageData(noiseSize, noiseSize);
+  const noiseRand = mulberry32(EARTH_NOISE_SEED);
   for (let i = 0; i < nimg.data.length; i += 4) {
-    const v = 200 + Math.floor(Math.random() * 55); // 200..255 grey
+    const v = 200 + Math.floor(noiseRand() * 55); // 200..255 grey
     nimg.data[i] = v; nimg.data[i + 1] = v; nimg.data[i + 2] = v; nimg.data[i + 3] = 255;
   }
   nctx.putImageData(nimg, 0, 0);

@@ -56,7 +56,7 @@ export {
  * different from the one a later session would have produced).
  *
  * Why a LOCAL helper instead of the reuse the audit suggests:
- *  - `RealisticSpaceEnvironment.tsx:99` declares mulberry32 as a module-private
+ *  - `RealisticSpaceEnvironment.tsx` declares mulberry32 as a module-private
  *    `function` (NOT exported) inside a React/R3F `<Canvas>` child component.
  *    Importing it would need a new export on that component plus a
  *    component→component edge, and it would drag React/three/R3F into a pure

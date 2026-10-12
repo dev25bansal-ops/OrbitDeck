@@ -31,6 +31,7 @@
  * on the mocked client's method calls — never on a wall-clock delay.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RoomSessionView } from '@shared/roomEvents';
 import { MultiplayerRoomModal } from './MultiplayerRoomModal';
@@ -38,14 +39,23 @@ import { MultiplayerRoomModal } from './MultiplayerRoomModal';
 const socketMock = vi.hoisted(() => {
   const connectionListeners = new Set<(value: boolean) => void>();
   const sessionListeners = new Set<(session: RoomSessionView) => void>();
+  const errorListeners = new Set<(payload: { code: string; message?: string; details?: unknown }) => void>();
   return {
     connectionListeners,
     sessionListeners,
+    errorListeners,
     emitConnection(value: boolean) {
       for (const listener of [...connectionListeners]) listener(value);
     },
     emitSession(session: RoomSessionView) {
       for (const listener of [...sessionListeners]) listener(session);
+    },
+    // W59: the modal now subscribes to the gateway's 'error' channel, which the
+    // service notifies on handshake failures (socketService.ts:269/:273) and on every
+    // server-side refusal (:309). Real listener Set so a subscription leak is visible
+    // as a count that never returns to zero, exactly like the other two registries here.
+    emitError(payload: { code: string; message?: string; details?: unknown }) {
+      for (const listener of [...errorListeners]) listener(payload);
     },
     configureRoomRole: vi.fn(),
     createRoom: vi.fn(),
@@ -59,6 +69,10 @@ const socketMock = vi.hoisted(() => {
     onSessionState: vi.fn((cb: (session: RoomSessionView) => void) => {
       sessionListeners.add(cb);
       return () => sessionListeners.delete(cb);
+    }),
+    onRoomError: vi.fn((cb: (payload: { code: string; message?: string; details?: unknown }) => void) => {
+      errorListeners.add(cb);
+      return () => errorListeners.delete(cb);
     }),
     sendInjectAnomaly: vi.fn(),
     sendClearFaults: vi.fn(),
@@ -279,6 +293,40 @@ describe('MultiplayerRoomModal — K4-45: an unmount teardown is never invisible
     // registration secret still must not outlive the dialog.
     expect(socketMock.disconnectFromRoom).toHaveBeenCalledTimes(1);
     expect(toastMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('MultiplayerRoomModal — pending room creation cannot outlive the dialog', () => {
+  it('does not join a room or announce success when creation resolves after unmount', async () => {
+    let resolveCreate: ((value: { ok: boolean; status: number }) => void) | undefined;
+    socketMock.createRoom.mockReturnValue(new Promise((resolve) => { resolveCreate = resolve; }));
+
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: /^INSTRUCTOR$/i }));
+    await clickButton(/^connect as instructor$/i);
+    await screen.findByRole('button', { name: /^create \+ join room$/i });
+    await clickButton(/^create \+ join room$/i);
+
+    unmountModal();
+    resolveCreate?.({ ok: true, status: 201 });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    expect(socketMock.createRoom).toHaveBeenCalledTimes(1);
+    expect(socketMock.joinRoom).not.toHaveBeenCalled();
+    expect(toastMock).not.toHaveBeenCalledWith(expect.stringContaining('created'), 'success');
+  });
+
+  it('re-arms async actions after a StrictMode effect cleanup/setup replay', async () => {
+    let resolveConnection: (() => void) | undefined;
+    socketMock.getRoomConnection.mockReturnValue(new Promise((resolve) => { resolveConnection = () => resolve({ id: 'strict-mode-socket' }); }));
+
+    render(<StrictMode><MultiplayerRoomModal onClose={() => undefined} /></StrictMode>);
+    await clickButton(/^connect as trainee$/i);
+    resolveConnection?.();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    expect(screen.getByRole('button', { name: /^join room$/i })).toBeTruthy();
+    expect(toastMock).toHaveBeenCalledWith('Connected to session gateway as trainee.', 'success');
   });
 });
 

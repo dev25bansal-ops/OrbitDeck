@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { toggleChannel, TREND_TRACE_CAP } from '../../src/state/trendRecorder';
-import { reseedSweepClock } from '../../src/components/mcc/TrendRecorder';
+import { reseedSweepClock } from '../../src/components/mcc/ownedSweepClock';
 import type { SweepClock } from '../../src/components/mcc/stripMath';
 
 const A = 'eps-bus-v';

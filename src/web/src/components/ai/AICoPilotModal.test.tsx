@@ -580,6 +580,142 @@ describe('gateway-loss reason (NEW-AIC-CATCH-SILENT)', () => {
 });
 
 /**
+ * NEW-AIC-UNMOUNT — unmounting the co-pilot mid-answer.
+ *
+ * `handleSendMessage` owns a whole SSE read loop: `while (true) { await reader.read() }` plus a
+ * `for await` over the local tool-use generator, both of which call `setMessages` on every
+ * frame. Nothing in the file aborts them, and nothing skips the state update after unmount —
+ * there is no mounted-ref, no AbortController, and no cleanup effect at all. So closing the
+ * co-pilot (or navigating away) while an answer is still arriving leaves the reader pulling
+ * frames into React state on a component that no longer exists.
+ *
+ * This is the streaming half of the brief's "abort on unmount" class, and unlike a cosmetic
+ * leak it is a genuine resource problem: the reader is never cancelled, so the underlying
+ * fetch body stays open for as long as the gateway keeps writing.
+ *
+ * The contract pinned here is the cheapest one that is observable from outside:
+ *   1. unmounting cancels the stream reader (`cancel()` called), and
+ *   2. no state update escapes to the unmounted component (React logs a warning per update;
+ *      the assertion counts them).
+ *
+ * RED against the current bytes on BOTH counts.
+ */
+describe('unmount during an in-flight answer (NEW-AIC-UNMOUNT)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    apiAuthMock.getApiToken.mockClear();
+    apiAuthMock.getApiToken.mockResolvedValue('session-jwt');
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** A gateway whose reader blocks on a promise the test resolves by hand, so the stream can
+   *  still be delivering frames AFTER the component has been unmounted. `readCount` is the
+   *  deterministic signal: it rises once per frame the co-pilot actually consumes. */
+  const controllableStream = (frames: string[]): {
+    res: ProxyResponse;
+    release: () => void;
+    readCount: () => number;
+    cancelled: () => boolean;
+  } => {
+    const encoder = new TextEncoder();
+    let index = 0;
+    let released = false;
+    let wasCancelled = false;
+    let reads = 0;
+    let wake: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    return {
+      res: {
+        ok: true,
+        headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+        body: {
+          getReader: () => ({
+            read: async () => {
+              reads += 1;
+              // Every read waits for the test to say "go", so the loop cannot outrun unmount.
+              if (!released) await gate;
+              if (wasCancelled || index >= frames.length) return { done: true, value: undefined };
+              return { done: false, value: encoder.encode(frames[index++]) };
+            },
+            cancel: async () => {
+              wasCancelled = true;
+            },
+          }),
+        },
+      },
+      release: () => {
+        released = true;
+        wake?.();
+      },
+      readCount: () => reads,
+      cancelled: () => wasCancelled,
+    };
+  };
+
+  const askOver = (fetched: ProxyResponse) => {
+    fetchMock.mockResolvedValue(fetched);
+    const view = render(
+      <AICoPilotModal
+        state={BASE}
+        onExecuteCommand={vi.fn(async () => ({ success: true, message: 'not used' }))}
+        onClose={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText(/Ask SARASWATI about subsystem health/), {
+      target: { value: 'is the reaction wheel healthy' },
+    });
+    fireEvent.submit(document.querySelector('form')!);
+    return view;
+  };
+
+  it('cancels the stream reader when the co-pilot unmounts mid-answer', async () => {
+    const stream = controllableStream(['data: {"type":"text","content":"partial"}\n\n']);
+    const { unmount } = askOver(stream.res);
+    // Start the ask; the reader parks on its gate, so the stream is genuinely in flight.
+    await flushMicrotasks();
+    expect(fetchMock.mock.calls.length).toBe(1);
+
+    // The operator closes the co-pilot while the answer is still streaming.
+    unmount();
+    expect(stream.cancelled(), 'the SSE reader must be cancelled on unmount').toBe(true);
+  });
+
+  it('stops consuming gateway frames once unmounted', async () => {
+    const stream = controllableStream([
+      'data: {"type":"text","content":"late frame one"}\n\n',
+      'data: {"type":"text","content":"late frame two"}\n\n',
+    ]);
+    const { unmount } = askOver(stream.res);
+    await flushMicrotasks();
+    // One read issued so far, still parked on the gate.
+    const readsAtUnmount = stream.readCount();
+    expect(readsAtUnmount).toBeGreaterThan(0);
+
+    // Unmount, THEN let the gateway deliver the frames it had already queued.
+    unmount();
+    await act(async () => {
+      stream.release();
+      await flushMicrotasks(80);
+    });
+
+    // React 18 no longer warns on an update to an unmounted component, so "did it warn" is
+    // not a usable signal here. The consumption count is: a guarded read loop has already
+    // exited, so it takes no further frames. An unguarded one drains every frame the
+    // gateway still has queued and calls setMessages for each one on a dead component.
+    expect(stream.readCount(), 'the read loop kept consuming frames after unmount').toBe(readsAtUnmount);
+  });
+});
+
+/**
  * NEW-AIC-128 (2026-10-03) — the greeting fabricated a telemetry count.
  *
  * The init bubble claimed "all 128 telemetry parameters" as a string literal. The panels
@@ -708,3 +844,177 @@ describe('bat-fault verdict honours cell identity (NEW-POSCELL)', () => {
     // NEW-POSCELL suite), so this pin asserts only the verdict the MODAL owns.
   });
 });
+
+/**
+ * W59 (A11Y-1) — the co-pilot's controls are the only way a keyboard-driven seat reaches
+ * this modal, and two of them carried no accessible name at all.
+ *
+ * The query field was named by its `placeholder` alone. A placeholder is not an accessible
+ * name: the HTML-AAM spec routes `placeholder` to the description, not the name, so once
+ * the field holds any text the control has NO name — a screen-reader user tabbing into an
+ * empty co-pilot heard silence, and voice control had nothing to match. The header close
+ * button was an icon with no `aria-label` at all, so it announced as an unlabelled button.
+ *
+ * Both assertions read the rendered DOM (accessible name resolution as a browser performs
+ * it), not the source, so a rename that drops the label is red here.
+ *
+ * RED against the pre-fix bytes: `getByRole('textbox', { name: /Ask SARASWATI/ })` finds
+ * nothing (the name comes only from `placeholder`, which `getByRole` does not use), and
+ * `getByRole('button', { name: /Close AI flight controller co-pilot/ })` finds nothing.
+ *
+ * Gate policy (house rule, unchanged): ZERO jest-dom matchers.
+ */
+describe('W59 (A11Y-1) · co-pilot controls carry accessible names', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('names the query field for assistive tech, not only via placeholder', () => {
+    render(
+      <AICoPilotModal
+        state={BASE}
+        onExecuteCommand={vi.fn(async () => ({ success: true, message: 'not used' }))}
+        onClose={() => undefined}
+      />,
+    );
+
+    // Role-resolved by name — this is what a screen reader uses, and what a placeholder
+    // alone does NOT provide.
+    const field = screen.getByRole('textbox', { name: /Ask SARASWATI about subsystem health/ });
+    if (!(field instanceof HTMLInputElement)) throw new Error('the query field is not an input');
+    // The visible hint is kept — labelling the control does not require dropping it.
+    expect(field.getAttribute('placeholder') ?? '').toMatch(/Ask SARASWATI/);
+  });
+
+  it('keeps the name once the field has text, the case a placeholder cannot cover', () => {
+    render(
+      <AICoPilotModal
+        state={BASE}
+        onExecuteCommand={vi.fn(async () => ({ success: true, message: 'not used' }))}
+        onClose={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText(/Ask SARASWATI about subsystem health/), {
+      target: { value: 'why is RW-2 drawing 0.9 A?' },
+    });
+    // The placeholder is now visually gone, but the name is not.
+    expect(screen.getByRole('textbox', { name: /Ask SARASWATI about subsystem health/ })).toBeTruthy();
+  });
+
+  it('names the header close control', () => {
+    const onClose = vi.fn();
+    render(
+      <AICoPilotModal
+        state={BASE}
+        onExecuteCommand={vi.fn(async () => ({ success: true, message: 'not used' }))}
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close AI flight controller co-pilot' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * W62 (AI-HAZARD-1) — the streamed answer's hazard verdict must consider the BATTERY.
+ *
+ * The co-pilot stamps each answer bubble with a hazard level, which the render turns into
+ * either a rose `bg-rose-50` critical bubble or a neutral one. Two paths compute it:
+ *
+ *   handleRunDiagnostic  →  `isRw2Fault(rw2) || isBatFault`          (correct)
+ *   handleSendMessage    →  `isRw2Fault(rw2)`                        (battery omitted)
+ *
+ * So during an EPS thermal runaway an operator could run Diagnostics and get a CRITICAL
+ * bubble, then ask the co-pilot a plain question about the SAME telemetry and get a
+ * NOMINAL one — the compartment disagreeing with itself, on the panel a controller reads
+ * while deciding whether the cell is about to run away.
+ *
+ * `isBatFault` is already computed at component scope for the diagnostic path, so this is
+ * an omission rather than a missing input. Cell identity is by declared id (NEW-POSCELL).
+ *
+ * RED against the pre-fix bytes: the streamed bubble carries no `bg-rose-50`.
+ */
+describe('W62 (AI-HAZARD-1) · the streamed answer reports the battery runaway too', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('stamps a CRITICAL bubble when cell #2 is in thermal runaway and the operator asks a question', async () => {
+    render(
+      <AICoPilotModal
+        state={{
+          ...BASE,
+          battery: {
+            ...BASE.battery,
+            cells: [
+              cell(1),
+              // Cell #2 by declared id: an EPS thermal runaway.
+              cell(2, { temperatureC: 55, status: 'critical' }),
+              cell(3),
+              cell(4),
+            ],
+          },
+        }}
+        onExecuteCommand={vi.fn(async () => ({ success: true, message: 'not used' }))}
+        onClose={() => undefined}
+      />,
+    );
+
+    await askCoPilot('what is the battery state');
+
+    // The hazard bubble is the streamed SARASWATI answer (rounded-bl-none), styled rose
+    // only when hazardLevel === 'CRITICAL' (AICoPilotModal.tsx:521-522).
+    const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+      (el) => el.classList.contains('rounded-bl-none'),
+    );
+    expect(
+      criticalBubbles.length,
+      'a battery thermal runaway must not produce a NOMINAL co-pilot answer',
+    ).toBeGreaterThan(0);
+  });
+
+  it('does not claim CRITICAL on a healthy pack (anti-false-negative control)', async () => {
+    render(
+      <AICoPilotModal
+        state={{ ...BASE, battery: { ...BASE.battery, cells: [cell(1), cell(2), cell(3), cell(4)] } }}
+        onExecuteCommand={vi.fn(async () => ({ success: true, message: 'not used' }))}
+        onClose={() => undefined}
+      />,
+    );
+
+    await askCoPilot('what is the battery state');
+
+    const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+      (el) => el.classList.contains('rounded-bl-none'),
+    );
+    expect(criticalBubbles.length).toBe(0);
+  });
+});
+
+describe('AICoPilotModal robustness against missing telemetry objects', () => {
+  it('survives missing battery or reactionWheels without throwing', () => {
+    const sparseState = {
+      ...BASE,
+      battery: undefined as unknown as typeof BASE.battery,
+      reactionWheels: undefined as unknown as typeof BASE.reactionWheels,
+    };
+    expect(() =>
+      render(
+        <AICoPilotModal
+          state={sparseState}
+          onExecuteCommand={vi.fn(async () => ({ success: true, message: 'ok' }))}
+          onClose={() => undefined}
+        />,
+      ),
+    ).not.toThrow();
+  });
+});
+

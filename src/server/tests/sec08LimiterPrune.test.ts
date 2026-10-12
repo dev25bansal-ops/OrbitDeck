@@ -35,21 +35,36 @@ type TestExports = Record<string, any>;
  * K6-02 / K6-03: the two contracts below were asserted against a list derived
  * from the SAME array the sweep iterates, which makes the assertion
  * unfalsifiable — a limiter registered in the server but missing from the
- * sweep (the original SEC-08 bug) was invisible to it. These helpers read
- * src/server.ts and cross-reference the declarations independently.
+ * sweep (the original SEC-08 bug) was invisible to it. These helpers read the
+ * source and cross-reference the declarations independently.
+ *
+ * W59/ISS-08: the declarations MOVED to src/rateLimiting.ts during
+ * modularization, so this file reads THAT, not server.ts. The scan is unchanged
+ * and still cross-references two independent sources (the `new RateLimiter(`
+ * declarations vs. the names listed in PRUNED_RATE_LIMITERS) — which is the
+ * property that makes the assertion falsifiable.
  */
-const SERVER_TS = path.resolve(__dirname, '../src/server.ts');
+const SERVER_TS = path.resolve(__dirname, '../src/rateLimiting.ts');
+/** The composition root: where the socket handlers live and key the limiters. */
+const SERVER_ENTRY = path.resolve(__dirname, '../src/server.ts');
 
-/** Every `<name> = new RateLimiter(` declaration in server.ts, in source order. */
+/** Every `<name> = new RateLimiter(` declaration, in source order. */
 function declaredRateLimiters(): string[] {
   const lines = fs.readFileSync(SERVER_TS, 'utf8').split(/\r?\n/);
   return lines
-    .map((l) => l.match(/^\s*const\s+(\w+)\s*=\s*new RateLimiter\(/))
+    // W59/ISS-08: the visibility modifier is now PART OF THE DECLARATION, not
+    // incidental — the limiters moved to a module, so each is `export const`.
+    // The previous `^\s*const` anchor matched NONE of them and the suite failed
+    // with a count of 0, which reads like "no limiters exist" rather than
+    // "the scan stopped matching" — the failure mode ISS-24 documented, in a
+    // different file. Accepting an optional `export` keeps the scan honest
+    // across the extraction.
+    .map((l) => l.match(/^\s*(?:export\s+)?const\s+(\w+)\s*=\s*new RateLimiter\(/))
     .filter((m): m is RegExpMatchArray => m !== null)
     .map((m) => m[1]);
 }
 
-/** The names listed in server.ts PRUNED_RATE_LIMITERS (the array the sweep iterates). */
+/** The names listed in PRUNED_RATE_LIMITERS (the array the sweep iterates). */
 function sweptRateLimiterNames(): string[] {
   const lines = fs.readFileSync(SERVER_TS, 'utf8').split(/\r?\n/);
   const start = lines.findIndex((l) => l.includes('const PRUNED_RATE_LIMITERS = ['));
@@ -70,9 +85,22 @@ function sweptRateLimiterNames(): string[] {
  * had NO reset coverage at all.
  */
 function socketKeyedRateLimiters(): string[] {
-  const lines = fs.readFileSync(SERVER_TS, 'utf8').split(/\r?\n/);
+  // W59/ISS-08: this needs BOTH files. The DECLARATIONS moved to
+  // src/rateLimiting.ts, but the `.hit(...)` / `.reset(...)` CALL SITES stay in
+  // server.ts. Reading only the declaration file — the obvious single-file
+  // simplification — returns an EMPTY list, because a limiter is "socket-keyed"
+  // by how the socket layer keys it, not by where it was declared.
+  //
+  // Two call shapes must both match:
+  //   direct:    `xRateLimiter.hit(socket.id)` / `.reset(socket.id)`
+  //   predicate: `isXRateLimited(socketId)` wraps the hit, so the socket key
+  //              arrives as a plain parameter and `.hit(socketId)` is what the
+  //              scanner sees. Matching only the direct form returns [] for
+  //              every limiter routed through a predicate — which is most of them.
+  // readFileSync(path, 'utf8') already returns a string — no .join() needed.
+  const callSites = fs.readFileSync(SERVER_ENTRY, 'utf8');
   return declaredRateLimiters().filter((name) =>
-    lines.some((l) => new RegExp(name + '\\.(hit|reset)\\(socket(\\.id|Id)\\)').test(l)),
+    new RegExp(name + '\\.(hit|reset)\\(\\s*socket(\\.id|Id|socketId)\\s*\\)').test(callSites),
   );
 }
 let srvMod: { __test__: TestExports };
@@ -118,7 +146,14 @@ describe('SEC-08 limiter prune coverage', () => {
     // Every declaration appears in the sweep, and the sweep invents nothing.
     expect([...swept].sort()).toEqual([...declared].sort());
     // Pin the measured value so a later ADD that forgets the sweep is red.
-    expect(declared).toHaveLength(12);
+    //
+    // W59/ISS-07 bumped this 12 → 13 when `telemetryRateLimiter` was added for
+    // the anonymous dataset routes. The pin is doing its job: the sweep and the
+    // declaration list already agreed (lines 117-119 passed), and this line is
+    // what forces a human to acknowledge the new limiter rather than letting it
+    // appear silently. Keep it in step with `declaredRateLimiters()` above.
+    expect(declared).toHaveLength(13);
+    expect(swept).toContain('telemetryRateLimiter');
     expect(swept).toContain('hostReleaseRateLimiter');
 
     // And the exported runtime array matches the source list.

@@ -5,8 +5,10 @@
  * getInitialNominalState() — ids, names, coordinates, bands AND initial
  * pass dynamics — while data/groundStations.ts carried the SAME five
  * coordinates again as the "single source of truth" registry the MCC
- * surfaces render from. The registry header itself admitted the integration
- * pass was never done. Two parallel station sets = silent divergence hazard.
+ * surfaces render from. At the time, even the registry's own header admitted
+ * the integration pass had not been done (that header has since been
+ * corrected to name the registry as the source the engine reads). Two
+ * parallel station sets = silent divergence hazard.
  *
  * Now: static site metadata (name/coords/min-elevation) comes from the
  * registry; only the per-tick INITIAL DYNAMICS (who's in pass, look angles,
@@ -14,8 +16,12 @@
  * nominal pass durations the LOS scheduler re-arms also come from here, so
  * the old second copy inside physicsEngine.update() is gone.
  *
- * Values are byte-identical to the historical inline array — physicsGolden
- * and packFlightTest hashes pin that.
+ * Values are byte-identical to the historical inline array (same ids, names,
+ * coordinates and pass durations), so the engine's derived numbers do not move.
+ * `tests/unit/physicsGolden.test.ts` pins the RUN's invariants (finiteness, the
+ * westward ground-track drift, RW current bands) rather than these station
+ * values, so it would NOT catch a station-coordinate edit — `data/
+ * geoDataIntegrity.test.ts` is the suite that checks these rows.
  */
 import { GROUND_STATIONS } from '../data/groundStations';
 import type { GroundStation } from '../types/satellite';

@@ -1,4 +1,17 @@
 import React, { useRef, useSyncExternalStore } from 'react';
+import {
+  // W59: the stats store (publish/subscribe/snapshot), the quantile, the
+  // rolling frame window and the ?perf=1 opt-in live in the sibling
+  // frameStatsStore — see its header.
+  createFrameWindow,
+  getFrameStatsSnapshot,
+  isPerfOverlayEnabled,
+  publishFrameStats,
+  subscribeFrameStats,
+  fpsFromP50,
+  RECOMPUTE_EVERY_MS,
+  type FrameBudgetStats,
+} from './frameStatsStore';
 import { useFrame, useThree } from '@react-three/fiber';
 
 /**
@@ -35,89 +48,6 @@ import { useFrame, useThree } from '@react-three/fiber';
  *   - measured FPS (derived from p50)
  */
 
-export interface FrameBudgetStats {
-  fps: number;
-  p50Ms: number;
-  p95Ms: number;
-  maxMs: number;
-  drawCalls: number;
-  triangles: number;
-  heapUsedMb: number | null;
-  /** Date.now() of the last recomputed window. */
-  updatedAt: number;
-}
-
-/** Global hook for the Playwright perf spec / console introspection. */
-declare global {
-  interface Window {
-    __orbitdeckPerf?: FrameBudgetStats;
-    __orbitdeckPerfQuality?: { tier: number; label: string; source: string };
-  }
-}
-
-const WINDOW_SIZE = 300; // ~5 s of frames at 60 fps
-const RECOMPUTE_EVERY_MS = 500;
-
-/**
- * Frame-time quantile over a rolling window of rAF deltas (audit item 1.5:
- * exported so the probe and the unit tests exercise the SAME implementation —
- * the old qualityTiers.test.ts re-implemented this inline and compared it to
- * itself, which could never catch a bug in the overlay's own math).
- *
- * Nearest-rank-style, capped: sorts a copy of `samples` ascending (the input
- * array is never mutated), then returns the element at
- * `min(samples.length - 1, floor(q * samples.length))`. Empty input returns
- * 0 — the probe publishes 0 (and 0 fps) before the first window fills rather
- * than NaN. `q < 0` therefore reads the minimum and `q >= 1` the maximum;
- * this is NOT an extrapolated quantile.
- */
-export function frameTimeQuantile(samples: readonly number[], q: number): number {
-  if (samples.length === 0) return 0;
-  const sorted = [...samples].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-}
-
-/**
- * D-34: the perf overlay is behind an EXPLICIT opt-in (`?perf=1`) in ALL
- * builds. Dev sessions no longer pay a useFrame probe + 2 Hz stats stream
- * by default. (Also avoids touching `import.meta.env.DEV` here, so the
- * function stays testable under vitest/jsdom.)
- */
-export function isPerfOverlayEnabled(): boolean {
-  // D-34 opt-in is VALUE-based, not presence-based: `.has('perf')` also fired for
-  // `?perf=0` / `?perf=false`, which read as an explicit opt-OUT but silently
-  // mounted the probe. `=== '1'` matches the documented `?perf=1` contract and the
-  // exact-value convention qualityTiers' readOverride already uses.
-  return new URLSearchParams(window.location.search).get('perf') === '1';
-}
-
-/* ------------------------------------------------------------------ *
- * Tiny external store (D-34): probe writes at 2 Hz, chip subscribes.
- * Lives OUTSIDE the React tree so neither the viewer nor CanvasStage
- * ever re-renders because of frame-stats updates.
- * ------------------------------------------------------------------ */
-let latestStats: FrameBudgetStats | null = null;
-const statsListeners = new Set<() => void>();
-
-/** Publish a fresh sample (or `null` to clear, e.g. on probe unmount). */
-export function publishFrameStats(stats: FrameBudgetStats | null): void {
-  latestStats = stats;
-  statsListeners.forEach((notify) => notify());
-}
-
-/** Subscribe the chip (or a test) to the probe stream. */
-export function subscribeFrameStats(listener: () => void): () => void {
-  statsListeners.add(listener);
-  return () => {
-    statsListeners.delete(listener);
-  };
-}
-
-/** Current snapshot for useSyncExternalStore (referentially stable). */
-export function getFrameStatsSnapshot(): FrameBudgetStats | null {
-  return latestStats;
-}
-
 /**
  * Inside-Canvas sampler. Renders null; publishes stats to the window global
  * + the store above. Only mounted when `isPerfOverlayEnabled()` is true
@@ -127,7 +57,13 @@ export function getFrameStatsSnapshot(): FrameBudgetStats | null {
 export const FrameBudgetProbe: React.FC = () => {
   const { gl } = useThree();
 
-  const framesRef = useRef<number[]>([]);
+  // W59: a fixed-capacity ring buffer, not an array with a per-frame `shift()`.
+  // The old `push(); if (length > WINDOW) shift()` memmoved 299 elements 60×
+  // a second to discard one, forever. The sort scratch is allocated ONCE here
+  // (the naive version sorted the same 300 samples three times per recompute —
+  // once for max, once inside frameTimeQuantile for p50, once for p95).
+  const windowRef = useRef<ReturnType<typeof createFrameWindow>>(createFrameWindow());
+  const sortScratchRef = useRef<number[]>([]);
   const lastRecomputeRef = useRef(0);
   const lastFrameEndRef = useRef<number | null>(null);
 
@@ -138,7 +74,7 @@ export const FrameBudgetProbe: React.FC = () => {
   // window can never satisfy a later assertion.
   React.useEffect(() => {
     const reset = () => {
-      framesRef.current = [];
+      windowRef.current.reset();
       lastRecomputeRef.current = 0;
     };
     window.addEventListener('orbitdeck:perf-reset', reset);
@@ -152,17 +88,18 @@ export const FrameBudgetProbe: React.FC = () => {
   useFrame(() => {
     const now = performance.now();
     if (lastFrameEndRef.current !== null) {
-      framesRef.current.push(now - lastFrameEndRef.current);
-      if (framesRef.current.length > WINDOW_SIZE) framesRef.current.shift();
+      windowRef.current.push(now - lastFrameEndRef.current);
     }
     lastFrameEndRef.current = now;
 
     if (now - lastRecomputeRef.current < RECOMPUTE_EVERY_MS) return;
     lastRecomputeRef.current = now;
 
-    const arr = [...framesRef.current].sort((a, b) => a - b);
-    // Same exported implementation the unit tests pin (audit item 1.5).
-    const p50 = frameTimeQuantile(framesRef.current, 0.5);
+    // W59: ONE sort yields all three quantiles. `frameTimeQuantile` keeps its
+    // own copy-then-sort so it stays a pure function for its unit test; the
+    // probe used to call it twice and sort a third time locally, which is the
+    // same arithmetic done three times for one result.
+    const { p50Ms: p50, p95Ms: p95, maxMs } = windowRef.current.computeStats(sortScratchRef.current);
     const heap =
       typeof performance !== 'undefined' &&
       (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory
@@ -171,10 +108,14 @@ export const FrameBudgetProbe: React.FC = () => {
         : null;
 
     const stats: FrameBudgetStats = {
-      fps: p50 > 0 ? 1000 / p50 : 0,
+      // W59: `fpsFromP50`, so a 0 ms p50 (a burst of same-millisecond rAF
+      // callbacks) publishes 0 fps instead of Infinity — which rendered as
+      // "Infinity fps" on the chip and serialised as `null` in
+      // window.__orbitdeckPerf.
+      fps: fpsFromP50(p50),
       p50Ms: p50,
-      p95Ms: frameTimeQuantile(framesRef.current, 0.95),
-      maxMs: arr.length ? arr[arr.length - 1] : 0,
+      p95Ms: p95,
+      maxMs,
       drawCalls: gl.info.render.calls,
       triangles: gl.info.render.triangles,
       heapUsedMb: heap,

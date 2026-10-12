@@ -26,7 +26,7 @@ import {
   useTwinAarRecord,
   useTwinAlarms,
 } from '../state/twinStoreHooks';
-import { SatelliteState, SpacecraftModel, AlarmItem, FDIRScenario } from '../types/satellite';
+import { SatelliteState, AlarmItem, FDIRScenario } from '../types/satellite';
 import { TelemetrySnapshot } from '../types/replay';
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 

@@ -498,3 +498,72 @@ describe('check_fdir_rulebook FOD-EPS-01 threshold string (NEW-SAR-1)', () => {
     expect(JSON.parse(nominal.content)).toHaveProperty('message', 'No direct FOD match');
   });
 });
+
+// ─── NOMINAL branch: the thermal claim must be true of the state it describes ────
+
+/**
+ * The NOMINAL fallback asserts a positive fact about the WHOLE spacecraft —
+ * "thermal nodes within configured envelopes" — but the four gates above it
+ * only test RW-2, battery cell 2, star tracker and tank pressure. A thermal
+ * node over its OWN `maxTempLimitC` therefore produces a green NOMINAL verdict
+ * from the co-pilot while the thermal panel beside it flags the same node.
+ *
+ * Reachable from the engine, not hand-built: RW-2 bearing degradation at full
+ * intensity heats the reaction-wheel bay through physicsEngine's node-coupling
+ * block (nodeTarget('RW_BOX', maxRwTemp)). The fault is then CLEARED, and the
+ * bay cools on the 2.5 s recovery tail much more slowly than the wheel does —
+ * RW_BOX is still ~56 °C against its 50 °C limit on a tick where every one of
+ * the four gates is already false. That is the window this pins.
+ */
+describe('NOMINAL branch honesty: the thermal claim is about real node limits', () => {
+  it('does not claim "thermal nodes within configured envelopes" while a node is over its limit', async () => {
+    const hotBay = stateWith({
+      reactionWheels: [wheel()], // RW-2 nominal: isRw2Fault() is false
+      battery: { ...BASE.battery, cells: [cell(1), cell(2), cell(3), cell(4)] },
+      propulsion: { ...BASE.propulsion, tankPressureBar: 18 },
+      starTrackers: [{ ...BASE.starTrackers[0], locked: true }],
+      // RW_BOX at 56 °C against the fixture's own 50 °C ceiling, status still
+      // 'nominal' — exactly the state the recovery tail leaves behind.
+      thermalNodes: [node('RW_BOX', 56), node('BAT', 22), node('OBC', 24)],
+    });
+
+    // Precondition: every one of the four existing gates really is false, so the
+    // assertion below is about the thermal claim and not about a missed fault.
+    expect(isRw2Fault(hotBay.reactionWheels.find((w) => w.id === 2))).toBe(false);
+    expect(hotBay.thermalNodes.find((n) => n.id === 'RW_BOX')!.temperatureC)
+      .toBeGreaterThan(hotBay.thermalNodes.find((n) => n.id === 'RW_BOX')!.maxTempLimitC);
+
+    const res = await executeTool(
+      { id: 'nom-thermal', name: 'explain_physicsAnomaly', input: {} },
+      { state: hotBay },
+    );
+
+    expect(
+      res.content,
+      'a node over its configured limit must not be reported as within it',
+    ).not.toContain('thermal nodes within configured envelopes');
+    // …and the hot node is named with its own live reading, so the answer says
+    // what is actually wrong instead of merely dropping the all-clear.
+    expect(res.content).toContain('RW_BOX');
+    expect(res.content).toContain('OUT OF ENVELOPE');
+  });
+
+  it('still reports the all-clear, with the node count, when every node is inside its envelope', async () => {
+    // The other half of the contract: the gate must not be permanently negative.
+    // A healthy thermal stack has to reach the same green verdict as before, and
+    // the count is what makes it non-vacuous (an all-clear over ZERO nodes would
+    // be the vacuous form of this claim).
+    const healthy = stateWith({
+      reactionWheels: [wheel()],
+      starTrackers: [{ ...BASE.starTrackers[0], locked: true }],
+      propulsion: { ...BASE.propulsion, tankPressureBar: 18 },
+      thermalNodes: [node('RW_BOX', 25), node('BAT', 22), node('OBC', 24)],
+    });
+    const res = await executeTool(
+      { id: 'nom-thermal-ok', name: 'explain_physicsAnomaly', input: {} },
+      { state: healthy },
+    );
+    expect(res.content).toContain('thermal nodes (3) within configured envelopes');
+    expect(res.content).not.toContain('OUT OF ENVELOPE');
+  });
+});

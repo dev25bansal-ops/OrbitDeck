@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SatelliteState } from '../../types/satellite';
 import {
   Brain, Sparkles, Send, Terminal, X
@@ -136,11 +136,41 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
   // the old `} catch { /* fallback */ }` that discarded every reason.
   const [gatewayNotice, setGatewayNotice] = useState<string | null>(null);
 
+  // NEW-AIC-UNMOUNT: lifecycle guard for the two streaming paths below (the SSE read loop
+  // and the local tool-use generator). Both call setMessages once per token/frame and both
+  // used to run to completion regardless of whether the operator had closed the modal —
+  // leaving the reader pulling frames from a fetch body nobody would ever read, and
+  // applying state updates to an unmounted component.
+  //
+  // `mountedRef` is the post-unmount gate for state writes. `abortRef` carries the signal
+  // that actually STOPS the work: the fetch is aborted (which settles the in-flight
+  // `reader.read()` and closes the response body) and the generator loop breaks on it.
+  //
+  // Both refs, not state, on purpose: they are read inside async callbacks that must see
+  // the CURRENT value, and neither is ever needed to render.
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+  // NEW-AIC-UNMOUNT: the active stream reader, so cleanup can close the response body
+  // IMMEDIATELY rather than waiting for an in-flight `read()` to settle. `abort()` alone
+  // stops the fetch, but the body stays open until the pending read resolves, which for a
+  // slow or stalled gateway can be a long time. `cancel()` is the documented way to release
+  // it and is safe to call more than once.
+  const readerRef = useRef<{ cancel: () => Promise<void> } | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      void readerRef.current?.cancel().catch(() => undefined);
+      readerRef.current = null;
+    };
+  }, []);
+
   // Generate automated telemetry reasoning when an anomaly occurs
-  const rw2 = state.reactionWheels.find(w => w.id === 2);
+  const rw2 = state.reactionWheels?.find(w => w.id === 2);
   // NEW-POSCELL: cell #2 by its declared id — cells[1] was correct only by seed order.
   // Absent cell fails CLOSED (no fault claim) rather than comparing undefined.
-  const cell2 = state.battery.cells.find((c) => c.id === 2);
+  const cell2 = state.battery?.cells?.find((c) => c.id === 2);
   const isBatFault = (cell2?.temperatureC ?? 0) > 40;
 
   const handleRunDiagnostic = async () => {
@@ -178,6 +208,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
       } else if (cmd && !FLIGHT_COMMANDS.includes(cmd as (typeof FLIGHT_COMMANDS)[number])) {
         cmd = undefined;
       }
+      if (!mountedRef.current) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -193,7 +224,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         },
       ]);
     } finally {
-      setIsAnalyzing(false);
+      if (mountedRef.current) setIsAnalyzing(false);
     }
   };
 
@@ -226,7 +257,14 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         sender: 'SARASWATI',
         timestamp: new Date().toTimeString().split(' ')[0],
         text: '',
-        hazardLevel: isRw2Fault(rw2) ? 'CRITICAL' : 'NOMINAL',
+        // W62 (AI-HAZARD-1): the battery arm belongs here too. `handleRunDiagnostic`
+        // (line ~198) already grades on `isRw2Fault(rw2) || isBatFault`, so omitting
+        // the battery here made the compartment disagree with itself: during an EPS
+        // thermal runaway, "Run Diagnostics" produced a CRITICAL bubble while a plain
+        // question about the SAME telemetry produced a NOMINAL one — on the panel a
+        // controller reads while judging whether the cell is about to run away.
+        // `isBatFault` is already in scope (component-level, cell #2 by declared id).
+        hazardLevel: isRw2Fault(rw2) || isBatFault ? 'CRITICAL' : 'NOMINAL',
       },
     ]);
 
@@ -243,8 +281,13 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         // simulation path itself is unchanged.
         const token = await getApiToken();
         if (token) {
+          // NEW-AIC-UNMOUNT: this ask owns its own signal, so unmounting can settle the
+          // in-flight read and close the body instead of leaving it dangling.
+          const controller = new AbortController();
+          abortRef.current = controller;
           const proxyRes = await fetch('/api/ai/saraswati', {
             method: 'POST',
+            signal: controller.signal,
             // ADV-03: the gateway content-negotiates on Accept
             // (`accept.includes('text/event-stream')`, src/server/src/server.ts).
             // Without this header it returned JSON, so `usedProxy` stayed false
@@ -268,6 +311,8 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             const reader = proxyRes.body?.getReader();
             const decoder = new TextDecoder();
             if (reader) {
+              // NEW-AIC-UNMOUNT: published so unmount cleanup can cancel immediately.
+              readerRef.current = reader;
               let buf = '';
               let accumulated = 0;
               // ADV-03: bound both buffers. A compromised or malfunctioning
@@ -275,6 +320,12 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
               const MAX_SSE_BUFFER = 64 * 1024;
               const MAX_SSE_TEXT = 256 * 1024;
               while (true) {
+                // NEW-AIC-UNMOUNT: an abort or an unmount ends the loop. Without this the
+                // `while (true)` only ever left on `done`, a buffer-bound break, or a throw.
+                if (controller.signal.aborted || !mountedRef.current) {
+                  await reader.cancel().catch(() => undefined);
+                  break;
+                }
                 const { done, value } = await reader.read();
                 if (done) break;
                 buf += decoder.decode(value, { stream: true });
@@ -333,8 +384,14 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
       // buffer-bound violations (console.warn), and shown to the operator as a status region.
       if (gatewayNotice) {
         console.warn(`[SARASWATI] ${gatewayNotice}`);
-        setGatewayNotice(gatewayNotice);
+        // NEW-AIC-UNMOUNT: an abort is not a gateway fault worth narrating to an operator
+        // who has already closed the panel.
+        if (mountedRef.current) setGatewayNotice(gatewayNotice);
       }
+
+      // NEW-AIC-UNMOUNT: everything below this line writes to state. If the modal is gone
+      // there is nobody to read any of it, so the whole remainder is skipped.
+      if (!mountedRef.current) return;
 
       if (!usedProxy) {
         // Local tool-use simulation (10x efficiency vs checklist, no API key needed, ~0ms vs 500ms)
@@ -349,6 +406,9 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         let accText = '';
         let suggestedCmd: string | undefined = undefined;
         for await (const evt of streamSaraswatiResponse(query, { state, onExecuteCommand })) {
+          // NEW-AIC-UNMOUNT: the local generator is a streaming source too — without this
+          // gate it keeps yielding tokens into setMessages on a closed modal.
+          if (!mountedRef.current) break;
           if (evt.type === 'text') {
             accText += evt.content;
             // Throttle UI updates every ~40ms token
@@ -385,7 +445,8 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, suggestedCommand: m.suggestedCommand ?? 'ADCS_SWITCH_WHEEL_SPARE' } : m)));
       }
     } finally {
-      setIsAnalyzing(false);
+      // NEW-AIC-UNMOUNT: the `finally` runs on unmount too, so it needs the same guard.
+      if (mountedRef.current) setIsAnalyzing(false);
     }
   };
 
@@ -431,6 +492,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             </button>
             <button
               onClick={onClose}
+              aria-label="Close AI flight controller co-pilot"
               className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
             >
               <X className="w-5 h-5" />
@@ -541,6 +603,13 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             type="text"
             value={inputQuery}
             onChange={(e) => setInputQuery(e.target.value)}
+            // W59 (A11Y-1): the query field had ONLY a `placeholder`. A placeholder is not an
+            // accessible name — it disappears the moment the field has any value, so a
+            // screen-reader user tabbing into an empty co-pilot heard nothing at all, and
+            // voice control had no label to match. `aria-label` names the control permanently.
+            // The visible placeholder is kept: it is still the better instruction text, and
+            // labelling the input does not require removing it.
+            aria-label="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures"
             placeholder="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures..."
             className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-indigo-500 shadow-sm"
           />

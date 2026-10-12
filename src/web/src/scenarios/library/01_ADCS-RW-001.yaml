@@ -44,8 +44,8 @@ steps:
     phase: detect
     label: "1. Acknowledge RW-2 Alarm & Identify Current Surge"
     description: >-
-      Verify RW-2 telemetry on the ADCS panel. Note the current draw escalation (>0.60A) and
-      telemetry deviation relative to nominal RW-1/RW-3 baseline.
+      Verify RW-2 telemetry on the ADCS panel. Note the current draw escalation past the 0.55 A
+      FOD warning level and telemetry deviation relative to nominal RW-1/RW-3 baseline.
     action_required: "Click acknowledge on the ADCS alarm annunciator."
     consequences_if_skipped: >-
       Bearing seizure will induce satellite body spin rates >0.5°/s, causing loss of nadir lock.
@@ -85,4 +85,4 @@ success_criteria:
   - "RW-2 current draw drops to 0.0A"
   - "RW-4 successfully commanded to 1800 RPM"
   - "Spacecraft body rates < 0.005°/s"
-  - "Total recovery executed under 180 seconds"
+  - "Total recovery executed under 300 seconds (step budgets sum to 255 s + 45 s margin)"

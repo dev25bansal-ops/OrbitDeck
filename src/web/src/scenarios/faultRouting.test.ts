@@ -109,11 +109,14 @@ describe('NEW-FROUTE-1: the comment must match the engine, key by key', () => {
     }
   });
 
-  it('cites each live key at a line that really reads it', () => {
+  it('cites the current physicsEngine read line for every active key', () => {
+    // The comment is evidence-bearing documentation, so it must cite the ACTUAL
+    // source line. A simulator edit can move the read; this test catches stale
+    // citations by parsing the comment and checking each line against the engine.
     const cited = citationsFromComment();
     expect(cited.length).toBeGreaterThan(0);
     for (const { key, line } of cited) {
-      expect(engineReadLines(key), `${key} is not read at :${line}`).toContain(line);
+      expect(engineReadLines(key), `${key} must be read at cited line :${line}`).toContain(line);
     }
   });
 
@@ -152,17 +155,11 @@ describe('NEW-FROUTE-1: the false claim must not come back', () => {
     expect(routingSrc).not.toMatch(/no key below is actually read/i);
   });
 
-  it('drops the stale physicsEngine.ts:366 citation', () => {
-    expect(routingSrc).not.toContain('physicsEngine.ts:366');
-  });
-
   it('cites the line where injectFault is declared, wherever it has moved to', () => {
     const sigLine = engineLines.findIndex((line) => line.includes('public injectFault(')) + 1;
     expect(sigLine, 'injectFault must still be declared on the twin').toBeGreaterThan(0);
     const cited = new RegExp(`:${sigLine}(?![0-9])`);
-    expect(cited.test(consumptionComment()), `the block must cite injectFault at :${sigLine}`).toBe(
-      true,
-    );
+    expect(cited.test(consumptionComment()), `the block must cite injectFault at :${sigLine}`).toBe(true);
   });
 
   it('is right that the twin takes params AND keeps them', () => {

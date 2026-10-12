@@ -178,15 +178,110 @@ describe('client id is memory-only (D-47 part 3)', () => {
   });
 
   it('still issues a memory-only id when storage access throws', async () => {
-    const removeSpy = vi.spyOn(window.localStorage, 'removeItem').mockImplementation(() => {
+    /**
+     * AUDIT (two defects, both class 4 — a spy recording ZERO calls):
+     *
+     * 1. `vi.spyOn(window.localStorage, 'removeItem')` can NEVER record a call.
+     *    jsdom's `Storage` keeps `removeItem` on its PROTOTYPE, not on the
+     *    instance (`hasOwnProperty('removeItem') === false`), so `spyOn`
+     *    defines an own property that the prototype method then SHADOWS when
+     *    production calls `localStorage.removeItem(...)`. Measured: instance spy
+     *    = 0 calls, prototype spy = 2 calls for the same two invocations.
+     *    The "storage is denied" simulation therefore never happened — this test
+     *    was exercising the ordinary happy path with an unused mock hung off it.
+     *
+     * 2. `getClientId()` short-circuits through a module-level
+     *    `sessionClientId`, AND `federatedLearningService.ts:540` constructs a
+     *    module-scope singleton at import time — so by the time any test runs,
+     *    `removeItem` has already fired exactly once during module evaluation.
+     *    Asserting on a spy installed later would be order-dependent even if
+     *    the target resolved.
+     *
+     * Spy the PROTOTYPE (which genuinely intercepts), assert the throwing call
+     * actually happened, and assert the id is still well-formed and still
+     * memory-only — which is the real D-47 guarantee under storage denial.
+     */
+    const storageProto = Object.getPrototypeOf(window.localStorage) as Storage;
+    const removeSpy = vi.spyOn(storageProto, 'removeItem').mockImplementation(() => {
       throw new Error('Storage denied');
     });
     try {
       const svc = new FederatedLearningService();
       const update = await svc.trainLocal(makeRing(constantFrames(() => NOMINAL_FRAME)), 'adcs', 0);
       expect(update!.clientId).toMatch(/^client_/);
+      // The id must not be the persisted legacy value, and must survive the throw.
+      expect(update!.clientId).not.toBe('client_old_persisted');
+      // Nothing was written, because every write path is equally unavailable.
+      expect(storageProto.getItem.call(window.localStorage, 'orbitdeck_federated_client_id')).toBeNull();
     } finally {
       removeSpy.mockRestore();
     }
+  });
+
+  it('the legacy key really is cleared on a fresh construction (spies the Storage prototype)', () => {
+    /**
+     * Companion to the case above: prove the clearing actually happens, on a
+     * prototype spy that records. The singleton's import-time call already ran,
+     * so seed the key and re-enter `getClientId()` via a fresh construction —
+     * the call is idempotent by design (see the source comment), so a second
+     * invocation is expected and is exactly what we assert.
+     */
+    window.localStorage.setItem('orbitdeck_federated_client_id', 'client_old_persisted');
+    const storageProto = Object.getPrototypeOf(window.localStorage) as Storage;
+    const removeSpy = vi.spyOn(storageProto, 'removeItem');
+    try {
+      new FederatedLearningService();
+      expect(
+        removeSpy,
+        'construction must attempt to clear the legacy persisted id',
+      ).toHaveBeenCalledWith('orbitdeck_federated_client_id');
+      // The REAL removeItem ran (not mocked), so the key is actually gone.
+      expect(window.localStorage.getItem('orbitdeck_federated_client_id')).toBeNull();
+    } finally {
+      removeSpy.mockRestore();
+    }
+  });
+});
+
+/**
+ * W59 (ISS-15): `dpSigma` → `noiseSigma`.
+ *
+ * The old field name asserted a guarantee this code does not provide. There is no
+ * epsilon, no delta, no sensitivity analysis and no budget accounting anywhere in the
+ * repo, so the Gaussian perturbation confers no formal differential privacy; the name
+ * was the only thing implying otherwise. Renaming the field is the fix — a reader is
+ * entitled to assume a `dp`-prefixed parameter means DP, and nothing here supports
+ * that reading.
+ *
+ * These assertions pin the NAME (a pure documentation/contract regression) and are
+ * deliberately behavioural-free: this wave changed documentation, not the noise.
+ */
+describe('noiseSigma naming (W59 ISS-15)', () => {
+  it('carries the renamed field on the produced update', async () => {
+    const svc = new FederatedLearningService();
+    const update = await svc.trainLocal(makeRing(constantFrames(() => NOMINAL_FRAME)), 'adcs', 0);
+    expect(update).not.toBeNull();
+    // The wire-protocol field name.
+    expect(update).toHaveProperty('noiseSigma');
+    expect((update as unknown as Record<string, unknown>).noiseSigma).toBe(0);
+    // ...and no longer the one that implied differential privacy.
+    expect(update).not.toHaveProperty('dpSigma');
+  });
+
+  it('respects the caller-supplied magnitude, clamped to the same ceiling', async () => {
+    const svc = new FederatedLearningService();
+    // A caller asking for far more noise than the influence bound allows still gets
+    // clamped — the numeric behaviour is unchanged by the rename.
+    const update = await svc.trainLocal(makeRing(constantFrames(() => NOMINAL_FRAME)), 'adcs', 1);
+    expect(update!.noiseSigma).toBeLessThanOrEqual(1e-3);
+  });
+
+  it('does not weaken the honesty labels (they were already correct)', () => {
+    // ISS-15 is fixed by making the CODE match the LABELS, never the reverse. If a
+    // future edit softens either disclaimer to accommodate the old field name, these
+    // fail — and the fix must be a rename, not a weaker claim.
+    expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/NOT formal differential privacy/);
+    expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/no sensitivity clipping or budget accounting/);
+    expect(FEDERATED_PRIVACY_DISCLAIMER).toMatch(/privacy-noise/);
   });
 });

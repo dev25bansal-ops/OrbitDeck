@@ -12,22 +12,18 @@ interface QualificationCertificateModalProps {
   onClose: () => void;
 }
 
-// FEAT-4 + ENH-10: canonical, deterministic JSON of the actual record fields — the input that the
-// displayed SHA-256 is computed over. Single-sourced from src/shared/aarCanonicalization.ts
-// (the server imports the SAME implementation, so the hash contract can never drift).
-export { buildCertificateHashInput } from '@shared/aarCanonicalization';
-import { buildCertificateHashInput } from '@shared/aarCanonicalization';
-
-// FEAT-4: real SHA-256 via WebCrypto over the canonical input. Returns null when
-// crypto.subtle is unavailable (never fabricates a hash).
-export async function computeCertificateHash(canonicalInput: string): Promise<string | null> {
-  if (!globalThis.crypto?.subtle) return null;
-  const digest = await globalThis.crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(canonicalInput)
-  );
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
+// W59: the canonical hash INPUT and the real SHA-256 digest moved verbatim to the
+// sibling `certificateHash.ts` — neither touches React, and their presence here made
+// every edit of this modal a Fast Refresh full reload (`react/only-export-components`).
+// They were also re-exported here at first, which re-triggers that rule rather than
+// silencing it; `tests/unit/certificateHash.test.ts` imports from the sibling directly.
+// The contract is unchanged: the canonical input comes from the SAME shared
+// `@shared/aarCanonicalization` implementation the server uses, and the digest returns
+// null when WebCrypto is unavailable — it never fabricates a hash.
+import { buildCertificateHashInput, computeCertificateHash } from './certificateHash';
+// W59 (ISS-14): the shared basis qualifier, so this certificate and the AAR debrief
+// panel cannot describe the same planning estimate differently.
+import { baselineQualifier } from './aarEvaluatorObservations';
 
 export const QualificationCertificateModal: React.FC<QualificationCertificateModalProps> = ({
   record,
@@ -44,20 +40,147 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
     month: 'long',
     day: 'numeric'
   }), []);
-  const integrityPct = React.useMemo(() => {
-    const values = Object.values(record.subsystemIntegrityPcts);
-    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+  /**
+   * W59 (NAN-3): the mean of the subsystem integrity readings, plus whether it can be
+   * shown at all.
+   *
+   * NAN-1 previously kept this mean over the finite readings and fell back to `0` when
+   * none survived, justified in a comment as "a number the operator can read as nothing
+   * was reported". It is not readable that way. `0.0%` on a signed qualification
+   * certificate is indistinguishable from "every subsystem on the vehicle was measured
+   * and every one of them came back destroyed", which is the exact false precision this
+   * folder's honesty work exists to remove — and it is worse here than on the debrief
+   * panel, because this figure is baked into the PDF that the operator downloads, prints
+   * and keeps.
+   *
+   * So the absent measurement is rendered as `—` with an explicit note saying at least
+   * one subsystem reported nothing usable. It is never clamped, and never invented from
+   * an absent reading. `pct === null` means "there is no honest number to print"; `partial`
+   * means the mean covers a strict subset of the subsystems and the operator is told so
+   * rather than left to assume all four were read.
+   *
+   * `record.subsystemIntegrityPcts` is required by the type and every producer in the
+   * repo sets it, but it is read here exactly as the sibling AfterActionReviewModal
+   * reads it — through a guard — because `Object.values(undefined)` throws and takes the
+   * whole certificate with it. The two modals must not disagree about whether the field
+   * is optional.
+   */
+  const integrity = React.useMemo(() => {
+    const values = Object.values(record.subsystemIntegrityPcts ?? {});
+    const finite = values.filter((value) => Number.isFinite(value));
+    if (finite.length === 0) {
+      return { pct: null as number | null, partial: true, count: 0, total: values.length };
+    }
+    return {
+      pct: finite.reduce((sum, value) => sum + value, 0) / finite.length,
+      partial: finite.length < values.length,
+      count: finite.length,
+      total: values.length,
+    };
   }, [record]);
 
+  /**
+   * The integrity figure as it appears on the page AND in the PDF — one string, one
+   * source, so the artifact cannot disagree with the screen about what was measured.
+   */
+  const integrityText = integrity.pct === null ? '—' : `${integrity.pct.toFixed(1)}%`;
+
+  /**
+   * The absence note, when there is one. `null` when every subsystem reported, so the
+   * "no reading" line cannot appear on a fully readable record — a warning shown
+   * unconditionally is its own kind of dishonesty.
+   *
+   * Both arms name the gap in the SAME words the sibling debrief panel uses
+   * (AfterActionReviewModal, W59/NAN-2: "reported no usable reading"), because the two
+   * modals render the same record field and an operator comparing them must not find two
+   * different stories about the same measurement.
+   */
+  const integrityNote = integrity.partial
+    ? (integrity.pct === null
+        ? 'At least one subsystem reported no usable reading this session; this figure is shown as "—" and is NOT zero.'
+        : `Mean of the ${integrity.count} of ${integrity.total} subsystems that reported a reading; the rest reported no usable reading this session and are not included.`)
+    : null;
+
+  /**
+   * W59 (NAN-4): the score, reaction and recovery figures, as operator-readable strings.
+   *
+   * The three quantitative cells rendered `record.score` / `reactionTimeSeconds` /
+   * `durationSeconds` directly, in the JSX and again in the PDF cell grid. On a record
+   * carrying a non-finite field that printed the literal string `NaN / 100` — on the page,
+   * in the downloaded PDF and on the printout, on the artifact an operator keeps as
+   * evidence. This is NAN-1's exact defect on the fields NAN-1 did not reach; the integrity
+   * figure was hardened three times in this folder while these three cells sat unexamined.
+   *
+   * `NaN / 100` is not merely ugly: on a signed record it is the one number an operator
+   * cannot interpret, and it invites a reading of "the score was deliberately obscured".
+   * A non-finite value is an ABSENT reading, so it is rendered `—` and flagged, on exactly
+   * the contract the sibling panel already applies to its own figures (`fmtSeconds` /
+   * `fmtPct` in AfterActionReviewModal).
+   */
+  const scoreText = Number.isFinite(record.score) ? String(record.score) : '—';
+  const reactionText = Number.isFinite(record.reactionTimeSeconds) ? `${record.reactionTimeSeconds}s` : '—';
+  const recoveryText = Number.isFinite(record.durationSeconds) ? `${record.durationSeconds}s` : '—';
+
+  /**
+   * Which of the three figures is missing, in the operator's terms. `null` on a fully
+   * readable record — a note that appears unconditionally is its own kind of dishonesty.
+   */
+  const unreadableFigures: string[] = [
+    Number.isFinite(record.score) ? null : 'score',
+    Number.isFinite(record.reactionTimeSeconds) ? null : 'reaction time',
+    Number.isFinite(record.durationSeconds) ? null : 'total recovery time',
+  ].filter((name): name is string => name !== null);
+
+  const figuresNote = unreadableFigures.length
+    ? `No usable reading for the ${unreadableFigures.join(', ')} this session; shown as "—" rather than as a number.`
+    : null;
+
+  /**
+   * FEAT-4 / W59 (HASH-1): resolve the certificate digest, or `null` if it cannot be computed.
+   *
+   * W59 (HASH-1): `buildCertificateHashInput` THROWS by deliberate fail-closed design on a
+   * non-finite field ("a sentinel could itself collide with a legitimate value, whereas a
+   * throw is fail-closed and cannot be signed over"). This effect used to be written as
+   *
+   *   computeCertificateHash(buildCertificateHashInput(record, certNumber)).then(...).catch(...)
+   *
+   * which is only safe if the FIRST call cannot throw — but it can, and it does so
+   * SYNCHRONOUSLY: the argument is evaluated before `computeCertificateHash` is entered, so
+   * no promise is ever created, `.catch()` attaches to nothing, and the exception escapes
+   * React's effect. Measured on `record({ score: NaN })`: the throw came out of `render()`
+   * itself and the certificate never mounted.
+   *
+   * The failure mode is the worst one available on this surface. A NaN score is what a run
+   * that went badly produces (`campaignOrchestrator.ts` coerces caller metrics at the
+   * boundary precisely because arithmetic on a non-finite input yields a number that is
+   * merely wrong), and an un-signable record is exactly the case the "unavailable" state
+   * and the Print refusal already exist to handle. An operator holding the certificate for
+   * a failed run would get no certificate at all, and an unhandled exception instead of the
+   * explanation.
+   *
+   * So the canonicalisation now happens INSIDE an async function, where a throw becomes a
+   * rejected promise and lands in the same `setVerificationHash(null)` path as a missing
+   * WebCrypto. `null` still means exactly what it always meant: no digest, never a
+   * fabricated one, and Print refuses while it holds.
+   */
   React.useEffect(() => {
     let cancelled = false;
-    computeCertificateHash(buildCertificateHashInput(record, certNumber))
+    const resolveDigest = async (): Promise<string | null> => {
+      // Inside the async function: a throw here REJECTS this promise rather than
+      // propagating synchronously past the `.catch` below.
+      const canonicalInput = buildCertificateHashInput(record, certNumber);
+      return computeCertificateHash(canonicalInput);
+    };
+    resolveDigest()
       .then((hash) => { if (!cancelled) setVerificationHash(hash); })
       .catch(() => { if (!cancelled) setVerificationHash(null); });
     return () => { cancelled = true; };
   }, [record, certNumber]);
 
-  const exportCertificate = () => {
+  // W59: the PDF is built by ONE function and reused for both exports, so "Print" and
+  // "Export PDF" cannot drift into producing two different certificates. `doc.text()` is
+  // the only writer, which is what makes the printed artifact testable at all.
+  const buildCertificatePdf = (): jsPDF => {
     // FEAT-4: real text-based PDF via jsPDF. Previously this downloaded an HTML blob
     // masquerading as a certificate export. All rendered values come from the record.
     const doc = new jsPDF({ unit: 'pt', format: 'a4' });
@@ -78,10 +201,10 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
     centeredLine(record.scenarioTitle, 13, 'bold', 30);
 
     const cells: Array<[string, string]> = [
-      ['SCORE', `${record.score} / 100`],
-      ['REACTION TIME', `${record.reactionTimeSeconds}s`],
-      ['RECOVERY TIME', `${record.durationSeconds}s`],
-      ['INTEGRITY', `${integrityPct.toFixed(1)}%`],
+      ['SCORE', `${scoreText} / 100`],
+      ['REACTION TIME', reactionText],
+      ['RECOVERY TIME', recoveryText],
+      ['INTEGRITY', integrityText],
     ];
     const cellWidth = 120;
     const gridX = centerX - (cellWidth * 4 + 12 * 3) / 2;
@@ -104,6 +227,13 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
       `Scenario ID: ${record.scenarioId}`,
       `Result: ${record.status}`,
       `Telemetry frames: ${record.telemetryLogCount}`,
+      // W59 (NAN-3): the absence note rides into the artifact too. A PDF that shows "—"
+      // in the INTEGRITY cell with no explanation is the same false precision as the
+      // invented 0.0% it replaced — the reader cannot tell "absent" from "not computed".
+      ...(integrityNote ? [integrityNote] : []),
+      // W59 (NAN-4): same for the score/reaction/recovery cells — the artifact the operator
+      // keeps must carry the same "this was not measured" statement the page does.
+      ...(figuresNote ? [figuresNote] : []),
       'Evaluator: Automated evaluation (OrbitDeck Aerospace)',
       verificationHash ? `Verification Hash: SHA-256 ${verificationHash}` : 'Verification Hash: unavailable',
     ];
@@ -112,8 +242,42 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
       y += 13;
     });
 
-    doc.save(`${certNumber}.pdf`);
-    showToast(`Qualification record ${certNumber} downloaded as PDF.`, 'success');
+    return doc;
+  };
+
+  const exportCertificate = () => {
+    // FEAT-5/W59: `doc.save()` is the one call here that can throw for reasons outside this
+    // component (a blocked download, a popup blocker, a full disk). Unguarded, that threw out
+    // of the onClick handler — an unhandled error, no artifact, and no message, so the
+    // operator would retry blindly. Fail visibly instead.
+    try {
+      buildCertificatePdf().save(`${certNumber}.pdf`);
+      showToast(`Qualification record ${certNumber} downloaded as PDF.`, 'success');
+    } catch (err) {
+      showToast(
+        `Certificate ${certNumber} could not be written: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    }
+  };
+
+  // W59 (PRINT-1): the Print button used to call `window.print()` directly, which snapshots
+  // the CURRENT DOM. The digest is an async WebCrypto call, so on a fast click — or on any
+  // machine where WebCrypto is unavailable and never resolves — that snapshot printed
+  // "Verification Hash: unavailable" on the one surface an operator keeps as evidence, with
+  // no indication anything was missing. Build the same PDF the Export button builds (so the
+  // printed page carries the real digest) and hand THAT to the print pipeline. When the
+  // digest genuinely cannot be computed, refuse and say so: an unverifiable certificate must
+  // not look like a certificate.
+  const printCertificate = () => {
+    if (!verificationHash) {
+      showToast(
+        'Cannot print: the SHA-256 verification hash is unavailable in this browser context, so this certificate cannot be verified.',
+        'warning',
+      );
+      return;
+    }
+    buildCertificatePdf().autoPrint();
   };
 
   return (
@@ -128,7 +292,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
 
           <div className="flex items-center space-x-2">
             <button
-              onClick={() => window.print()}
+              onClick={printCertificate}
               aria-label="Print qualification certificate"
               className="print-hidden px-3 py-1 bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 flex items-center space-x-1.5 transition font-bold shadow-sm"
             >
@@ -145,6 +309,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
             </button>
             <button
               onClick={onClose}
+              aria-label="Close qualification certificate"
               className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
             >
               <X className="w-5 h-5" />
@@ -168,7 +333,15 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
               Certificate of FDIR Operational Competency
             </h1>
             <p className="text-[11px] text-slate-500">
-              Verified in accordance with NASA NTRS 20100035175 & Space Flight Resource Management (SFRM) Protocol
+              {/* W59 (ISS-14): the old line read "Verified in accordance with
+                  NASA NTRS 20100035175 & Space Flight Resource Management (SFRM)
+                  Protocol". Nothing in this repo is verified in accordance with
+                  anything, and that document is not a source of operator
+                  decision-time figures — the citation lent borrowed authority to a
+                  certificate that carries no such verification. The statement is now
+                  the one thing that is actually true about this artifact: it is an
+                  automated evaluation of the recorded run. */}
+              Automated evaluation of the recorded training run — not an external accreditation.
             </p>
           </div>
 
@@ -190,21 +363,34 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
           <div className="grid grid-cols-4 gap-3 text-left">
             <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
               <span className="text-[9px] text-slate-500 font-bold block">EVALUATION SCORE</span>
-              <span className="text-xl font-black text-emerald-700">{record.score} / 100</span>
+              <span className="text-xl font-black text-emerald-700">{scoreText} / 100</span>
             </div>
             <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
               <span className="text-[9px] text-slate-500 font-bold block">REACTION TIME</span>
-              <span className="text-xl font-black text-sky-700">{record.reactionTimeSeconds}s</span>
+              <span className="text-xl font-black text-sky-700">{reactionText}</span>
             </div>
             <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
               <span className="text-[9px] text-slate-500 font-bold block">TOTAL RECOVERY</span>
-              <span className="text-xl font-black text-slate-800">{record.durationSeconds}s</span>
+              <span className="text-xl font-black text-slate-800">{recoveryText}</span>
             </div>
             <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
               <span className="text-[9px] text-slate-500 font-bold block">SUBSYSTEM INTEGRITY</span>
-              <span className="text-xl font-black text-emerald-700">{integrityPct.toFixed(1)}%</span>
+              <span className="text-xl font-black text-emerald-700">{integrityText}</span>
             </div>
           </div>
+
+          {/* W59 (NAN-3): stated explicitly, never left implicit — an operator reading
+              the grid must be able to tell an absent reading from a subsystem that
+              measured zero. Same wording contract as the sibling debrief panel (NAN-2),
+              which had already been fixed for this exact record field. */}
+          {integrityNote && (
+            <p className="text-[10px] text-amber-700/90 text-left">{integrityNote}</p>
+          )}
+          {/* W59 (NAN-4): the same "this was not measured" statement for the score,
+              reaction and recovery cells — see `figuresNote`. */}
+          {figuresNote && (
+            <p className="text-[10px] text-amber-700/90 text-left">{figuresNote}</p>
+          )}
 
           {/* Verification Signatures & Digital Hashes */}
           <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-left text-[10px] text-slate-600">
@@ -219,7 +405,27 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
                   {verificationHash ? `SHA-256 ${verificationHash}` : 'unavailable'}
                 </strong>
               </div>
-              <div>Validation Benchmark: <strong className="text-sky-800 font-semibold">ESA OPSSAT-AD Ground Truth</strong></div>
+              {/* W59 (ISS-14): this row previously read "Validation Benchmark: ESA OPSSAT-AD
+                  Ground Truth" — asserting that this run was validated against ESA
+                  ground truth, which nothing supports (no OPSSAT telemetry enters
+                  the AAR path, and `OPSSAT_*` names elsewhere in the repo refer to a
+                  separate live-streaming channel, not a benchmark for this score).
+                  It now states the real provenance of the score AND the real basis of
+                  its benchmark, which is the planning estimate the record carries. */}
+              <div>
+                Validation Basis:{' '}
+                <strong className="text-sky-800 font-semibold">
+                  {/* W59: `baselineQualifier` already opens with the words this line wants
+                      ("planning estimate …" / "basis not stated …"), so prefixing a literal
+                      "Planning estimate" duplicated the word — the line rendered "Planning
+                      estimate planning estimate — not measured". `baselineQualifier` is the
+                      single source of that wording (aarEvaluatorObservations.ts), and it
+                      returns a parenthesised suffix meant to stand alone, so strip only the
+                      outer parens here. The qualifier itself is unchanged: this certificate
+                      still says, and must keep saying, that the baseline is an estimate. */}
+                  {baselineQualifier(record.seniorBaselineComparison.basis).replace(/^\(|\)$/g, '')}
+                </strong>
+              </div>
             </div>
 
             {/* FEAT-4: evaluator is automation, not a signed human name. */}

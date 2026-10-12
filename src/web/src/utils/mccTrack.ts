@@ -71,6 +71,29 @@ function sgp4TrackSamples(
   }
 }
 
+/**
+ * W59 (2026-10-05): honesty guard for the MODEL path. The loop above pushes
+ * unconditionally, and the circular-orbit model divides by `orbitalPeriodMin`
+ * and takes Math.asin of a product — so a cold twin (inclinationDeg NaN before
+ * the model is populated, or a non-finite longitude/period) produced a full
+ * 46-sample track of latDeg: NaN. Downstream that NaN polyline was drawn by the
+ * MCC map tiles and the VideoWall ground-track slot, and passLut's
+ * isValidSample filter SILENTLY DROPPED every sample — so the pass planner
+ * reported "no passes" instead of an error, i.e. an empty sky read as a
+ * healthy one. The SGP4 path has always guarded (Number.isFinite at the
+ * sample push); this gives the model path the same contract.
+ *
+ * The filter is a NO-OP for every finite state — it only DROPS samples that
+ * were never usable — so the byte-compatible finite-input output (span/step
+ * defaults, sample count, per-sample arithmetic) is untouched. We still return
+ * the array even if it empties out, so the shape stays a GroundTrackSample[].
+ */
+function isFiniteTrackSample(s: GroundTrackSample): boolean {
+  return (
+    Number.isFinite(s.tMs) && Number.isFinite(s.latDeg) && Number.isFinite(s.lonDeg)
+  );
+}
+
 /** Honest circular-orbit model track (legacy path, kept byte-compatible). */
 function modelTrackSamples(
   state: SatelliteState,
@@ -96,7 +119,7 @@ function modelTrackSamples(
       lonDeg: rawLng > 180 ? rawLng - 360 : rawLng,
     });
   }
-  return out;
+  return out.filter(isFiniteTrackSample);
 }
 
 /**

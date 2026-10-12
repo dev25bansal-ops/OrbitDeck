@@ -259,6 +259,12 @@ class VoiceIOService {
       utter.lang = 'en-US';
       // ADV-03: track ownership so cancelQueuedSpeech() can avoid flushing
       // utterances this service did not queue (e.g. the MCC VoiceLoop's).
+      //
+      // The increment happens HERE — after every call that can throw on its own
+      // (the constructor and the property writes) and BEFORE the two that can
+      // throw while the count is up (`addEventListener` on a partial utterance,
+      // and `synth.speak()` itself). See the catch below for why the ordering
+      // matters as much as the rollback does.
       this.ownedUtterances += 1;
       const release = () => {
         this.ownedUtterances = Math.max(0, this.ownedUtterances - 1);
@@ -266,8 +272,36 @@ class VoiceIOService {
       utter.addEventListener('end', release);
       utter.addEventListener('error', release);
       synth.speak(utter);
-    } catch {
-      // Speech must never break the console.
+    } catch (err) {
+      // W59: the counter is raised ABOVE every remaining fallible call, and only
+      // the utterance's own `end`/`error` events lower it. An utterance the
+      // engine never ACCEPTED emits neither, so ANY throw from this point on —
+      // not just `synth.speak()` — used to leak the count permanently.
+      //
+      // Two real producers, both silent:
+      //   - `synth.speak()` throwing (Chromium raises InvalidStateError when the
+      //     engine is not started — exactly the state a tab is in after regaining
+      //     focus mid-mission);
+      //   - `utter.addEventListener` missing on a partial/stubbed utterance.
+      //
+      // The leak is invisible in the counter and fatal to its ONE consumer:
+      // `cancelQueuedSpeech()` returns early only at 0, so the service went on
+      // believing it owned an utterance that does not exist and called the GLOBAL
+      // `speechSynthesis.cancel()` on the next mute — truncating the MCC
+      // VoiceLoop's launch countdown mid-word. The gate ADV-03 added to prevent
+      // exactly that became permanently open, with nothing logged and no way to
+      // tell a dead synth from a normal session.
+      //
+      // The rollback cannot go in a per-call catch: it has to be here, in the one
+      // handler that wraps the whole post-increment region.
+      if (this.ownedUtterances > 0) {
+        this.ownedUtterances = Math.max(0, this.ownedUtterances - 1);
+      }
+      // Warn-with-context rather than the bare `catch {}` this replaced: a synth
+      // engine that stops accepting speech mid-mission is a real fault, and this
+      // was the only place it could be said. "Speech must never break the console"
+      // still holds — we swallow, but no longer silently.
+      console.warn('[voiceIO] speechSynthesis utterance failed; nothing was queued:', err);
     }
   }
 
@@ -281,8 +315,20 @@ class VoiceIOService {
     if (this.ownedUtterances === 0) return;
     try {
       window.speechSynthesis?.cancel();
-    } catch {
-      // ignore
+    } catch (err) {
+      // W59: warn-with-context, matching the house rule this same file states at
+      // :300-304 ("we swallow, but no longer silently"). This was the file's one
+      // remaining bare `catch {}`.
+      //
+      // SCOPE — stated precisely because the obvious over-claim is wrong: this
+      // does NOT leak `ownedUtterances`. `speak()`'s catch already rolls the count
+      // back on any throw, and this `cancel()` runs on a path that has already
+      // passed the `=== 0` gate, so the ADV-03 guard is not opened by it. What it
+      // does cost is diagnosability: a synth that throws from `cancel()` leaves
+      // the queue in an unknown state and the mute transition silently reports
+      // success. Low severity — reported because it violates the rule this file
+      // documents for itself, not because the failure is severe.
+      console.warn('[voiceIO] speechSynthesis.cancel() threw; the queue state is unknown:', err);
     }
   }
 
@@ -357,19 +403,69 @@ class VoiceIOService {
 
 /**
  * ADV-03: is this utterance an affirmation of a pending confirm?
- * The whole utterance must be the affirm token plus at most two filler words.
- * This rejects "going around the orbit", "yesterday's log" and "goosebumps",
- * which a bare prefix match accepted.
+ *
+ * The whole utterance must consist ONLY of affirm tokens, plus at most two
+ * filler words (which are themselves affirm tokens — see isAffirmation). This
+ * rejects "going around the orbit", "yesterday's log", "goosebumps" and
+ * "no", which a bare prefix match accepted.
  */
 const AFFIRM_TOKENS = new Set([
   'confirm', 'confirmed', 'execute', 'yes', 'yeah', 'yep',
   'go', 'affirmative', 'proceed', 'do it', 'ok', 'okay',
 ]);
 
+/**
+ * W59: filler words that may accompany an affirm token without being one.
+ *
+ * The vocabulary is closed, so this list has to be too — an operator saying
+ * "yes go ahead" must still confirm, and "ahead" is neither an affirm token nor
+ * a grammar phrase.
+ */
+const AFFIRM_FILLERS = new Set(['go', 'ahead', 'on', 'to', 'for', 'me', 'us', 'it', 'there', 'do', 'now', 'then', 'please']);
+
+/**
+ * W59: the multi-word affirm phrases, longest first so "do it" is matched as one
+ * unit rather than as the two filler words "do"/"it".
+ *
+ * `'do it'` is in the vocabulary but is not a single whitespace-delimited word, so
+ * the previous token-set test could never see it: it matched only when the FIRST
+ * word was "do", which is not a token at all. It was reachable in practice only
+ * because the whole-string containment test below also accepted it — meaning
+ * "confirm do it" and "do it now" confirmed, while the documented one-token form
+ * "do it" could not be produced by the tokenizer at all.
+ */
+const AFFIRM_PHRASES = ['do it'] as const;
+
 export function isAffirmation(normalized: string): boolean {
   const words = normalized.split(/\s+/).filter(Boolean);
   if (words.length === 0 || words.length > 3) return false;
-  return AFFIRM_TOKENS.has(words[0] ?? '');
+  // W59: match the leading affirm phrase, then require EVERY remaining word to
+  // be a known filler.
+  //
+  // The old test was `AFFIRM_TOKENS.has(words[0])` and nothing else, so the
+  // documented rule — "the affirm token plus at most two filler words" — was
+  // enforced on the HEAD only. Any trailing garbage passed: "confirm no",
+  // "yes go away" and "affirmative murder" all resolved a pending confirm and
+  // EXECUTED the command behind it. Voice is an untrusted input channel
+  // (ambient audio, another operator, a replayed recording), so a trailing
+  // negation is precisely the attack this gate exists to stop.
+  let i = 0;
+  for (const phrase of AFFIRM_PHRASES) {
+    const parts = phrase.split(' ');
+    if (parts.every((p, k) => words[k] === p)) {
+      i = parts.length;
+      break;
+    }
+  }
+  if (i === 0) {
+    if (!AFFIRM_TOKENS.has(words[0])) return false;
+    i = 1;
+  }
+  // The original contract is preserved in full: the WHOLE utterance must consist
+  // of the affirm plus at most two fillers. That bound is what keeps
+  // "going around the orbit" (5 words) and "goosebumps" (not a token) out.
+  const rest = words.slice(i);
+  return rest.length <= 2 && rest.every(w => AFFIRM_FILLERS.has(w) || AFFIRM_TOKENS.has(w));
 }
 
 // ── IN: the push-to-talk recognizer ─────────────────────────────────────────
@@ -477,8 +573,37 @@ export class PushToTalkSession {
     this.stopped = true;
     try {
       this.recognition?.stop();
-    } catch {
-      // already ended
+    } catch (e) {
+      // W59: warn-with-context. A `stop()` that throws is not the common
+      // "already ended" case the old bare comment assumed — it means the engine
+      // rejected the call, and the caller is left believing the burst was
+      // cleanly closed while the mic may still be live. Surfacing it lets the
+      // push-to-talk UI fall back to `abort()` instead of leaking a hot mic.
+      console.warn('[voiceIO] Speech recognizer stop() failed:', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /**
+   * W59: hard teardown — stop AND release the engine.
+   *
+   * `stop()` only asks the engine to finish; a recognizer that is wedged
+   * (engine gone, permission revoked mid-burst, a tab restored from the
+   * background) never fires `end`, so the mic indicator stays on and the
+   * recognizer keeps its slot. `abort()` is the spec's "release immediately",
+   * and `stopped = true` is set FIRST so the `onend` this provokes is suppressed
+   * and the caller does not see a spurious end for a burst it already abandoned.
+   *
+   * Called on component unmount and on the "cancelled" path, which is exactly
+   * where `stop()` alone leaked.
+   */
+  abort(): void {
+    this.stopped = true;
+    try {
+      this.recognition?.abort();
+    } catch (e) {
+      console.warn('[voiceIO] Speech recognizer abort() failed:', e instanceof Error ? e.message : String(e));
+    } finally {
+      this.recognition = null;
     }
   }
 

@@ -428,8 +428,21 @@ describe('liveTelemetryService — public-internet fetches carry a deadline (D-5
     // path, not reach the 30 s poller. (The timer itself cannot be advanced in a
     // test: Node's AbortSignal.timeout does not use the JS timer queue vitest
     // fakes, so a real 8 s wait is the only way to observe the abort.)
+    //
+    // FLAKE FIX (this audit): this case used to seed ONLY `cachedKpValue = 3.5`
+    // and relied on an EARLIER test in this file having already set
+    // `cachedKpSetAtMs` — the "keep serving the last good value" gate is
+    // `cachedKpSetAtMs !== 0 && Date.now() - cachedKpSetAtMs < TTL`, so a seeded
+    // value with a zero write-stamp is NOT servable. `resetUpstreamGates()` above
+    // does not clear it either. Under `--sequence.shuffle` the seeding test ran
+    // after this one and the assertion failed:
+    //   AssertionError: expected null to be 3.5
+    // PROVEN in isolation: with `cachedKpSetAtMs = 0` the fetch returns null; with
+    // it stamped the same case returns 3.5. Both halves are now seeded here.
     resetUpstreamGates();
+    resetCachedFeedState();
     (liveTelemetryService as unknown as { cachedKpValue: number | null }).cachedKpValue = 3.5;
+    (liveTelemetryService as unknown as { cachedKpSetAtMs: number }).cachedKpSetAtMs = Date.now();
     global.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       const reject = new Error('This operation was aborted');
       reject.name = 'TimeoutError';

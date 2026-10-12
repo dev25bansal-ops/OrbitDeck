@@ -4,7 +4,7 @@
  * vertex budget, and group name uniqueness.
  */
 import { describe, it, expect } from 'vitest';
-import { COASTLINE_GROUPS, type CoastlineGroup } from '../../src/data/mccCoastlines';
+import { COASTLINE_GROUPS } from '../../src/data/mccCoastlines';
 
 describe('D18: COASTLINE_GROUPS registry', () => {
   it('contains at least 6 continent/island groups', () => {

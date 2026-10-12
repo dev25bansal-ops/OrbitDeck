@@ -82,4 +82,4 @@ success_criteria:
   - "Battery Cell #2 isolated and current drops to 0A"
   - "Bus voltage maintained > 26.5V"
   - "Payload safely de-powered without bus surge"
-  - "Recovery completed within 150 seconds"
+  - "Recovery completed within 240 seconds (step budgets sum to 195 s + 45 s margin)"

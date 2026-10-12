@@ -23,54 +23,55 @@ import React from 'react';
  * Escape handler for the whole overlay stack.
  */
 
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable="true"]',
-].join(', ');
+/**
+ * W59 — the focus-trap math (FOCUSABLE_SELECTOR, DEFAULT_VISIBLE,
+ * queryFocusable, tabWrapTarget) now lives in the sibling `modalFocusTrap.ts`.
+ *
+ * WHY: `react/only-export-components` only permits component exports from a
+ * `.tsx` module; two exported pure functions in this file meant every edit to
+ * the dialog markup triggered a Fast Refresh full reload of the chunk. The
+ * helpers carry no React dependency, so extracting them removes the warning
+ * and makes the trap arithmetic unit-testable on its own.
+ *
+ * W59 CORRECTION: an earlier pass re-exported the two helpers here so
+ * `Modal.test.tsx` could keep importing `tabWrapTarget` from './Modal',
+ * on the belief that a re-export does not re-trigger the rule. It does — the
+ * rule reports the export statement, not the definition — so the re-export
+ * silenced nothing. The suite now imports `tabWrapTarget` from
+ * `./modalFocusTrap` directly.
+ */
+import { DEFAULT_VISIBLE, queryFocusable, tabWrapTarget } from './modalFocusTrap';
 
-const DEFAULT_VISIBLE = (el: HTMLElement): boolean => el.getClientRects().length > 0;
-
-/** Focusable, actually-visible descendants (getClientRects filters
- *  display:none tab panels; hidden elements cannot take focus). The predicate is
- *  injectable because jsdom never lays out — its getClientRects is always empty,
- *  so a suite that mounts this component injects `() => true` instead of
- *  polyfilling layout. */
-export function queryFocusable(
-  container: HTMLElement,
-  isVisible: (el: HTMLElement) => boolean = DEFAULT_VISIBLE,
-): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisible);
-}
-
-/** Pure wrap decision, exported so the trap logic is testable without layout:
- *  given the container, its focusables and the active element, return the element
- *  that should receive focus for a Tab keypress — or null when no intervention
- *  is needed (focus lies mid-list, or there is nothing focusable to trap). */
-export function tabWrapTarget(
-  container: HTMLElement,
-  focusables: HTMLElement[],
-  active: Node | null,
-  shiftKey: boolean,
-): HTMLElement | null {
-  if (focusables.length === 0) return null; // nothing focusable — do not trap
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const inside = active instanceof Node && active !== container && container.contains(active);
-  if (!inside) return shiftKey ? last : first;
-  if (!shiftKey && active === last) return first;
-  if (shiftKey && active === first) return last;
-  return null;
-}
-
-/** Mounted dialog containers, in mount order; the TOPMOST owns the
- *  document-level Tab listener, so stacked dialogs (AAR + certificate) keep
- *  working: the lower dialog stands down while it is covered. */
+/** Mounted dialog containers (mount order — used only as a SET of live dialogs).
+ *  Which one is visually topmost is computed from DOM order, NOT array position —
+ *  see {@link topmostDialog}. */
 const dialogStack: HTMLDivElement[] = [];
+
+/**
+ * The visually-topmost mounted dialog: the one LAST in document (DOM) order.
+ *
+ * Every dialog renders its own `fixed inset-0 z-50` overlay, so at equal z-index
+ * the browser paints the LATER sibling on top — DOM order, not mount order,
+ * decides what is visible. The two diverge for the cert+aar pair: aar's chunk
+ * loads at scenario completion so aar's <Modal> mounts FIRST, while cert's chunk
+ * loads only when the operator clicks "View Certificate" so cert mounts SECOND —
+ * yet aar (registry index 1) is always painted OVER cert (index 0). Computing
+ * "topmost" as "last mounted" (a plain push + array tail) therefore crowns the
+ * BURIED certificate and routes an escaped Tab into the hidden dialog.
+ *
+ * `compareDocumentPosition` (verified in jsdom) returns PRECEDING when its
+ * argument precedes `this`, so `c.compareDocumentPosition(top) & PRECEDING` is
+ * true exactly when `top` comes before `c` — i.e. `c` is the later, topmost one.
+ */
+function topmostDialog(): HTMLDivElement | null {
+  let top: HTMLDivElement | null = null;
+  for (const c of dialogStack) {
+    if (top === null || (c.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_PRECEDING)) {
+      top = c;
+    }
+  }
+  return top;
+}
 
 export interface ModalProps {
   /** Accessible name for the dialog — mirrors the modal's visible <h2> heading. */
@@ -87,7 +88,31 @@ export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter 
   // Kept in a ref so the mount-once listeners always read the current predicate
   // without re-running the effect (which would re-steal focus on every change).
   const visibilityRef = React.useRef(visibilityFilter ?? DEFAULT_VISIBLE);
-  visibilityRef.current = visibilityFilter ?? DEFAULT_VISIBLE;
+  // W59 (react/refs): was `visibilityRef.current = visibilityFilter ?? DEFAULT_VISIBLE;`
+  // inline during render.
+  //
+  // WHY THIS WAS A REAL BUG, not a nit. The value written during render is only
+  // guaranteed to be visible to the mount-once effect if the render COMMITS. React
+  // may render a component and throw the result away — a render that is
+  // interrupted by a higher-priority update, or run twice under StrictMode — and a
+  // ref mutation is a side effect on the live instance that is NOT rolled back with
+  // the discarded render. This write is safe only if it is idempotent with what
+  // render left behind, and it is not: `visibilityFilter` is a test-host prop whose
+  // identity changes between renders in Modal.test.tsx. A discarded pass could
+  // commit a predicate the committed render never chose, so the focus trap would
+  // evaluate visibility against the wrong function.
+  //
+  // WHY THIS IS SAFE NOW. `visibilityFilter` is documented above as "Constant in
+  // production" and is only ever supplied by jsdom test hosts, and the effect that
+  // consumes it is mount-once — it is never re-run, and no render passes it down to
+  // any child. Its value can therefore only differ between renders in tests, never
+  // in the shipped console, where the predicate is DEFAULT_VISIBLE throughout.
+  // Writing from a layout effect therefore converges on the same value the render
+  // write produced, and the committed render's value always wins — which is
+  // exactly the invariant the render write was violating.
+  React.useLayoutEffect(() => {
+    visibilityRef.current = visibilityFilter ?? DEFAULT_VISIBLE;
+  });
 
   // FEAT-14: autofocus the dialog boundary on open; restore focus to whoever
   // held it before the dialog mounted (e.g. the header button that opened it).
@@ -107,7 +132,7 @@ export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter 
     const onDocumentTab = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
       if (!containerRef.current) return;
-      if (dialogStack[dialogStack.length - 1] !== containerRef.current) return;
+      if (topmostDialog() !== containerRef.current) return;
       const active = document.activeElement;
       const inside = active instanceof Node && containerRef.current.contains(active);
       if (inside) return; // onKeyDown owns the loop; first Tab from the boundary is its case too
@@ -119,12 +144,18 @@ export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter 
       }
     };
     document.addEventListener('keydown', onDocumentTab, true);
-    // PREPEND, not push: React runs child effects before parent effects, so for
-    // a stacked pair (certificate inside AAR) the inner dialog's effect fires
-    // FIRST. unshift makes the visually-topmost dialog the stack TOP: [outer,
-    // inner] → last element = inner. A plain push would crown the covered
-    // dialog and the lifted lower trap would fight the open one.
-    if (container) dialogStack.unshift(container);
+    // APPEND (push), in mount order — the array is just the SET of live dialogs.
+    //
+    // Which dialog is "topmost" is decided by {@link topmostDialog} from DOM
+    // order, not by where this element sits in the array. (An earlier build used
+    // unshift, and one before that crowned `dialogStack[last]` on the belief that
+    // "visually topmost == last mounted". Both assumptions are false once chunk
+    // load order diverges from registry order: aar mounts first but is painted
+    // over cert, so mount order — in either direction — crowns the buried dialog.
+    // DOM order is the only signal that matches paint order. Pinned by the
+    // "later-in-DOM … mounted FIRST" case in Modal.test.tsx and the
+    // "sibling-slot dialog stack ordering" suite in modalLayerRegistry.)
+    if (container) dialogStack.push(container);
 
     return () => {
       document.removeEventListener('keydown', onDocumentTab, true);

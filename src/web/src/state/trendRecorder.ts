@@ -130,6 +130,21 @@ export class TrendRing {
   head = 0;
   /** Retained sample count (0..cap). */
   count = 0;
+  /**
+   * Total samples ever ACCEPTED by this ring — monotonic, never decremented by
+   * eviction (and never reset by `clear()`).
+   *
+   * W59 (2026-10-10): `count` saturates at `cap` and then stops moving while the
+   * ring keeps taking data, so it cannot answer "did this ring receive a write?".
+   * That question is exactly what `ingestSnapshot`'s publish gate asks, and
+   * `count` gave it the wrong answer from the moment the ring filled: the gate
+   * compared `count` before vs after, saw the same value on every subsequent
+   * healthy frame, and stopped publishing — the chart, the REC counter and every
+   * `useTrendRecorder` subscriber froze permanently at the 30-minute mark with no
+   * error anywhere. `writes` moves on every accepted sample, so the gate sees
+   * the write it is actually asking about. See the gate's note at ingestSnapshot.
+   */
+  writes = 0;
 
   constructor(cap: number = TREND_RING_CAP) {
     this.cap = cap;
@@ -146,6 +161,7 @@ export class TrendRing {
     this.vArr[this.head] = value;
     this.head = (this.head + 1) % this.cap;
     if (this.count < this.cap) this.count += 1;
+    this.writes += 1;
   };
 
   /** Logical sample at index `i` (0 = oldest), fresh object. */
@@ -191,6 +207,12 @@ export function createTrendRings(): TrendRings {
  * old contract ("returns a fresh map of fresh arrays") existed only to dodge
  * mutation and is exactly what caused the 7.8 MB/min GC churn; the live
  * recorder and its tests now rely on append semantics instead.
+ *
+ * W59 (state audit): the RETURN VALUE is UNCHANGED — still the same map, for
+ * every existing caller. Whether anything was appended is instead read from
+ * the per-ring WRITE counts (`TrendRing.writes`) by the recorder's publish
+ * gate: a frame whose channels are ALL null/non-finite lands zero samples and
+ * must not bump the change counter (see ingestSnapshot).
  */
 export function ingest(rings: TrendRings, state: SatelliteState): TrendRings {
   const tMs = state.timestamp;
@@ -203,6 +225,31 @@ export function ingest(rings: TrendRings, state: SatelliteState): TrendRings {
     ring.push(tMs, value);
   }
   return rings;
+}
+
+/**
+ * Total samples ever ACCEPTED across every recorded ring — the monotonic write
+ * total, O(channels) and allocation-free.
+ *
+ * W59 (state audit): exists so `ingestSnapshot`'s publish gate can ask "did
+ * this frame actually append anything?" WITHOUT changing `ingest`'s return
+ * type. `ingest` returns the ring MAP for every existing caller, so the append
+ * is observable there by construction, which is exactly why the gate can trust
+ * it.
+ *
+ * W59 (2026-10-10): this sums `ring.writes`, NOT `ring.count`. The gate's
+ * question is about WRITES, and `count` saturates at the ring's capacity — so a
+ * count-based total is identical before and after every frame once the rings
+ * fill, and the gate answered "nothing arrived" for data that was arriving. See
+ * the `writes` field for the full failure mode.
+ */
+function totalWrites(rings: TrendRings): number {
+  let total = 0;
+  for (const id of TREND_CHANNEL_IDS) {
+    const ring = rings[id];
+    if (ring) total += ring.writes;
+  }
+  return total;
 }
 
 export interface TrendStats {
@@ -322,8 +369,26 @@ export class TrendRecorder {
           this.clearRings();
         }
         this.lastFrameTs = ts;
+        // W59 (state audit): `ingest` deliberately SKIPS any channel whose
+        // extracted value is null or non-finite (the guard that keeps NaN out
+        // of the rings), so a frame can legitimately land ZERO samples — every
+        // sensor group still unpopulated at boot, or mid solver-reset. The
+        // unconditional `changed = true` published anyway, so the counter
+        // ticked and every trend subscriber re-rendered (re-materialising the
+        // series for the chart) to draw a frame with no new data in it.
+        // Publishing only when a sample actually landed keeps the documented
+        // "1 Hz in steady state, and only when there is something new" contract
+        // honest. `lastFrameTs` is still advanced either way: the dedupe anchor
+        // is about the FRAME, not the sample.
+        //
+        // Writes, NOT retained counts: `TrendRing.count` pins at TREND_RING_CAP
+        // and then stops moving while the ring keeps accepting data, so a
+        // count-based comparison reads "nothing arrived" for every frame after
+        // the 30-minute mark and the recorder goes permanently silent. See the
+        // `writes` field.
+        const before = totalWrites(this.rings);
         ingest(this.rings, frame.state);
-        changed = true;
+        if (totalWrites(this.rings) !== before) changed = true;
       }
     }
     if (changed) {

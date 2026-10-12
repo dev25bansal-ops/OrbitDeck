@@ -30,8 +30,10 @@
  * trainee RBAC whitelist (TRAINEE_ALLOWED_COMMANDS below) already permits it.
  * Leaving it out made the whitelist unrepresentable in the shared type and
  * hid a trainee-permitted command from every client surface. The vocabulary
- * is now 7+1 = 8 commands; the +1 carries a voice phrase so the keyboard,
- * voice and terminal surfaces stay in lockstep.
+ * is now 9 commands — this B06 entry plus the S7 (W56) promotion of
+ * EPS_ENABLE_EMERGENCY_SHEDDING below; every promoted entry carries a voice
+ * phrase so the keyboard, voice and terminal surfaces stay in lockstep.
+ * (commandVocabularyDepth.test.ts pins the count at 9.)
  */
 export const FLIGHT_COMMANDS = [
   'ADCS_SWITCH_WHEEL_SPARE',

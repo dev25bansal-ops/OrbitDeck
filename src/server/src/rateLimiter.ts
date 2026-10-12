@@ -98,8 +98,13 @@ export class RateLimiter {
     if (!arr || arr.length === 0) return;
     const cutoff = now - this.opts.windowMs;
     const recent = arr.filter((t) => t > cutoff);
-    if (recent.length < arr.length) {
+    if (recent.length === 0) {
       // Every recorded hit had already expired — drop the key entirely.
+      // NOTE: the guard is `=== 0`, NOT `< arr.length`. The latter was also true
+      // for a MIXED array (some timestamps aged out of the window while later
+      // ones are still live), and refund() would then delete the whole key —
+      // throwing away the caller's still-live in-window charges and handing it
+      // back a fresh, full `cap` budget. Only drop when nothing is live.
       this.map.delete(key);
       return;
     }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { crc16Ccitt } from '../../src/components/ccsds/CCSDSPacketInspectorModal';
+import { crc16Ccitt } from '../../src/components/ccsds/ccsdsFrameRules';
 
 describe('CCSDS CRC-16 (I15)', () => {
   it('produces known CCITT-FALSE vector', () => {

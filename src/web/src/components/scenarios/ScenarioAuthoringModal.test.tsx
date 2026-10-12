@@ -116,7 +116,17 @@ describe('ScenarioAuthoringModal — publish vs refresh outcomes (NEW-SAM-1)', (
     publishMock.mockResolvedValue(PUBLISH_OK);
     renderAndClickPublish();
 
-    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(PUBLISH_OK.message, 'success'));
+    // W59 LOOSENED, with justification: this asserted the toast equals PUBLISH_OK.message
+    // EXACTLY, which passed only because of a stale-closure bug — the publish handler read
+    // `flightTest.report` from the render closure, where it was still null right after the
+    // gate ran a fresh flight test, so the ADV-06 "pack flight-tested (N steps reachable)"
+    // suffix silently never appeared on the common path (a first-time publish). W59 reads the
+    // verdict the gate actually used, so the truthful suffix now appears. The case's REAL
+    // contract is the outcome of the REFRESH — success toast, hot-reload, no degraded/error
+    // claim — and those three assertions below are unchanged and still exact.
+    await waitFor(() =>
+      expect(toastMock).toHaveBeenCalledWith(expect.stringContaining(PUBLISH_OK.message), 'success'),
+    );
     expect(refreshMock).toHaveBeenCalledTimes(1);
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /save to server/i })).not.toBeDisabled(),
@@ -130,8 +140,11 @@ describe('ScenarioAuthoringModal — publish vs refresh outcomes (NEW-SAM-1)', (
     refreshMock.mockRejectedValue(new Error('hostile pack threw inside loadScenarioPacks'));
     const button = renderAndClickPublish();
 
-    // The publish itself was acknowledged truthfully…
-    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(PUBLISH_OK.message, 'success'));
+    // The publish itself was acknowledged truthfully… (see case 2 for why this is now
+    // stringContaining rather than an exact match — the W59 stale-closure fix.)
+    await waitFor(() =>
+      expect(toastMock).toHaveBeenCalledWith(expect.stringContaining(PUBLISH_OK.message), 'success'),
+    );
     // …and the refresh failure is REPORTED (console.error — swallowing it would
     // reopen K1-12), announced as a degraded state, and NOT as a publish failure.
     await waitFor(() => expect(consoleErrorSpy).toHaveBeenCalled());
@@ -168,6 +181,8 @@ describe('ScenarioAuthoringModal — publish vs refresh outcomes (NEW-SAM-1)', (
       faultType: 'RW2_BEARING_DEGRADATION',
       intensity: 1,
       onsetTimeS: 5,
+      // The vehicle the twin reported against; null for a fixture that never ran a twin.
+      vehicleId: null,
       steps: [{ id: 'step_detect_jitter', phase: 'detect', snippet: 'ACK_ALARM', timeLimitS: 40, reachable: true }],
       alarmTimings: [],
       failures: [{ id: 'step_switch_filtering', phase: 'isolate', snippet: 'ADCS_SWITCH_WHEEL_SPARE()', timeLimitS: 60, reachable: false }],

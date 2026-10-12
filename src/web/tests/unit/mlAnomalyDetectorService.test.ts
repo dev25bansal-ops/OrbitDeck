@@ -930,3 +930,55 @@ describe('K1-04 the two detector windows advance in lockstep', () => {
     expect(d.trainedSeries).toBe(0);
   });
 });
+
+describe('degradedReasons and hasScoreSamples introspection', () => {
+  it('exposes probed or test-injected hasScoreSamples via getHasScoreSamples', () => {
+    const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+    expect(svc.getHasScoreSamples('ADCS')).toBeUndefined();
+
+    svc.setLabelDomainForTests(['ADCS'], 'minus-one-plus-one', true);
+    svc.setLabelDomainForTests(['POWER_EPS'], 'minus-one-plus-one', false);
+
+    expect(svc.getHasScoreSamples('ADCS')).toBe(true);
+    expect(svc.getHasScoreSamples('POWER_EPS')).toBe(false);
+    expect(svc.getHasScoreSamples('THERMAL')).toBeUndefined();
+  });
+
+  it('exposes degradation reason via getDegradedReason and clears on recovery', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', FakeInferenceWorker);
+    try {
+      FakeInferenceWorker.instances = [];
+      const svc = new MLAnomalyDetectorService(META_WITH_CONSTANTS);
+      await svc.initialize();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Initially nominal
+      expect(svc.getDegradedReason('ADCS')).toBeNull();
+
+      const worker = FakeInferenceWorker.instances[0];
+      // Warm up ADCS past the 20-sample gate
+      for (let i = 0; i < 24; i++) {
+        const p = svc.evaluateTelemetryVectorsBatch([{ subsystem: 'ADCS', telemetryValues: [15 + i, 0, 0, 0, 0, 0] }]);
+        await vi.advanceTimersByTimeAsync(0);
+        await p;
+      }
+      expect(svc.getDegradedReason('ADCS')).toBeNull();
+
+      worker.respondToBatch = false;
+
+      // Force a failing batch tick
+      const p = svc.evaluateTelemetryVectorsBatch([{ subsystem: 'ADCS', telemetryValues: [99, 0, 0, 0, 0, 0] }]);
+      await vi.advanceTimersByTimeAsync(10_010);
+      await p;
+
+      // Now degraded
+      const reason = svc.getDegradedReason('ADCS');
+      expect(reason).toBeTruthy();
+      expect(reason).toContain('timed out');
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});

@@ -4,7 +4,7 @@
  * refreshTelemetrySnapshot (success/failure/null), in-flight guard,
  * and version incrementing.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   useTelemetryStore,
   selectKp,

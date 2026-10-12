@@ -149,10 +149,10 @@ describe('S2: samples NaN guard', () => {
     expect(res.body.error).toMatch(/finite/);
   });
 
-  it('rejects a non-finite dpSigma with 400', async () => {
-    const res = await weightUpdateRaw(JSON.stringify(VALID_UPDATE).replace('"samples":100', '"samples":100,"dpSigma":1e999'));
+  it('rejects a non-finite noiseSigma with 400', async () => {
+    const res = await weightUpdateRaw(JSON.stringify(VALID_UPDATE).replace('"samples":100', '"samples":100,"noiseSigma":1e999'));
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/dpSigma/);
+    expect(res.body.error).toMatch(/noiseSigma/);
   });
 
   it('rejects NaN-ish samples on the room roundContribution path too', async () => {

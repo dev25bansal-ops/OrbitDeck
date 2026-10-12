@@ -1,5 +1,22 @@
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 import { getApiToken, clearApiToken } from './apiAuth';
+import { deadlineSignal } from './httpDeadline';
+
+/**
+ * W59: deadline on every federated aggregator call.
+ *
+ * `sendUpdate` is called on a timer by the ML modal and `trainAndContributeToRound`
+ * by the room round flow; `fetchRoundAccounting` by the round panel's poll. All
+ * three were bare `fetch()` against a gateway that also hosts the room socket, so
+ * a gateway that accepted the connection and stopped answering left each caller
+ * awaiting forever — and `sendUpdate`'s 401 retry then never ran, so the
+ * token-recovery path was unreachable exactly when the gateway was unhealthy.
+ *
+ * Minted PER ATTEMPT, never hoisted: `sendUpdate` re-POSTs the identical body
+ * after a 401/403, and a hoisted (already-spent) signal would make that retry
+ * fail for a reason that has nothing to do with auth.
+ */
+const FEDERATED_TIMEOUT_MS = 10_000;
 
 /**
  * 4.3 Federated Learning Anomaly Detection — demo-grade, privacy-noised weight deltas.
@@ -43,6 +60,38 @@ export const FEDERATED_PRIVACY_DISCLAIMER =
 export const FEDERATED_ROUND_DISCLAIMER =
   'authenticated participants, non-private updates (operators are identifiable in round accounting; no formal differential privacy)';
 
+/**
+ * W59: the shape `fetchRoundAccounting` resolves to. Named so the guarded
+ * `res.json()` cast in that method names a real thing instead of repeating an
+ * inline structural type — a duplicated inline type is exactly how the two
+ * silently drift.
+ */
+export interface FederatedRoundAccounting {
+  openRound: {
+    roundId: string;
+    openedAt: number;
+    contributions: Array<{
+      operatorId: string;
+      subsystem: string;
+      samples: number;
+      receivedAt: number;
+    }>;
+  } | null;
+  latestReceipt: {
+    result: {
+      roundId: string;
+      participants: string[];
+      totalSamples: number;
+      closedAt: number;
+      federatedMeans: Record<string, number[]>;
+    };
+    digest: string;
+    signature: string;
+    algorithm: string;
+  } | null;
+  disclaimer: string;
+}
+
 /** ADV-05: a round-path rejection with the SERVER's reason (rate limit,
  *  not-a-seat, room gone) preserved for the UI — never collapsed. */
 export class RoundError extends Error {
@@ -70,7 +119,41 @@ export interface FederatedUpdate {
   subsystem: 'adcs' | 'eps' | 'thermal' | 'sensor_solar';
   weightDelta: number[]; // mean delta per feature (length 6), L2-clipped to norm ≤ 1.0 + privacy noise (WEB-B15)
   samples: number; // WEB-B16: contributing frames only
-  dpSigma: number;
+  /**
+   * W59 (ISS-15): the magnitude of the Gaussian noise added to the delta.
+   *
+   * RENAMED from `dpSigma`, and the rename is the point. The old name asserted a
+   * guarantee this code does not provide: there is no epsilon, no delta, no
+   * sensitivity analysis, and no budget accounting anywhere in this repo, so the
+   * noise confers no formal differential privacy at all. `noiseSigma` says only
+   * what the number is — the standard deviation of a perturbation — which is what a
+   * reader is entitled to assume. The wire-protocol field name changed with it
+   * (client, server and shared contracts together); see `MAX_NOISE_SIGMA` below.
+   *
+   * WHAT IT IS: a heuristic magnitude bound chosen so the perturbation is small
+   * relative to the unit-norm signal it rides on.
+   *
+   * WHAT IT IS NOT: a differential privacy parameter. A real Gaussian mechanism is
+   * only DP under (ε, δ) once a SENSITIVITY bound is established — the maximum L1
+   * distance between the outputs of two adjacent datasets — and σ is then chosen
+   * from that bound and an (ε, δ) pair. Neither input exists here: `weightDelta` is
+   * a client-computed aggregate over a local window, not a statistic of a bounded
+   * per-record contribution, so its sensitivity is unestablished and unbounded. The
+   * L2 clip bounds the norm of the SIGNAL, which is a different and much weaker
+   * property, and there is no budget accounting across updates, so repeated rounds
+   * compose without any composition theorem being applied.
+   *
+   * Two further properties a real mechanism would require and this lacks: the draw
+   * uses `Math.random()`, which is NOT a CSPRNG (see `gaussianNoise`); and each
+   * client re-uses one σ forever, so even with a sensitivity bound the composition
+   * across a user's lifetime of rounds is unaccounted for.
+   *
+   * This is a DOCUMENTATION fix, deliberately. Implementing genuine DP here is a
+   * product decision, not a bug fix — the operator-facing labels
+   * (`FEDERATED_PRIVACY_DISCLAIMER`, `FEDERATED_ROUND_DISCLAIMER`) already tell the
+   * truth, and they must not be weakened to match the old field name.
+   */
+  noiseSigma: number;
   timestamp: string;
   /**
    * ADV-03: idempotency key for this contribution. `sendUpdate` re-POSTs the
@@ -171,13 +254,18 @@ export class FederatedLearningService {
   private static BASELINE_EMA_ALPHA = 0.2;
 
   /**
-   * ADV-03: hard ceiling on the privacy-noise sigma. The gateway accepts
-   * `dpSigma <= 1`, which permits a post-noise L2 norm of ~2.65 against a
+   * ADV-03: hard ceiling on the noise sigma. The gateway accepts
+   * `noiseSigma <= 1`, which permits a post-noise L2 norm of ~2.65 against a
    * documented unit-norm influence bound that `aggregateRound` does not
    * re-clip. 1e-3 keeps the noise meaningful for aggregation while making the
    * influence bound hold by construction.
+   *
+   * W59 (ISS-15): renamed from `MAX_DP_SIGMA`. This is an INFLUENCE bound — it
+   * keeps one seat from dominating an aggregate by noise scale, nothing more. It is
+   * not a privacy parameter and carries no (ε, δ) meaning; see the long note on
+   * `FederatedUpdate.noiseSigma` for why no such bound can be derived here.
    */
-  private static MAX_DP_SIGMA = 1e-3;
+  private static MAX_NOISE_SIGMA = 1e-3;
 
   constructor() {
     try {
@@ -195,7 +283,7 @@ export class FederatedLearningService {
   async trainLocal(
     ring: TelemetryRingBuffer,
     subsystem: FederatedUpdate['subsystem'] = 'adcs',
-    dpSigma = 1e-4,
+    noiseSigma = 1e-4,
   ): Promise<FederatedUpdate | null> {
     const count = ring.getCount();
     if (count < 50) {
@@ -242,13 +330,13 @@ export class FederatedLearningService {
     // WEB-B15: L2-clip the delta (norm ≤ 1.0) BEFORE noise. The ordering is
     // correct and load-bearing: clip-then-noise is what the aggregate expects.
     const { delta: clipped } = clipDeltaL2(rawDelta, 1.0);
-    // ADV-03: `dpSigma` came straight from the caller and the server's own cap
-    // (dpSigma <= 1) permits a post-noise norm of ~2.65, while
+    // ADV-03: the sigma came straight from the caller and the server's own cap
+    // (noiseSigma <= 1) permits a post-noise norm of ~2.65, while
     // `aggregateRound` in @shared/federatedRounds does NOT re-clip — the
     // documented "unit norm" influence bound is enforced ONLY here. Clamp to a
     // genuinely small value and re-clip, so one client cannot dominate the
     // round regardless of what it asks for.
-    const effectiveSigma = Math.min(Math.max(dpSigma, 0), FederatedLearningService.MAX_DP_SIGMA);
+    const effectiveSigma = Math.min(Math.max(noiseSigma, 0), FederatedLearningService.MAX_NOISE_SIGMA);
     const noisyRaw = clipped.map(d => d + gaussianNoise(effectiveSigma));
     const { delta: noisyDelta } = clipDeltaL2(noisyRaw, 1.0);
     // Advance the baseline EMA toward the current window AFTER computing the delta
@@ -265,7 +353,7 @@ export class FederatedLearningService {
       subsystem,
       weightDelta: noisyDelta,
       samples: framesUsed, // WEB-B16: contributing frames only
-      dpSigma: effectiveSigma,
+      noiseSigma: effectiveSigma,
       timestamp: new Date().toISOString(),
       // ADV-03: one id per contribution, reused verbatim by the 401/403 retry
       // so a duplicate POST is recognisable as the same contribution.
@@ -285,10 +373,13 @@ export class FederatedLearningService {
    * retry throws FederatedAuthError so the UI can distinguish auth failure from offline.
    */
   async sendUpdate(update: FederatedUpdate): Promise<GlobalModel | null> {
+    // W59: the signal is minted INSIDE `post`, so the 401/403 retry below is a
+    // genuinely fresh request rather than a replay onto a spent abort signal.
     const post = (token: string) => fetch('/api/ml/federated/weightUpdate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(update),
+      signal: deadlineSignal(FEDERATED_TIMEOUT_MS),
     });
     try {
       const token = await getApiToken();
@@ -311,9 +402,17 @@ export class FederatedLearningService {
         console.warn('[Federated] Server rejected update', res.status);
         return null;
       }
-      const global = (await res.json()) as GlobalModel;
+      // W59: guarded. `.json()` rejects on a truncated body or an HTML error
+      // page from a proxying gateway, and the old bare await turned that into the
+      // generic "Network error reaching the federated round endpoint" — losing
+      // the one distinction the UI needs (server-said-no vs we-could-not-read).
+      const global = (await res.json().catch(() => null)) as GlobalModel | null;
+      if (!global || typeof global.version !== 'number') {
+        console.warn('[Federated] Aggregator returned an unreadable body on a 2xx — treating as unavailable.');
+        return null;
+      }
       this.modelVersion = global.version;
-      console.log(`[Federated] Global model v${global.version} updated with ${update.samples} local samples (privacy-noise σ=${update.dpSigma}; not formal DP)`);
+      console.log(`[Federated] Global model v${global.version} updated with ${update.samples} local samples (privacy-noise σ=${update.noiseSigma}; not formal DP)`);
       return global;
     } catch (e) {
       if (e instanceof FederatedAuthError) throw e; // surfaced to the UI, not swallowed as "offline"
@@ -347,9 +446,9 @@ export class FederatedLearningService {
     ring: TelemetryRingBuffer,
     roomId: string,
     subsystem: FederatedUpdate['subsystem'] = 'adcs',
-    dpSigma = 1e-4,
+    noiseSigma = 1e-4,
   ): Promise<{ roundId: string; contributions: number } | null> {
-    const update = await this.trainLocal(ring, subsystem, dpSigma);
+    const update = await this.trainLocal(ring, subsystem, noiseSigma);
     if (!update) return null;
     const { getRoomScopedApiToken } = await import('./socketService');
     const token = await getRoomScopedApiToken();
@@ -365,14 +464,23 @@ export class FederatedLearningService {
           subsystem: update.subsystem,
           weightDelta: update.weightDelta,
           samples: update.samples,
-          dpSigma: update.dpSigma,
+          noiseSigma: update.noiseSigma,
         }),
+        signal: deadlineSignal(FEDERATED_TIMEOUT_MS),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new RoundError(`${body.error ?? `HTTP ${res.status}`} (${res.status})`);
       }
-      const ack = (await res.json()) as { roundId: string; contributions: number };
+      // W59: guarded — an unreadable 202 is a RoundError, not a bare SyntaxError
+      // that the catch below would relabel as a network error.
+      const ack = (await res.json().catch(() => null)) as {
+        roundId: string;
+        contributions: number;
+      } | null;
+      if (!ack || typeof ack.roundId !== 'string') {
+        throw new RoundError('Round contribution accepted but its acknowledgement could not be read');
+      }
       console.log(`[Federated] Contributed to ${ack.roundId} (${ack.contributions} contribution(s) — ${FEDERATED_ROUND_DISCLAIMER})`);
       return ack;
     } catch (e) {
@@ -382,21 +490,28 @@ export class FederatedLearningService {
   }
 
   /** Round accounting + latest receipt for the seat's room. */
-  async fetchRoundAccounting(roomId: string): Promise<{
-    openRound: { roundId: string; openedAt: number; contributions: Array<{ operatorId: string; subsystem: string; samples: number; receivedAt: number }> } | null;
-    latestReceipt: { result: { roundId: string; participants: string[]; totalSamples: number; closedAt: number; federatedMeans: Record<string, number[]> }; digest: string; signature: string; algorithm: string } | null;
-    disclaimer: string;
-  } | null> {
+  async fetchRoundAccounting(roomId: string): Promise<FederatedRoundAccounting | null> {
     const { getRoomScopedApiToken } = await import('./socketService');
     const token = await getRoomScopedApiToken();
     if (!token) return null;
     try {
       const res = await fetch(`/api/ml/federated/rounds/${encodeURIComponent(roomId)}`, {
         headers: { Authorization: `Bearer ${token}` },
+        signal: deadlineSignal(FEDERATED_TIMEOUT_MS),
       });
       if (!res.ok) return null;
-      return await res.json();
-    } catch {
+      // W59: guarded. A bare `await res.json()` here threw out of the function on a
+      // malformed 200, so the round panel's poll got an unhandled rejection rather
+      // than the documented `null` — and `null` is what the caller already treats as
+      // "accounting unavailable, keep the last view".
+      return (await res.json().catch(() => null)) as FederatedRoundAccounting | null;
+    } catch (err) {
+      // W59: warn-with-context. This is the module's one SILENT path and it stays
+      // silent deliberately — the round panel polls this on an interval, and a
+      // reachable aggregator that has no open round answers 404 constantly, so a
+      // warning per tick would train the console to ignore the one that matters.
+      // The error is still attached so a developer can tell which failure it was.
+      console.debug('[Federated] Round accounting unavailable:', err instanceof Error ? err.message : String(err));
       return null;
     }
   }
@@ -411,6 +526,7 @@ export class FederatedLearningService {
       const res = await fetch(`/api/ml/federated/closeRound/${encodeURIComponent(roomId)}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
+        signal: deadlineSignal(FEDERATED_TIMEOUT_MS),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string; [k: string]: unknown };
       if (!res.ok) return { ok: false, error: body.error ?? `HTTP ${res.status}` };

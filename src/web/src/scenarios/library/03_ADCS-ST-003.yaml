@@ -81,7 +81,7 @@ steps:
     label: "4. Verify Dual Star Tracker Lock & 3D Globe Alignment"
     description: >-
       Confirm both Star Trackers report >12 tracked stars, valid quaternions, and attitude
-      error <0.02°.
+      error <0.05°.
     action_required: "Inspect 3D satellite viewport and verify nadir lock restoration."
     consequences_if_skipped: "Incomplete verification risks secondary lock loss."
     time_limit_s: 45

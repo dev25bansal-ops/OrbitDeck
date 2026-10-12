@@ -402,8 +402,8 @@ describe('pollSequencer store (singleton)', () => {
   it('subscribe fires on transitions only — no-op actions never notify', () => {
     const l = vi.fn();
     sub(l);
-    const v0 = pollSequencer.getSnapshot().version;
-
+    // W59: `v0` (the pre-transition snapshot version) was captured but never
+    // asserted against — the test's real contract is the notify COUNT below.
     pollSequencer.autoRespondNext(E); // IDLE → no-op
     pollSequencer.abortPoll(); // IDLE → no-op
     pollSequencer.respond('flight', 'GO'); // no round → no-op

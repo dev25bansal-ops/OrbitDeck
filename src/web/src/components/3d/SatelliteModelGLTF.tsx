@@ -4,13 +4,12 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import type { SatelliteState } from '../../types/satellite';
 import { SatelliteModel, type ViewShading } from './SatelliteModel';
-import { useQualityFeature } from './ViewerContext';
+import { useQualityFeature } from './viewerContexts';
 import {
-  getGoldMLITexture,
-  getSilverMLITexture,
-  getSolarCellTexture,
-  getCarbonFiberTexture,
-  getMLINormalMap,
+  // W59: the four texture getters and `getMLINormalMap` moved to
+  // `satelliteGltfPipeline` with the scene clone/prepare that is their only
+  // consumer. `getThermalColorInto` stays: the frame loop's RW-2 thermal
+  // shader still paints from it.
   getThermalColorInto,
 } from './proceduralTextures';
 import {
@@ -25,9 +24,10 @@ import {
   COLOR_RED_CRITICAL,
   COLOR_SKY_BLUE,
   COLOR_VEL_VEC_GREEN,
-  COLOR_SOLAR_PANEL_EMISSIVE,
+  // W59: COLOR_SOLAR_PANEL_EMISSIVE, COLOR_HEX_WHITE and the three
+  // SOLAR_POWER_*_W constants moved to `satelliteGltfPipeline` with
+  // `computeWingPower` / `prepareGltfScene`, their only consumers.
   COLOR_HEX_BLACK,
-  COLOR_HEX_WHITE,
   RW2_PULSE_FREQ_HZ,
   RW2_PULSE_BASE,
   RW2_PULSE_AMP,
@@ -38,9 +38,6 @@ import {
   LED_LOCKED_INTENSITY,
   LED_UNLOCKED_PEAK,
   LED_UNLOCKED_BASE,
-  SOLAR_POWER_LOW_W,
-  SOLAR_POWER_HIGH_W,
-  SOLAR_POWER_BASE_INTENSITY,
   SOLAR_XRAY_BOOST,
   EMISSIVE_HALF,
   RW_ROTATION_FACTOR,
@@ -60,11 +57,82 @@ const GLB_URL = '/models/satellite/satellite.glb';
  *  LOD0-only when the file is absent, exactly like today. */
 const GLB_LOD1_URL = '/models/satellite/satellite-lod1.glb';
 
-/** Audit 3.3: camera-to-satellite distance at/above which the LOD1 model is
- *  shown (LVLH closeups sit at ~6-14 units, the ECI pullback at ~96). */
-export const GLTF_LOD_SWAP_DISTANCE = 25;
+/**
+ * W59: the GLB node/material PIPELINE (RW/dish node predicates, the D-30
+ * reflector contract, the audit 2.1(c) per-mesh state set, the audit 4.3
+ * eclipse wing-power ramp, the scene clone/prepare + disposal pair, and the
+ * audit 3.3 LOD1 geometry + swap decision) moved VERBATIM to the sibling
+ * `./satelliteGltfPipeline`. None of it needs React — it is three.js
+ * scene-graph work plus pure maths — so leaving it here made this module
+ * export seventeen non-components and cost the GLB satellite its Fast
+ * Refresh hot patch.
+ *
+ * NOT re-exported: a re-export trips `react/only-export-components` just as
+ * hard as the original declaration (the rule flags the export statement, not
+ * the definition), so re-exporting would silence nothing. The component's
+ * only importer — `Satellite3DViewerR3F.tsx` — wants just the default
+ * export, and `tests/unit/gltfPipeline.test.ts` now imports the pipeline
+ * symbols from their real home.
+ */
+import {
+  buildLod1ProxyGroup,
+  computeWingPower,
+  disposePreparedMaterials,
+  showLod0At,
+  showLod1At,
+  prepareGltfScene,
+  type GltfParts,
+} from './satelliteGltfPipeline';
+// W59: the frame loop's PER-FRAME ARITHMETIC is shared with the procedural
+// sibling through one three-free module — see satelliteModelMath.ts. Sharing
+// it is what makes "both model paths write the SAME attitude convention" a
+// checked invariant rather than two implementations that happen to agree today:
+// `GuidanceVectorsSun.test.ts` pins the guidance arrow as the exact inverse of
+// that convention, and it is only true if BOTH models actually call
+// `safeAttitudeRad`.
+import {
+  advancePulsePhase,
+  blinkIntensity,
+  isFiniteNumber,
+  pulseIntensity,
+  safeAttitudeRad,
+  solarArrayYawRad,
+  thermalNodeTempC,
+  thermalNodeTempOrNull,
+  wheelSpinRadDelta,
+  wrapAngle,
+} from './satelliteModelMath';
 
 const assetProbeCache = new Map<string, Promise<boolean>>();
+
+/**
+ * W63: the audit-4.3 wing-power ramp applied to a wing's panel materials.
+ *
+ * Hoisted to MODULE SCOPE (not declared inside the `useFrame` body) because an
+ * inline `const f = (…) => {…}` allocates a fresh function object on EVERY
+ * frame at the ~60 Hz display refresh — the exact per-frame-allocation
+ * regression W59 removed from the procedural sibling, whose
+ * `applyPanelEmissive` was hoisted for the same reason and is pinned by
+ * `satelliteModelFrameContract.test.ts`. `inEclipse` and `xrayBoost` are the
+ * two values the old closure captured; passing them as parameters makes the
+ * hoist behaviour-identical. The arithmetic itself is the shared
+ * `computeWingPower` (satelliteGltfPipeline.ts) — this helper only writes the
+ * result onto the materials.
+ */
+function applyWingPower(
+  mats: THREE.MeshStandardMaterial[],
+  watts: number | undefined,
+  inEclipse: boolean,
+  xrayBoost: number,
+): void {
+  if (!mats.length || watts === undefined) return;
+  const visual = computeWingPower(watts, inEclipse, xrayBoost);
+  for (const m of mats) {
+    m.emissiveIntensity = visual.intensity;
+    m.emissive.setHex(visual.emissiveHex);
+    m.color.setHex(visual.albedoHex);
+  }
+}
 
 function checkAssetAvailable(url: string): Promise<boolean> {
   let probe = assetProbeCache.get(url);
@@ -88,330 +156,6 @@ interface SatelliteModelProps {
   shadingMode: ViewShading;
   showVectors: boolean;
   onSelect: (id: string) => void;
-}
-
-export function isRw1Node(name: string): boolean {
-  return /RW[_\-# ]?1(?!\d)/i.test(name);
-}
-export function isRw2Node(name: string): boolean {
-  return /RW[_\-# ]?2(?!\d)/i.test(name);
-}
-export function isRw3Node(name: string): boolean {
-  return /RW[_\-# ]?3(?!\d)/i.test(name);
-}
-export function isRw4Node(name: string): boolean {
-  return /RW[_\-# ]?4(?!\d)/i.test(name);
-}
-
-/**
- * D-30: the W102a dish sway must drive the antenna REFLECTOR, not one of the
- * ~20 nodes the old `/DISH/i` test also matched. In the shipped asset the
- * reflector is the contract node `DISH` (mesh "Cone", material DISH_MESH) and
- * the antenna sub-assembly sits as FLAT siblings in the scene graph, so the
- * regex picked whichever DISH-* node was traversed LAST — `DISH_TRIPOD_FOOT_240`
- * (a floor pad) — because the tripods are the final DISH-* nodes in the file.
- *
- * Preference list, most canonical first. Index 0 is the node name pinned by
- * `tests/unit/gltfPipeline.test.ts`; the rest are the export-pipeline variants
- * seen elsewhere in this contract (Blender `.001` suffixes, `Parent/Child`
- * paths). Deliberately EXCLUDES every `DISH_*` sub-part name.
- */
-export const DISH_REFLECTOR_NODE_NAMES = [
-  'DISH',
-  'DISH_REFLECTOR',
-  'DISH_MAIN',
-  'DISH_ANTENNA',
-  'ANTENNA_DISH',
-  'SBAND_DISH',
-] as const;
-
-/**
- * Preference rank of a node name for the dish reflector, or -1 when the node
- * is not the reflector. Matching is on whole name segments (`DISH`, or the
- * `DISH` segment of `Bus/DISH` / `DISH.001`) — never a substring, so
- * DISH_FEED_STRUT / DISH_FEED_HORN / DISH_GIMBAL / DISH_TRIPOD_* / DISH_RIM /
- * DISH_SUBREFLECTOR all return -1.
- */
-export function dishReflectorNodeRank(name: string): number {
-  if (!name) return -1;
-  let best = -1;
-  for (const segment of name.toUpperCase().split(/[./\\/]+/)) {
-    const trimmed = segment.trim();
-    if (!trimmed) continue;
-    const idx = (DISH_REFLECTOR_NODE_NAMES as readonly string[]).indexOf(trimmed);
-    if (idx >= 0 && (best < 0 || idx < best)) best = idx;
-  }
-  return best;
-}
-
-/** True only for the dish reflector node (see `dishReflectorNodeRank`). */
-export function isDishReflectorNode(name: string): boolean {
-  return dishReflectorNodeRank(name) >= 0;
-}
-
-/** BUG-01 fix: GLTF node/material discoveries from the `prepared` traversal.
- *  Render-scoped values carried on the memo result (useFrame reads them via
- *  its re-registered closure) — replaces the ~16 refs previously written
- *  during render. Not-found nodes stay `null`, so the frame loop's existing
- *  `if (x && rw)` guards keep applying unchanged. */
-export interface GltfParts {
-  root: THREE.Object3D;
-  rw1Mesh: THREE.Object3D | null;
-  rw2Mesh: THREE.Object3D | null;
-  rw3Mesh: THREE.Object3D | null;
-  rw4Mesh: THREE.Object3D | null;
-  rw1Mat: THREE.MeshStandardMaterial | null;
-  rw2Mat: THREE.MeshStandardMaterial | null;
-  rw3Mat: THREE.MeshStandardMaterial | null;
-  rw4Mat: THREE.MeshStandardMaterial | null;
-  st1Mat: THREE.MeshStandardMaterial | null;
-  st2Mat: THREE.MeshStandardMaterial | null;
-  solarPort: THREE.Object3D | null;
-  solarStarboard: THREE.Object3D | null;
-  portPanelMats: THREE.MeshStandardMaterial[];
-  starboardPanelMats: THREE.MeshStandardMaterial[];
-  beaconMat: THREE.MeshStandardMaterial | null;
-  busMat: THREE.MeshStandardMaterial | null;
-  radiatorMat: THREE.MeshStandardMaterial | null;
-  /** D-30: the antenna REFLECTOR node (`DISH`), resolved by
-   *  `dishReflectorNodeRank` — not by traversal order. */
-  dishMesh: THREE.Object3D | null;
-}
-
-/**
- * Audit 2.1(c) (Wave 52): nodes whose material clone carries PER-MESH runtime
- * state. The frame loop rewrites these clones' color/emissive every frame
- * (RW fault shaders, BUS/RADIATOR thermal tints, star-tracker lock blink,
- * carrier LED, solar power ramp), so their clones can never be shared with
- * another mesh — even when the glTF source material is shared (in the shipped
- * asset RW_1..RW_4 all share the MLI_SILVER material with several static
- * meshes, and RW_2/RW_3 even reference the same mesh). Everything NOT in this
- * set is deduplicated to one clone per source material.
- */
-export function hasPerMeshMaterialState(nodeName: string): boolean {
-  if (!nodeName) return false;
-  const name = nodeName.toUpperCase();
-  return (
-    name === 'BUS' ||
-    name === 'RADIATOR' ||
-    /^RW_[1-4]$/.test(name) ||
-    /^ST_[12](_LENS)?$/.test(name) ||
-    /^PANEL_(PORT|STARBOARD)_[123]$/.test(name) ||
-    /LED_BEACON/.test(name)
-  );
-}
-
-/**
- * Audit 4.3 (Wave 52): solar panels honestly dark in the Earth's umbra. The
- * engine's `inEclipse` flag (types/satellite.ts — written every tick by
- * physicsEngine.ts) is the same eclipse truth the scene's geometric umbra
- * agrees with (RealisticSpaceEnvironment.tsx:515-519). Extracted pure so the
- * sunlit ramp and the umbra override are unit-testable without a canvas.
- */
-export interface WingPowerVisual {
-  /** emissiveIntensity to apply. */
-  intensity: number;
-  /** emissive color to apply. */
-  emissiveHex: number;
-  /** albedo (color) to apply — the panel tint. */
-  albedoHex: number;
-}
-
-/** Audit 4.3: cool blue earthshine tint for panel albedo while in the umbra. */
-export const COLOR_ECLIPSE_PANEL_ALBEDO = 0x8fa8c9;
-
-/**
- * Pure mapping from wing watts + umbra flag to panel visuals.
- * In umbra the wings see no sun: power -> ~0 (emissive killed), and the
- * albedo takes a slight blue earthshine shift. Sunlit behavior is identical
- * to the pre-Wave-52 ramp.
- */
-export function computeWingPower(watts: number, inEclipse: boolean, xrayBoost: number): WingPowerVisual {
-  if (inEclipse) {
-    return { intensity: 0, emissiveHex: COLOR_HEX_BLACK, albedoHex: COLOR_ECLIPSE_PANEL_ALBEDO };
-  }
-  const t = THREE.MathUtils.clamp(
-    (watts - SOLAR_POWER_LOW_W) / (SOLAR_POWER_HIGH_W - SOLAR_POWER_LOW_W),
-    0,
-    1,
-  );
-  return {
-    intensity: SOLAR_POWER_BASE_INTENSITY * t * xrayBoost,
-    emissiveHex: t > 0 ? COLOR_SOLAR_PANEL_EMISSIVE : COLOR_HEX_BLACK,
-    albedoHex: COLOR_HEX_WHITE,
-  };
-}
-
-/**
- * Audit 2.1(c) (Wave 52): clone + prepare the materials of a cloned GLTF scene,
- * DEDUPLICATING clones per SOURCE material (a Map<THREE.Material,
- * THREE.Material>, as the audit prescribes) so the ~45 meshes sharing
- * BOOM_ROD, the ~22 sharing DARK_CARBON, etc. all bind ONE material — one
- * texture upload and one uniform block instead of one per mesh. Meshes with
- * per-mesh runtime state (see `hasPerMeshMaterialState`) deliberately bypass
- * the cache so the fault-shader hot path stays bound per mesh.
- *
- * `normalMapsEnabled` is the software-rasteriser capability flag resolved by
- * the caller's `useQualityFeature()` (ViewerContext.tsx:42-49). The GLB is the
- * PRODUCTION path, so it must honour the same gate the procedural sibling does
- * (SatelliteModel.tsx:239, 510/543) and the one 3d/README.md:90-95 documents.
- * Defaults to `true` so a caller that does not resolve the gate keeps the
- * pre-gate behaviour; every in-app caller passes the resolved value.
- */
-export function prepareGltfScene(sourceScene: THREE.Object3D, normalMapsEnabled = true): GltfParts {
-  const root = sourceScene.clone(true);
-  const parts: GltfParts = {
-    root,
-    rw1Mesh: null,
-    rw2Mesh: null,
-    rw3Mesh: null,
-    rw4Mesh: null,
-    rw1Mat: null,
-    rw2Mat: null,
-    rw3Mat: null,
-    rw4Mat: null,
-    st1Mat: null,
-    st2Mat: null,
-    solarPort: null,
-    solarStarboard: null,
-    portPanelMats: [],
-    starboardPanelMats: [],
-    beaconMat: null,
-    busMat: null,
-    radiatorMat: null,
-    dishMesh: null,
-  };
-
-  // D-30: best (lowest) reflector rank seen so far. The reflector is chosen
-  // by preference rank, never by which candidate the traversal reached last.
-  let dishReflectorRank = Number.POSITIVE_INFINITY;
-
-  // Audit 2.1(c): one prepared clone per SOURCE material, shared across all
-  // static meshes that use it. Stateful contract nodes bypass this cache.
-  const sharedCloneCache = new Map<THREE.Material, THREE.Material>();
-
-  root.traverse((obj: THREE.Object3D) => {
-    const name = obj.name;
-
-    if (/SOLAR_ARRAY_PORT/i.test(name)) {
-      parts.solarPort = obj;
-    } else if (/SOLAR_ARRAY_STARBOARD/i.test(name)) {
-      parts.solarStarboard = obj;
-    } else {
-      const rank = dishReflectorNodeRank(name);
-      if (rank >= 0 && rank < dishReflectorRank) {
-        dishReflectorRank = rank;
-        parts.dishMesh = obj;
-      }
-    }
-
-    if (name === 'RW_1') parts.rw1Mesh = obj;
-    else if (name === 'RW_2') parts.rw2Mesh = obj;
-    else if (name === 'RW_3') parts.rw3Mesh = obj;
-    else if (name === 'RW_4') parts.rw4Mesh = obj;
-
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-
-    const apply = (mat: THREE.Material) => {
-      const stateful = hasPerMeshMaterialState(name);
-      if (!stateful && sharedCloneCache.has(mat)) {
-        return sharedCloneCache.get(mat) as THREE.MeshStandardMaterial;
-      }
-      const m = mat.clone() as THREE.MeshStandardMaterial;
-      const matName = m.name.toUpperCase();
-      if (matName.startsWith('MLI_GOLD')) {
-        m.map = getGoldMLITexture();
-        // "Make it real" pass: the GLB shipped with FLAT foil — the
-        // procedural model's wrinkled-Kapton normal map was never applied
-        // here. Tangent-space relief + IBL response is what turns the
-        // painted box into crinkled gold MLI under the sun.
-        m.normalMap = normalMapsEnabled ? getMLINormalMap() : null;
-        m.normalScale = new THREE.Vector2(0.85, 0.85);
-        m.envMapIntensity = 1.35;
-        // Kapton is a warm AMBER film, not a dark mirror: the Blender
-        // export's metalness 0.88 made the bus read dark olive against
-        // the (mostly black) space IBL. Dielectric-ish foil + a warm
-        // multiplier on the map restores the gold-leaf look.
-        m.metalness = 0.55;
-        m.roughness = 0.42;
-        m.color = new THREE.Color(0xffe9c4);
-        m.needsUpdate = true;
-      } else if (matName.startsWith('MLI_SILVER')) {
-        m.map = getSilverMLITexture();
-        m.normalMap = normalMapsEnabled ? getMLINormalMap() : null;
-        m.normalScale = new THREE.Vector2(0.7, 0.7);
-        m.envMapIntensity = 1.5;
-        m.roughness = 0.26;
-      } else if (matName.startsWith('SOLAR_CELL')) {
-        m.map = getSolarCellTexture();
-        // Glossy coverglass: strong IBL glint, low roughness.
-        m.envMapIntensity = 1.15;
-        m.roughness = 0.18;
-      } else if (matName.startsWith('DARK_CARBON')) {
-        m.map = getCarbonFiberTexture();
-        m.envMapIntensity = 0.8;
-      } else if (matName.startsWith('DISH_MESH')) {
-        // Bare aluminium dish picks up the space IBL — subtle but it is
-        // what separates "matte sticker" from "hardware in vacuum".
-        m.envMapIntensity = 1.2;
-      }
-
-      if (m.map) {
-        m.color = new THREE.Color(COLOR_HEX_WHITE);
-        m.needsUpdate = true;
-      }
-      if (!stateful) sharedCloneCache.set(mat, m);
-      return m;
-    };
-
-    if (Array.isArray(mesh.material)) {
-      mesh.material = mesh.material.map(apply);
-    } else if (mesh.material) {
-      mesh.material = apply(mesh.material);
-    }
-
-    const activeMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
-
-    if (name === 'BUS') parts.busMat = activeMat;
-    else if (name === 'RADIATOR') parts.radiatorMat = activeMat;
-    else if (name === 'RW_1') parts.rw1Mat = activeMat;
-    else if (name === 'RW_2') parts.rw2Mat = activeMat;
-    else if (name === 'RW_3') parts.rw3Mat = activeMat;
-    else if (name === 'RW_4') parts.rw4Mat = activeMat;
-    else if (/ST_1_LENS/i.test(name) || name === 'ST_1') parts.st1Mat = activeMat;
-    else if (/ST_2_LENS/i.test(name) || name === 'ST_2') parts.st2Mat = activeMat;
-    else if (/PANEL_PORT_[123]$/i.test(name)) parts.portPanelMats.push(activeMat);
-    else if (/PANEL_STARBOARD_[123]$/i.test(name)) parts.starboardPanelMats.push(activeMat);
-    else if (/LED_BEACON/i.test(name)) parts.beaconMat = activeMat;
-
-    mesh.castShadow = false;
-  });
-
-  return parts;
-}
-
-/**
- * A16-H2: release CLONED MATERIALS once per unique resource when the clone set
- * is replaced or unmounted. R3F does NOT auto-dispose objects handed to
- * <primitive>, so without this every remount leaked a full set of
- * MeshStandardMaterials. Geometries are deliberately NOT disposed — see the
- * cleanup effect below (Object3D.clone() shares geometry with drei's cached
- * source; disposing it would tear down the loader cache's GPU buffers).
- */
-export function disposePreparedMaterials(parts: GltfParts): void {
-  const seenMaterials = new Set<THREE.Material>();
-  parts.root.traverse((obj: THREE.Object3D) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const m of mats) {
-      if (m && !seenMaterials.has(m)) {
-        seenMaterials.add(m);
-        m.dispose();
-      }
-    }
-  });
 }
 
 /**
@@ -440,9 +184,10 @@ const GltfLod1Layer: React.FC = () => {
     // (it mounts hidden), so compute the world position explicitly.
     layerRef.current.updateWorldMatrix(false, false);
     layerRef.current.getWorldPosition(worldPosScratch);
-    layerRef.current.visible = lodSwapDecision(
-      state.camera.position.distanceTo(worldPosScratch)
-    ).showLod1;
+    // W59: showLod1At, not lodSwapDecision — the latter allocates a fresh
+    // { showLod0, showLod1 } literal on EVERY frame of a 60 Hz loop, for a
+    // pair of booleans that is immediately unpacked.
+    layerRef.current.visible = showLod1At(state.camera.position.distanceTo(worldPosScratch));
   });
 
   return (
@@ -459,46 +204,10 @@ const GltfLod1Layer: React.FC = () => {
  *  geometries — ~1% of the hero's 8 266 tris, one shared material, no
  *  per-instance disposal. This makes the LOD chain real today; when a real
  *  LOD1 GLB lands at GLB_LOD1_URL the probe flips back to GltfLod1Layer. */
-const LOD1_BUS_GEOM = new THREE.BoxGeometry(0.9, 0.9, 0.7);
-const LOD1_PANEL_GEOM = new THREE.BoxGeometry(0.9, 0.32, 0.02);
-const LOD1_RW_GEOM = new THREE.CylinderGeometry(0.12, 0.12, 0.2, 10);
-const LOD1_DISH_GEOM = new THREE.CylinderGeometry(0.26, 0.26, 0.05, 12);
-const LOD1_MAT = new THREE.MeshStandardMaterial({ color: 0x9fb1c8, roughness: 0.7, metalness: 0.3 });
-
-export function buildLod1ProxyGroup(): { group: THREE.Group; triCount: number } {
-  const group = new THREE.Group();
-  group.name = 'lod1-procedural-proxy';
-  const meshes: Array<[THREE.BufferGeometry, string, [number, number, number], [number, number, number]?]> = [
-    [LOD1_BUS_GEOM, 'LOD1_BUS', [0, 0, 0]],
-    [LOD1_PANEL_GEOM, 'LOD1_PANEL_PORT', [-1.35, 0, 0], [0, 0, Math.PI / 2]],
-    [LOD1_PANEL_GEOM, 'LOD1_PANEL_STARBOARD', [1.35, 0, 0], [0, 0, Math.PI / 2]],
-    [LOD1_RW_GEOM, 'LOD1_RW_1', [0.12, 0.5, 0.2], [Math.PI / 2, 0, 0]],
-    [LOD1_RW_GEOM, 'LOD1_RW_2', [0.12, 0.5, -0.2], [Math.PI / 2, 0, 0]],
-    [LOD1_RW_GEOM, 'LOD1_RW_3', [-0.12, 0.5, 0.2], [Math.PI / 2, 0, 0]],
-    [LOD1_RW_GEOM, 'LOD1_RW_4', [-0.12, 0.5, -0.2], [Math.PI / 2, 0, 0]],
-    [LOD1_DISH_GEOM, 'LOD1_DISH', [0, 0, 0.9], [Math.PI / 2, 0, 0]],
-  ];
-  let triCount = 0;
-  for (const [geometry, name, position, rotation] of meshes) {
-    const mesh = new THREE.Mesh(geometry, LOD1_MAT);
-    mesh.name = name;
-    mesh.position.set(...position);
-    if (rotation) mesh.rotation.set(...rotation);
-    group.add(mesh);
-    triCount += geometry.index ? geometry.index.count / 3 : geometry.attributes.position.count / 3;
-  }
-  return { group, triCount };
-}
-
-/** Pure swap decision shared by the LOD0/GLB-LOD1/procedural-LOD1 frame
- *  loops — pinned by a unit test so the three layers can never disagree. */
-export function lodSwapDecision(
-  dist: number,
-  threshold: number = GLTF_LOD_SWAP_DISTANCE
-): { showLod0: boolean; showLod1: boolean } {
-  return { showLod0: dist < threshold, showLod1: dist >= threshold };
-}
-
+//
+// W59: the five LOD1_* geometry/material singletons moved with
+// `buildLod1ProxyGroup` into `satelliteGltfPipeline.ts`, where the proxy is
+// actually assembled. They stay module scope, so their lifetime is unchanged.
 const ProceduralLod1Layer: React.FC = () => {
   const { group } = useMemo(() => buildLod1ProxyGroup(), []);
   const layerRef = useRef<THREE.Group>(null);
@@ -508,9 +217,10 @@ const ProceduralLod1Layer: React.FC = () => {
     if (!layerRef.current) return;
     layerRef.current.updateWorldMatrix(false, false);
     layerRef.current.getWorldPosition(worldPosScratch);
-    layerRef.current.visible = lodSwapDecision(
-      state.camera.position.distanceTo(worldPosScratch)
-    ).showLod1;
+    // W59: showLod1At, not lodSwapDecision — the latter allocates a fresh
+    // { showLod0, showLod1 } literal on EVERY frame of a 60 Hz loop, for a
+    // pair of booleans that is immediately unpacked.
+    layerRef.current.visible = showLod1At(state.camera.position.distanceTo(worldPosScratch));
   });
 
   return (
@@ -550,11 +260,11 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
 
   // K4-26: the FLIR thermal pass writes six materials every frame. It called
   // getThermalColor() at each site, and that helper is literally
-  // getThermalColorInto(new THREE.Color(), tempC) (thermalPalette.ts:72) -
+  // getThermalColorInto(new THREE.Color(), tempC) (thermalPalette.ts) -
   // six short-lived THREE.Color allocations per frame, 60x a second, for
   // values that are copied into a material and immediately dropped. The
   // procedural sibling was already fixed for exactly this
-  // (SatelliteModel.tsx:158); the GLB path is the PRODUCTION path and was
+  // (its own `thermalScratchRef`); the GLB path is the PRODUCTION path and was
   // missed. ONE scratch ref serves all six sites - each colour is consumed
   // by the material copy() before the next call overwrites it.
   const thermalScratchRef = useRef<THREE.Color>(new THREE.Color());
@@ -588,7 +298,8 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     // seed the ref kept its useRef(1) initial value until the first telemetry
     // poll landed (TELEMETRY_POLL_MS = 5000), so an X-class flare already in
     // the store at mount rendered the solar wings unboosted for up to 5 s.
-    // Seed first, then subscribe - exactly as SatelliteModel.tsx:481-490 does.
+    // Seed first, then subscribe - exactly as the procedural SatelliteModel
+    // does for its own xray subscription.
     applyXray(selectXray(useTelemetryStore.getState()));
     return useTelemetryStore.subscribe((snap) => applyXray(selectXray(snap)));
   }, []);
@@ -652,10 +363,19 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     const s = liveStateRef.current;
 
     // 1. Attitude Kinematics
+    // W59: same `safeAttitudeRad` the procedural sibling calls — one
+    // definition of X=pitch / Y=yaw / Z=roll, with the same non-finite
+    // fallback to a level attitude (a NaN in `rotation` writes an all-NaN
+    // `matrixWorld` that hides the entire satellite subtree silently).
     if (groupRef.current) {
-      groupRef.current.rotation.x = (s.attitude.pitchDeg * Math.PI) / 180;
-      groupRef.current.rotation.y = (s.attitude.yawDeg * Math.PI) / 180;
-      groupRef.current.rotation.z = (s.attitude.rollDeg * Math.PI) / 180;
+      const [pitchRad, yawRad, rollRad] = safeAttitudeRad(
+        s.attitude.rollDeg,
+        s.attitude.pitchDeg,
+        s.attitude.yawDeg,
+      );
+      groupRef.current.rotation.x = pitchRad;
+      groupRef.current.rotation.y = yawRad;
+      groupRef.current.rotation.z = rollRad;
     }
 
     // 2. Reaction wheels spin
@@ -664,17 +384,45 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     const rw3 = s.reactionWheels.find(w => w.id === 3);
     const rw4 = s.reactionWheels.find(w => w.id === 4);
 
-    if (prepared.rw1Mesh && rw1) prepared.rw1Mesh.rotation.y += (rw1.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
-    if (prepared.rw2Mesh && rw2) prepared.rw2Mesh.rotation.y += (rw2.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
-    if (prepared.rw3Mesh && rw3) prepared.rw3Mesh.rotation.y += (rw3.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
-    if (prepared.rw4Mesh && rw4) prepared.rw4Mesh.rotation.y += (rw4.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
+    // W59: `react(immutability)` flags the wheel-spinning writes below because
+    // `prepared` was handed to `useMemo`. SUPPRESSED WITH REASON — it is a
+    // false positive on the R3F imperative idiom, and the rule's suggested
+    // fix would break the twin.
+    //
+    // Why it is safe: `prepared` is a `useMemo` over `(scene, normalMapsEnabled)`
+    // — a NEW clone set per dependency change, never mutated in place, and
+    // React only reads it when those deps change. The frame loop then animates
+    // the three.js objects that set CONTAINS. That is not "mutating a value
+    // after render" in any sense the rule protects: nothing renders FROM
+    // `prepared` except `<primitive object={prepared.root} />`, whose identity
+    // is the memo's identity. A rotation written here is the three.js
+    // transform the renderer reads on the next draw — putting it in state
+    // would re-render React 60x a second to move a mesh, and would not make
+    // the value any less "mutated". This is the same contract the sibling
+    // `GroundStationBeams` and `StripChart` rAF loops have.
+    //
+    // The audit 2.1(c) `hasPerMeshMaterialState` set is what makes this
+    // safe rather than a shared-material aliasing bug: every clone the frame
+    // loop writes (RW_1..4, ST_1/2, panels, bus, radiator) deliberately BYPASSES
+    // the dedup cache, so no two meshes share a mutated material.
+    // oxlint-disable-next-line react/immutability
+    if (prepared.rw1Mesh && rw1) prepared.rw1Mesh.rotation.y = wrapAngle(prepared.rw1Mesh.rotation.y + wheelSpinRadDelta(rw1.speedRpm, delta, RW_ROTATION_FACTOR));
+    // oxlint-disable-next-line react/immutability
+    if (prepared.rw2Mesh && rw2) prepared.rw2Mesh.rotation.y = wrapAngle(prepared.rw2Mesh.rotation.y + wheelSpinRadDelta(rw2.speedRpm, delta, RW_ROTATION_FACTOR));
+    // oxlint-disable-next-line react/immutability
+    if (prepared.rw3Mesh && rw3) prepared.rw3Mesh.rotation.y = wrapAngle(prepared.rw3Mesh.rotation.y + wheelSpinRadDelta(rw3.speedRpm, delta, RW_ROTATION_FACTOR));
+    // oxlint-disable-next-line react/immutability
+    if (prepared.rw4Mesh && rw4) prepared.rw4Mesh.rotation.y = wrapAngle(prepared.rw4Mesh.rotation.y + wheelSpinRadDelta(rw4.speedRpm, delta, RW_ROTATION_FACTOR));
 
     // 3. Solar array sun tracking
+    // W59: `solarArrayYawRad` — one drive angle for both rigidly yoked wings,
+    // and a non-finite sun angle leaves them where they are instead of
+    // snapping to a fabricated hinge angle.
     const sa0 = s.solarArrays[0];
-    if (sa0) {
-      const sunRad = (sa0.sunAngleDeg * Math.PI) / 180;
-      if (prepared.solarPort) prepared.solarPort.rotation.y = Math.PI - sunRad;
-      if (prepared.solarStarboard) prepared.solarStarboard.rotation.y = Math.PI - sunRad;
+    const wingYaw = solarArrayYawRad(sa0?.sunAngleDeg);
+    if (wingYaw !== null) {
+      if (prepared.solarPort) prepared.solarPort.rotation.y = wingYaw;
+      if (prepared.solarStarboard) prepared.solarStarboard.rotation.y = wingYaw;
     }
 
     // 4. Solar panel power ramp — audit 4.3: in the Earth's umbra the wings
@@ -685,31 +433,32 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     const inEclipse = s.inEclipse === true;
     const portWing = s.solarArrays.find(w => w.panel === 'Port');
     const stbdWing = s.solarArrays.find(w => w.panel === 'Starboard');
-    const applyWingPower = (mats: THREE.MeshStandardMaterial[], watts: number | undefined) => {
-      if (!mats.length || watts === undefined) return;
-      const visual = computeWingPower(watts, inEclipse, xrayBoostRef.current);
-      for (const m of mats) {
-        m.emissiveIntensity = visual.intensity;
-        m.emissive.setHex(visual.emissiveHex);
-        m.color.setHex(visual.albedoHex);
-      }
-    };
-    applyWingPower(prepared.portPanelMats, portWing?.powerWatts);
-    applyWingPower(prepared.starboardPanelMats, stbdWing?.powerWatts);
+    applyWingPower(prepared.portPanelMats, portWing?.powerWatts, inEclipse, xrayBoostRef.current);
+    applyWingPower(prepared.starboardPanelMats, stbdWing?.powerWatts, inEclipse, xrayBoostRef.current);
 
     // 5. RW-2 Bearing Anomaly Thermal Shader & Status
     const rw2Mat = prepared.rw2Mat;
     if (rw2Mat && rw2) {
       if (isThermal) {
-        const c = getThermalColorInto(thermalScratchRef.current, rw2.temperatureC);
+        // A16-M6/K4-26: ONE shared scratch for every thermal write — see the
+        // thermalScratchRef comment above. W59: a non-finite RW-2 temperature
+        // takes the OBC ambient fallback rather than painting the wheel
+        // through the FLIR ramp — that ramp does NOT fold NaN:
+        // `Math.max(0, Math.min(1, NaN))` is NaN, the segment loop finds
+        // nothing, and the tail paints WHITE-HOT (the hottest colour). (The
+        // single-line argument list is load-bearing:
+        // tests/unit/gltfPipeline.test.ts counts these six call sites by
+        // exact shape.)
+        const rw2TempC = isFiniteNumber(rw2.temperatureC) ? rw2.temperatureC : THERMAL_FALLBACK_OBC_C;
+        const c = getThermalColorInto(thermalScratchRef.current, rw2TempC);
         rw2Mat.color.copy(c);
         rw2Mat.emissive.copy(c);
         rw2Mat.emissiveIntensity = EMISSIVE_HALF;
       } else if (rw2.status === 'critical') {
         rw2Mat.color.setHex(COLOR_RW2_HEX_RED);
         rw2Mat.emissive.setHex(COLOR_RED_DEEP);
-        rw2PhaseRef.current += delta * RW2_PULSE_FREQ_HZ;
-        rw2Mat.emissiveIntensity = RW2_PULSE_BASE + Math.sin(rw2PhaseRef.current) * RW2_PULSE_AMP;
+        rw2PhaseRef.current = advancePulsePhase(rw2PhaseRef.current, delta, RW2_PULSE_FREQ_HZ, Math.PI * 2);
+        rw2Mat.emissiveIntensity = pulseIntensity(rw2PhaseRef.current, RW2_PULSE_BASE, RW2_PULSE_AMP);
       } else if (rw2.status === 'warning') {
         rw2Mat.color.setHex(COLOR_RW2_HEX_AMBER);
         rw2Mat.emissive.setHex(COLOR_AMBER_900);
@@ -741,8 +490,8 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     if (st1Mat && st1 && st1Mat.emissive) {
       if (!st1.locked) {
         st1Mat.emissive.setHex(COLOR_RED_CRITICAL);
-        st1PhaseRef.current += delta * ST1_PULSE_FREQ;
-        st1Mat.emissiveIntensity = ST1_PULSE_BASE + Math.sin(st1PhaseRef.current) * ST1_PULSE_AMP;
+        st1PhaseRef.current = advancePulsePhase(st1PhaseRef.current, delta, ST1_PULSE_FREQ, Math.PI * 2);
+        st1Mat.emissiveIntensity = pulseIntensity(st1PhaseRef.current, ST1_PULSE_BASE, ST1_PULSE_AMP);
       } else {
         st1Mat.emissive.setHex(COLOR_SKY_BLUE);
         st1Mat.emissiveIntensity = 0.3;
@@ -754,8 +503,11 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     if (st2Mat && st2 && st2Mat.emissive) {
       if (!st2.locked) {
         st2Mat.emissive.setHex(COLOR_RED_CRITICAL);
-        st2PhaseRef.current += delta * ST1_PULSE_FREQ;
-        st2Mat.emissiveIntensity = ST1_PULSE_BASE + Math.sin(st2PhaseRef.current) * ST1_PULSE_AMP;
+        // AUDIT FIX (this file): ST-2 owns its phase accumulator — the old code
+        // advanced st1PhaseRef here, so an unlocked ST-2 with a LOCKED ST-1 sat
+        // at a frozen intensity instead of blinking.
+        st2PhaseRef.current = advancePulsePhase(st2PhaseRef.current, delta, ST1_PULSE_FREQ, Math.PI * 2);
+        st2Mat.emissiveIntensity = pulseIntensity(st2PhaseRef.current, ST1_PULSE_BASE, ST1_PULSE_AMP);
       } else {
         st2Mat.emissive.setHex(COLOR_SKY_BLUE);
         st2Mat.emissiveIntensity = 0.3;
@@ -766,7 +518,25 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     //    reflector node, resolved by name rank (see dishReflectorNodeRank).
     const dish = prepared.dishMesh;
     if (dish && s.rf.carrierLock) {
-      dishPhaseRef.current += delta * DISH_SWAY_FREQ_HZ * Math.PI * 2;
+      // W63: the phase goes through `advancePulsePhase` (like every other
+      // pulse in both model paths) instead of a bare `+=`, so a poisoned
+      // (non-finite) delta holds the last pose rather than writing NaN into
+      // dish.rotation.x/y — the all-NaN matrixWorld three never recomputes
+      // from finite numbers again.
+      //
+      // Deliberately NOT `wrapAngle`-wrapped: the y term is
+      // `sin(phase * DISH_SWAY_FREQ2_RATIO)` with an IRRATIONAL ratio (1.618),
+      // so a 2π wrap of `phase` would shift `phase * 1.618` by a non-multiple
+      // of 2π and snap the y-sway every ~3.6 s. The phase must stay unwrapped
+      // for the Lissajous figure to remain continuous. The unbounded growth is
+      // benign here — at 0.14 Hz the phase advances ~0.88 rad/s, far below the
+      // magnitude where `Math.sin` loses perceptible precision for a 3° sway.
+      dishPhaseRef.current = advancePulsePhase(
+        dishPhaseRef.current,
+        delta,
+        DISH_SWAY_FREQ_HZ,
+        Math.PI * 2,
+      );
       const swayRad = THREE.MathUtils.degToRad(DISH_SWAY_DEG);
       dish.rotation.x = Math.sin(dishPhaseRef.current) * swayRad;
       dish.rotation.y = Math.sin(dishPhaseRef.current * DISH_SWAY_FREQ2_RATIO) * swayRad;
@@ -776,8 +546,8 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     const beaconMat = prepared.beaconMat;
     if (beaconMat && beaconMat.emissive) {
       if (!s.rf.carrierLock) {
-        ledPhaseRef.current += delta * LED_BLINK_FREQ_HZ * Math.PI;
-        const blink = Math.sin(ledPhaseRef.current) > 0 ? LED_UNLOCKED_PEAK : LED_UNLOCKED_BASE;
+        ledPhaseRef.current = advancePulsePhase(ledPhaseRef.current, delta, LED_BLINK_FREQ_HZ, Math.PI);
+        const blink = blinkIntensity(ledPhaseRef.current, LED_UNLOCKED_PEAK, LED_UNLOCKED_BASE);
         beaconMat.emissive.setHex(COLOR_RED_CRITICAL);
         beaconMat.emissiveIntensity = blink;
       } else {
@@ -791,8 +561,8 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     // `|| 18` fallbacks that disagreed with tuning.ts, and `||` treated a
     // legitimate 0 °C reading as missing).
     if (isThermal) {
-      const obcTemp = s.thermalNodes.find(n => n.id === 'OBC')?.temperatureC ?? THERMAL_FALLBACK_OBC_C;
-      const radTemp = s.thermalNodes.find(n => n.id === 'PAYLOAD')?.temperatureC ?? THERMAL_FALLBACK_PAYLOAD_C;
+      const obcTemp = thermalNodeTempC(s.thermalNodes, 'OBC', THERMAL_FALLBACK_OBC_C);
+      const radTemp = thermalNodeTempC(s.thermalNodes, 'PAYLOAD', THERMAL_FALLBACK_PAYLOAD_C);
       if (prepared.busMat) {
         const c = getThermalColorInto(thermalScratchRef.current, obcTemp);
         prepared.busMat.color.copy(c);
@@ -809,38 +579,45 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       // propulsion node tints the bus (tank inside the bus volume) — same
       // coupling the procedural model applies. Node ids must match the
       // engine's roster ('BAT', not 'BATTERY').
-      const batNode = s.thermalNodes.find(n => n.id === 'BAT');
-      if (prepared.radiatorMat && batNode) {
-        const c = getThermalColorInto(thermalScratchRef.current, batNode.temperatureC);
+      //
+      // W59: `thermalNodeTempOrNull` (not a bare `find`) so a node that exists
+      // but reads NaN cannot paint a plate through the FLIR ramp — the ramp
+      // does NOT fold NaN: `Math.max(0, Math.min(1, NaN))` is NaN, the segment
+      // loop finds nothing, and the tail renders WHITE-HOT, the hottest colour.
+      const batNode = thermalNodeTempOrNull(s.thermalNodes, 'BAT');
+      if (prepared.radiatorMat && batNode !== null) {
+        const c = getThermalColorInto(thermalScratchRef.current, batNode);
         prepared.radiatorMat.color.copy(c);
         prepared.radiatorMat.emissive.copy(c);
       }
-      const propNode = s.thermalNodes.find(n => n.id === 'PROPULSION');
-      if (prepared.busMat && propNode) {
-        const c = getThermalColorInto(thermalScratchRef.current, propNode.temperatureC);
+      const propNode = thermalNodeTempOrNull(s.thermalNodes, 'PROPULSION');
+      if (prepared.busMat && propNode !== null) {
+        const c = getThermalColorInto(thermalScratchRef.current, propNode);
         prepared.busMat.color.copy(c);
         prepared.busMat.emissive.copy(c);
       }
-      const rwBoxNode = s.thermalNodes.find(n => n.id === 'RW_BOX');
-      if (prepared.rw2Mat && rwBoxNode) {
-        const c = getThermalColorInto(thermalScratchRef.current, rwBoxNode.temperatureC);
+      const rwBoxNode = thermalNodeTempOrNull(s.thermalNodes, 'RW_BOX');
+      if (prepared.rw2Mat && rwBoxNode !== null) {
+        const c = getThermalColorInto(thermalScratchRef.current, rwBoxNode);
         prepared.rw2Mat.color.copy(c);
         prepared.rw2Mat.emissive.copy(c);
         prepared.rw2Mat.emissiveIntensity = 0.45;
       }
     }
 
-    // 10. Audit 3.3: distance-based LOD swap. LOD0 hides only when the LOD1
-    // 10. Audit 3.3: distance-based LOD swap. LOD1 is ALWAYS available now —
+    // 10. Audit 3.3: distance-based LOD swap. LOD1 is ALWAYS available —
     //     the glTF asset when the probe found one, else the procedural proxy
-    //     (audit 3.3 closure) — so LOD0 hides exactly at the swap threshold
-    //     and the shared lodSwapDecision helper keeps both layers coherent.
+    //     (audit 3.3 closure) — so LOD0 hides exactly at the swap threshold.
+    //     W59: the allocation-free `showLod0At`/`showLod1At` halves of
+    //     `lodSwapDecision` (see satelliteGltfPipeline.ts) — one boolean per
+    //     layer instead of a fresh `{ showLod0, showLod1 }` literal per frame.
     if (lod0GroupRef.current && groupRef.current) {
       groupRef.current.updateWorldMatrix(false, false);
       groupRef.current.getWorldPosition(lodDistanceScratch);
-      lod0GroupRef.current.visible = lodSwapDecision(
+      // W59: showLod0At for the same allocation reason as the LOD1 layers.
+      lod0GroupRef.current.visible = showLod0At(
         state.camera.position.distanceTo(lodDistanceScratch)
-      ).showLod0;
+      );
     }
   });
 

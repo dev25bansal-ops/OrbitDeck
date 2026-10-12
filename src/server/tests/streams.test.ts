@@ -200,6 +200,9 @@ const XRAY_URL = 'https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.
 const SW_URL = 'https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json';
 const F107_URL = 'https://services.swpc.noaa.gov/json/f107_cm_flux.json';
 const TLE_URL = 'https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=TLE';
+const SATNOGS_URL = 'https://db.satnogs.org/api/tle/?format=json';
+const ISS_URL = 'https://api.wheretheiss.at/v1/satellites/25544';
+const N2YO_URL = 'https://api.n2yo.com/rest/v1/satellite/tle/25544';
 
 /** Fresh module instance per test — liveStreams caches at module scope. */
 async function freshStreams(): Promise<Streams> {
@@ -516,5 +519,177 @@ describe('liveStreams — fresh()/health windows', () => {
     expect(health.kp.fresh).toBe(false);
     expect(health.tles.fresh).toBe(false);
     expect(health.anyFresh).toBe(false);
+  });
+});
+
+describe('liveStreams — SatNOGS / ISS / N2YO feeds (B-plan hub)', () => {
+  const L1 = '1 25544U 98067A   26250.50000000  .00000000  00000+0  00000-0 0  9990';
+  const L2 = '2 25544  51.6400 200.0000 0000000 000.0000 000.0000 15.50000000    10';
+
+  it('satnogs paginated TLE payload populates the mirror cache', async () => {
+    vi.useFakeTimers();
+    const streams = await startPolling({
+      [SATNOGS_URL]: { results: [{ tle0: 'ISS (ZARYA)', tle1: L1, tle2: L2 }] },
+    });
+    const data = streams.getStreamData();
+    expect(data.satnogs).not.toBeNull();
+    expect(data.satnogs!.satellites).toHaveLength(1);
+    expect(data.satnogs!.satellites[0]).toMatchObject({ name: 'ISS (ZARYA)', noradId: '25544' });
+    expect(data.satnogs!.stale).toBe(false);
+    expect(streams.getStreamHealth().satnogs).toMatchObject({ fresh: true, error: null });
+  });
+
+  it('satnogs drops invalid TLE pairs instead of caching them', async () => {
+    vi.useFakeTimers();
+    const streams = await startPolling({
+      [SATNOGS_URL]: { results: [{ tle0: 'BOGUS', tle1: 'not a tle', tle2: 'also not' }] },
+    });
+    expect(streams.getStreamData().satnogs).toBeNull();
+    expect(streams.getStreamHealth().satnogs.error).toBe('parse');
+  });
+
+  it('iss mirror caches a valid fix and rejects an out-of-range one', async () => {
+    vi.useFakeTimers();
+    const fix = { latitude: 12.4, longitude: 43.5, altitude: 420.1, velocity: 7.66, timestamp: 1751595300 };
+    const streams = await startPolling({ [ISS_URL]: fix });
+    expect(streams.getStreamData().iss!.latest).toMatchObject({ latitude: 12.4, longitude: 43.5 });
+    expect(streams.getStreamHealth().iss.fresh).toBe(true);
+
+    // Out-of-range fix: dropped, previous fix retained.
+    vi.stubGlobal('fetch', vi.fn(okForRoutes({
+      [ISS_URL]: { latitude: 120, longitude: 43.5, altitude: 420.1, velocity: 7.66 },
+    }) as unknown as typeof fetch));
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(streams.getStreamData().iss!.latest.latitude).toBe(12.4);
+    expect(streams.getStreamHealth().iss.error).toBe('parse');
+  });
+
+  it('iss failure retains the previous fix (negative cache)', async () => {
+    vi.useFakeTimers();
+    const streams = await startPolling({
+      [ISS_URL]: { latitude: 1, longitude: 2, altitude: 420, velocity: 7.6 },
+    });
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('network down'))));
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(streams.getStreamData().iss!.latest.latitude).toBe(1);
+    expect(streams.getStreamHealth().iss.error).toBe('network');
+  });
+
+  it('n2yo is skipped without a key and populates with one', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('N2YO_API_KEY', '');
+    const skipped = await startPolling({
+      [N2YO_URL]: { tle: `${L1}\r\n${L2}` },
+    });
+    expect(skipped.getStreamData().n2yo).toBeNull();
+
+    vi.useFakeTimers();
+    vi.stubEnv('N2YO_API_KEY', 'test-key');
+    const streams = await startPolling({
+      [N2YO_URL]: { tle: `${L1}\r\n${L2}` },
+    });
+    expect(streams.getStreamData().n2yo!.satellites).toHaveLength(1);
+    expect(streams.getStreamHealth().n2yo.fresh).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Backlog-7 — pollTles failure semantics                              */
+/*                                                                     */
+/* Two defects, both confirmed in the shipped `pollTles`:              */
+/*   1. The per-satellite `catch` only `log.warn`s and never records   */
+/*      `cache.tles.lastError`. Sister pollers (pollKp, pollXray,      */
+/*      pollF107) all set `lastError = classifyStreamError(e)` in      */
+/*      their catch — this one does not. So a TOTAL TLE failure leaves */
+/*      `/api/streams/health` reporting `tles.error: null` while       */
+/*      `tles` is also null/stale, i.e. a dead feed reported healthy.  */
+/*   2. A partial fleet fetch REPLACES the whole cache with the        */
+/*      successful subset (`cache.tles = { data: results, ... }`),     */
+/*      silently dropping the satellites that are still perfectly      */
+/*      valid from the previous round.                                 */
+/* ------------------------------------------------------------------ */
+describe('liveStreams — TLE failure semantics (backlog-7)', () => {
+  const CELESTRAK_PREFIX = 'https://celestrak.org/NORAD/elements/gp.php';
+  // One TLE triple per fleet satellite, matching FLEET_TLE_GROUPS CATNRs so a
+  // fully successful poll genuinely populates all six (noradId keys differ).
+  const fleetTle = (norad: string, name: string) =>
+    `${name}\n1 ${norad}U 98067A   26250.50000000  .00000000  00000+0  00000-0 0  9990\n2 ${norad}  51.6400 200.0000 0000000 000.0000 000.0000 15.50000000    10`;
+  const FLEET_URLS: Record<string, { norad: string; name: string }> = {
+    [`${CELESTRAK_PREFIX}?CATNR=25544&FORMAT=TLE`]: { norad: '25544', name: 'ISS (ZARYA)' },
+    [`${CELESTRAK_PREFIX}?CATNR=40697&FORMAT=TLE`]: { norad: '40697', name: 'SENTINEL-2A' },
+    [`${CELESTRAK_PREFIX}?CATNR=39084&FORMAT=TLE`]: { norad: '39084', name: 'LANDSAT 8' },
+    [`${CELESTRAK_PREFIX}?CATNR=25994&FORMAT=TLE`]: { norad: '25994', name: 'TERRA' },
+    [`${CELESTRAK_PREFIX}?CATNR=35943&FORMAT=TLE`]: { norad: '35943', name: 'RESOURCESAT-2' },
+    [`${CELESTRAK_PREFIX}?CATNR=37486&FORMAT=TLE`]: { norad: '37486', name: 'CARTOSAT-2' },
+  };
+  const allFleetOk: Record<string, unknown> = Object.fromEntries(
+    Object.entries(FLEET_URLS).map(([url, { norad, name }]) => [url, fleetTle(norad, name)]),
+  );
+
+  it('a TOTAL TLE failure records a classified error and retains previous data', async () => {
+    vi.useFakeTimers();
+    // First poll: every fleet URL succeeds → 6 satellites, no error.
+    const streams = await startPolling(allFleetOk);
+    expect(streams.getStreamData().tles!.satellites).toHaveLength(6);
+    expect(streams.getStreamHealth().tles.error).toBeNull();
+
+    // Advance past the 2h TLE poll cadence and make EVERY CelesTrak fetch 503.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('boom', { status: 503 })) as unknown as typeof fetch);
+    await vi.advanceTimersByTimeAsync(2 * 3600_000 + 1000);
+
+    const health = streams.getStreamHealth();
+    // Failure is surfaced, not silently swallowed (pre-fix: null).
+    expect(health.tles.error).toBe('http');
+    // Previous data retained — no wipe (pre-fix also retained, but only because
+    // a zero-result round wrote nothing; the error is the discriminating pin).
+    expect(streams.getStreamData().tles!.satellites).toHaveLength(6);
+  });
+
+  it('a PARTIAL fleet fetch merges (retains failed satellites) instead of wiping', async () => {
+    vi.useFakeTimers();
+    // Seed all six fleet TLEs.
+    const streams = await startPolling(allFleetOk);
+    expect(streams.getStreamData().tles!.satellites).toHaveLength(6);
+    expect(streams.getStreamHealth().tles.error).toBeNull();
+
+    // Second round: only the ISS URL succeeds; every OTHER fleet URL 503s.
+    // Pre-fix: cache.tles is REPLACED with the single ISS result — the other
+    // five valid TLEs disappear from the fleet view.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : (input as Request).url ?? String(input);
+        const issUrl = `${CELESTRAK_PREFIX}?CATNR=25544&FORMAT=TLE`;
+        if (url === issUrl) return Promise.resolve(new Response(fleetTle('25544', 'ISS (ZARYA)'), { status: 200 }));
+        if (url.startsWith(CELESTRAK_PREFIX)) return Promise.resolve(new Response('boom', { status: 503 }));
+        return Promise.resolve(new Response('nope', { status: 500 }));
+      }) as unknown as typeof fetch,
+    );
+    await vi.advanceTimersByTimeAsync(2 * 3600_000 + 1000);
+
+    const data = streams.getStreamData();
+    // The five failed satellites were RETAINED from the previous round —
+    // the merged cache still holds all six NORAD ids.
+    expect(data.tles!.satellites).toHaveLength(6);
+    expect(data.tles!.satellites.map((s) => s.noradId).sort()).toEqual(
+      ['25544', '25994', '35943', '37486', '39084', '40697'],
+    );
+    // The partial failure is surfaced, not reported healthy.
+    expect(streams.getStreamHealth().tles.error).toBe('http');
+  });
+
+  it('a fully successful later round clears the error and refreshes the cache', async () => {
+    vi.useFakeTimers();
+    const streams = await startPolling(allFleetOk);
+    // Partial failure → error recorded.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('boom', { status: 503 })) as unknown as typeof fetch);
+    await vi.advanceTimersByTimeAsync(2 * 3600_000 + 1000);
+    expect(streams.getStreamHealth().tles.error).toBe('http');
+
+    // Full success → error cleared, data refreshed.
+    vi.stubGlobal('fetch', vi.fn(okForRoutes(allFleetOk) as unknown as typeof fetch));
+    await vi.advanceTimersByTimeAsync(2 * 3600_000 + 1000);
+    expect(streams.getStreamHealth().tles.error).toBeNull();
+    expect(streams.getStreamData().tles!.satellites).toHaveLength(6);
   });
 });

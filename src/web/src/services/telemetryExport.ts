@@ -53,6 +53,19 @@ export function sanitizeCsvCell(value: string): string {
   // evaluate. Test the first significant character, not the literal first
   // character, and prefix the WHOLE cell so the leading space cannot hide the
   // quote we add.
+  //
+  // The class is written with NAMED escapes rather than literal control bytes.
+  // Both spellings are the same regex — an earlier version typed a real tab and a
+  // real newline into the source, which is invisible in review and trips
+  // eslint(no-control-regex) on the line. Named escapes say what they mean.
+  //
+  // The `\u0000-\u001f` range is LOAD-BEARING and must not be dropped in favour of
+  // `\s` alone: `\s` is exactly `[ \t\n\r\f\v]` plus the Unicode space
+   // separators, so every other C0 byte - NUL, SOH, VT, FF - would sail past the
+  // check unprefixed and a spreadsheet would evaluate the formula once it has
+  // stripped them. `\s` is kept as well because it is what covers the Unicode
+   // spaces (NBSP and the general-punctuation spaces) that Excel also trims.
+  // eslint-disable-next-line eslint/no-control-regex
   if (/^[\s\u0000-\u001f]*[=+\-@]/.test(safe)) safe = `'${safe}`;
   if (/[",\r\n]/.test(safe)) safe = `"${safe.replace(/"/g, '""')}"`;
   return safe;
@@ -86,18 +99,18 @@ export function buildRingCsvRow(frame: { timeSec: number; values: ArrayLike<numb
 
 /** One CSV row from a 1 Hz history snapshot (timestamps unified to T+MM:SS). */
 export function buildHistoryCsvRow(snapshot: TelemetrySnapshot): string {
-  const s = snapshot.state;
-  const timestamp = Number.isFinite(snapshot.timeSec)
+  const s = snapshot?.state as Partial<TelemetrySnapshot['state']> | undefined;
+  const timestamp = Number.isFinite(snapshot?.timeSec)
     ? formatTPlusTimestamp(snapshot.timeSec)
-    : formatIsoTimestamp(snapshot.timestamp);
+    : formatIsoTimestamp(snapshot?.timestamp ?? '');
   // A-05e: a missing wheel is genuinely absent, not zero — the old `|| 0`
   // conflated "RW-1 reports 0.000 A" with "RW-1 is not in the snapshot".
-  const rw1 = s.reactionWheels.find((w) => w.id === 1)?.currentDrawAmps;
-  const rw2 = s.reactionWheels.find((w) => w.id === 2)?.currentDrawAmps;
-  const rw2Temp = s.reactionWheels.find((w) => w.id === 2)?.temperatureC;
+  const rw1 = s?.reactionWheels?.find((w) => w.id === 1)?.currentDrawAmps;
+  const rw2 = s?.reactionWheels?.find((w) => w.id === 2)?.currentDrawAmps;
+  const rw2Temp = s?.reactionWheels?.find((w) => w.id === 2)?.temperatureC;
   const n = (value: number | undefined, digits: number): string =>
     value === undefined || !Number.isFinite(value) ? '' : value.toFixed(digits);
-  return `${timestamp},${n(s.missionTimeSeconds, 1)},${n(s.altitudeKm, 1)},${n(s.latitudeDeg, 3)},${n(s.longitudeDeg, 3)},${n(s.attitude.ratesDegS[0], 4)},${n(s.attitude.ratesDegS[1], 4)},${n(s.attitude.ratesDegS[2], 4)},${n(rw1, 3)},${n(rw2, 3)},${n(rw2Temp, 1)},${n(s.battery.busVoltageV, 2)},${n(s.battery.stateOfChargePct, 1)},${n(s.propulsion.tankPressureBar, 1)}\n`;
+  return `${timestamp},${n(s?.missionTimeSeconds, 1)},${n(s?.altitudeKm, 1)},${n(s?.latitudeDeg, 3)},${n(s?.longitudeDeg, 3)},${n(s?.attitude?.ratesDegS?.[0], 4)},${n(s?.attitude?.ratesDegS?.[1], 4)},${n(s?.attitude?.ratesDegS?.[2], 4)},${n(rw1, 3)},${n(rw2, 3)},${n(rw2Temp, 1)},${n(s?.battery?.busVoltageV, 2)},${n(s?.battery?.stateOfChargePct, 1)},${n(s?.propulsion?.tankPressureBar, 1)}\n`;
 }
 
 /** Assemble the full CSV document from both buffers (pure — no DOM). */

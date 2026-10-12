@@ -1,5 +1,5 @@
 import { test, expect } from './_fixtures';
-import type { FrameBudgetStats } from '../../src/components/3d/FrameBudgetOverlay';
+import type { FrameBudgetStats } from '../../src/components/3d/frameStatsStore';
 
 type StatsWithQuality = FrameBudgetStats & { quality: { tier: number; label: string; source: string } };
 

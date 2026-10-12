@@ -34,7 +34,7 @@
  * overflow → toast). Default state is EXACTLY the pre-C10 single-channel
  * behavior (first channel only).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTrendRecorder } from '../../hooks/useTrendRecorder';
 import {
   TREND_CHANNEL_IDS,
@@ -44,7 +44,6 @@ import {
 } from '../../state/trendRecorder';
 import { showToast } from '../../utils/toast';
 import { getChannel, type ChannelDef } from './consolePositions';
-import { StripChart } from './StripChart';
 import {
   advanceSweepClock,
   downsampleSamples,
@@ -52,9 +51,11 @@ import {
   wrapTimeToX,
   sampleToY,
   sweepGapSegments,
-  type StripRange,
+  STRIP_DECIMAL_DROP_ABS,
   type StripSample,
-  type SweepClock,
+  // W59: `type SweepClock` moved to `ownedSweepClock.ts` with the D-41 reseed
+  // rule that is the only consumer of it here (advanceSweepClock still infers
+  // its argument type at the call site).
 } from './stripMath';
 
 export interface TrendRecorderProps {
@@ -88,12 +89,16 @@ const SECONDARY_COLOR = 'rgba(34, 211, 238, 0.4)';
  * one number (altitude 550.5 km) rendered as "551" in the readout and
  * "550.5" in the MIN/MAX/AVG cells directly beneath it. Both sites now go
  * through fmtValue(); the aria-label reuses the same readout string.
+ *
+ * W59: the drop point is STRIP_DECIMAL_DROP_ABS from stripMath — the same
+ * constant StripChart.tsx routes its readout through. The two panels render
+ * the SAME channel on the SAME console, so a private literal here would let
+ * them read one value two ways the instant the shared constant moves.
  */
-const DECIMAL_DROP_ABS = 1000;
 
 /** Compact engineering precision: one decimal, dropped from four figures up. */
 const fmtValue = (v: number): string =>
-  Math.abs(v) >= DECIMAL_DROP_ABS ? v.toFixed(0) : v.toFixed(1);
+  Math.abs(v) >= STRIP_DECIMAL_DROP_ABS ? v.toFixed(0) : v.toFixed(1);
 
 /** Stats readout formatting: compact engineering precision, empty -> dashes. */
 const fmt = (v: number, n: number): string =>
@@ -131,29 +136,15 @@ const C = {
   trace: '#22d3ee',
 } as const;
 
-/** Sweep-epoch state, tagged with the primary channel that owns it. */
-export interface OwnedSweepClock {
-  readonly ownerId: string;
-  readonly clock: SweepClock | null;
-}
-
 /**
- * D-41: the sweep epoch belongs to the PRIMARY channel. The painting loop
- * lives in a `[]`-deps effect, so a clock seeded at mount was never reseeded:
- * a newly selected trace inherited the previous channel's epoch and its
- * x-axis started at the wrong time. This is the whole reseed rule — a new
- * owner clears the epoch (the next frame re-pins it from that channel's
- * oldest sample), while the 1 Hz version bumps, the secondary overlays and a
- * window-zoom change keep it. Pure (no refs, no canvas) so it is testable in
- * jsdom, where the 2d context is unavailable.
+ * W59: the D-41 reseed rule (`OwnedSweepClock`, `reseedSweepClock`) moved to
+ * the sibling `ownedSweepClock.ts`. It is pure by construction — no refs, no
+ * canvas — so keeping it in this `.tsx` only cost the trend-recorder chunk its
+ * Fast Refresh hot patch. Re-exported because `tests/unit/trendRecorder.test.ts`
+ * imports `reseedSweepClock` from this module.
  */
-export function reseedSweepClock(
-  prev: OwnedSweepClock | null,
-  ownerId: string,
-): OwnedSweepClock {
-  if (prev !== null && prev.ownerId === ownerId) return prev;
-  return { ownerId, clock: null };
-}
+import { reseedSweepClock, type OwnedSweepClock } from './ownedSweepClock';
+export type { OwnedSweepClock } from './ownedSweepClock';
 
 /**
  * One self-contained canvas overlay: the primary flight-rule strip (same
@@ -175,13 +166,29 @@ function OverlayStripChart({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // W59: the latest-props mirror is now written in `useLayoutEffect`, never
+  // during render. A render that never commits (StrictMode double-render, a
+  // concurrent render that gets preempted) used to leave its props in the ref,
+  // so the rAF loop could paint an ABANDONED render's series — on a 30-minute
+  // trend window that is a chart showing samples the vehicle never sent.
+  //
+  // `useLayoutEffect` rather than `useEffect` because the drawing loop reads
+  // this ref from a rAF callback: layout effects run synchronously inside the
+  // commit, before the browser paints and before the next rAF tick, so no
+  // frame is ever painted from the previous render's props. The comment this
+  // replaces asked for exactly that ("lands before the rAF loop's next frame
+  // instead of waiting for an effect") — a passive effect would not deliver
+  // it, a layout effect does.
   const dataRef = useRef({ primaryDef, primarySamples, secondary, windowS });
-  dataRef.current = { primaryDef, primarySamples, secondary, windowS };
   // MAJOR-1 model + D-41: one sweep epoch, owned by the primary channel.
-  // Written during render (same discipline as dataRef) so the reseed lands
-  // before the rAF loop's next frame instead of waiting for an effect.
+  // Reseeded in the same layout effect (see above) so the reseed lands before
+  // the rAF loop's next frame. The rule itself is pure and stays pinned by
+  // tests/unit/trendRecorder.test.ts.
   const sweepRef = useRef<OwnedSweepClock | null>(null);
-  sweepRef.current = reseedSweepClock(sweepRef.current, primaryDef.id);
+  useLayoutEffect(() => {
+    dataRef.current = { primaryDef, primarySamples, secondary, windowS };
+    sweepRef.current = reseedSweepClock(sweepRef.current, primaryDef.id);
+  });
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -387,7 +394,21 @@ function OverlayStripChart({
   const unit = primaryDef.unit;
 
   return (
-    <div className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2">
+    // CORRECTNESS: `wrapRef` is the IntersectionObserver's target AND the
+    // effect's mount guard (`if (!wrap || !canvas) return;`). It was declared
+    // at line 162 and read at line 189 but was NEVER attached to any element —
+    // StripChart.tsx:405, the model this overlay copies, does attach it. The
+    // effect therefore bailed on every mount: no IntersectionObserver was ever
+    // constructed, and the `else startLoop()` fallback that jsdom/legacy
+    // browsers rely on was unreachable too, because the guard returned first.
+    // The 30-minute trend window rendered its chrome, its legend, its stats and
+    // its numeric readout — but its canvas stayed blank, forever. An operator
+    // watching for a battery runaway saw an empty plot area next to a live
+    // MIN/MAX that said the excursion was happening.
+    <div
+      ref={wrapRef}
+      className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2"
+    >
       <div className="flex items-baseline justify-between gap-2 mb-1">
         <span className="text-[10px] font-mono font-bold tracking-wider text-mcc-text truncate uppercase">
           {primaryDef.title}
@@ -452,6 +473,20 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
   }, [selected, primaryId, seriesCache]);
 
   // ── legend rows: window min/max per trace from the recorder stats ────────
+  //
+  // W59 — CORRECTNESS: `version` belongs in this dep array and was missing.
+  // The recorder folds each new 1 Hz frame into its rings IN PLACE and
+  // `stats` is an identity-stable instance arrow, so a 1 Hz bump changes
+  // NOTHING in the previous dep set ([selected, stats, selWindow]) — the memo
+  // returned its mount-time rows forever. Every legend row therefore displayed
+  // the MIN/MAX it had when the panel opened: the per-channel window min and max
+  // beside the trace froze at the first reading while the live MIN/MAX/AVG/N grid
+  // below them (called directly on each render) kept updating, so the SAME
+  // window was reported with two different answers on one panel. On an overlay
+  // chart that is the range an operator reads to judge how close a trace ran to
+  // its limits — a stale one hides the excursion that is happening right now.
+  // `seriesCache` directly above already carries `version` for exactly this
+  // reason; this memo had simply not been given it.
   const legend: LegendEntry[] = useMemo(
     () =>
       selected.map((id, i) => {
@@ -468,7 +503,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
           st,
         };
       }),
-    [selected, stats, selWindow],
+    [selected, stats, selWindow, version],
   );
 
   /** Chip click = pure multi-select toggle (cap overflow → toast). */

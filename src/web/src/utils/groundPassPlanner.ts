@@ -95,7 +95,9 @@ export function predictPasses(
   let inPass = false;
   let passStart: Date | null = null;
   let maxEl = -90;
-  let maxElTime: Date | null = null;
+  // W59: maxElTime is written on every max-elevation update but never read —
+  // GroundPass carries maxElevationDeg, not the time of culmination. Dropped;
+  // the assignments at the two update sites go with it.
 
   for (let t = windowStart.getTime(); t <= windowEnd.getTime(); t += stepSeconds * 1000) {
     const date = new Date(t);
@@ -108,11 +110,9 @@ export function predictPasses(
       inPass = true;
       passStart = date;
       maxEl = elevationDeg;
-      maxElTime = date;
     } else if (visible && inPass) {
       if (elevationDeg > maxEl) {
         maxEl = elevationDeg;
-        maxElTime = date;
       }
     } else if (!visible && inPass) {
       inPass = false;

@@ -25,15 +25,17 @@ describe('D14: frameCoalescedSubscribe', () => {
   });
 
   it('returns a stable wrapper for the same base (cache)', () => {
-    const base = (notify: () => void) => () => {};
+    // W59: `notify` is the Subscribe callback frameCoalescedSubscribe passes in;
+    // these two stubs assert identity/inequality of the wrappers, so they ignore it.
+    const base = (_notify: () => void) => () => {};
     const w1 = frameCoalescedSubscribe(base);
     const w2 = frameCoalescedSubscribe(base);
     expect(w1).toBe(w2);
   });
 
   it('returns different wrappers for different bases', () => {
-    const base1 = (notify: () => void) => () => {};
-    const base2 = (notify: () => void) => () => {};
+    const base1 = (_notify: () => void) => () => {};
+    const base2 = (_notify: () => void) => () => {};
     expect(frameCoalescedSubscribe(base1)).not.toBe(frameCoalescedSubscribe(base2));
   });
 
@@ -95,7 +97,7 @@ describe('D14: frameCoalescedSubscribe', () => {
 
   it('unsubscribes from base on cleanup', () => {
     const unsubBase = vi.fn();
-    const base = (notify: () => void) => unsubBase;
+    const base = (_notify: () => void) => unsubBase;
 
     const subscribe = frameCoalescedSubscribe(base);
     const unsub = subscribe(() => {});

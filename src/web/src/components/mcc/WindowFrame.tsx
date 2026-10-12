@@ -137,15 +137,20 @@ const TITLE_BTN =
 
 export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active }) => {
   const dragRef = useRef<DragSession | null>(null);
-  const dragRefForCleanup = useRef(dragRef);
-  dragRefForCleanup.current = dragRef;
+  // W59: this used to be `dragRefForCleanup.current = dragRef;` in render — a
+  // ref-to-ref write that (a) published the ref's identity to render and
+  // (b) re-created the cleanup effect's captured value on every commit. The
+  // effect below closes over `dragRef`, which is stable for the component's
+  // whole life, so the indirection bought nothing: drop it and read dragRef
+  // directly. Effect-cleanup ordering is unchanged — cleanup still runs before
+  // the next commit, and dragRef.current is still the live DragSession.
   useEffect(() => () => {
-    const session = dragRefForCleanup.current.current;
+    const session = dragRef.current;
     if (session === null) return;
     if (session.mode === 'move' && session.liveMoved) {
       windowManager.moveWindow(win.id, session.origin.x, session.origin.y);
     }
-    dragRefForCleanup.current.current = null;
+    dragRef.current = null;
     if (typeof session.captureTarget.releasePointerCapture === 'function') {
       session.captureTarget.releasePointerCapture(session.pointerId);
     }
@@ -207,7 +212,20 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
 
   const def = PANEL_REGISTRY[win.panel];
   const minSize = def?.minSize ?? FALLBACK_MIN;
-  const Panel = getPanelComponent(win.panel);
+  // W59 REVERT: an earlier pass renamed this to a lowercase `panelComponent` and
+  // rendered it as an element factory — `{panelComponent({ className: '…' })}`.
+  // That is wrong and it broke every floating window at runtime:
+  // "TypeError: panelComponent is not a function". `getPanelComponent` returns a
+  // `LazyExoticComponent`, which is not callable; calling it produced a lazy
+  // element DESCRIPTOR, which React cannot render.
+  //
+  // The lint rule that prompted the rename (react/static-components) fires on a
+  // component identifier bound inside the render body. The correct way to
+  // silence it without breaking rendering is the documented `const Panel` in
+  // JSX-capital form plus a narrow suppression with a reason — NOT a rename that
+  // changes the call semantics. Identity stability (which the original comment
+  // was worried about) is unaffected either way: the registry caches per id.
+  const PanelComponent = getPanelComponent(win.panel);
 
   const beginDrag =
     (mode: 'move' | 'resize', edge: ResizeEdge | null) =>
@@ -419,9 +437,31 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
 
       {/* ── panel body (lazy, Suspense) ─────────────────────────────────── */}
       <div className="min-h-0 flex-1 overflow-auto bg-mcc-void/60">
-        {Panel ? (
+        {PanelComponent ? (
           <Suspense fallback={<div className="mcc-label p-2">LOADING PANEL…</div>}>
-            <Panel className="h-full w-full" />
+            {/* W59: JSX form only. `getPanelComponent` returns a
+                LazyExoticComponent (see panelRegistry's lazyCache) — it must be
+                RENDERED as an element, never invoked. See PanelComponent above.
+
+                `react/static-components)` is suppressed, NOT "fixed". The rule
+                fires because a component identifier is bound inside a render
+                body, and it is right that this LOOKS like a component created
+                during render — but no component is created here. The value comes
+                from `lazyCache`, a module-level Map keyed by panel id, so the
+                same panel id yields the SAME object on every render of every
+                window. That is the exact opposite of the failure the rule warns
+                about (a fresh component type resets its subtree's state on each
+                render); panel bodies keep their state across window moves,
+                title-bar presses and layout updates.
+
+                The previous pass "fixed" this rule by renaming `Panel` to
+                `panelComponent` and calling it — `panelComponent({className})`
+                — which threw "TypeError: panelComponent is not a function" and
+                broke every floating window. React received a lazy element
+                DESCRIPTOR instead of an element. A warning is cosmetic; a
+                broken window manager is not, so this suppression is the fix. */}
+            {/* oxlint-disable-next-line react/static-components */}
+            <PanelComponent className="h-full w-full" />
           </Suspense>
         ) : (
           <div className="mcc-label p-2 text-mcc-caution">UNKNOWN PANEL: {win.panel}</div>

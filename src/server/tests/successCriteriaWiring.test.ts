@@ -184,6 +184,33 @@ describe('S1: the assessment is covered by the certificate hash', () => {
     expect(input).not.toContain('successAssessment');
   });
 
+  // aarCanonicalization.ts:92-98 claims "Normalising per field (rather than
+  // stringifying the whole object) is what makes the encoding injective" and
+  // describes EXACTLY this collision: two records whose `score` is NaN vs null
+  // would otherwise hash byte-identically, and "a signed qualification
+  // certificate is re-issuable over that hash". But normalizeHashField was only
+  // applied to 7 of the 9 numeric fields — startTime and endTime (both `number`
+  // in AARRecord, satellite.ts:310-311) were passed raw to JSON.stringify, which
+  // maps NaN -> null. So the injectivity the comment promises was only half
+  // applied: the very collision it warns about was still live for the two fields
+  // it was never extended to. Two DISTINCT records must not sign to the same
+  // bytes. The file's documented remedy is fail-closed: a non-finite field
+  // THROWS ("a throw is fail-closed and cannot be signed over"), so the NaN
+  // record is rejected outright rather than coerced to the null record's bytes.
+  it('a non-finite startTime/endTime is rejected, not coerced to null (no byte-identical hash collision)', () => {
+    // The collision as it shipped: NaN and null produced the SAME string.
+    const nullStart = buildCertificateHashInput({ ...base, startTime: null }, 'OD-CERT-1');
+    const nullEnd = buildCertificateHashInput({ ...base, endTime: null }, 'OD-CERT-1');
+    expect(nullStart).toBeTypeOf('string');
+    expect(nullEnd).toBeTypeOf('string');
+
+    // The fail-closed behaviour the file documents: a NaN field cannot be signed.
+    expect(() => buildCertificateHashInput({ ...base, startTime: Number.NaN }, 'OD-CERT-1'))
+      .toThrow(/non-finite value in field 'startTime'/);
+    expect(() => buildCertificateHashInput({ ...base, endTime: Number.NaN }, 'OD-CERT-1'))
+      .toThrow(/non-finite value in field 'endTime'/);
+  });
+
   it('changes the hash when an assessment IS present', () => {
     const record: CriteriaAssessableRecord = {
       scenarioId: 'SCN-8',

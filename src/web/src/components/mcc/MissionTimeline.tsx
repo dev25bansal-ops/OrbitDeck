@@ -321,13 +321,23 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
   const samples = useMemo(
     () => deriveTrackSamples(state),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [memoKey, state.spacecraftModel.id],
+    // CORRECTNESS (F2): `state.spacecraftModel.id` sat in the DEPENDENCY ARRAY,
+    // so it threw BEFORE deriveTrackSamples could reach its own honest
+    // no-track face — a COLD twin (the store commits a frame before the
+    // spacecraft model exists) took the whole tile down with a TypeError.
+    // `?.` matches the guard already shipped at MccWorkspace.tsx:119 and
+    // panelRegistry.ts:154; this site had simply drifted.
+    [memoKey, state.spacecraftModel?.id],
   );
   const passes = useMemo(
-    () =>
-      computePasses(samples, GROUND_STATIONS, {
-        altitudeKm: state.altitudeKm || 550,
-      }),
+    // CORRECTNESS (F1): `state.altitudeKm || 550` turned a NaN altitude (a
+    // failed integration) into 550 — NaN is falsy — so the pass LUT drew passes
+    // at up to 27 deg peak elevation for a frame that carried no altitude at
+    // all. This site had drifted while ConsoleLayout:349 and VideoWall:65 were
+    // corrected. Hand computePasses the RAW value; `??` names the fallback for
+    // genuinely absent input only, so a NaN yields no passes instead of a
+    // fabricated sky.
+    () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm }),
     [samples, state.altitudeKm],
   );
   // A03 MAJOR-3: the twin's OWN start epoch (history `timeSec` counts from

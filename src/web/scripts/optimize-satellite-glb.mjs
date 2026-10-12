@@ -13,7 +13,7 @@
  */
 import { NodeIO } from '@gltf-transform/core';
 import { EXTMeshoptCompression, EXTTextureWebP, KHRMaterialsSpecular, KHRMaterialsVolume } from '@gltf-transform/extensions';
-import { quantize, prune, dedup, textureCompress } from '@gltf-transform/functions';
+import { quantize, prune, dedup } from '@gltf-transform/functions';
 import { MeshoptSimplifier, MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 
 const input = process.argv[2] ?? 'public/models/satellite/satellite.glb';

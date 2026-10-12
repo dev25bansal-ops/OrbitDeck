@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
-import { createEchoPool } from '../../src/components/3d/CommandEchoLayer';
+import { createEchoPool } from '../../src/components/3d/commandEchoPool';
 
 /**
  * D-35 regression contract: the command-echo pulse pool.

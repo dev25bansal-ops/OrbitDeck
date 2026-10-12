@@ -59,5 +59,31 @@ steps:
 
 success_criteria:
   - "Tank pressure stabilized under 18 Bar"
-  - "No delta-V attitude perturbation"
-  - "Propellant loss < 0.15 kg"
+  # K7-19 (applied here 2026-10-10, NEW-SCENCRIT-1): "No delta-V attitude perturbation"
+  # and "Propellant loss < 0.15 kg" were removed. The archival twin of this pack
+  # (src/scenarios/propulsion/PROP-VALVE-004.yaml) and the campaign
+  # (src/campaigns/pslv-c59.yaml) had both already dropped them for the reasons below;
+  # the RUNTIME pack -- the one the simulator loads -- had kept them.
+  #
+  #   "Propellant loss < 0.15 kg" was doubly unsound. UNEVALUABLE: the production
+  #   caller (src/web/src/state/twinStore.ts:1032) builds a context of
+  #   {state, history, elapsedSeconds} and never passes `initialPropellantKg`, so
+  #   the predicate always returned `unevaluable` -- and by the honesty rule in
+  #   successCriteriaWiring.ts:30 an unevaluable criterion downgrades the WHOLE
+  #   mission to `indeterminate`, so no pilot could ever earn a verified
+  #   certificate on this pack. UNFALSIFIABLE: the twin seeds propellantMassKg 3.45
+  #   (physicsEngine.ts:347) and nothing ever writes it again, so the "loss" was
+  #   0.000 kg whether or not the purge was flown.
+  #
+  #   "No delta-V attitude perturbation" was graded on max |bodyRate| < 0.005 deg/s,
+  #   but this pack's own recovery command, PROPULSION_PURGE_VALVE
+  #   (physicsEngine.ts:731), never touches attitude.ratesDegS -- so no action the
+  #   scenario offers could trip it. It passed on every run.
+  #
+  # Replacement note: the archival pack's "PROP_VALVE_STATE reports the purge valve
+  # Open (nominal Closed)" was deliberately NOT copied in. Measured on the real twin,
+  # a successful purge leaves valveState 'Closed' (physicsEngine.ts:1110 writes
+  # 'Closed' inside the active-fault ramp and the purge handler never sets 'Open'),
+  # so that criterion fails even on a correct recovery -- copying it would have
+  # re-created the very defect this change removes.
+  - "Tank pressure back inside the nominal envelope [14.0, 18.0] Bar"

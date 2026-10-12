@@ -21,6 +21,34 @@
 
 import * as THREE from 'three';
 import { requestEarthAlbedoGrade } from './proceduralTexturesWorker';
+
+/**
+ * mulberry32 + EARTH_NOISE_SEED: byte-identical copies of the pair in
+ * proceduralTextures.worker.ts.
+ *
+ * The Earth albedo grade draws its 128x128 terrain-mottling tile from a
+ * generator so the texture is stable across loads AND so this synchronous
+ * fallback produces exactly the pixels the worker path produces — the D-33
+ * split promises identical output from both. Under `Math.random()` that promise
+ * was false in both directions: 16,384 unseeded draws per call, so each reload
+ * re-rolled the mottling and the fallback never matched the worker.
+ *
+ * The copies are deliberate (same reasoning as the private copy in
+ * proceduralTextures.ts): the worker bundle must not import from a module that
+ * pulls in three.js, and the sync path must not import from a worker module.
+ * EARTH_NOISE_SEED is asserted equal across both files by
+ * earthNoiseSeedParity.test.ts, so drift between the copies fails CI.
+ */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const EARTH_NOISE_SEED = 0x2545f491;
 export const textureCache: Map<string, THREE.CanvasTexture> = new Map();
 
 /**
@@ -218,8 +246,9 @@ export function applyEarthGradeSync(
   noise.height = noiseSize;
   const nctx = noise.getContext('2d')!;
   const nimg = nctx.createImageData(noiseSize, noiseSize);
+  const noiseRand = mulberry32(EARTH_NOISE_SEED);
   for (let i = 0; i < nimg.data.length; i += 4) {
-    const v = 200 + Math.floor(Math.random() * 55); // 200..255 grey
+    const v = 200 + Math.floor(noiseRand() * 55); // 200..255 grey
     nimg.data[i] = v; nimg.data[i + 1] = v; nimg.data[i + 2] = v; nimg.data[i + 3] = 255;
   }
   nctx.putImageData(nimg, 0, 0);

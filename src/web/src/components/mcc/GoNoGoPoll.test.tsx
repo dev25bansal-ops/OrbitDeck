@@ -200,6 +200,15 @@ describe('DEFAULT_POLL_CONSOLES (exported roster invariants)', () => {
 
   it('uses unique, lower-cased ids and a non-empty callsign/role on every entry', () => {
     const ids = DEFAULT_POLL_CONSOLES.map((c) => c.id);
+    // VACUOUS-LOOP FIX: nothing before this line proved the array is non-empty,
+    // so an emptied or truncated roster would delete every iteration below and
+    // the case would pass having asserted nothing. This is the shape the repo
+    // already uses in MccWorkspace.test.tsx (`expect(n).toBeGreaterThan(0)`
+    // BEFORE the per-item scan) and in PassLutTable.test.tsx:475.
+    expect(
+      ids.length,
+      'scan broken: DEFAULT_POLL_CONSOLES is empty, so the per-entry loop below would never run',
+    ).toBeGreaterThan(0);
     expect(new Set(ids).size).toBe(ids.length); // one key per console in the store
     for (const c of DEFAULT_POLL_CONSOLES) {
       expect(c.id).toBe(c.id.toLowerCase());
@@ -375,6 +384,8 @@ describe('simulated poll (seeded round 1: GO, GO, NOGO, GO, GO, STANDBY)', () =>
     expect(chipText('sci')).toBe('STANDBY'); // STANDBY counts as responded
     expect(progressText()).toBe('6/6');
     expect(snapshot().phase).toBe('COMPLETE');
+    // EPS and SCI both answered STANDBY, so the aggregate is COMPLETE, not ALL GO.
+    expect(phaseText()).toBe('COMPLETE');
     expect(rows().every((r) => r.disabled)).toBe(true);
     expect(isDisabled('poll-stop-btn')).toBe(true);
     expect(isDisabled('poll-begin-btn')).toBe(false);
@@ -447,7 +458,10 @@ describe('manual override cycle (GO → NOGO → STANDBY)', () => {
     fireEvent.click(row('flight')); // → GO: board is now all answered
     expect(progressText()).toBe('3/3');
     expect(snapshot().phase).toBe('COMPLETE');
-    expect(phaseText()).toBe('ALL GO');
+    // GNC answered STANDBY, so this round is COMPLETE but NOT all-GO. The green
+    // ALL GO chip is reserved for a board where every console answered GO.
+    expect(chipText('gnc')).toBe('STANDBY');
+    expect(phaseText()).toBe('COMPLETE');
   });
 
   it('lists every held console in one alert and clears it console by console', () => {
@@ -654,24 +668,27 @@ describe('aggregate indication and onRoundComplete contract', () => {
     expect(onComplete).toHaveBeenCalledTimes(2);
   });
 
-  it('BUG-1: an empty roster rolls straight to a false ALL GO', () => {
-    // startPoll([]) leaves no open slot, so advance() completes the round on
-    // the same action: the board reports ALL GO with zero consoles polled.
+  it('BUG-1: an empty roster rolls to COMPLETE without claiming ALL GO', () => {
+    // startPoll([]) leaves no open slot, so advance() completes the round on the
+    // same action. Every console vacuously "answered", so the phase is COMPLETE —
+    // but zero consoles polled is not an all-GO board, and the chip must not say
+    // so (the green ALL GO label is reserved for a board that really is all GO).
     const onComplete = roundCompleteSpy();
     render(<GoNoGoPoll consoles={EMPTY_ROSTER} label="LEOP" onRoundComplete={onComplete} />);
     expect(rows().length).toBe(0);
     expect(progressText()).toBe('0/0');
     beginPoll();
     expect(snapshot().phase).toBe('COMPLETE');
-    expect(phaseText()).toBe('ALL GO');
+    expect(phaseText()).toBe('COMPLETE');
     expect(progressText()).toBe('0/0');
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(true);
   });
 
-  it('shows ALL GO even when a console answered STANDBY (NOT_READY)', () => {
+  it('shows COMPLETE, not ALL GO, when a console answered STANDBY (NOT_READY)', () => {
     // isAllGo() counts STANDBY as answered, so a board with an outstanding
-    // not-ready console still annunciates ALL GO — see the D35 report.
+    // not-ready console still rolls to COMPLETE — but the aggregate chip must
+    // name that honestly rather than annunciating ALL GO beside an amber STANDBY.
     const onComplete = roundCompleteSpy();
     render(<GoNoGoPoll consoles={ROSTER_3} label="LIFTOFF" onRoundComplete={onComplete} />);
     driveToScriptedNogo();
@@ -679,7 +696,7 @@ describe('aggregate indication and onRoundComplete contract', () => {
     expect(snapshot().phase).toBe('COMPLETE');
     expect(chipText('eps')).toBe('STANDBY');
     expect(chip('eps').classList.contains('border-mcc-caution')).toBe(true);
-    expect(phaseText()).toBe('ALL GO');
+    expect(phaseText()).toBe('COMPLETE');
     expect(onComplete).toHaveBeenCalledWith(true);
   });
 });

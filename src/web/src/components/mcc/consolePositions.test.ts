@@ -16,6 +16,10 @@ import {
   getChannel,
   getConsolePosition,
   isConsolePositionId,
+  isPositionIdentityKey,
+  positionIdFromIdentityKey,
+  positionIdentityKey,
+  POSITION_IDENTITY_KEYS,
   type ConsolePositionId,
 } from './consolePositions';
 import { SEAT_ORDER } from './seatOccupancy';
@@ -141,5 +145,121 @@ describe('CHANNEL_CATALOG', () => {
 
   it('getChannel returns undefined for unknown ids', () => {
     expect(getChannel('no-such-channel')).toBeUndefined();
+  });
+});
+
+// ── W59: W54-M8 per-position identity keys (the seat ↔ window-position table) ─
+//
+// These three are the RUNTIME guard for the operator-seat handover. The keys
+// arrive from the room gateway as untrusted strings, and a key that slipped
+// through would map a handover onto a console that does not exist. They were
+// exported with the W54-M8 work but had no test of their own.
+
+describe('positionIdentityKey — one canonical key per position', () => {
+  it('is the identity function over every roster id', () => {
+    for (const id of EXPECTED_IDS) {
+      expect(positionIdentityKey(id)).toBe(id);
+    }
+  });
+
+  it('produces keys the window-manager persistence would store under', () => {
+    // The persistence layer keys under `orbitdeck.wm.<id>`; if this mapping ever
+    // stopped being the identity function, "the layout follows the seat" would
+    // silently break for every seat at once.
+    for (const id of EXPECTED_IDS) {
+      expect(`orbitdeck.wm.${positionIdentityKey(id)}`).toBe(`orbitdeck.wm.${id}`);
+    }
+  });
+});
+
+describe('POSITION_IDENTITY_KEYS — the frozen seat ↔ position table', () => {
+  it('covers exactly the roster ids, one key each', () => {
+    expect(Object.keys(POSITION_IDENTITY_KEYS).sort()).toEqual([...EXPECTED_IDS].sort());
+  });
+
+  it('maps every id to itself', () => {
+    for (const id of EXPECTED_IDS) {
+      expect(POSITION_IDENTITY_KEYS[id]).toBe(id);
+    }
+  });
+
+  it('is FROZEN — a handover cannot add a seat to the table at runtime', () => {
+    // A mutable identity table would let one session invent a console id that
+    // no other session can resolve.
+    expect(Object.isFrozen(POSITION_IDENTITY_KEYS)).toBe(true);
+  });
+
+  it('grows with CONSOLE_POSITION_IDS rather than a second hard-coded list', () => {
+    expect(Object.keys(POSITION_IDENTITY_KEYS)).toHaveLength(CONSOLE_POSITION_IDS.length);
+  });
+});
+
+describe('isPositionIdentityKey — the untrusted-input guard', () => {
+  it('accepts exactly the roster ids', () => {
+    for (const id of EXPECTED_IDS) {
+      expect(isPositionIdentityKey(id), id).toBe(true);
+    }
+  });
+
+  it('REJECTS untrusted strings rather than guessing', () => {
+    for (const bad of [
+      'flight',
+      'EPS ',
+      ' EPS',
+      'flight ',
+      'FLIGH',
+      'FLIGHTT',
+      'NAV',
+      '',
+      ' ',
+      'toString',
+      'constructor',
+      '__proto__',
+      'undefined',
+      'null',
+    ]) {
+      expect(isPositionIdentityKey(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('is case-SENSITIVE — a lowercased gateway key is not silently promoted', () => {
+    // Silently uppercasing here would let a malformed key resolve to a REAL
+    // console, which is exactly the "unknown input must be rejected, never
+    // guessed" contract this function exists to enforce.
+    expect(isPositionIdentityKey('flight')).toBe(false);
+    expect(isPositionIdentityKey('eps')).toBe(false);
+    expect(isPositionIdentityKey('comms')).toBe(false);
+  });
+
+  it('does not resolve an Object.prototype member to a seat', () => {
+    // The roster-check used to be a plain `in` / property probe, which would
+    // have answered true for any prototype key.
+    for (const key of ['toString', 'hasOwnProperty', 'valueOf', '__proto__']) {
+      expect(isPositionIdentityKey(key), key).toBe(false);
+    }
+  });
+});
+
+describe('positionIdFromIdentityKey — reverse lookup', () => {
+  it('round-trips every roster id', () => {
+    for (const id of EXPECTED_IDS) {
+      expect(positionIdFromIdentityKey(id)).toBe(id);
+      expect(positionIdFromIdentityKey(positionIdentityKey(id))).toBe(id);
+    }
+  });
+
+  it('returns NULL for unknown keys (never a nearest match)', () => {
+    expect(positionIdFromIdentityKey('NAV')).toBeNull();
+    expect(positionIdFromIdentityKey('flight')).toBeNull();
+    expect(positionIdFromIdentityKey('')).toBeNull();
+    expect(positionIdFromIdentityKey('constructor')).toBeNull();
+  });
+
+  it('agrees with isPositionIdentityKey on every input', () => {
+    for (const key of [...EXPECTED_IDS, 'NAV', 'flight', '', 'toString']) {
+      const ok = isPositionIdentityKey(key);
+      expect(positionIdFromIdentityKey(key) !== null).toBe(ok);
+      if (ok) expect(positionIdFromIdentityKey(key)).toBe(key);
+    }
   });
 });

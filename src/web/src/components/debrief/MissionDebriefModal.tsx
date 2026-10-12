@@ -43,6 +43,31 @@ interface BranchRow {
 }
 
 /**
+ * W59: the offset number input already declares `max={horizonS}`, but that attribute
+ * only constrains the SPINNER — a typed value (or a wheel scroll) is not clamped by it,
+ * and the handler took whatever number came back verbatim.
+ *
+ * That produced a genuinely misleading result rather than a cosmetic one. The simulator
+ * only consumes events at or before the horizon end (`branchSimulator.ts:267-271`: it
+ * walks `t` from the fork to `horizonSeconds` and applies events with
+ * `atMissionTimeSeconds <= t`), so a row authored past the horizon was DISCARDED. The
+ * operator then read a verdict showing "no difference from baseline" — which is exactly
+ * the answer a real counterfactual that happened not to help would also produce. There
+ * was no way to tell "my what-if was never run" from "my what-if did not help", and the
+ * whole point of this dialog is that comparison.
+ *
+ * FIX: clamp at authoring time to the same bound the input advertises, so the value in
+ * the field is always the value that will actually run. `clampOffsetToHorizon` is shared
+ * with the row renderer so a shrinking horizon also re-clamps rows typed under a wider
+ * one (see `offsetExceedsHorizon`).
+ */
+const clampOffsetToHorizon = (seconds: number, horizonS: number): number =>
+  Math.min(Math.max(0, Number.isFinite(seconds) ? seconds : 0), horizonS);
+
+/** True when a row's stored offset is outside the CURRENT horizon and will not run. */
+const offsetExceedsHorizon = (row: BranchRow, horizonS: number): boolean => row.offsetSec > horizonS;
+
+/**
  * K4-29: PURE initial-fork computation. The out-of-window notice is RETURNED
  * as data, never dispatched here — the caller raises it from a mount effect,
  * so a side effect can no longer run twice under StrictMode's double-invoked
@@ -122,6 +147,31 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
       showToast(forkPlan.outOfWindowMsg, 'warning');
     }
   }, [forkPlan]);
+
+  /**
+   * W59 (DEBRIEF-1): a verdict is a product of ONE run, and the fork frame and the
+   * horizon are the two inputs that define that run. Moving either left the previous
+   * `result` mounted, so the panel kept rendering under a header built from
+   * `result.fromMissionTimeSeconds` / `result.horizonSeconds` — fields the SIMULATOR
+   * stamped, not the controls above it. The operator slid the fork to a different
+   * instant and the panel below kept reading "fork at T+66 s, horizon 120 s" over
+   * controls reading T+63 s / 60 s, reporting a comparison computed for a different
+   * fork. In a counterfactual dialog that is not a stale label, it is a DIFFERENT WHAT-IF
+   * presented as the one being asked about, with nothing on screen to say otherwise.
+   *
+   * The verdict is therefore DROPPED on any change to the run's inputs, so the operator
+   * re-runs to get an answer about the run they just set up. Keeping the old result and
+   * re-labelling it was rejected: the numbers, the series and the verdict sentence were
+   * all produced from settings that no longer hold, and there is no honest way to
+   * re-present them under new ones.
+   *
+   * `showBaseline` is deliberately NOT in this dependency list — it is a display toggle,
+   * not an input to the run, and unticking it to study the branch trace must not throw
+   * away the verdict (pinned by the control case in the .debrief1 suite).
+   */
+  React.useEffect(() => {
+    setResult(null);
+  }, [forkIdx, horizonS]);
 
   // Keep the pickers fed while live (history grows at 1 Hz; the journal can
   // also grow — a live inject while the debrief is open must be replayable).
@@ -224,6 +274,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
               Mission time (s):
               <input
                 type="range"
+                aria-label="Fork mission time in seconds"
                 min={0}
                 max={Math.max(0, history.length - 1)}
                 value={forkIdx}
@@ -234,7 +285,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
             </label>
             <label style={{ fontSize: 13 }}>
               Horizon:
-              <select value={horizonS} onChange={(e) => setHorizonS(Number(e.target.value))} style={{ marginLeft: 8 }}>
+              <select aria-label="Simulation horizon in seconds" value={horizonS} onChange={(e) => setHorizonS(Number(e.target.value))} style={{ marginLeft: 8 }}>
                 {HORIZON_OPTIONS_S.map((h) => (
                   <option key={h} value={h}>{h} s</option>
                 ))}
@@ -261,20 +312,20 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
                   <option value="command">telecommand</option>
                 </select>
                 {r.kind === 'command' ? (
-                  <select value={r.commandName ?? ''} onChange={(e) => updateRow(r.id, { commandName: e.target.value })}>
+                  <select aria-label={`Branch row ${rows.indexOf(r) + 1} telecommand`} value={r.commandName ?? ''} onChange={(e) => updateRow(r.id, { commandName: e.target.value })}>
                     <option value="" disabled>select command…</option>
                     {FLIGHT_COMMANDS.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
                 ) : r.kind === 'inject' ? (
                   <>
-                    <select value={r.faultType ?? ''} onChange={(e) => updateRow(r.id, { faultType: e.target.value })}>
+                    <select aria-label={`Branch row ${rows.indexOf(r) + 1} fault to inject`} value={r.faultType ?? ''} onChange={(e) => updateRow(r.id, { faultType: e.target.value })}>
                       <option value="" disabled>select fault…</option>
                       {SUPPORTED_FAULT_TYPES.map((f) => <option key={f} value={f}>{f}</option>)}
                     </select>
                     <label>
                       ×{r.intensity.toFixed(1)}
                       <input
-                        type="range" min={0.2} max={2} step={0.1} value={r.intensity}
+                        type="range" aria-label={`Branch row ${rows.indexOf(r) + 1} fault intensity`} min={0.2} max={2} step={0.1} value={r.intensity}
                         onChange={(e) => updateRow(r.id, { intensity: Number(e.target.value) })}
                         style={{ marginLeft: 6, verticalAlign: 'middle' }}
                       />
@@ -285,9 +336,16 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
                   +{r.offsetSec}s
                   <input
                     type="number" min={0} max={horizonS} step={1} value={r.offsetSec}
-                    onChange={(e) => updateRow(r.id, { offsetSec: Math.max(0, Number(e.target.value) || 0) })}
+                    onChange={(e) => updateRow(r.id, { offsetSec: clampOffsetToHorizon(Number(e.target.value) || 0, horizonS) })}
                     style={{ marginLeft: 4, width: 64 }}
                   />
+                  {/* W59: say so when a stored offset is out of range, instead of
+                      letting the simulator quietly drop it and report "no difference". */}
+                  {offsetExceedsHorizon(r, horizonS) && (
+                    <span style={{ marginLeft: 6, color: '#fca5a5' }}>
+                      outside the {horizonS} s horizon — this row will not run
+                    </span>
+                  )}
                 </label>
                 <label style={{ opacity: r.enabled ? 1 : 0.5 }}>
                   <input

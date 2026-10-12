@@ -135,7 +135,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         </div>
         <span className="text-mcc-line shrink-0">|</span>
         <select
-          value={satelliteState.spacecraftModel.id}
+          value={satelliteState?.spacecraftModel?.id ?? ''}
           // A11y (audit): the only name this control had was its visual
           // position in the bar — screen readers announced a bare combobox.
           aria-label="Select spacecraft model"
@@ -183,15 +183,17 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         <span className="text-mcc-dim">/</span>
         <div className="flex items-center space-x-1.5 text-mcc-nominal font-bold">
           <Radio className="w-3.5 h-3.5 text-mcc-nominal animate-pulse" />
-          <span>{satelliteState.activeGroundStation.name}</span>
+          <span>{satelliteState?.activeGroundStation?.name ?? 'No Ground Station'}</span>
           {/* H-2: honest pass state — while in a pass show remaining time;
               otherwise show the AOS countdown. The old hardcoded "-Ns" was
               negative-meaning ("in Ns") but rendered as "-0s" mid-pass. */}
-          <span className="text-mcc-dim font-normal">
-            {satelliteState.activeGroundStation.isInPass
-              ? `(PASS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.passDurationSeconds))}s)`
-              : `(AOS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.nextPassInSeconds))}s)`}
-          </span>
+          {satelliteState?.activeGroundStation && (
+            <span className="text-mcc-dim font-normal">
+              {satelliteState.activeGroundStation.isInPass
+                ? `(PASS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.passDurationSeconds ?? 0))}s)`
+                : `(AOS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.nextPassInSeconds ?? 0))}s)`}
+            </span>
+          )}
         </div>
       </div>
 

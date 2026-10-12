@@ -333,18 +333,84 @@ describe('applyEarthGradeSync vs handleEarthAlbedoGrade — bit-identical parity
     expectByteIdentical(sync, worker, '64×64 parity');
   });
 
-  it('64×64: noise seed actually drives output (parity is not vacuously true)', () => {
-    // If the noise did not influence output, parity could hold because both
-    // paths no-oped identically. Two different seeds must therefore produce
-    // different worker outputs — proving the randomness genuinely reaches
-    // the pixels both implementations compare.
-    vi.spyOn(Math, 'random').mockImplementation(mulberry32(SEED ^ 0xffff));
-    const a = handleEarthAlbedoGrade(seededImageData(SIZE_64), SIZE_64, SIZE_64);
-    vi.spyOn(Math, 'random').mockImplementation(mulberry32(SEED));
-    const b = handleEarthAlbedoGrade(seededImageData(SIZE_64), SIZE_64, SIZE_64);
+  it('64×64: the noise tile actually reaches the pixels (parity is not vacuously true)', () => {
+    // AUDIT 2026-10-05 — this case USED to seed `Math.random` with two different
+    // mulberry32 generators and assert the two graded outputs differed. That knob
+    // no longer exists: the noise tile is built from a module-private
+    // `mulberry32(EARTH_NOISE_SEED)` (proceduralTextures.worker.ts:58,:207,
+    // byte-identical to the copy at proceduralTextures.earth.ts:51,:249)
+    // precisely so both paths agree WITHOUT any ambient randomness. The test
+    // re-seeded a generator nothing read, saw `diff === 0`, and failed — it had
+    // been pinned to an implementation detail that had been deleted.
+    //
+    // The property it was reaching for is still real and still worth pinning: if
+    // the step-3 multiply pass ever stopped running (or the tile went uniform),
+    // BOTH paths would degrade identically and every byte-parity assertion in this
+    // file would go green while grading nothing. So drive the noise at its ACTUAL
+    // seam — the noise TILE the two implementations build — and assert the tile's
+    // per-pixel variance changes the composite.
+    //
+    // The tile is captured off the fake medium's drawImage source buffer, which
+    // is the exact array the real code filled via mulberry32. A uniform tile is
+    // then pushed through the identical composite to show the variance is what
+    // moved the bytes (an alpha-0 or skipped pass would leave diff at 0).
+    const realDrawImage = FakeCtx.prototype.drawImage;
+    const capturedTiles: Uint8ClampedArray[] = [];
+    vi.spyOn(FakeCtx.prototype, 'drawImage').mockImplementation(function (
+      this: FakeCtx,
+      src: unknown,
+      ...rest: number[]
+    ) {
+      const canvas = src as FakeCanvas;
+      // The noise tile is the only 128×128 source; the final 1:1 blit of the
+      // graded canvas must still run for real or there is nothing to compare.
+      if (canvas.widthPx() === 128 && canvas.heightPx() === 128) {
+        capturedTiles.push(canvas.ctxBuf().slice());
+      }
+      return realDrawImage.call(this, src, ...rest);
+    });
+
+    const real = handleEarthAlbedoGrade(seededImageData(SIZE_64), SIZE_64, SIZE_64);
+    expect(capturedTiles.length, 'the 2×2 noise tile must actually be drawn').toBe(4);
+
+    // The tile must not be a constant field — that is the whole reason it exists.
+    const tile = capturedTiles[0]!;
+    let min = 255;
+    let max = 0;
+    for (let i = 0; i < tile.length; i += 4) {
+      if (tile[i] < min) min = tile[i];
+      if (tile[i] > max) max = tile[i];
+    }
+    expect(min, 'noise tile must not be clamped to a single value').toBeGreaterThanOrEqual(200);
+    expect(max, 'noise tile must not be clamped to a single value').toBeLessThanOrEqual(255);
+    expect(max - min, 'noise tile must carry real per-pixel variance').toBeGreaterThan(0);
+
+    // Now push a UNIFORM tile through the identical composite and prove the
+    // variance is what changed the bytes.
+    vi.spyOn(FakeCtx.prototype, 'drawImage').mockImplementation(function (
+      this: FakeCtx,
+      src: unknown,
+      ...rest: number[]
+    ) {
+      const canvas = src as unknown as FakeCanvas;
+      if (canvas.widthPx() === 128 && canvas.heightPx() === 128) {
+        const n = canvas.ctxBuf();
+        for (let i = 0; i < n.length; i += 4) {
+          n[i] = 220; n[i + 1] = 220; n[i + 2] = 220; n[i + 3] = 255;
+        }
+      }
+      return realDrawImage.call(this, src, ...rest);
+    });
+    const uniform = handleEarthAlbedoGrade(seededImageData(SIZE_64), SIZE_64, SIZE_64);
+
     let diff = 0;
-    for (let i = 0; i < a.data.length; i++) if (a.data[i] !== b.data[i]) diff++;
-    expect(diff, 'noise tile must change output bytes').toBeGreaterThan(0);
+    for (let i = 0; i < real.data.length; i++) {
+      if (real.data[i] !== uniform.data[i]) diff++;
+    }
+    expect(
+      diff,
+      'the real (per-pixel-random) noise tile must change output bytes vs a uniform tile'
+    ).toBeGreaterThan(0);
   });
 
   it('256×256 seeded input: parity where the shared medium has zero interpolation ambiguity', () => {

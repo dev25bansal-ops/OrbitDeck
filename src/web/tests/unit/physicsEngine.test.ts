@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { SatelliteDigitalTwin, THRESHOLDS, ORBITDECK_BASE_LOAD_W, parseLiveSpaceWeather } from '../../src/sim/physicsEngine';
 import { SPACECRAFT_MODELS } from '../../src/sim/spacecraftModels';
 
@@ -241,16 +241,8 @@ describe('SatelliteDigitalTwin — T-04 deterministic math', () => {
   // Earth radius (km) the physics engine uses (see update() in physicsEngine.ts).
   const EARTH_R = 6378.137;
 
-  /**
-   * Step the twin N times at 0.1s and return the final state. The engine
-   * mutates internal state via update(dt); missionTimeSeconds advances by
-   * dt each call, so position-dependent eclipse math is reproducible across
-   * runs (deterministic seeded RNG).
-   */
-  function step(twin: SatelliteDigitalTwin, ticks: number, dt = 0.1) {
-    for (let i = 0; i < ticks; i++) twin.update(dt);
-    return twin.getState();
-  }
+  // W59: a `step()` helper lived here for the T-04 orbit-band tests, but every
+  // case below drives twin.update() inline. Dead test scaffolding — removed.
 
   it('maintains circular-orbit speed in the vis-viva band (energy invariant proxy)', () => {
     // v_orbit ≈ sqrt(GM/r) ≈ 7.61 km/s at 520 km LEO. The engine exposes
@@ -286,12 +278,14 @@ describe('SatelliteDigitalTwin — T-04 deterministic math', () => {
     // (constructor policy), keeping the loop hermetic.
     const twin = new SatelliteDigitalTwin(undefined, { missionStartMs: 1700000000000 });
     const initialLng = twin.getState().longitudeDeg;
-    // Sample 36 evenly spaced ticks across one ~95-min orbital period.
+    // Sample 36 evenly spaced observation windows across one ~95-min orbital period.
+    // The public update API caps a single elapsed step at MAX_UPDATE_DT_SECONDS=10 s,
+    // so advance in 10 s (or less) substeps to cover the full period while keeping each
+    // call inside the bounded integrator contract. Otherwise the test would measure
+    // 36 clipped 10-second steps (~6 minutes), not one orbital period.
     // The ground track slides WEST relative to Earth because Earth rotates
     // eastward faster than the satellite orbits. So we expect longitudeDeg
-    // to drift continuously in one direction (no sign flips). What must NOT
-    // happen is a sign flip / wrap in the wrong direction that would catch
-    // any regression to a non-monotonic ground-track update.
+    // to drift continuously in one direction (no sign flips).
     const periodSec = twin.getState().orbitalPeriodMin * 60;
     const N = 36;
     let rawDeltaSum = 0;
@@ -299,8 +293,9 @@ describe('SatelliteDigitalTwin — T-04 deterministic math', () => {
     let signFlips = 0;
     let prevSign = 0;
     for (let i = 0; i < N; i++) {
-      const dt = periodSec / N;
-      twin.update(dt);
+      const observationSeconds = periodSec / N;
+      const substeps = Math.ceil(observationSeconds / 10);
+      for (let j = 0; j < substeps; j++) twin.update(observationSeconds / substeps);
       const lng = twin.getState().longitudeDeg;
       // Raw signed delta — could be positive or negative; unwrap the wrap.
       let rawDelta = lng - prevLng;

@@ -51,14 +51,24 @@ function makeScenario(id: string, stepCount = 3): FDIRScenario {
   };
 }
 
-function makeCampaign(ids: string[], opts: { ats?: string[]; onsetS?: number[] } = {}): Campaign {
+function makeCampaign(
+  ids: string[],
+  opts: { ats?: string[]; onsetS?: number[]; baselineBasis?: string } = {},
+): Campaign {
   return {
     campaign_id: 'test-campaign',
     title: 'Test Campaign',
     description: 'test',
     spacecraft: 'isro-ims1-01',
     ground_stations: [],
-    aar_baseline: { expert_time_seconds: 95, average_operator_time_seconds: 165 },
+    // W59 (ISS-14): the baseline's `basis` is settable per-fixture so the
+    // propagation into the AAR record can be tested both ways. The default fixture
+    // omits it — a campaign is authored data and `basis` is optional on the document.
+    aar_baseline: {
+      expert_time_seconds: 95,
+      average_operator_time_seconds: 165,
+      ...(opts.baselineBasis === undefined ? {} : { basis: opts.baselineBasis }),
+    },
     scenarios: ids.map((id, i) => ({
       at: opts.ats?.[i] ?? 'T+00:00',
       scenario_id: id,
@@ -832,6 +842,41 @@ describe('CampaignOrchestrator D05 — sequencing, progress & callbacks (fake ti
       averageOperatorTimeSeconds: 165,
       userTimeSeconds: expect.closeTo(50, 0),
     });
+  });
+
+  /**
+   * W59 (ISS-14): the campaign's `aar_baseline.basis` must reach the AAR record.
+   *
+   * RED WITHOUT THE WIRING: the orchestrator parsed `basis`, typed it, and then
+   * dropped it when building the record — which is precisely why the debrief panel
+   * had to invent a label. The real campaign carries `basis: planning_estimate`, so
+   * the qualifier now travels end-to-end from YAML to record to renderer.
+   */
+  it('propagates aar_baseline.basis from the campaign into the AAR record', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A'], { baselineBasis: 'planning_estimate' }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario({});
+    expect(aar!.seniorBaselineComparison.basis).toBe('planning_estimate');
+    // The figures travel unchanged alongside the new marker.
+    expect(aar!.seniorBaselineComparison.expertTimeSeconds).toBe(95);
+    expect(aar!.seniorBaselineComparison.averageOperatorTimeSeconds).toBe(165);
+  });
+
+  // W59 (ISS-14): the narrow in `campaignBaselineBasis()` must fail toward
+  // "unstated", never toward a measurement claim — an unrecognised basis drops the
+  // qualifier rather than being passed through to a renderer that would have to
+  // guess at its meaning.
+  it('drops an unrecognised basis rather than passing it through as a claim', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A'], { baselineBasis: 'measured' }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario({});
+    expect(aar!.seniorBaselineComparison.basis).toBeUndefined();
   });
 
   it('invokes the aar callback with the full AARRecord shape for each completed scenario', () => {

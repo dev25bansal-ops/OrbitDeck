@@ -11,7 +11,7 @@ import {
   getThermalColorInto,
   getSolarCellAntiReflective,
 } from './proceduralTextures';
-import { useQualityFeature } from './ViewerContext';
+import { useQualityFeature } from './viewerContexts';
 import { useTelemetryStore, selectXray } from '../../state/telemetryStore';
 import { twinStore } from '../../state/twinStore';
 import {
@@ -56,6 +56,26 @@ import {
   RW_ROTATION_FACTOR,
 } from './tuning';
 import { GuidanceVectors } from './GuidanceVectors';
+// W59: the frame loop's PER-FRAME ARITHMETIC — attitude Euler, wheel spin, the
+// rotor colour/emissive ramps, sun-tracking yaw, the panel emissive ramp, the
+// deterministic pulse accumulators and the thermal-node lookup — moved to a
+// three-free sibling so it can be unit-tested (jsdom cannot drive `useFrame`).
+// See that file's header for the NaN hazard the guards exist for.
+import {
+  advancePulsePhase,
+  blinkIntensity,
+  computePanelEmissive,
+  isFiniteNumber,
+  pulseIntensity,
+  rotorColorRampT,
+  rotorEmissiveRampT,
+  safeAttitudeRad,
+  solarArrayYawRad,
+  thermalNodeTempC,
+  thermalNodeTempOrNull,
+  wheelSpinRadDelta,
+  wrapAngle,
+} from './satelliteModelMath';
 
 export type ViewShading = 'standard' | 'wireframe' | 'thermal';
 
@@ -74,9 +94,9 @@ const SOLAR_PANEL_NORMAL_SCALE = new THREE.Vector2(0.5, 0.5);
 // `geometry` prop, which R3F treats as externally-owned and never
 // auto-disposes (only <primitive> geometries declared as JSX children get
 // disposed on unmount) — same ownership pattern as the GroundStationCones
-// shared disc (GroundStationCones.tsx:166-170). Because they are module
-// singletons they must NEVER be disposed per-component; they live for the
-// module's life, exactly like the BUS_NORMAL_SCALE constants above.
+// shared disc (its module-singleton `discGeometry` memo). Because they are
+// module singletons they must NEVER be disposed per-component; they live for
+// the module's life, exactly like the BUS_NORMAL_SCALE constants above.
 
 /** RW-1..4 rotor hub disc — r 0.13, 0.005 thick, 16 segments. All four
  *  wheels use this one instance (4 fewer geometry allocs/4 fewer disposals). */
@@ -93,6 +113,77 @@ const TETRA_FRAME_EDGE_GEOMETRY = new THREE.CylinderGeometry(0.012, 0.012, 1, 8)
  *  returns the primitive bus-type string, so `useSyncExternalStore` sees a
  *  referentially stable snapshot and only re-renders on a spacecraft switch. */
 const getBusTypeSnapshot = () => twinStore.getSnapshot().state.spacecraftModel.busType;
+
+/* ------------------------------------------------------------------ *
+ * W59 — the three MATERIAL-UPDATER HELPERS, hoisted to module scope.
+ *
+ * Each of these used to be `const f = (…) => {…}` declared INSIDE the
+ * component's `useFrame` body. That allocated three fresh function objects on
+ * EVERY frame — for helpers that close over nothing frame-local except their
+ * arguments. The scratch `THREE.Color`s they need are passed IN rather than
+ * read from a ref, which is what lets them live at module scope without
+ * becoming shared mutable module state.
+ * ------------------------------------------------------------------ */
+
+/** Report 1 (P-01): rotor colour along the cool-blue → warm-amber RPM ramp. */
+function applyRotorColor(
+  matRef: React.MutableRefObject<THREE.MeshStandardMaterial | null>,
+  speedRpm: number | undefined,
+  scratch: THREE.Color,
+  cool: THREE.Color,
+  warm: THREE.Color,
+): void {
+  const mat = matRef.current;
+  if (!mat || mat.color === undefined || speedRpm === undefined) return;
+  const t = rotorColorRampT(speedRpm, RW_RAMP_LOW_RPM, RW_RAMP_HIGH_RPM);
+  mat.color.copy(scratch.copy(cool).lerp(warm, t));
+}
+
+/** Report 1: the INDEPENDENT sky-blue emissive ramp (peaks at RW_RAMP_PEAK_RPM). */
+function applyRotorEmissive(
+  matRef: React.MutableRefObject<THREE.MeshStandardMaterial | null>,
+  speedRpm: number | undefined,
+): void {
+  const mat = matRef.current;
+  if (!mat || !mat.emissive || speedRpm === undefined) return;
+  const t = rotorEmissiveRampT(speedRpm, RW_RAMP_LOW_RPM, RW_RAMP_PEAK_RPM);
+  mat.emissiveIntensity = 0.3 * t;
+  if (t > 0) {
+    mat.emissive.setHex(COLOR_SKY_BLUE);
+  }
+}
+
+/**
+ * Report 2 (T3D-1): panel emissive from wing watts and the X-ray boost.
+ *
+ * The boost is passed IN and multiplied here rather than written to the
+ * material by the telemetry subscription, because `useFrame` overwrites
+ * `emissiveIntensity` on the very next frame — which is exactly the bug the
+ * T3D-1 fix addresses and the reason the subscription only ever touches a ref.
+ */
+function applyPanelEmissive(
+  matRef: React.MutableRefObject<THREE.MeshStandardMaterial | null>,
+  powerWatts: number | undefined,
+  xrayBoost: number,
+): void {
+  const mat = matRef.current;
+  if (!mat || !mat.emissive) return;
+  // `computePanelEmissive` folds the ramp, the base intensity and the boost
+  // into one pure call; null means the wing has no telemetry, which preserves
+  // the original `powerWatts === undefined` guard.
+  const visual = computePanelEmissive(
+    powerWatts,
+    SOLAR_POWER_LOW_W,
+    SOLAR_POWER_HIGH_W,
+    SOLAR_POWER_BASE_INTENSITY,
+    xrayBoost,
+  );
+  if (!visual) return;
+  mat.emissiveIntensity = visual.intensity;
+  mat.emissive.setHex(
+    visual.emissiveHexIsPanel ? COLOR_SOLAR_PANEL_EMISSIVE : COLOR_HEX_BLACK,
+  );
+}
 
 interface SatelliteModelProps {
   /** Optional seed snapshot (legacy — no longer consumed: bus geometry
@@ -229,6 +320,14 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     let cancelled = false;
     getKaptonBrushedAnisotropic().then((tex) => {
       if (!cancelled) setGoldMLI(tex);
+    }).catch(() => {
+      // A rejected texture pipeline (worker unavailable AND the sync fallback
+      // failing — e.g. no 2d canvas context) must not become an unhandled
+      // Promise rejection. `goldMLI` stays null, which is exactly the
+      // pre-resolution state the JSX already renders: `map={… : textures.goldMLI}`
+      // with a null map is a colour-only PBR bus. The degradation is one
+      // material's albedo, never the app.
+      if (!cancelled) setGoldMLI(null);
     });
     return () => { cancelled = true; };
   }, []);
@@ -239,7 +338,9 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     carbonFiber: getCarbonFiberTexture(),
     // K4-08: both normal maps are 512² per-pixel generators, so build them
     // only when the resolved tier will actually bind them. Mirrors the tier
-    // gating already used in RealisticSpaceEnvironment.tsx:294-295.
+    // gating the environment uses for its own normal-map fetch
+    // (RealisticSpaceEnvironment gates the photo normal-map load on the same
+    // `normalMapsEnabled` flag).
     mliNormal: normalMapsEnabled ? getMLINormalMap() : null,
     // Report 2: applied AR coating normal map
     solarCellAR: normalMapsEnabled ? getSolarCellAntiReflective() : null,
@@ -261,10 +362,20 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     const s = liveStateRef.current;
 
     // 1. Satellite Attitude Kinematics (Roll, Pitch, Yaw in LVLH)
+    // W59: `safeAttitudeRad` applies the same X=pitch / Y=yaw / Z=roll
+    // convention the guidance arrows invert (guidanceVectorMath), and folds
+    // any non-finite angle to 0 — a NaN in `rotation` writes an all-NaN
+    // `matrixWorld` that hides the entire satellite subtree for the rest of
+    // the session with nothing in the console.
     if (groupRef.current) {
-      groupRef.current.rotation.x = (s.attitude.pitchDeg * Math.PI) / 180;
-      groupRef.current.rotation.y = (s.attitude.yawDeg * Math.PI) / 180;
-      groupRef.current.rotation.z = (s.attitude.rollDeg * Math.PI) / 180;
+      const [pitchRad, yawRad, rollRad] = safeAttitudeRad(
+        s.attitude.rollDeg,
+        s.attitude.pitchDeg,
+        s.attitude.yawDeg,
+      );
+      groupRef.current.rotation.x = pitchRad;
+      groupRef.current.rotation.y = yawRad;
+      groupRef.current.rotation.z = rollRad;
     }
 
     // 1b. Guidance arrows + body axes are re-oriented by the shared
@@ -276,45 +387,37 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     const rw3 = s.reactionWheels.find(w => w.id === 3);
     const rw4 = s.reactionWheels.find(w => w.id === 4);
 
-    if (rw1MeshRef.current && rw1) rw1MeshRef.current.rotation.y += (rw1.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
-    if (rw2MeshRef.current && rw2) rw2MeshRef.current.rotation.y += (rw2.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
-    if (rw3MeshRef.current && rw3) rw3MeshRef.current.rotation.y += (rw3.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
-    if (rw4MeshRef.current && rw4) rw4MeshRef.current.rotation.y += (rw4.speedRpm / 60) * Math.PI * 2 * delta * RW_ROTATION_FACTOR;
+    // W59: `wheelSpinRadDelta` + `wrapAngle`. The spin rate is now a FUNCTION of
+    // telemetry rather than an accumulator the frame loop `+=`s in place: the
+    // stored `rotation.y` previously grew without bound (an hour at 60 Hz with
+    // a 3000 rpm wheel is ~1.1e8 rad, past the point where a float32 matrix
+    // multiply keeps the low bits of the phase it started at, so the rotor
+    // visibly quantised into steps). Wrapping to [-π, π] is a no-op for the
+    // rendered rotation — a rotation about Y is 2π-periodic — but keeps the
+    // stored value small and exactly reproducible across a replay.
+    if (rw1MeshRef.current && rw1) rw1MeshRef.current.rotation.y = wrapAngle(rw1MeshRef.current.rotation.y + wheelSpinRadDelta(rw1.speedRpm, delta, RW_ROTATION_FACTOR));
+    if (rw2MeshRef.current && rw2) rw2MeshRef.current.rotation.y = wrapAngle(rw2MeshRef.current.rotation.y + wheelSpinRadDelta(rw2.speedRpm, delta, RW_ROTATION_FACTOR));
+    if (rw3MeshRef.current && rw3) rw3MeshRef.current.rotation.y = wrapAngle(rw3MeshRef.current.rotation.y + wheelSpinRadDelta(rw3.speedRpm, delta, RW_ROTATION_FACTOR));
+    if (rw4MeshRef.current && rw4) rw4MeshRef.current.rotation.y = wrapAngle(rw4MeshRef.current.rotation.y + wheelSpinRadDelta(rw4.speedRpm, delta, RW_ROTATION_FACTOR));
 
     // Report 1: Speed-based rotor color (cool blue at rest, warm amber at high RPM)
     // P-01 fix: hoist the two ramp endpoints to refs so the per-frame closure does
     // not allocate fresh THREE.Color instances on every tick.
-    const tmpColor = tempRotorColorRef.current;
-    const coolColor = coolRotorColorRef.current;
-    const warmColor = warmRotorColorRef.current;
-    const updateRotorColor = (matRef: React.MutableRefObject<THREE.MeshStandardMaterial | null>, speedRpm: number | undefined) => {
-      if (!matRef.current || matRef.current.color === undefined || speedRpm === undefined) return;
-      const t = THREE.MathUtils.clamp((speedRpm - RW_RAMP_LOW_RPM) / (RW_RAMP_HIGH_RPM - RW_RAMP_LOW_RPM), 0, 1);
-      tmpColor.copy(coolColor).lerp(warmColor, t);
-      matRef.current.color.copy(tmpColor);
-    };
-    updateRotorColor(rw1RotorMatRef, rw1?.speedRpm);
-    updateRotorColor(rw2RotorMatRef, rw2?.speedRpm);
-    updateRotorColor(rw3RotorMatRef, rw3?.speedRpm);
-    updateRotorColor(rw4RotorMatRef, rw4?.speedRpm);
+    // W59: the three updater helpers themselves are hoisted to MODULE SCOPE
+    // below (`applyRotorColor` / `applyRotorEmissive` / `applyPanelEmissive`).
+    // They used to be `const f = (…) => {…}` INSIDE this loop, which allocated
+    // three fresh function objects on every frame at 10-60 Hz for no reason —
+    // they close over nothing frame-local except the ramp inputs.
+    applyRotorColor(rw1RotorMatRef, rw1?.speedRpm, tempRotorColorRef.current, coolRotorColorRef.current, warmRotorColorRef.current);
+    applyRotorColor(rw2RotorMatRef, rw2?.speedRpm, tempRotorColorRef.current, coolRotorColorRef.current, warmRotorColorRef.current);
+    applyRotorColor(rw3RotorMatRef, rw3?.speedRpm, tempRotorColorRef.current, coolRotorColorRef.current, warmRotorColorRef.current);
+    applyRotorColor(rw4RotorMatRef, rw4?.speedRpm, tempRotorColorRef.current, coolRotorColorRef.current, warmRotorColorRef.current);
 
     // Report 1: Speed-based rotor emissive boost — sky-blue glow that ramps with RPM (independent of rotor color)
-    const updateRotorEmissive = (
-      matRef: React.MutableRefObject<THREE.MeshStandardMaterial | null>,
-      speedRpm: number | undefined
-    ) => {
-      if (!matRef.current || !matRef.current.emissive || speedRpm === undefined) return;
-      const t = THREE.MathUtils.clamp((speedRpm - RW_RAMP_LOW_RPM) / (RW_RAMP_PEAK_RPM - RW_RAMP_LOW_RPM), 0, 1);
-      const intensity = 0.3 * t;
-      matRef.current.emissiveIntensity = intensity;
-      if (t > 0) {
-        matRef.current.emissive.setHex(COLOR_SKY_BLUE);
-      }
-    };
-    updateRotorEmissive(rw1RotorMatRef, rw1?.speedRpm);
-    updateRotorEmissive(rw2RotorMatRef, rw2?.speedRpm);
-    updateRotorEmissive(rw3RotorMatRef, rw3?.speedRpm);
-    updateRotorEmissive(rw4RotorMatRef, rw4?.speedRpm);
+    applyRotorEmissive(rw1RotorMatRef, rw1?.speedRpm);
+    applyRotorEmissive(rw2RotorMatRef, rw2?.speedRpm);
+    applyRotorEmissive(rw3RotorMatRef, rw3?.speedRpm);
+    applyRotorEmissive(rw4RotorMatRef, rw4?.speedRpm);
 
     // RW-4 active-spare override: emerald glow to match housing (rw4MatRef) when commanded active
     if (rw4RotorMatRef.current && rw4RotorMatRef.current.emissive && rw4 && rw4.isActive === true) {
@@ -323,11 +426,15 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     }
 
     // Solar array sun-tracking (Report 1: Solar Array Sun-Tracking)
+    // W59: `solarArrayYawRad` returns null for a non-finite sun angle, and the
+    // caller then leaves both wings where they are rather than snapping them
+    // to a fabricated hinge angle. Both wings share ONE drive reading (sa0) —
+    // the wings are rigidly yoked, so there is no per-wing angle.
     const sa0 = s.solarArrays[0];
-    if (sa0) {
-      const sunRad = (sa0.sunAngleDeg * Math.PI) / 180;
-      if (solarArrayPortRef.current) solarArrayPortRef.current.rotation.y = Math.PI - sunRad;
-      if (solarArrayStarboardRef.current) solarArrayStarboardRef.current.rotation.y = Math.PI - sunRad;
+    const wingYaw = solarArrayYawRad(sa0?.sunAngleDeg);
+    if (wingYaw !== null) {
+      if (solarArrayPortRef.current) solarArrayPortRef.current.rotation.y = wingYaw;
+      if (solarArrayStarboardRef.current) solarArrayStarboardRef.current.rotation.y = wingYaw;
     }
 
     // Report 2: Solar panel emissive ramps with powerWatts (5W -> 50W mapped to 0..1).
@@ -336,30 +443,22 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     // do not allocate any new objects per frame.
     const portWing = s.solarArrays.find(w => w.panel === 'Port');
     const starboardWing = s.solarArrays.find(w => w.panel === 'Starboard');
-    const updatePanelEmissive = (
-      matRef: React.MutableRefObject<THREE.MeshStandardMaterial | null>,
-      powerWatts: number | undefined
-    ) => {
-      if (!matRef.current || !matRef.current.emissive || powerWatts === undefined) return;
-      const t = THREE.MathUtils.clamp((powerWatts - SOLAR_POWER_LOW_W) / (SOLAR_POWER_HIGH_W - SOLAR_POWER_LOW_W), 0, 1);
-      // T3D-1 fix: multiply the X-ray boost (1.0 nominal, 1.5 during X-class
-      // flares — see the telemetry subscription below) into the per-frame
-      // intensity write so the boost survives useFrame and stays visible.
-      matRef.current.emissiveIntensity = SOLAR_POWER_BASE_INTENSITY * t * xrayBoostRef.current;
-      if (t > 0) {
-        matRef.current.emissive.setHex(COLOR_SOLAR_PANEL_EMISSIVE);
-      } else {
-        matRef.current.emissive.setHex(COLOR_HEX_BLACK);
-      }
-    };
-    updatePanelEmissive(portPanelMatRef, portWing?.powerWatts);
-    updatePanelEmissive(starboardPanelMatRef, starboardWing?.powerWatts);
+    applyPanelEmissive(portPanelMatRef, portWing?.powerWatts, xrayBoostRef.current);
+    applyPanelEmissive(starboardPanelMatRef, starboardWing?.powerWatts, xrayBoostRef.current);
 
     // 3. RW-2 Friction Anomaly Thermal Glow & Status Shaders
     if (rw2MatRef.current && rw2 && rw2MatRef.current.color && rw2MatRef.current.emissive) {
       if (isThermal) {
         // A16-M6: compute the ramp colour once per material, not twice.
-        const c = getThermalColorInto(thermalScratchRef.current, rw2.temperatureC);
+        // W59: a non-finite RW-2 temperature falls back to the OBC ambient
+        // reading rather than painting the wheel through the FLIR ramp —
+        // the ramp does NOT fold NaN: `Math.max(0, Math.min(1, NaN))` is
+        // NaN, the segment loop finds nothing, and the tail paints WHITE-HOT
+        // (the hottest colour) from a wheel with no reading.
+        const c = getThermalColorInto(
+          thermalScratchRef.current,
+          isFiniteNumber(rw2.temperatureC) ? rw2.temperatureC : THERMAL_FALLBACK_OBC_C,
+        );
         rw2MatRef.current.color.copy(c);
         rw2MatRef.current.emissive.copy(c);
         rw2MatRef.current.emissiveIntensity = EMISSIVE_HALF;
@@ -367,8 +466,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
         rw2MatRef.current.color.setHex(COLOR_RW2_HEX_RED);
         rw2MatRef.current.emissive.setHex(COLOR_RED_DEEP);
         // B-02 fix: accumulated phase instead of Date.now() — deterministic replay.
-        rw2PhaseRef.current += delta * RW2_PULSE_FREQ_HZ;
-        rw2MatRef.current.emissiveIntensity = RW2_PULSE_BASE + Math.sin(rw2PhaseRef.current) * RW2_PULSE_AMP;
+        rw2PhaseRef.current = advancePulsePhase(rw2PhaseRef.current, delta, RW2_PULSE_FREQ_HZ, Math.PI * 2);
+        rw2MatRef.current.emissiveIntensity = pulseIntensity(rw2PhaseRef.current, RW2_PULSE_BASE, RW2_PULSE_AMP);
       } else if (rw2.status === 'warning') {
         rw2MatRef.current.color.setHex(COLOR_RW2_HEX_AMBER);
         rw2MatRef.current.emissive.setHex(COLOR_AMBER_900);
@@ -399,8 +498,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
       if (!st1.locked) {
         st1LensMatRef.current.emissive.setHex(COLOR_RED_CRITICAL);
         // B-02 fix: accumulated phase (deterministic) instead of Date.now().
-        st1PhaseRef.current += delta * ST1_PULSE_FREQ;
-        st1LensMatRef.current.emissiveIntensity = ST1_PULSE_BASE + Math.sin(st1PhaseRef.current) * ST1_PULSE_AMP;
+        st1PhaseRef.current = advancePulsePhase(st1PhaseRef.current, delta, ST1_PULSE_FREQ, Math.PI * 2);
+        st1LensMatRef.current.emissiveIntensity = pulseIntensity(st1PhaseRef.current, ST1_PULSE_BASE, ST1_PULSE_AMP);
       } else {
         st1LensMatRef.current.emissive.setHex(COLOR_SKY_BLUE);
         st1LensMatRef.current.emissiveIntensity = 0.3;
@@ -411,8 +510,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     const ledMat = ledMatRef.current;
     if (ledMat && ledMat.emissive) {
       if (!s.rf.carrierLock) {
-        ledPhaseRef.current += delta * LED_BLINK_FREQ_HZ * Math.PI;
-        const blink = Math.sin(ledPhaseRef.current) > 0 ? LED_UNLOCKED_PEAK : LED_UNLOCKED_BASE;
+        ledPhaseRef.current = advancePulsePhase(ledPhaseRef.current, delta, LED_BLINK_FREQ_HZ, Math.PI);
+        const blink = blinkIntensity(ledPhaseRef.current, LED_UNLOCKED_PEAK, LED_UNLOCKED_BASE);
         ledMat.emissive.setHex(COLOR_RED_CRITICAL);
         ledMat.emissiveIntensity = blink;
       } else {
@@ -424,8 +523,13 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     // Thermal False-Color Mode Shaders for Main Bus & Radiator
     if (isThermal) {
       // `??` not `||`: 0 °C is a legitimate reading, not a missing node.
-      const obcTemp = s.thermalNodes.find(n => n.id === 'OBC')?.temperatureC ?? THERMAL_FALLBACK_OBC_C;
-      const radTemp = s.thermalNodes.find(n => n.id === 'PAYLOAD')?.temperatureC ?? THERMAL_FALLBACK_PAYLOAD_C;
+      // W59: `thermalNodeTempC` also folds a NON-FINITE reading to the fallback.
+      // That matters because `getThermalColorInto` does NOT fold NaN: `Math.max(0,
+      // Math.min(1, NaN))` is NaN, the segment loop finds no stop, and the
+      // `setRGB(1, 1, 1)` tail paints the bus WHITE-HOT — a thermal emergency
+      // with no data behind it.
+      const obcTemp = thermalNodeTempC(s.thermalNodes, 'OBC', THERMAL_FALLBACK_OBC_C);
+      const radTemp = thermalNodeTempC(s.thermalNodes, 'PAYLOAD', THERMAL_FALLBACK_PAYLOAD_C);
       if (busMatRef.current && busMatRef.current.color && busMatRef.current.emissive) {
         const c = getThermalColorInto(thermalScratchRef.current, obcTemp);
         busMatRef.current.color.copy(c);
@@ -444,24 +548,31 @@ export const SatelliteModel = React.memo(function SatelliteModel({
       // ID FIX (audit): the engine seeds the node as 'BAT' (not 'BATTERY'), so
       // the battery→radiator tint NEVER fired; and 'PROPULSION' only exists
       // after the twin gained the node (physicsEngine thermal coupling).
-      const batNode = s.thermalNodes.find(n => n.id === 'BAT');
-      const propNode = s.thermalNodes.find(n => n.id === 'PROPULSION');
-      const rw2Node = s.thermalNodes.find(n => n.id === 'RW_BOX');
-      if (rw2MatRef.current && rw2Node && rw2MatRef.current.color && rw2MatRef.current.emissive) {
-        const c = getThermalColorInto(thermalScratchRef.current, rw2Node.temperatureC);
+      // W59: `thermalNodeTempOrNull` replaces the bare `find(...)`. It is null
+      // for BOTH a missing node and a non-finite reading, which the old
+      // presence-only test could not express: a NaN temperature passed the
+      // `if (batNode)` gate and then painted the radiator through the FLIR
+      // ramp, which does NOT fold NaN — `Math.max(0, Math.min(1, NaN))` is
+      // NaN, so the segment loop fell through to the `setRGB(1, 1, 1)` tail:
+      // WHITE-HOT, the hottest colour on the ramp, from a node with no reading.
+      const batNode = thermalNodeTempOrNull(s.thermalNodes, 'BAT');
+      const propNode = thermalNodeTempOrNull(s.thermalNodes, 'PROPULSION');
+      const rw2Node = thermalNodeTempOrNull(s.thermalNodes, 'RW_BOX');
+      if (rw2MatRef.current && rw2Node !== null && rw2MatRef.current.color && rw2MatRef.current.emissive) {
+        const c = getThermalColorInto(thermalScratchRef.current, rw2Node);
         rw2MatRef.current.color.copy(c);
         rw2MatRef.current.emissive.copy(c);
         rw2MatRef.current.emissiveIntensity = 0.4;
       }
-      if (radiatorMatRef.current && batNode && radiatorMatRef.current.color) {
+      if (radiatorMatRef.current && batNode !== null && radiatorMatRef.current.color) {
         // Battery node drives the radiator (both are thermally coupled plates).
-        const c = getThermalColorInto(thermalScratchRef.current, batNode.temperatureC);
+        const c = getThermalColorInto(thermalScratchRef.current, batNode);
         radiatorMatRef.current.color.copy(c);
         radiatorMatRef.current.emissive.copy(c);
       }
-      if (busMatRef.current && propNode && busMatRef.current.color) {
+      if (busMatRef.current && propNode !== null && busMatRef.current.color) {
         // Propulsion node tints the bus (tank sits inside the bus volume).
-        const c = getThermalColorInto(thermalScratchRef.current, propNode.temperatureC);
+        const c = getThermalColorInto(thermalScratchRef.current, propNode);
         busMatRef.current.color.copy(c);
         busMatRef.current.emissive.copy(c);
       }

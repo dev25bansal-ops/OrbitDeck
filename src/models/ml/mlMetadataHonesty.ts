@@ -10,10 +10,19 @@
  * they were the ones worth quoting.
  *
  * The same metadata records point-level `precision = 0.0249` for ADCS — 398
- * true positives against 15,579 FALSE POSITIVES. A detector that fires on roughly
- * 16 of every 17 healthy samples is not a 65%-accurate instrument; quoting recall
- * without precision inverts its meaning. POWER_EPS is the same story at a milder
- * level (event precision 0.117 against 1,193 predicted events).
+ * true positives against 15,579 FALSE POSITIVES. The honest way to say that:
+ * of the 15,977 points the detector flags, 97.5% are false alarms, and it fires
+ * on 15,977 of the 104,193 healthy samples (≈15.3%, roughly one healthy sample
+ * in 6.5). A detector with that false-alarm load is not a 65%-accurate
+ * instrument; quoting recall without precision inverts its meaning. POWER_EPS is
+ * the same story at a milder level (event precision 0.1165 against 1,193
+ * predicted events). (Corrected 2026-10-11: this paragraph previously said
+ * "fires on roughly 16 of every 17 healthy samples", which matches neither
+ * rate — it was an un-measured restatement. The figures above are computed from
+ * the shipped metadata's own truePositives/falsePositives/totalPoints/
+ * anomalousPoints.) (Corrected 2026-10-12: "roughly one healthy sample in
+ * seven" implied ≈14.3%, but 15,977 / 104,193 = 15.33% — the right reading is
+ * 1 in 6.5; and POWER_EPS's event precision is 0.1165, not 0.117.)
  *
  * Nothing here changes a model's behaviour. It changes what may be SAID about one:
  * a single headline number can no longer be quoted without the counterweight that
@@ -26,10 +35,19 @@
  * evaluation presented next to a live inference badge reads as current.
  *
  * There is a concrete inconsistency the gate now catches: the four models were
- * evaluated at DIFFERENT times. POWER_EPS carries `computedAt 2026-09-21T11:55:44Z`
- * while ADCS, THERMAL and SENSOR_SOLAR all carry 2026-09-05. A single
- * "computed <date>" caption above the table implies one evaluation run; that was
- * never true.
+ * evaluated at DIFFERENT times. POWER_EPS carries `computedAt
+ * 2026-09-21T11:55:44Z`, THERMAL carries 2026-10-08T08:28:23Z (a later
+ * retrain), ADCS carries 2026-09-05T07:51:32Z and SENSOR_SOLAR carries
+ * 2026-09-05T07:56:29Z. That is FOUR distinct timestamps across THREE distinct
+ * calendar days — "ADCS and SENSOR_SOLAR both carry 2026-09-05" is only true
+ * at calendar-day granularity; their evaluation runs were 4 minutes 57 seconds
+ * apart (07:51:32Z → 07:56:29Z).
+ * A single "computed <date>" caption above the table implies one evaluation
+ * run; that was never true. (Corrected 2026-10-11: this paragraph previously
+ * said THERMAL carried 2026-09-05, which the retrain had already superseded.)
+ * (Corrected 2026-10-12: previously "three distinct evaluation dates" — the
+ * count of distinct TIMESTAMPS is four; three is only the count of distinct
+ * calendar days, and ADCS/SENSOR_SOLAR's timestamps differ.)
  *
  * ── WHY A SEPARATE MODULE IN src/models ─────────────────────────────────────
  * `src/models/**` is pure data (`.joblib`, `.onnx`, two training scripts) and this
@@ -41,6 +59,36 @@
  * The metadata JSON itself lives at src/web/src/data/mlTrainedModelsMetadata.json
  * and is NOT edited here: it is a generated training artifact and the consumer
  * (mlAnomalyDetectorService.ts:1) imports it directly.
+ *
+ * ── CONSUMER STATUS (W60, 2026-10-07; updated 2026-10-11) ──
+ *
+ * As of the 2026-10-11 update, `MLAnomalyMonitorModal.tsx` imports and calls
+ * `distinctEvaluationDates` (the "N different dates" caption for the four
+ * model evaluations) — this module has a real production caller, and that
+ * function is no longer dead. The original W60 note ("NOTHING IMPORTS THIS
+ * MODULE … distinctEvaluationDates … zero production callers") is now
+ * outdated and was corrected during the 2026-10-11 component sweep.
+ *
+ * The defect this module describes was real and was found live in the UI:
+ * `MLAnomalyMonitorModal.tsx` printed one model's date above a table of four
+ * models evaluated on different dates (`Computed {ADCS.computedAt} …`). The
+ * modal now uses this module's `distinctEvaluationDates` directly rather than
+ * re-deriving the rule, so the caption logic lives in ONE place and is the one
+ * this module's own tests exercise.
+ *
+ * The staleness half is still genuinely unused: `summarizeMetrics`,
+ * `assessMetadataFreshness`, `isPresentableAsCurrent` and `buildMlHonestyReport`
+ * have no production caller — only the unit test
+ * (`src/server/tests/mlMetadataHonesty.test.ts`).
+ *
+ * Measured 2026-10-07 against the 180-day budget: ADCS and SENSOR_SOLAR were 32
+ * days old and POWER_EPS 16 days, so nothing was stale and the absence of the
+ * gate hid no problem — but THERMAL carried `computedAt 2026-10-08`, a date one
+ * day AFTER that measurement (a retrain landed later that day; corrected
+ * 2026-10-11). The point stands — a latent safeguard, not an active one — and
+ * the future-dated entry is exactly the kind of caption inconsistency the
+ * freshness gate exists to surface. Do not quote a single "N–M days old" range
+ * here: it went stale the moment THERMAL was retrained.
  */
 
 /** The shape of one model's evaluation block. Structural, so no import is needed. */
@@ -133,7 +181,7 @@ export function summarizeMetrics(evaluation: MlEvaluationBlock | undefined): MlM
       caveat: eventCaveat,
     });
   }
-  if (detected !== null && labeled !== null) {
+  if (detected !== null && labeled !== null && labeled > 0) {
     out.push({ label: 'Labeled events detected', value: detected / labeled, caveat: eventCaveat });
   }
   if (eventPrecision !== null) {
@@ -187,6 +235,25 @@ const MS_PER_DAY = 86_400_000;
  *
  * `now` is injected rather than read from the clock so the gate is deterministic
  * and testable.
+ *
+ * FUTURE-DATED TIMESTAMPS (Corrected 2026-10-12). Before this fix, a
+ * `computedAt` later than `now` produced a NEGATIVE `ageDays` and a message
+ * like "THERMAL evaluation is -8 day(s) old." — a caption that is nonsense and
+ * reads as current. This is not hypothetical: the shipped THERMAL model
+ * carries `computedAt 2026-10-08T08:28:23Z`, and measured against the reference
+ * time 2026-10-01T00:00:00Z the timestamp is 7 days and 8 hours in the future
+ * of it (the pre-fix gate printed "-8 day(s) old" — the floor of a negative
+ * fraction rounds toward −∞, so even that magnitude was a rounding artifact,
+ * not a count of elapsed days). A future timestamp
+ * usually means a retrain landed after the reference date; the evaluation
+ * exists and is the newest available, so the honest verdict is `current` with
+ * `ageDays` clamped to 0 and a message that NAMES the anomaly instead of
+ * hiding it. The `MlFreshness` enum is deliberately unchanged — inventing a
+ * fourth value would break the tests and the web component that consume it,
+ * and "present, not stale, timestamp inconsistent with the reference time"
+ * is fully expressible with `current` plus an explicit message. No branch of
+ * this function may emit a negative `ageDays`; the clamp lives in the single
+ * place the age is computed.
  */
 export function assessMetadataFreshness(
   subsystem: string,
@@ -222,7 +289,10 @@ export function assessMetadataFreshness(
     };
   }
 
-  const ageDays = Math.floor((now - parsed) / MS_PER_DAY);
+  // Clamped at 0: a future-dated `computedAt` is a caption inconsistency, not an
+  // evaluation that is "-N days old". This is the single place the age is
+  // computed, so no branch of this function can emit a negative `ageDays`.
+  const ageDays = Math.max(0, Math.floor((now - parsed) / MS_PER_DAY));
   if (ageDays > budgetDays) {
     return {
       subsystem,
@@ -232,6 +302,24 @@ export function assessMetadataFreshness(
       message:
         `${subsystem} evaluation is ${ageDays} days old (budget ${budgetDays}) — it must not be ` +
         'presented as current without an explicit staleness note.',
+    };
+  }
+  if (parsed > now) {
+    // Presentable but EXPLICIT: the evaluation exists and is the newest
+    // available, so `current` — but the message must name the anomaly rather
+    // than read as a quiet "0 day(s) old".
+    const futureDays = Math.floor((parsed - now) / MS_PER_DAY);
+    const futureSpan = futureDays === 0 ? 'less than 1 day' : `${futureDays} day(s)`;
+    return {
+      subsystem,
+      freshness: 'current',
+      ageDays: 0,
+      computedAt,
+      message:
+        `${subsystem} evaluation is timestamped ${futureSpan} in the FUTURE of the ` +
+        `reference time (${computedAt}) — reported as present, not stale; a future timestamp ` +
+        'usually means a retrain landed after the reference date and the caption must not ' +
+        'read as N days old.',
     };
   }
   return {
@@ -257,10 +345,19 @@ export function isPresentableAsCurrent(f: MlMetadataFreshness): boolean {
  * Cross-model consistency check.
  *
  * Catches the concrete defect in the shipped metadata: the four models were
- * evaluated on DIFFERENT dates (POWER_EPS 2026-09-21; ADCS / THERMAL /
- * SENSOR_SOLAR 2026-09-05), so a single "computed <date>" caption above the
+ * evaluated at DIFFERENT times (POWER_EPS 2026-09-21T11:55:44Z; THERMAL
+ * 2026-10-08T08:28:23Z; ADCS 2026-09-05T07:51:32Z; SENSOR_SOLAR
+ * 2026-09-05T07:56:29Z), so a single "computed <date>" caption above the
  * table misstates three of them. Returns the distinct dates so a caller can
  * either label each row or state the range honestly.
+ *
+ * The comparison is on the FULL timestamp string, so two evaluations on the
+ * same calendar day still count as distinct (ADCS and SENSOR_SOLAR were run
+ * 4 minutes 57 seconds apart on 2026-09-05 and this function reports both). A caller
+ * that wants calendar-day granularity must truncate the strings itself.
+ * (Corrected 2026-10-12: this JSDoc previously said "POWER_EPS 2026-09-21;
+ * ADCS / THERMAL / SENSOR_SOLAR 2026-09-05" — THERMAL is 2026-10-08, and
+ * ADCS/SENSOR_SOLAR share only the calendar day, not the timestamp.)
  */
 export function distinctEvaluationDates(
   catalog: Readonly<Record<string, MlEvaluationBlock | undefined>>,

@@ -25,6 +25,66 @@ export type TelemetrySnapshot = {
   fetchedAt: string | null;
 };
 
+/**
+ * W59/ISS-04 (Priority #4, graceful dataset handling): why the feed can go stale
+ * WITHOUT going empty, and why that used to be invisible.
+ *
+ * `fetchLiveStreams` resolves to `null` for EVERY failure mode — 503 because
+ * the public datasets are not installed, 503 because the cache is still warming
+ * on boot, 5xx, timeout, or the gateway simply not running. `refreshTelemetry-
+ * Snapshot` handled that with `if (!data) return`, which correctly keeps the
+ * last good sample but leaves the operator staring at a frozen Kp index with no
+ * indication anything is wrong.
+ *
+ * For a training console that is the worst possible failure mode: a stale
+ * space-weather reading is indistinguishable from a quiet one, and an instructor
+ * reasoning about a storm scenario would be reasoning about numbers that stopped
+ * updating minutes ago.
+ *
+ * So the staleness is tracked explicitly and surfaced, rather than inferred by
+ * the absence of an error. `live` = last poll succeeded. `stale` = the poll has
+ * failed N times in a row (data on screen is the last good sample). `absent` =
+ * the server confirmed the datasets are not installed, which is a different
+ * problem with a different fix (see docs/installation.md §5) and deserves
+ * different wording than "the backend is down".
+ */
+export type TelemetryFeedState = {
+  /** Last poll succeeded. */
+  live: boolean;
+  /** Poll is failing but we still have a previous good sample on screen. */
+  stale: boolean;
+  /**
+   * Consecutive failed polls. Exported as a threshold rather than hard-coded at
+   * the call site so the "how long before we admit it" decision is one named
+   * number instead of a magic value in a comparison.
+   */
+  consecutiveFailures: number;
+  /** ISO timestamp of the last successful poll, or null if never. */
+  lastSuccessAt: string | null;
+  /**
+   * Set when the gateway confirmed the datasets are NOT installed (a 200 from
+   * /api/telemetry/datasets with `available: false`). Distinct from `stale`:
+   * the backend is healthy, the data simply is not there.
+   */
+  datasetsMissing: boolean;
+};
+
+/**
+ * How many consecutive failed polls before the feed is called STALE rather than
+ * briefly 'checking'. Two polls = 10 s at TELEMETRY_POLL_MS, which is long
+ * enough to ride out a single slow request (the fetch is bounded at 8 s by
+ * WEB-B21) and short enough that an operator is not misled for long.
+ */
+export const TELEMETRY_STALE_AFTER_FAILURES = 2;
+
+export const INITIAL_FEED_STATE: TelemetryFeedState = {
+  live: false,
+  stale: false,
+  consecutiveFailures: 0,
+  lastSuccessAt: null,
+  datasetsMissing: false,
+};
+
 const EMPTY_SNAPSHOT: TelemetrySnapshot = {
   version: 0,
   kp: null,
@@ -37,15 +97,52 @@ const EMPTY_SNAPSHOT: TelemetrySnapshot = {
 
 type TelemetryState = {
   snapshot: TelemetrySnapshot;
+  /** W59/ISS-04: is the data on screen live, stale, or absent? */
+  feed: TelemetryFeedState;
   /** Internal — exposed only for the lifecycle effect to call. */
   _setSnapshot: (next: TelemetrySnapshot) => void;
+  /** Internal — records a successful poll. */
+  _markLive: (at: string) => void;
+  /** Internal — records a failed poll, escalating to `stale` at the threshold. */
+  _markFailed: () => void;
+  /** Internal — the gateway confirmed the public datasets are not installed. */
+  _markDatasetsMissing: (missing: boolean) => void;
   _reset: () => void;
 };
 
 export const useTelemetryStore = create<TelemetryState>((set) => ({
   snapshot: EMPTY_SNAPSHOT,
+  feed: INITIAL_FEED_STATE,
   _setSnapshot: (next) => set({ snapshot: next }),
-  _reset: () => set({ snapshot: EMPTY_SNAPSHOT }),
+  _markLive: (at) =>
+    set((s) => ({
+      feed: {
+        ...s.feed,
+        live: true,
+        stale: false,
+        consecutiveFailures: 0,
+        lastSuccessAt: at,
+        // A successful poll proves the gateway is answering, so a previously
+        // recorded "datasets missing" cannot still be true — clear it so a
+        // mid-session dataset install is picked up without a reload.
+        datasetsMissing: false,
+      },
+    })),
+  _markFailed: () =>
+    set((s) => {
+      const consecutiveFailures = s.feed.consecutiveFailures + 1;
+      return {
+        feed: {
+          ...s.feed,
+          live: false,
+          stale: consecutiveFailures >= TELEMETRY_STALE_AFTER_FAILURES,
+          consecutiveFailures,
+        },
+      };
+    }),
+  _markDatasetsMissing: (missing) =>
+    set((s) => ({ feed: { ...s.feed, datasetsMissing: missing } })),
+  _reset: () => set({ snapshot: EMPTY_SNAPSHOT, feed: INITIAL_FEED_STATE }),
 }));
 
 /** Public selectors — preferred over reading `snapshot` directly so consumers
@@ -56,6 +153,14 @@ export const selectSolarWind = (s: TelemetryState) => s.snapshot.solarWind;
 export const selectF107 = (s: TelemetryState) => s.snapshot.f107;
 export const selectTles = (s: TelemetryState) => s.snapshot.tles;
 export const selectTelemetryVersion = (s: TelemetryState) => s.snapshot.version;
+/**
+ * W59/ISS-04: the feed-health slice. Exported as its own selector (rather than
+ * read via `useTelemetryStore(s => s.feed)`) so consumers get a STABLE
+ * reference — zustand only re-renders on referential change, and `feed` is
+ * replaced wholesale by _markLive/_markFailed/_markDatasetsMissing, so this is
+ * safe and cheap.
+ */
+export const selectTelemetryFeed = (s: TelemetryState) => s.feed;
 
 /** Polling cadence. Matches the previous 5 s `useEffect` interval so the
  *  aurora / X-ray shading cadence is unchanged. */
@@ -82,9 +187,37 @@ export function isTelemetryRefreshInFlight(): boolean {
 export async function refreshTelemetrySnapshot(): Promise<void> {
   if (refreshInFlight) return;
   refreshInFlight = true;
+  // W59 (state audit, P1): bookkeeping for WHICH write of this poll landed, so
+  // the catch below can distinguish "the poll failed" from "the poll succeeded
+  // but a subscriber threw while we were telling people about it". The flags
+  // are set BEFORE each call, not after: zustand's vanilla `setState` assigns
+  // the new state (line 8 of vanilla.mjs) and only THEN walks listeners
+  // (line 9) with no per-listener isolation — so if the call is REACHED the
+  // write has already landed even when its notification throws.
+  let snapshotCommitted = false;
+  let failedMarked = false;
   try {
     const data = await liveTelemetryService.fetchLiveStreams();
-    if (!data) return;
+    if (!data) {
+      // W59/ISS-04: a null payload is NOT "nothing to do" — it is the service
+      // reporting that the poll failed (dataset absent, cache warming, 5xx, or
+      // the gateway down; see fetchLiveStreams, which collapses all of them).
+      // The previous `if (!data) return` kept the last good sample, which is the
+      // right DATA behaviour, but it also left the operator looking at a frozen
+      // Kp index with nothing saying so. Record the failure so the HUD can say
+      // STALE, and keep the snapshot exactly as it was.
+      //
+      // W59 (state audit, P1 sibling): this write can itself throw through a
+      // broken subscriber. `failedMarked` (set before the call) is what stops
+      // the catch from counting the SAME failed poll a second time — without
+      // it, the catch's own `_markFailed` would push consecutiveFailures to 2
+      // after ONE failed poll, i.e. STALE one poll below the real threshold.
+      failedMarked = true;
+      useTelemetryStore.getState()._markFailed();
+      return;
+    }
+    const fetchedAt = new Date().toISOString();
+    snapshotCommitted = true;
     useTelemetryStore.getState()._setSnapshot({
       version: useTelemetryStore.getState().snapshot.version + 1,
       kp: data.kp,
@@ -92,8 +225,9 @@ export async function refreshTelemetrySnapshot(): Promise<void> {
       solarWind: data.solarWind,
       f107: data.f107,
       tles: data.tles,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt,
     });
+    useTelemetryStore.getState()._markLive(fetchedAt);
   } catch (err) {
     // K1-18: the fetch leg cannot get here — `fetchLiveStreams` already swallows
     // transport/parse failures and resolves to null (liveTelemetryService.ts:522-531),
@@ -111,7 +245,74 @@ export async function refreshTelemetrySnapshot(): Promise<void> {
       '[telemetryStore] Live telemetry refresh failed; keeping the last good snapshot.',
       err,
     );
+    // W59 (state audit, P1): the throw does NOT mean the poll failed. A broken
+    // subscriber can abort the notification of a poll whose data is ALREADY on
+    // screen — and the catch used to mark THAT poll failed unconditionally
+    // (`live: false`, `consecutiveFailures + 1`). Two such events (threshold 2)
+    // escalate the feed to STALE while fresh data is on screen: a false
+    // "backend down" the operator can act on wrongly. The poll outcome is
+    // decided by `snapshotCommitted`, never by whether the catch was entered:
+    //  - snapshotCommitted → the poll SUCCEEDED. Never mark it failed — the
+    //    fresh sample is on screen and `_markLive` either landed (throw during
+    //    a later write) or the next successful poll's mark will land.
+    //  - nothing committed and nothing marked → the poll genuinely failed,
+    //    mark it (the null-data branch already threw its own `_markFailed`
+    //    before landing here, so `failedMarked` is true and the count stays
+    //    at exactly one).
+    //
+    // W59 (state audit): this recovery write is ITSELF a store write, so it
+    // hits the same throwing subscriber — and it runs with NO guard of its own.
+    // That re-opened the exact K1-18 hole the catch above exists to close: the
+    // throw propagated straight out of `refreshTelemetrySnapshot`, whose only
+    // two callers are fire-and-forget, so EVERY 5 s tick became an unhandled
+    // rejection and the store was left half-notified. A best-effort
+    // bookkeeping write must never be the thing that crashes the tick — so it
+    // is contained here and the failure is reported rather than swallowed.
+    try {
+      if (!snapshotCommitted && !failedMarked) {
+        useTelemetryStore.getState()._markFailed();
+      }
+    } catch (markErr) {
+      console.error('[telemetryStore] could not record the poll failure.', markErr);
+    }
   } finally {
     refreshInFlight = false;
+  }
+}
+
+/**
+ * W59/ISS-04: ask the gateway which public datasets are actually installed and
+ * record the answer, so the UI can distinguish "the backend is down" (stale)
+ * from "the datasets were never installed" (absent — a setup step with its own
+ * documented fix).
+ *
+ * `/api/telemetry/datasets` is the one dataset endpoint that answers 200 even
+ * when nothing is installed, which is exactly why it is the right probe. It is
+ * memoised per session inside the service, and `probeDatasetPresence` only
+ * caches SUCCESSES (A-05d), so a gateway that is merely slow to boot does not
+ * permanently brand installed datasets as missing.
+ *
+ * Exported as its own function so App's lifecycle effect can call it once at
+ * boot rather than folding a probe into every 5 s poll — the answer changes
+ * only when someone installs data mid-session, and `_markLive` already clears
+ * the flag on the next successful poll in that case.
+ */
+export async function refreshDatasetPresence(): Promise<void> {
+  try {
+    const { probeDatasetPresence } = await import('../services/liveTelemetryService');
+    const presence = await probeDatasetPresence();
+    // `probed` is the guard that matters here: probeDatasetPresence returns
+    // `probed: false` when the gateway never answered, in which case the three
+    // booleans are meaningless defaults. Recording "datasets missing" then
+    // would blame the user's setup for a backend outage — the exact class of
+    // misdiagnosis ISS-04 exists to remove.
+    useTelemetryStore
+      .getState()
+      ._markDatasetsMissing(presence.probed && !(presence.opssat || presence.telemanom));
+  } catch {
+    // A probe failure is not itself a dataset-absence signal — probeDatasetPresence
+    // already returns `absent` with probed=false when the gateway is unreachable,
+    // and treating that as "datasets missing" would blame the user's setup for a
+    // backend outage. Leave whatever we knew in place.
   }
 }

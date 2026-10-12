@@ -127,11 +127,36 @@ def sync(check_only: bool = False) -> int:
             print(f"OK {sub} {fn}: {src_bytes} bytes sha256={src_sha[:16]}... (deployed == parity == metadata)")
         else:
             os.makedirs(DST_ONNX_DIR, exist_ok=True)
-            shutil.copyfile(src, dst)
-            # Post-copy verification: the deployed copy must be byte-identical.
-            if os.path.getsize(dst) != src_bytes or sha256_of(dst) != src_sha:
-                failures.append(f"{fn}: copy verification FAILED (dst != src after copyfile)")
+            # K7-26: atomic deploy. Copy to a same-directory temp, verify size+sha256
+            # on the temp, then os.replace() it over dst. A mid-copy failure (dest
+            # disk full, I/O error, kill -9) must never leave a truncated .onnx at
+            # the deployed path — that would ship a bit-flipped graph while the prior
+            # digests still claim a different file was deployed. On failure the temp
+            # is removed and the PREVIOUS dst (if any) is left intact.
+            tmp_copy = dst + ".part"
+            try:
+                shutil.copyfile(src, tmp_copy)
+            except Exception as e:  # noqa: BLE001 — a failed copy must not escape as a crash
+                if os.path.exists(tmp_copy):
+                    try:
+                        os.remove(tmp_copy)
+                    except OSError:
+                        pass
+                failures.append(f"{fn}: copy to {dst} failed mid-copy ({e}); "
+                                "previous deployed copy left intact")
                 continue
+            # Post-copy verification: the temp must be byte-identical before it is
+            # promoted to the deployed path.
+            if os.path.getsize(tmp_copy) != src_bytes or sha256_of(tmp_copy) != src_sha:
+                if os.path.exists(tmp_copy):
+                    try:
+                        os.remove(tmp_copy)
+                    except OSError:
+                        pass
+                failures.append(f"{fn}: copy verification FAILED (temp != src after copy); "
+                                "previous deployed copy left intact")
+                continue
+            os.replace(tmp_copy, dst)  # atomic on all supported platforms
             new_files[sub] = {"file": fn, "bytes": src_bytes, "sha256": src_sha}
             print(f"SYNC {sub} {fn}: {src_bytes} bytes sha256={src_sha[:16]}...")
 

@@ -4,6 +4,11 @@ import {
   Award, CheckCircle2, RotateCcw, BarChart3, X, FileText
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+// W59 (A11Y-2): the certificate button's fallback used the synchronous `alert()`, which
+// M-4 (`utils/toast.ts`) already replaced repo-wide for exactly this reason — it freezes the
+// main thread and is inaccessible. The sibling modal in this folder imports this same
+// helper, so the two read identically.
+import { showToast } from '../../utils/toast';
 
 interface AfterActionReviewModalProps {
   record: AARRecord;
@@ -12,39 +17,60 @@ interface AfterActionReviewModalProps {
   onOpenCertificate?: () => void;
 }
 
-// FEAT-3: evaluator observations were hardcoded RW-2 prose shown for EVERY scenario
-// (battery/propulsion/star-tracker debriefs all claimed "cold spare RW-4" success).
-// Observations are now templated from the actual AARRecord fields only — no invented
-// numbers. The RW-2-specific lines are kept verbatim but only for the RW-2 scenario.
-export function buildEvaluatorObservations(record: AARRecord): string[] {
-  // (a) Identify line — scenario subsystem comes from the SCN-<SUBSYS>-NN id token;
-  //     title + final status are real record fields.
-  const subsystem = /^SCN-([A-Z]+)/.exec(record.scenarioId)?.[1];
-  const observations: string[] = [
-    subsystem
-      ? `Anomaly contained to the ${subsystem} subsystem — scenario "${record.scenarioTitle}" ended in status ${record.status}.`
-      : `Scenario "${record.scenarioTitle}" ended in status ${record.status}.`,
-    // (b) Data line — actual checklist progress and reaction time from the record.
-    `Checklist execution: ${record.stepsCompleted}/${record.totalSteps} steps completed with a ${record.reactionTimeSeconds}s reaction time.`,
-    // (c) Command discipline — mistakes[] is populated by the sim from real rejected
-    //     telecommand counts; show it verbatim, or state zero rejections honestly.
-    record.mistakes.length > 0
-      ? `Command validation: ${record.mistakes.join(' · ')}.`
-      : 'Command validation: no telecommands were rejected during the procedure.',
-  ];
+/**
+ * W59 (ISS-14): the display scale shared by the three benchmark bars.
+ *
+ * This is a RENDERING SCALE, not a threshold and not a claim — every bar is drawn as
+ * `value / BENCHMARK_DISPLAY_SCALE_SECONDS`, so the operator's own time and both
+ * baselines are directly comparable. It was previously the bare literal `180` repeated
+ * at three sites, where a one-character edit could silently make one bar use a
+ * different scale than the other two — which would misrepresent the very comparison the
+ * panel exists to draw.
+ *
+ * 180 s is chosen because it comfortably exceeds the planning-estimate average
+ * operator time (165 s) so that bar never overflows its track, with headroom above.
+ */
+const BENCHMARK_DISPLAY_SCALE_SECONDS = 180;
 
-  // (d) RW-2-specific evaluator notes — only when the record is actually the RW-2 run.
-  const isRw2Scenario = record.scenarioId === 'SCN-ADCS-01' || /reaction wheel/i.test(record.scenarioTitle);
-  if (isRw2Scenario) {
-    observations.push(
-      'Isolated degrading reaction wheel prior to motor coil thermal trip (friction < 0.08).',
-      'Successfully commanded cold spare RW-4 without losing nadir earth lock.',
-      'Telemetry verification recorded across CCSDS S-Band downlink.'
-    );
-  }
+/**
+ * W59: `baselineQualifier` and `buildEvaluatorObservations` moved VERBATIM to
+ * the sibling `aarEvaluatorObservations.ts` — neither touches React, and their
+ * presence here made every edit of this modal a Fast Refresh full reload
+ * (`react/only-export-components`). They were also re-exported here at first,
+ * which re-triggers that same rule rather than silencing it, so
+ * `QualificationCertificateModal.tsx` and `CampaignRunner.tsx` now import
+ * from the sibling directly.
+ */
+import { baselineQualifier, buildEvaluatorObservations } from './aarEvaluatorObservations';
 
-  return observations;
-}
+/**
+ * W59 (NAN-2): the sibling `QualificationCertificateModal` fixed this class of defect for
+ * the certificate (W59/NAN-1) but this panel was missed, and it renders the same
+ * untrusted record fields side by side.
+ *
+ * Measured, not assumed: a record carrying `adcs: NaN` renders the literal string
+ * "NaN%" in the SUBSYSTEM INTEGRITY grid, and a `seniorBaselineComparison` with a
+ * non-finite `expertTimeSeconds` produced `width: NaN%` on the baseline bar — an invalid
+ * CSS length, so that bar silently rendered at ZERO width while its label read "NaNs".
+ * The latter is the worse of the two: an absent measurement was drawn as a complete,
+ * correctly-sized comparison, which is precisely the false precision this panel's
+ * W59 (ISS-14) work exists to remove.
+ *
+ * Non-finite readings are DROPPED and reported as "—" with an explicit "no reading"
+ * note, never clamped to a real-looking number and never averaged into one. A clamped
+ * integrity figure would be a measurement invented from an absent reading, printed on
+ * the artifact an operator debriefs on.
+ */
+const fmtSeconds = (value: number): string => (Number.isFinite(value) ? `${value}s` : '—');
+const fmtPct = (value: number): string => (Number.isFinite(value) ? `${value}%` : '—');
+
+/** Bar fill as a finite 0–100 percentage; a non-finite input renders an EMPTY track. */
+const barWidth = (value: number): string =>
+  Number.isFinite(value) ? `${Math.min(100, (value / BENCHMARK_DISPLAY_SCALE_SECONDS) * 100)}%` : '0%';
+
+/** True when any of the four integrity readings is unusable, so the panel can say so. */
+const hasUnreadableIntegrity = (p: AARRecord['subsystemIntegrityPcts'] | undefined): boolean =>
+  !p || Object.values(p).some((v) => !Number.isFinite(v));
 
 export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
   record,
@@ -90,6 +116,12 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            // W59 (A11Y-2): this was an icon-only <X> — measured `aria-label: null` on
+            // every one of this panel's four buttons, so a screen-reader user heard
+            // "button" four times with no way to tell Close from Re-run from
+            // Certificate. The sibling certificate modal in this folder already names
+            // its controls; this panel had not caught up.
+            aria-label="Close after-action review"
             className="text-slate-400 hover:text-slate-200 p-1.5 rounded transition"
           >
             <X className="w-5 h-5" />
@@ -134,42 +166,64 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
               <span>DECISION TIME BENCHMARK COMPARISON</span>
             </div>
 
+            {/* W59 (ISS-14): one basis statement for the whole block, so the two
+                baseline rows below cannot be read as measured figures even if a
+                caller renders them without their per-row suffix. The numbers are
+                the same planning estimates either way — only the labelling changed. */}
+            <p className="text-[10px] text-amber-300/90 leading-relaxed">
+              Baseline figures are {baselineQualifier(record.seniorBaselineComparison.basis).replace(/^\(|\)$/g, '')}.
+              They are the reference point this session's score was computed against, not a measured standard.
+            </p>
+
             <div className="space-y-2">
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
                   <span className="text-slate-400">Your Recovery Time</span>
-                  <span className="text-emerald-400 font-bold">{record.durationSeconds}s</span>
+                  <span className="text-emerald-400 font-bold">{fmtSeconds(record.durationSeconds)}</span>
                 </div>
                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-emerald-500 rounded-full"
-                    style={{ width: `${Math.min(100, (record.durationSeconds / 180) * 100)}%` }}
+                    style={{ width: barWidth(record.durationSeconds) }}
                   />
                 </div>
               </div>
 
+              {/* W59 (ISS-14): the label no longer invents an ISTRAC "standard"
+                  attribution, and carries the record's own basis qualifier. The
+                  baseline is a comparison point the score was computed against, not a
+                  published standard this project can cite. */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Senior Flight Controller Baseline (ISTRAC standard)</span>
-                  <span className="text-sky-400 font-bold">{record.seniorBaselineComparison.expertTimeSeconds}s</span>
+                  <span className="text-slate-400">
+                    Senior Flight Controller Baseline {baselineQualifier(record.seniorBaselineComparison.basis)}
+                  </span>
+                  <span className="text-sky-400 font-bold">{fmtSeconds(record.seniorBaselineComparison.expertTimeSeconds)}</span>
                 </div>
                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-sky-500 rounded-full"
-                    style={{ width: `${(record.seniorBaselineComparison.expertTimeSeconds / 180) * 100}%` }}
+                    style={{ width: barWidth(record.seniorBaselineComparison.expertTimeSeconds) }}
                   />
                 </div>
               </div>
 
+              {/* W59 (ISS-14): same qualifier — this is the SAME planning estimate as
+                  the row above, so it is labelled the same way. The old
+                  "(Un-rehearsed PDF training)" parenthetical attributed the average to
+                  a training-medium study no artifact in the repo supports; the basis
+                  marker that does have support is shown instead. */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Junior Operator Average (Un-rehearsed PDF training)</span>
-                  <span className="text-rose-400 font-bold">{record.seniorBaselineComparison.averageOperatorTimeSeconds}s</span>
+                  <span className="text-slate-400">
+                    Average Operator {baselineQualifier(record.seniorBaselineComparison.basis)}
+                  </span>
+                  <span className="text-rose-400 font-bold">{fmtSeconds(record.seniorBaselineComparison.averageOperatorTimeSeconds)}</span>
                 </div>
                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-rose-500 rounded-full"
-                    style={{ width: `${(record.seniorBaselineComparison.averageOperatorTimeSeconds / 180) * 100}%` }}
+                    style={{ width: barWidth(record.seniorBaselineComparison.averageOperatorTimeSeconds) }}
                   />
                 </div>
               </div>
@@ -180,22 +234,31 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
           {record.subsystemIntegrityPcts && (
             <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2">
               <span className="font-bold text-slate-300 block">POST-RECOVERY SUBSYSTEM INTEGRITY</span>
+              {/* W59 (NAN-2): stated explicitly rather than left implicit, so an operator
+                  reading the grid knows a "—" is an absent reading and not a subsystem
+                  that measured zero. */}
+              {hasUnreadableIntegrity(record.subsystemIntegrityPcts) && (
+                <p className="text-[10px] text-amber-300/90">
+                  At least one subsystem reported no usable reading this session; it is shown
+                  as "—" rather than as a number.
+                </p>
+              )}
               <div className="grid grid-cols-4 gap-2 text-center text-[10px]">
                 <div className="p-2 bg-slate-900 rounded border border-slate-800">
                   <span className="text-slate-400 block">ADCS</span>
-                  <span className="text-sm font-bold text-emerald-400">{record.subsystemIntegrityPcts.adcs}%</span>
+                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.adcs)}</span>
                 </div>
                 <div className="p-2 bg-slate-900 rounded border border-slate-800">
                   <span className="text-slate-400 block">EPS POWER</span>
-                  <span className="text-sm font-bold text-emerald-400">{record.subsystemIntegrityPcts.eps}%</span>
+                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.eps)}</span>
                 </div>
                 <div className="p-2 bg-slate-900 rounded border border-slate-800">
                   <span className="text-slate-400 block">THERMAL</span>
-                  <span className="text-sm font-bold text-emerald-400">{record.subsystemIntegrityPcts.thermal}%</span>
+                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.thermal)}</span>
                 </div>
                 <div className="p-2 bg-slate-900 rounded border border-slate-800">
                   <span className="text-slate-400 block">COMMS</span>
-                  <span className="text-sm font-bold text-emerald-400">{record.subsystemIntegrityPcts.comms}%</span>
+                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.comms)}</span>
                 </div>
               </div>
             </div>
@@ -222,7 +285,25 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
               if (onOpenCertificate) {
                 onOpenCertificate();
               } else {
-                alert('Session performance record encrypted and ready for certification.');
+                // W59 (A11Y-2): this fallback called the SYNCHRONOUS `alert()`. That
+                // blocks the main thread on an action taken right after a training run,
+                // and it is unreachable by keyboard and screen-reader users — while the
+                // sibling modal in this very folder (QualificationCertificateModal) had already
+                // moved to the non-blocking `showToast` for exactly this reason (M-4:
+                // "froze UI, inaccessible").
+                //
+                // HONESTY NOTE ON THE MESSAGE (the branch was read before it was edited): this
+                // branch does NOTHING but notify. No record is written, nothing is
+                // encrypted, no workflow is armed — `onOpenCertificate` is absent, so there is
+                // no certificate to open and no work that could be reported as done. The old
+                // string claimed "encrypted and ready for certification", describing a
+                // pipeline this fallback never ran. The replacement states what actually
+                // happened, so this is a false-success claim removed, not a failure reworded
+                // into a success.
+                showToast(
+                  'No qualification certificate is available for this session — the certificate viewer could not be opened.',
+                  'warning',
+                );
               }
             }}
             className="px-3 py-1.5 bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 rounded text-xs flex items-center space-x-1.5 border border-emerald-600/80 transition font-bold"

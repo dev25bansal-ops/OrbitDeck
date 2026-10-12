@@ -94,29 +94,104 @@ describe('D27: subscriber pattern (L-8 fix)', () => {
 });
 
 describe('D27: suppression ref-counting (ADV-01)', () => {
-  it('pushSuppression/popSuppression nest correctly', () => {
-    // Suppression is internal but affects playback; verify no throw
-    expect(() => {
-      audioManager.pushSuppression();
-      audioManager.pushSuppression();
-      audioManager.popSuppression();
-      audioManager.popSuppression();
-    }).not.toThrow();
+  // The suppression depth is a PRIVATE field with no getter, so a bare
+  // `expect(...).not.toThrow()` observed nothing: it stayed green for a build
+  // where push/pop were empty stubs. The only public surface that reads the
+  // depth is the playback gate (`if (this.isMuted || this.suppressed) return;`
+  // at the head of every play*), so every case below measures that gate.
+  //
+  // No AudioContext exists in jsdom, so `initContext()` leaves ctx null and
+  // play* would return at the `if (!this.ctx) return` line REGARDLESS of
+  // suppression. Installing a counting fake AudioContext makes the ctx non-null
+  // so the suppression gate is the ONLY thing standing between the test and
+  // audible nodes — which is what makes these assertions able to fail.
+  let created: number;
+  let startedOscillators: number;
+
+  beforeEach(() => {
+    created = 0;
+    startedOscillators = 0;
+    vi.stubGlobal('AudioContext', class {
+      state = 'running';
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn();
+      createOscillator = vi.fn(() => {
+        created += 1;
+        return {
+          type: 'sine',
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          start: vi.fn(() => { startedOscillators += 1; }),
+          stop: vi.fn(),
+        };
+      });
+      createGain = vi.fn(() => ({
+        gain: {
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }));
+    });
+    audioManager.setMuted(false);
   });
 
-  it('popSuppression below zero is clamped (no negative depth)', () => {
-    expect(() => {
-      audioManager.popSuppression();
-      audioManager.popSuppression();
-      audioManager.popSuppression();
-    }).not.toThrow();
+  afterEach(() => {
+    // Drain any depth this block left behind: the singleton outlives the file.
+    audioManager.popSuppression();
+    audioManager.popSuppression();
+    audioManager.popSuppression();
+    audioManager.popSuppression();
+    vi.unstubAllGlobals();
+  });
+
+  it('a cue plays when nothing is suppressing it', () => {
+    audioManager.playWarningBeep();
+    expect(startedOscillators, 'baseline: the gate must be OPEN with depth 0').toBe(1);
+  });
+
+  it('pushSuppression silences playback; popSuppression restores it', () => {
+    audioManager.pushSuppression();
+    audioManager.playWarningBeep();
+    expect(startedOscillators, 'a suppressed console must build no oscillator').toBe(0);
+
+    audioManager.popSuppression();
+    audioManager.playWarningBeep();
+    expect(startedOscillators, 'audio must resume once depth returns to 0').toBe(1);
+  });
+
+  it('ref-counts: ONE pop does not release a double push', () => {
+    audioManager.pushSuppression();
+    audioManager.pushSuppression();
+    audioManager.popSuppression(); // depth 1 — still suppressed
+    audioManager.playWarningBeep();
+    expect(startedOscillators, 'nested suppression survives a single release').toBe(0);
+
+    audioManager.popSuppression(); // depth 0 — released
+    audioManager.playWarningBeep();
+    expect(startedOscillators).toBe(1);
+  });
+
+  it('popSuppression below zero is clamped at 0 — an over-pop does not bank credit', () => {
+    audioManager.popSuppression();
+    audioManager.popSuppression();
+    audioManager.playWarningBeep();
+    expect(startedOscillators, 'depth never goes negative, so audio is NOT suppressed').toBe(1);
+
+    // The clamp is what makes this observable. If the depth could go negative,
+    // a single push after two pops would land back on 0 and leave audio OPEN —
+    // which is exactly the state this assertion rejects. So the play that
+    // follows MUST be silent, proving the two pops did not bank credit.
+    audioManager.pushSuppression();
+    audioManager.playWarningBeep();
+    expect(startedOscillators, 'one push after over-popping must leave depth > 0, so the cue is silent').toBe(1);
   });
 
   it('suppression does not affect mute state', () => {
-    audioManager.setMuted(false);
     audioManager.pushSuppression();
     expect(audioManager.getIsMuted()).toBe(false);
-    audioManager.popSuppression();
+    expect(() => audioManager.popSuppression()).not.toThrow();
   });
 });
 

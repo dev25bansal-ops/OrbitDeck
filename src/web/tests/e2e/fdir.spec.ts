@@ -68,15 +68,19 @@ test('RW-2 bearing → recover via spare (ADCS-RW-001); instructor inject → al
     // re-renders at 10 Hz and Playwright's internal retry lands on the NEXT
     // step's button, which is still forward progress). Everything else is
     // rethrown here, at the step that actually broke.
-    await actionButton.click({ timeout: 5000 }).catch((err: unknown) => {
+    await actionButton.click({ timeout: 5000 }).catch(async (err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       const detachedMidClick = /detached|not attached|element was detached/i.test(message);
-      if (!detachedMidClick) {
-        throw new Error(
-          `FDIR recovery step ${step} click failed and was not a detach: ${message} — ` +
-            'the checklist is stuck; the walk must fail here rather than swallow the step.',
-        );
-      }
+      if (detachedMidClick) return;
+      // Step 4 (verify) auto-completes once ADCS health returns to nominal: the
+      // scenario finishes, the AAR opens and the action button is removed. If that
+      // lands between the isVisible() branch above and this click, the button is
+      // legitimately gone — the AAR being open is success, not a stuck checklist.
+      if (await aarModal.isVisible()) return;
+      throw new Error(
+        `FDIR recovery step ${step} click failed and was not a detach: ${message} — ` +
+          'the checklist is stuck; the walk must fail here rather than swallow the step.',
+      );
     });
   }
 

@@ -98,17 +98,46 @@ export function useTwinSlice<T>(
   getSlice: (snap: TwinSnapshot) => T,
   signature: (slice: T, snap: TwinSnapshot) => string,
 ): T {
-  // N4 (audit A08): keep the LATEST caller closures in refs. The cache
-  // refresh below runs OUTSIDE render (subscribe time + listener flush) and
-  // must see the closures of the newest committed render; the old empty-dep
+  // N4 (audit A08): keep the LATEST caller closures available OUTSIDE render.
+  // The cache refresh below runs at subscribe time + listener flush and must
+  // see the closures of the newest committed render; the old empty-dep
   // useCallback froze the FIRST render's getSlice/signature — a footgun the
   // moment a caller passes a closure reading props/state. Re-renders are
   // still driven solely by signature changes via the store subscription;
   // [] deps are genuinely complete: the refs never change identity.
-  const getSliceRef = useRef(getSlice);
-  const signatureRef = useRef(signature);
-  getSliceRef.current = getSlice;
-  signatureRef.current = signature;
+  //
+  // W59: `getSliceRef.current = getSlice` used to run DURING RENDER. The only
+  // defect was the write window — a render that is thrown away
+  // (StrictMode double-render, a concurrent render that gets preempted)
+  // still mutated the ref, so the commit could pick up a selector from a
+  // render that never shipped. The write moves to a passive effect, which is
+  // React's OWN sanctioned timing for "the values the last committed render
+  // saw". `subscribe` is itself called from an effect (inside
+  // useSyncExternalStore), so effect order guarantees this lands before the
+  // subscription body ever runs `refresh()`.
+  //
+  // REJECTED: `useEffectEvent` (React 19.2, and the idiomatic API for exactly
+  // this pattern). The subscribe body is a `useCallback` inside this hook,
+  // not an effect, so `react-hooks/rules-of-hooks` rejects the call — turning
+  // one cosmetic warning into a lint ERROR. A lint error that forbids the
+  // correct API is a worse trade than a suppression with a reason.
+  //
+  // `extract` is the single point where a snapshot becomes a cache entry, so
+  // the selector runs exactly ONCE per snapshot (factory selectors allocate;
+  // a double call would waste an object and could straddle two snapshots).
+  // Seeded with a correct implementation (it IS this render's closures) so the
+  // ref is never empty — the first assignment lands in the passive effect, and
+  // the subscribe-time refresh below cannot run before it.
+  const extractRef = useRef<(snap: TwinSnapshot) => SliceCache<T>>((snap) => {
+    const value = getSlice(snap);
+    return { value, sig: signature(value, snap) };
+  });
+  useEffect(() => {
+    extractRef.current = (snap: TwinSnapshot): SliceCache<T> => {
+      const value = getSlice(snap);
+      return { value, sig: signature(value, snap) };
+    };
+  });
   // NEW-TSH-1 (audit 2026-10-31): `getSnapshot` used to mutate `cacheRef`
   // DURING render — impure, and React may call it any number of times per
   // render plus in post-commit staleness checks. The signature cache itself
@@ -133,10 +162,14 @@ export function useTwinSlice<T>(
   const cacheRef = useRef<SliceCache<T>>(seed);
   const subscribe = useCallback((notify: () => void) => {
     const refresh = () => {
-      const snap = twinStore.getSnapshot();
-      const value = getSliceRef.current(snap);
-      const sig = signatureRef.current(value, snap);
-      if (sig !== cacheRef.current.sig) cacheRef.current = { value, sig };
+      // W59: read through the ref (populated by the passive effect above).
+      // Safe on BOTH call paths: the eager refresh below runs from the
+      // subscription, which `useSyncExternalStore` sets up INSIDE an effect —
+      // so this hook's own (earlier) effect has already assigned it. The
+      // listener flush runs strictly after a commit, which by definition has
+      // already run this effect.
+      const next = extractRef.current(twinStore.getSnapshot());
+      if (next.sig !== cacheRef.current.sig) cacheRef.current = next;
     };
     refresh();
     // F2: frame-coalesced snapshot channel (see F2 block above) — the
@@ -350,7 +383,37 @@ const readScenarioSurface = (): TwinScenarioSurface => ({
   scenarioRunId: twinStore.getScenarioRunId(),
 });
 const scenarioSurfaceSig = (v: TwinScenarioSurface): string =>
-  `${v.scenarioList.length}|${v.activeScenario.id}|${v.scenarioRunId}`;
+  // W59: this keyed ONLY on `list.length | activeScenario.id | runId`. Every
+  // field below is one an operator READS off the scenario surface, and each was
+  // invisible to the cache:
+  //
+  //   - the scenario LIST's identity. `refreshScenarioPacks` dedupes by id, so
+  //     re-publishing an edited pack REPLACES the object under the same id:
+  //     same length, same ids, different title/steps/criteria/faultType. The
+  //     signature was byte-identical, the cache kept the OLD list, and the
+  //     instructor's edit never reached the picker. (This is the sibling of the
+  //     `activeScenario` stale-reference fix in twinStore.setScenarioList — the
+  //     store now re-points the active scenario, and this makes the LIST it
+  //     replaces observable.)
+  //   - `activeScenario.title`, which the console header and the AAR/certificate
+  //     surfaces render next to the id.
+  //   - `steps.length` / `successCriteria.length`, the two counts an
+  //     incomplete-run score and the criteria-free `not-assessed` verdict are
+  //     derived from on the AAR path.
+  //   - `faultType`, the authored fault an edited pack can change — which is
+  //     exactly what `resolveScenarioFault` injects on the next run.
+  //
+  // The fingerprint is cheap (list lengths + one pass over the entries an
+  // operator can see) and the scenario channel is user-event driven, NOT the
+  // 10 Hz snapshot channel, so it runs on mutations only.
+  v.scenarioList
+    .map(
+      (s) =>
+        `${s.id}:${s.title}:${s.steps.length}:${s.successCriteria.length}:${s.faultType ?? ''}`,
+    )
+    .join('|') +
+  `|${v.activeScenario.id}:${v.activeScenario.title}:${v.activeScenario.steps.length}:${v.activeScenario.successCriteria.length}:${v.activeScenario.faultType ?? ''}` +
+  `|${v.scenarioRunId}`;
 
 export function useTwinScenario(): TwinScenarioSurface {
   const [seed] = useState((): SliceCache<TwinScenarioSurface> => {

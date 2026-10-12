@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { SatelliteState } from '../../types/satellite';
 import { liveTelemetryService, LiveStreamData, FleetTle, EsaAdbCatalog, probeDatasetPresence, DatasetPresence } from '../../services/liveTelemetryService';
 import {
   Database, CheckCircle2,
-  Globe, Satellite, SunMedium, X, Activity, Wind, Radio, HardDriveDownload
+  Satellite, SunMedium, X, Activity, Wind, Radio, HardDriveDownload
 } from 'lucide-react';
 
 interface EsaFrame {
@@ -46,6 +45,93 @@ interface RealDataStreamingModalProps {
  */
 const OPSSAT_NO_ROWS_CHANNEL = 'NODATA';
 const OPSSAT_REQUEST_FAILED_CHANNEL = 'ERROR';
+
+/**
+ * W59: the OPS-SAT poll was started from a bare `setInterval(async () => …, 500)`
+ * with NO in-flight guard, and `getNextEsaTelemetryFrame()` awaits real network
+ * I/O (`AbortSignal.timeout(8_000)`, liveTelemetryService.ts:36/:385/:431).
+ *
+ * WHY THAT IS A LEAK, NOT A NIT. A 500 ms interval against an 8 s timeout
+ * admits up to 16 overlapping requests. Each of them runs
+ * `opssatFrameIndex++` (liveTelemetryService.ts:399) AFTER its own await, so on
+ * a cold cache the operator sees frames 1, 3, 5, 7 … and the corpus is walked
+ * at ~4x the authored cadence; worse, each concurrent response independently
+ * trips the cycle-end `refreshOpssatCache()` (`:401-403`), stacking up to 16
+ * overlapping page fetches on the cache refresh. The service's own in-flight
+ * guard (`opssatRefreshInFlight`, `:428`) dedupes the REFRESH but NOT the frame
+ * poll — the cursor advance at `:399` is still raced.
+ *
+ * FIX: self-scheduling `setTimeout` gated on an in-flight flag. The next tick is
+ * only armed once the previous one has settled, so exactly one request is ever
+ * outstanding and the 500 ms period is measured from completion rather than
+ * stacked. Same shape as the `adbInterval` fix below.
+ */
+const OPSSAT_POLL_MS = 500;
+const ESA_ADB_POLL_MS = 700;
+const STREAM_POLL_MS = 30000;
+
+/**
+ * W59: the header badge used to read "Live External Ingest Active" on the strength of
+ * `liveStreams` being non-null ALONE. `loadStreams()` (below) leaves the previous value in
+ * place whenever a poll answers null — it calls `setStreamError(...)` and nothing else — and
+ * the module's own comment (see the K4-16 header) records that `fetchLiveStreams` collapses
+ * EVERY failure into null. So after the backend died, the badge stayed green forever: an
+ * operator watching a frozen NOAA/CelesTrak cache was told "Live External Ingest Active".
+ *
+ * That is the same class of defect as W59/ISS-04 in SpaceWeatherHUDModal, which already
+ * distinguishes live / stale / datasets-missing / connecting. Here the component's own
+ * signal is `streamError`, so that is what the badge must consult: `liveStreams && !streamError`
+ * is the only combination this file can actually claim.
+ *
+ * SECOND HALF OF THE SAME DEFECT, found while writing the spec. The pre-fix badge had a
+ * THREE-arm ternary — live / `isLoading` / "Backend Stream Unavailable" — and `isLoading` is
+ * cleared by the CORPUS-METADATA request, not by the stream poll. So in the window where
+ * corpus metadata had resolved but the first `Promise.all` stream poll was still outstanding,
+ * the badge fell through to the red "Backend Stream Unavailable" arm: it declared a dead
+ * backend while the request was demonstrably still in flight. A pending request and a failed
+ * one are different facts and the badge has to be able to say so.
+ *
+ * `streamPollSettled` is the missing signal — it is set on the FIRST completion of `loadStreams`
+ * (payload or not), which is the only moment the component actually knows anything about the
+ * stream poll. Four honest states fall out of it plus the two existing signals.
+ */
+function liveHeaderBadge(
+  liveStreams: LiveStreamData | null,
+  streamError: string | null,
+  streamPollSettled: boolean,
+): { text: string; tone: string; title: string } {
+  if (!streamPollSettled) {
+    return {
+      text: 'Connecting to Backend…',
+      tone: 'bg-amber-50 text-amber-800 border-amber-300',
+      title: 'Waiting for the first live-stream poll to return.',
+    };
+  }
+  if (liveStreams && !streamError) {
+    return {
+      text: 'Live External Ingest Active',
+      tone: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+      title: 'NOAA SWPC / CelesTrak streams are updating on the 30 s poll.',
+    };
+  }
+  if (liveStreams) {
+    // Non-null payload AND a live stream error: the last good sample is still on
+    // screen but is no longer updating. Say so rather than showing stale data green.
+    return {
+      text: 'Ingest Stale — last poll failed',
+      tone: 'bg-amber-50 text-amber-800 border-amber-300',
+      title: 'The values below are the LAST successful poll and are no longer updating.',
+    };
+  }
+  return {
+    text: 'Backend Stream Unavailable',
+    tone: 'bg-rose-50 text-rose-800 border-rose-300',
+    title: 'The live-stream poll completed and returned no payload.',
+  };
+}
+
+/** W59: label the close control — a bare <X/> icon exposes no accessible name. */
+const CLOSE_LABEL = 'Close real-time telemetry feeds';
 
 type EsaIngestState = 'awaiting-first-frame' | 'no-rows' | 'request-failed' | 'frame-received';
 
@@ -102,6 +188,11 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const [esaAdbFrame, setEsaAdbFrame] = useState<{ channel: string; timestamp: string; value: number } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // W59: has the FIRST live-stream poll completed (payload or not)? Distinct from
+  // `isLoading`, which tracks the corpus-metadata request. Without it the header
+  // badge cannot tell "poll still in flight" from "poll came back empty" and had to
+  // guess — see the liveHeaderBadge doc comment.
+  const [streamPollSettled, setStreamPollSettled] = useState(false);
   // K4-47: feed faults kept per source, never cleared, always rendered — an error that no poll
   // cycle can overwrite and that no render path ignores.
   const [feedDiagnostics, setFeedDiagnostics] = useState<string[]>([]);
@@ -109,24 +200,36 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const [presence, setPresence] = useState<DatasetPresence | null>(null);
 
   useEffect(() => {
+    let mounted = true;
     // K4-47: `probeDatasetPresence()` resolves `probed:false` instead of rejecting
     // (liveTelemetryService.ts:700-702), so this chain has no reachable rejection today.
     // The handler is still required: it is what keeps the chain honest if the reader ever
     // starts propagating, and it replaces "nothing happens" with a visible fault.
     probeDatasetPresence()
-      .then(setPresence)
+      .then(result => {
+        if (mounted) setPresence(result);
+      })
       .catch((cause: unknown) => {
+        if (!mounted) return;
         setFeedDiagnostics(prev => appendUniqueDiagnostic(prev, formatFeedFailure('Dataset presence probe', cause)));
       });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
+    // W59: `mounted` gates every state write below, including diagnostic paths
+    // reached from a rejected request after the modal has already closed.
+    let mounted = true;
     const recordFault = (source: string) => (cause: unknown) => {
+      if (!mounted) return;
       setFeedDiagnostics(prev => appendUniqueDiagnostic(prev, formatFeedFailure(source, cause)));
     };
 
     // Load dataset metadata on mount. Do not replace missing backend data with hardcoded "verified" figures.
     liveTelemetryService.getCorpusMetadata().then(meta => {
+      if (!mounted) return;
       if (meta.esa?.available) {
         setDatasetSummary({ opssat: meta.esa as DatasetSummary['opssat'] });
       }
@@ -135,12 +238,14 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
       }
       setIsLoading(false);
     }).catch(() => {
+      if (!mounted) return;
       setStreamError('Unable to reach the telemetry backend. Start the OrbitDeck session service on port 4000.');
       setIsLoading(false);
     });
 
     // Load ESA-ADB catalog (76 channels of Mission-1 telemetry)
     liveTelemetryService.fetchEsaAdbCatalog().then(cat => {
+      if (!mounted) return;
       if (cat) {
         setEsaAdbCatalog(cat);
         return;
@@ -158,6 +263,11 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
         liveTelemetryService.fetchLiveStreams(),
         liveTelemetryService.fetchFleetTles(),
       ]);
+      if (!mounted) return;
+      // W59: the poll HAS answered — that is the fact the header badge needs, and it
+      // is true whether the payload was null or not. Recorded before the branch below
+      // so a null payload still counts as "settled" rather than "still connecting".
+      setStreamPollSettled(true);
       if (streams) {
         setLiveStreams(streams);
         setStreamError(null);
@@ -169,41 +279,77 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
     // K4-47 fourth site: `loadStreams()` was fire-and-forget from both the mount call and
     // setInterval, so anything thrown inside the poll body died with the discarded promise.
     const runStreamPoll = () => {
-      loadStreams().catch(recordFault('Live stream poll'));
+      loadStreams()
+        .catch(recordFault('Live stream poll'))
+        .finally(() => {
+          // W59: a REJECTED poll has also answered. Without this the badge would sit
+          // on "Connecting to Backend…" forever after a throwing endpoint — the exact
+          // silent-hang shape K4-47 was raised to remove. Recorded in `.finally` so
+          // it covers the payload-null path AND the throw path with one statement.
+          if (mounted) setStreamPollSettled(true);
+        });
     };
     runStreamPoll();
-    const streamInterval = setInterval(runStreamPoll, 30000);
+    const streamInterval = setInterval(runStreamPoll, STREAM_POLL_MS);
 
-    // Stream real OPS-SAT frames from backend API at 2 Hz
-    const interval = setInterval(async () => {
-      try {
-        const frame = await liveTelemetryService.getNextEsaTelemetryFrame();
-        setEsaFeed(frame);
-        // K4-16: NODATA/ERROR sentinels are not frames. Counting them made
-        // "Frames received" climb forever on a dead feed.
-        if (esaIngestState(frame) === 'frame-received') setEsaFrameCount(c => c + 1);
-      } catch (cause) {
-        // Unreachable under today's contract (the reader hands back an ERROR sentinel rather
-        // than rejecting), but `catch { /* silent */ }` is exactly where the next swallowed
-        // feed failure would hide.
-        recordFault('OPS-SAT frame poll')(cause);
-      }
-    }, 500);
+    // Stream real OPS-SAT frames from backend API at 2 Hz.
+    // W59: self-scheduling timeout INSTEAD of setInterval (rationale at OPSSAT_POLL_MS).
+    //
+    // NOTE there is no separate in-flight boolean here: arming the successor from the
+    // promise's own `.finally()` is what serialises the loop. While the reader is
+    // pending no timer exists, so a tick cannot fire on top of it. A flag would have
+    // been write-only state — removing it and re-running the overlap spec confirmed
+    // the specs fail on the setInterval shape and pass without the flag.
+    let opssatTimer: ReturnType<typeof setTimeout> | undefined;
+    const pollOpssat = () => {
+      opssatTimer = setTimeout(() => {
+        if (!mounted) return;
+        liveTelemetryService.getNextEsaTelemetryFrame()
+          .then(frame => {
+            if (mounted) {
+              setEsaFeed(frame);
+              // K4-16: NODATA/ERROR sentinels are not frames. Counting them made
+              // "Frames received" climb forever on a dead feed.
+              if (esaIngestState(frame) === 'frame-received') setEsaFrameCount(c => c + 1);
+            }
+          })
+          .catch(cause => {
+            // Unreachable under today's contract (the reader hands back an ERROR sentinel rather
+            // than rejecting), but a dropped promise is exactly where the next swallowed
+            // feed failure would hide.
+            recordFault('OPS-SAT frame poll')(cause);
+          })
+          .finally(() => {
+            if (mounted) pollOpssat();
+          });
+      }, OPSSAT_POLL_MS);
+    };
+    pollOpssat();
 
-    // Stream ESA-ADB Mission-1 frames (76 channels) alongside OPSSAT
-    const adbInterval = setInterval(async () => {
-      try {
-        const frame = await liveTelemetryService.getNextEsaAdbFrame();
-        if (frame) setEsaAdbFrame(frame);
-      } catch (cause) {
-        recordFault('ESA-ADB frame poll')(cause);
-      }
-    }, 700);
+    // Stream ESA-ADB Mission-1 frames (76 channels) alongside OPSSAT — same shape.
+    let adbTimer: ReturnType<typeof setTimeout> | undefined;
+    const pollAdb = () => {
+      adbTimer = setTimeout(() => {
+        if (!mounted) return;
+        liveTelemetryService.getNextEsaAdbFrame()
+          .then(frame => {
+            if (mounted && frame) setEsaAdbFrame(frame);
+          })
+          .catch(cause => {
+            recordFault('ESA-ADB frame poll')(cause);
+          })
+          .finally(() => {
+            if (mounted) pollAdb();
+          });
+      }, ESA_ADB_POLL_MS);
+    };
+    pollAdb();
 
     return () => {
-      clearInterval(interval);
+      mounted = false;
+      clearTimeout(opssatTimer);
+      clearTimeout(adbTimer);
       clearInterval(streamInterval);
-      clearInterval(adbInterval);
     };
   }, []);
 
@@ -215,6 +361,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const esaChannelStateLabel = esaIngest === 'awaiting-first-frame'
     ? (isLoading ? 'Connecting...' : 'No frame received yet')
     : '—';
+  const liveHeader = liveHeaderBadge(liveStreams, streamError, streamPollSettled);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
@@ -230,10 +377,13 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                 <h2 className="text-sm font-bold text-slate-900">
                   REAL-TIME TELEMETRY FEEDS & PUBLIC ON-ORBIT DATA ASSETS
                 </h2>
-                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
-                  liveStreams ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : isLoading ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-rose-50 text-rose-800 border-rose-300'
-                }`}>
-                  {liveStreams ? 'Live External Ingest Active' : isLoading ? 'Connecting to Backend…' : 'Backend Stream Unavailable'}
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                    liveHeader.tone
+                  }`}
+                  title={liveHeader.title}
+                >
+                  {liveHeader.text}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
@@ -244,6 +394,8 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
 
           <button
             onClick={onClose}
+            aria-label={CLOSE_LABEL}
+            title={CLOSE_LABEL}
             className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
           >
             <X className="w-5 h-5" />
@@ -333,10 +485,10 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                 <span className={`w-2 h-2 rounded-full ${telemanomSummary ? 'bg-emerald-500 animate-pulse' : presence?.probed ? 'bg-slate-300' : 'bg-amber-500'}`} />
               </div>
               <div className="text-[10px] text-slate-600">
-                Channels: <strong className="text-slate-900">{telemanomSummary?.totalChannels || (presence?.probed ? '— (not installed)' : '—')}</strong>
+                Channels: <strong className="text-slate-900">{telemanomSummary?.totalChannels ?? (presence?.probed ? '— (not installed)' : '—')}</strong>
               </div>
               <div className="text-[10px] text-slate-600">
-                Anomaly sequences: <strong className="text-rose-700">{telemanomSummary?.totalAnomalySequences || '—'}</strong>
+                Anomaly sequences: <strong className="text-rose-700">{telemanomSummary?.totalAnomalySequences ?? '—'}</strong>
               </div>
             </div>
 
@@ -457,7 +609,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
               <div>[ESA-INGEST-STREAM] Transducer: Channel {esaChannelLabel} | Engineering Value: {liveFrame ? liveFrame.value.toFixed(6) : '—'}</div>
               <div>[ESA-INGEST-STREAM] Anomaly Label: {liveFrame ? (liveFrame.isAnomaly ? 'ANOMALOUS (1)' : 'Nominal (0)') : '—'}</div>
               {datasetSummary?.opssat && (
-                <div>[ESA-INGEST-STREAM] Dataset: {datasetSummary.opssat.totalRows?.toLocaleString() || '?'} total rows | License: {datasetSummary.opssat.license || 'CC-BY-4.0'}</div>
+                <div>[ESA-INGEST-STREAM] Dataset: {datasetSummary.opssat.totalRows?.toLocaleString() ?? '?'} total rows | License: {datasetSummary.opssat.license || 'CC-BY-4.0'}</div>
               )}
               {/* K4-16: was the unconditional "Frame Verified · Backend Stream Active ·
                   Calibrated Physical Units". Gated on the sentinel channel, because a NODATA or
@@ -546,7 +698,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                 <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm space-y-2">
                   <span className="font-bold text-indigo-800 block text-xs">NASA Telemanom Detail</span>
                   <div className="text-[10px] text-slate-600 space-y-1">
-                    <div>Spacecraft: <strong className="text-slate-900">{telemanomSummary.spacecrafts?.join(', ') || 'SMAP, MSL'}</strong></div>
+                    <div>Spacecraft: <strong className="text-slate-900">{telemanomSummary.spacecrafts?.length ? telemanomSummary.spacecrafts.join(', ') : '— (none reported)'}</strong></div>
                     <div>Channels: <strong className="text-slate-900">{telemanomSummary.totalChannels}</strong></div>
                     <div>Anomaly sequences: <strong className="text-rose-700">{telemanomSummary.totalAnomalySequences}</strong></div>
                     <div>License: <strong className="text-emerald-700">Apache-2.0 (Caltech/JPL)</strong></div>
@@ -559,7 +711,16 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
 
         {/* Footer */}
         <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
-          <span>Compliant with Creative Commons Attribution 4.0 (CC-BY-4.0) Open Data Mandate</span>
+          {/* W59: was "Compliant with Creative Commons Attribution 4.0 (CC-BY-4.0) Open Data
+              Mandate". No artifact in this repo establishes compliance with any open-data
+              mandate, and the licences displayed immediately above are per-dataset fields
+              echoed from the backend (they default to a hardcoded 'CC-BY-4.0' when the feed
+              omits them, at the OPS-SAT detail card and the dataset-summary line) — so the
+              footer asserted a blanket claim over values the code itself is willing to invent.
+              Same disposition K4-14 applied to the rulebook badge: state the provenance the
+              repo can support instead. The right-hand span's "No Synthetic Interpolation" IS
+              supported and is kept. */}
+          <span>Dataset licences as reported by the source feeds · see each dataset card for terms</span>
           <div className="flex items-center space-x-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             <span className="text-slate-800 font-bold">Live Agency Feeds · No Synthetic Interpolation</span>

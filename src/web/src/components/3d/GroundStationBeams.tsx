@@ -5,7 +5,7 @@
  * longitudeDeg) is inside a station's horizon footprint, this layer draws an
  * additive, opacity-pulsing dashed line from the station to the satellite.
  * The footprint test is the pure horizon geometry of
- * GroundStationCones.horizonCentralAngleRad (imported — no second copy of the
+ * groundStationConeGeometry.horizonCentralAngleRad (imported — no second copy of the
  * horizon law), evaluated at the twin's current altitude.
  *
  * MOUNT CONTRACT (for the wiring agent):
@@ -13,7 +13,7 @@
  *    EARTH_GROUP_POSITION whose quaternion RealisticSpaceEnvironment syncs to
  *    the live Earth orientation every frame (viewer's `earthSpinRef` group).
  *    Station anchors and the sub-satellite point are computed in that
- *    earth-local skin frame via GroundStationCones.latLonToSceneVec3 (the
+ *    earth-local skin frame via groundStationConeGeometry.latLonToSceneVec3 (the
  *    folder's single lat/lon → scene conversion site).
  *  - Props:
  *      stateRef             the live store ref from useTwinStateRef() — the
@@ -36,7 +36,10 @@
  *    station, created once in useMemo and mutated imperatively in useFrame;
  *    no setState, no per-echo mounts. Geometry/material disposed on
  *    unmount/rebuild (same pattern as GroundStationCones).
- *  - Per frame: one texUnitVector call, 15 clamped dot products, one acos.
+ *  - Per frame: one texUnitVector call per station, one clamped dot product per
+ *    station, and one acos total (`horizonCentralAngleRad`, once — the per-station
+ *    footprint test compares the clamped dot against cos(psi) instead of acos'ing).
+ *    See groundStationFootprint.ts.
  *  - Zero new npm dependencies.
  */
 import React, { useEffect, useMemo, useRef } from 'react';
@@ -47,7 +50,12 @@ import {
   DEFAULT_CONE_ALTITUDE_KM,
   horizonCentralAngleRad,
   latLonToSceneVec3,
-} from './GroundStationCones';
+} from './groundStationConeGeometry';
+// W59: the pure footprint-inclusion predicate moved to a sibling `.ts` module so this
+// component module exports only components — Fast Refresh (`react/only-export-components`)
+// cannot hot-reload a file that mixes the two. It still uses the SAME imported horizon
+// law as the cones; there is deliberately no second copy in this folder.
+import { isSubPointInStationFootprint } from './groundStationFootprint';
 import { SCENE_EARTH_RADIUS, COLOR_SKY_BLUE, COLOR_NAVY_INDIGO } from './tuning';
 import { texUnitVector } from '../../utils/sunGeometry';
 import type { ResolvedQuality } from './qualityTiers';
@@ -71,27 +79,17 @@ const DSN_BEAM_COLOR = COLOR_NAVY_INDIGO; // deep-space sites (indigo, as the co
 const OTHER_BEAM_COLOR = COLOR_SKY_BLUE; // other sites (sky blue, as the cones)
 
 /**
- * Pure footprint-inclusion predicate (exported for the unit-test surface).
- * `stationUnit` is a unit vector on the globe (texUnitVector of the station's
+ * Pure footprint-inclusion predicate.
+ *
+ * W59: the implementation moved verbatim to ./groundStationFootprint (a sibling `.ts`
+ * module) and is imported above, so this component module exports only components —
+ * Fast Refresh (`react/only-export-components`) cannot hot-reload a file that mixes the
+ * two. `stationUnit` is a unit vector on the globe (texUnitVector of the station's
  * lat/lon); returns true when the sub-satellite point (lat/lon) lies within
  * the station's horizon footprint of central angle `footprintCentralAngleRad`.
  * psi ≤ π/2 by the horizon law and cos is decreasing on [0, π], so inclusion
  * is cos(angle) ≥ cos(psi) — no acos needed in the hot path.
  */
-export function isSubPointInStationFootprint(
-  stationUnit: readonly [number, number, number],
-  subLatDeg: number,
-  subLonDeg: number,
-  footprintCentralAngleRad: number,
-): boolean {
-  const [x, y, z] = texUnitVector(subLatDeg, subLonDeg);
-  const dot = THREE.MathUtils.clamp(
-    stationUnit[0] * x + stationUnit[1] * y + stationUnit[2] * z,
-    -1,
-    1,
-  );
-  return dot >= Math.cos(footprintCentralAngleRad);
-}
 
 export interface GroundStationBeamsProps {
   /** Live twin store ref (useTwinStateRef) — read per frame, never rendered. */
@@ -168,6 +166,28 @@ export const GroundStationBeams: React.FC<GroundStationBeamsProps> = ({
   // Per-instance scratch vector (no module-global mutable state — D-35 rule).
   const scratchSat = useRef(new THREE.Vector3()).current;
 
+  // W59: `react(immutability)` flags this callback because `beams` came out of
+  // `useMemo` and the loop mutates the objects it holds. SUPPRESSED WITH
+  // REASON — it is a false positive on the R3F imperative idiom, and the
+  // rule's suggested fix would break the layer.
+  //
+  // Why it is safe: `beams` is a `useMemo` over `[tier0]` — a fresh pool of
+  // per-station THREE.Line objects per tier flip, built once and then only
+  // animated. Nothing renders FROM the pool's contents except
+  // `<primitive object={b.line} />`, whose identity is the memo's identity,
+  // so React never re-reads a mutated field. The writes below ARE the
+  // intended work: they patch the pooled line's endpoint from the rig's live
+  // world position and drive the opacity pulse the layer exists to draw.
+  // Routing that through `setState` would re-render React at the render frame
+  // rate to animate two numbers, and — worse — would make the layer depend on
+  // React's commit cadence, which is exactly what the R3F useFrame contract
+  // exists to avoid. The file header's performance contract ("no setState, no
+  // per-frame React renders") depends on it.
+  //
+  // `beams` is ALSO the dep of the disposal effect above, so the pool is
+  // released exactly once when it is replaced or unmounted — a per-frame copy
+  // of this list would break that too.
+  // oxlint-disable-next-line react/immutability
   useFrame(({ clock }) => {
     const g = groupRef.current;
     if (!g || !beams) return;
@@ -187,11 +207,12 @@ export const GroundStationBeams: React.FC<GroundStationBeamsProps> = ({
       Number.isFinite(s.latitudeDeg) && Number.isFinite(s.longitudeDeg);
     const t = clock.elapsedTime;
 
-    for (const b of beams) {
+        for (const b of beams) {
       const inFootprint =
         haveSub &&
         satWorld !== null &&
         isSubPointInStationFootprint(b.stationUnit, s.latitudeDeg, s.longitudeDeg, psi);
+      // oxlint-disable-next-line react/immutability
       b.line.visible = inFootprint;
       if (!inFootprint) {
         b.material.opacity = 0;

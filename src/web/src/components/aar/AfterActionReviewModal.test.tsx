@@ -1,0 +1,337 @@
+/**
+ * W59 — first component suite for `AfterActionReviewModal.tsx`.
+ *
+ * This modal had NO test anywhere in the repo, so at 20 % statements it was the least-
+ * covered component under `components/` — and it is the panel an operator reads IMMEDIATELY
+ * after a training run, carrying the debrief's two honesty contracts. Its sibling in this
+ * folder (`QualificationCertificateModal`) is at 97 % and pins the same two concerns from
+ * the other side; this file is where the DEBRIEF side of each is pinned, because the two
+ * modals render the same `AARRecord` fields and had drifted apart on both.
+ *
+ * What is pinned, and why each is a fact rather than smoke:
+ *
+ *   1. THE BASELINE IS STILL QUALIFIED (W59/ISS-14). `DEFAULT_AAR_BASELINE` (95 s expert /
+ *      165 s average) is a SELF-REPORTED PLANNING ESTIMATE with `basis: 'planning_estimate'`.
+ *      The regression this guards is specific and real: an earlier revision rendered
+ *      "Senior Flight Controller Baseline (ISTRAC standard)" — an institutional attribution
+ *      that no artifact in the repo supports. The certificate suite pins the absence of a
+ *      standards body on the CERTIFICATE; this file pins it on the DEBRIEF, and pins the
+ *      qualifier's presence, because that is where an operator forms their impression of
+ *      what the 95 s figure means.
+ *
+ *   2. NO UNREADABLE READING IS RENDERED AS A NUMBER (W59/NAN-2). The sibling modal fixed
+ *      this class of defect for the certificate (W59/NAN-1); this panel renders the same
+ *      untrusted fields side by side and had been missed. Measured before the fix: a record
+ *      carrying `adcs: NaN` rendered the literal string "NaN%" in the integrity grid, and a
+ *      non-finite `expertTimeSeconds` produced `width: NaN%` — an invalid CSS length, so the
+ *      bar silently rendered at ZERO width while its LABEL still read "NaNs". That second
+ *      one is the worse defect: an absent measurement drawn as a complete, correctly-proportioned
+ *      comparison, which is exactly the false precision ISS-14 exists to remove.
+ *
+ *   3. EVERY CONTROL IS NAMED AND REACHABLE (W59/A11Y-2). Measured before the fix: all four
+ *      buttons — including the icon-only close — had `aria-label: null`, so a screen-reader
+ *      user heard "button" four times with no way to tell Close from Re-run from Certificate.
+ *
+ * House rules: ZERO jest-dom matchers (see AlarmHistoryModal.test.tsx); complete `AARRecord`
+ * literals, no `as unknown as`; every negative claim is measured against a non-empty corpus
+ * first, per the rule that a scan matching nothing must fail loudly rather than pass vacuously.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { AfterActionReviewModal } from './AfterActionReviewModal';
+import type { AARRecord } from '../../types/satellite';
+
+// `canvas-confetti` reaches for a 2D context and an animation frame the moment the score
+// crosses the celebration threshold. jsdom has neither, and the effect runs on MOUNT, so
+// every test below would otherwise fail in the module under test rather than at the
+// assertion. Mocked at the boundary: the CALL is still asserted below, so the celebration
+// behaviour is observed rather than stubbed away.
+const confetti = vi.hoisted(() => vi.fn());
+vi.mock('canvas-confetti', () => ({ default: confetti }));
+
+const record = (overrides: Partial<AARRecord> = {}): AARRecord => ({
+  scenarioId: 'SCN-ADCS-01',
+  scenarioTitle: 'RW-2 Bearing Friction — Separation Tip-Off',
+  startTime: 1_760_000_000_000,
+  endTime: 1_760_000_090_000,
+  durationSeconds: 90,
+  status: 'Recovered',
+  score: 91,
+  reactionTimeSeconds: 8,
+  stepsCompleted: 4,
+  totalSteps: 4,
+  hesitationCount: 0,
+  mistakes: [],
+  seniorBaselineComparison: {
+    expertTimeSeconds: 95,
+    averageOperatorTimeSeconds: 165,
+    userTimeSeconds: 90,
+    basis: 'planning_estimate',
+  },
+  telemetryLogCount: 512,
+  subsystemIntegrityPcts: { adcs: 100, eps: 96, thermal: 98, comms: 100 },
+  ...overrides,
+});
+
+const noop = () => undefined;
+
+/** Whole-modal text, whitespace-collapsed — for "this string is NOT on the panel" claims. */
+const renderedText = (): string => (document.body.textContent ?? '').replace(/\s+/g, ' ');
+
+const mountAar = (aar: AARRecord, props: Partial<{ onClose: () => void; onRestart: () => void; onOpenCertificate: () => void }> = {}) =>
+  render(
+    <AfterActionReviewModal
+      record={aar}
+      onClose={props.onClose ?? noop}
+      onRestart={props.onRestart ?? noop}
+      {...(props.onOpenCertificate === undefined ? {} : { onOpenCertificate: props.onOpenCertificate })}
+    />,
+  );
+
+beforeEach(() => confetti.mockReset());
+afterEach(() => {
+  cleanup();
+  document.getElementById('orbitdeck-toast-root')?.remove();
+});
+
+// ─── the honesty contract the debrief panel exists to preserve (ISS-14) ─────────
+describe('W59 · the baseline is qualified, and attributed to nothing', () => {
+  it('qualifies the baseline as a planning estimate on the block AND on both rows', () => {
+    mountAar(record());
+    const text = renderedText();
+
+    // The block-level statement covers the whole comparison…
+    expect(text).toMatch(/planning estimate/i);
+    // …and each of the two baseline rows carries its own qualifier, so a reader who
+    // looks at a single row in isolation still sees that 95 s is not a measurement.
+    expect(text).toMatch(/Senior Flight Controller Baseline \(planning estimate/i);
+    expect(text).toMatch(/Average Operator \(planning estimate/i);
+
+    // The regression this pins: the row used to read
+    // "Senior Flight Controller Baseline (ISTRAC standard)" — an institutional
+    // attribution no artifact in this repo supports.
+    expect(text).not.toMatch(/istrac|nasa|esa|ntrs|sfrm|ecss|ground truth/i);
+    expect(text).not.toMatch(/in accordance with/i);
+  });
+
+  it('says the figures are not a measured standard, in the operator\'s own words', () => {
+    mountAar(record());
+    const text = renderedText();
+    expect(text).toContain('not a measured standard');
+    // Measured first: a negative claim over an empty panel proves nothing.
+    expect(text.length).toBeGreaterThan(300);
+  });
+
+  it('falls back to "basis not stated" — never a measurement claim — for an unlabelled record', () => {
+    mountAar(
+      record({
+        seniorBaselineComparison: {
+          expertTimeSeconds: 95,
+          averageOperatorTimeSeconds: 165,
+          userTimeSeconds: 90,
+        },
+      }),
+    );
+    const text = renderedText();
+    expect(text).toMatch(/basis not stated/i);
+    // The qualifier became UNSTATED, not wrong: the panel must still refuse to call the
+    // figures measured. Scoped to the basis wording rather than the whole page, because
+    // the block-level sentence "…not a measured standard." is correct on this record too
+    // and its presence is the point.
+    expect(text).not.toMatch(/planning estimate/i);
+    expect(text).toContain('not a measured standard');
+  });
+
+  it('contains no compliance or regulatory claim anywhere on the panel', () => {
+    mountAar(record());
+    // Whole-page corpus, measured before any negative claim about it. Not a leaf walk:
+    // `document.body.textContent` is used because a text node whose parent also has
+    // element children never appears in a leaf-only scan, and a claim spliced there
+    // would pass a narrower check (the ISS-14 hole proven in the certificate suite).
+    const text = renderedText();
+    expect(text.length).toBeGreaterThan(300);
+
+    // No word boundaries: `textContent` joins adjacent elements with NO separator, so
+    // `<b>Automated evaluation</b><i>ISO 27001</i>` reads "evaluationISO 27001" and a
+    // leading `\b` cannot match there — the pattern would scan the whole panel and
+    // provably never fire.
+    const banned = [/gdpr/i, /hipaa/i, /ccpa/i, /iso ?\d/i, /regulatory/i, /certified/i, /compliant/i];
+    const offenders = banned.filter((re) => re.test(text)).map(String);
+    expect(offenders, `compliance claim on the debrief panel: ${JSON.stringify(offenders)}`).toEqual([]);
+  });
+});
+
+// ─── untrusted record fields never render as a number (NAN-2) ────────────────────
+describe('W59 · an unreadable subsystem reading is reported as absent, not invented', () => {
+  it('never renders NaN% or Infinity% from a non-finite integrity reading', () => {
+    mountAar(record({ subsystemIntegrityPcts: { adcs: NaN, eps: 96, thermal: 98, comms: 100 } }));
+    const text = renderedText();
+
+    expect(text).not.toContain('NaN');
+    expect(text).not.toContain('Infinity');
+    // The absent reading is marked, and SAYS it is absent — an operator must not read
+    // "—" as a subsystem that measured zero.
+    expect(text).toContain('—');
+    expect(text).toMatch(/no usable reading/i);
+  });
+
+  it('shows a dash for EVERY non-finite reading, not just the first', () => {
+    mountAar(record({ subsystemIntegrityPcts: { adcs: NaN, eps: Infinity, thermal: -Infinity, comms: 100 } }));
+    const text = renderedText();
+    expect(text).not.toContain('NaN');
+    expect(text).not.toContain('Infinity');
+    // Three bad readings, one survivor — the grid must not average or clamp any of them.
+    expect((text.match(/—/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('gives a non-finite baseline an EMPTY bar, never an invalid CSS width', () => {
+    mountAar(
+      record({
+        seniorBaselineComparison: {
+          expertTimeSeconds: NaN,
+          averageOperatorTimeSeconds: 165,
+          userTimeSeconds: 90,
+          basis: 'planning_estimate',
+        },
+      }),
+    );
+
+    // W59 (NAN-2): how this is detected matters, and the obvious assertion is WRONG.
+    // `width: NaN%` is not a valid CSS length, and React/jsdom DROP the whole style
+    // declaration rather than emitting it — verified against the pre-fix code, where a
+    // query for inline widths returned only the two GOOD bars ("50%", "91.67%") and the
+    // broken one was simply ABSENT. So a scan asserting "every inline width parses as a
+    // percentage" passes on exactly the code it was written to catch: the missing bar is
+    // invisible to it.
+    //
+    // The assertion is therefore on the bar that must EXIST. Each of the three benchmark
+    // bars carries a colour, and the senior-baseline bar is the sky one; a dropped
+    // declaration removes it from the DOM altogether.
+    const skyBars = Array.from(document.querySelectorAll<HTMLElement>('.bg-sky-500'));
+    // Measured first: a query matching nothing is exactly how this defect hides.
+    expect(skyBars.length, 'the senior-baseline bar is missing from the DOM entirely').toBe(1);
+
+    // …and the bar that IS there carries a real, finite width — the empty track, never
+    // an invented proportion.
+    const width = skyBars[0].style.width;
+    expect(width, 'bar width is not a valid CSS length').toMatch(/^\d+(\.\d+)?%$/);
+    expect(width).not.toContain('NaN');
+    expect(Number.parseFloat(width)).toBe(0);
+
+    // The label agrees with the empty bar rather than claiming a number.
+    expect(document.body.textContent ?? '').toContain('—');
+  });
+
+  it('keeps the readable readings readable — the fix drops bad values, it does not blank the panel', () => {
+    mountAar(record({ subsystemIntegrityPcts: { adcs: NaN, eps: 96, thermal: 98, comms: 100 } }));
+    const text = renderedText();
+    // EPS/THERMAL/COMMS were perfectly good readings and must still be shown. A "fix" that
+    // dropped the whole grid on one bad value would pass every assertion above.
+    expect(text).toContain('96%');
+    expect(text).toContain('98%');
+    expect(text).toContain('100%');
+  });
+});
+
+// ─── every control is named (A11Y-2) ─────────────────────────────────────────────
+describe('W59 · every control on the debrief panel is named and reachable', () => {
+  it('names all four controls, including the icon-only close', () => {
+    mountAar(record());
+    // A screen reader announcing "button" four times with no distinction is the defect
+    // being pinned; the corpus is measured first so an empty panel cannot pass this.
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.length).toBe(4);
+
+    const names = buttons.map((b) => b.getAttribute('aria-label') ?? (b.textContent ?? '').trim());
+    for (const name of names) expect(name.length, 'an unnamed control on the debrief panel').toBeGreaterThan(0);
+
+    // The close button carries NO visible text — an icon-only control is exactly the one
+    // that needs the explicit label, and the one that had none.
+    const close = screen.getByRole('button', { name: 'Close after-action review' });
+    expect(close.getAttribute('aria-label')).toBe('Close after-action review');
+    expect((close.textContent ?? '').trim()).toBe('');
+  });
+
+  it('routes each control to its own handler', () => {
+    const onClose = vi.fn();
+    const onRestart = vi.fn();
+    mountAar(record(), { onClose, onRestart });
+
+    act(() => { screen.getByRole('button', { name: 'Close after-action review' }).click(); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    act(() => { screen.getByRole('button', { name: 'Re-run Scenario' }).click(); });
+    expect(onRestart).toHaveBeenCalledTimes(1);
+
+    act(() => { screen.getByRole('button', { name: 'Return to Console' }).click(); });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('hands ZERO dialog roles to the shared Modal host (D-43 layering contract)', () => {
+    const { container } = mountAar(record());
+    // The slot in `modalRegistry.tsx` wraps this in the shared <Modal>, which owns
+    // role="dialog" / aria-modal / the focus trap. A second dialog role here would be two
+    // competing dialogs with the same name.
+    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    expect(container.querySelector('.fixed.inset-0.z-50')).not.toBeNull();
+  });
+});
+
+// ─── the certificate hand-off ───────────────────────────────────────────────────
+describe('W59 · the certificate button opens the viewer, or says plainly that it cannot', () => {
+  it('calls onOpenCertificate when the registry supplied one', () => {
+    const onOpenCertificate = vi.fn();
+    mountAar(record(), { onOpenCertificate });
+    act(() => { screen.getByRole('button', { name: /View Official Certificate/i }).click(); });
+    expect(onOpenCertificate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does NOT claim a certificate was produced when the viewer is unavailable', () => {
+    // No `onOpenCertificate` — the fallback branch. It writes nothing, encrypts nothing
+    // and arms nothing; an older string claimed "encrypted and ready for certification",
+    // describing a pipeline this branch never ran (a false-success claim, not a rewording).
+    mountAar(record());
+    act(() => { fireEvent.click(screen.getByRole('button', { name: /View Official Certificate/i })); });
+
+    const toast = document.getElementById('orbitdeck-toast-root');
+    const message = (toast?.textContent ?? '').toLowerCase();
+    expect(message).not.toContain('encrypted');
+    expect(message).not.toContain('ready for certification');
+    expect(message).toMatch(/could not be opened|no certificate is available/i);
+  });
+});
+
+// ─── numbers that reach the operator trace to the record ────────────────────────
+describe('W59 · every operator-visible number traces to a record field', () => {
+  it('renders the score, status, elapsed time and checklist progress from the record', () => {
+    mountAar(record({ score: 73, status: 'Recovered', durationSeconds: 128, stepsCompleted: 3, totalSteps: 5 }));
+    const text = renderedText();
+    expect(text).toContain('73');
+    expect(text).toContain('128s');
+    expect(text).toContain('3/5');
+    expect(text).toContain('Recovered');
+    // Nothing carried over from the default fixture.
+    expect(text).not.toContain('91');
+  });
+
+  it('builds the evaluator observations from the record, not from a fixed script', () => {
+    mountAar(record({ scenarioId: 'SCN-EPS-07', mistakes: ['Bus undervoltage command rejected'] }));
+    const text = renderedText();
+    // The identify line names the subsystem parsed from the scenario id…
+    expect(text).toContain('EPS subsystem');
+    // …and the command-discipline line reports the REAL rejection rather than the
+    // zero-rejections sentence that used to be shown for every scenario.
+    expect(text).toContain('Bus undervoltage command rejected');
+    expect(text).not.toContain('no telecommands were rejected');
+  });
+
+  it('celebrates a passing score and does not celebrate a failing one', () => {
+    const { unmount } = mountAar(record({ score: 91 }));
+    expect(confetti).toHaveBeenCalledTimes(1);
+    unmount();
+
+    mountAar(record({ score: 40 }));
+    expect(confetti).toHaveBeenCalledTimes(1); // unchanged by the low score
+    cleanup();
+  });
+});

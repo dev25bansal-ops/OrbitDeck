@@ -39,6 +39,12 @@ function flattenCampaign(doc: Record<string, any>): Record<string, unknown> {
     ground_stations: JSON.stringify(doc.ground_stations ?? []),
     'aar_baseline.expert_time_seconds': doc.aar_baseline?.expert_time_seconds,
     'aar_baseline.average_operator_time_seconds': doc.aar_baseline?.average_operator_time_seconds,
+    // W59 (ISS-14): the basis qualifier is now inside the parity gate. It is the
+    // one field that decides whether the 95/165 figures are presented as planning
+    // estimates or as a measured standard, so a JSON copy that dropped it would
+    // silently re-open the exact defect the campaign file was annotated to prevent.
+    // Previously untested, it could drift independently of the numbers it qualifies.
+    'aar_baseline.basis': doc.aar_baseline?.basis,
   };
   const scenarios: any[] = doc.scenarios ?? [];
   out['scenarios.length'] = scenarios.length;
@@ -99,5 +105,16 @@ describe('A11 MAJOR-1: pslv-c59 YAML ↔ JSON parity gate', () => {
   it('the two JSON copies are byte-identical to each other (no copy-vs-copy drift)', () => {
     const [a, b] = JSON_COPIES.map((c) => fs.readFileSync(c.file, 'utf8'));
     expect(a).toBe(b);
+  });
+
+  // W59 (ISS-14): the canonical YAML must keep saying what kind of numbers these
+  // are. Asserted against the YAML directly (not just via the parity diff) so the
+  // gate pins the VALUE, not merely that all three copies agree — a drift that
+  // changed all three identically would otherwise pass.
+  it('the canonical YAML marks the AAR baseline as a planning estimate', () => {
+    expect(yamlDoc.aar_baseline?.basis).toBe('planning_estimate');
+    // ...and the figures it qualifies are the ones the code carries.
+    expect(yamlDoc.aar_baseline?.expert_time_seconds).toBe(95);
+    expect(yamlDoc.aar_baseline?.average_operator_time_seconds).toBe(165);
   });
 });

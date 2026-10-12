@@ -2,13 +2,25 @@ import React, { useMemo, useEffect } from 'react';
 import * as THREE from 'three';
 import { GROUND_STATIONS, type GroundStation } from '../../data/groundStations';
 import {
-  EARTH_RADIUS_KM,
-  SCENE_EARTH_RADIUS,
   COLOR_SKY_BLUE,
   COLOR_NAVY_INDIGO,
+  SCENE_EARTH_RADIUS,
 } from './tuning';
-import { texUnitVector } from '../../utils/sunGeometry';
 import type { ResolvedQuality } from './qualityTiers';
+// W59: the footprint GEOMETRY (horizon law, footprint radius, the folder's single
+// lat/lon → scene-vector site) and the documented default altitude moved to a sibling
+// `.ts` module so this component module exports only components — Fast Refresh
+// (`react/only-export-components`) cannot hot-reload a file that mixes the two.
+// Pure maths, zero React; code moved verbatim.
+import {
+  DEFAULT_CONE_ALTITUDE_KM,
+  footprintConeRadiusUnits,
+  latLonToSceneVec3,
+} from './groundStationConeGeometry';
+// W59 CORRECTION: the four geometry symbols were also re-exported here so
+// `GroundStationBeams.tsx` and `tests/unit/groundStationCones.test.ts` could
+// keep their old import paths; a re-export re-triggers the rule rather than
+// silencing it, so both now import from `groundStationConeGeometry` directly.
 
 /**
  * C05 — Ground-station footprint cones on the 3D globe.
@@ -41,57 +53,9 @@ import type { ResolvedQuality } from './qualityTiers';
  *  - Zero new npm dependencies.
  */
 
-/** Documented fallback altitude (km) when the twin state has no altitude. */
-export const DEFAULT_CONE_ALTITUDE_KM = 550;
-
-/**
- * Pure: Earth central angle (radians) of the horizon for a circular orbit at
- * `altitudeKm`: psi = acos(Re / (Re + h)). Clamped so h <= 0 degrades to
- * psi = 0 (no footprint). Same horizon law as groundWallMath.ts
- * footprintCentralAngleDeg, expressed in radians.
- */
-export function horizonCentralAngleRad(
-  altitudeKm: number,
-  earthRadiusKm: number = EARTH_RADIUS_KM,
-): number {
-  const r = earthRadiusKm + Math.max(0, altitudeKm);
-  return Math.acos(Math.min(1, earthRadiusKm / r));
-}
-
-/**
- * Pure: footprint radius in SCENE units for the given altitude. The scene
- * globe has radius SCENE_EARTH_RADIUS (tuning.ts), so an angular footprint of
- * psi radians maps to an arc/chord disc of psi * SCENE_EARTH_RADIUS units.
- */
-export function footprintConeRadiusUnits(
-  altitudeKm: number,
-  earthRadiusKm: number = EARTH_RADIUS_KM,
-  sceneEarthRadius: number = SCENE_EARTH_RADIUS,
-): number {
-  return horizonCentralAngleRad(altitudeKm, earthRadiusKm) * sceneEarthRadius;
-}
-
-/**
- * Lat/lon (degrees) -> scene position, using the three.js SphereGeometry
- * equirectangular convention the Earth mesh is textured with.
- *
- * CONVENTION FIX (2026-09-21 "make it real" pass): the previous formula
- * (x = r·sinφ·sin(λ+180), z = r·sinφ·cos(λ+180)) put longitude 0 at −Z —
- * a 90° azimuth error against the actual geometry. Verified empirically
- * by sampling SphereGeometry vertices: uv(0.5,0.5) → (+X), north pole →
- * +Y, 90°E → −Z. The canonical mapping now lives in utils/sunGeometry
- * (texUnitVector, unit length) and this helper is just the radius scale.
- * Every 3D lat/lon consumer must go through this one helper — no second
- * conversion site is allowed in the 3d folder.
- */
-export function latLonToSceneVec3(
-  latDeg: number,
-  lonDeg: number,
-  radius: number = SCENE_EARTH_RADIUS,
-): THREE.Vector3 {
-  const [x, y, z] = texUnitVector(latDeg, lonDeg);
-  return new THREE.Vector3(x * radius, y * radius, z * radius);
-}
+/* W59: DEFAULT_CONE_ALTITUDE_KM, footprintConeRadiusUnits and
+ * latLonToSceneVec3 moved verbatim to ./groundStationConeGeometry — see the import block
+ * above. Nothing below this line changed. */
 
 /** Precomputed per-station placement data (built once per altitude change). */
 interface ConePlacement {

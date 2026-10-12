@@ -50,6 +50,20 @@ describe('D20: aggregateRound determinism', () => {
     expect(r.federatedMeans).toEqual({});
     expect(r.totalSamples).toBe(0);
   });
+
+  it('rejects invalid sample counts (NaN, non-finite, zero, negative) rather than poisoning FedAvg means', () => {
+    const badNan = contrib('bad-nan', NaN, 'adcs', [1, 0, 0, 0, 0, 0]);
+    expect(() => aggregateRound([badNan])).toThrow(/invalid sample count/);
+
+    const badZero = contrib('bad-zero', 0, 'adcs', [1, 0, 0, 0, 0, 0]);
+    expect(() => aggregateRound([badZero])).toThrow(/invalid sample count/);
+
+    const badNeg = contrib('bad-neg', -10, 'adcs', [1, 0, 0, 0, 0, 0]);
+    expect(() => aggregateRound([badNeg])).toThrow(/invalid sample count/);
+
+    const badInf = contrib('bad-inf', Infinity, 'adcs', [1, 0, 0, 0, 0, 0]);
+    expect(() => aggregateRound([badInf])).toThrow(/invalid sample count/);
+  });
 });
 
 describe('D20: sample cap (median × 4)', () => {

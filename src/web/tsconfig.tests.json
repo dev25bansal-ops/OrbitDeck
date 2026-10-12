@@ -20,5 +20,15 @@
       "@shared/*": ["../shared/*"]
     }
   },
-  "include": ["tests", "playwright.config.ts", "src/**/*.test.ts", "src/**/*.test.tsx"]
+  // `src/types` carries the ambient declarations a test can reach by importing a
+  // module under `src` (e.g. `react-three-fiber-internal.d.ts`, which types
+  // r3fHostConfig's content-hashed import). Without it in this list the tests
+  // project resolves that import as untyped and reports TS7016.
+  "include": [
+    "tests",
+    "playwright.config.ts",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/types/**/*.d.ts"
+  ]
 }

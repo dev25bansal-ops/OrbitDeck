@@ -193,10 +193,39 @@ jobs:
       # vendor chunk that swallowed a shared helper (the dynamic-import preload fn)
       # forced the entry to statically import the whole ~600 KB chunk. Chunk SIZE
       # alone would not catch it (the entry is small; the leak is in WHAT it pulls).
-      - name: Preload-set gate — entry static closure excludes heavy vendors
+      #
+      # W59 / ISS-10 — WHY THE BYTE BUDGET IS THE REAL GATE. The heavy-vendor name
+      # list further down is a NAME list, and a name list fails OPEN: a heavy chunk
+      # that matches none of the prefixes is invisible to it. That is not
+      # hypothetical. During the W59 fix a candidate solution using rolldown
+      # output.advancedChunks would have PASSED this gate while putting a 7 MB
+      # xr-vendor chunk on the first-paint path, because advancedChunks makes
+      # rolldown ignore manualChunks entirely and "xr-vendor" matched no pattern.
+      # It was caught by a human reading the diff, not by CI. So the primary
+      # assertion is now a BUDGET on the total bytes the browser must fetch before
+      # first paint: it does not care what a chunk is called, and it fails CLOSED.
+      # The name list is kept as a secondary check because it explains WHICH
+      # library is on the critical path — a far better error than a bare byte total.
+      - name: Preload-set gate — entry static closure within byte budget, no heavy vendors
         run: |
-          node -e '
-          const fs = require("fs"), path = require("path");
+          # W59 FAIL-CLOSED GUARD — read this before trusting a green run of this step.
+          # Everything below lives inside ONE shell single-quoted string (`node -e '...'`)
+          # to keep the inline script dependency-free. A single apostrophe ANYWHERE in
+          # that payload — including in a COMMENT — closes the shell string early, and
+          # what is left becomes a separate bash fragment. Because the remainder happens
+          # to parse as valid shell, the step still EXITS 0 and prints nothing: a gate
+          # that is silently inert. That is not hypothetical — the W59 entry-resolution
+          # comment carried "three-stdlib's" and turned the whole step into a no-op that
+          # reported green while checking nothing. Hence this guard: it requires the
+          # script to have run, AND its verdict line to survive the payload.
+          #
+          # If this ever fires, the payload's quoting is broken. Do not relax the guard.
+          # `set +e` so the explicit RC handling below is authoritative: under the
+          # runner's default `bash -e`, an assignment whose command substitution fails
+          # would abort the step before printing the script's own diagnostics.
+          set +e
+          OUT=$(node -e '
+          const fs = require("fs"), path = require("path"), zlib = require("zlib");
           const dir = "dist/assets";
           const files = fs.readdirSync(dir).filter(f => f.endsWith(".js"));
           const realImports = (s) => {
@@ -205,17 +234,90 @@ jobs:
             while ((m = re.exec(s))) out.add(m[2]);
             return out;
           };
-          const entry = files.find(f => /^index-[A-Za-z0-9_-]+\.js$/.test(f));
+          // W59: pick the REAL entry chunk — the one dist/index.html actually
+          // preloads — not "the first file matching index-*.js".
+          //
+          // These are different files. A dynamic import whose module happens
+          // to be named `index` (three-stdlib or socket.io entry points) gets
+          // emitted as its own index-<hash>.js, and files.find() returned THAT,
+          // which statically imports three-vendor. The gate therefore failed on a
+          // clean tree — the bundler was correct (the true entry has a 2-chunk
+          // closure) and the check was measuring the wrong graph.
+          //
+          // Resolve the entry the way a browser does: parse index.html for the
+          // script/modulepreload src it references. Falls back to the old
+          // heuristic only if the HTML has no asset reference at all.
+          const html = fs.readFileSync("dist/index.html", "utf8");
+          const htmlEntry = (html.match(/assets\/index-[A-Za-z0-9_-]+\.js/) || [])[0];
+          const entry = htmlEntry
+            ? htmlEntry.replace(/^assets\//, "")
+            : files.find(f => /^index-[A-Za-z0-9_-]+\.js$/.test(f));
           if (!entry) { console.error("::error::no dist/assets/index-*.js entry chunk found"); process.exit(1); }
+          console.log("Preload-set gate entry chunk: " + entry +
+            (htmlEntry ? " (resolved from index.html)" : " (FALLBACK: no index.html reference found)"));
           // BFS the entry static-import closure (what the browser MUST fetch at boot).
+          // W59: the entry exists, but a chunk the BFS DISCOVERS might not — a
+          // dangling import would crash the step with an ENOENT stack trace. That is
+          // red, so it was never a soundness hole, but it buried the reason under a
+          // node internals dump. Check on discovery instead.
           const closure = new Set([entry]); const queue = [entry];
           while (queue.length) {
             const f = queue.pop();
-            for (const d of realImports(fs.readFileSync(path.join(dir, f), "utf8")))
+            const p = path.join(dir, f);
+            if (!fs.existsSync(p)) {
+              console.error("::error::entry closure references " + f + ", which does not exist in " + dir +
+                " — the emitted module graph is inconsistent (checked on discovery, before it can throw)");
+              process.exit(1);
+            }
+            for (const d of realImports(fs.readFileSync(p, "utf8")))
               if (!closure.has(d)) { closure.add(d); queue.push(d); }
           }
           const closureAll = [...closure];
+          // W59: the BYTE BUDGET — the primary assertion. It sums the RAW bytes of
+          // every chunk the browser must fetch before first paint, so it does not
+          // care what any chunk is called. A heavy chunk with an unmatched name is
+          // just more bytes, and more bytes is a failure.
+          //
+          // BUDGET = 850,000 raw bytes, chosen from the build measured 2026-10-04:
+          // 58 chunks totalling 594,271 B raw / 196,248 B gzip (~1.1x the whole
+          // dist/assets JS payload of 4.37 MB, so first paint is ~14 % of the app).
+          // Three constraints set the number:
+          //   * it must FAIL the 7 MB `xr-vendor` incident this gate exists to catch
+          //     (7.3 MB would pass at any budget near the measured value, and would
+          //     also defeat the filename list that names that specific library);
+          //   * it must not fire on ordinary growth. Headroom is 255,729 B = +43 %
+          //     raw. react-vendor is 194,326 B of the 594,271 B total, so this is
+          //     ~1.3 react-vendor minor bumps — comfortably more than a single
+          //     react-dom or zustand patch bump costs. A dependency bump that eats
+          //     the headroom is a signal worth failing on, not noise;
+          //   * it must be BELOW the 1.11 MB three-vendor chunk, so leaking three.js
+          //     onto the eager path fails on the count alone — even if a future
+          //     manualChunks edit also renames that chunk and hides it from the
+          //     filename list. That is what makes the pair fail closed together.
+          const RAW_BUDGET = 850000, GZIP_BUDGET = 280000;
+          const sizes = closureAll.map(f => {
+            const buf = fs.readFileSync(path.join(dir, f));
+            return { f, raw: buf.length, gz: zlib.gzipSync(buf, { level: 9 }).length };
+          });
+          const rawTotal = sizes.reduce((a, s) => a + s.raw, 0);
+          const gzipTotal = sizes.reduce((a, s) => a + s.gz, 0);
+          const overBudget = rawTotal > RAW_BUDGET || gzipTotal > GZIP_BUDGET;
+          if (overBudget) {
+            console.error("::error::W59 byte budget exceeded — the first-paint critical path grew too large:");
+            console.error("::error::  raw   " + rawTotal + " B / " + RAW_BUDGET + " B budget" +
+              (rawTotal > RAW_BUDGET ? "  (OVER by " + (rawTotal - RAW_BUDGET) + " B)" : ""));
+            console.error("::error::  gzip  " + gzipTotal + " B / " + GZIP_BUDGET + " B budget" +
+              (gzipTotal > GZIP_BUDGET ? "  (OVER by " + (gzipTotal - GZIP_BUDGET) + " B)" : ""));
+            console.error("::error::  largest chunks in the entry static closure:");
+            [...sizes].sort((a, b) => b.raw - a.raw).slice(0, 10)
+              .forEach(s => console.error("::error::    " + String(s.raw).padStart(8) + " B  " + s.f));
+            console.error("::error::  A name-based check cannot see this. Something that was meant to stay behind a React.lazy boundary reached the eager entry — check vite.config.ts manualChunks (a named group that swallows a shared helper forces the entry to import the whole chunk) before reaching for the budget.");
+            process.exit(1);
+          }
           // Heavy vendor chunk families — all are lazy-only, so none may be eager.
+          // SECONDARY to the budget above: this one explains WHICH library is on the
+          // critical path, which is a far better error than a bare byte total, but it
+          // only fires on names someone remembered to list. Unchanged since PERF-01.
           const heavy = {
             "three-vendor-": "three.js / R3F (lazy 3D viewer)",
             "LineChart-": "recharts (lazy charts)",
@@ -226,15 +328,39 @@ jobs:
           };
           const bad = closureAll.filter(f => Object.keys(heavy).some(p => f.includes(p)));
           // The ORT .wasm (26.5 MB) must also never be preloaded; it is worker-fetched.
-          const preloads = (fs.readFileSync("dist/index.html", "utf8").match(/assets\/[A-Za-z0-9._-]+\.(js|wasm)/g) || []);
+          const preloads = (html.match(/assets\/[A-Za-z0-9._-]+\.(js|wasm)/g) || []);
           const badPre = preloads.filter(p => /\.(wasm)$/.test(p) || Object.keys(heavy).some(k => p.includes(k)));
           if (bad.length || badPre.length) {
             console.error("::error::PERF-01 regression — heavy vendor chunks reached the entry critical path:");
             [...new Set([...bad, ...badPre])].forEach(c => console.error("::error::  " + c + " (" + (heavy[c] || (c.endsWith(".wasm") ? "ORT WASM (worker-fetched, never preload)" : "unknown")) + ")"));
             process.exit(1);
           }
-          console.log("Preload-set OK: entry static closure = " + closureAll.length + " chunks, no heavy vendors; modulepreload set has no heavy-vendor or .wasm refs");
-          '
+          // W59: report what is ACTUALLY on the first-paint path, so a future reader
+          // can see the composition without re-deriving the closure. Largest first.
+          const top = [...sizes].sort((a, b) => b.raw - a.raw).slice(0, 10);
+          console.log("First-paint closure: " + closureAll.length + " chunks, " +
+            rawTotal + " B raw (" + (rawTotal / 1024).toFixed(1) + " KiB), " +
+            gzipTotal + " B gzip (" + (gzipTotal / 1024).toFixed(1) + " KiB)");
+          console.log("Largest chunks on the critical path: " +
+            top.map(s => s.f + " " + (s.raw / 1024).toFixed(1) + "KiB").join(", "));
+          console.log("Byte budget OK: " + rawTotal + "/" + RAW_BUDGET + " B raw, " +
+            gzipTotal + "/" + GZIP_BUDGET + " B gzip; no heavy vendors; modulepreload set has no heavy-vendor or .wasm refs");
+          ')
+          RC=$?
+          # Surface the verdict BEFORE deciding anything, so the step log always shows
+          # what the script concluded even on the failing paths above.
+          printf "%s\n" "$OUT"
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::preload-set gate script exited $RC"
+            exit 1
+          fi
+          case "$OUT" in
+            *"Byte budget OK:"*) ;;
+            *)
+              echo "::error::preload-set gate ran but printed no verdict line — the node -e payload is truncated or its quoting is broken (see the guard comment above this step)"
+              exit 1
+              ;;
+          esac
 
       # Bundle budget: gate the LARGEST dist/assets/index-*.js (entry + lazy
       # chunks; there are currently two, entry ~280 KB / largest lazy chunk
@@ -483,3 +609,83 @@ jobs:
             exit 1
           }
           echo "MLF-1 path anchoring OK: ran from repo root, skipped cleanly, exit 0"
+
+  # ---------------------------------------------------------------------------
+  # (d) W59/ISS-05: compiled-twin verification harness.
+  #
+  # This job was authored in wave 56 as `_w56_t2_ci_snippet.yml` and deliberately
+  # NOT applied, because `.github/**` was owned by a different agent that wave.
+  # That ownership no longer applies. Leaving the harness unbuilt was the actual
+  # problem: G1-G5 (nominal physics, fault ramp, ground-track bounds, C++
+  # self-determinism, facade contracts) are all provable today, and none of them
+  # ran in CI at all — so the C++ library could regress silently.
+  #
+  # HONESTY: G6 (TypeScript/C++ bit-identity parity) is NOT enforced here. Its
+  # golden vector still does not exist, so `verify_twin` exits non-zero by
+  # design. Enforcing it would make every run red and train the team to ignore
+  # the job. A permanently-red gate is not a gate.
+  #
+  # W59 did produce the TS half of the comparison
+  # (`src/web/tests/unit/tsCppParity.test.ts` → `parity_golden_ts.txt`), so the
+  # claim is now FALSIFIABLE even though it is not yet satisfied. The final step
+  # below re-checks that state against the repo on every run, so nobody can
+  # quietly start claiming parity.
+  # ---------------------------------------------------------------------------
+  verify-compiled-twin:
+    name: verify compiled twin (G1-G5; G6 parity descoped)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/models/twin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          # The DOCUMENTED descope switch from CMakeLists.txt:66-70. It formally
+          # drops the parity claim for THIS BUILD; it is not a way to make a
+          # broken harness green.
+          -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF
+
+      - name: Build harness
+        run: cmake --build build --config Release -j2
+
+      - name: Run gates G1-G5
+        # No golden path argument: with ORBITDECK_DESCOPE_TS_CPP_PARITY defined
+        # the harness reports the descope instead of failing. Passing the path
+        # would re-arm G6 (verify_twin.cpp:347).
+        run: ./build/verify_twin
+
+      - name: ctest (parity label excluded)
+        # `-LE parity` skips the known-red cross-language gate while keeping the
+        # determinism gates — the exact invocation CMakeLists.txt:60 documents.
+        run: ctest --test-dir build --output-on-failure -LE parity
+
+      - name: Assert the parity claim is not overstated
+        # A cheap, self-enforcing honesty check. If someone later "fixes" this by
+        # fabricating a golden vector, or by quietly dropping the job, this is
+        # where the document-level claim is re-checked against repo state.
+        # verify_twin.cpp:411-415 explicitly forbids fabricating the vector.
+        working-directory: .
+        run: |
+          if [ -f src/models/twin/parity_golden.txt ]; then
+            echo "::notice::parity_golden.txt now exists — G6 can be ENFORCED."
+            echo "::notice::Remove -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF from this job"
+            echo "::notice::and drop the -LE parity filter to make parity blocking."
+          else
+            echo "parity_golden.txt absent: TS/C++ bit-identity is UNPROVEN (expected)."
+            echo "No document may claim the twins are numerically identical."
+          fi
+          if [ -f src/models/twin/parity_golden_ts.txt ]; then
+            echo "TS half of the vector is present — the claim is falsifiable."
+            grep '^tsHash' src/models/twin/parity_golden_ts.txt || true
+            echo "Compare against the C++ hash printed by ./build/verify_twin."
+          fi

@@ -18,6 +18,28 @@ export interface SpaceWeatherState {
 export interface SpacecraftModel {
   id: string;
   name: string;
+  /**
+   * W59: `'500kg SmallSat'` and `'GEO ComSat'` are DEAD variants — no producer
+   * anywhere in the repo emits them (`src/sim/spacecraftModels.ts`, the only
+   * producer of a real `SpacecraftModel`, uses exactly `'16U CubeSat'` ×4 and
+   * `'100kg MicroSat'` ×3) and no consumer branches on them; the five places
+   * that read `.category` (Satellite3DViewerR3F, ConstellationFleetView,
+   * MissionHeader, twinStoreHooks) only DISPLAY it.
+   *
+   * They are left in the union deliberately rather than narrowed: every read of
+   * `.category` treats it as an open string, so removing a member is a
+   * compile-surface change in other teams' in-flight work, and a category that
+   * is planned-but-unbuilt is a reasonable thing for the type to admit. The
+   * cost of keeping them is that `category` cannot be used as a closed
+   * discriminator — a `switch` over it is not exhaustive-checked, and a typo
+   * ('500kg microsat') still compiles.
+   *
+   * Narrowing to `'16U CubeSat' | '100kg MicroSat'` was MEASURED as safe
+   * (zero errors under both `tsc -b` and `tsconfig.tests.json`; the two tests
+   * using `category: 'bus'` build a local `FakeState`, not a
+   * `SpacecraftModel`). It is left to the owner of this area to land, as a
+   * tracked NEEDS OUTSIDE CHANGES item.
+   */
   category: '16U CubeSat' | '100kg MicroSat' | '500kg SmallSat' | 'GEO ComSat';
   busType: 'Pixxel Firefly Class' | 'GalaxEye OptoSAR Class' | 'Dhruva P-30 Platform' | 'ISRO IMS-1 Class';
   massKg: number;
@@ -299,6 +321,28 @@ export interface AARRecord {
     averageOperatorTimeSeconds: number;
     expertTimeSeconds: number;
     userTimeSeconds: number;
+    /**
+     * W59 (ISS-14): what KIND of number these are — the qualifier the campaign
+     * YAML already carries (`aar_baseline.basis`) and that this field previously
+     * dropped, so every render path presented a planning estimate as a standard.
+     *
+     * OPTIONAL, and that is load-bearing in two directions:
+     *
+     *  1. BACKWARD COMPATIBILITY. A record that predates W59 (or one built by an
+     *     older client) carries no `basis`, so `undefined` drops the key entirely
+     *     rather than serialising `null` — the canonical JSON stays byte-identical
+     *     and every certificate hash already issued still verifies.
+     *
+     *  2. NO FABRICATED PROVENANCE. Absent means "this record does not say what
+     *     its baseline is", NOT "measured". A renderer that sees no `basis` must
+     *     fall back to `baselineQualifier()`'s UNKNOWN wording — it must never
+     *     silently upgrade an unlabelled number into a measurement claim.
+     *
+     * The only value the repo currently produces is `'planning_estimate'`. See
+     * `baselineQualifier()` in components/aar/AfterActionReviewModal.tsx for the
+     * user-facing wording and the fallbacks a future `basis` value must supply.
+     */
+    basis?: 'planning_estimate';
   };
   telemetryLogCount: number;
   subsystemIntegrityPcts: {
@@ -313,7 +357,27 @@ export interface AARRecord {
 
 /**
  * Canonical AAR performance baselines for flight-controller readiness assessment.
- * Sourced from NASA SFRM protocol (NTRS 20100035175) and matched to pslv-c59.yaml.
+ *
+ * W59 (ISS-14) — PROVENANCE CORRECTION. The previous doc comment on this constant
+ * claimed the figures were "Sourced from NASA SFRM protocol (NTRS 20100035175)". That
+ * attribution is NOT supportable: no measured AAR artifact for this codebase exists in
+ * the repo, and nothing here is traceable to NTRS 20100035175 (which is itself a
+ * Spaceflight Human-System Standard Volume 1 review document, not a source of operator
+ * decision-time figures). Inventing a citation is worse than having none — it lends
+ * borrowed authority to a number that has none — so the claim is removed rather than
+ * softened. What is true, and is all that is claimed now:
+ *
+ *   - The figures are SELF-REPORTED PLANNING ESTIMATES, carried as
+ *     `basis: 'planning_estimate'` here and on the campaign's `aar_baseline` block
+ *     (src/campaigns/pslv-c59.yaml:14-21), which is the single source of truth.
+ *   - No measured AAR artifact exists in this repo to support them.
+ *   - They exist only to give the scoring model a fixed reference point, and every
+ *     surface that renders them must say which kind of number they are.
+ *
+ * They match the campaign's `aar_baseline` block exactly; the campaign file is the
+ * source of truth and the live-console path (state/twinStore.ts) reads THIS constant
+ * only because a free-play console run is not executing a campaign, and the constant
+ * carries the same `basis` marker so the qualifier survives that path too.
  */
 export const DEFAULT_AAR_BASELINE = {
   expert_time_seconds: 95,

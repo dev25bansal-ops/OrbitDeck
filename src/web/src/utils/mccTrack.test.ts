@@ -97,6 +97,93 @@ describe('deriveTrackSamples — invariants', () => {
       expect(Number.isFinite(x.lonDeg)).toBe(true);
     }
   });
+
+  // W59 (2026-10-05): the model path used to push every sample
+  // unconditionally, so a COLD twin (elements not yet populated —
+  // inclinationDeg NaN, or a non-finite longitude/period) fabricated a full
+  // 46-sample track of latDeg: NaN. Those samples were then drawn as a NaN
+  // polyline by the MCC map tiles and the VideoWall ground-track slot, and
+  // passLut's isValidSample filter silently dropped all of them — so a cold
+  // twin read as "no passes" instead of "no data".
+  it('a cold twin with non-finite elements yields an EMPTY track, not NaN samples', () => {
+    // Every one of these poisons the model's arithmetic to NaN somewhere:
+    // inclination feeds sin()→asin(), longitude and missionTimeSeconds feed
+    // the phase, and timestamp only stamps tMs (so it is the poison that
+    // proves the guard checks ALL THREE fields, not just lat/lon).
+    const cold = [
+      { inclinationDeg: Number.NaN },
+      { longitudeDeg: Number.NaN },
+      { missionTimeSeconds: Number.NaN },
+      { timestamp: Number.NaN },
+      { inclinationDeg: Number.POSITIVE_INFINITY }, // sin(Inf) → NaN
+      { inclinationDeg: Number.NEGATIVE_INFINITY },
+    ];
+    for (const over of cold) {
+      const s = deriveTrackSamples(orbitState(over));
+      expect(s, `cold twin ${Object.keys(over)[0]} must yield no track`).toEqual([]);
+    }
+  });
+
+  it('a non-finite PERIOD is masked by the 95.2 fallback, an infinite one is not', () => {
+    // `state.orbitalPeriodMin || 95.2` is falsy-rescue, so NaN and 0 BOTH fall
+    // back to a real period and yield a valid track — pinned so nobody later
+    // "fixes" the `||` and silently changes the period-zero contract.
+    for (const period of [Number.NaN, 0]) {
+      const s = deriveTrackSamples(orbitState({ orbitalPeriodMin: period }));
+      expect(s).toHaveLength(46);
+      for (const x of s) {
+        expect(Number.isFinite(x.latDeg)).toBe(true);
+      }
+    }
+    // Infinity is truthy, so it SURVIVES the fallback: satSpeedDegPerSec → 0
+    // and the orbital phase collapses to 0. That is not a NaN leak, but it IS
+    // a fabricated flat track pinned at lat 0 — pinned deliberately so a
+    // finiteness change to the period fallback is a conscious decision.
+    // (Real SGP4 never reports an infinite period.)
+    const inf = deriveTrackSamples(orbitState({ orbitalPeriodMin: Number.POSITIVE_INFINITY }));
+    expect(inf).toHaveLength(46);
+    for (const x of inf) {
+      expect(x.latDeg).toBeCloseTo(0, 12);
+      expect(Number.isFinite(x.lonDeg)).toBe(true);
+    }
+  });
+
+  it('no state produces a NaN sample on the model path (sweep of hostile elements)', () => {
+    // Belt-and-braces: the finiteness contract holds for EVERY output sample,
+    // not just the all-NaN case above. A partially-poisoned state (finite lon,
+    // NaN inc) must not smuggle a finite sample through either.
+    const hostile = [
+      { inclinationDeg: Number.NaN, longitudeDeg: 42 },
+      { longitudeDeg: Number.NaN, inclinationDeg: 28.5 },
+      { missionTimeSeconds: Number.NaN, inclinationDeg: 28.5 },
+    ];
+    for (const h of hostile) {
+      for (const x of deriveTrackSamples(orbitState(h))) {
+        expect(Number.isFinite(x.tMs)).toBe(true);
+        expect(Number.isFinite(x.latDeg)).toBe(true);
+        expect(Number.isFinite(x.lonDeg)).toBe(true);
+      }
+    }
+  });
+
+  it('the finiteness guard is a NO-OP for finite states (byte-compat preserved)', () => {
+    // The load-bearing byte-compat contract: the default window still yields
+    // exactly 46 samples on the same tMs grid, all finite. If the W59 guard
+    // ever started dropping samples on well-formed input, this fails.
+    const s = deriveTrackSamples(orbitState());
+    expect(s).toHaveLength(46);
+    expect(s[0]!.tMs).toBe(1_700_000_000_000 - 45 * 60_000);
+    expect(s[45]!.tMs).toBe(1_700_000_000_000 + 45 * 60_000);
+  });
+
+  it('a cold twin never fabricates a polyline even with a garbage TLE present', () => {
+    // The garbage TLE forces the model path; the cold elements must still win.
+    const s = orbitState({
+      inclinationDeg: Number.NaN,
+      spacecraftModel: tleModel('1 GARBAGE', '2 GARBAGE'),
+    });
+    expect(deriveTrackSamples(s)).toEqual([]);
+  });
 });
 
 describe('deriveTrackSamples — spacecraft "now" sample (m = 0)', () => {

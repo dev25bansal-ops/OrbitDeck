@@ -20,59 +20,47 @@
  */
 import { io, type Socket } from 'socket.io-client';
 import { getApiToken, clearApiToken } from './apiAuth';
+import { deadlineSignal } from './httpDeadline';
 import type {
   HostCommandPayload,
   MirrorStatePayload,
   MissionRole,
   RemoteEffect,
   RoomSessionView,
+  RoomErrorPayload,
+  ServerToClientEventMap,
+  ClientToServerEventMap,
 } from '@shared/roomEvents';
 
 // Same-origin as the REST client services (vite dev proxy / reverse proxy).
 const ROOM_URL = ''; // socket.io connects to window.location.origin by default
 
-interface RoomErrorPayload {
-  code?: string;
-  message?: string;
-  details?: unknown;
-}
+/**
+ * W59: deadline on every REST call this module makes.
+ *
+ * The socket transport has its own timeouts, but these four do not: the
+ * privileged token mint is awaited by `getRoomConnection()` BEFORE `io()` is ever
+ * called, so the 10 s "Room connect timed out" guard below does not cover it —
+ * a hung POST /api/auth/token left the room handshake pending forever with the
+ * modal spinning. `createRoom` hung the instructor's modal and `saveCheckpoint`
+ * hung the S4 save button. One deadline, minted per attempt (the delete-style
+ * 401 retry below and the federated 401 retry both re-issue requests, and a
+ * hoisted signal would arrive already spent).
+ */
+const ROOM_REST_TIMEOUT_MS = 10_000;
 
-/** Events the gateway emits (client listens). Shape mirrors server.ts.
- *  S1 m-1 (audit A10 m-1): the session broadcast is typed honestly — the
- *  gateway sends its raw RoomSession projection (hostSocketId/traineeSocketIds
- *  present, NO hostMode boolean); instructorPresent/traineeCount are derived
- *  client-side in the session_state_update handler below. */
-interface ServerToClientEvents {
-  session_state_update: (session: {
-    roomId: string;
-    scenarioId: string;
-    spacecraftId: string;
-    hostSocketId?: string;
-    hostedBy?: string;
-    instructorSocketId?: string;
-    traineeSocketIds?: string[];
-    activeFaults?: string[];
-    sessionStartTime: number;
-  }) => void;
-  mirror_state: (payload: MirrorStatePayload) => void;
-  host_command: (payload: HostCommandPayload) => void;
-  anomaly_triggered: (p: { faultType: string; intensity: number; timestamp: number; injectedBy: string }) => void;
-  anomaly_broadcast: (p: { faultType: string; timestamp: number }) => void;
-  telecommand_executed: (p: { commandName: string; parameters?: Record<string, unknown>; timestamp: number; executedBy: string; role: MissionRole }) => void;
-  error: (payload: RoomErrorPayload) => void;
-}
-
-/** Events the client emits (gateway handlers in server.ts consume these). */
-interface ClientToServerEvents {
-  join_room: (p: { roomId: string; spacecraftId?: string; scenarioId?: string }) => void;
-  inject_anomaly: (p: { roomId: string; faultType: string; intensity?: number }) => void;
-  clear_faults: (p: { roomId: string }) => void;
-  telecommand_uplink: (p: { roomId: string; commandName: string; parameters?: Record<string, unknown> }) => void;
-  host_state: (p: MirrorStatePayload) => void;
-  host_command: (p: HostCommandIntent) => void;
-  /** S1 M-3: explicit host-seat release (host toggles HOST PHYSICS off). */
-  host_release: (p: { roomId: string }) => void;
-}
+// W59/ISS-13: the event contract now lives in @shared/roomEvents and is the
+// SAME definition the gateway passes to `new Server<…>()`. These interfaces were
+// previously declared HERE, so a payload could drift between client and server
+// with nothing to catch it — and a misspelled event name type-checked cleanly on
+// both sides. Aliasing the shared maps makes any divergence a compile error.
+//
+// S1 m-1 note (preserved): the gateway broadcasts its raw RoomSession
+// projection (hostSocketId/traineeSocketIds present, NO hostMode boolean);
+// instructorPresent/traineeCount are derived client-side in the
+// session_state_update handler below.
+type ServerToClientEvents = ServerToClientEventMap;
+type ClientToServerEvents = ClientToServerEventMap;
 
 /** What a seat sends; the gateway stamps from/role/ts from the JWT. */
 export type HostCommandIntent = Omit<HostCommandPayload, 'from' | 'role' | 'ts'>;
@@ -161,7 +149,7 @@ async function getRoomToken(): Promise<string | null> {
   if (
     roomTokenCache !== null &&
     roomTokenExpiresAtMs !== null &&
-    Date.now() < roomTokenExpiresAtMs - ROOM_TOKEN_REFRESH_MARGIN_MS
+    isWithinRoomTokenValidity(Date.now())
   ) {
     return roomTokenCache;
   }
@@ -183,21 +171,46 @@ async function getRoomToken(): Promise<string | null> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: deadlineSignal(ROOM_REST_TIMEOUT_MS),
   });
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(err.error ?? `Token mint failed (HTTP ${res.status})`);
   }
-  const data = (await res.json()) as { token?: string; expiresInSeconds?: number };
-  if (typeof data.token === 'string') {
-    roomTokenCache = data.token;
-    roomTokenExpiresAtMs = Date.now() + (data.expiresInSeconds ?? 90 * 60) * 1000;
+  const data = (await res.json().catch(() => null)) as {
+    token?: string;
+    expiresInSeconds?: number;
+  } | null;
+  const token = data && typeof data.token === 'string' ? data.token : null;
+  if (token !== null) {
+    roomTokenCache = token;
+    const base = Date.now();
+    const lifetimeSec = data && Number.isFinite(data.expiresInSeconds) ? data.expiresInSeconds! : 90 * 60;
+    roomTokenExpiresAtMs = Number.isFinite(base) ? base + lifetimeSec * 1000 : null;
+    if (roomTokenExpiresAtMs === null) roomTokenCache = token;
   }
-  return typeof data.token === 'string' ? data.token : null;
+  return token;
 }
 
 /** Registration secret for privileged-role minting (set by the room UI). */
 let instructorSecret: string | undefined;
+
+/**
+ * W59: is `roomTokenCache` still comfortably inside its lifetime at `nowMs`?
+ *
+ * The cache read was a bare `Date.now() < expiresAtMs - MARGIN`. Every comparison
+ * against a NaN bound is false, so a poisoned `roomTokenExpiresAtMs` read as
+ * "expired" — correct by accident here. The inverse is the real hazard: a clock
+ * reading of NaN makes the comparison false, so the cache is treated as still
+ * valid and a privileged seat keeps handing out a token whose true lifetime
+ * cannot be known. Failing CLOSED here (mint a fresh token) is the safe
+ * direction for both readings and costs one mint, which the budget above bounds.
+ */
+function isWithinRoomTokenValidity(nowMs: number): boolean {
+  if (!Number.isFinite(nowMs)) return false;
+  if (roomTokenExpiresAtMs === null || !Number.isFinite(roomTokenExpiresAtMs)) return false;
+  return nowMs < roomTokenExpiresAtMs - ROOM_TOKEN_REFRESH_MARGIN_MS;
+}
 
 /** Configure the seat role (and, for privileged roles, the registration
  *  secret) BEFORE getRoomConnection/joinRoom/createRoom. Both are per-session:
@@ -243,9 +256,54 @@ function isJoinFailure(code: string | undefined, message: string): boolean {
   );
 }
 
-function notify<T>(set: Set<Listener<T>>, payload: T): void {  for (const l of set) {
+/**
+ * W59: fan out one event to every listener, isolating BOTH throw classes.
+ *
+ * THE BUG THIS FIXES
+ * ──────────────────
+ * `Listener<T>` is typed `(payload: T) => void`, but TypeScript's `void` return
+ * type is PERMISSIVE: an `async` callback is assignable to it, and `onX(() => {
+ * await … })` is idiomatic at a call site — the signature accepts it silently.
+ * The old `try { l(payload) } catch` could only ever see a SYNCHRONOUS throw. An
+ * `async` listener returns at its first `await` having produced a pending
+ * promise, so every rejection after that point escaped this try/catch entirely
+ * and became an UNHANDLED REJECTION that nothing in the console logs, reports,
+ * or attributes to any listener.
+ *
+ * That is not hypothetical discipline-the-caller-can-fix. The `onHostCommand` /
+ * `onRemoteEffect` handlers in twinStore had to be rewritten from `async` to
+ * sync-plus-an-explicit-`.catch()` for exactly this reason — but that discipline
+ * lives in the CALLER, and this module is what every future caller goes through.
+ * The guarantee is enforced HERE instead: if a listener returns a thenable, its
+ * rejection is caught and logged with the same `[socketService]` prefix a
+ * synchronous throw gets.
+ *
+ * Why the fan-out stays SYNCHRONOUS (no `await`): `notify` runs inside
+ * socket.io transport handlers and inside `connect_error`'s retry path, where
+ * the rest of the handler must not be reordered behind listener I/O (the token
+ * clear, the socket rebuild). The fire-and-forget rejection handler keeps every
+ * listener invocation in the transport tick, so a listener that calls setState
+ * still does so there.
+ */
+function notify<T>(set: Set<Listener<T>>, payload: T): void {
+  for (const l of set) {
     try {
-      l(payload);
+      const result: unknown = l(payload);
+      // Cheap thenable sniff: the overwhelming majority of listeners return
+      // undefined, so this costs one typeof. The `.then` FUNCTION check is
+      // load-bearing — a listener with an incidental return value
+      // (`onX(() => arr.pop())`) hands back an ordinary object, and calling
+      // `.then` on it would raise a TypeError that the surrounding catch logs as
+      // a listener failure, manufacturing an error for a listener that worked.
+      if (
+        result !== null &&
+        (typeof result === 'object' || typeof result === 'function') &&
+        typeof (result as { then?: unknown }).then === 'function'
+      ) {
+        void (result as PromiseLike<unknown>).then(undefined, (err: unknown) => {
+          console.error('[socketService] async listener rejected', err);
+        });
+      }
     } catch (err) {
       console.error('[socketService] listener threw', err);
     }
@@ -321,15 +379,40 @@ function bindCoreHandlers(s: RoomSocket): void {
   s.on('anomaly_triggered', (p) =>
     notify(remoteEffectListeners, { type: 'anomaly', faultType: p.faultType, intensity: p.intensity, by: p.injectedBy })
   );
-  // S1 m-2 fix (audit A10 m-2): anomaly_broadcast was a DEAD event — the
-  // server emitted it after every RBAC inject but no client bound it, so
-  // follower seats whose anomaly_triggered was missed (join timing, recovery)
-  // never saw the fault. Bind it to the SAME remote-effect path so the fault
-  // reaches followers (twinStore applies it idempotently — re-injecting an
-  // active fault does not grow the fault list, per the gateway's own rule).
-  s.on('anomaly_broadcast', (p) =>
-    notify(remoteEffectListeners, { type: 'anomaly', faultType: p.faultType, intensity: 1, by: 'room' })
-  );
+  // W59: `anomaly_broadcast` is DELIBERATELY NOT BOUND.
+  //
+  // It was bound here by an "S1 m-2" fix whose stated goal was recovery: a
+  // follower seat that missed `anomaly_triggered` would still see the fault.
+  // That goal is already met by a different event — `session_state_update`
+  // carries the session's `activeFaults` array (the server's `roomSessionBroadcast`
+  // spreads the whole session minus the journal, server.ts:3418-3421) and is
+  // re-emitted on join (server.ts:3524), so a seat that joins late or recovers
+  // is handed the authoritative fault list, not a stream of past events.
+  //
+  // Binding it here did not add recovery, it added DOUBLE DELIVERY. The gateway
+  // emits BOTH events for one injection, in that order, to the same room
+  // (server.ts:3570 and :3573), so every fault reached `twinStore` twice:
+  //
+  //  - host seat: `injectFault` ran twice — a second `transport.injectFault`
+  //    post, and the second call carried the hardcoded `intensity: 1` below,
+  //    silently DISCARDING the instructor's chosen intensity;
+  //  - follower seat: `journalEvent('inject', …)` ran twice, and `journalEvent`
+  //    (twinStore.ts:639) unconditionally does `seq: ++this.missionEventSeq`,
+  //    so every injection left a PHANTOM DUPLICATE row in the mission journal —
+  //    the evidence chain the AAR and the qualification certificate read.
+  //
+  // The original justification claimed "twinStore applies it idempotently".
+  // That is true of the GATEWAY's `session.activeFaults` array (which dedupes on
+  // `includes`), and does not describe the client store, where neither
+  // `injectFault` nor `journalEvent` dedupes. The event itself is also a poorer
+  // source: by contract it carries no `intensity` and no operator
+  // (src/shared/roomEvents.ts:202), so it could only ever deliver a fault with
+  // fabricated detail.
+  //
+  // Pinned by tests/unit/socketService.test.ts (and src/services/socketService.test.ts:355-390),
+  // which assert that one injection delivers exactly one remote effect rather than
+  // duplicate rows, so a future re-binding that re-adds dedupe upstream still has to
+  // keep that count at one.
   s.on('telecommand_executed', (p) =>
     notify(remoteEffectListeners, { type: 'command', commandName: p.commandName, parameters: p.parameters ?? {}, by: p.executedBy, role: p.role })
   );
@@ -386,10 +469,32 @@ export async function getRoomConnection(): Promise<RoomSocket> {
     return s;
   })();
 
+  // W59: only clear the latch if THIS attempt still owns it.
+  //
+  // The unconditional `connecting = null` used to live here, and it erased work
+  // this attempt did not start. The ordering makes that reachable on an ordinary
+  // expired-token handshake: `bindCoreHandlers(s)` above installs the persistent
+  // `connect_error` handler BEFORE the `s.once('connect_error', reject)` below, so
+  // on a handshake failure the persistent handler fires FIRST — it nulls
+  // `connecting`, bumps the generation, and kicks off a rebuild whose promise it
+  // assigns to `connecting` (P_B). The `once` listener then rejects this attempt
+  // (P_A), whose `finally` ran unconditionally and set `connecting = null`,
+  // orphaning the in-flight P_B.
+  //
+  // P_B then runs with no latch: a later `getRoomConnection()` sees
+  // `socket === null && connecting === null`, starts P_C, and because both
+  // snapshotted the same `connectionGeneration` the generation guard passes for
+  // both — so both execute `socket = s`. The first socket is never disconnected:
+  // it stays connected with live handlers and the seat receives duplicate
+  // `session_state_update` / `mirror_state` / `host_command` until teardown.
+  //
+  // Comparing identity is what distinguishes "my attempt finished" from "a newer
+  // attempt has taken the latch", which a boolean flag cannot express here.
+  const mine = connecting;
   try {
-    return await connecting;
+    return await mine;
   } finally {
-    connecting = null;
+    if (connecting === mine) connecting = null;
   }
 }
 
@@ -541,6 +646,7 @@ export async function createRoom(opts: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(opts),
+      signal: deadlineSignal(ROOM_REST_TIMEOUT_MS),
     });
     if (res.ok) return { ok: true, status: res.status };
     const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -623,26 +729,26 @@ export function sendHostRelease(roomId: string): void {
 
 // ── S4 (W56+1): checkpoint persistence REST API ────────────────────────────
 
-interface SaveCheckpointPayload {
-  roomId: string;
-  checkpoint: unknown; // TwinCheckpoint from physicsEngine
-}
-
-interface RestoreCheckpointResponse {
-  ok: boolean;
-  seed?: unknown;
-  message?: string;
-}
+// W59: SaveCheckpointPayload / RestoreCheckpointResponse were declared-only shapes
+// with no local binding — saveCheckpoint() / restoreCheckpoint() build their request
+// and response objects inline. Dead interfaces in a hot module just add parse cost,
+// so they are removed rather than exported-for-hypothetical-future-use.
 
 /** POST /api/checkpoints/:roomId/save — persist instructor checkpoint to server. */
 export async function saveCheckpoint(roomId: string, checkpoint: unknown): Promise<void> {
-  const token = await getApiToken();
+  // W59: the ROOM-SCOPED token, not the default console token. Checkpoint writes
+  // are room-scoped and RBAC-gated, and this module's own ADV-02 note (:600-605)
+  // states the rule: the gateway knows this seat by the identity minted at
+  // `join_room`, so a default `apiAuth` token is denied for an instructor seat.
+  // `createRoom` already uses this accessor; these two were the outliers.
+  const token = await getRoomScopedApiToken();
   if (!token) throw new Error('Not signed in — missing session token');
   const headers = new Headers({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` });
   const res = await fetch(`/api/checkpoints/${encodeURIComponent(roomId)}/save`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ checkpoint }),
+    signal: deadlineSignal(ROOM_REST_TIMEOUT_MS),
   });
   if (!res.ok) {
     const msg = await res.text().catch(() => 'Unknown error saving checkpoint');
@@ -652,15 +758,25 @@ export async function saveCheckpoint(roomId: string, checkpoint: unknown): Promi
 
 /** GET /api/checkpoints/:roomId/latest — restore most recent checkpoint for room. */
 export async function restoreCheckpoint(roomId: string): Promise<{ ok: true; seed: unknown } | { ok: false; message: string }> {
-  const token = await getApiToken();
+  // Room-scoped token — see saveCheckpoint above. Both functions are the ONLY two
+  // room-scoped REST callers that were still using the console-wide identity.
+  const token = await getRoomScopedApiToken();
   if (!token) return { ok: false, message: 'Not signed in' };
   const headers = new Headers({ Authorization: `Bearer ${token}` });
-  const res = await fetch(`/api/checkpoints/${encodeURIComponent(roomId)}/latest`, { headers });
+  const res = await fetch(`/api/checkpoints/${encodeURIComponent(roomId)}/latest`, {
+    headers,
+    signal: deadlineSignal(ROOM_REST_TIMEOUT_MS),
+  });
   if (!res.ok) {
     const msg = await res.text().catch(() => 'Unknown error restoring checkpoint');
     return { ok: false, message: `Failed to restore checkpoint: ${msg}` };
   }
-  const data = await res.json() as { ok: boolean; seed?: unknown; message?: string };
+  const data = (await res.json().catch(() => null)) as {
+    ok: boolean;
+    seed?: unknown;
+    message?: string;
+  } | null;
+  if (!data) return { ok: false, message: 'Checkpoint response was not valid JSON' };
   return data.ok ? { ok: true, seed: data.seed! } : { ok: false, message: data.message || 'Checkpoint not found' };
 }
 

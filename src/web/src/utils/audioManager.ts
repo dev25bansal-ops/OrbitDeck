@@ -32,14 +32,32 @@ class MissionControlAudio {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      // W59: `void … .catch()` — the house pattern (mccTones.ts:94/:107). A bare
+      // `resume()` returns a promise that REJECTS under the autoplay policy
+      // whenever the resume is not user-gesture-initiated, which is the normal
+      // case for a context resumed by a poll loop or a fault alarm arriving from
+      // the transport. Unhandled, that rejection surfaces as a console error with
+      // no caller attributable to it. Nothing here needs the result.
+      void this.ctx.resume().catch(() => undefined);
     }
   }
 
   public setMuted(muted: boolean) {
     if (this.isMuted === muted) return;
     this.isMuted = muted;
-    this.subscribers.forEach((cb) => cb(muted));
+    // W59: per-subscriber isolation, matching mccTones.ts:329-335. `forEach` over a
+    // Set propagates a throw out of the callback: one broken subscriber (a
+    // component that threw in its own render, or a listener left mounted against
+    // an unmounted tree) aborted the fan-out, so every LATER panel kept the old
+    // mute state while `getIsMuted()` already reported the new one — the store and
+    // the UI permanently disagreeing about whether the console is muted.
+    for (const cb of this.subscribers) {
+      try {
+        cb(muted);
+      } catch {
+        /* a broken subscriber cannot veto the mute for everyone else */
+      }
+    }
   }
 
   public getIsMuted(): boolean {

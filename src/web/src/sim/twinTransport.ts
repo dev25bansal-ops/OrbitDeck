@@ -122,8 +122,10 @@ export const buildTwinCheckpointSeed = TwinCheckpointSeed;
  * bugs, so they are fixable here. The seed alone decides each case: a fault
  * present in activeFaults was active when the frame was captured, so a logged
  * (re-)injection is already reflected and is dropped; one absent from it was
- * never injected, or was cleared afterwards, so it replays. Symmetrically, a
- * non-empty ledger proves a logged clearAllFaults postdates the frame.
+ * never injected, or was cleared afterwards, so it replays. A logged
+ * `clearAllFaults` is a no-op only when NOTHING is active — see the W59 note
+ * on that branch for the drop it used to cause when the seed had already
+ * absorbed the clear.
  */
 function planFailoverReplay(
   mutations: readonly Mutation[],
@@ -142,10 +144,40 @@ function planFailoverReplay(
     if (m.kind === 'setSpacecraftModel') {
       model = m;
     } else if (m.kind === 'injectFault') {
-      if (!live.has(m.fault)) plan.push(m);
+      // W59: `live` is the running model of what is active AFTER the plan
+      // built so far is applied — a replayed injection makes the fault active,
+      // so it must join the set. Without this, a logged `inject` followed by a
+      // logged `clear` replayed the injection but DROPPED its own clear (the
+      // gate below saw an empty set), resurrecting a fault the operator had
+      // just cleared.
+      if (!live.has(m.fault)) {
+        live.add(m.fault);
+        plan.push(m);
+      }
     } else if (m.kind === 'clearAllFaults') {
-      // Replaying this also empties the alarm list (physicsEngine.ts:430),
-      // which would discard the seed's restored alarms for nothing.
+      // W59 (regression): this branch was gated on `live.size > 0` to avoid
+      // emptying the seed's restored alarm list "for nothing". That reasoning
+      // was wrong, and the gate SILENTLY DROPPED the mutation:
+      //
+      //   inject(RW2) → clearAllFaults → worker pushes a snapshot carrying
+      //   activeFaults: [] (the fault really is cleared) → worker dies.
+      //
+      // The seed's `live` set is empty, so the clear was dropped and the
+      // fallback twin resumed with the fault RE-RAMPING from phase 0 — the
+      // exact opposite of the operator's command. Verified: RW-2 friction
+      // climbed 0.011 → 0.0137 with `adcs_rw2_warn`/`adcs_rw2_critical`
+      // latched and globalHealth pinned at 65 on a vehicle the operator had
+      // explicitly recovered. The comment right above it ("Symmetrically, a
+      // non-empty ledger proves a logged clearAllFaults postdates the frame")
+      // describes the opposite test than the code implements.
+      //
+      // The correct rule: a `clearAllFaults` is a no-op only when the seed's
+      // fault list is ALREADY empty — nothing left for it to clear. When the
+      // seed carries faults, the operator's clear provably did NOT reach them
+      // (they are active at the captured frame), so it MUST replay. The
+      // alarm-list cost it was avoiding is not "for nothing": the seed's
+      // alarms belong to a frame in which those faults were still live, so
+      // they should have been cleared by the same command.
       if (live.size > 0) {
         live.clear();
         plan.push(m);
@@ -661,7 +693,7 @@ export class AutoTwinTransport implements TwinTransport {
       // tally when the list is consumed so it reports per-window, not forever.
       const excess = this.mutations.length - AutoTwinTransport.MUTATIONS_CAP;
       this.mutationsDropped += excess;
-      this.mutations = this.mutations.slice(AutoTwinTransport.MUTATIONS_CAP);
+      this.mutations = this.mutations.slice(-AutoTwinTransport.MUTATIONS_CAP);
     }
   };
   private listeners = new Set<SnapshotListener>();

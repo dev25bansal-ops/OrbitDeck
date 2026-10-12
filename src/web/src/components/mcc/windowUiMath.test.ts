@@ -7,6 +7,7 @@ import {
   cycleTileIndex,
   dragMoved,
   dragRect,
+  keymapFor,
   resizeRect,
   snapOverlayRect,
   clampDragRect,
@@ -15,7 +16,13 @@ import {
   topmostWindowId,
   type UiRect,
   type UiSize,
+  type WmKeyAction,
+  type WmKeyBinding,
+  type WmKeyInput,
 } from './windowUiMath';
+// W59: the snap-preview/commit parity test compares the PURE preview against
+// the store's REAL action, so it imports the kernel rather than a copy of it.
+import { applySnap, emptyLayout, windowManager } from '../../state/windowManager';
 
 const R: UiRect = { x: 100, y: 50, w: 400, h: 300 };
 const MIN: UiSize = { w: 100, h: 80 };
@@ -214,5 +221,200 @@ describe('cycleTileIndex (n6: first press lands on grid)', () => {
       expect(i).toBeGreaterThanOrEqual(0);
       expect(i).toBeLessThan(Math.max(1, Math.floor(count)));
     }
+  });
+});
+
+// ── W59: the WM keymap (previously untested — the whole Ctrl+Alt layer) ─────
+
+describe('keymapFor — every bound combination resolves', () => {
+  const bind = (key: string, extra: Partial<WmKeyInput> = {}): WmKeyBinding | null =>
+    keymapFor({ ctrlKey: true, altKey: true, shiftKey: false, key, ...extra });
+
+  it('arrow keys bind the three snap zones, all targeting the focused window', () => {
+    expect(bind('ArrowLeft')).toEqual({ action: 'snap-left', needsFocused: true });
+    expect(bind('ArrowRight')).toEqual({ action: 'snap-right', needsFocused: true });
+    // Ctrl+Alt+↑ is MAXIMIZE (the 'top' zone), not a vertical half — the same
+    // mapping WindowManagerShell's SNAP_ACTION_ZONE table commits.
+    expect(bind('ArrowUp')).toEqual({ action: 'snap-max', needsFocused: true });
+  });
+
+  it('digits 1-4 bind the four quarters in reading order (TL/TR/BL/BR)', () => {
+    expect(bind('1')?.action).toBe('snap-tl');
+    expect(bind('2')?.action).toBe('snap-tr');
+    expect(bind('3')?.action).toBe('snap-bl');
+    expect(bind('4')?.action).toBe('snap-br');
+  });
+
+  it('G/C/R bind the three tiling modes as DESKTOP-WIDE actions', () => {
+    expect(bind('g')).toEqual({ action: 'tile-grid', needsFocused: false });
+    expect(bind('c')).toEqual({ action: 'tile-columns', needsFocused: false });
+    expect(bind('r')).toEqual({ action: 'tile-rows', needsFocused: false });
+  });
+
+  it('W closes and M minimizes the FOCUSED window', () => {
+    expect(bind('w')).toEqual({ action: 'close', needsFocused: true });
+    expect(bind('m')).toEqual({ action: 'minimize', needsFocused: true });
+  });
+
+  it('letters resolve case-insensitively (caps-lock, Shift+letter)', () => {
+    // `e.key` for Shift+g is 'G', so a shifted letter must still bind — and
+    // must not fall through to the browser as an unbound key.
+    expect(keymapFor({ ctrlKey: true, altKey: true, shiftKey: true, key: 'G' })?.action).toBe(
+      'tile-grid',
+    );
+    expect(bind('W')?.action).toBe('close');
+    expect(bind('M')?.action).toBe('minimize');
+  });
+
+  it('Shift is TOLERATED on top of Ctrl+Alt (documented, not ignored)', () => {
+    expect(bind('ArrowLeft', { shiftKey: true })).toEqual({
+      action: 'snap-left',
+      needsFocused: true,
+    });
+  });
+});
+
+describe('keymapFor — unbound combinations return null (the app keeps its keys)', () => {
+  const unbound = (e: WmKeyInput): boolean => keymapFor(e) === null;
+
+  it('every binding REQUIRES both Ctrl and Alt', () => {
+    expect(unbound({ ctrlKey: false, altKey: true, shiftKey: false, key: 'w' })).toBe(true);
+    expect(unbound({ ctrlKey: true, altKey: false, shiftKey: false, key: 'w' })).toBe(true);
+    expect(unbound({ ctrlKey: false, altKey: false, shiftKey: false, key: 'ArrowLeft' })).toBe(
+      true,
+    );
+  });
+
+  it('a plain letter with no modifiers never binds', () => {
+    // This is the property that lets the command console own its own keys:
+    // 'w', 'c', 'r', 'm' are ordinary typing keys.
+    for (const key of ['w', 'c', 'r', 'm', 'g']) {
+      expect(unbound({ ctrlKey: false, altKey: false, shiftKey: false, key }), key).toBe(true);
+    }
+  });
+
+  it('Ctrl+Alt with an UNBOUND key returns null', () => {
+    for (const key of ['q', 'e', 'z', '5', '0', ' ', 'Enter', 'Escape', 'Tab', 'ArrowDown']) {
+      expect(unbound({ ctrlKey: true, altKey: true, shiftKey: false, key }), key).toBe(true);
+    }
+  });
+
+  it('ArrowDown is NOT a WM action — it is reserved for tablist navigation', () => {
+    // MccWorkspace's tablist owns ArrowDown/Up; binding it here would let the
+    // shell swallow the console-position roster's vertical navigation.
+    expect(unbound({ ctrlKey: true, altKey: true, shiftKey: false, key: 'ArrowDown' })).toBe(true);
+  });
+
+  it('a multi-character key is never case-folded into a single-letter binding', () => {
+    // The fold is `key.length === 1 ? lower : key` — 'F1' and 'ArrowLeft' must
+    // survive intact or the switch's single-char cases would catch them.
+    expect(unbound({ ctrlKey: true, altKey: true, shiftKey: false, key: 'F1' })).toBe(true);
+    expect(unbound({ ctrlKey: true, altKey: true, shiftKey: false, key: 'Enter' })).toBe(true);
+  });
+});
+
+describe('keymapFor — the shipped bindings agree with the HELP cheat-sheet and SNAP table', () => {
+  it('every zone the SNAP_ACTION_ZONE table maps is reachable from the keyboard', () => {
+    // WindowManagerShell dispatches keymapFor's action through
+    // SNAP_ACTION_ZONE → snapToLayout. A binding with no zone entry would fall
+    // through the switch's `default` and dispatch NOTHING while still eating
+    // the keystroke (preventDefault already ran) — a silent no-op shortcut.
+    const zones: Partial<Record<WmKeyAction, string>> = {
+      'snap-left': 'left',
+      'snap-right': 'right',
+      'snap-max': 'top',
+      'snap-tl': 'tl',
+      'snap-tr': 'tr',
+      'snap-bl': 'bl',
+      'snap-br': 'br',
+    };
+    const reachable = new Set(
+      ['ArrowLeft', 'ArrowRight', 'ArrowUp', '1', '2', '3', '4']
+        .map((key) => keymapFor({ ctrlKey: true, altKey: true, shiftKey: false, key })?.action)
+        .filter((a): a is WmKeyAction => a !== undefined),
+    );
+    for (const action of Object.keys(zones)) {
+      expect(reachable, `${action} must be keyboard-reachable`).toContain(action);
+    }
+  });
+
+  it('the binding set is exactly the 12 advertised shortcuts — no hidden actions', () => {
+    const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', '1', '2', '3', '4', 'g', 'c', 'r', 'w', 'm'];
+    const actions = keys.map(
+      (key) => keymapFor({ ctrlKey: true, altKey: true, shiftKey: false, key })?.action,
+    );
+    // 12 bindings, all distinct: a duplicated action would mean one advertised
+    // shortcut silently does nothing.
+    expect(new Set(actions).size).toBe(12);
+    expect(actions.every((a) => a !== undefined)).toBe(true);
+  });
+});
+
+// ── W59: preview/commit parity between windowUiMath and the store ───────────
+
+describe('snapOverlayRect — mirrors the rect the store will actually commit', () => {
+  /** Open one throwaway window and return its id, so applySnap has a target. */
+  const seedOne = (): string =>
+    windowManager.openWindow({
+      panel: 'master-alarm',
+      title: 'MASTER ALARM',
+      rect: { x: 10, y: 10, w: 300, h: 200 },
+    }).windowId;
+
+  it('left/right/top previews equal applySnap committed rects, at several viewports', () => {
+    // The frame shows snapOverlayRect WHILE dragging and then commits
+    // applySnap(zone) on pointerup. If the two ever disagree, the operator is
+    // shown one geometry and gets another — the preview stops being a promise.
+    // This pins the PURE preview against the store's REAL kernel action rather
+    // than against a transcription of it.
+    const viewports = [
+      { w: 1280, h: 800 },
+      { w: 1920, h: 1080 },
+      { w: 900, h: 700 },
+      { w: 640, h: 480 }, // below 2×MIN_SNAP_W: the Math.max must win
+    ];
+    try {
+      for (const vp of viewports) {
+        // A fresh desk per viewport: applySnap carries forward `maximized` and
+        // `restoreRect`, so re-running it on an already-snapped window would
+        // compare the preview against a second-generation state.
+        windowManager.reset();
+        const id = seedOne();
+        for (const zone of ['left', 'right', 'top'] as const) {
+          const next = windowManager.getSnapshot();
+          const laid = applySnap(
+            { ...emptyLayout(), windows: next.windows, focusedId: next.focusedId },
+            id,
+            zone,
+            vp,
+          );
+          expect(snapOverlayRect(zone, vp), `${zone} @ ${vp.w}x${vp.h}`).toEqual(
+            laid.windows[0]!.rect,
+          );
+        }
+      }
+    } finally {
+      windowManager.reset();
+    }
+  });
+
+  it('a null zone shows no overlay (no snap armed)', () => {
+    expect(snapOverlayRect(null, { w: 1280, h: 800 })).toBeNull();
+  });
+
+  it('the right half starts exactly where the viewport ends minus the snapped width', () => {
+    const vp = { w: 1440, h: 900 };
+    const r = snapOverlayRect('right', vp)!;
+    expect(r.x + r.w).toBe(vp.w);
+    const l = snapOverlayRect('left', vp)!;
+    expect(l.x).toBe(0);
+    expect(r.w).toBe(l.w);
+  });
+
+  it('a viewport narrower than 2×MIN_SNAP_W still yields a usable MIN_SNAP_W preview', () => {
+    // Math.max(MIN_SNAP_W, half - gutter): the preview must never promise a
+    // window narrower than the store's own minimum resize size.
+    const narrow = snapOverlayRect('left', { w: 300, h: 500 })!;
+    expect(narrow.w).toBe(280);
   });
 });

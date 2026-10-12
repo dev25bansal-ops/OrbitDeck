@@ -222,6 +222,10 @@ describe('channel → StripChart mapping', () => {
   it('a zero lap window is a real value, not a fallback to the panel default', () => {
     // `??` (not `||`) on the per-channel override: windowS=0 must reach the
     // chart instead of silently collapsing back to 60 s.
+    //
+    // W68: the caption line was updated too. With a single channel overriding,
+    // the bank IS uniform, so the header honestly reports that channel's lap —
+    // `0s LAP` — rather than the panel default it is not drawing.
     render(
       <StackedStripPanel
         subsystem="EPS"
@@ -230,30 +234,29 @@ describe('channel → StripChart mapping', () => {
       />,
     );
     expect(attr(getCharts()[0]!, 'data-window-s')).toBe('0');
-    expect(countLine()).toBe('1 CH · 60s LAP');
+    expect(countLine()).toBe('1 CH · 0s LAP');
   });
 
-  it('BUG-1: the header lap window ignores per-channel overrides', () => {
-    // Defect (pinned as-is, NOT fixed here): the panel advertises a single
-    // "Ns LAP" figure taken from `windowS`, while every channel may run its
-    // own lap (`StripChannel.windowS`). With a mixed bank the header claims a
-    // sweep rate two-thirds of the column does not actually use.
+  it('BUG-1 (RESOLVED, W68): a mixed bank reports MIXED LAP, never a sweep no chart runs', () => {
+    // Originally pinned as a live defect: the panel advertised a single "Ns LAP"
+    // figure taken from `windowS`, while every channel may run its own lap
+    // (`StripChannel.windowS`). With a mixed bank the header claimed a sweep
+    // rate two-thirds of the column did not actually use.
     //
-    // W67 / NEW-SSP-1 (2026-10-02): still the shipped behaviour, and still
-    // unreachable from production — no caller sets StripChannel.windowS, so the
-    // mixed case exists only in this fixture. Whether the header should print a
-    // mixed-bank summary or the override should go is an OWNER DECISION (the repo
-    // has no numeric-range readout convention to copy; stripPaperCache.ts:59
-    // already keys on the per-channel value, so the override is intended surface).
-    // If the contract changes, flip the two assertions below in the same commit
-    // and record which option was chosen and why.
+    // The OWNER DECISION this test left open has since been made, and implemented
+    // in `lapCaption` (StackedStripPanel.tsx, marked CORRECTNESS F6): a mixed
+    // bank has no single true figure, so it prints `MIXED LAP` rather than picking
+    // one and hoping; a bank that agrees on one lap reports that lap, including
+    // when that lap is `0`. This test now pins the RESOLVED contract, and the
+    // sensitivity note is retained: re-reading `windowS` directly in the caption
+    // turns the assertion below red while the per-channel tests still pass.
     const channels: StripChannel[] = [
       makeChannel({ windowS: 10 }),
       makeChannel({ id: 'eps-b', windowS: 20 }),
       makeChannel({ id: 'eps-c' }),
     ];
     render(<StackedStripPanel subsystem="EPS" channels={channels} windowS={60} />);
-    expect(countLine()).toBe('3 CH · 60s LAP');
+    expect(countLine()).toBe('3 CH · MIXED LAP');
     expect(getCharts().map((el) => attr(el, 'data-window-s'))).toEqual(['10', '20', '60']);
   });
 

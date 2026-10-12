@@ -17,6 +17,9 @@ import { audioManager } from '../../utils/audioManager';
 // out-of-authority command is rejected client-side with an honest
 // NOT AUTHORIZED message instead of a doomed RPC.
 import { type FlightCommand } from '@shared/commandVocabulary';
+// CELL2-WARN-TIER: the cell #2 temperature tile trips on the single-sourced warning tier
+// the twin classifies with (see the tile + caption below) — imported, not restated.
+import { ADCS_FAULT_TRIP_CURRENT_AMPS, FOD_THRESHOLDS, isFodBatteryWarning } from '@shared/fodThresholds';
 import { consoleAccess, notAuthorizedForSeat, parseCommand } from '../mcc/commandConsoleLogic';
 import {
   getRoomRole,
@@ -188,10 +191,10 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
       rw2_amps: parseFloat(rw2Amps.toFixed(3)),
       rw3_amps: parseFloat(rw3.toFixed(3)),
       rw2_temp: parseFloat(rw2Temp.toFixed(1)),
-      bat_soc: parseFloat(state.battery.stateOfChargePct.toFixed(1)),
-      pitch_rate: parseFloat(state.attitude.ratesDegS[1].toFixed(4)),
-      bus_v: parseFloat(state.battery.busVoltageV.toFixed(2)),
-      tank_pressure: parseFloat(state.propulsion.tankPressureBar.toFixed(1)),
+      bat_soc: parseFloat((state.battery?.stateOfChargePct ?? 0).toFixed(1)),
+      pitch_rate: parseFloat((state.attitude?.ratesDegS?.[1] ?? 0).toFixed(4)),
+      bus_v: parseFloat((state.battery?.busVoltageV ?? 0).toFixed(2)),
+      tank_pressure: parseFloat((state.propulsion?.tankPressureBar ?? 0).toFixed(1)),
     };
 
     setHistory((prev) => {
@@ -275,10 +278,19 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             </span>
           ) : (
             alarms.slice(0, 2).map(alarm => (
-              <div
+              <button
                 key={alarm.id}
+                type="button"
                 onClick={() => onAcknowledgeAlarm(alarm.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-mono flex items-center space-x-2 cursor-pointer transition shadow-sm ${
+                // W59 (audit): this was a `<div onClick>` — not focusable, not in the
+                // tab order, and invisible to a screen-reader user, so the one control
+                // that clears an annunciated critical alarm was reachable by mouse
+                // ONLY. In a keyboard-driven console that means an alarm can fire and
+                // never be acknowledged without a pointing device. `role="button"` is
+                // implied by the element; the aria-label names the action and the
+                // subsystem together so the button announces what it acknowledges.
+                aria-label={`Acknowledge ${alarm.severity} alarm on ${alarm.subsystem}: ${alarm.title}`}
+                className={`px-2.5 py-1 rounded-lg text-xs font-mono flex items-center space-x-2 cursor-pointer transition shadow-sm text-left ${
                   alarm.severity === 'emergency' || alarm.severity === 'critical'
                     ? 'bg-mcc-critical/15 border border-mcc-critical/50 text-rose-300 animate-pulse'
                     : 'bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300'
@@ -292,13 +304,19 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                     ACK
                   </span>
                 )}
-              </div>
+              </button>
             ))
           )}
         </div>
 
         <button
           onClick={toggleSound}
+          // W59 (audit): the dashboard's mute control was named by `title` alone,
+          // which a screen reader does not reliably expose as the accessible name.
+          // An explicit aria-label (matching MissionHeader's wording for the same
+          // action) makes both controls announce identically.
+          aria-label={soundMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+          aria-pressed={soundMuted}
           className="text-mcc-dim hover:text-mcc-text p-1 text-xs"
           title={soundMuted ? 'Unmute Audio Cues' : 'Mute Audio Cues'}
         >
@@ -321,6 +339,13 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as SubsystemType)}
+              // W59 (audit): `aria-pressed` pins which subsystem panel is showing. The
+              // active panel was previously conveyed by colour alone, so a screen-reader
+              // user tabbing through the five subsystems had no way to tell which one
+              // was open. `role="tab"`/`aria-selected` would be the fuller pattern, but
+              // this strip does not implement arrow-key tab navigation yet — claiming
+              // the tab role without the roving-focus contract would misrepresent it.
+              aria-pressed={isActive}
               className={`flex items-center space-x-1.5 px-3 py-2 font-bold rounded-t-lg transition border-t-2 shrink-0 ${
                 isActive
                   ? 'bg-mcc-panel text-mcc-info border-mcc-info shadow-sm'
@@ -349,21 +374,32 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">RW-2 MOTOR CURRENT</div>
                 <div className={`text-sm font-extrabold mt-0.5 ${
-                  (rw2?.currentDrawAmps ?? 0) > 0.6 ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
+                  // RW2-CURRENT-TIER: the trip is the single-sourced fault-trip constant —
+                  // imported, not restated as a 0.6 literal (was `> 0.6`, the same value).
+                  (rw2?.currentDrawAmps ?? 0) > ADCS_FAULT_TRIP_CURRENT_AMPS ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
                 }`}>
                   {readTelemetry(rw2?.currentDrawAmps, 3)} A
                 </div>
-                <div className="text-[10px] text-mcc-dim mt-1">Threshold: &lt; 0.50 A</div>
+                <div className="text-[10px] text-mcc-dim mt-1">Threshold: &lt; {ADCS_FAULT_TRIP_CURRENT_AMPS.toFixed(2)} A</div>
               </div>
 
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">RW-2 TEMPERATURE</div>
                 <div className={`text-sm font-extrabold mt-0.5 ${
-                  (rw2?.temperatureC ?? 0) > 35 ? 'text-mcc-critical' : 'text-mcc-nominal'
+                  // RW2-TEMP-TIER: the trip is the single-sourced WHEEL critical-temperature
+                  // tier the twin classifies with (physicsEngine.ts:1018:
+                  // `rw2.temperatureC > THRESHOLDS.rw2Temp.critC`, which
+                  // fodThresholdPhysicsContract pins === FOD_THRESHOLDS.adcs.rwCurrent.
+                  // criticalTempC, 45 °C). The old `> 35` was a private literal equal to the
+                  // BATTERY-cell warning tier, so the tile painted the wheel critical-red
+                  // across 36–44 °C while the twin held it healthy.
+                  (rw2?.temperatureC ?? 0) > FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC ? 'text-mcc-critical' : 'text-mcc-nominal'
                 }`}>
                   {readTelemetry(rw2?.temperatureC, 1)} °C
                 </div>
-                <div className="text-[10px] text-mcc-dim mt-1">Bearing Friction Bay</div>
+                {/* RW2-TEMP-TIER: the caption names the tier the tile actually trips on — the
+                    single-sourced wheel crit tier, so trigger and label cannot drift. */}
+                <div className="text-[10px] text-mcc-dim mt-1">Limit: &gt; {FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC}°C</div>
               </div>
 
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
@@ -392,12 +428,12 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             <div className="grid grid-cols-4 gap-2.5 text-xs font-mono">
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">BUS VOLTAGE</div>
-                <div className="text-sm font-extrabold text-mcc-info mt-0.5">{state.battery.busVoltageV.toFixed(2)} V</div>
+                <div className="text-sm font-extrabold text-mcc-info mt-0.5">{readTelemetry(state.battery?.busVoltageV, 2)} V</div>
                 <div className="text-[10px] text-mcc-dim mt-1">28V Regulated Bus</div>
               </div>
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[10px] font-bold">BATTERY STATE OF CHARGE</div>
-                <div className="text-sm font-extrabold text-mcc-nominal mt-0.5">{state.battery.stateOfChargePct.toFixed(1)}%</div>
+                <div className="text-sm font-extrabold text-mcc-nominal mt-0.5">{readTelemetry(state.battery?.stateOfChargePct, 1)}%</div>
                 <div className="text-[10px] text-mcc-dim mt-1">Li-Ion 4S Pack</div>
               </div>
               <div className="bg-mcc-panel p-2.5 rounded-lg border border-mcc-line shadow-sm">
@@ -411,11 +447,30 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                 <div className="text-mcc-dim text-[10px] font-bold">CELL #2 TEMPERATURE</div>
                 <div className={`text-sm font-extrabold mt-0.5 ${
                   // NEW-POSCELL: cell #2 by id — index 1 was correct only by seed order.
-                  (state.battery.cells.find((c) => c.id === 2)?.temperatureC ?? 0) > 40 ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
+                  // CELL2-WARN-TIER: the trip is the single-sourced warning tier the twin
+                  // classifies cell #2 with (isFodBatteryWarning → warningTempC, 35 °C), the
+                  // same tier the engine raises `bat_cell2_warn` on (physicsEngine.ts:1091).
+                  // The old `> 40` was a private literal that sat 5 °C above it, so the tile
+                  // stayed NOMINAL across the whole 35–40 °C band the engine was already
+                  // alarming on — the exact drift W60 (CCS-THRESH) closed for this same field
+                  // in the sibling CCSDS packet inspector.
+                  isFodBatteryWarning(state.battery.cells.find((c) => c.id === 2)?.temperatureC ?? 0) ? 'text-mcc-critical animate-pulse' : 'text-mcc-nominal'
                 }`}>
-                  {state.battery.cells.find((c) => c.id === 2)?.temperatureC.toFixed(1)} °C
+                  {/* CELL2-UNBOUNDED: `readTelemetry` here too. This tile was the last
+                      unguarded `.toFixed` on an optional-chained lookup, and it fails
+                      two different ways depending on which half of the chain is missing:
+                      an ABSENT node short-circuits past `.toFixed` and renders a bare
+                      `°C` with no reading (which `EPS_ISOLATE_BATTERY_CELL(cellId=2)` —
+                      a command this panel's own terminal can uplink — produces), while a
+                      PRESENT node with a null field reaches `.toFixed` and throws,
+                      escaping to the root ErrorBoundary. Both are the same defect the
+                      RW-2 audit fixed one tile over, and the sibling tiles above already
+                      read through this helper. */}
+                  {readTelemetry(state.battery.cells.find((c) => c.id === 2)?.temperatureC, 1)} °C
                 </div>
-                <div className="text-[10px] text-mcc-dim mt-1">Limit: 45°C</div>
+                {/* CELL2-WARN-TIER: the caption names the tier the tile actually trips on —
+                    the single-sourced warning tier (35 °C), not the 45 it never checks. */}
+                <div className="text-[10px] text-mcc-dim mt-1">Limit: {FOD_THRESHOLDS.eps.batteryCell.warningTempC}°C</div>
               </div>
             </div>
 
@@ -435,8 +490,12 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                         {cell.status}
                       </span>
                     </div>
-                    <div className="text-mcc-dim text-[11px] mt-1">{cell.voltageV.toFixed(2)} V | {cell.temperatureC.toFixed(1)}°C</div>
-                    <div className="text-mcc-dim text-[11px]">{cell.currentDrawAmps.toFixed(2)} A Draw</div>
+                    {/* CELL2-UNBOUNDED (matrix): same class of defect, every field, every
+                        cell. This block renders all N cells, so one malformed cell
+                        blanked the whole console. Routed through `readTelemetry` like the
+                        RW-2 and cell-#2 tiles. */}
+                    <div className="text-mcc-dim text-[11px] mt-1">{readTelemetry(cell.voltageV, 2)} V | {readTelemetry(cell.temperatureC, 1)}°C</div>
+                    <div className="text-mcc-dim text-[11px]">{readTelemetry(cell.currentDrawAmps, 2)} A Draw</div>
                   </div>
                 ))}
               </div>
@@ -449,14 +508,14 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
           <div className="bg-mcc-panel p-3.5 rounded-xl border border-mcc-line shadow-sm space-y-2 text-xs font-mono">
             <span className="font-bold text-mcc-text block">SATELLITE THERMAL NODAL NETWORK</span>
             <div className="space-y-1.5">
-              {state.thermalNodes.map(node => (
+              {(state.thermalNodes ?? []).map(node => (
                 <div key={node.id} className="flex items-center justify-between p-2.5 bg-mcc-panel2 rounded-lg border border-mcc-line">
                   <div>
                     <span className="text-mcc-info font-extrabold">{node.id}</span> — <span className="text-mcc-text font-semibold">{node.name}</span>
                   </div>
                   <div className="flex items-center space-x-3">
-                    <span className={`font-bold ${node.temperatureC > node.maxTempLimitC ? 'text-mcc-critical' : 'text-mcc-nominal'}`}>
-                      {node.temperatureC.toFixed(1)} °C
+                    <span className={`font-bold ${(node.temperatureC ?? 0) > node.maxTempLimitC ? 'text-mcc-critical' : 'text-mcc-nominal'}`}>
+                      {readTelemetry(node.temperatureC, 1)} °C
                     </span>
                     <span className="text-mcc-dim text-[10px]">[{node.minTempLimitC}°C / {node.maxTempLimitC}°C]</span>
                   </div>
@@ -473,15 +532,19 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             <div className="grid grid-cols-3 gap-2.5">
               <div className="p-2.5 bg-mcc-panel2 rounded-lg border border-mcc-line">
                 <div className="text-mcc-dim text-[10px] font-bold">CARRIER FREQUENCY</div>
-                <div className="text-mcc-info font-extrabold text-sm mt-0.5">{state.rf.frequencyMhz} MHz</div>
+                <div className="text-mcc-info font-extrabold text-sm mt-0.5">{state.rf?.frequencyMhz ?? 'NO DATA'} MHz</div>
               </div>
               <div className="p-2.5 bg-mcc-panel2 rounded-lg border border-mcc-line">
                 <div className="text-mcc-dim text-[10px] font-bold">SIGNAL-TO-NOISE (SNR)</div>
-                <div className="text-mcc-nominal font-extrabold text-sm mt-0.5">{state.rf.snrDb.toFixed(1)} dB</div>
+                <div className="text-mcc-nominal font-extrabold text-sm mt-0.5">{readTelemetry(state.rf?.snrDb, 1)} dB</div>
               </div>
               <div className="p-2.5 bg-mcc-panel2 rounded-lg border border-mcc-line">
                 <div className="text-mcc-dim text-[10px] font-bold">BIT ERROR RATE (BER)</div>
-                <div className="text-mcc-text font-extrabold text-sm mt-0.5">{state.rf.bitErrorRate.toExponential(1)}</div>
+                <div className="text-mcc-text font-extrabold text-sm mt-0.5">
+                  {typeof state.rf?.bitErrorRate === 'number' && Number.isFinite(state.rf.bitErrorRate)
+                    ? state.rf.bitErrorRate.toExponential(1)
+                    : 'NO DATA'}
+                </div>
               </div>
             </div>
           </div>
@@ -494,15 +557,15 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             <div className="grid grid-cols-3 gap-2.5">
               <div className="p-2.5 bg-mcc-panel2 rounded-lg border border-mcc-line">
                 <div className="text-mcc-dim text-[10px] font-bold">TANK PRESSURE</div>
-                <div className="text-mcc-info font-extrabold text-sm mt-0.5">{state.propulsion.tankPressureBar.toFixed(1)} Bar</div>
+                <div className="text-mcc-info font-extrabold text-sm mt-0.5">{readTelemetry(state.propulsion?.tankPressureBar, 1)} Bar</div>
               </div>
               <div className="p-2.5 bg-mcc-panel2 rounded-lg border border-mcc-line">
                 <div className="text-mcc-dim text-[10px] font-bold">PROPELLANT REMAINING</div>
-                <div className="text-mcc-nominal font-extrabold text-sm mt-0.5">{state.propulsion.propellantMassKg.toFixed(2)} kg</div>
+                <div className="text-mcc-nominal font-extrabold text-sm mt-0.5">{readTelemetry(state.propulsion?.propellantMassKg, 2)} kg</div>
               </div>
               <div className="p-2.5 bg-mcc-panel2 rounded-lg border border-mcc-line">
                 <div className="text-mcc-dim text-[10px] font-bold">CHAMBER TEMP</div>
-                <div className="text-mcc-text font-extrabold text-sm mt-0.5">{state.propulsion.chamberTempC.toFixed(1)} °C</div>
+                <div className="text-mcc-text font-extrabold text-sm mt-0.5">{readTelemetry(state.propulsion?.chamberTempC, 1)} °C</div>
               </div>
             </div>
 
@@ -566,11 +629,20 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
           onSubmit={(e) => { e.preventDefault(); handleSendCommand(); }}
           className="mt-2 flex items-center space-x-2"
         >
+          <label htmlFor="cmd-uplink-input" className="sr-only">
+            Telemetry command uplink — type a command name (e.g. ADCS_SWITCH_WHEEL_SPARE)
+          </label>
           <input
+            id="cmd-uplink-input"
             type="text"
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
             placeholder="Type command name (e.g. ADCS_SWITCH_WHEEL_SPARE, EPS_ISOLATE_BATTERY_CELL)..."
+            // W59 (audit): the placeholder was the field's ONLY name. A placeholder is
+            // not an accessible name — it vanishes as soon as the operator types, and
+            // several screen readers skip it entirely, leaving an unlabelled text
+            // field at the bottom of the console. The visible <label> is sr-only so the
+            // layout is unchanged.
             className="flex-1 bg-mcc-panel border border-mcc-line rounded-lg px-3 py-1 text-xs font-mono text-mcc-text placeholder-mcc-dim focus:outline-none focus:border-mcc-accent shadow-sm"
           />
           <button

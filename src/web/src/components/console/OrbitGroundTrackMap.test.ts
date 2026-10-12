@@ -16,7 +16,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SatelliteState } from '../../types/satellite';
 import { OrbitPropagator } from '../../sim/orbitPropagator';
-import { buildGroundTrackPolylinePoints } from './OrbitGroundTrackMap';
+import { buildGroundTrackPolylinePoints } from './groundTrackPolyline';
 
 // The component module imports twinStore, whose construction spins up the
 // physics twin and live-feed pollers. The pure builder never touches it —
@@ -52,6 +52,14 @@ const MET_S = 1234.5;
  * Independent expected-value builder: the same ±45 min @ 2 min SGP4 grid and
  * 100x60 viewBox projection as the component, anchored at an explicit epoch —
  * no wall clock anywhere, so a mismatch proves Date.now() leaked in.
+ *
+ * W59: the projection wraps to [-180, 180] exactly as `projectLongitudeX` does,
+ * because the ISS TLE genuinely puts this track through longitudes above 180°E:
+ * with the old bare `((lng + 180) / 360) * 100` the oracle here EXPECTED x = 122.3
+ * while the live marker sat at 22.3 — the oracle was pinning the same phantom-180°
+ * bug the builder had. Both sides now wrap, so a divergence means a REAL
+ * difference, not two copies of one bug. (The dateline sweep that pins the wrap
+ * itself against an independent oracle lives in groundTrackProjection.test.ts.)
  */
 function expectedPolyline(baseTimeMs: number, model: SatelliteState['spacecraftModel']): string {
   const m = model as { tleLine1?: string; tleLine2?: string };
@@ -60,7 +68,8 @@ function expectedPolyline(baseTimeMs: number, model: SatelliteState['spacecraftM
   for (let offsetMin = -45; offsetMin <= 45; offsetMin += 2) {
     const pos = prop.propagate(new Date(baseTimeMs + offsetMin * 60 * 1000));
     if (!pos) continue;
-    const x = ((pos.longitudeDeg + 180) / 360) * 100;
+    const wrappedLng = (((pos.longitudeDeg + 180) % 360) + 360) % 360 - 180;
+    const x = ((wrappedLng + 180) / 360) * 100;
     const y = ((90 - pos.latitudeDeg) / 180) * 60;
     pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
   }

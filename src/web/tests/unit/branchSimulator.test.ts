@@ -24,7 +24,6 @@ import {
   type BranchResult,
   type CounterfactualRequest,
 } from '../../src/sim/branchSimulator';
-import { twinStore } from '../../src/state/twinStore';
 
 const MISSION_START_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 

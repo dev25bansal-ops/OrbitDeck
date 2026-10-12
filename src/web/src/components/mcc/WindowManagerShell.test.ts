@@ -25,7 +25,7 @@ import {
   type WinRect,
   type WindowState,
 } from '../../state/windowManager';
-import { keyboardTargetId, windowIdFromNode } from './WindowManagerShell';
+import { keyboardTargetId, windowIdFromNode } from './keyboardFocusTarget';
 
 const R = (x = 0, y = 0, w = 400, h = 300): WinRect => ({ x, y, w, h });
 

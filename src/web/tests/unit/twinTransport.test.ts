@@ -25,6 +25,14 @@ import { SatelliteDigitalTwin } from '../../src/sim/physicsEngine';
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
 import type { SatelliteState } from '../../src/types/satellite';
 
+/** Advance through bounded engine steps while preserving the requested total mission time. */
+function advanceWithinStepCap(twin: SatelliteDigitalTwin, totalSeconds: number, maxStepSeconds = 10): void {
+  const fullSteps = Math.floor(totalSeconds / maxStepSeconds);
+  const remainder = totalSeconds - fullSteps * maxStepSeconds;
+  for (let i = 0; i < fullSteps; i++) twin.update(maxStepSeconds);
+  if (remainder > 0) twin.update(remainder);
+}
+
 // A15/D01: file-level timer hygiene — several cases below arm vi.useFakeTimers()
 // and restore inline (some only in finally paths). This afterEach guarantees no
 // fake-timer leak can bleed into the next test/file regardless of failure path.
@@ -114,7 +122,8 @@ describe('MainThreadTwinTransport', () => {
 
   it('builds a deep-cloned restore seed that preserves the observed mission clock', () => {
     const source = new SatelliteDigitalTwin(undefined, { missionStartMs: 1_700_000_000_000, enableLiveFeeds: false });
-    source.update(12.5);
+    source.update(10);
+    source.update(2.5);
     const state = source.getState();
     const alarms = [{
       id: 'alarm_seed',
@@ -184,7 +193,7 @@ describe('MainThreadTwinTransport', () => {
 
   it('seeds a fresh fallback and restores the supplied mission clock', () => {
     const source = new SatelliteDigitalTwin(undefined, { missionStartMs: 1_700_000_000_000, enableLiveFeeds: false });
-    source.update(42.25);
+    advanceWithinStepCap(source, 42.25);
     const seed = buildTwinCheckpointSeed({
       state: source.getState(),
       alarms: [],
@@ -440,7 +449,7 @@ describe('AutoTwinTransport failover', () => {
   it('seeds the fallback from the last worker snapshot before replaying a crash', async () => {
     vi.useFakeTimers();
     const source = new SatelliteDigitalTwin(undefined, { missionStartMs: 1_700_000_000_000, enableLiveFeeds: false });
-    source.update(37.4);
+    advanceWithinStepCap(source, 37.4);
     const state = source.getState();
     const fakeWorker = {
       onmessage: null as ((ev: { data: unknown }) => void) | null,
@@ -482,7 +491,7 @@ describe('AutoTwinTransport failover', () => {
   it('seeds the fallback from the last worker snapshot when the worker dies after a healthy boot', async () => {
     vi.useFakeTimers();
     const source = new SatelliteDigitalTwin(undefined, { missionStartMs: 1_700_000_000_000, enableLiveFeeds: false });
-    source.update(51.6);
+    advanceWithinStepCap(source, 51.6);
     const state = source.getState();
     const fakeWorker = {
       onmessage: null as ((ev: { data: unknown }) => void) | null,
@@ -691,6 +700,19 @@ describe('worker flush acknowledgements (BUG-12)', () => {
     // owns its acknowledgement timeout, not that separate engine lifecycle.
     expect(cancel).toHaveBeenCalledWith(flushTimer);
     expect(auto.mode).toBe(reason === 'crash' || reason === 'timeout' ? 'main' : 'worker');
+  });
+
+  it('bounds the recorded mutations queue to MUTATIONS_CAP retaining the recent window', () => {
+    // M8: When more than MUTATIONS_CAP (500) mutations occur before failover,
+    // the queue must retain the most recent MUTATIONS_CAP mutations (length 500),
+    // dropping only the oldest excess.
+    for (let i = 0; i < 505; i++) {
+      auto.acknowledgeAlarm(`alarm-${i}`);
+    }
+    expect(auto.droppedMutationCount).toBe(5);
+    // Pre-fix: slice(MUTATIONS_CAP) sliced from index 500 onward, discarding
+    // the 500 retained entries and keeping only the 1-5 overflow items!
+    expect((auto as unknown as { mutations: unknown[] }).mutations).toHaveLength(500);
   });
 });
 

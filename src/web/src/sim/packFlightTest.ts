@@ -82,6 +82,25 @@ export interface FlightTestReport {
   intensity: number;
   injectParams?: InjectParams;
   onsetTimeS: number;
+  /**
+   * DEFECT-2: the id of the vehicle this report was actually flown on.
+   *
+   * WHY THIS EXISTS: `config.spacecraftModel` is threaded from the authoring
+   * modal → the worker RPC → this harness (A11 MINOR-9 fixed a worker that
+   * silently STRIPPED it), but NOTHING in the returned report recorded which
+   * vehicle the run used. Every other field is a model-INDEPENDENT quantity —
+   * measured across all five bundled models and the no-model default, the full
+   * report signature (verdict, step execution times, reachability, alarm
+   * timings, simulatedSeconds) is BYTE-IDENTICAL in all six cases. So a test
+   * could not distinguish "the model crossed the boundary" from "the model was
+   * dropped", which is exactly the regression A11 MINOR-9 names.
+   *
+   * Echoing the id makes the field observable and the contract testable. It is
+   * `string | null` rather than a defaulted literal: null means "no model was
+   * supplied, so the harness flew the default vehicle", which is itself the
+   * state the regression would produce, and a caller must be able to see it.
+   */
+  vehicleId: string | null;
   steps: FlightTestStep[];
   /** Warn/crit alarm timings observed during the run. */
   alarmTimings: AlarmTiming[];
@@ -104,6 +123,29 @@ export { parseCommandSnippet };
 
 const DEFAULT_TICK_S = 0.1;
 const DEFAULT_MAX_SIM_S = 600;
+/**
+ * W59: a tick is a CONTRACT value in seconds, not a free knob. `tickSeconds`
+ * arrives from a pack's compiled config and crosses the worker boundary
+ * (physics.worker.ts forwards `config` verbatim), so a pack carrying 0 — or a
+ * negative value — used to divide the budget into a non-terminating loop:
+ *
+ *   const totalBudget = Math.ceil(maxSim / tick)   // 600 / 0 -> Infinity
+ *   while (tickCount < totalBudget && !aborted)    // never ends
+ *
+ * `tickCount` stayed 0 because `t = tickCount * tick` was 0, so the onset
+ * check `t >= onsetTimeS` never fired, `injected` stayed false, and the
+ * progress watchdog — which is gated on `&& injected` — could never abort
+ * either. The call hung forever, pinned a physics worker, and on the main-thread
+ * fallback path froze the tab. Reproduced: a one-step scenario with
+ * `tickSeconds: 0` and `onsetTimeS: 5` never returned.
+ *
+ * Clamping at the boundary (rather than deep in the loop) keeps the report's
+ * `simulatedSeconds`, the tempo math and the alarm timings all consistent with
+ * the tick actually used, and keeps every caller — worker and sync path alike —
+ * out of a non-terminating loop.
+ */
+const MIN_TICK_S = 1e-3;
+const MAX_TICK_S = 10;
 const PROGRESS_WINDOW_TICKS = 500; // 50 s without ANY state change aborts
 const POST_PROCEDURE_OBSERVE_TICKS = 300; // 30 s post-procedure observation window
 
@@ -126,8 +168,22 @@ export interface FlightTestScenario {
  * false) or inside the worker.
  */
 export function flightTestScenario(scenario: FlightTestScenario, config: FlightTestConfig): FlightTestReport {
-  const tick = config.tickSeconds ?? DEFAULT_TICK_S;
-  const maxSim = config.maxSimSeconds ?? DEFAULT_MAX_SIM_S;
+  // W59: clamp the tick and the cap BEFORE the budget division — see MIN_TICK_S
+  // for the non-terminating loop a zero/negative tick produced. The effective
+  // tick is reported back through `simulatedSeconds` so the verdict can never
+  // disagree with the step times it measured.
+  const requestedTick = config.tickSeconds ?? DEFAULT_TICK_S;
+  const tick = clampFinite(requestedTick, MIN_TICK_S, MAX_TICK_S, DEFAULT_TICK_S);
+  const maxSim = clampFinite(config.maxSimSeconds ?? DEFAULT_MAX_SIM_S, MIN_TICK_S, Number.MAX_SAFE_INTEGER, DEFAULT_MAX_SIM_S);
+  if (tick !== requestedTick) {
+    // W59/ISS-22: never reject a pack silently. The report below still
+    // reaches the authoring modal; this line names the criterion that was
+    // corrected and why, at the moment it happened.
+    console.warn(
+      `[OrbitDeck] flight test: tickSeconds ${String(config.tickSeconds)} is out of range — ` +
+      `clamped to ${tick}s (a non-positive tick makes the tick budget non-terminating).`
+    );
+  }
   const twin = new SatelliteDigitalTwin(
     config.spacecraftModel,
     { missionStartMs: config.missionStartMs, enableLiveFeeds: false }
@@ -278,6 +334,13 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
     ? `FLIGHT-TESTED: ${steps.length} steps reachable and tempo-plausible; first warn/crit alarm at T+${alarmTimings.length ? alarmTimings[0].firedAt.toFixed(0) + 's' : '—'}`
     : `REJECTED: ${parts.join('; ')}`;
 
+  // DEFECT-2: read the identity off the twin the run ACTUALLY built, not off
+  // `config.spacecraftModel` — echoing the config would report the field even
+  // if the constructor had silently ignored it, which is the regression this
+  // makes observable. Captured BEFORE destroy() so the read cannot depend on
+  // post-teardown state.
+  const vehicleId: string | null = twin.getStateRef().spacecraftModel.id ?? null;
+
   twin.destroy();
   return {
     pass,
@@ -285,12 +348,22 @@ export function flightTestScenario(scenario: FlightTestScenario, config: FlightT
     faultType: scenario.faultType,
     intensity: scenario.intensity,
     onsetTimeS: scenario.onsetTimeS,
+    // `null` means "no model was supplied, so the default vehicle was flown" —
+    // itself the state a dropped field would produce, and visible for that reason.
+    vehicleId,
     steps,
     alarmTimings,
     failures,
     simulatedSeconds: tickCount * tick,
     completed: !aborted,
   };
+}
+
+/** W59: clamp a config scalar into a finite range, falling back when the value
+ *  is not a usable number at all (NaN/Infinity from a hand-edited pack). */
+function clampFinite(value: number, lo: number, hi: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(hi, Math.max(lo, value));
 }
 
 /** Cheap telemetry fingerprint for the progress watchdog. */

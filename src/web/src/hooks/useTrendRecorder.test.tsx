@@ -16,11 +16,12 @@
  * armed and registered no cleanup, so `feed.listeners` still held the twin
  * subscription after the unmount — that assertion is the one that goes RED.
  *
- * Test 5 is the K1-11 proof and is EXPECTED RED until the cancellation token
- * lands in state/trendRecorder.ts (the file that owns the import; U2 is barred
- * from editing it, see reports/K-state/report-U2-trendhook.md). It is left
- * failing on purpose: K1-11 was filed LATENT only because no spec could reach
- * the in-flight-detach path, and this test is that path.
+ * Test 5 is the K1-11 proof. It was filed EXPECTED RED (U2 was barred from
+ * editing state/trendRecorder.ts) until the cancellation token landed in
+ * `startTrendRecorder` — it is now GREEN: an unmount that lands while the
+ * dynamic import is in flight invalidates the arm token, so the late `.then`
+ * neither attaches nor seeds. This suite now pins that cancellation; it goes
+ * red again the day the token stops being checked.
  */
 import { StrictMode } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
@@ -153,11 +154,11 @@ describe('K1-11 — a detach while the dynamic import is in flight must not atta
 
     await flushArm();
 
-    // The detach above found `unsubscribeFeed === null` and was a no-op; the
-    // late `.then` now attaches anyway, with no mounted owner left to detach
-    // it, and `isAttached()` then blocks every later re-arm. EXPECTED RED for
-    // U2: cancelling this import needs the generation token inside
-    // startTrendRecorder (state/trendRecorder.ts), which is out of scope here.
+    // The unmount above claimed no detach target (`unsubscribeFeed === null`),
+    // but it DID invalidate the async-arm token; the late `.then` checks it via
+    // `isAsyncArmCurrent(armToken)` in startTrendRecorder (state/trendRecorder.ts)
+    // and no-ops — neither the attach nor the seed snapshot lands, so no
+    // owner-less subscription is left behind.
     expect(feed.listeners).toHaveLength(0);
     expect(getTrendRecorder().isAttached()).toBe(false);
   });

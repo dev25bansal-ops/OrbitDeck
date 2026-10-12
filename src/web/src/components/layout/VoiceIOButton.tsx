@@ -229,6 +229,25 @@ export const VoiceIOButton: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keyboard equivalent of the hold-to-talk pointer burst. The mic was the one
+  // header control reachable ONLY by pointer — its sole keyboard path was a
+  // global Shift+V listener on `window`, which is not on the element, not in its
+  // accessible name, and not exposed via aria-keyshortcuts, so a keyboard/SR user
+  // focusing it had no discoverable way to talk. Enter/Space (the conventional
+  // button-activation keys) now mirror the pointer burst: keydown starts, keyup
+  // stops — same hold-to-talk semantics, `e.repeat` guarded so a held key does
+  // not re-trigger. startSession already no-ops when a burst is live.
+  const startBurstOnKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.repeat) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault(); // Space would otherwise scroll the page
+      startSession();
+    }
+  };
+  const stopBurstOnKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') stopSession();
+  };
+
   const toggleAnnunciation = () => {
     const next = !annunciation;
     voiceIO.setAnnunciation(next);
@@ -257,7 +276,16 @@ export const VoiceIOButton: React.FC = () => {
           onPointerUp={stopSession}
           onPointerLeave={stopSession}
           onPointerCancel={stopSession}
-          aria-label={listening ? 'Listening — release to stop' : 'Hold to talk: uplink a flight command'}
+          onKeyDown={startBurstOnKey}
+          onKeyUp={stopBurstOnKey}
+          // The hold-to-talk alternative is a keyboard operation; declare the
+          // non-obvious global shortcut ON the control so screen readers
+          // announce it. Enter/Space are the button's default activation keys
+          // (implicit in the role), so only Shift+V is declared here. Previously
+          // the hint lived solely in the wrapping span's mouse `title`, which
+          // keyboard/SR users never see.
+          aria-keyshortcuts="Shift+V"
+          aria-label={listening ? 'Listening — release to stop' : 'Hold to talk: uplink a flight command (hold the button, or press and hold Shift plus V)'}
           aria-pressed={listening}
           className={`ml-1 p-1.5 rounded-lg border transition shadow-sm ${
             listening

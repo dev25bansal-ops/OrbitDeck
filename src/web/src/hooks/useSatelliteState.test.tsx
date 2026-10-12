@@ -64,8 +64,23 @@ const sink = {
 function LiveStateProbe() {
   const { satelliteState, ringBufferRef, twinRef } = useSatelliteState();
   // Render-phase record: what value React actually committed for this slice.
+  //
+  // W59: the four writes below are DELIBERATE render-phase measurements —
+  // this suite's whole subject IS "what value did React commit on render N",
+  // so moving them into an effect would destroy the measurement (the effect
+  // runs once per commit and would both miss the discarded renders the suite
+  // counts and blur render-vs-commit). oxlint's `react(refs)` /
+  // `react(immutability)` rules are aimed at production components: reading a
+  // ref to RENDER something, or mutating shared state so the next render
+  // disagrees with this one. Neither happens here — `sink` is a test-local
+  // measurement buffer, nothing renders from it, and the refs are READ (not
+  // written) purely to assert identity, which is the K2-11 invariant below.
+  // SUPPRESSED WITH REASON rather than contorted into effects.
+  // oxlint-disable-next-line react/immutability
   sink.rendered.push(satelliteState);
+  // oxlint-disable-next-line react/refs, react/immutability
   sink.ringBuffer = ringBufferRef.current;
+  // oxlint-disable-next-line react/refs, react/immutability
   sink.twin = twinRef.current;
   React.useEffect(() => {
     sink.commits += 1;

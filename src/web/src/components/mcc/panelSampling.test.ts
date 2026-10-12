@@ -30,6 +30,8 @@ import { cleanup, render, screen } from '@testing-library/react';
 import type { SatelliteState } from '../../types/satellite';
 import type { TelemetrySnapshot } from '../../types/replay';
 import { deriveTrackSamples } from '../../utils/mccTrack';
+import { computePasses } from '../../utils/passLut';
+import { GROUND_STATIONS } from '../../data/groundStations';
 import { groundTrackLatitudeDeg } from '../../utils/groundTrack';
 import { CHANNEL_CATALOG, getChannel, isTelemetered } from '../../data/channelCatalog';
 import {
@@ -188,7 +190,7 @@ const makeHistory = (n: number, state: SatelliteState = makeHealthyState()): Tel
 /** State whose subsatellite point at m = 0 sits exactly over ISTRAC-BLR
  *  (same proven trick as mccTrack.test's "now sample" case), so the pass LUT
  *  is guaranteed a visibility window in the health test. */
-const overflightState = (): SatelliteState => {
+const overflightState = (over: Partial<SatelliteState> = {}): SatelliteState => {
   const inclinationDeg = 28.5;
   const orbitalPeriodMin = 95.2;
   const missionTimeSeconds = 1_234.5;
@@ -198,6 +200,7 @@ const overflightState = (): SatelliteState => {
     missionTimeSeconds,
     inclinationDeg,
     orbitalPeriodMin,
+    ...over,
   });
 };
 
@@ -363,8 +366,73 @@ describe('panelSampling — map-tile (wall) sampler input wiring', () => {
     expect(h.wallProps?.scLon).toBe(state.longitudeDeg);
     expect(h.wallProps?.altitudeKm).toBe(state.altitudeKm);
     expect(h.wallProps?.compact).toBe(true);
-    // Pass LUT built from the SAME track + the `altitudeKm || 550` rule.
+    // Pass LUT built from the SAME track + the raw altitude. `sampleWallPasses`
+    // owns the single fallback (`?? WALL_DEFAULT_ALTITUDE_KM`), so `undefined`
+    // is the only thing that reaches it as a fallback request.
     expect(h.passes).toEqual(sampleWallPasses(expected, state.altitudeKm));
+  });
+
+  it('renders the registry wall factory: a NaN altitude reaches the wall RAW, not promoted to 550 km', async () => {
+    // F1 DRIFT (this file's sibling site): `panelRegistry.ts:191` still evaluated
+    // `state.altitudeKm || 550` when the F1 sweep corrected ConsoleLayout:349,
+    // VideoWall:65 and MissionTimeline:349. NaN is falsy, so a frame whose
+    // integration FAILED was published to GroundTrackWall as a confident 550 km
+    // orbit — the wall then drew a footprint radius and an "ALT 550 KM" header
+    // for a reading that does not exist. Same defect class, same surface class
+    // (this is the FLOATING window version of the docked map tile).
+    //
+    // Sensitivity: this asserts the prop the SHIPPED registry factory passes.
+    // Reinstating `|| 550` makes it RED immediately (the prop becomes 550, not
+    // NaN) — no reliance on the mocked child, no re-derivation of the defect.
+    const state = overflightState({ altitudeKm: Number.NaN });
+    h.snap = { state, history: [] };
+    const { default: LiveGroundWall } = await PANEL_REGISTRY['ground-wall']!.load();
+    render(React.createElement(LiveGroundWall));
+    expect(screen.getByTestId('wm-ground-wall')).toBeTruthy();
+    expect(
+      h.wallProps?.altitudeKm,
+      'F1 drift: the registry ground-wall factory promoted a falsy altitude to the 550 km default. A NaN must reach GroundTrackWall raw so its own `Number.isFinite && > 0` guard states the nominal orbit.',
+    ).toBe(Number.NaN);
+    // And the pass LUT must not be computed from a substituted orbit either:
+    // the twin whose altitude failed carries no usable track, so the honest
+    // answer is an empty sky.
+    expect(
+      h.passes,
+      'a NaN altitude must not fabricate passes at the default orbit',
+    ).toEqual([]);
+    // Counterfactual sentinel — the passes the `|| 550` form WOULD have invented
+    // from the same track if the altitude had been substituted before the solve.
+    // Computed from the 550 km twin because the NaN twin's track is empty by
+    // construction; this is the number the defect produced, and it is > 0, so the
+    // empty assertion above is discriminating rather than vacuous.
+    expect(
+      computePasses(
+        sampleWallTrackSamples({ ...state, altitudeKm: 550 }),
+        GROUND_STATIONS,
+        { altitudeKm: 550 },
+      ).length,
+      'sentinel: if the default orbit yields no passes here, the empty-LUT assertion proves nothing',
+    ).toBeGreaterThan(0);
+  });
+
+  it('sampleWallPasses: a NaN altitude is NOT promoted to the 550 km default', () => {
+    // The pure-sampler half of the same defect. `NaN || 550` is 550; the
+    // shipped `NaN ?? 550` is NaN, which `computePasses` maps through its own
+    // `?? DEFAULT_LEO_ALTITUDE_KM`? No — `NaN ?? x` is `NaN` (?? tests
+    // null/undefined only), so a NaN altitude yields NO passes: an empty sky
+    // rather than a fabricated one. Both the `undefined` fallback (real) and the
+    // `NaN` non-measurement (fabrication) are pinned so neither can regress into
+    // the other.
+    const track = sampleWallTrackSamples(overflightState());
+    expect(track.length, 'scan broken: the track sampler produced no samples').toBeGreaterThan(0);
+    expect(
+      sampleWallPasses(track, 550).length,
+      'scan broken: the 550 km orbit yields no passes, so NaN cannot discriminate',
+    ).toBeGreaterThan(0);
+    expect(
+      sampleWallPasses(track, Number.NaN).length,
+      'F1 drift: a NaN altitude must not be promoted to the 550 km default. `??` names the fallback for ABSENT only; NaN is a non-measurement and must pass through to yield no passes.',
+    ).toBe(0);
   });
 
   it('renders the registry strips factory: position + 1 Hz history feed buildPanelChannels', async () => {
@@ -427,8 +495,18 @@ describe('panelSampling — frozen or absent sources yield documented no-data', 
   it('sampleWallPasses: empty or non-finite track → [] without hanging', () => {
     expect(sampleWallPasses([], 550)).toEqual([]);
     expect(sampleWallPasses([{ tMs: Number.NaN, latDeg: Number.NaN, lonDeg: Number.NaN }], 550)).toEqual([]);
-    // A non-finite twin state: the track loop is total (46 stamped samples),
-    // and the pass LUT drops every invalid point — documented empty, no hang.
+    // A non-finite twin state (a COLD twin whose model fields are not populated
+    // yet) used to yield a FULL 46-sample track in which EVERY point was NaN:
+    // the circular-orbit model divides by orbitalPeriodMin and takes
+    // Math.asin of a product, so inclinationDeg: NaN propagated the whole way
+    // through. passLut's isValidSample then silently dropped every sample, so
+    // the pass planner reported "no passes" — an EMPTY SKY that read as a
+    // healthy one, with nothing on screen to say the data was unusable.
+    //
+    // W59: the sampler's contract is now to hand the wall NO unusable samples
+    // rather than a full-length NaN track, so the sampler's own output is the
+    // signal. Both halves are asserted: the track is empty, and the LUT that
+    // consumes it is empty.
     const poisoned = makeHealthyState({
       timestamp: Number.NaN,
       missionTimeSeconds: Number.NaN,
@@ -436,14 +514,30 @@ describe('panelSampling — frozen or absent sources yield documented no-data', 
       inclinationDeg: Number.NaN,
     });
     const track = sampleWallTrackSamples(poisoned);
-    expect(track).toHaveLength(46);
+    expect(track).toEqual([]);
     expect(sampleWallPasses(track, poisoned.altitudeKm)).toEqual([]);
   });
 
-  it('sampleWallPasses: falsy altitude falls back to the 550 km default', () => {
+  it('sampleWallTrackSamples: a FINITE state keeps every stamped sample (the filter is a no-op there)', () => {
+    // Guards the W59 honesty filter against over-reach: the 46-sample
+    // ±45 min @ 2 min window is the contract every healthy consumer (the wall
+    // polyline, the pass LUT, tests/e2e strip+wall specs) depends on.
+    const track = sampleWallTrackSamples(makeHealthyState());
+    expect(track).toHaveLength(46);
+    for (const s of track) {
+      expect(Number.isFinite(s.tMs)).toBe(true);
+      expect(Number.isFinite(s.latDeg)).toBe(true);
+      expect(Number.isFinite(s.lonDeg)).toBe(true);
+    }
+  });
+
+  it('sampleWallPasses: an ABSENT altitude falls back to the 550 km default', () => {
+    // `undefined` is the ONLY input that should request the default. Kept as a
+    // separate case from the NaN one above so a future change cannot quietly
+    // turn the absent-reading fallback into the non-measurement one (or vice
+    // versa) without one of the two going red.
     const track = sampleWallTrackSamples(overflightState());
     expect(sampleWallPasses(track, undefined)).toEqual(sampleWallPasses(track, 550));
-    expect(sampleWallPasses(track, 0)).toEqual(sampleWallPasses(track, 550));
   });
 });
 

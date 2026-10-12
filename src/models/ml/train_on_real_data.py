@@ -150,12 +150,12 @@ def label_sequences(row) -> list:
     chan = row["chan_id"]
     try:
         seqs = ast.literal_eval(str(row["anomaly_sequences"]))
+        out = [(int(s), int(e)) for s, e in seqs]
     except (ValueError, SyntaxError, TypeError) as exc:
         raise ValueError(
             f"labels CSV row {chan}: unparseable anomaly_sequences "
             f"{row['anomaly_sequences']!r}"
         ) from exc
-    out = [(int(s), int(e)) for s, e in seqs]
     n = int(row["num_values"])
     for s, e in out:
         if not (0 <= s <= e < n):
@@ -212,6 +212,14 @@ def load_telemanom(subsystem: str):
             continue
         arr = np.load(os.path.join(TELEMANOM_TRAIN, fn))
         series = arr[:, 0].astype(np.float64)  # first channel is the predicted value per Telemanom spec
+        # K7-25: a channel with ANY non-finite value (a partial/undecodable read) would
+        # make series.mean()/std() == nan, zero out its whole normalized series, and
+        # publish nan normalization constants to the metadata while still contributing
+        # NaN rows to X. Skip it loudly instead of silently poisoning the detector.
+        if not bool(np.isfinite(series).all()):
+            print(f"  SKIP telemanom {fn}: {int((~np.isfinite(series)).sum())} non-finite value(s) "
+                  "— channel excluded from training (would poison z-score + feature matrix)")
+            continue
         mean, std = float(series.mean()), float(series.std())
         series = (series - mean) / (std + 1e-9)  # normalize per-channel scale
         norms[chan_id] = {"mean": mean, "std": std}  # MLF-3: train-time constants (full series, pre-decimation)
@@ -235,6 +243,20 @@ def load_opssat(subsystem: str):
         return np.zeros((0, MAX_FEATURES)), {}, []
     df = pd.read_csv(OPSSAT_SEGMENTS)
     vals = df['value'].astype(float).values
+    # K7-25 (W60, OPS-SAT analog): the Telemanom path skips channels with any
+    # non-finite value, but this single 303,493-row corpus had no guard at all —
+    # one NaN row would make vals.mean()/std() == nan, zero out every normalized
+    # value, and publish nan "opssat_segments" constants to the metadata while
+    # still feeding NaN rows into the ADCS detector. Fail loudly instead: the
+    # corpus is a committed artifact, so a non-finite value means a corrupted
+    # download, and a poisoned detector must not be trained from it.
+    if not bool(np.isfinite(vals).all()):
+        n_bad = int((~np.isfinite(vals)).sum())
+        raise ValueError(
+            f"OPS-SAT segments {OPSSAT_SEGMENTS} carries {n_bad} non-finite value(s) — "
+            "refusing to train: nan mean/std would zero the corpus and publish nan "
+            "normalization constants (re-export the CSV from the verified source)."
+        )
     mean, std = float(vals.mean()), float(vals.std())
     vals = (vals - mean) / (std + 1e-9)
     norms = {"opssat_segments": {"mean": mean, "std": std}}  # MLF-3
@@ -397,6 +419,20 @@ def evaluate_subsystem(name: str, bundle, threshold: float, norms: dict):
         seqs = label_sequences(row)
         arr = np.load(test_path)
         series = arr[:, 0].astype(np.float64)
+        # K7-25 (W60, evaluation-side analog): a corrupted test npy must not be
+        # SILENTLY SCORED. A NaN row flows through featurize into NaN feature rows;
+        # sklearn's IsolationForest tolerates NaN inputs and emits finite-but-meaningless
+        # scores, and the test-split fallback norm (series.mean()/std()) becomes nan —
+        # so the published point/event metrics would be shaped by corrupted rows with
+        # no signal. Record the channel as an error (same contract as "test npy
+        # missing", which the D-07 per-channel assertions already exclude) instead.
+        if not bool(np.isfinite(series).all()):
+            n_bad = int((~np.isfinite(series)).sum())
+            per_channel[chan] = {
+                "error": f"test npy contains {n_bad} non-finite value(s) — channel not "
+                         "scored (published metrics must not be shaped by corrupted rows)"
+            }
+            continue
         if chan in norms:
             mu, sd = norms[chan]["mean"], norms[chan]["std"]
             norm_src = "train-split constants"

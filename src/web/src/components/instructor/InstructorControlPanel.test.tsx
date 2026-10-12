@@ -228,4 +228,182 @@ describe('NEW-ICP-LITERALS · severity caption is the control, not prose', () =>
     expect(output.textContent).toBe(`${oneStepUp.toFixed(1)}x`);
     expect(Number(input.value)).toBe(oneStepUp);
   });
+
+  /**
+   * The falsy-vs-absent trap on the SEVERITY value, tested where it is actually reachable.
+   *
+   * The slider's `min` is 0.2, so 0 is NOT a reachable drag position — jsdom clamps the
+   * input to `min` and reports 0.2. Asserting on 0 here would therefore test the browser's
+   * clamp, not this component, and it would go red for a reason that has nothing to do
+   * with the panel.
+   *
+   * What IS reachable, and what the panel actually owns, is the FORWARDING of whatever
+   * value the control holds. `onInjectManualFault(faultType, intensity)` must receive the
+   * slider's number verbatim: the engine multiplies by it
+   * (`elapsedSec * rate * fault.intensity`), so any `intensity || default` in the path
+   * would silently substitute a different severity than the one on screen.
+   *
+   * The anti-false-negative control matters here: 0.2 is the minimum, and it is itself a
+   * truthy number, so a naive falsy check would pass. The value pinned is the one that
+   * differs from the component's own initial state (1.0), so forwarding a default instead
+   * of the control's value fails.
+   */
+  it('forwards the slider severity verbatim, not a default', () => {
+    const { button, onInjectManualFault } = renderDeck();
+    const input = screen.getByLabelText('Fault injection severity') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: input.min } });
+    fireEvent.click(button);
+    expect(onInjectManualFault).toHaveBeenCalledWith('BATTERY_CELL2_THERMAL_RUNAWAY', 0.2);
+    // Not the initial 1.0 — this is the assertion that would fail on an `|| 1.0` default.
+    expect(onInjectManualFault).not.toHaveBeenCalledWith('BATTERY_CELL2_THERMAL_RUNAWAY', 1.0);
+  });
 });
+
+/**
+ * ICP-FRICTION — the ADCS caption advertised a number the twin cannot reach.
+ *
+ * It read "Ramps bearing friction to 0.08". `physicsEngine.ts` computes
+ * `frictionCoeff = Math.min(0.085, 0.011 + elapsedSec * 0.0015 * intensity)`, so:
+ *
+ *   • 0.08 is not a ceiling — the real ceiling is 0.085, and 0.08 is only reachable
+ *     mid-ramp, ~46 s in at the default rate. The deck therefore promised a value that was
+ *     simultaneously wrong (too low to be the ceiling) and unobservable (not what a
+ *     trainer sees in the first few seconds).
+ *   • Both numbers were undeclared copies of engine constants, so nothing could keep them
+ *     in step — the same duplication class NEW-FOD-ICP fixed for the EPS button one file up.
+ *
+ * RED against the pre-fix bytes: the caption says 0.08, and the two assertions below both
+ * fail (wrong ceiling, and the ramp math contradicts it).
+ */
+describe('ICP-FRICTION · ADCS caption states the ceiling the engine actually applies', () => {
+  /**
+   * The ADCS button's RENDERED caption.
+   *
+   * Scoped to the button element on purpose: this test file's own comments quote the
+   * retired literal verbatim, and asserting against the whole document would make the
+   * negative checks ("no longer advertises 0.08") fail on the test's own prose. Reading the
+   * button is also what makes the assertion a claim about what an instructor reads.
+   */
+  const adcsCaption = (): string => {
+    render(
+      <InstructorControlPanel
+        scenarios={[scenario()]}
+        activeScenario={scenario()}
+        onSelectScenario={vi.fn()}
+        onInjectManualFault={vi.fn()}
+        onClearAllFaults={vi.fn()}
+      />,
+    );
+    const el = screen.getByText('ADCS: RW-2 Friction').closest('button');
+    if (!el) throw new Error('ADCS injection button not rendered');
+    return el.textContent ?? '';
+  };
+
+  it('advertises the engine ceiling, not a mid-ramp value', () => {
+    const caption = adcsCaption();
+    // The advertised ceiling is the constant the engine clamps with.
+    const advertised = /to ([\d.]+)/.exec(caption);
+    expect(advertised, `no friction ceiling advertised: "${caption}"`).not.toBeNull();
+    const value = Number(advertised![1]);
+    // Equality, not `not.toContain('0.08')`: the ceiling is 0.085, whose TEXT contains
+    // "0.08" as a substring, so a substring check would reject the correct value.
+    expect(value).toBe(FOD_THRESHOLDS.adcs.rw2Friction.max);
+    expect(value).toBe(0.085);
+  });
+
+  it('states a saturation time the advertised ramp rate actually produces', () => {
+    const caption = adcsCaption();
+    const secs = /saturates ~(\d+)s/.exec(caption);
+    expect(secs, `no saturation time advertised: "${caption}"`).not.toBeNull();
+
+    // Recompute the engine's own ramp at intensity 1.0 and check the caption is the time
+    // at which the clamp actually engages. Asserted as a behaviour, not a restatement of
+    // the constant: a changed rate or baseline turns this red.
+    const { baseline, max, ratePerSec } = FOD_THRESHOLDS.adcs.rw2Friction;
+    const tAtCeiling = (max - baseline) / ratePerSec;
+    expect(Number(secs![1])).toBe(Math.round(tAtCeiling));
+    // The ceiling must be strictly greater than the baseline, or the button promises a
+    // ramp to where it already is.
+    expect(max).toBeGreaterThan(baseline);
+  });
+
+  it('names no friction figure the engine cannot produce', () => {
+    // The engine's reachable set is [baseline, max]. Any advertised number outside it is
+    // a promise the twin cannot keep. This is the falsy-vs-drift guard, generalised: it
+    // fails for ANY bad ceiling, not just today's 0.08.
+    const caption = adcsCaption();
+    const { baseline, max } = FOD_THRESHOLDS.adcs.rw2Friction;
+    const advertised = /to ([\d.]+)/.exec(caption);
+    expect(advertised, `no friction ceiling advertised: "${caption}"`).not.toBeNull();
+    const value = Number(advertised![1]);
+    expect(value).toBeGreaterThanOrEqual(baseline);
+    expect(value).toBeLessThanOrEqual(max);
+  });
+});
+
+describe('InstructorControlPanel · accessibility and resilience', () => {
+  it('exposes a region landmark with accessible name for screen readers', () => {
+    const active = scenario();
+    render(
+      <InstructorControlPanel
+        scenarios={[active]}
+        activeScenario={active}
+        onSelectScenario={vi.fn()}
+        onInjectManualFault={vi.fn()}
+        onClearAllFaults={vi.fn()}
+      />,
+    );
+    const region = screen.getByRole('region', { name: /instructor injection deck/i });
+    expect(region).not.toBeNull();
+  });
+
+  it('declares aria-pressed on curated scenario buttons and type="button"', () => {
+    const active = scenario();
+    const spare = scenario({ id: 'adcs-rw-001', code: 'ADCS-RW-001', title: 'RW-2 Bearing Friction' });
+    render(
+      <InstructorControlPanel
+        scenarios={[active, spare]}
+        activeScenario={active}
+        onSelectScenario={vi.fn()}
+        onInjectManualFault={vi.fn()}
+        onClearAllFaults={vi.fn()}
+      />,
+    );
+    const activeBtn = screen.getByText('Battery Cell #2 Thermal Runaway').closest('button')!;
+    const spareBtn = screen.getByText('RW-2 Bearing Friction').closest('button')!;
+    expect(activeBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(spareBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(activeBtn.getAttribute('type')).toBe('button');
+    expect(spareBtn.getAttribute('type')).toBe('button');
+  });
+
+  it('renders gracefully without crashing when activeScenario is undefined or null', () => {
+    expect(() => {
+      render(
+        <InstructorControlPanel
+          scenarios={[scenario()]}
+          activeScenario={undefined as never}
+          onSelectScenario={vi.fn()}
+          onInjectManualFault={vi.fn()}
+          onClearAllFaults={vi.fn()}
+        />,
+      );
+    }).not.toThrow();
+  });
+
+  it('renders gracefully without crashing when scenarios list is empty or undefined', () => {
+    expect(() => {
+      render(
+        <InstructorControlPanel
+          scenarios={undefined as never}
+          activeScenario={scenario()}
+          onSelectScenario={vi.fn()}
+          onInjectManualFault={vi.fn()}
+          onClearAllFaults={vi.fn()}
+        />,
+      );
+    }).not.toThrow();
+    expect(screen.getByText(/Curated FDIR Scenarios \(0\)/)).toBeTruthy();
+  });
+});
+

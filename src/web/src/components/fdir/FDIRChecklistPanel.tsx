@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FDIRScenario, FDIRStep, SatelliteState, SubsystemType, ComponentStatus } from '../../types/satellite';
+// W59: `SubsystemType` and `ComponentStatus` were only referenced by
+// `getSubsystemHealth`, which now lives in `subsystemHealth.ts`; the panel
+// itself uses neither, so they drop out of this import.
+import { FDIRScenario, FDIRStep, SatelliteState } from '../../types/satellite';
 import { reportCampaignFDIRTiming } from '../../scenarios/campaignOrchestrator';
 // A07 NIT-4: snippet parsing moved to the pure, unit-tested terminal-grammar
 // core (commandConsoleLogic) — malformed k=v now REJECTS instead of being
@@ -8,7 +11,7 @@ import { reportCampaignFDIRTiming } from '../../scenarios/campaignOrchestrator';
 import { parseCommandSnippet } from '../mcc/commandConsoleLogic';
 import {
   CheckCircle, Circle, AlertTriangle, Clock, ArrowRight,
-  ShieldCheck, RotateCcw, Zap, Radio
+  ShieldCheck, RotateCcw, Zap
 } from 'lucide-react';
 
 interface FDIRChecklistPanelProps {
@@ -30,7 +33,19 @@ interface FDIRChecklistPanelProps {
  * M-9 fix: execution result drives banner color — CMD REJ shows red, not fake green.
  */
 
-export type SubsystemHealthBand = 'nominal' | 'degraded' | 'faulted';
+/**
+ * W59: `SubsystemHealthBand` and `getSubsystemHealth` moved to the sibling
+ * `subsystemHealth.ts` — a pure derivation over (SubsystemType, SatelliteState)
+ * has no business forcing a Fast Refresh reload of this component chunk.
+ *
+ * W59 CORRECTION: an earlier pass also RE-EXPORTED `getSubsystemHealth` here to
+ * preserve the old import path, on the belief that a re-export does not
+ * re-trigger the rule. It does — the rule reports the export statement, not
+ * the definition, so the re-export silenced nothing while leaving the warning
+ * in place. The value re-export is gone; `getSubsystemHealth` is imported for
+ * local use and every consumer imports it from `subsystemHealth` directly.
+ */
+import { getSubsystemHealth, type SubsystemHealthBand } from './subsystemHealth';
 
 /**
  * A07 NIT-5: a completed row's health badge shows the band FROZEN AT
@@ -39,53 +54,6 @@ export type SubsystemHealthBand = 'nominal' | 'degraded' | 'faulted';
  * completed before this field existed fall back to 'nominal'.
  */
 type ChecklistStep = FDIRStep & { healthAtCompletion?: SubsystemHealthBand };
-
-/**
- * §3.A — FDIR checklist auto-binding: derive a per-subsystem health band from the live
- * twin state, mirroring the conventions used by the AAR's subsystemIntegrityPcts
- * (useSatelliteState.ts:226-231): adcs ← active reaction wheels, eps ← battery, thermal ←
- * thermal-node limit excursions, comms ← RF carrier lock. payload/obc/propulsion fall
- * back to the twin-wide globalHealth proxy since no dedicated per-component telemetry
- * is aggregated for them in SatelliteState.
- */
-export function getSubsystemHealth(subsystem: SubsystemType, state: SatelliteState): SubsystemHealthBand {
-  const isBad = (s: ComponentStatus) => s === 'critical' || s === 'emergency' || s === 'offline';
-  const isWarn = (s: ComponentStatus) => s === 'warning' || s === 'recovering';
-  switch (subsystem) {
-    case 'adcs': {
-      const active = state.reactionWheels.filter(w => w.isActive);
-      const pool = active.length ? active : state.reactionWheels;
-      if (pool.some(w => isBad(w.status))) return 'faulted';
-      if (pool.some(w => isWarn(w.status) || w.health < 70)) return 'degraded';
-      return 'nominal';
-    }
-    case 'eps': {
-      if (isBad(state.battery.status)) return 'faulted';
-      if (isWarn(state.battery.status) || state.battery.cells.some(c => isWarn(c.status) || isBad(c.status))) return 'degraded';
-      return 'nominal';
-    }
-    case 'thermal': {
-      if (state.thermalNodes.some(n => isBad(n.status) || n.temperatureC > n.maxTempLimitC || n.temperatureC < n.minTempLimitC)) return 'faulted';
-      if (state.thermalNodes.some(n => isWarn(n.status))) return 'degraded';
-      return 'nominal';
-    }
-    case 'comms': {
-      if (isBad(state.battery.status) && !state.rf.carrierLock) return 'faulted';
-      if (!state.rf.carrierLock || state.rf.snrDb < 3) return 'degraded';
-      return 'nominal';
-    }
-    // payload / obc / propulsion: no dedicated per-component aggregation exists on
-    // SatelliteState, so fall back to the twin-wide health scalar.
-    case 'propulsion':
-      if (isBad(state.propulsion.status)) return 'faulted';
-      if (isWarn(state.propulsion.status)) return 'degraded';
-      return 'nominal';
-    default:
-      if (state.globalHealth < 60 || state.activeAlarmsCount > 0) return 'faulted';
-      if (state.globalHealth < 85) return 'degraded';
-      return 'nominal';
-  }
-}
 
 export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
   scenario,
@@ -240,15 +208,69 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
   const stabilityRef = useRef<{ stepId: string | null; band: SubsystemHealthBand | null; streak: number }>(
     { stepId: null, band: null, streak: 0 },
   );
-  // §3.A: steps auto-verified by the health debounce — recorded so the row badge
-  // shows "AUTO-VERIFIED" instead of a manual completion timestamp.
-  const [autoVerifiedSteps, setAutoVerifiedSteps] = useState<Record<string, boolean>>({});
+  // §3.A: steps auto-verified by the health debounce.
+  // W59: this map was originally written but never read — its only consumer was a
+  // `wasAutoVerified` row binding removed in the same wave, so it was write-only state
+  // that forced an extra render per auto-verified step for nothing. It is NOT reinstated
+  // here: the auto-verify DECISION (the streak guard below) is unchanged, and the W59
+  // dedupe guard introduced a read of its own. An earlier W59 attempt in this wave named
+  // the binding again and oxlint immediately reported `autoVerifiedSteps` as an unused
+  // variable — which is the correct report, not something to silence.
+  //
+  // W59-FDIR-BAND-TO-DO: if an "AUTO-VERIFIED" row badge is ever wanted, the record has
+  // to be introduced together with the renderer that reads it, in one change.
+
+  /**
+   * W59: has this step's auto-verify debounce ALREADY been armed?
+   *
+   * THE DEFECT. The §3.A effect below accumulates a per-render stability streak and
+   * auto-ticks a `verify`-phase step once the band has been nominal for 2 reads. The
+   * effect runs on MOUNT, and a mount is not a twin observation — but the streak was
+   * still bumped, so `streak >= 2` was satisfied by two consecutive React renders
+   * before the twin had ticked even once.
+   *
+   * THE PROVEN IMPACT (probe: a single-step verify scenario rendered with a nominal
+   * ADCS state and NO twin tick): `onCompleteScenario` fired 1 time AT MOUNT and the
+   * action button was already gone. The whole FDIR run was signed off — an AAR opened,
+   * step timing recorded — without the operator ever confirming the step. §3.A exists
+   * to save a clinician confirming something the telemetry already proved; here it was
+   * signing off a scenario nothing had proved, because the first two "observations" of
+   * a healthy spacecraft were React re-renders rather than physics samples.
+   *
+   * THE FIX. The debounce must be measured in TWIN TICKS, and the component has no
+   * direct tick signal — `satelliteState` is a new object identity whenever the twin
+   * publishes. So a `seenSatelliteRef` records the last identity the debounce consumed
+   * and the effect refuses to score the same sample twice. Consequences:
+   *  - a mount scores one observation and cannot satisfy `streak >= 2` on its own;
+   *  - a re-render caused by the panel's own state change (which is what incremented
+   *    the counter pre-fix) is not scored, because `satelliteState` did not change;
+   *  - auto-verify still fires promptly once two genuine twin samples have landed,
+   *    which is the behaviour the feature was written for.
+   *
+   * PRECISION NOTE, from a spec that caught this on its first run. Keying the ref on
+   * `(stepId, satelliteState)` TOGETHER is wrong for the later steps of a multi-step run:
+   * `handleStepComplete` advances `currentStepIndex`, which is itself a dependency of
+   * this effect, so the ref's stepId stops matching and the SAME twin sample gets scored
+   * again — completing step N+1 on an observation step N already consumed. The twin sample
+   * is therefore deduplicated on its OWN, with no stepId term: one `satelliteState` identity
+   * is one observation, full stop. The per-step streak reset below is driven by
+   * `stabilityRef.stepId`, which already handles the step change correctly.
+   *
+   * Operator clicks are unaffected: `handleStepComplete` is guarded by
+   * `busyStepsRef`/`completedScenarioRef`, and a manual click does not consult this ref.
+   */
+  const seenSatelliteRef = useRef<SatelliteState | null>(null);
 
   useEffect(() => {
     // Only the active step binds; completed steps and post-scenario states are frozen.
     if (!isScenarioRunning || !currentStep) return;
     // Command steps require explicit operator action — never auto-complete.
     if (currentStep.commandSnippet) return;
+
+    // W59: one score per DISTINCT twin sample. A re-render with the same
+    // `satelliteState` identity is the panel reacting to its OWN state, not new evidence.
+    if (seenSatelliteRef.current === satelliteState) return;
+    seenSatelliteRef.current = satelliteState;
 
     const stability = stabilityRef.current;
     if (stability.stepId !== currentStep.id) {
@@ -265,7 +287,6 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
 
     // Auto-tick visual steps once the subsystem has been nominal for 2 stable ticks in the 'verify' phase.
     if (currentStep.phase === 'verify' && currentBand === 'nominal' && stability.streak >= 2) {
-      setAutoVerifiedSteps(prev => ({ ...prev, [currentStep.id]: true }));
       handleStepComplete(currentStepIndex);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -296,6 +317,15 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
           </div>
           <button
             onClick={onRestartScenario}
+            // W59 (A11Y-6): this control is an icon with NO text of its own, and its only
+            // name was `title` — a tooltip, which is not reliably exposed as the accessible
+            // name and is announced late (often on hover, something a keyboard user never
+            // performs). A screen-reader user tabbing the checklist header reached an
+            // UNNAMED button that restarts the scenario and discards the run in progress.
+            // `title` is KEPT below for the sighted mouse user; this is the addition that
+            // makes the name programmatic. Same remedy as the MUTE control in
+            // TelemetryDashboard, which cites the same reason.
+            aria-label="Reset Scenario"
             className="p-1.5 bg-mcc-panel hover:bg-mcc-line text-mcc-dim rounded-lg border border-mcc-line transition shadow-sm"
             title="Reset Scenario"
           >
@@ -315,17 +345,20 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
             // band FROZEN at their completion (A07 NIT-5 — healthAtCompletion
             // recorded by handleStepComplete; legacy rows without the field
             // fall back to 'nominal').
-            const rowBand = isCurrent
-              ? currentBand
-              : isDone
-                ? step.healthAtCompletion ?? 'nominal'
-                : getSubsystemHealth(scenario.subsystem, satelliteState);
-            const bandStyles: Record<SubsystemHealthBand, string> = {
-              nominal: 'bg-mcc-nominal/15 text-emerald-300 border border-mcc-nominal/50',
-              degraded: 'bg-mcc-caution/15 text-amber-300 border border-mcc-caution/50',
-              faulted: 'bg-mcc-critical/15 text-rose-300 border border-mcc-critical/50 animate-pulse',
-            };
-            const wasAutoVerified = autoVerifiedSteps[step.id] === true;
+            //
+            // W59: rowBand / bandStyles / wasAutoVerified were all computed here and
+            // then dropped on the floor — this block rendered nothing, so the row has
+            // carried no health cross-reference at all since it was written. Rendering
+            // them is a VISUAL CHANGE (new badge + new row tint) that wave-59 lint scope
+            // explicitly does not cover, so the dead bindings are deleted and the gap is
+            // recorded here rather than silently shipped inside a lint fix.
+            //
+            // W59-FDIR-BAND-TO-DO: wire rowBand/bandStyles/wasAutoVerified into this
+            // row's JSX (health-band badge, "AUTO-VERIFIED" marker for the §3.A debounce
+            // path, band-derived row tint). The backing data is all live and correct —
+            // getSubsystemHealth() reads real satelliteState and healthAtCompletion is
+            // frozen at completion by handleStepComplete. Blocked on a visual/e2e pass,
+            // not on the data.
 
             return (
               <div

@@ -76,6 +76,221 @@ describe('WAVE-4: every shipped success_criteria entry is machine-evaluable', ()
       expect(evaluateCriterion(text, { state: fixture() }).status).toBe('unevaluable');
     }
   });
+
+  it('matches degree symbol (°) and spelled-out "deg" variants for attitude errors', () => {
+    for (const variant of [
+      'Attitude errors bounded < 0.05°',
+      'Attitude errors bounded < 0.05 deg',
+      'Attitude errors bounded < 0.02 deg',
+    ]) {
+      const res = evaluateCriterion(variant, { state: fixture() });
+      expect(res.status).toBe('unevaluable');
+      expect(res.reason).toBe('no attitude-error field in SatelliteState; the SPEC defines no proxy');
+    }
+  });
+
+  it('evaluates campaign (pslv-c59) wording variants for reaction wheel and body rate criteria', () => {
+    // 1. RW-2 drops to 0.0A after the spare switch
+    expect(
+      evaluateCriterion('RW-2 current draw drops to 0.0A after the spare switch', {
+        state: fixture({ rw2: 0 }),
+      }).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion('RW-2 current draw drops to 0.0A after the spare switch', {
+        state: fixture({ rw2: 0.9 }),
+      }).status,
+    ).toBe('fail');
+
+    // 2. RW-4 commanded to 1800 RPM (with and without "successfully")
+    expect(
+      evaluateCriterion('RW-4 commanded to 1800 RPM', {
+        state: fixture({ rw4Rpm: 1800 }),
+      }).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion('RW-4 successfully commanded to 1800 RPM', {
+        state: fixture({ rw4Rpm: 1800 }),
+      }).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion('RW-4 commanded to 1800 RPM', {
+        state: fixture({ rw4Rpm: 1200 }),
+      }).status,
+    ).toBe('fail');
+
+    // 3. Spacecraft body rates < 0.005 deg/s (with °/s and deg/s)
+    expect(
+      evaluateCriterion('Spacecraft body rates < 0.005 deg/s', {
+        state: fixture({ ratesDegS: [0.001, 0.001, 0.001] }),
+      }).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion('Spacecraft body rates < 0.005°/s', {
+        state: fixture({ ratesDegS: [0.001, 0.001, 0.001] }),
+      }).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion('Spacecraft body rates < 0.005 deg/s', {
+        state: fixture({ ratesDegS: [0.01, 0.001, 0.001] }),
+      }).status,
+    ).toBe('fail');
+
+    // 4. Time limits with parenthetical step budget annotations
+    expect(
+      evaluateCriterion(
+        'Total recovery executed under 300 seconds (step budgets sum to 255 s + 45 s margin)',
+        { state: fixture(), elapsedSeconds: 200 },
+      ).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion(
+        'Total recovery executed under 300 seconds (step budgets sum to 255 s + 45 s margin)',
+        { state: fixture(), elapsedSeconds: 350 },
+      ).status,
+    ).toBe('fail');
+    expect(
+      evaluateCriterion(
+        'Recovery completed within 240 seconds (step budgets sum to 195 s + 45 s margin)',
+        { state: fixture(), elapsedSeconds: 220 },
+      ).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion(
+        'Recovery completed within 240 seconds (step budgets sum to 195 s + 45 s margin)',
+        { state: fixture(), elapsedSeconds: 250 },
+      ).status,
+    ).toBe('fail');
+
+    // 5. Star tracker restore with tracker-2 status annotation
+    expect(
+      evaluateCriterion(
+        'ST-1 rebooted and restored to >14 tracked stars (ST-2 holding >12)',
+        { state: fixture() },
+      ).status,
+    ).toBe('pass');
+
+    // 6. Propulsion criteria
+    const propPassState = fixture({ bar: 16 });
+    (propPassState.propulsion as Record<string, unknown>).valveState = 'Open';
+    expect(
+      evaluateCriterion(
+        'Tank pressure back inside the nominal envelope [14.0, 18.0] Bar',
+        { state: propPassState },
+      ).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion(
+        'Tank pressure back inside the nominal envelope [14.0, 18.0] Bar',
+        { state: fixture({ bar: 20 }) },
+      ).status,
+    ).toBe('fail');
+
+    expect(
+      evaluateCriterion(
+        'PROP_VALVE_STATE reports the purge valve Open (nominal Closed)',
+        { state: propPassState },
+      ).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion(
+        'PROP_VALVE_STATE reports the purge valve Open (nominal Closed)',
+        { state: fixture({ bar: 16 }) },
+      ).status,
+    ).toBe('fail');
+
+    expect(
+      evaluateCriterion(
+        'Pressure remains below the 21.0 Bar warning level with no re-excursion',
+        { state: propPassState, history: [fixture({ bar: 15 }), fixture({ bar: 17 })] },
+      ).status,
+    ).toBe('pass');
+    expect(
+      evaluateCriterion(
+        'Pressure remains below the 21.0 Bar warning level with no re-excursion',
+        { state: propPassState, history: [fixture({ bar: 15 }), fixture({ bar: 22 })] },
+      ).status,
+    ).toBe('fail');
+  });
+
+  it('every criterion in the flagship campaign (pslv-c59.yaml) matches a valid predicate', () => {
+    const campaignJsonPath = join(REPO_ROOT, 'src', 'campaigns', 'pslv-c59.json');
+    const campaignDoc = JSON.parse(readFileSync(campaignJsonPath, 'utf8'));
+    const campaignCriteria = new Set<string>();
+    for (const sc of campaignDoc.scenarios) {
+      for (const c of sc.success_criteria ?? []) campaignCriteria.add(c);
+    }
+
+    expect(campaignCriteria.size).toBe(11);
+    for (const text of campaignCriteria) {
+      const res = evaluateCriterion(text, {
+        state: fixture({ rw2: 0, rw4Rpm: 1800, ratesDegS: [0.001, 0.001, 0.001] }),
+        history: [fixture(), fixture()],
+      });
+      // None of the 11 campaign criteria should fail with "no predicate for this wording"
+      expect(
+        res.reason?.startsWith('no predicate for this wording'),
+        `campaign criterion has no matching predicate: "${text}"`,
+      ).toBeFalsy();
+    }
+  });
+
+  it('every criterion across ALL scenario templates (archival, library, campaign) matches a valid predicate', () => {
+    const scenarioFiles = [
+      join(REPO_ROOT, 'src', 'scenarios', 'adcs', 'ADCS-RW-001.yaml'),
+      join(REPO_ROOT, 'src', 'scenarios', 'adcs', 'ADCS-ST-003.yaml'),
+      join(REPO_ROOT, 'src', 'scenarios', 'eps', 'EPS-BAT-002.yaml'),
+      join(REPO_ROOT, 'src', 'scenarios', 'propulsion', 'PROP-VALVE-004.yaml'),
+      join(REPO_ROOT, 'src', 'web', 'src', 'scenarios', 'library', '01_ADCS-RW-001.yaml'),
+      join(REPO_ROOT, 'src', 'web', 'src', 'scenarios', 'library', '02_EPS-BAT-002.yaml'),
+      join(REPO_ROOT, 'src', 'web', 'src', 'scenarios', 'library', '03_ADCS-ST-003.yaml'),
+      join(REPO_ROOT, 'src', 'web', 'src', 'scenarios', 'library', '04_PROP-VALVE-004.yaml'),
+      join(REPO_ROOT, 'src', 'campaigns', 'pslv-c59.yaml'),
+    ];
+
+    const allCriteria = new Set<string>();
+    for (const f of scenarioFiles) {
+      const doc = parseYaml(readFileSync(f, 'utf8')) as Record<string, unknown>;
+      const list = (doc['acceptance_criteria'] as string[])
+        || (doc['success_criteria'] as string[])
+        || ((doc['scenarios'] as Array<Record<string, unknown>>)?.flatMap((s) => (s['success_criteria'] as string[]) || []))
+        || [];
+      for (const c of list) allCriteria.add(c);
+    }
+
+    // 26 unique criteria across all 9 packs (library and archival packs are
+    // now synchronized on recovery time budgets).
+    //
+    // 28 → 26 on 2026-10-10 (NEW-SCENCRIT-1): the RUNTIME PROP pack
+    // (src/web/src/scenarios/library/04_PROP-VALVE-004.yaml) dropped
+    // "No delta-V attitude perturbation" and "Propellant loss < 0.15 kg", which
+    // existed in none of the other eight packs. Both were unsound and the two
+    // sibling copies of this scenario — the archival twin and the campaign — had
+    // already removed them under K7-19; only the shipped runtime pack kept them.
+    // See src/web/src/scenarios/propPackCriteria.test.ts for the measured proof:
+    // the propellant criterion is unevaluable under the production context (which
+    // is exactly why the `initialPropellantKg: 42` below is misleading) and the
+    // attitude criterion is unfalsifiable by any action this scenario offers.
+    // NOTE the count is asserted, not derived, so a future pack edit must update
+    // it deliberately — which is the point of pinning it.
+    expect(allCriteria.size).toBe(26);
+
+    const testState = fixture({ rw2: 0, rw4Rpm: 1800, ratesDegS: [0.001, 0.001, 0.001], bar: 16 });
+    (testState.propulsion as Record<string, unknown>).valveState = 'Open';
+
+    for (const text of allCriteria) {
+      const res = evaluateCriterion(text, {
+        state: testState,
+        history: [fixture({ bar: 16 }), fixture({ bar: 16 })],
+        elapsedSeconds: 60,
+        initialPropellantKg: 42,
+      });
+      expect(
+        res.reason?.startsWith('no predicate for this wording'),
+        `criterion has no matching predicate: "${text}"`,
+      ).toBeFalsy();
+    }
+  });
 });
 
 describe('WAVE-4: predicate behaviour', () => {
@@ -212,6 +427,41 @@ describe('WAVE-4: predicate behaviour', () => {
       }).status,
     ).toBe('fail');
   });
+
+  it('degenerate or non-finite attitude rates degrade to unevaluable, NEVER a silent 0.000 deg/s pass', () => {
+    // 1. Empty rates array
+    const emptyRates = { state: fixture({ ratesDegS: [] }) };
+    const resEmpty = evaluateCriterion('Spacecraft body rates < 0.005 deg/s', emptyRates);
+    expect(resEmpty.status).toBe('unevaluable');
+    expect(resEmpty.reason).toBe('spacecraft attitude rates missing or non-finite');
+
+    const resEmptySt2 = evaluateCriterion('Navigation switched to ST-2 without attitude divergence', emptyRates);
+    expect(resEmptySt2.status).toBe('unevaluable');
+    expect(resEmptySt2.reason).toBe('spacecraft attitude rates missing or non-finite');
+
+    const resEmptyNoDv = evaluateCriterion('No delta-V attitude perturbation', emptyRates);
+    expect(resEmptyNoDv.status).toBe('unevaluable');
+    expect(resEmptyNoDv.reason).toBe('spacecraft attitude rates missing or non-finite');
+
+    // 2. All-NaN rates array
+    const allNanRates = { state: fixture({ ratesDegS: [NaN, NaN, NaN] }) };
+    const resNan = evaluateCriterion('Spacecraft body rates < 0.005 deg/s', allNanRates);
+    expect(resNan.status).toBe('unevaluable');
+    expect(resNan.reason).toBe('spacecraft attitude rates missing or non-finite');
+
+    // 3. Partially non-finite rates array (must NOT silently ignore Infinity or NaN)
+    const infRates = { state: fixture({ ratesDegS: [Infinity, 0.001, 0.001] }) };
+    const resInf = evaluateCriterion('Spacecraft body rates < 0.005 deg/s', infRates);
+    expect(resInf.status).toBe('unevaluable');
+    expect(resInf.reason).toBe('spacecraft attitude rates missing or non-finite');
+
+    // 4. Undefined ratesDegS (clean unevaluable, not an uncaught TypeError in reduce)
+    const noRatesState = fixture();
+    (noRatesState.attitude as Record<string, unknown>).ratesDegS = undefined;
+    const resUndef = evaluateCriterion('Spacecraft body rates < 0.005 deg/s', { state: noRatesState });
+    expect(resUndef.status).toBe('unevaluable');
+    expect(resUndef.reason).toBe('spacecraft attitude rates missing or non-finite');
+  });
 });
 
 interface FixtureOptions {
@@ -225,6 +475,8 @@ interface FixtureOptions {
   rw2Active?: boolean;
   rw2TargetRpm?: number;
   rw2Status?: string;
+  rw4Rpm?: number;
+  ratesDegS?: number[];
 }
 
 const T0_MS = 1_000_000;
@@ -240,7 +492,7 @@ function fixture(o: FixtureOptions = {}): CriteriaState {
     reactionWheels: [
       { id: 1, speedRpm: 1800, currentDrawAmps: 0.2, temperatureC: 24, isActive: true, targetSpeedRpm: 1800, status: 'nominal', frictionCoeff: 0.011 },
       { id: 2, speedRpm: rw2Rpm, currentDrawAmps: o.rw2 ?? 0, temperatureC: 24.1, isActive: rw2Active, targetSpeedRpm: rw2TargetRpm, status: (o.rw2Status ?? 'nominal') as never, frictionCoeff: 0.011 },
-      { id: 4, speedRpm: 1800, currentDrawAmps: 0.2, temperatureC: 24, isActive: true, targetSpeedRpm: 1800, status: 'nominal', frictionCoeff: 0.011 },
+      { id: 4, speedRpm: o.rw4Rpm ?? 1800, currentDrawAmps: 0.2, temperatureC: 24, isActive: true, targetSpeedRpm: 1800, status: 'nominal', frictionCoeff: 0.011 },
     ],
     battery: {
       busVoltageV: busV,
@@ -252,7 +504,7 @@ function fixture(o: FixtureOptions = {}): CriteriaState {
         { id: 2, status: 'nominal', currentDrawAmps: 2, temperatureC: 23, voltageV: 4.0 },
       ],
     },
-    attitude: { pitchDeg: 0, yawDeg: 0, rollDeg: 0, ratesDegS: [0.001, 0.001, 0.001], targetQuat: [0, 0, 0, 1], estimatedQuat: [0, 0, 0, 1] },
+    attitude: { pitchDeg: 0, yawDeg: 0, rollDeg: 0, ratesDegS: o.ratesDegS ?? [0.001, 0.001, 0.001], targetQuat: [0, 0, 0, 1], estimatedQuat: [0, 0, 0, 1] },
     starTrackers: [
       { id: 1, locked: true, trackedStars: 18 },
       { id: 2, locked: true, trackedStars: 15 },

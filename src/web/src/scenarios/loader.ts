@@ -3,7 +3,6 @@ import type { FDIRScenario, ScenarioTelemetrySignature } from '../types/satellit
 
 import {
   compileInjectBlock,
-  normalizeFaultType,
   unknownFaultParameterKeys,
   type SupportedFaultType,
 } from './faultRouting';
@@ -95,6 +94,285 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** `typeof`-flavoured name for a rejected value, for a path-qualified message. */
+function typeName(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'an array';
+  return `a ${typeof value}`;
+}
+
+/**
+ * W59: a REAL number, not merely `typeof === 'number'`. The shared validator guards its
+ * own numeric reads with Number.isFinite, but this loader has to repeat the check for the
+ * fields it reads: `typeof NaN === 'number'` and `typeof Infinity === 'number'` are both
+ * true, so a bare typeof check would admit exactly the values that later divide into a NaN
+ * score or an Infinity duration.
+ */
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+// ── W59: the strict SHAPE gate ──────────────────────────────────────────────
+// validateScenarioDocument (src/shared/scenarioSchema.ts) owns the SEMANTIC rules
+// — required keys, enums, id pattern, step budget, intensity bound. It reads with
+// `String()`/`Number()` coercion, because that forgiving reading is the one the four
+// bundled YAML packs and the flight-data templates under ../../src/scenarios were
+// authored against. What it does NOT do is check that a field has the TYPE the schema
+// declares, so all of the following validated CLEAN and were compiled anyway:
+//
+//   title: 42                             -> compiled title "42"
+//   summary: null                         -> compiled summary "null"
+//   steps[0].label: 7                     -> compiled label "7"
+//   steps[0].time_limit_s: "45"           -> compiled timeLimitSeconds 45
+//   trigger_time_s: "12"                  -> compiled triggerTimeSeconds 12
+//   recommended_telemetry_lookups: "RW_CURRENT"  -> [] (the string is DROPPED)
+//   success_criteria: [1, 2]              -> ["1", "2"]
+//
+//   inject.onset_time_s: true             -> compiled triggerTimeSeconds 1   (Number(true) === 1)
+//   inject.onset_time_s: "45"             -> compiled triggerTimeSeconds 45  (Number("45") === 45)
+//   inject.parameters.<key>: .nan          -> parameter DROPPED, pack compiles clean
+//
+// The last two lines were found LATER than the rest, by the W59-CAMP-1 block below, and
+// they are the same defect one level down: a value the DSL forbids is read with Number(),
+// which answers a number for it. `onset_time_s: true` is the sharpest of all — it is the one
+// input that decides WHEN the fault fires, so a pack can arm the twin at T+1 s while
+// claiming an onset of its own choosing, and nothing anywhere says the pack was malformed.
+// `inject.parameters` had the same hole with the opposite failure: a non-finite leaf is
+// silently DROPPED, so the pack trains the default ramp instead of the one it authored.
+//
+// The blank cases are the sharpest: `title: ""`, `summary: null` and
+// `consequences_if_skipped: "   "` all passed a minLength-1 INTENT and compiled to an
+// empty/placeholder string, so a pack could ship with a blank title in the scenario
+// picker and a blank per-step consequence in the FDIR checklist — rendered as a missing
+// row of content, with nothing anywhere saying the pack was malformed.
+//
+// This gate runs AFTER the shared validator (so that file stays the single source of
+// rule LOGIC and the server keeps mirroring byte-for-byte the same rule set) and BEFORE
+// any field is read, so a rejected pack is EXCLUDED through the same loaderDiagnostics
+// path as every other defect rather than half-compiled.
+//
+// SCOPE, DELIBERATELY NARROW — it type-checks only fields this loader READS and
+// scenario.schema.json declares as string / number / string[]:
+//   - `code` is NOT checked. The schema says `"type": "string"` with no minLength, and
+//     the loader only ever stringifies it for display.
+//   - Unknown keys are NOT rejected. scenario.schema.json sets
+//     `"additionalProperties": true`, and the flight-data templates depend on that
+//     (spacecraft_compatibility, orbit_conditions, validation_benchmark,
+//     steps[].expected_alarm). Enforcing the absence of extras would reject the shipped
+//     ground truth.
+
+/**
+ * Schema-declared top-level string fields, with the minLength-1 intent the schema states.
+ *
+ * W59: `summary` is CANONICAL-ONLY. The D-28 flight-data template variant has no `summary`
+ * key at all (its required set is FLIGHT_DATA_TEMPLATE_REQUIRED in
+ * src/shared/scenarioSchema.ts, which omits it), so requiring it unconditionally rejected
+ * the four shipped templates under ../../src/scenarios — the exact "a rule change must not
+ * reject a bundled pack" case. The template's own `summary: ''` default in compileScenario
+ * is the documented behaviour for that variant, so the key is checked only when the
+ * document actually claims to have one.
+ */
+const CANONICAL_NON_EMPTY_STRING_KEYS: ReadonlyArray<readonly [key: string, path: string]> = [
+  ['title', '/title'],
+  ['summary', '/summary'],
+  ['historical_analog', '/historical_analog'],
+];
+
+/** String fields the flight-data template variant also declares (FLIGHT_DATA_TEMPLATE_REQUIRED). */
+const FLIGHT_DATA_NON_EMPTY_STRING_KEYS: ReadonlyArray<readonly [key: string, path: string]> = [
+  ['title', '/title'],
+  ['historical_analog', '/historical_analog'],
+];
+
+/** Step fields scenario.schema.json declares `{"type": "string", "minLength": 1}`. */
+const CANONICAL_STEP_STRING_KEYS: readonly string[] = [
+  'id',
+  'label',
+  'description',
+  'action_required',
+  'consequences_if_skipped',
+];
+
+/** The flight-data template step variant (D-28): no action_required, one consequence key. */
+const FLIGHT_DATA_STEP_STRING_KEYS: readonly string[] = [
+  'id',
+  'label',
+  'description',
+  'consequence_if_delayed',
+];
+
+/**
+ * W59: value-level type errors for the fields this loader reads. Returns [] for a
+ * well-typed document. `flightData` selects the flight-data template step shape, using
+ * the same discriminator validateScenarioDocument uses (`fdir_checklist` present,
+ * `steps` absent).
+ */
+function scenarioShapeErrors(raw: Record<string, unknown>, flightData: boolean): string[] {
+  const errors: string[] = [];
+
+  for (const [key, path] of flightData
+    ? FLIGHT_DATA_NON_EMPTY_STRING_KEYS
+    : CANONICAL_NON_EMPTY_STRING_KEYS) {
+    const value = raw[key];
+    // typeof, NOT String(): `String(null)` is "null" and `String(42)` is "42", so a
+    // coercion here is exactly the hole being closed. A blank-but-real string is a
+    // separate defect and lands in the same branch via trim() === ''.
+    if (typeof value !== 'string' || value.trim() === '') {
+      errors.push(`${path}: must be a non-empty string, got ${typeName(value)}`);
+    }
+  }
+
+  // W59: trigger_time_s is CANONICAL-ONLY for the same reason `summary` is — flight-data
+  // templates carry their timing in inject.onset_time_s and declare no trigger_time_s key
+  // (FLIGHT_DATA_TEMPLATE_REQUIRED omits it). When a template DOES declare one it is read
+  // (compileScenario: `doc['trigger_time_s'] ?? inject.onset_time_s`), so it is checked;
+  // when it is absent, the loader's own default of 0 applies and compileScenario's
+  // K2-02 guard is what validates the onset it actually used.
+  const trigger = raw['trigger_time_s'];
+  if (trigger !== undefined) {
+    // isFiniteNumber, NOT Number(value): `Number(true)` is 1 and `Number("45")` is 45, so
+    // a boolean or a numeric string would sail through a coercion. Number.isFinite also
+    // rejects NaN and +/-Infinity - which a bare `typeof === 'number'` check does NOT.
+    if (!isFiniteNumber(trigger)) {
+      errors.push(`/trigger_time_s: must be a finite number, got ${typeName(trigger)}`);
+    } else if (trigger < 0) {
+      errors.push(`/trigger_time_s: must be a non-negative number, got ${trigger}`);
+    }
+  } else if (!flightData) {
+    errors.push('/trigger_time_s: must be a finite number, got undefined');
+  }
+
+  // inject.onset_time_s is the OTHER timing input: it is a canonical pack's own inject
+  // onset AND, for a flight-data template, the value compileScenario actually promotes
+  // into `triggerTimeSeconds` when no top-level trigger_time_s exists (loader.ts:434).
+  // It was the one number the shape gate skipped.
+  //
+  // Observed compile-but-cannot-run cases, each of which reached the compiled scenario as a
+  // plausible-looking number because the promotion is `Number(declared)`:
+  //   onset_time_s: true   -> triggerTimeSeconds 1    (Number(true) === 1)
+  //   onset_time_s: "45"   -> triggerTimeSeconds 45   (Number("45") === 45)
+  //   onset_time_s: []     -> triggerTimeSeconds 0    (Number([]) === 0)
+  //   onset_time_s: null   -> triggerTimeSeconds 0    (`??` fires, so the default applies)
+  // The first is the dangerous direction: a fault fires one second into the run instead of at
+  // the authored onset, which is exactly the timing the FDIR exercise measures, and nothing
+  // anywhere said the pack was malformed. Unlike trigger_time_s, `null` and an ABSENT onset
+  // are legitimate here — 0 means "inject at mission start" (A11 MINOR-5) — so only a
+  // PRESENT, non-finite or negative value is a defect.
+  const onset = isPlainRecord(raw['inject']) ? raw['inject']['onset_time_s'] : undefined;
+  if (onset !== undefined && onset !== null) {
+    if (!isFiniteNumber(onset)) {
+      // `.nan` / `.inf` ARE numbers, so `typeName` would print "a number" for a value the
+      // message is really about — print the value itself whenever the type is a number.
+      errors.push(
+        `/inject/onset_time_s: must be a finite number, got ${
+          typeof onset === 'number' ? String(onset) : typeName(onset)
+        }`,
+      );
+    } else if (onset < 0) {
+      errors.push(`/inject/onset_time_s: must be a non-negative number, got ${onset}`);
+    }
+  }
+
+  // inject.parameters carries the fault's configuration across the scenario/physics boundary.
+  // K2-04 already rejects a key the resolved fault does not DECLARE, and the shared validator
+  // bounds an `intensity` key there — but neither looks at the VALUE of any other key. Every
+  // value is read with Number(value), so a non-finite or non-numeric leaf does not fail the
+  // pack: normalizeInjectParams (faultRouting.ts) drops it and the pack compiles with the
+  // parameter silently missing. A pack that configures `friction_rate_per_sec: .nan` trains
+  // the exact ramp it says it configures — with the ramp absent.
+  const injectParameters = isPlainRecord(raw['inject']) ? raw['inject']['parameters'] : undefined;
+  if (injectParameters !== undefined) {
+    if (!isPlainRecord(injectParameters)) {
+      errors.push(`/inject/parameters: must be a mapping, got ${typeName(injectParameters)}`);
+    } else {
+      for (const [key, value] of Object.entries(injectParameters)) {
+        // `intensity` is excluded deliberately: it is a first-class inject-block field, not a
+        // fault-arm parameter (ALWAYS_ALLOWED_INJECT_PARAM_KEYS), and the SHARED validator
+        // already bounds it on both the `intensity` and `parameters.intensity` paths. This
+        // check is deliberately narrow so the two cannot disagree about the [0.1, 2] rule.
+        if (key === 'intensity') continue;
+        // Booleans are legal (the shipped STAR_TRACKER_LOCK_LOSS pack declares
+        // `corrupted_pattern_matching: true`) and Number("0.25") === 0.25 is the documented
+        // reading, so a numeric STRING is a working value, not a defect. A blank string is
+        // not: Number("") is 0, which would silently configure a fault parameter with zero.
+        if (typeof value === 'string') {
+          if (value.trim() === '') {
+            errors.push(
+              `/inject/parameters/${key}: must be a finite number or a boolean, got an empty string`,
+            );
+          } else if (!Number.isFinite(Number(value))) {
+            errors.push(
+              `/inject/parameters/${key}: must be a finite number, got ${typeName(value)}`,
+            );
+          }
+        } else if (typeof value === 'number') {
+          // NaN and +/-Infinity are REAL YAML scalars (`.nan`, `.inf`), so a pack can declare
+          // one; `typeof` alone admits them and normalizeInjectParams then drops them.
+          if (!Number.isFinite(value)) {
+            errors.push(`/inject/parameters/${key}: must be a finite number, got ${String(value)}`);
+          }
+        } else if (typeof value !== 'boolean') {
+          errors.push(
+            `/inject/parameters/${key}: must be a finite number or a boolean, got ${typeName(value)}`,
+          );
+        }
+      }
+    }
+  }
+
+  const lookups = raw['recommended_telemetry_lookups'];
+  if (lookups !== undefined) {
+    if (!Array.isArray(lookups)) {
+      errors.push(`/recommended_telemetry_lookups: must be an array of strings, got ${typeName(lookups)}`);
+    } else {
+      lookups.forEach((entry, index) => {
+        if (typeof entry !== 'string' || entry.trim() === '') {
+          errors.push(`/recommended_telemetry_lookups/${index}: must be a non-empty string`);
+        }
+      });
+    }
+  }
+
+  // The shared validator already proved the criteria key is a non-empty ARRAY; the
+  // per-entry check is the part it does not do, and compileScenario's `map(String)`
+  // turns a number into a string that reads like authored prose.
+  const criteriaKey = flightData ? 'acceptance_criteria' : 'success_criteria';
+  const criteria = raw[criteriaKey];
+  if (Array.isArray(criteria)) {
+    criteria.forEach((entry, index) => {
+      if (typeof entry !== 'string' || entry.trim() === '') {
+        errors.push(`/${criteriaKey}/${index}: must be a non-empty string, got ${typeName(entry)}`);
+      }
+    });
+  }
+
+  const stepsKey = flightData ? 'fdir_checklist' : 'steps';
+  const stepStringKeys = flightData ? FLIGHT_DATA_STEP_STRING_KEYS : CANONICAL_STEP_STRING_KEYS;
+  const steps = raw[stepsKey];
+  if (Array.isArray(steps)) {
+    steps.forEach((step, index) => {
+      const path = `/${stepsKey}/${index}`;
+      if (!isPlainRecord(step)) return; // the shared validator already reported this
+      for (const key of stepStringKeys) {
+        const value = step[key];
+        if (typeof value !== 'string' || value.trim() === '') {
+          errors.push(`${path}/${key}: must be a non-empty string, got ${typeName(value)}`);
+        }
+      }
+      const limit = step['time_limit_s'];
+      // Same reasoning as trigger_time_s: `"45"` is a string the schema forbids, and
+      // Number("45") produced a working-looking step budget from it.
+      if (!isFiniteNumber(limit)) {
+        errors.push(`${path}/time_limit_s: must be a finite number, got ${typeName(limit)}`);
+      } else if (limit <= 0) {
+        errors.push(`${path}/time_limit_s: must be a positive number, got ${limit}`);
+      }
+    });
+  }
+
+  return errors;
+}
+
 /**
  * K2-03: compile the optional telemetry_signatures array. Absent -> an empty array (the
  * field is optional in the schema). Present but malformed -> path-qualified errors, so a bad
@@ -169,7 +447,14 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
   const schemaErrors = validateScenarioAgainstSchema(raw);
   if (schemaErrors.length) return fail(schemaErrors);
 
+  // W59: the shared validator is the semantic gate; this is the TYPE gate. It runs
+  // before any field is read so a mis-typed field is EXCLUDED with a path-qualified
+  // reason instead of being coerced by String()/Number() into a plausible-looking
+  // scenario (see the scenarioShapeErrors block comment for the observed cases).
   const doc = raw as Record<string, unknown>;
+  const shapeErrors = scenarioShapeErrors(doc, !Array.isArray(doc['steps']));
+  if (shapeErrors.length) return fail(shapeErrors);
+
   const inject = doc['inject'] as Record<string, unknown>;
   const compiledInject = compileInjectBlock(inject);
   if (!compiledInject.faultType) {

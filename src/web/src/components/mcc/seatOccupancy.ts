@@ -106,6 +106,24 @@ export function initialsOf(label: string): string {
 /**
  * Derive the console-seat occupancy for a room roster. Pure and
  * deterministic: no Date.now(), no Math.random(), no input mutation.
+ *
+ * W59: the roster is de-duplicated by `operatorId` FIRST. The wire source
+ * (useSeatOccupancy → rosterFromRaw) builds one row per entry in the gateway's
+ * `traineeSocketIds[]` with no local dedupe, so a roster that repeats a socket
+ * id — a reconnect that keeps a stale row, a gateway that echoes one id in two
+ * `session_state_update` payloads — reached this function with the SAME person
+ * listed twice. The pool loop then seated them twice: one operator showed a
+ * badge at two desks (FLIGHT *and* GNC), TWO seats were burned for one person,
+ * and findDoubleSeated reported a double-seating that this function had itself
+ * just manufactured. De-duplicating by identity restores the invariant the
+ * module is built on — one occupant record per seat, one seat per operator —
+ * at the single source of truth, so no caller has to remember to dedupe.
+ *
+ * Which row wins a duplicate is deterministic and stable: the FIRST occurrence
+ * in operatorId-sorted order, i.e. a member's ROLE survives a duplicate row
+ * that would have re-labelled them (an instructor repeated as a trainee keeps
+ * the instructor seat). Sorting happens before the dedupe precisely so that
+ * choice does not depend on wire order.
  */
 export function deriveOccupancy(
   members: readonly SeatMember[],
@@ -118,7 +136,17 @@ export function deriveOccupancy(
   const openSeats: ConsolePositionId[] = [...SEAT_ORDER];
   const overflow: SeatMember[] = [];
 
-  const sorted = [...members].sort(compareByOperatorId); // stable + deterministic
+  // W59: stable + deterministic, then dedupe by identity. Array.prototype.sort
+  // is stable in every engine this ships to, so equal operatorIds keep their
+  // input order and "first wins" is well-defined.
+  const sorted: SeatMember[] = [];
+  const seenOperatorIds = new Set<string>();
+  for (const m of [...members].sort(compareByOperatorId)) {
+    if (seenOperatorIds.has(m.operatorId)) continue;
+    seenOperatorIds.add(m.operatorId);
+    sorted.push(m);
+  }
+
   const instructors = sorted.filter((m) => m.role === 'instructor');
   const observers = sorted.filter((m) => m.role === 'observer');
   const pool = sorted.filter((m) => m.role !== 'instructor' && m.role !== 'observer');

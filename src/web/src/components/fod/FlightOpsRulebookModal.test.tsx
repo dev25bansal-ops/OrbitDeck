@@ -86,8 +86,20 @@ describe('K4-21 · FOD-EPS-01 battery-cell runaway threshold', () => {
     const shown = triggerOf('FOD-EPS-01').match(
       /T_cell\s*>\s*([\d.]+)\s*°C\s*AND\s*V_cell\s*<\s*([\d.]+)\s*V/,
     );
-    expect(shown?.[0], 'EPS-01 must state temperature AND voltage, not either alone')
-      .toMatch(/\bAND\b/);
+    // NOT `.toMatch(/\bAND\b/)` on that captured string. The regex above already
+    // required the literal token `AND` between two numbers with `\s*` around it, so
+    // asserting `/\bAND\b/` against its own match re-tested the pattern against
+    // itself: it cannot fail while the extraction succeeds, and `shown?.[0]` is
+    // `undefined` (not a string) the moment extraction breaks — which `toMatch`
+    // coerces, so the assertion could not report the real failure either.
+    // What is actually wanted is that the conjunction is SPELLED as a conjunction
+    // rather than an `or`/`either` disjunction, so assert on the whole rendered
+    // trigger string: it contains `AND`, and contains none of the words that would
+    // describe the looser, wrong gate.
+    const triggerText = triggerOf('FOD-EPS-01');
+    expect(triggerText).toContain(' AND ');
+    expect(triggerText.toLowerCase()).not.toMatch(/\bor\b|\beither\b|\bany of\b/);
+    expect(shown, 'EPS-01 must state temperature AND voltage, not either alone').not.toBeNull();
     const shownTempC = Number(shown?.[1]);
     const shownVoltageV = Number(shown?.[2]);
 

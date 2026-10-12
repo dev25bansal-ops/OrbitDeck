@@ -166,11 +166,19 @@ private:
     double mission_time_s = 0.0;
     double dt_s = 0.01;
 
-    /* Physical constants. J2 is declared for the roadmap J2-nodal-precession
-     * term and is intentionally NOT used yet (TWN-3 / README honesty). */
+    /* Physical constants actually used by the model.
+     *
+     * W59/ISS-17: J2 was previously DECLARED here and never referenced by any
+     * line of the .cpp — a reader scanning the header would reasonably assume
+     * J2 nodal precession was modelled. It is not: the orbit is a circular
+     * two-body integration with Earth rotation, and precession is a documented
+     * roadmap item (see README "Model Fidelity" and orbitdeck_twin_model.cpp
+     * step 1). A named constant for an unimplemented term is a claim the code
+     * does not back, so the declaration is removed rather than commented. If
+     * J2 precession is ever implemented, restore it together with the
+     * integration step that uses it — not before. */
     static constexpr double MU_EARTH = 398600.4418; /* km^3/s^2 */
     static constexpr double R_EARTH  = 6378.137;    /* km */
-    static constexpr double J2       = 1.08263e-3;
 };
 
 } // namespace OrbitDeck

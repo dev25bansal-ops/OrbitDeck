@@ -1,5 +1,24 @@
 export const FOD_THRESHOLDS = Object.freeze({
   adcs: Object.freeze({
+    rw2Friction: Object.freeze({
+      /**
+       * ICP-FRICTION (drift fix): the instructor deck advertised "Ramps bearing friction
+       * to 0.08", which is no reading the engine can produce. `physicsEngine.ts` computes
+       *
+       *     rw2.frictionCoeff = min(0.085, 0.011 + elapsedSec * rate * intensity)
+       *
+       * so the reachable ceiling is 0.085, not 0.08 — and at the default authored rate
+       * (0.0015/s, intensity 1.0) the ramp only reaches 0.08 after ~46 s, reaching the
+       * cap at ~49.3 s. The deck therefore named a number that was simultaneously too
+       * high and unreachable at any time an instructor would look. These three constants
+       * are the ones the engine actually uses; the caption is rendered from them.
+       */
+      baseline: 0.011,
+      /** `Math.min` ceiling in physicsEngine — the highest frictionCoeff that can exist. */
+      max: 0.085,
+      /** Default `friction_rate_per_sec` when no authored param is supplied. */
+      ratePerSec: 0.0015,
+    }),
     rwCurrent: Object.freeze({
       nominalMinAmps: 0.35,
       nominalMaxAmps: 0.45,
@@ -60,38 +79,25 @@ export const isFodPropulsionWarning = (pressureBar: number): boolean =>
   pressureBar > FOD_THRESHOLDS.propulsion.tankPressure.warningBar;
 
 /**
- * S6 (W56): the ADCS "fault present" trip tier — the LAST hardcoded threshold
- * literal in the codebase with no constant behind it.
+ * S6 (W56): the ADCS "fault present" trip tier (0.6 A).
  *
  * HONEST SCOPE: this is NOT a FOD rulebook threshold, and naming it like one
  * would be a lie. `FOD_THRESHOLDS.adcs.rwCurrent` publishes the rulebook's bands
  * (nominalMin/nominalMax/warning/critical). The value below is a STRICTLY LOOSER
- * "something is clearly wrong" trip level used by exactly one caller:
- * `isRw2Fault()` in src/web/src/services/saraswatiToolUseService.ts:119, which
- * decides whether SARASWATI should look up the FOD-ADCS-01 rule for RW-2. At 0.6 A
- * it sits above the rulebook's 0.55 A warning and below its 0.85 A critical —
- * deliberately, because a chat assistant should offer guidance early rather than
- * only once the wheel is already in emergency.
+ * "something is clearly wrong" trip level. At 0.6 A it sits above the rulebook's
+ * 0.55 A warning and below its 0.85 A critical — deliberately, because an
+ * assistant or indicator should offer guidance early rather than only once
+ * the wheel is already in emergency.
  *
  * It is kept OUT of `FOD_THRESHOLDS.adcs.rwCurrent` on purpose: that table is
  * asserted field-for-field by `src/web/tests/unit/fodThresholds.test.ts` and is
  * the engine's FOD contract, so injecting a non-rulebook number into it would
  * misrepresent the rulebook. This constant names the tier for what it is.
  *
- * ─── HANDOFF (owner of saraswatiToolUseService.ts, not this folder) ──────────
- * The literal `0.6` at line 119 should become this constant. That file is owned
- * by another agent this wave, so it is NOT edited here. The exact one-line change:
- *
- *   -  return Boolean(rw2 && (rw2.currentDrawAmps > 0.6 || ...));
- *   +  return Boolean(rw2 && (rw2.currentDrawAmps > ADCS_FAULT_TRIP_CURRENT_AMPS || ...));
- *
- * and add to that file's imports from '@shared/fodThresholds':
- *   ADCS_FAULT_TRIP_CURRENT_AMPS
- *
- * The other two literals in the same expression (35 degC, 0.03 mu) are NOT
- * addressed here: 35 degC is already `FOD_THRESHOLDS.eps.batteryCell.warningTempC`
- * but for a REACTION WHEEL, so reusing the battery constant would be a
- * category error, and the friction tier has no rulebook entry at all. Left as-is
- * deliberately rather than half-constanted.
+ * CONSUMERS:
+ *  - `isRw2Fault()` in src/web/src/services/saraswatiToolUseService.ts:127
+ *    (decides whether SARASWATI should look up the FOD-ADCS-01 rule for RW-2).
+ *  - RW-2 Current Draw highlight in src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:480
+ *    (highlights telemetry when current exceeds this trip point).
  */
 export const ADCS_FAULT_TRIP_CURRENT_AMPS = 0.6;

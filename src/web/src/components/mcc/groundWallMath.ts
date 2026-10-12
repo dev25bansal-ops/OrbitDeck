@@ -316,7 +316,20 @@ export function passRowToLutRows(
       aosTPlus: hasMet ? formatTPlus((p.aosMs - (metEpochMs as number)) / 1000) : '',
       aosUtc: formatUtcHms(p.aosMs),
       durationLabel: formatDurationHms(p.durationS),
-      elevationLabel: p.peakElevationDeg.toFixed(1),
+      // W59: this was the LAST unguarded formatter in the row — `aosUtc`,
+      // `durationLabel` and `aosTPlus` all coerce a non-finite input to a dash,
+      // but `peakElevationDeg.toFixed(1)` rendered the literal string "NaN" in
+      // the MAX EL column. The row filter above only validates aosMs/losMs, so
+      // any pass row carrying a non-finite peak elevation reached this line.
+      // computePasses cannot currently produce one (peakEl is seeded to -90 and
+      // only ever assigned a computed elevation), but this is an exported
+      // formatter taking a `readonly PassRow[]` from outside the module, and
+      // printing "NaN" where a number belongs is exactly the failure an operator
+      // cannot distinguish from a real reading. Render the same dash the sibling
+      // formatters use.
+      elevationLabel: Number.isFinite(p.peakElevationDeg)
+        ? p.peakElevationDeg.toFixed(1)
+        : '--',
       status,
       nextRank,
     };

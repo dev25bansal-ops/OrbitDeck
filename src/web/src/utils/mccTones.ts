@@ -73,6 +73,9 @@ class MccTones {
   private timers = new Map<AnnunciatorTone, ReturnType<typeof setInterval>>();
   /** A04 M4: tone → live consumers. A pattern runs iff its set is non-empty. */
   private consumers = new Map<AnnunciatorTone, Set<ToneOwner>>();
+  /** tone → oscillators handed to the graph that have not yet fired `ended`.
+   *  Needed because clearing the pattern interval does not un-ring a voice. */
+  private voices = new Map<AnnunciatorTone, Set<{ osc: OscillatorNode; env: GainNode }>>();
   private muted = false;
   private listeners = new Set<MuteListener>();
   /** A04 B1: gesture nudge installed while at least one pattern is live. */
@@ -134,7 +137,7 @@ class MccTones {
 
   // ── pattern engine ────────────────────────────────────────────────────────
   /** Schedule one oscillator burst at ctx.currentTime. Fire-and-forget. */
-  private burst(ctx: AudioContext, p: TonePattern, freq: number): void {
+  private burst(ctx: AudioContext, p: TonePattern, freq: number, tone: AnnunciatorTone): void {
     try {
       const t0 = ctx.currentTime;
       const osc = ctx.createOscillator();
@@ -146,9 +149,20 @@ class MccTones {
       env.gain.exponentialRampToValueAtTime(p.gain, t0 + 0.012);
       env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       osc.connect(env).connect(ctx.destination);
+      // Track the voice so a stop/mute can kill it — clearing the interval
+      // does NOT un-ring an oscillator already handed to the graph.
+      const voice = { osc, env };
+      let live = this.voices.get(tone);
+      if (!live) {
+        live = new Set();
+        this.voices.set(tone, live);
+      }
+      live.add(voice);
       // A04 B1: self-dispose the beat's nodes once the stop is processed —
       // without this every burst leaked an oscillator+gain pair on the graph.
       osc.onended = () => {
+        live.delete(voice);
+        if (live.size === 0) this.voices.delete(tone);
         osc.disconnect();
         env.disconnect();
       };
@@ -156,7 +170,47 @@ class MccTones {
       osc.stop(t0 + dur + 0.02);
     } catch {
       // Context closed mid-flight (tab teardown etc.): drop this beat only.
+      // The nodes may already be registered as a live voice, so they must be
+      // swept here too — a voice that never started can never fire `onended`,
+      // and would sit in the map (and on the graph) for the life of the
+      // context: an unbounded leak reachable from any throw between the
+      // registration above and osc.start().
+      this.killVoices(tone);
     }
+  }
+
+  /**
+   * Cut every voice of `tone` that is still ringing.
+   *
+   * Clearing the pattern interval only stops FUTURE beats. An oscillator that
+   * was already started keeps sounding until its scheduled `stop`, so an
+   * operator who ACKs or mutes a CRITICAL alarm still heard the final ~150 ms
+   * burst (260 ms for caution) — on a console whose alarm behaviour is a
+   * safety surface, "I muted it" must mean silence NOW. Disconnecting the
+   * nodes is what actually silences them; `stop()` is belt-and-braces for the
+   * normal path.
+   */
+  private killVoices(tone: AnnunciatorTone): void {
+    const live = this.voices.get(tone);
+    if (!live) return;
+    this.voices.delete(tone);
+    const now = this.ctx?.currentTime ?? 0;
+    for (const { osc, env } of live) {
+      // WebAudio throws InvalidStateError if stop() precedes start(); a voice
+      // scheduled in the future must not take the whole sweep down with it.
+      try {
+        osc.stop(now);
+      } catch {
+        /* not yet started, or already stopped */
+      }
+      try {
+        osc.disconnect();
+        env.disconnect();
+      } catch {
+        /* context torn down */
+      }
+    }
+    live.clear();
   }
 
   /** Real engine: start (or keep) the looping pattern for a severity. */
@@ -177,7 +231,7 @@ class MccTones {
         void c.resume().catch(() => undefined);
         return;
       }
-      this.burst(c, p, p.freqs[beat % p.freqs.length]);
+      this.burst(c, p, p.freqs[beat % p.freqs.length], tone);
       beat += 1;
     };
     fire(); // immediate first chirp — no dead beat at pattern start
@@ -192,6 +246,8 @@ class MccTones {
       clearInterval(timer);
       this.timers.delete(tone);
     }
+    // …and silence whatever is still ringing from the last beat.
+    this.killVoices(tone);
     if (this.timers.size === 0) this.removeUnlockNudge();
   }
 
@@ -265,7 +321,18 @@ class MccTones {
         if (set.size > 0) this.startTone(tone);
       }
     }
-    for (const l of this.listeners) l(next);
+    // Notify EVERY subscriber even if one throws. These listeners are panel
+    // `setState`s driving the bell icon; a single throwing component (or a
+    // listener left mounted against an unmounted tree) must not leave the
+    // other panels showing the wrong mute state — and must not wedge the
+    // setter midway through its own work.
+    for (const l of this.listeners) {
+      try {
+        l(next);
+      } catch {
+        /* a broken subscriber cannot veto the mute for everyone else */
+      }
+    }
   }
 
   toggleMute(): boolean {

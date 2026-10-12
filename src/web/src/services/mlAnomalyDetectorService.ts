@@ -2,7 +2,6 @@ import mlMetadata from '../data/mlTrainedModelsMetadata.json';
 import {
   MAX_FEATURES,
   WorkerCallBookkeeper,
-  WorkerCallTimeoutError,
   isAnomalyFromLabel,
   isLabelDomainResolved,
   type LabelDomain,
@@ -217,13 +216,13 @@ export class MLAnomalyDetectorService {
   private metadataRoot: unknown;
   private metadata: Record<string, any>;
   private modelStatuses: Map<string, ModelStatus> = new Map();
-  // WEB-B17 (c): why a subsystem is currently running the heuristic. Kept
-  // beside the status map so the UI can say WHY rather than showing a bare
-  // "z-score" badge.
+  // WEB-B17 (c): why a subsystem is currently running the heuristic (recorded by
+  // noteDegraded). Accessible via getDegradedReason() for UI and diagnostic inspection.
   private degradedReasons: Map<string, string> = new Map();
   // PERF-02: the main thread holds NO ORT sessions anymore — sessions live in the
   // worker. What the main thread keeps per subsystem is the worker's probe report
   // (label domain + score_samples contract) and whether the worker path is live.
+  // Note: resultFromOutputs inspects output tensors directly; this tracks probe metadata.
   private labelDomains: Map<string, LabelDomain> = new Map();
   private hasScoreSamples: Map<string, boolean> = new Map();
   /** Subsystems whose worker session was reported live via 'sessionInfo'. */
@@ -343,6 +342,7 @@ export class MLAnomalyDetectorService {
   private noteSessionInfo(sub: SubsystemName, info: WorkerSessionInfo): void {
     this.labelDomains.set(sub, info.labelDomain);
     this.hasScoreSamples.set(sub, info.hasScoreSamples);
+    this.degradedReasons.delete(sub);
     this.workerLiveModels.set(sub, true);
     const cfg = this.metadata[sub] || {};
     this.modelStatuses.set(sub, {
@@ -504,8 +504,7 @@ export class MLAnomalyDetectorService {
 
   /**
    * Test-only: emulate the worker's 'sessionInfo' probe report (labelDomain +
-   * hasScoreSamples) for injected evaluators, so resultFromOutputs reads the same
-   * domain bookkeeping the live path receives from the worker probe.
+   * hasScoreSamples) for injected evaluators, recording domain and probe metadata.
    */
   public setLabelDomainForTests(subsystems: SubsystemName[], domain: LabelDomain, hasScoreSamples = true): void {
     for (const sub of subsystems) {
@@ -536,6 +535,16 @@ export class MLAnomalyDetectorService {
 
   public isReady(subsystem: SubsystemName): boolean {
     return this.workerLiveModels.get(subsystem) === true;
+  }
+
+  /** Read the degradation reason for a subsystem that fell back to the heuristic, or null if nominal. */
+  public getDegradedReason(subsystem: SubsystemName | string): string | null {
+    return this.degradedReasons.get(subsystem) ?? null;
+  }
+
+  /** Read whether a subsystem's model was probed to support score_samples. */
+  public getHasScoreSamples(subsystem: SubsystemName | string): boolean | undefined {
+    return this.hasScoreSamples.get(subsystem);
   }
 
   // Build the 26-dim feature vector from the running value history (mirrors train featurize()).
@@ -755,6 +764,25 @@ export class MLAnomalyDetectorService {
     if (status) {
       this.modelStatuses.set(subsystem, { ...status, mode: 'z-score' });
       this.degradedReasons.set(subsystem, reason);
+      // W59 — A CHANGE CONSIDERED AND REVERTED, recorded so it is not retried.
+      //
+      // An earlier draft of this pass also did `this.workerLiveModels.set(
+      // subsystem, false)` here, on the theory that `isReady()` answering TRUE
+      // while the badge read 'z-score' was self-contradictory and caused an
+      // unbounded retry against a failing worker. That is WRONG, and an existing
+      // suite (tests/unit/mlAnomalyDetectorService.test.ts, "M5 consecutive-timeout
+      // sticky worker disable") proved it: it pins that a subsystem recovers and
+      // returns to `onnx-isolation-forest` once the worker answers again
+      // (2+reset+2 must not disable), and clearing the flag broke that, plus the
+      // K1-04 lockstep count.
+      //
+      // Both call sites are RECOVERABLE, which is the point: :714 is a per-item
+      // `!r.ok` inside a batch whose OTHER items succeeded (PERF-02 — one broken
+      // model must not sink the others), and :726 is a mid-batch failure that the
+      // retry path re-posts. The M5 limit already handles a genuinely dead worker,
+      // by terminating it and disabling it for the session. `mode: 'z-score'` here
+      // is a per-tick badge for a subsystem that just fell back — not a verdict on
+      // the model.
     }
   }
 

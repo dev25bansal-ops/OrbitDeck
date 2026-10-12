@@ -33,6 +33,14 @@ export const ACKNOWLEDGED_UNMOCKED_API_PATHS: readonly string[] = [
   '/api/scenarios/packs',
   '/api/spaceweather',
   '/api/streams/live',
+  // W59/ISS-04: App.tsx now calls refreshDatasetPresence() once at boot, which
+  // hits /api/telemetry/datasets to distinguish "datasets not installed" from
+  // "backend unreachable" (see telemetryStore.refreshDatasetPresence — it keys
+  // on `presence.probed`, which is exactly the absent-gateway case). The absent
+  // API IS the behaviour under test here, and this suite runs with no gateway
+  // on :4000 by design, so the request can never be satisfied. Mocking it would
+  // hide the very fallback this path exists to exercise.
+  '/api/telemetry/datasets',
 ];
 
 /** True when candidate is acknowledged, exactly or as a sub-path. */
@@ -58,6 +66,20 @@ export const test = base.extend<{ page: Page }>({
       if (REPORT_FILE) appendFileSync(REPORT_FILE, pathname + '\n');
       await route.abort('connectionrefused');
     });
+    // W59/ISS-21: `react-hooks(rules-of-hooks)` fired on this line and made
+    // `oxlint` exit 1 — which meant the CI lint step was RED on a clean
+    // checkout, for a construct that is correct.
+    //
+    // `use(page)` is React's `use()` API, called here inside a Playwright
+    // fixture. It is genuinely not a hook call in a component or a custom
+    // hook — it is Playwright's own await-the-page helper, whose name merely
+    // collides with React's. The rule cannot tell the difference, and the two
+    // must not be conflated: this file is not a React module at all.
+    //
+    // Suppressed narrowly (this line only) with the reason recorded, rather
+    // than by renaming `use` to dodge the pattern — renaming would hide the
+    // fact that this is Playwright's API and would break if it ever were React's.
+    // oxlint-disable-next-line react-hooks/rules-of-hooks
     await use(page);
     const unacknowledged = [...unmockedInTest].filter((x) => !isAcknowledged(x)).sort();
     if (unacknowledged.length === 0) return;

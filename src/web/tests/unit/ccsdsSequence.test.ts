@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { nextSequenceCount } from '../../src/components/ccsds/CCSDSPacketInspectorModal';
+import { nextSequenceCount } from '../../src/components/ccsds/ccsdsFrameRules';
 
 // FEAT-13: CCSDS 133.0-B-2 §4.2.2 — the packet sequence count is a per-APID
 // monotonically incrementing 14-bit counter (wraps at 16384), never random.

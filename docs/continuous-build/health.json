@@ -2,19 +2,19 @@
   "schema": 3,
   "generatedBy": "tools/generate_health.cjs — NEVER edit by hand; regenerate with `node tools/generate_health.cjs` after the gate runs that refresh outputs/health/",
   "policy": "Docs may LINK to this file, not quote it. tools/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6). e2e.lastLocalRun mirrors playwright's own test-results/.last-run.json and is advisory: it records whatever the most recent local e2e run measured, probe runs included.",
-  "ts": "2026-10-03T18:58:55.444Z",
-  "gitCommit": "776cad7db0c14b95188b61427af28bd2d6b0bf10",
+  "ts": "2026-10-08T07:00:00.857Z",
+  "gitCommit": "055b1fbed4be82bba637dc15d1e351e306f244d2",
   "web": {
-    "testFilesCollected": 155,
-    "tests": 2945,
-    "passed": 2944,
+    "testFilesCollected": 266,
+    "tests": 4958,
+    "passed": 4957,
     "failed": 0,
     "pending": 1,
     "success": true,
     "testFilesTracked": 158,
     "coverage": {
-      "linesPct": 73.7,
-      "branchesPct": 64.76,
+      "linesPct": 84.59,
+      "branchesPct": 75.81,
       "source": "src/web/coverage/coverage-summary.json"
     },
     "artifacts": {
@@ -22,15 +22,15 @@
       "entryChunkBytes": 308863,
       "entryChunkKB": 301.6,
       "indexChunkCount": 2,
-      "threeVendorBytes": 2041227,
+      "threeVendorBytes": 1108912,
       "reactVendorBytes": 194326,
       "ortWasmBytes": 27797172
     }
   },
   "server": {
-    "testFilesCollected": 42,
-    "tests": 528,
-    "passed": 528,
+    "testFilesCollected": 57,
+    "tests": 637,
+    "passed": 637,
     "failed": 0,
     "pending": 0,
     "success": true,
@@ -42,12 +42,12 @@
     "lastLocalRun": {
       "status": "PASS",
       "failedTests": 0,
-      "at": "2026-10-01T05:49:56.483Z"
+      "at": "2026-10-08T06:37:30.365Z"
     }
   },
   "repo": {
     "trackedFiles": 627,
-    "serverTsLines": 4989
+    "serverTsLines": 4230
   },
   "assets": {
     "largestGlb": {

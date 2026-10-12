@@ -99,8 +99,20 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   const [isPublishing, setIsPublishing] = useState(false);
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   // ── ADV-06: physics-grounded pack validation ("flight-tested packs") ─────
+  // W59: `testedYaml` is the SOURCE TEXT the current report was produced from. The
+  // publish gate below reuses `flightTest.report` whenever it is non-null, and that
+  // reuse was UNSCOPED to the document: editing the YAML left the previous report in
+  // state, so the very next "Save to Server" shipped the EDITED pack while being
+  // waved through on the verdict of the PREVIOUS text. A pack whose whole point is
+  // that it was flight-tested could therefore reach the server untested, carrying a
+  // green "✓ FLIGHT-TESTED" badge. Keying the report to the exact text it was
+  // computed from makes the gate self-invalidating.
   const [flightTest, setFlightTest] = useState<{ status: string; report?: FlightTestReport; running: boolean }>({ status: '', running: false });
   const [yamlCode, setYamlCode] = useState(DEFAULT_CANONICAL_YAML);
+  // W59: the exact YAML the current flight-test verdict belongs to. See the state
+  // comment above — this is what makes "flight-tested" a claim about the document
+  // that is about to be published rather than about whatever was authored earlier.
+  const [testedYaml, setTestedYaml] = useState<string | null>(null);
 
   /**
    * A11 MAJOR-2: single validation/compile path.
@@ -176,6 +188,10 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
    * tested is exactly what the simulator will run.
    */
   const runFlightTest = async (): Promise<FlightTestReport | null> => {
+    // W59: capture the text this run is about, BEFORE the await. Reading `yamlCode`
+    // after the await would race an operator who keeps typing during a 30 s headless
+    // run and would tag the verdict to a document the run never saw.
+    const testedText = yamlCode;
     const compiled = yamlValidation.compiled;
     if (!compiled || !compiled.steps.length) return null;
     const steps = compiled.steps.map((step) => ({
@@ -196,10 +212,15 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
         },
         { missionStartMs: Date.UTC(2026, 0, 1, 0, 0, 0), maxSimSeconds: 240 }
       );
+      // W59: the verdict is bound to `testedText`. If the operator has edited the YAML
+      // while the run was in flight, `testedText !== yamlCode` and the gate will not
+      // honour this report — an honest "re-test the current text", never a stale pass.
       setFlightTest({ status: '', running: false, report });
+      setTestedYaml(testedText);
       return report;
     } catch (e) {
       setFlightTest({ status: `Flight test failed: ${e instanceof Error ? e.message : String(e)}`, running: false });
+      setTestedYaml(testedText);
       return null;
     }
   };
@@ -217,9 +238,31 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
       return;
     }
     // ADV-06: flight-test FIRST — an untested pack is blocked from publish.
-    const report = flightTest.report ?? (await runFlightTest());
+    //
+    // W59: the report is reusable ONLY when it was computed from the exact text about
+    // to be published. Pre-fix `flightTest.report ?? (await runFlightTest())` accepted
+    // any prior verdict, so editing the YAML after a PASS shipped the edit untested
+    // while the footer still showed a green "✓ FLIGHT-TESTED" badge. `staleReport` is
+    // that usable verdict; when the document moved on, the only honest options are to
+    // re-test now or refuse, and re-testing is the one that keeps the operator's flow.
+    const staleReport = testedYaml === yamlCode ? flightTest.report : undefined;
+    const report = staleReport ?? (await runFlightTest());
     if (report && !report.pass) {
       showToast(`Pack flight test failed: ${report.verdict}`, 'error');
+      return;
+    }
+    // ADV-06: a null report means the headless run produced NO verdict at all —
+    // `runFlightTest` returns null (not a report) when the run itself fails rather
+    // than the verdict, i.e. `flightTestScenarioAsync` rejects (FlightTestTimeoutError
+    // when the worker took the pack and the 90 s budget expired, FlightTestRuntimeError
+    // when the twin threw off-thread). The guard above only catches a FAILING verdict
+    // (`report && !report.pass`), which is false for null — so pre-fix an erroring run
+    // fell straight through to publish with a plain success toast: an untested pack
+    // reaching the server, exactly what the "flight-test FIRST" line above forbids.
+    // The W59 stale-report fix closed the STALE-verdict hole; this closes the no-verdict
+    // half of the same gate. Block it and say so instead of shipping untested.
+    if (!report) {
+      showToast('Pack could not be flight-tested — the headless run produced no verdict; nothing was published.', 'error');
       return;
     }
     // Derive a filesystem-safe pack id from the YAML's scenario_id (schema-required).
@@ -234,8 +277,13 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
     publishScenarioPack(packId, yamlCode)
       .then((result) => {
         if (result.ok) {
-          const status = flightTest.report?.pass
-            ? `${result.message} — pack flight-tested (${flightTest.report.steps.length} steps reachable)`
+          // W59: describe the verdict THIS publish was gated on (`report`), not
+          // `flightTest.report` from the render closure. The two disagree exactly when
+          // the gate just ran a fresh test, which is the case where the claim matters
+          // most — pre-fix a re-tested pack published without the flight-tested note
+          // because the closure still held the (edited-away) old report.
+          const status = report?.pass
+            ? `${result.message} — pack flight-tested (${report.steps.length} steps reachable)`
             : result.message;
           showToast(status, 'success');
           // NEW-SAM-1: a refresh rejection AFTER an accepted publish is a DEGRADED
@@ -290,6 +338,8 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
 
           <button
             onClick={onClose}
+            aria-label="Close scenario authoring studio"
+            title="Close scenario authoring studio"
             className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
           >
             <X className="w-5 h-5" />
@@ -389,8 +439,21 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
               </span>
               <button
                 onClick={() => {
-                  navigator.clipboard.writeText(yamlCode);
-                  showToast('YAML DSL copied to clipboard.', 'success');
+                  // HONEST-COPY: `writeText` is async — the old handler fired the
+                  // "copied" success toast WITHOUT awaiting it, so a rejected write
+                  // (permission denied / background tab / clipboard busy) or an
+                  // absent `navigator.clipboard` (non-secure context) still read as
+                  // a copy. Await the write; report success only on resolve, and on
+                  // reject/throw tell the operator to copy by hand instead of
+                  // claiming what did not happen.
+                  void (async () => {
+                    try {
+                      await navigator.clipboard.writeText(yamlCode);
+                      showToast('YAML DSL copied to clipboard.', 'success');
+                    } catch {
+                      showToast('Copy to clipboard failed — select the YAML text and copy it manually.', 'warning');
+                    }
+                  })();
                 }}
                 className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] flex items-center space-x-1 border border-slate-300 font-bold transition shadow-sm"
               >
@@ -425,13 +488,24 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
               <span className="text-[10px] text-sky-700 font-bold max-w-[320px] truncate">{flightTest.status}</span>
             )}
             {flightTest.report && (
+              // W59: the badge is a claim ABOUT THE CURRENT DOCUMENT, so it is gated on
+              // the same `testedYaml === yamlCode` condition as the publish gate. After
+              // an edit the old verdict belongs to text that no longer exists — showing
+              // "✓ FLIGHT-TESTED" then would be the same lie the gate would have told,
+              // just quieter. The "CHANGES NOT RE-TESTED" arm keeps the information the
+              // operator needs to know WHY the verdict stopped applying.
               <span
-                className={`text-[10px] font-bold max-w-[340px] truncate ${flightTest.report.pass ? 'text-emerald-700' : 'text-rose-700'}`}
+                className={`text-[10px] font-bold max-w-[340px] truncate ${
+                  testedYaml !== yamlCode ? 'text-amber-700' : flightTest.report.pass ? 'text-emerald-700' : 'text-rose-700'
+                }`}
                 title={flightTest.report.verdict +
                   (flightTest.report.alarmTimings.length ? `\nFirst alarm: ${flightTest.report.alarmTimings[0].subsystem}/${flightTest.report.alarmTimings[0].severity} at T+${flightTest.report.alarmTimings[0].firedAt.toFixed(0)}s` : '\nNo alarms fired') +
                   (flightTest.report.failures.length ? `\nFailing steps: ${flightTest.report.failures.map(f => f.id).join(', ')}` : '')}
               >
-                {flightTest.report.pass ? '✓ FLIGHT-TESTED' : '✗ FLIGHT TEST FAILED — see tooltip'} · {flightTest.report.steps.length} steps
+                {testedYaml !== yamlCode
+                  ? '⟳ EDITED — CHANGES NOT RE-TESTED'
+                  : flightTest.report.pass ? '✓ FLIGHT-TESTED' : '✗ FLIGHT TEST FAILED — see tooltip'}
+                {testedYaml === yamlCode && ` · ${flightTest.report.steps.length} steps`}
               </span>
             )}
             <button

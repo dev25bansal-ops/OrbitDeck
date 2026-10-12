@@ -87,49 +87,85 @@ function rosterFromCounts(payload: Parameters<Parameters<typeof onSessionState>[
   return roster;
 }
 
+/** Keep state identity when a repeated room event describes the same roster. */
+function sameRoster(a: readonly SeatMember[], b: readonly SeatMember[]): boolean {
+  return a.length === b.length && a.every((member, index) => {
+    const next = b[index];
+    return member.operatorId === next.operatorId &&
+      member.role === next.role &&
+      member.displayName === next.displayName;
+  });
+}
+
 const EMPTY_RESULT: OccupancyResult = deriveOccupancy([], null);
 
 /** Live console-seat occupancy for the current multiplayer room. */
 export function useSeatOccupancy(): OccupancyResult {
   const [members, setMembers] = useState<SeatMember[]>([]);
   const [myOperatorId, setMyOperatorId] = useState<string | null>(null);
+  const membersRef = useRef<SeatMember[]>([]);
+  const myOperatorIdRef = useRef<string | null>(null);
   /** True while the id-bearing raw listener is live (suppresses the
    *  count-only fallback, which would otherwise flicker under it). */
   const rawActiveRef = useRef(false);
 
   useEffect(() => {
     let disposed = false;
+    let connectionGeneration = 0;
+    let attachPendingGeneration: number | null = null;
     let detachRaw: (() => void) | null = null;
+
+    const replaceMembers = (next: SeatMember[]) => {
+      if (sameRoster(membersRef.current, next)) return;
+      membersRef.current = next;
+      setMembers(next);
+    };
+    const replaceMyOperatorId = (next: string | null) => {
+      if (myOperatorIdRef.current === next) return;
+      myOperatorIdRef.current = next;
+      setMyOperatorId(next);
+    };
 
     const clearRoster = () => {
       rawActiveRef.current = false;
       detachRaw?.();
       detachRaw = null;
-      setMembers([]);
-      setMyOperatorId(null);
+      replaceMembers([]);
+      replaceMyOperatorId(null);
     };
 
     const attachRaw = () => {
       // Never call getRoomConnection() unconnected — that would MINT a
       // socket this component has no business opening.
       if (!isRoomConnected()) {
+        connectionGeneration += 1;
+        attachPendingGeneration = null;
         clearRoster();
         return;
       }
+      const generation = connectionGeneration;
+      // Connection notifications may repeat; only one lookup/listener belongs
+      // to a given connected generation.
+      if (detachRaw || attachPendingGeneration === generation) return;
+      attachPendingGeneration = generation;
       void getRoomConnection()
         .then((s) => {
-          if (disposed) return;
+          if (attachPendingGeneration === generation) attachPendingGeneration = null;
+          // The async lookup may resolve after disconnect/reconnect. The socket
+          // must still belong to the connection generation that requested it.
+          if (disposed || generation !== connectionGeneration || !isRoomConnected()) return;
           detachRaw?.();
           const handler = (payload: RawSessionPayload) => {
-            if (disposed) return;
+            if (disposed || generation !== connectionGeneration) return;
             rawActiveRef.current = true;
-            setMembers(rosterFromRaw(payload));
-            setMyOperatorId(s.id ?? null); // socket.id is string|undefined pre-connect
+            replaceMembers(rosterFromRaw(payload));
+            replaceMyOperatorId(s.id ?? null); // socket.id is string|undefined pre-connect
           };
           s.on('session_state_update', handler);
           detachRaw = () => s.off('session_state_update', handler);
         })
         .catch(() => {
+          if (attachPendingGeneration === generation) attachPendingGeneration = null;
           /* connect raced away — fallback listener (if any) keeps counts */
         });
     };
@@ -137,18 +173,24 @@ export function useSeatOccupancy(): OccupancyResult {
     // Public narrowed accessor: event-driven, latest-in-state.
     const offSession = onSessionState((view) => {
       if (rawActiveRef.current || disposed) return;
-      setMembers(rosterFromCounts(view));
-      setMyOperatorId(null); // ids not exposed on this path — no fake isMe
+      replaceMembers(rosterFromCounts(view));
+      replaceMyOperatorId(null); // ids not exposed on this path — no fake isMe
     });
     const offConnection = onRoomConnectionChange((connected) => {
       if (connected) attachRaw();
-      else clearRoster();
+      else {
+        connectionGeneration += 1;
+        attachPendingGeneration = null;
+        clearRoster();
+      }
     });
 
     attachRaw(); // already-connected mount (e.g. modal opened before MCC view)
 
     return () => {
       disposed = true;
+      connectionGeneration += 1;
+      attachPendingGeneration = null;
       offSession();
       offConnection();
       detachRaw?.();

@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `apps/web/src/components/3d/` directory contains the real-time 3D digital
+The `src/web/src/components/3d/` directory contains the real-time 3D digital
 twin of the spacecraft. It is built with React 19 + Vite + Tailwind, rendered
 via `@react-three/fiber` (R3F) and `three.js`, and consumes live telemetry from
 the rest of the app to drive attitude, thermal shading, hotspot pins, and
@@ -32,9 +32,90 @@ hotspot badges inline.
 | `Satellite3DViewerR3F.tsx` | Main R3F viewer. Orchestrates the Canvas, spacecraft geometry, GPU probe, shading modes (standard/wireframe/thermal), and the surrounding HUD. |
 | `proceduralTextures.ts` | Procedural PBR texture engine: gold/silver MLI, solar cells, carbon fiber, Earth (albedo, night lights, clouds, roughness), MLI normal map, sun glare, thermal color palette, and PMREM IBL environment map. |
 | `RealisticSpaceEnvironment.tsx` | Earth globe, atmospheric rim, sun, and starfield. Wires PMREM IBL into `scene.environment` when the GPU supports it. |
-| `ViewerContext.tsx` | React context that publishes the GPU capability probe to sibling subtrees so the spacecraft and environment share one WebGL probe result. |
+| `ViewerContext.tsx` | The `GpuProbe` component only. It publishes the GPU capability probe to sibling subtrees so the spacecraft and environment share one WebGL probe result; the contexts themselves live in `viewerContexts.ts` (Fast Refresh cannot hot-reload a module that mixes the two). |
 | `OrbitalMotionRig.tsx` | Frame animator. In `lvlh` mode the satellite stays at the origin; in `eci` mode it sweeps a real circular orbit (altitude + inclination) around the Earth group, offset by the shared `EARTH_GROUP_POSITION` constant so the path stays concentric with the ring drawn by `RealisticSpaceEnvironment`. |
 | `gpuCapabilities.ts` | One-shot WebGL probe that detects software rasterisers and exposes a `GpuCapabilities` flag set used to gate IBL and normal maps. |
+| `viewerContexts.ts` | The GPU + quality React contexts and their hooks (`useGpu`, `useQuality`, `useQualityFeature`, `useXrGatedQuality`). Split out of `ViewerContext.tsx` so Fast Refresh can hot-reload that component (a module mixing components and contexts cannot). |
+| `sceneSunState.ts` | The single LIVE scene-sun direction, written every frame by `RealisticSpaceEnvironment` and read by the guidance arrows, the fleet view and the cinematic flare rig. |
+| `groundStationConeGeometry.ts` | The horizon law (`horizonCentralAngleRad`), the footprint radius and the folder's ONLY lat/lon → scene-vector conversion. |
+| `groundStationFootprint.ts` | The no-acos horizon-footprint inclusion predicate, run once per station per frame by `GroundStationBeams`. |
+| `orbitalMotionPhase.ts` | Sub-satellite-point → orbit-phase projection, used to re-seed the rig on the LVLH→ECI edge. |
+| `earthFrameMath.ts` | **W59.** The Earth layer's per-frame geometry as THREE-FREE plain-number maths: NaN-safe normalization, the minimum-twist quaternion, the umbra test, and the telemetry clamps. See below. |
+
+## Frame-loop hazard model (W59 — `earthFrameMath.ts`)
+
+The 3D folder renders at **display refresh (~60 Hz)** — R3F's default
+`frameloop="always"`, with no throttling — so anything that fails silently there
+fails silently *forever*. `earthFrameMath.ts` exists because of one fact about
+three.js:
+
+> **`Vector3.normalize()` of a zero vector returns `(0, 0, 0)` — not an error, not
+> NaN. `Quaternion.setFromUnitVectors(a, (0,0,0))` then returns the IDENTITY
+> quaternion.**
+
+So a degenerate direction does not crash the viewer; it silently snaps the Earth
+globe back to its un-oriented texture pose, with nothing in the console. Worse, a
+NaN in either direction produces an all-NaN quaternion whose `matrixWorld` poisons
+the entire subtree — the Earth, the cloud shell and (through `earthSpinSyncRef`)
+every ground-station cone and uplink beam disappear for the rest of the session,
+because nothing recomputes that matrix from finite numbers again.
+
+**Why the guards stay even though the propagator now gates.** `src/sim/orbitPropagator.ts`
+does run a final `Number.isFinite` gate on the lat/lon/altitude/velocity quartet (W59:
+it returns the `null` callers already handle instead of a poison NaN, because satellite.js
+returns NaN height for a malformed TLE or a date far from the element's epoch). But the
+3D layer is a *consumer of a contract*, not a co-owner of that gate: a future writer can
+route a field around it, and the NaN class of failure it prevents is unrecoverable —
+three.js never recomputes a poisoned `matrixWorld` from finite numbers again. So the
+guards live at the 3D boundary as well. That altitude flows to `OrbitalMotionRig`'s
+`orbitRadius` → the position it publishes in `worldPosRef` → the globe orientation in
+`RealisticSpaceEnvironment`.
+
+### What the guards are
+
+| Hazard | Guard | Where |
+| --- | --- | --- |
+| Zero / NaN direction | `safeNormalize` returns `null` instead of a vector | every direction in the Earth frame body |
+| Satellite on the Earth's centre | `earthFacingDir` returns `null` | `computeGlobeQuaternion` |
+| NaN sub-solar point | `sunDirFromSubsolar` returns `null`; the sun rig is skipped entirely | Earth frame body |
+| NaN altitude → NaN orbit radius | `orbitRadiusUnits` falls back to the documented 550 km default | rig + environment |
+| `Math.max(FLOOR, NaN * 60)` → NaN | `safeOrbitalPeriodSec` (note: `Math.max` propagates NaN) | rig |
+| One bad frame latching forever | `globeQuatValidRef` — keep the LAST GOOD orientation | Earth frame body |
+| Non-finite longitude wedging the anchor | `anchorKey` returns `null` for a malformed model id; the re-arm is gated on `Number.isFinite` | Earth frame body |
+
+`earthFrameMath.ts` is **three-free by construction** — plain numbers in, plain
+numbers out (quaternions are returned as 4-tuples). Two consequences, both
+deliberate:
+
+1. It cannot pull three.js into a non-lazy module's static-import closure, which
+   is what CI's **preload-set gate** requires. It has **zero imports at all**.
+2. Its tests need no WebGL context, so they exercise the real arithmetic instead
+   of a source contract. `earthFrameMath.test.ts` cross-checks the extracted
+   quaternion / rotate / multiply primitives against the actual three.js objects
+   they replaced across 200 inputs — including the antiparallel branch, where my
+   first port used the wrong axis-selection test (`|x| > |y|` instead of three's
+   `|x| > |z|`) and would have flipped the globe's orientation at exactly the
+   moment the satellite crossed the anti-sun point.
+
+### Frame-loop allocation contract
+
+The same standard the `FrameClampRig` contract in
+`tests/unit/satelliteViewerFrameContract.test.ts` sets for that rig is now extended
+to `OrbitalMotionRig` and `RealisticSpaceEnvironment`: **no `new THREE.*` and no
+`.clone()` inside a frame body**. `earthFrameLoopContract.test.ts` pins this as a
+source contract, with the two documented one-time lazy
+`worldPosRef.current ?? (… = new THREE.Vector3())` memoisations explicitly
+enumerated so the assertion cannot pass by simply failing to find them.
+
+Two per-frame defects that contract now catches:
+- `solarDeclinationDeg(Date.now())` ran **inside** the loop — two `Date`
+  allocations per frame, against the file's own "zero per-frame allocation"
+  comment. It also read the **wall clock** while the scene runs at 60–900×, so
+  the rendered terminator drifted at 1× and could not be unit-tested
+  deterministically. Now computed once into `solarDeclDegRef`.
+- The horizon law's own documented clamp ("`h <= 0` degrades to `psi = 0`") did not
+  cover NaN, because `Math.max(0, NaN)` is `NaN`. A NaN altitude reached
+  `CircleGeometry(radius)` and made the footprint disc's buffer degenerate.
 
 ## PBR Textures
 
@@ -138,7 +219,7 @@ const setCameraPreset = (preset: CameraPreset) => {
 ## Authoring a Blender satellite (W104 glTF pipeline)
 
 The viewer auto-detects a Blender-authored hero model at
-`public/models/satellite/satellite.glb` (HEAD-check once per session; a `SatelliteModelGLTF`
+`src/web/public/models/satellite/satellite.glb` (HEAD-check once per session; a `SatelliteModelGLTF`
 fallback to the procedural `SatelliteModel` covers every other case). A reference build
 script lives at `tools/blender/build_satellite.py` — run it headlessly with:
 

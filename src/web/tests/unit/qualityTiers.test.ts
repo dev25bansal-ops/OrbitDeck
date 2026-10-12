@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
  */
 
 import { resolveQualityTier, tierToQuality, type QualityTier } from '../../src/components/3d/qualityTiers';
-import { frameTimeQuantile } from '../../src/components/3d/FrameBudgetOverlay';
+import { frameTimeQuantile } from '../../src/components/3d/frameStatsStore';
 
 describe('qualityTiers — probe resolution', () => {
   beforeEach(() => {

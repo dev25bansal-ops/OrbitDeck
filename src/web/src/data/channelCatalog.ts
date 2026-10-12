@@ -78,7 +78,7 @@ export function getChannel(id: string): ChannelDef | undefined {
   return CHANNEL_CATALOG.find((c) => c.id === id);
 }
 
-const rw = (s: SatelliteState, id: number) => s.reactionWheels.find((w) => w.id === id);
+const rw = (s: SatelliteState, id: number) => s.reactionWheels?.find((w) => w.id === id);
 
 /**
  * K2-07 (W69): resolve one member of a twin array by its DECLARED identity,
@@ -99,8 +99,8 @@ const rw = (s: SatelliteState, id: number) => s.reactionWheels.find((w) => w.id 
  * `mcc/panelSampling.test.ts` ships a PAYLOAD-less `thermalNodes`. Removing
  * the tail means fixing those fixtures first; see report X2/report-W69.
  */
-function byIdentity<T>(members: readonly T[], isTarget: (m: T) => boolean): T | undefined {
-  return members.find(isTarget) ?? members[0];
+function byIdentity<T>(members: readonly T[] | undefined | null, isTarget: (m: T) => boolean): T | undefined {
+  return members?.find(isTarget) ?? members?.[0];
 }
 
 /**
@@ -112,48 +112,65 @@ function byIdentity<T>(members: readonly T[], isTarget: (m: T) => boolean): T | 
  */
 export const CHANNEL_EXTRACTORS: Readonly<Record<string, ChannelExtractor>> = {
   // GNC
-  'gnc-roll': (s) => s.attitude.rollDeg,
-  'gnc-pitch': (s) => s.attitude.pitchDeg,
-  'gnc-yaw': (s) => s.attitude.yawDeg,
-  'gnc-rate-x': (s) => s.attitude.ratesDegS[0],
+  'gnc-roll': (s) => s.attitude?.rollDeg ?? null,
+  'gnc-pitch': (s) => s.attitude?.pitchDeg ?? null,
+  'gnc-yaw': (s) => s.attitude?.yawDeg ?? null,
+  // DEFECT-2: this was the only extractor of the 32 that could return a value
+  // outside the declared `number | null` — `ratesDegS[0]` on a short array is
+  // `undefined`, which is neither. Every sibling extractor guards its lookup
+  // (`rw(s, n)?.x ?? null`, `byIdentity(...)?.x ?? null`, `find(...) ? … : null`).
+  // The consumers gate on `Number.isFinite` so no strip ever PLOTTED the stray
+  // value, which is exactly why it survived: the broken contract was invisible.
+  //
+  // The guard is a LENGTH check, NOT `?? null`: `??` fires only on null/undefined,
+  // so a first-axis rate of 0 would still read 0 — correct — but the honest
+  // reading of a 1-element array is "index 0 IS present", and `?? null` would
+  // also have masked a genuine 0-vs-absent confusion if the array were sparse.
+  // `ratesDegS` is documented as a 3-element per-axis triple, so anything shorter
+  // is an absent axis.
+  'gnc-rate-x': (s) =>
+    s.attitude?.ratesDegS && s.attitude.ratesDegS.length > 0
+      ? (s.attitude.ratesDegS[0] ?? null)
+      : null,
   'gnc-rw1-speed': (s) => rw(s, 1)?.speedRpm ?? null,
   'gnc-rw2-speed': (s) => rw(s, 2)?.speedRpm ?? null,
   'gnc-rw3-speed': (s) => rw(s, 3)?.speedRpm ?? null,
   'gnc-rw4-speed': (s) => rw(s, 4)?.speedRpm ?? null,
   'gnc-rw2-current': (s) => rw(s, 2)?.currentDrawAmps ?? null,
   'gnc-st1-lock': (s) => {
-    const st = s.starTrackers.find((t) => t.id === 1);
-    return st ? (st.locked ? 1 : 0) : null;
+    const st = s.starTrackers?.find((t) => t.id === 1);
+    return st && typeof st.locked === 'boolean' ? (st.locked ? 1 : 0) : null;
   },
   // EPS
-  'eps-bus-v': (s) => s.battery.busVoltageV,
-  'eps-soc': (s) => s.battery.stateOfChargePct,
-  'eps-load-i': (s) => s.battery.totalCurrentAmps,
-  'eps-net-p': (s) => s.battery.netPowerWatts,
-  'eps-sa-cur-p': (s) => s.solarArrays.find((a) => a.panel === 'Port')?.currentAmps ?? null,
-  'eps-sa-cur-s': (s) => s.solarArrays.find((a) => a.panel === 'Starboard')?.currentAmps ?? null,
+  'eps-bus-v': (s) => s.battery?.busVoltageV ?? null,
+  'eps-soc': (s) => s.battery?.stateOfChargePct ?? null,
+  'eps-load-i': (s) => s.battery?.totalCurrentAmps ?? null,
+  'eps-net-p': (s) => s.battery?.netPowerWatts ?? null,
+  'eps-sa-cur-p': (s) => s.solarArrays?.find((a) => a.panel === 'Port')?.currentAmps ?? null,
+  'eps-sa-cur-s': (s) => s.solarArrays?.find((a) => a.panel === 'Starboard')?.currentAmps ?? null,
   // Cell #1 by its declared `id` — the title says CELL-1, so the twin's cell
   // 1 is what the strip must plot even if a pack ever ships out of order.
-  'eps-batt-t': (s) => byIdentity(s.battery.cells, (c) => c.id === 1)?.temperatureC ?? null,
+  'eps-batt-t': (s) => byIdentity(s.battery?.cells, (c) => c.id === 1)?.temperatureC ?? null,
   // NEW-BATTC2: cell #2 by id, same discipline — the title must never quietly
   // plot whatever cell happens to sit at index 1.
-  'eps-batt-t2': (s) => byIdentity(s.battery.cells, (c) => c.id === 2)?.temperatureC ?? null,
+  'eps-batt-t2': (s) => byIdentity(s.battery?.cells, (c) => c.id === 2)?.temperatureC ?? null,
   // TTC
-  'ttc-rx': (s) => s.rf.rxSignalDbm,
-  'ttc-snr': (s) => s.rf.snrDb,
-  'ttc-dl-rate': (s) => s.rf.downlinkDataRateKbps,
-  'ttc-lock': (s) => (s.rf.carrierLock ? 1 : 0),
-  'ttc-doppler': (s) => s.rf.dopplerShiftHz,
+  'ttc-rx': (s) => s.rf?.rxSignalDbm ?? null,
+  'ttc-snr': (s) => s.rf?.snrDb ?? null,
+  'ttc-dl-rate': (s) => s.rf?.downlinkDataRateKbps ?? null,
+  'ttc-lock': (s) =>
+    typeof s.rf?.carrierLock === 'boolean' ? (s.rf.carrierLock ? 1 : 0) : null,
+  'ttc-doppler': (s) => s.rf?.dopplerShiftHz ?? null,
   // COMMS
-  'comms-tx': (s) => s.rf.txPowerDbm,
-  'comms-ul-rate': (s) => s.rf.uplinkDataRateKbps,
-  'comms-ber': (s) => s.rf.bitErrorRate,
-  'comms-freq': (s) => s.rf.frequencyMhz,
+  'comms-tx': (s) => s.rf?.txPowerDbm ?? null,
+  'comms-ul-rate': (s) => s.rf?.uplinkDataRateKbps ?? null,
+  'comms-ber': (s) => s.rf?.bitErrorRate ?? null,
+  'comms-freq': (s) => s.rf?.frequencyMhz ?? null,
   // FLIGHT
-  'flt-alt': (s) => s.altitudeKm,
-  'flt-vel': (s) => s.velocityKmS,
-  'flt-health': (s) => s.globalHealth,
-  'flt-kp': (s) => s.spaceWeather.kpIndex,
+  'flt-alt': (s) => s.altitudeKm ?? null,
+  'flt-vel': (s) => s.velocityKmS ?? null,
+  'flt-health': (s) => s.globalHealth ?? null,
+  'flt-kp': (s) => s.spaceWeather?.kpIndex ?? null,
   // SCIENCE
   // The PAYLOAD node by its ThermalNodeId. `thermalNodes[0]` is OBC in every
   // frame the twin ships (physicsEngine seeds OBC, BAT, PAYLOAD, …), so the

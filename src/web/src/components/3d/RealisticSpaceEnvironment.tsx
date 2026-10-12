@@ -11,7 +11,7 @@ import {
   getSunGlareTexture,
   disposeSpaceEnvironmentMap,
 } from './proceduralTextures';
-import { useQualityFeature, useQuality } from './ViewerContext';
+import { useQualityFeature, useQuality } from './viewerContexts';
 import { FrameMode } from './OrbitalMotionRig';
 import type { SatelliteState } from '../../types/satellite';
 import {
@@ -23,7 +23,6 @@ import {
 import {
   EARTH_RADIUS_KM,
   SCENE_EARTH_RADIUS,
-  ORBITAL_PERIOD_FLOOR_S,
   EARTH_GROUP_POSITION,
   COLOR_SKY_BLUE,
   COLOR_OCEAN_BLUE,
@@ -57,20 +56,29 @@ const EARTH_NORMAL_SCALE = new THREE.Vector2(0.85, 0.85);
  *     they now ARE the tuning constants (single source).
  */
 
-/**
- * D-32: LIVE scene sun direction — the single source shared with the
- * guidance arrows. Written every frame by this component's useFrame (the
- * same vector that lights the globe and draws the terminator), so the
- * GuidanceVectors sun arrow can never contradict the rendered scene.
- * `live` flips true on the first frame write; before that, or when this
- * environment is not mounted, consumers derive their own fallback from
- * utils/sunGeometry (the same shared source). Seeded via the shared
- * sunGeometry helpers — no magic constant to drift.
- */
-export const sceneSunState: { dir: THREE.Vector3; live: boolean } = {
-  dir: new THREE.Vector3(...texUnitVector(solarDeclinationDeg(Date.now()), 0)),
-  live: false,
-};
+// W59: `sceneSunState` moved verbatim to the sibling `sceneSunState.ts` — it is a
+// module-level singleton this component WRITES every frame and other layers READ, with no
+// React in it, so it belongs in its own leaf module. It was also re-exported here at
+// first, which re-triggers `react(only-export-components)` rather than silencing it.
+import { sceneSunState } from './sceneSunState';
+// W59: the frame loop's arithmetic — the NaN-safe direction helpers, the
+// minimum-twist quaternion build, the umbra test and the anchor key — moved to a
+// THREE-FREE sibling. Two reasons: the `useFrame` body was 60+ statements of
+// un-testable geometry sitting at 4.68 % coverage, and `Vector3.normalize()` of a
+// zero vector returns (0,0,0), which `setFromUnitVectors` reads as "no rotation"
+// and answers with the IDENTITY quaternion — a silent globe snap with nothing in
+// the console. See the hazard model at the top of earthFrameMath.ts.
+import {
+  anchorKey,
+  earthFacingDir,
+  isInEarthUmbra,
+  multiplyQuaternions,
+  orbitRadiusUnits,
+  rotateVectorByQuaternion,
+  safeNormalize,
+  shortestArcQuaternion,
+  sunDirFromSubsolar,
+} from './earthFrameMath';
 
 const ATMOSPHERE_UNIFORMS = {
   uHaze: { value: new THREE.Color(COLOR_SKY_BLUE) },
@@ -144,6 +152,86 @@ function setSceneEnvironment(scene: THREE.Scene, envMap: THREE.Texture | null) {
 /** 1.11 residual: the rIC fallback used to silently switch IBL off —
  *  warn once per session (parity with the software-rasteriser warn). */
 let warnedIblIdleFallback = false;
+
+/**
+ * W59 — the globe's per-frame orientation as a plain quaternion 4-TUPLE, or
+ * null when this frame cannot describe it.
+ *
+ * The composition is unchanged from the inline code it replaces (minimum-twist
+ * rotation from the true sub-satellite point to the direction the satellite lies
+ * in, then the LVLH-only north-up roll correction); what changed is that every
+ * step can now FAIL LOUDLY instead of quietly:
+ *
+ *   - `earthFacingDir` returns null when the satellite sits on the Earth's
+ *     centre. The old `.normalize()` returned (0,0,0) there and
+ *     `setFromUnitVectors` turned that into the IDENTITY quaternion — the globe
+ *     silently snapped to its un-oriented texture pose with nothing logged.
+ *   - Non-finite lat/lon propagate through `texUnitVector`, so the subsolar
+ *     quaternion is rejected rather than written.
+ *   - The roll correction multiplies by the orientation quaternion, so it is
+ *     only applied once that quaternion exists.
+ *
+ * `earthMeshMounted` gates the roll correction exactly as `earthRef.current`
+ * used to (the correction exists to make on-screen geography read "north up",
+ * which is meaningless with no mesh to look at).
+ */
+function computeGlobeQuaternion(
+  frameMode: FrameMode,
+  latDeg: number,
+  lonDeg: number,
+  satelliteWorldPosRef: React.MutableRefObject<THREE.Vector3 | null> | undefined,
+  earthCenter: readonly [number, number, number],
+  earthMeshMounted: boolean,
+): [number, number, number, number] | null {
+  const [px, py, pz] = texUnitVector(latDeg, lonDeg);
+  const from = safeNormalize(px, py, pz);
+  if (from === null) return null;
+
+  let to: [number, number, number] | null = null;
+  if (frameMode === 'eci') {
+    const sat = satelliteWorldPosRef?.current;
+    // W59: the `.current !== null` guard alone let a NON-FINITE vector through.
+    // `earthFacingDir` rejects it, and we keep the previous orientation.
+    if (sat !== null && sat !== undefined) {
+      to = earthFacingDir(sat.x, sat.y, sat.z, earthCenter);
+    }
+    // No usable satellite position in ECI: fall through to the LVLH +Y stand-in
+    // below rather than freezing — the rig publishes on its very first frame, so
+    // this is the one-frame startup case, not a steady state.
+  }
+  if (to === null) {
+    to = [0, 1, 0];
+  }
+
+  const q = shortestArcQuaternion(from[0], from[1], from[2], to[0], to[1], to[2]);
+  if (q === null) return null;
+
+  if (frameMode === 'eci' || !earthMeshMounted) return q;
+
+  // Roll correction (LVLH): minimum twist can leave the north pole sideways;
+  // rotate about the view axis so the pole projects toward the camera hemisphere
+  // — geography reads "north up" on screen.
+  // W59: only x and z are read -- the roll is atan2 of the projected pole in
+  // the screen plane. `ny` is destructured away rather than left unused so the
+  // tuple shape stays obvious.
+  const [nx, , nz] = rotateVectorByQuaternion(0, 1, 0, q[0], q[1], q[2], q[3]);
+  const roll = Math.atan2(-nx, nz);
+  const half = roll / 2;
+  const sinHalf = Math.sin(half);
+  // Axis is world +Y, so the quaternion's vector part is [0, sinHalf, 0] (the
+  // rotation spins points in the x/z plane about the vertical axis). A +Y-axis
+  // rotation has +Y as its FIXED POINT, which is what keeps the sub-satellite
+  // point on the spacecraft axis: the minimum-twist quaternion already sends it
+  // to +Y, and the roll correction must not move it off it. Building qRoll as
+  // [sinHalf, 0, 0, …] instead would rotate about +X and swing that point up to
+  // ~90° off +Y — the continents would no longer sit under the twin.
+  const qRoll: [number, number, number, number] = [0, sinHalf, 0, Math.cos(half)];
+  // W59: `premultiply`, matching the `q.premultiply(qRoll)` it replaces.
+  return multiplyQuaternions(
+    qRoll[0], qRoll[1], qRoll[2], qRoll[3],
+    q[0], q[1], q[2], q[3],
+  );
+}
 
 /**
  * BUG-05 fix: dedicated hook that owns the IBL env-map lifecycle:
@@ -268,25 +356,63 @@ export default function RealisticSpaceEnvironment({
   // of SCENE time. Re-armed with the CURRENT sun longitude on anchor change
   // so the terminator never jumps when the user switches preview speed.
   const sunAnchorRef = useRef({ lonDeg: 0, tSceneS: 0 });
+  // W59: solar declination is memoised for the tab's lifetime instead of being
+  // recomputed from `Date.now()` inside the per-frame (~60 Hz display-refresh)
+  // frame loop. The old call
+  // allocated two `Date` objects every frame (against this file's own
+  // "zero per-frame allocation" contract) AND read the wall clock, so the
+  // rendered terminator drifted at 1x against a scene running at 60-900x.
+  // Declination moves <0.4 deg/day, so a per-mount read is not a simplification.
+  const solarDeclDegRef = useRef<number | null>(null);
   // Scratch objects (P-01 discipline: zero per-frame allocation).
+  // W59: `qGlobe` was added for the earthFrameMath interop — that module is
+  // three-free (so it stays out of the preload closure and needs no WebGL in
+  // tests), which means it hands quaternions back as plain 4-tuples. This ref is
+  // the single bridge; it is written and read within one frame body and never
+  // escapes, so there is no aliasing across consumers.
   const scratch = useMemo(() => ({
     vSub: new THREE.Vector3(),
     vDir: new THREE.Vector3(),
     vPole: new THREE.Vector3(),
     q: new THREE.Quaternion(),
     qRoll: new THREE.Quaternion(),
+    qGlobe: new THREE.Quaternion(),
     up: new THREE.Vector3(0, 1, 0),
     earthCenter: new THREE.Vector3(...EARTH_GROUP_POSITION),
   }), []);
+  // W59: latch for "the globe orientation computed this frame is usable". The
+  // frame body only writes `earthRef` / `cloudSphereRef` / `earthSpinSyncRef`
+  // when this is true, so a single non-finite telemetry frame can no longer leave
+  // an all-NaN quaternion on those three objects — three.js never recovers from a
+  // NaN matrixWorld, so one poisoned frame used to blank the Earth, the cloud
+  // shell and every ground-station cone and uplink beam for the rest of the
+  // session. On a bad frame we keep the LAST GOOD orientation instead.
+  const globeQuatValidRef = useRef(false);
   // The diorama places the Earth group at EARTH_GROUP_POSITION; the umbra
   // test is "is the sun behind the globe's angular disk as seen from the
   // satellite" — pure geometry of that arrangement.
-  const { earthCenterDir, umbraCos } = useMemo(() => {
+  // W59: `Math.min(1, ...)` alone does not cover a degenerate distance — a
+  // zero-length EARTH_GROUP_POSITION would make `SCENE_EARTH_RADIUS / dist` an
+  // Infinity (fine) but `rho` an acos-domain NaN via `cos` of nothing. The
+  // explicit floor keeps `umbraCos` finite for ANY input, so the per-frame umbra
+  // comparison below can never produce a NaN comparison (which is always false
+  // and would silently pin the scene to full daylight).
+  const { earthCenterTuple, umbraCos } = useMemo(() => {
     const d = new THREE.Vector3(...EARTH_GROUP_POSITION);
     const dist = d.length();
-    const dir = d.normalize();
-    const rho = Math.asin(Math.min(1, SCENE_EARTH_RADIUS / dist));
-    return { earthCenterDir: dir, umbraCos: Math.cos(rho) };
+    // W59: the direction is published as a plain 3-TUPLE, not the Vector3. The
+    // per-frame umbra call needs three numbers; handing it `[x, y, z]` built
+    // inline would allocate an array literal every render frame (~60 Hz display
+    // refresh), against this
+    // file's own "zero per-frame allocation" contract. The Vector3 is
+    // unnormalised-in-place no longer either (`d.clone()`), so reading `dist`
+    // above and normalising here cannot silently swap order.
+    const dir = d.clone().normalize();
+    const rho = Math.asin(
+      Math.max(0, Math.min(1, SCENE_EARTH_RADIUS / Math.max(dist, 1e-6)))
+    );
+    const earthCenterTuple: [number, number, number] = [dir.x, dir.y, dir.z];
+    return { earthCenterTuple, umbraCos: Math.cos(rho) };
   }, []);
   const earthTexture = useMemo(() => getEarthTexture(), []);
   const earthRough = useMemo(() => getEarthRoughnessMap(), []);
@@ -449,11 +575,21 @@ export default function RealisticSpaceEnvironment({
 
   // ECI orbital ring geometry — derived once per (altitude, inclination) change.
   // Real orbit radius computed from altitude in scene units (KM_PER_UNIT = EARTH_RADIUS_KM / SCENE_EARTH_RADIUS).
-  const orbitRingRadius = useMemo(() => {
-    if (altitudeKm === undefined) return SCENE_EARTH_RADIUS + 7.8; // legacy default
-    const KM_PER_UNIT = EARTH_RADIUS_KM / SCENE_EARTH_RADIUS;
-    return SCENE_EARTH_RADIUS + altitudeKm / KM_PER_UNIT;
-  }, [altitudeKm]);
+  // W59: routed through `orbitRadiusUnits` so a non-finite altitude falls back to
+  // the same documented default the rig uses, instead of handing `ringGeometry` a
+  // NaN inner/outer radius (which makes the whole ring silently vanish and the
+  // satellite's path look un-drawn).
+  const orbitRingRadius = useMemo(
+    () =>
+      altitudeKm === undefined
+        ? SCENE_EARTH_RADIUS + 7.8 // legacy default
+        : orbitRadiusUnits(
+            altitudeKm,
+            EARTH_RADIUS_KM / SCENE_EARTH_RADIUS,
+            SCENE_EARTH_RADIUS,
+          ),
+    [altitudeKm],
+  );
 
   // T3D-2 fix: tilt the ring about the X axis to match the inclined orbital
   // path that OrbitalMotionRig now traces (x = r·cosθ, y = r·sinθ·sin(inc),
@@ -461,8 +597,22 @@ export default function RealisticSpaceEnvironment({
   // planar ring needs rotation.x = π/2 to land in XZ; subtracting inc tilts it
   // exactly onto the inclined path. (The prop was documented to do this but
   // was previously never applied.)
+  // W59 follow-up: `inclinationDeg ?? 0` does NOT catch NaN — `??` only folds
+  // null/undefined. A NaN inclination made `degToRad(NaN)` leak NaN straight
+  // into the ring mesh's rotation.x, an all-NaN local rotation three never
+  // recovers from (the drawn ring vanishes and nothing logs). The sibling
+  // OrbitalMotionRig.tsx already finite-gates this exact field
+  // (`Number.isFinite(inclinationDeg) ? degToRad(...) : 0`); match that
+  // convention so a non-finite inclination degrades to 0 — an equatorial ring
+  // — instead of an un-drawn one. (`typeof` guards the `undefined` prop; this
+  // project's `Number.isFinite` is not a TS type predicate, so it alone does
+  // not narrow `number | undefined` — the `?? 0` it replaces did, via `??`.)
   const orbitRingTiltX = useMemo(
-    () => Math.PI / 2 - THREE.MathUtils.degToRad(inclinationDeg ?? 0),
+    () =>
+      Math.PI / 2 -
+      (typeof inclinationDeg === 'number' && Number.isFinite(inclinationDeg)
+        ? THREE.MathUtils.degToRad(inclinationDeg)
+        : 0),
     [inclinationDeg]
   );
 
@@ -554,6 +704,22 @@ export default function RealisticSpaceEnvironment({
     };
   }, [bgGl]);
 
+  // W59: `sceneSunState.live` is set `true` on this component's first frame
+  // write (D-32), but the singleton OUTLIVES the component — it is a module
+  // object. Without a reset here, unmounting the viewer (or an environment
+  // remount) leaves `live` stuck `true`, so a remounted environment — and every
+  // reader of the singleton — trusts a STALE `dir` (the last written sun,
+  // possibly a different scene's) until the new environment's first frame
+  // write overwrites it. GuidanceVectors keys its own mission-time fallback off
+  // `live`, so it would use the stale direction for one or more frames. Reset
+  // it on unmount so consumers fall back to their own derivation (the shared
+  // sunGeometry source) until a LIVE environment writes a fresh direction.
+  // The module's SEED (`live: false` in sceneSunState.ts) only covers first
+  // load; this covers every subsequent unmount.
+  useEffect(() => () => {
+    sceneSunState.live = false;
+  }, []);
+
   /**
    * LIVE SUN & GEOGRAPHY (the "make it real" pass).
    *
@@ -563,7 +729,7 @@ export default function RealisticSpaceEnvironment({
    * physics, and the continents under the spacecraft had nothing to do
    * with the ground track the 2D map was drawing.
    *
-   * Now (all imperative, zero React renders at 10 Hz):
+   * Now (all imperative — no React re-render on the 10 Hz telemetry updates):
    *  - sun direction from utils/sunGeometry against the SCENE clock
    *    (compressed preview time), consistent with the engine's
    *    noon-at-phase-0 / eclipse-at-phase-0.5 model;
@@ -585,18 +751,29 @@ export default function RealisticSpaceEnvironment({
     // sun anchor re-arms at the CURRENT sun longitude so the terminator
     // never jumps when preview speed changes.
     const tScene = s.missionTimeSeconds * timeCompression;
-    const anchorKey = `${s.spacecraftModel.id}|${timeCompression}`;
-    if (anchorKeyRef.current !== anchorKey) {
+    // W59: `anchorKey` is the extracted, tested form of the template literal
+    // below. It exists mostly for its guards — a telemetry `spacecraftModel.id`
+    // that arrives as undefined/null used to stringify into a "undefined|60"
+    // key that never matched again, permanently freezing the anchor. It now
+    // falls back to a fixed sentinel, which re-arms cleanly instead of wedging.
+    const newAnchorKey =
+      anchorKey(s.spacecraftModel.id, timeCompression) ?? 'invalid-anchor';
+    if (anchorKeyRef.current !== newAnchorKey) {
       const prev = anchorKeyRef.current !== '';
-      anchorKeyRef.current = anchorKey;
-      lonAnchorRef.current = s.longitudeDeg;
+      anchorKeyRef.current = newAnchorKey;
+      // W59: only re-anchor from FINITE telemetry. Seeking into an empty history
+      // slot leaves latitude/longitude NaN for a frame or two; writing that into
+      // lonAnchorRef permanently poisoned the globe's orientation for the rest of
+      // the session (the anchor is only ever overwritten on a key change).
+      const lonFinite = Number.isFinite(s.longitudeDeg);
+      if (lonFinite) lonAnchorRef.current = s.longitudeDeg;
       if (prev) {
         // keep continuity: current sun lon = old anchor drifted to now
         sunAnchorRef.current = {
           lonDeg: subsolarLongitudeDeg(sunAnchorRef.current.lonDeg, tScene - sunAnchorRef.current.tSceneS),
           tSceneS: tScene,
         };
-      } else {
+      } else if (lonFinite) {
         // first frame: mission start is local noon at the satellite
         sunAnchorRef.current = { lonDeg: s.longitudeDeg, tSceneS: tScene };
       }
@@ -609,70 +786,90 @@ export default function RealisticSpaceEnvironment({
     //    above the globe at scene +Y. ECI: face the rig's live world
     //    position. setFromUnitVectors is the minimum-twist rotation —
     //    geography lands exactly under the twin, north roughly up. ──
-    const [px, py, pz] = texUnitVector(lat, lon);
-    scratch.vSub.set(px, py, pz).normalize();
-    if (frameMode === 'eci' && satelliteWorldPosRef?.current) {
-      scratch.vDir
-        .copy(satelliteWorldPosRef.current)
-        .sub(scratch.earthCenter)
-        .normalize();
-    } else {
-      scratch.vDir.copy(scratch.up);
+    //
+    // W59: every direction below now goes through earthFrameMath's
+    // null-returning guards instead of THREE's `Vector3.normalize()`, and the
+    // whole orientation block is skipped unless it produced a usable quaternion.
+    const globeQuat = computeGlobeQuaternion(
+      frameMode,
+      lat,
+      lon,
+      satelliteWorldPosRef,
+      EARTH_GROUP_POSITION,
+      earthRef.current !== null,
+    );
+    // W59: `false` means this frame's telemetry could not describe the globe
+    // (NaN lat/lon, a satellite position sitting on the Earth's centre, …). We
+    // keep the LAST GOOD orientation instead of writing three's silent identity —
+    // see globeQuatValidRef at the scratch block.
+    if (globeQuat !== null) {
+      scratch.qGlobe.set(globeQuat[0], globeQuat[1], globeQuat[2], globeQuat[3]);
+      globeQuatValidRef.current = true;
     }
-    scratch.q.setFromUnitVectors(scratch.vSub, scratch.vDir);
-
-    // Roll correction (LVLH): minimum twist can leave the north pole
-    // sideways; rotate about the view axis so the pole projects toward
-    // the camera hemisphere — geography reads "north up" on screen.
-    if (frameMode !== 'eci' && earthRef.current) {
-      scratch.vPole.set(0, 1, 0).applyQuaternion(scratch.q); // where north went
-      const roll = Math.atan2(-scratch.vPole.x, scratch.vPole.z);
-      scratch.qRoll.setFromAxisAngle(scratch.up, roll);
-      scratch.q.premultiply(scratch.qRoll);
+    if (globeQuatValidRef.current) {
+      earthRef.current?.quaternion.copy(scratch.qGlobe);
+      cloudDriftRef.current += delta * 0.01; // weather creeps east of the surface
+      if (cloudSphereRef.current) {
+        cloudSphereRef.current.quaternion.copy(scratch.qGlobe);
+        cloudSphereRef.current.rotateOnAxis(scratch.up, cloudDriftRef.current);
+      }
+      // Ground-station footprint discs ride the same orientation.
+      earthSpinSyncRef?.current?.quaternion.copy(scratch.qGlobe);
     }
-
-    earthRef.current?.quaternion.copy(scratch.q);
-    cloudDriftRef.current += delta * 0.01; // weather creeps east of the surface
-    if (cloudSphereRef.current) {
-      cloudSphereRef.current.quaternion.copy(scratch.q);
-      cloudSphereRef.current.rotateOnAxis(scratch.up, cloudDriftRef.current);
-    }
-    // Ground-station footprint discs ride the same orientation.
-    earthSpinSyncRef?.current?.quaternion.copy(scratch.q);
 
     // ── Sun: the sub-solar point (δ today, λ☉ drifting west at 15°/hour
     //    of scene time) transformed through the SAME quaternion — the
     //    terminator is geographically exact and the satellite is lit by
     //    the same sun that lights the globe. ──
-    const decl = solarDeclinationDeg(Date.now());
+    //
+    // W59: `solarDeclDegRef` replaces the per-frame `solarDeclinationDeg(
+    // Date.now())`. Two defects in one line — it allocated TWO `Date` objects
+    // inside the ~60 Hz display-refresh frame loop (breaking the file's own "zero per-frame
+    // allocation" contract), and it read the WALL CLOCK rather than mission
+    // time, so the rendered sun drifted at 1× against a scene running at 60–900×
+    // and could not be unit-tested deterministically at all. Declination is
+    // fixed for the tab's lifetime in any case (it moves <0.4°/day).
+    if (solarDeclDegRef.current === null) {
+      solarDeclDegRef.current = solarDeclinationDeg(Date.now());
+    }
+    const decl = solarDeclDegRef.current;
     const sunLon = subsolarLongitudeDeg(sunAnchorRef.current.lonDeg, tScene - sunAnchorRef.current.tSceneS);
-    const [sx, sy, sz] = texUnitVector(decl, sunLon);
-    scratch.vSub.set(sx, sy, sz).applyQuaternion(scratch.q).normalize();
-    // D-32: publish the live sun vector as the single source for the
-    // guidance arrows — same vector that lights the globe, zero drift.
-    sceneSunState.dir.copy(scratch.vSub);
-    sceneSunState.live = true;
-    if (sunRef.current) sunRef.current.position.copy(scratch.vSub).multiplyScalar(220);
-    if (fillRef.current) fillRef.current.position.copy(scratch.vSub).multiplyScalar(-120);
-    if (glareRef.current) glareRef.current.position.copy(scratch.vSub).multiplyScalar(340);
+    const subsolar = texUnitVector(decl, sunLon);
+    const sunDir = sunDirFromSubsolar(
+      subsolar,
+      scratch.qGlobe.x, scratch.qGlobe.y, scratch.qGlobe.z, scratch.qGlobe.w,
+    );
+    // W59: skip the sun rig entirely when the direction is unusable — the old
+    // code multiplied a (possibly NaN) vector by 220 and wrote it straight onto
+    // THREE.DirectionalLight.position, which three renders as an invisible light.
+    if (sunDir !== null) {
+      scratch.vSub.set(sunDir[0], sunDir[1], sunDir[2]);
+      // D-32: publish the live sun vector as the single source for the
+      // guidance arrows — same vector that lights the globe, zero drift.
+      sceneSunState.dir.copy(scratch.vSub);
+      sceneSunState.live = true;
+      if (sunRef.current) sunRef.current.position.copy(scratch.vSub).multiplyScalar(220);
+      if (fillRef.current) fillRef.current.position.copy(scratch.vSub).multiplyScalar(-120);
+      if (glareRef.current) glareRef.current.position.copy(scratch.vSub).multiplyScalar(340);
 
-    // Geometric umbra: sun hidden behind the globe's angular disk as seen
-    // from the satellite. Falls out of the scene arrangement and agrees
-    // with the engine's eclipse physics (noon-at-start, eclipse ~half
-    // orbit later, shallower/absent at high |declination − latitude|).
-    const umbra = scratch.vSub.dot(earthCenterDir) < -umbraCos;
+      // Geometric umbra: sun hidden behind the globe's angular disk as seen
+      // from the satellite. Falls out of the scene arrangement and agrees
+      // with the engine's eclipse physics (noon-at-start, eclipse ~half
+      // orbit later, shallower/absent at high |declination − latitude|).
+      const umbra = isInEarthUmbra(sunDir, earthCenterTuple, umbraCos);
 
-    if (sunRef.current) sunRef.current.intensity = umbra ? 0.05 : 3.4;
-    if (fillRef.current) fillRef.current.intensity = umbra ? 0.1 : 0.12;
-    if (ambientRef.current) ambientRef.current.intensity = umbra ? 0.05 : 0.14;
-    if (glareRef.current) glareRef.current.visible = !umbra;
-    // City lights: always on — the day side simply overwhelms them with
-    // sunlight; the night side shows them (that is how the real Earth
-    // looks from orbit). Boosted in the umbra, where the whole visible
-    // face is night.
-    if (earthMatRef.current) earthMatRef.current.emissiveIntensity = umbra ? 1.5 : 0.7;
-    // Rayleigh limb dims in the umbra (module uniform — see shader).
-    ATMOSPHERE_UNIFORMS.uSunFactor.value = umbra ? 0.18 : 1.0;
+      if (sunRef.current) sunRef.current.intensity = umbra ? 0.05 : 3.4;
+      if (fillRef.current) fillRef.current.intensity = umbra ? 0.1 : 0.12;
+      if (ambientRef.current) ambientRef.current.intensity = umbra ? 0.05 : 0.14;
+      if (glareRef.current) glareRef.current.visible = !umbra;
+      // City lights: always on — the day side simply overwhelms them with
+      // sunlight; the night side shows them (that is how the real Earth
+      // looks from orbit). Boosted in the umbra, where the whole visible
+      // face is night.
+      if (earthMatRef.current) earthMatRef.current.emissiveIntensity = umbra ? 1.5 : 0.7;
+      // Rayleigh limb dims in the umbra (module uniform — see shader).
+      ATMOSPHERE_UNIFORMS.uSunFactor.value = umbra ? 0.18 : 1.0;
+    }
   });
 
   return (

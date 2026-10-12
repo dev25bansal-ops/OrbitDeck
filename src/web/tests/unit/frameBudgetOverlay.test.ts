@@ -5,7 +5,7 @@ import {
   subscribeFrameStats,
   getFrameStatsSnapshot,
   type FrameBudgetStats,
-} from '../../src/components/3d/FrameBudgetOverlay';
+} from '../../src/components/3d/frameStatsStore';
 
 /**
  * D-34 regression contract: the frame-budget overlay is an EXPLICIT opt-in.

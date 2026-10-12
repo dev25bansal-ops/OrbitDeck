@@ -365,7 +365,40 @@ export async function executeTool(
           const ratesText = maxAbsRateDegS === null
             ? 'attitude rates unavailable'
             : `max |rate| ${maxAbsRateDegS.toFixed(4)}°/s`;
-          explanation = `NOMINAL: No active fault intensity on RW-2, battery cell 2, star tracker or tank pressure. Live readout: bus ${busText}, ${ratesText}, thermal nodes within configured envelopes.`;
+          // NOMINAL-THERMAL (2026-10-10, honesty): the sentence this replaces
+          // asserted "thermal nodes within configured envelopes" as a FACT about
+          // the whole spacecraft, but nothing in this branch ever read the nodes
+          // — the four gates above only cover RW-2, battery cell 2, star tracker
+          // and tank pressure. So a node over its OWN `maxTempLimitC` still
+          // produced a green NOMINAL verdict here while the thermal panel beside
+          // it flagged the same node, on the panel a controller reads.
+          //
+          // It is reachable from the engine rather than only by hand: RW-2
+          // bearing degradation heats the reaction-wheel bay through
+          // physicsEngine's node-coupling block, and after the fault is cleared
+          // the bay cools on the 2.5 s recovery tail far more slowly than the
+          // wheel does — RW_BOX sits at ~56 °C against its 50 °C limit on ticks
+          // where every one of the four gates is already false.
+          //
+          // The claim is now COMPUTED from the same per-node limits the console
+          // renders, so it can only say what the state supports. Nodes that are
+          // over/under their limit are named with their own reading, and a state
+          // that carries no nodes says so instead of implying an all-clear.
+          const nodes = state.thermalNodes ?? [];
+          const outOfEnvelope = nodes.filter(
+            (n) => Number.isFinite(n.temperatureC) && (
+              (Number.isFinite(n.maxTempLimitC) && n.temperatureC > n.maxTempLimitC) ||
+              (Number.isFinite(n.minTempLimitC) && n.temperatureC < n.minTempLimitC)
+            ),
+          );
+          const thermalText = nodes.length === 0
+            ? 'no thermal nodes in state'
+            : outOfEnvelope.length === 0
+              ? `thermal nodes (${nodes.length}) within configured envelopes`
+              : `thermal node${outOfEnvelope.length === 1 ? '' : 's'} OUT OF ENVELOPE: ${outOfEnvelope
+                  .map((n) => `${n.id} ${n.temperatureC.toFixed(1)}°C (limit ${n.minTempLimitC}–${n.maxTempLimitC}°C)`)
+                  .join(', ')}`;
+          explanation = `NOMINAL: No active fault intensity on RW-2, battery cell 2, star tracker or tank pressure. Live readout: bus ${busText}, ${ratesText}, ${thermalText}.`;
         }
         return { tool_call_id: tool.id, name: tool.name, content: explanation };
       }

@@ -12,11 +12,30 @@
  * to the map's bottom edge so its fill reads as the polar cap.
  */
 
+/**
+ * One vertex: EXACTLY `[lonDegEast, latDegNorth]`, and exactly two of them.
+ *
+ * AAR/W69-A: this was `number[][]`, which promises only "an array of arrays of
+ * numbers". The sole renderer destructures the pair positionally —
+ * `group.path.map(([lon, lat]) => lonLatToXY(lon, lat, …))` at
+ * `components/mcc/GroundTrackWall.tsx:297` — so the type was quietly wider than
+ * the consumer: a 3-element vertex compiles clean, the third number is silently
+ * dropped on the floor, and a 1-element vertex compiles clean too, handing
+ * `lonLatToXY(12, undefined)` a NaN that renders as a silently missing polygon
+ * rather than an error. Proven with `tsc --noEmit --strict --ignoreConfig`:
+ * `const x: number[][] = [[1,2,3]]` compiles; `const y: readonly
+ * [readonly [number, number]][] = [[1,2,3]]` is TS2322.
+ *
+ * The tuple is what makes that a compile error at the source of the data instead
+ * of a visual defect on a mission-control wall.
+ */
+export type CoastlineVertex = readonly [lonDeg: number, latDeg: number];
+
 export interface CoastlineGroup {
   /** Human-readable group name (for debugging / future tooltips). */
   name: string;
-  /** Polyline of [lonDegEast, latDegNorth] pairs. */
-  path: number[][];
+  /** Polyline of `[lonDegEast, latDegNorth]` pairs. */
+  path: readonly CoastlineVertex[];
 }
 
 /** Total across all groups: 350 vertices — exactly at the wall budget. */

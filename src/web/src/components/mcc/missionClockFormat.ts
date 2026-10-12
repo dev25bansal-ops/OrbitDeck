@@ -30,16 +30,28 @@
  *
  *   grep -rn 'T+\${' src --include=*.ts --include=*.tsx | grep -v missionClockFormat
  *
- * Measured census of stamps OUTSIDE this module (six, not the "four + one more"
- * the queue row assumed):
- *   1. timelineMath.ts:517    formatTickLabel   `T±HH:MM`   — rail tick, no seconds
- *   2. timelineMath.ts:732    formatMetClock    `T±HH:MM:SS`— signed, own finite guard
- *   3. launchSequence.ts:291  sequence clock    `T±MM:SS`   — total minutes
- *   4. voiceLoopLogic.ts:149  formatMissionStamp`T±MM:SS`   — total minutes
- *   5. state/missionClock.ts:173 formatMet      `T+HHH:MM:SS` — the hero clock
- *   6. services/telemetryExport.ts:31 formatTPlusTimestamp `T+MM:SS` — CSV column
- * (Plus seconds-only chart ticks, `T+<n> s`, in MissionDebriefModal.tsx:337 and
- * MissionTheaterModal.tsx:253 — not a HH:MM layout, so out of contract scope.)
+ * Re-measured 2026-10-11 (the earlier census in this comment had drifted in both
+ * count and line numbers, and named two files — timelineMath's tick/clock pair
+ * and launchSequence — that no longer hold a `T+${` template at all). Eleven
+ * non-test sites across eight files:
+ *   1. components/campaign/CampaignRunner.tsx:64       inject log line
+ *   2. components/debrief/MissionDebriefModal.tsx:89   fork-window prose (seconds)
+ *   3. components/debrief/MissionDebriefModal.tsx:395  chart tick (seconds)
+ *   4. components/debrief/MissionDebriefModal.tsx:400  chart tooltip (seconds)
+ *   5. components/scenarios/ScenarioAuthoringModal.tsx:502  flight-test alarm line
+ *   6. components/theater/MissionTheaterModal.tsx:306  chart tick (seconds)
+ *   7. components/theater/MissionTheaterModal.tsx:308  chart tooltip (seconds)
+ *   8. services/telemetryExport.ts:44                  CSV `T+MM:SS` column
+ *   9. sim/packFlightTest.ts:334                       flight-test report line
+ *  10. sim/physicsEngine.ts:744                        health readout (seconds)
+ *  11. state/missionClock.ts:205                       the hero `T+HHH:MM:SS` clock
+ *
+ * The HH:MM surfaces that ARE in contract scope are the four consumers that
+ * import from this module — alarmLogic (CLOCK_2H), commandConsoleLogic (CLOCK_3H),
+ * groundWallMath and teletypeLog — plus `formatTickLabel`/`formatMetClock`
+ * (timelineMath.ts:588/803) and `formatMissionStamp` (voiceLoopLogic.ts:141),
+ * which keep their own wrappers. Items 2–4, 6–7 and 10 render SECONDS (`T+<n> s`),
+ * not an HH:MM layout, so they are out of contract scope.
  *
  * DECISION on the hours-free case (#3, #4, #6): this module does NOT grow a
  * `hoursWidth: 0`. The CSV export deliberately owns a shorter stamp, for two

@@ -213,6 +213,30 @@ describe('K6R-09 aar.jsonl retention', () => {
     expect(fs.existsSync(file + '.tmp')).toBe(false);
   });
 
+  it('listAars total counts parseable records correctly even with malformed lines', async () => {
+    // DEFECT: listAars().total was computed as two regions [0,end)+[0,offset) that only
+    // partition correctly when every line parses. A malformed line at the NEWEST
+    // position is double-counted (total inflated); one at the OLDEST is never counted
+    // (total deflated). The module explicitly tolerates crash mid-write via
+    // parseAarLine() returning null, so this regression guard is load-bearing.
+    fs.rmSync(path.join(dataDir, 'aar.jsonl'), { force: true });
+    for (let i = 0; i < 5; i++) await p.appendAar({ id: `x${i}` });
+    // Inject a torn/malformed line at the NEWEST position (simulates crash mid-append)
+    fs.appendFileSync(path.join(dataDir, 'aar.jsonl'), '{"storedAt":"2026-01-01T00:00:00.000Z","record":{', 'utf8');
+    const page = await p.listAars(10, 1); // offset 1 → skip newest (malformed)
+    // Total must count exactly the 5 parseable records, not inflate to 6 by double-counting
+    expect(page.total).toBe(5);
+    expect(page.aars.length).toBe(5); // x4..x0 all parseable, limit=10 covers all
+
+    fs.rmSync(path.join(dataDir, 'aar.jsonl'), { force: true });
+    // Malformed line at the OLDEST position (head of file)
+    fs.writeFileSync(path.join(dataDir, 'aar.jsonl'), '{broken\n', 'utf8');
+    for (let i = 0; i < 5; i++) await p.appendAar({ id: `y${i}` });
+    const page2 = await p.listAars(10, 1); // offset 1 → skip newest (y4)
+    expect(page2.total).toBe(5); // still 5 parseable, not undercounted
+    expect(page2.aars.map((e) => e.record.id)).toEqual(['y3', 'y2', 'y1', 'y0']);
+  });
+
   it('listAars pages by offset from the end and reports an honest total', async () => {
     for (let i = 0; i < 7; i++) await p.appendAar({ id: `R${i}` });
     const page0 = await p.listAars(3, 0);

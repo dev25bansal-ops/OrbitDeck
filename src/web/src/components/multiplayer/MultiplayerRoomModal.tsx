@@ -32,6 +32,21 @@
  * gate was deliberately NOT shipped: this file owns no dialog chrome (D-43 above),
  * so it would need a second registry slot, and it would park operators behind a
  * prompt on the most reversible action in the surface.
+ *
+ * W59: the three control paths below (INJECT / UPLINK / CLEAR ALL FAULTS) reported
+ * success by TOAST only, unconditionally, and every one of them bottoms out in
+ * `socket?.emit(...)` (socketService.ts:635-650). `socket` is null whenever this
+ * seat has no gateway connection — on the very screen an operator reaches for
+ * these controls after a link drops. The emit was then a silent no-op and the
+ * toast still read "Uplinked inject BATTERY_CELL2_THERMAL_RUNAWAY (RBAC path)."
+ *
+ * That is the worst failure mode for a training console: an instructor injects a
+ * fault, sees a success confirmation, and the trainee's spacecraft never faults —
+ * so the trainee is scored against a fault that was never applied. Every send
+ * below now routes through `sendToGateway`, which refuses when there is no link
+ * and tells the operator so instead of confirming a phantom uplink. That is the
+ * same rule the rest of this file already follows for its chrome (K4-11, K4-45:
+ * admit ignorance rather than show a definite state).
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert } from 'lucide-react';
@@ -42,6 +57,7 @@ import {
   getRoomConnection,
   joinRoom,
   onRoomConnectionChange,
+  onRoomError,
   onSessionState,
   sendClearFaults,
   sendHostCommand,
@@ -78,7 +94,10 @@ const UNMOUNT_NOTICES: Record<SeatMode, string> = {
   follow: 'Multiplayer room closed — this seat was FOLLOWING the host twin: follow stopped and the gateway link was dropped.',
 };
 
-export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onClose }) => {
+// W59: onClose stays in the props contract — modalRegistry wires it to the shared
+// Modal's `close` and every test renders it — but the shared Modal chrome owns
+// dismissal for this modal, so the body never invokes it directly.
+export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onClose: _onClose }) => {
   const [role, setRole] = useState<Role>('trainee');
   const [secret, setSecret] = useState('');
   const [roomId, setRoomId] = useState('room-demo-1');
@@ -91,10 +110,29 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   const [selectedFault, setSelectedFault] = useState<string>(SUPPORTED_FAULT_TYPES[0]);
   const [selectedCommand, setSelectedCommand] = useState<string>(SUPPORTED_COMMANDS[0]);
   const [lastError, setLastError] = useState<string | null>(null);
+  // W59: gateway-side faults, subscribed below. `lastError` only ever held errors
+  // THIS seat's own click produced (createRoom / joinRoom / connect rejections), so a
+  // `RATE_LIMITED`, `VALIDATION_ERROR` or auth rejection that arrives on the socket's
+  // own 'error' event was raised by socketService and consumed by nobody — the operator
+  // pressed a control, the gateway refused, and the dialog showed nothing.
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
 
   // Mirror the connection state into React (the service holds the socket).
   useEffect(() => onRoomConnectionChange(setConnected), []);
   useEffect(() => onSessionState(setSession), []);
+  // W59: surface gateway-side refusals. `message` is optional in RoomErrorPayload
+  // (shared/roomEvents.ts:145-155) — the gateway's zod validation errors carry only
+  // `{ code, details }` — so the code is always shown and the detail is appended only
+  // when the gateway actually sent one. Silent-on-arrival was the defect.
+  useEffect(() => onRoomError((err) => {
+    const detail = err.message ? ` ${err.message}` : '';
+    setGatewayError(`${err.code}:${detail}`.trimEnd());
+  }), []);
+
+  // Async room actions can settle after the shared modal closes. Teardown drops
+  // the singleton socket, but each continuation must also stop before starting
+  // the next network step, writing state, or announcing a success for a closed UI.
+  const mountedRef = useRef(true);
 
   // K4-45: an unmount cleanup always sees the FIRST render's closure, so the
   // notice cannot read `phase`/`hosting`/`connected` directly — it reads these
@@ -130,11 +168,17 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   // effect's ONLY dependency, so this cleanup runs once at unmount — a
   // per-render value in that array would disconnect and reconnect the seat on
   // every keystroke in the room form.
-  useEffect(() => () => {
-    const wasLive = liveRef.current;
-    const notice = UNMOUNT_NOTICES[seatModeRef.current];
-    teardown();
-    if (wasLive) showToast(notice, 'info');
+  useEffect(() => {
+    // StrictMode replays setup → cleanup → setup in development. Re-arm the
+    // instance on each setup so async actions remain live after that replay.
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const wasLive = liveRef.current;
+      const notice = UNMOUNT_NOTICES[seatModeRef.current];
+      teardown();
+      if (wasLive) showToast(notice, 'info');
+    };
   }, [teardown]);
 
   const handleConnect = async () => {
@@ -143,12 +187,13 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     try {
       configureRoomRole(role, role === 'trainee' ? undefined : secret || undefined);
       await getRoomConnection();
+      if (!mountedRef.current) return;
       setPhase('connected');
       showToast(`Connected to session gateway as ${role}.`, 'success');
     } catch (err) {
-      setLastError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setLastError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -157,17 +202,19 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     setLastError(null);
     try {
       const res = await createRoom({ roomId });
+      if (!mountedRef.current) return;
       if (!res.ok) {
         setLastError(res.error ?? `Could not create room (HTTP ${res.status})`);
         return;
       }
       await joinRoom(roomId);
+      if (!mountedRef.current) return;
       setPhase('joined');
       showToast(`Room ${roomId} created — you are the instructor seat.`, 'success');
     } catch (err) {
-      setLastError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setLastError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -176,12 +223,13 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     setLastError(null);
     try {
       await joinRoom(roomId);
+      if (!mountedRef.current) return;
       setPhase('joined');
       showToast(`Joined room ${roomId} as ${role}.`, 'success');
     } catch (err) {
-      setLastError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setLastError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -217,27 +265,62 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     showToast("FOLLOW on — rendering the room host's twin.", 'success');
   };
 
+  /**
+   * W59: refuse to CONFIRM an uplink that was never sent.
+   *
+   * Every gateway send in this file bottoms out in `socket?.emit(...)`
+   * (socketService.ts:635-650) — an optional-chain no-op when there is no socket. The
+   * pre-fix handlers toasted success unconditionally, so a dropped gateway link turned
+   * "INJECT" into a silently discarded fault the operator was told had been uplinked.
+   * `connected` mirrors the service's own `notify(connectionListeners, true/false)`
+   * (socketService.ts:240/:243), so it is the signal available at the moment of the click.
+   *
+   * Returns true when the emit was dispatched; callers toast success ONLY on true. On a
+   * refusal the message goes to the dialog's error banner instead of a toast — a banner
+   * outlives the toast and is what an operator re-reads when asking "did that uplink go
+   * out?", whereas a 4-second toast is gone before anyone notices.
+   */
+  const sendToGateway = (what: string, emit: () => void): boolean => {
+    if (!connected) {
+      setGatewayError(`${what} was NOT sent — no gateway link. Reconnect before uplinking.`);
+      return false;
+    }
+    // A successful send clears a previously raised gateway fault, so the banner
+    // reflects the CURRENT state rather than accumulating stale refusals.
+    setGatewayError(null);
+    emit();
+    return true;
+  };
+
   const injectRemote = (faultType: string, intensity = 1.0) => {
     if (role === 'instructor') {
-      sendInjectAnomaly(roomId, faultType, intensity);
-      showToast(`Uplinked inject ${faultType} (RBAC path).`, 'info');
-    } else {
-      sendHostCommand({ kind: 'inject', faultType, intensity });
+      if (sendToGateway(`Inject ${faultType}`, () => sendInjectAnomaly(roomId, faultType, intensity))) {
+        showToast(`Uplinked inject ${faultType} (RBAC path).`, 'info');
+      }
+    } else if (sendToGateway(`Inject ${faultType}`, () => sendHostCommand({ kind: 'inject', faultType, intensity }))) {
       showToast(`Proposed inject ${faultType} to the host seat.`, 'info');
     }
   };
 
   const clearRemote = () => {
-    if (role === 'instructor') sendClearFaults(roomId);
-    else sendHostCommand({ kind: 'clear' });
+    const emit = () => (role === 'instructor' ? sendClearFaults(roomId) : sendHostCommand({ kind: 'clear' }));
+    sendToGateway('Clear-all-faults', emit);
   };
 
   const uplinkRemote = (commandName: string) => {
-    if (role === 'instructor' || role === 'trainee') {
-      // The trainee whitelist is enforced server-side (TRAINEE_ALLOWED_CMDS).
-      sendTelecommand(roomId, commandName);
-    } else {
-      sendHostCommand({ kind: 'command', commandName });
+    // W59: this handler had NO toast at all, so even a genuinely dispatched uplink was
+    // unacknowledged — an instructor could not tell "sent" from "dropped" without a
+    // round-trip through the mirrored session view.
+    const emit = () => {
+      if (role === 'instructor' || role === 'trainee') {
+        // The trainee whitelist is enforced server-side (TRAINEE_ALLOWED_CMDS).
+        sendTelecommand(roomId, commandName);
+      } else {
+        sendHostCommand({ kind: 'command', commandName });
+      }
+    };
+    if (sendToGateway(`Uplink ${commandName}`, emit)) {
+      showToast(`Uplinked ${commandName} to the room.`, 'info');
     }
   };
 
@@ -256,10 +339,18 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
         <span className="text-[10px] text-slate-400 font-mono">room: {roomId}</span>
       </div>
 
-      {lastError && (
-        <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-rose-700 flex items-start space-x-2">
+      {/* W59: one banner, two sources. `lastError` is this seat's own click failing
+          (connect / create / join); `gatewayError` is the gateway refusing something
+          we already sent, or the link refusing to carry it at all. Pre-fix the second
+          had no surface, so every server-side refusal was invisible. `role="alert"`
+          because it arrives asynchronously and must be announced. */}
+      {(lastError ?? gatewayError) && (
+        <div
+          role="alert"
+          className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-rose-700 flex items-start space-x-2"
+        >
           <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
-          <span className="text-[11px]">{lastError}</span>
+          <span className="text-[11px]">{lastError ?? gatewayError}</span>
         </div>
       )}
 
@@ -273,6 +364,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
                 <button
                   key={r}
                   onClick={() => setRole(r)}
+                  aria-pressed={role === r}
                   className={`px-3 py-2 rounded-xl border text-[11px] font-bold transition ${
                     role === r ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
                   }`}
@@ -285,10 +377,11 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
 
           {role !== 'trainee' && (
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">
+              <label htmlFor="multiplayer-secret-input" className="block text-[10px] font-bold text-slate-500 mb-1">
                 REGISTRATION SECRET <span className="text-slate-400 font-normal">(server TOKEN_REGISTRATION_SECRET — privileged roles are secret-gated)</span>
               </label>
               <input
+                id="multiplayer-secret-input"
                 type="password"
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
@@ -299,8 +392,9 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
           )}
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-500 mb-1">ROOM ID</label>
+            <label htmlFor="multiplayer-room-id-input" className="block text-[10px] font-bold text-slate-500 mb-1">ROOM ID</label>
             <input
+              id="multiplayer-room-id-input"
               value={roomId}
               onChange={(e) => setRoomId(e.target.value.trim())}
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-indigo-400"
@@ -384,6 +478,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={handleToggleHost}
+              aria-pressed={hosting}
               className={`px-3 py-2.5 rounded-xl border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 ${
                 hosting ? 'bg-amber-500 text-white border-amber-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
               }`}
@@ -393,6 +488,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
             </button>
             <button
               onClick={handleToggleFollow}
+              aria-pressed={following}
               className={`px-3 py-2.5 rounded-xl border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 ${
                 following ? 'bg-sky-500 text-white border-sky-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
               }`}
@@ -411,6 +507,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
               <select
                 value={selectedFault}
                 onChange={(e) => setSelectedFault(e.target.value)}
+                aria-label="Remote fault type to inject"
                 className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white"
               >
                 {SUPPORTED_FAULT_TYPES.map((f) => (
@@ -428,6 +525,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
               <select
                 value={selectedCommand}
                 onChange={(e) => setSelectedCommand(e.target.value)}
+                aria-label="Remote flight command to uplink"
                 className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white"
               >
                 {SUPPORTED_COMMANDS.map((c) => (

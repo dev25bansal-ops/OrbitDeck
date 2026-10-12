@@ -74,7 +74,15 @@ class WebXRManager {
       // Web Speech API for hands-free APPS-42
       this.startSpeech(onCommand);
 
+      // W60: scope the 'end' handler to the session it was installed on.
+      // cleanup() acts on this.session — the session CURRENT when the event
+      // fires — so an 'end' for an OLD session that lands after a re-entry
+      // would otherwise tear down the NEW one (isActive flips false, the
+      // overlay is removed, onSessionChange fires a spurious 'false'). The
+      // identity check makes a stale event a no-op.
+      const endedSession = this.session as unknown as XRSession;
       this.session.addEventListener('end', () => {
+        if (this.session !== endedSession) return;
         this.cleanup();
         showToast('WebXR session ended', 'info');
       });
@@ -111,6 +119,23 @@ class WebXRManager {
     } catch (e) {
       console.warn('[WebXR] enterAR failed', e);
       showToast(`WebXR failed: ${String(e).slice(0, 80)} — fallback to 3D twin`, 'error');
+      // W60: if requestSession had already succeeded before the failure
+      // (reference-space or hit-test setup rejected), this.session holds a
+      // LIVE native immersive-AR session (camera grant). cleanup() nulls
+      // this.session WITHOUT ending it, so the session would keep running on
+      // the headset with no handle to it — every later exitAR() is a no-op
+      // (session already null). End it first, tolerating end() rejecting or
+      // returning undefined (same tolerance as exitAR below).
+      if (this.session) {
+        try {
+          const p = (this.session as unknown as { end?: () => Promise<void> | void }).end?.();
+          if (p && typeof (p as Promise<void>).catch === 'function') {
+            (p as Promise<void>).catch(() => {});
+          }
+        } catch {
+          /* session already gone / polyfill without end() */
+        }
+      }
       this.cleanup();
     }
   }
@@ -223,7 +248,14 @@ class WebXRManager {
 
   exitAR() {
     if (this.session) {
-      (this.session as unknown as { end: () => Promise<void> }).end().catch(() => {});
+      try {
+        const p = (this.session as unknown as { end?: () => Promise<void> | void }).end?.();
+        if (p && typeof (p as Promise<void>).catch === 'function') {
+          (p as Promise<void>).catch(() => {});
+        }
+      } catch {
+        /* session already ended or threw synchronously */
+      }
     }
     this.cleanup();
   }

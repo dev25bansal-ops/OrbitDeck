@@ -135,34 +135,126 @@ def convert_channel(zip_path: str, channel_name: str):
     df = load_dataframe_safely(data, inner_name)
     if not isinstance(df, pd.DataFrame):
         df = pd.DataFrame(df)
-    # Normalize columns: time index -> time; numeric col(s) -> value (first if multiple)
-    df = df.reset_index()
+    # Normalize columns: time index -> time; numeric col(s) -> value (prefer 'value', else first).
+    # K7-24 (root-cause fix; W60): do NOT reset_index() unconditionally. For a plain
+    # RangeIndex it injects a spurious 'index' column that sorts first among the
+    # numerics, and when the input ALSO carries a real column named 'index' pandas
+    # renames the injected positional series to 'level_0' — either way the injected
+    # position then sat first in value_cols and the converter shipped ROW POSITIONS
+    # as the telemetry 'value' column instead of the measurement. The row position
+    # is never a measurement, so it must never be a candidate: the index is only
+    # promoted to a column when it is an actual named one (e.g. a datetime index).
+    #
+    # W60 (reviewer P1): the same trap survives through a REAL data column named
+    # 'index' (an exported row id — exactly the shape the block above names). A
+    # row id is not a measurement either, so a numeric column named 'index'
+    # (case-insensitive) is excluded from the value candidates — with one pinned
+    # degenerate exception: if it is the ONLY numeric column, the channel would
+    # otherwise fail with "no numeric value column", so it is kept as the value
+    # (a real id sequence is at least a real column of the member, unlike an
+    # injected position).
+    #
+    # W60 (reviewer P2): the timestamp column must not be silently DROPPED. When
+    # no column is datetime64 or named time/date, object columns are probed with
+    # STRICT ISO-8601 parsing (format='ISO8601' rejects plain numbers, so a
+    # numeric column can never be misread as time). A member whose timestamp
+    # column is neither named nor parseable is FAILED loudly — a conversion
+    # that drops the timestamp and ships only values misrepresents the signal.
+    index_name = df.index.name
+    if index_name is not None:
+        df = df.reset_index()
     cols = list(df.columns)
     time_col = None
     for c in cols:
         if np.issubdtype(df[c].dtype, np.datetime64) or "time" in str(c).lower() or "date" in str(c).lower():
             time_col = c
             break
-    if time_col is None and "index" in cols:
-        time_col = "index"
+    if time_col is None and not df.empty:
+        # W60 (P2): probe object/string columns for ISO-8601 timestamps. Strict
+        # mode means "123"/"3.3"/"" all stay NaT, so a plain numeric-looking
+        # column is never mistaken for time; require every non-null value to
+        # parse so a mixed column does not get converted into a half-NaT time.
+        for c in cols:
+            s = df[c]
+            if not (s.dtype == object or pd.api.types.is_string_dtype(s.dtype)):
+                continue
+            nn = s.dropna()
+            if nn.empty:
+                continue
+            probe = pd.to_datetime(nn, format="ISO8601", errors="coerce")
+            if bool(probe.notna().all()):
+                time_col = c
+                break
     value_cols = [c for c in cols if c != time_col and pd.api.types.is_numeric_dtype(df[c])]
+    # W60 (reviewer P1): a numeric column NAMED 'index' (a real exported row id)
+    # is not a measurement — it is EXCLUDED from the value candidates, always.
+    # The degenerate case (it is the ONLY numeric column) is decided as FAIL
+    # LOUDLY, pinned by test_row_id_only_channel_fails_loudly: shipping a row-id
+    # column as the telemetry 'value' is exactly the K7-24 defect (ids/positions
+    # read back as a physical signal) and the manifest would record it as a
+    # successful conversion. Failing names the offending column so the export
+    # can be fixed, and matches this file's fail-loud convention (K7-22/23).
+    index_named = [str(c) for c in value_cols if str(c).lower() == "index"]
+    value_cols = [c for c in value_cols if str(c).lower() != "index"]
+    if df.empty:
+        # W60: a header-only / zero-row member has no data at all. Fail it with a
+        # precise reason (distinct from "no numeric value column", which implies
+        # rows exist but none are numeric) rather than a downstream NaN-drop that
+        # would imply the channel converted then lost its rows.
+        manifest["failed"].append({
+            "channel": channel_name,
+            "error": "no data rows (header-only or empty) in archive member",
+            "member": inner_name,
+            "columns": [str(c) for c in cols][:10],
+        })
+        print(f"FAIL {channel_name}: no data rows in {inner_name}")
+        return
     if not value_cols:
         # K7-22/K7-23: nothing numeric to convert. The old code emitted a time-only
         # (or zero-column) CSV and appended it to manifest[converted], so a member
         # with no usable signal was recorded as a SUCCESS. Fail it instead.
+        # W60 (P1): if the only numeric column was an excluded row id, say so —
+        # that is the degenerate case pinned by test_row_id_only_channel_fails_loudly.
+        if index_named:
+            err = (f"no numeric value column found (the only numeric column(s) "
+                   f"{index_named} are row ids, not measurements — re-export with a "
+                   f"named value column)")
+        else:
+            err = "no numeric value column found"
         manifest["failed"].append({
             "channel": channel_name,
-            "error": "no numeric value column found",
+            "error": err,
             "member": inner_name,
             "columns": [str(c) for c in cols][:10],
         })
-        print(f"FAIL {channel_name}: no numeric value column in {inner_name}")
+        print(f"FAIL {channel_name}: {err}")
         return
-    out_cols = ([time_col] if time_col else []) + value_cols[:1]
+    # W60 (P2): a telemetry channel without a detectable timestamp column must
+    # not convert — dropping the timestamp and shipping values only would make
+    # the /api/telemetry/esaadb consumer read position-ordered data as if it
+    # were time-stamped. Fail loudly with the exact reason.
+    if time_col is None:
+        manifest["failed"].append({
+            "channel": channel_name,
+            "error": "no timestamp column detected (no datetime64, no time/date-named, "
+                     "no strict ISO-8601-parseable column) — refusing to convert a "
+                     "timeless channel",
+            "member": inner_name,
+            "columns": [str(c) for c in cols][:10],
+        })
+        print(f"FAIL {channel_name}: no timestamp column in {inner_name}")
+        return
+    # K7-24: prefer 'value' explicitly (case-insensitive), else fall back to the
+    # first numeric data column (the injected position is never in value_cols —
+    # see the W60 block above; a real 'index' column is excluded unless it is
+    # the only numeric column).
+    preferred_val = next((c for c in value_cols if c.lower() == "value"), None)
+    val_col = preferred_val if preferred_val else value_cols[0]
+    out_cols = ([time_col] if time_col else []) + [val_col]
     sub = df[out_cols].copy()
     if time_col:
         sub = sub.rename(columns={time_col: "time"})
-    sub = sub.rename(columns={value_cols[0]: "value"})
+    sub = sub.rename(columns={val_col: "value"})
     sub = sub.dropna()
     if sub.empty:
         manifest["failed"].append({

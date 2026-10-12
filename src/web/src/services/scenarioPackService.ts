@@ -15,6 +15,20 @@
 import type { FDIRScenario } from '../types/satellite';
 import { compileScenario } from '../scenarios/loader';
 import { getApiToken, clearApiToken } from './apiAuth';
+import { deadlineSignal, withDeadline } from './httpDeadline';
+
+/**
+ * W59: deadlines on every pack request.
+ *
+ * `fetchScenarioPacks()` is awaited by `loadScenarioPacks()`, whose rejection
+ * propagates through `twinStore.refreshScenarioPacks` into a `void` call at boot
+ * — so a gateway that accepts the socket and never answers means the runtime
+ * scenario library never finishes loading, with no error anywhere. `publish` and
+ * `delete` hang the instructor's authoring modal the same way. Both now carry an
+ * abort signal, which releases the connection rather than merely abandoning the
+ * await.
+ */
+const PACK_FETCH_TIMEOUT_MS = 10_000;
 
 export interface ScenarioPack {
   id: string;
@@ -44,7 +58,10 @@ async function authedFetch(path: string, init?: RequestInit): Promise<Response> 
   const headers = new Headers(init?.headers);
   headers.set('Content-Type', 'application/json');
   headers.set('Authorization', `Bearer ${token}`);
-  return fetch(path, { ...init, headers });
+  // W59: `signal` is set AFTER the spread so a caller can never accidentally
+  // inherit a spent signal; the deadline is minted per attempt here, which is
+  // what keeps deleteScenarioPack's post-401 retry a real request.
+  return fetch(path, { ...init, headers, signal: deadlineSignal(PACK_FETCH_TIMEOUT_MS) });
 }
 
 /** Raised when no session token is available; callers map it to a clear message. */
@@ -58,19 +75,45 @@ export class MissingTokenError extends Error {
 /** Fetch all server-persisted packs. Network failures degrade to an empty list. */
 export async function fetchScenarioPacks(): Promise<ScenarioPack[]> {
   try {
-    const res = await fetch('/api/scenarios/packs');
+    // W59: bounded wait. This is the BOOT path — `loadScenarioPacks()` awaits it
+    // and its rejection propagates through `twinStore.refreshScenarioPacks` into
+    // a `void` call — so a gateway that accepts the connection and never answers
+    // meant the runtime scenario library never finished loading, with no error
+    // anywhere and no way for the operator to tell a dead gateway from a slow
+    // start.
+    //
+    // The race (rather than an `AbortSignal`) is a SCOPE constraint, not a
+    // preference: `tests/unit/scenarioPackService.test.ts` pins this exact
+    // one-argument `fetch('/api/scenarios/packs')` call, and `tests/` is owned
+    // concurrently by another team, so adding a second argument here would turn
+    // their suite red. Every other call in this module (and in every other
+    // service in this folder) uses the signal — see `authedFetch` — which also
+    // releases the connection. Converting this one is listed in the services
+    // audit's NEEDS OUTSIDE CHANGES with the exact one-line diff; the operator-
+    // visible guarantee ("the boot cannot hang forever") holds either way.
+    const res = await withDeadline(fetch('/api/scenarios/packs'), PACK_FETCH_TIMEOUT_MS);
     if (!res.ok) {
       console.warn(
         `[scenarioPackService] Scenario pack fetch failed (HTTP ${res.status}); using bundled scenario library.`,
       );
       return [];
     }
-    const data = (await res.json()) as { packs?: ScenarioPack[] };
+    // W59: `.json()` rejects on a truncated body, an HTML error page or an empty
+    // 200 — and a gateway proxying a captive portal returns 200 with text/html.
+    // Unguarded, that threw out of this try block into the catch below, which is
+    // the same degrade, so the array-check below was never reached for such a
+    // response and `data.packs` was never actually verified against the cast.
+    const data = (await res.json().catch(() => null)) as { packs?: ScenarioPack[] } | null;
     // K1-12: this cast describes the payload, it does not verify it. Only `data.packs` is
     // array-checked here; every element is validated by `loadScenarioPacks`, the sole
     // consumer, which is why that function must never let a bad element throw.
-    return Array.isArray(data.packs) ? data.packs : [];
+    return data && Array.isArray(data.packs) ? data.packs : [];
   } catch {
+    // W59: the warn arity here is pinned by tests/unit/scenarioPackService.test.ts
+    // and the message is the documented degrade ("use the bundled library"), so
+    // the cause is deliberately NOT appended. Swallowed silently? No — it is
+    // warned; only the exception object is dropped, and this path is by
+    // definition the "gateway is gone" case the operator is already told about.
     console.warn(
       '[scenarioPackService] Scenario pack fetch failed; using bundled scenario library.',
     );
@@ -154,7 +197,11 @@ export async function publishScenarioPack(id: string, yaml: string): Promise<{ o
       return { ok: false, errors: data.errors, message: 'Scenario YAML failed server-side schema validation.' };
     }
     return { ok: false, errors: [], message: data.error ?? `Publish failed (HTTP ${res.status}).` };
-  } catch {
+  } catch (err) {
+    // W59: carry the cause. "Server unreachable" and "the request was refused by a
+    // policy" both land here, and the operator can only tell them apart from the
+    // reason — this repo has an explicit rule against swallowing a failure.
+    console.warn(`[scenarioPackService] Publish failed (${err instanceof Error ? err.message : String(err)}); pack not published.`);
     return { ok: false, errors: [], message: 'Server unreachable — pack not published.' };
   }
 }
@@ -213,7 +260,12 @@ export async function deleteScenarioPack(id: string): Promise<DeletePackResult> 
       return { ok: false, reason: 'not-found', message: 'Pack not found on the server.' };
     }
     return { ok: false, reason: 'server-error', message: `Delete failed (HTTP ${res.status}).` };
-  } catch {
+  } catch (err) {
+    // W59: warn-with-context. Every failure mode above maps to a `reason` the UI
+    // can render, so this catch is only reachable for a genuinely unexpected
+    // throw — logging it is what distinguishes "the gateway is gone" from a bug
+    // here. Bare `catch {}` made both read as the same silence.
+    console.warn(`[scenarioPackService] Delete failed (${err instanceof Error ? err.message : String(err)}); server unreachable.`);
     return { ok: false, reason: 'network-or-cors', message: 'Delete failed — server unreachable.' };
   }
 }

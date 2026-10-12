@@ -19,6 +19,7 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { BUNDLED_TLE_REGISTRY } from '../../shared/tleRegistry.js';
 
 interface FetchCall { url: string; init?: unknown }
 let fetchCalls: FetchCall[] = [];
@@ -42,20 +43,25 @@ const CELESTRAK_ISS_BODY = [
   '',
 ].join('\n');
 
-// The bundled demo element set for 59112 — copied verbatim from
-// src/web/src/sim/spacecraftModels.ts (SPACECRAFT_MODELS[0]).
-const BUNDLED_59112 = {
-  name: 'Pixxel Firefly-01 (EO-Hyperspectral)',
-  line1: '1 59112U 24123A   25238.50000000  .00001234  00000-0  45678-4 0  9991',
-  line2: '2 59112  97.4000  45.0000 0012000  90.0000 270.0000 14.85000000 12345',
-};
+// The bundled demo element set for 59112 — DERIVED from the shared registry
+// rather than hand-copied. W59/A14-dupe: this fixture previously hard-coded
+// the server's drifted values (canned mean motion 14.85000000 and invalid
+// checksum `...9991`) with a comment claiming they were "copied verbatim from
+// SPACECRAFT_MODELS". They were not — so the test was pinning the bug,
+// asserting that the gateway serves the exact elements the web client does
+// NOT use. Deriving from the registry makes a genuine mismatch a failure.
+const BUNDLED_59112 = (() => {
+  const tle = BUNDLED_TLE_REGISTRY.get(59112);
+  if (!tle) throw new Error('shared registry is missing the 59112 fixture');
+  return { name: tle.name, line1: tle.line1, line2: tle.line2 };
+})();
 
-// The bundled offline ISS snapshot (server.ts BUNDLED_TLES[25544]).
-const BUNDLED_25544 = {
-  name: 'ISS (ZARYA)',
-  line1: '1 25544U 98067A   24001.50000000  .00016717  00000-0  30777-3 0  9993',
-  line2: '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.50000000429770',
-};
+// The bundled offline ISS snapshot (shared registry entry 25544).
+const BUNDLED_25544 = (() => {
+  const tle = BUNDLED_TLE_REGISTRY.get(25544);
+  if (!tle) throw new Error('shared registry is missing the 25544 fixture');
+  return { name: tle.name, line1: tle.line1, line2: tle.line2 };
+})();
 
 function celestrakResponse(body: string, ok = true, status = 200): unknown {
   return { ok, status, text: async () => body };

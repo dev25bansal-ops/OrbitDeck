@@ -13,6 +13,46 @@ vi.mock('../../src/utils/toast', () => ({
 import { webxrManager, type ThermalOverlayData } from '../../src/utils/webxrManager';
 import { showToast } from '../../src/utils/toast';
 
+/**
+ * AUDIT 2026-10-05 — webxrManager is a PROCESS-WIDE SINGLETON, and every
+ * successful `enterAR` leaves three things behind on it: `session`, `refSpace`/
+ * `hitTestSource`, and a `#orbitdeck-xr-overlay` DOM node that is only removed by
+ * `cleanup()`.
+ *
+ * Measured before this fix: after one test entered AR, the NEXT test — which
+ * never called enterAR at all — observed `isActive() === true` and one live
+ * overlay still in the document. That silently made two shipped cases pass for
+ * the wrong reason:
+ *   - "is a no-op when no session is active" only held because an unrelated
+ *     earlier describe happened to call exitAR first;
+ *   - the D-47 XSS case read `document.getElementById(...)`, so with a stale
+ *     overlay present it could have been inspecting the PREVIOUS test's DOM.
+ *
+ * `exitAR()` is the production teardown path, so calling it here (rather than
+ * reaching into private fields) both restores the invariant and exercises
+ * cleanup() — which is itself the code under test elsewhere in this file.
+ */
+afterEach(() => {
+  // `exitAR()` is the production teardown path, but it is NOT total: it does
+  // `(this.session.end)().catch(...)` with no guard, so an XRSession whose
+  // `end()` returns undefined (every `vi.fn()` fake below, and any non-spec
+  // implementation) makes it throw BEFORE `cleanup()` runs — leaving the
+  // session live and the overlay mounted. That is a PRODUCTION bug, reported
+  // rather than fixed here (see audit 2026-10-05). The catch is therefore
+  // load-bearing for teardown, not a way to hide a failure: without it this
+  // file cannot reset the singleton at all.
+  try {
+    webxrManager.exitAR();
+  } catch {
+    /* production exitAR is not total — see note above */
+  }
+  document.getElementById('orbitdeck-xr-overlay')?.remove();
+  delete (navigator as unknown as Record<string, unknown>).xr;
+  // Deliberately NOT vi.clearAllMocks(): the module-level `showToast` mock has
+  // no implementation to restore (mockReset would strip it), and only the
+  // `enterAR` describe asserts on it — that block already calls mockClear().
+});
+
 describe('D15: isSupported', () => {
   beforeEach(() => {
     // Reset navigator.xr
@@ -136,6 +176,27 @@ describe('D15: enterAR', () => {
       'error',
     );
   });
+
+  it('does not notify session change active when requestSession fails', async () => {
+    const seen: boolean[] = [];
+    const requestSession = vi.fn().mockRejectedValue(new Error('Permission denied'));
+    (navigator as unknown as Record<string, unknown>).xr = {
+      isSessionSupported: vi.fn().mockResolvedValue(true),
+      requestSession,
+    };
+    await webxrManager.enterAR([], undefined, (active) => seen.push(active));
+    expect(requestSession).toHaveBeenCalledWith(
+      'immersive-ar',
+      expect.objectContaining({ requiredFeatures: ['hit-test', 'local'] }),
+    );
+    expect(showToast).toHaveBeenCalledWith(
+      expect.stringContaining('Permission denied'),
+      'error',
+    );
+    expect(seen).not.toContain(true);
+    expect(seen).toEqual([]);
+    expect(webxrManager.isActive()).toBe(false);
+  });
 });
 
 describe('D15: exitAR', () => {
@@ -158,10 +219,47 @@ describe('D15: exitAR', () => {
     await webxrManager.enterAR([]);
     webxrManager.exitAR();
     expect(mockSession.end).toHaveBeenCalled();
+    // AUDIT: `ends the active session` originally asserted ONLY that `end()`
+    // was called, which is satisfied even when the teardown then throws and
+    // leaves the singleton wedged (exitAR is not total — see the afterEach
+    // note). These two are the assertions that actually observe the teardown
+    // having HAPPENED: the native session released AND the DOM overlay the
+    // enterAR created unmounted.
+    expect(webxrManager.isActive()).toBe(false);
+    expect(document.getElementById('orbitdeck-xr-overlay')).toBeNull();
+  });
+
+  it('cleans up and becomes inactive even when session.end() returns undefined', async () => {
+    const mockSession = {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      end: vi.fn().mockReturnValue(undefined), // returns undefined, non-spec
+      requestReferenceSpace: vi.fn().mockResolvedValue({}),
+      requestHitTestSource: vi.fn().mockResolvedValue({ cancel: vi.fn() }),
+      cancelAnimationFrame: vi.fn(),
+      requestAnimationFrame: vi.fn().mockReturnValue(1),
+      renderState: { framebuffer: {} },
+      gl: null,
+    };
+    (navigator as unknown as Record<string, unknown>).xr = {
+      isSessionSupported: vi.fn().mockResolvedValue(true),
+      requestSession: vi.fn().mockResolvedValue(mockSession),
+    };
+    await webxrManager.enterAR([]);
+    expect(webxrManager.isActive()).toBe(true);
+    expect(() => webxrManager.exitAR()).not.toThrow();
+    expect(webxrManager.isActive()).toBe(false);
+    expect(document.getElementById('orbitdeck-xr-overlay')).toBeNull();
   });
 
   it('is a no-op when no session is active', () => {
+    // AUDIT: pinned explicitly, because "no session active" is exactly the
+    // precondition this case claims — and it was previously inherited by luck
+    // from whichever earlier describe happened to call exitAR. If a preceding
+    // test leaked its session, this assertion is what names the leak.
+    expect(webxrManager.isActive()).toBe(false);
     expect(() => webxrManager.exitAR()).not.toThrow();
+    expect(webxrManager.isActive()).toBe(false);
   });
 });
 
@@ -216,6 +314,10 @@ describe('D15: thermal overlay', () => {
     await webxrManager.enterAR(hostile);
     const overlay = document.getElementById('orbitdeck-xr-overlay');
     expect(overlay).not.toBeNull();
+    // AUDIT: assert the overlay is the one THIS call created. createThermalOverlay
+    // removes any pre-existing node by id first, so without this the assertion
+    // below could be reading a previous test's leftover DOM.
+    expect(overlay!.querySelectorAll('*').length).toBeGreaterThan(0);
     // The hostile strings must exist only as inert text, not as parsed elements.
     expect(overlay!.querySelector('img')).toBeNull();
     expect(overlay!.querySelector('script')).toBeNull();

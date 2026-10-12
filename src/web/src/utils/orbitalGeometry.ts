@@ -4,14 +4,25 @@
  * The azimuth/elevation/slant-range law-of-cosines was written THREE times
  * (physicsEngine.computeLookAngles, utils/groundPassPlanner.computeElevation,
  * utils/passLut.computeElevationDeg — the latter two comments even admitted
- * the copy). This module is now the canonical implementation, ported
- * VERBATIM from the engine so every derived number (including the
- * physicsGolden / packFlightTest hashes) is bit-identical.
+ * the copy). This module is now the canonical implementation.
  *
- * The planner and passLut keep their local variants for now (their own
- * golden tests pin their exact outputs); orbitalGeometry.test.ts cross-checks
- * all three agree within 1e-9 so the duplication can never silently drift —
- * a later pass can retire the copies once their consumers are re-baselined.
+ *   - The ENGINE (physicsEngine.computeLookAngles) and the PLANNER
+ *     (groundPassPlanner.computeElevation) DELEGATE to lookAngles, so they
+ *     agree bit-for-bit BY CONSTRUCTION — no test can fork them.
+ *
+ *   - passLut keeps an INDEPENDENT copy (its own golden tests pin exact
+ *     outputs). Two 1e-9 fences stop that copy drifting from the canonical
+ *     math:
+ *       · elevation: src/web/tests/unit/orbitalGeometry.test.ts
+ *       · azimuth:   this file (src/utils/orbitalGeometry.test.ts) — the
+ *         sub/anti-sub-point knife-edge is excluded: the azimuth there is
+ *         ill-conditioned in the INPUT by ~1e-16° (one ULP of dLng flips
+ *         the look vector's east-west sign) in BOTH formulas, so no
+ *         finite-tolerance equality is meaningful there.
+ *
+ * `orbitalGeometry.test.ts` (this folder) cross-checks the canonical azimuth
+ * against passLut's independent copy within 1e-9, and pins the geometric
+ * invariants (overhead, antipode, station-altitude, wrap) directly.
  */
 
 /** WGS84 EQUATORIAL radius in km (6378.137; the mean radius is 6371.0). */

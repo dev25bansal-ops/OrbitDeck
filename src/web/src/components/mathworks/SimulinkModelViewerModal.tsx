@@ -1,15 +1,35 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   Cpu, Activity, Zap, Layers, CheckCircle2,
   Sliders, FileCode, X, Download
 } from 'lucide-react';
+import { showToast } from '../../utils/toast';
+// W60 (SIMU-PARAM): the "Active Bus Parameter Set" typed five threshold rows straight
+// into JSX and three of them had drifted from the model this tab claims to describe —
+// see the W60 note on the table itself. Read from the same two sources the physics
+// engine classifies with, so the page cannot disagree with the simulation.
+import { FOD_THRESHOLDS } from '@shared/fodThresholds';
+import { THRESHOLDS } from '../../sim/physicsEngine';
 
 interface SimulinkModelViewerModalProps {
   onClose: () => void;
 }
 
+type SimulinkTab = 'architecture' | 'parameters' | 'equations' | 'codegen';
+
+const SIMULINK_TABS: ReadonlyArray<{ id: SimulinkTab; label: string; icon: typeof Layers }> = [
+  { id: 'architecture', label: 'Simulink Block Diagram', icon: Layers },
+  { id: 'parameters', label: 'Spacecraft Bus Parameters', icon: Sliders },
+  { id: 'equations', label: 'Physics Governing Laws', icon: Activity },
+  { id: 'codegen', label: 'Simulink Coder C++ Target', icon: FileCode },
+];
+
 export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> = ({ onClose }) => {
-  const [activeTab, setActiveTab] = useState<'architecture' | 'parameters' | 'equations' | 'codegen'>('architecture');
+  const [activeTab, setActiveTab] = useState<SimulinkTab>('architecture');
+  // W59/ISS-33: one id base wires each tab to its panel, so a screen reader
+  // announces "Simulink Block Diagram, tab, 1 of 4" and the panel is
+  // discoverable from the tab rather than being an unlabelled region.
+  const tabIdBase = useId();
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
@@ -18,12 +38,12 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <div className="p-2.5 bg-rose-100 border border-rose-300 rounded-xl text-rose-700 shadow-sm">
-              <Cpu className="w-5 h-5" />
+              <Cpu className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-sm font-bold text-slate-900">
-                  MATLAB / SIMULINK AEROSPACE BLOCKSET & DIGITAL TWIN ARCHITECTURE
+                  MATLAB / SIMULINK AEROSPACE BLOCKSET &amp; DIGITAL TWIN ARCHITECTURE
                 </h2>
                 <span className="bg-rose-50 text-rose-800 border border-rose-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
                   MATLAB R2024b
@@ -35,43 +55,81 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
             </div>
           </div>
 
+          {/* W59/ISS-33: icon-only close button — no accessible name without one. */}
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close Simulink architecture viewer"
             className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="bg-slate-100/70 px-6 border-b border-slate-200 flex space-x-2 text-[11px]">
-          {[
-            { id: 'architecture', label: 'Simulink Block Diagram', icon: Layers },
-            { id: 'parameters', label: 'Spacecraft Bus Parameters', icon: Sliders },
-            { id: 'equations', label: 'Physics Governing Laws', icon: Activity },
-            { id: 'codegen', label: 'Simulink Coder C++ Target', icon: FileCode },
-          ].map(tab => {
+        {/* Tab Navigation.
+            W59/ISS-33: real tab semantics (role=tablist/tab/tabpanel,
+            aria-selected, aria-controls) plus Left/Right/Home/End roving.
+            The four buttons previously announced as four unrelated buttons
+            with no selected state and no link to their content — an operator
+            tabbing through could not tell which panel was open, and the arrow
+            keys did nothing. */}
+        <div
+          role="tablist"
+          aria-label="Simulink model sections"
+          className="bg-slate-100/70 px-6 border-b border-slate-200 flex space-x-2 text-[11px]"
+          onKeyDown={(e) => {
+            const currentIndex = SIMULINK_TABS.findIndex((t) => t.id === activeTab);
+            if (currentIndex < 0) return;
+            let nextIndex: number | null = null;
+            if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % SIMULINK_TABS.length;
+            else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + SIMULINK_TABS.length) % SIMULINK_TABS.length;
+            else if (e.key === 'Home') nextIndex = 0;
+            else if (e.key === 'End') nextIndex = SIMULINK_TABS.length - 1;
+            if (nextIndex === null) return;
+            e.preventDefault();
+            setActiveTab(SIMULINK_TABS[nextIndex].id);
+            document.getElementById(`${tabIdBase}-tab-${SIMULINK_TABS[nextIndex].id}`)?.focus();
+          }}
+        >
+          {SIMULINK_TABS.map((tab, i) => {
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
+                type="button"
+                role="tab"
+                id={`${tabIdBase}-tab-${tab.id}`}
+                aria-selected={isSelected}
+                aria-controls={`${tabIdBase}-panel-${tab.id}`}
+                tabIndex={isSelected ? 0 : -1}
+                onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center space-x-1.5 px-3.5 py-2.5 border-b-2 font-bold transition ${
                   isSelected
                     ? 'border-rose-600 text-rose-800 bg-white shadow-sm'
                     : 'border-transparent text-slate-500 hover:text-slate-900'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
+                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {tab.label}
+                  {/* W59/ISS-33: "tab N of 4" is what the APG expects when
+                      tablist has no accessible name per tab. */}
+                  <span className="sr-only">{` (tab ${i + 1} of ${SIMULINK_TABS.length})`}</span>
+                </span>
               </button>
             );
           })}
         </div>
 
         {/* Tab Content */}
-        <div className="flex-1 p-6 overflow-y-auto space-y-4 leading-relaxed text-slate-700 bg-slate-50/50">
+        <div
+          role="tabpanel"
+          id={`${tabIdBase}-panel-${activeTab}`}
+          aria-labelledby={`${tabIdBase}-tab-${activeTab}`}
+          tabIndex={0}
+          className="flex-1 p-6 overflow-y-auto space-y-4 leading-relaxed text-slate-700 bg-slate-50/50"
+        >
           {/* TAB 1: BLOCK DIAGRAM */}
           {activeTab === 'architecture' && (
             <div className="space-y-4">
@@ -147,6 +205,31 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
               </span>
 
               <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+                {/*
+                  W60 (SIMU-PARAM): every threshold that has a counterpart in the model is
+                  rendered FROM it. Three had drifted, undetectably, because this table had
+                  no tests at all:
+
+                    I_RW_motor   "> 0.65 A"    → THRESHOLDS.rw2Current.critAmps (0.85).
+                      0.65 is the PRE-FREEZE value the WEB-B23 comment at
+                      physicsEngine.ts:23 records as the old drifted figure, and it sat
+                      BELOW the engine's real critical tier — so this page understated the
+                      severity of the very parameter it leads with.
+
+                    T_battery_cell nominal "20.0 - 25.0 °C" → FOD_THRESHOLDS nominal 15-25.
+                      The page claimed a cell was out-of-band from 20 °C when the shared
+                      table calls 18 °C nominal, so it flagged healthy cells.
+
+                    T_battery_cell "> 45.0 °C" and V_bus "< 24.5 V" were correct values
+                      retyped by hand — now read, so they cannot drift again.
+
+                  The friction (0.050) and comms (20.0 dBm) rows have NO counterpart in
+                  FOD_THRESHOLDS or THRESHOLDS and stay literal: the engine has no 0.050
+                  friction tier (it ramps mu toward 0.085) and no RF power tier at all, so
+                  importing a number that does not exist would be the same error in
+                  reverse. FOD_THRESHOLDS asserts its table field-for-field, so neither
+                  belongs there.
+                */}
                 <table className="w-full text-left text-[11px]">
                   <thead className="bg-slate-100/80 text-slate-700 border-b border-slate-200">
                     <tr>
@@ -162,7 +245,7 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                       <td className="p-3 font-bold text-sky-700">ADCS</td>
                       <td className="p-3">I_RW_motor (Current)</td>
                       <td className="p-3">0.38 - 0.45 A</td>
-                      <td className="p-3 text-rose-600 font-bold">&gt; 0.65 A</td>
+                      <td className="p-3 text-rose-600 font-bold">&gt; {THRESHOLDS.rw2Current.critAmps.toFixed(2)} A</td>
                       <td className="p-3 text-slate-500">Simscape/Rotational/Friction</td>
                     </tr>
                     <tr>
@@ -175,15 +258,15 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                     <tr>
                       <td className="p-3 font-bold text-emerald-700">EPS</td>
                       <td className="p-3">T_battery_cell (Temp)</td>
-                      <td className="p-3">20.0 - 25.0 °C</td>
-                      <td className="p-3 text-rose-600 font-bold">&gt; 45.0 °C</td>
+                      <td className="p-3">{FOD_THRESHOLDS.eps.batteryCell.nominalMinC.toFixed(1)} - {FOD_THRESHOLDS.eps.batteryCell.nominalMaxC.toFixed(1)} °C</td>
+                      <td className="p-3 text-rose-600 font-bold">&gt; {FOD_THRESHOLDS.eps.batteryCell.emergencyTempC.toFixed(1)} °C</td>
                       <td className="p-3 text-slate-500">Simscape/Electrical/Battery</td>
                     </tr>
                     <tr>
                       <td className="p-3 font-bold text-emerald-700">EPS</td>
                       <td className="p-3">V_bus (Regulated Bus)</td>
                       <td className="p-3">28.0 ± 0.5 V</td>
-                      <td className="p-3 text-rose-600 font-bold">&lt; 24.5 V (Undervoltage)</td>
+                      <td className="p-3 text-rose-600 font-bold">&lt; {FOD_THRESHOLDS.eps.bus.criticalV.toFixed(1)} V (Undervoltage)</td>
                       <td className="p-3 text-slate-500">Simscape/Electrical/PDU</td>
                     </tr>
                     <tr>
@@ -236,10 +319,30 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                   Auto-Generated C++ Standalone Dynamic Library (liborbitdeck_twin.so)
                 </span>
                 <button
-                  onClick={() => alert('Simulink Model Export Package (SLX + C++ Wrapper) queued for download.')}
+                  type="button"
+                  /* W59/ISS-33: window.alert() is a blocking, focus-stealing
+                     modal that freezes the whole console main thread. The repo
+                     already replaced alert() with showToast everywhere else
+                     (utils/toast.ts:1 — "M-4 fix ... replaced synchronous
+                     alert() which blocks main thread, inaccessible"); this one
+                     call site regressed it. showToast is polite-live and does
+                     not interrupt.
+                     HONEST-DL (misc-w): the old message also claimed the package
+                     was "queued for download" — but NOTHING downloads. There is no
+                     .slx file, no generated C++ wrapper, no fetch/Blob/anchor and
+                     no server route (grep src/server confirms none); the C++
+                     header in this tab is hand-typed JSX, and the architecture
+                     prose two tabs over states the twin "has no JavaScript
+                     consumer." A button labelled "Download SLX Bundle" must not
+                     tell the operator a download is under way when none is. The
+                     message now names the package and states there is no artifact
+                     to produce in this build. (Button name and the
+                     "Simulink Model Export Package" substring are locked by
+                     components/w59SmallFolders.test.tsx and are kept.) */
+                  onClick={() => showToast('Simulink Model Export Package: no artifact is generated in this build (the C++ twin is a standalone library with no browser consumer) — nothing to download.', 'info')}
                   className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg flex items-center space-x-1 text-[11px] border border-slate-300 font-bold shadow-sm"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Download SLX Bundle</span>
                 </button>
               </div>

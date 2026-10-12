@@ -22,6 +22,26 @@ import { FOD_THRESHOLDS } from '@shared/fodThresholds';
 const EPS_CELL = FOD_THRESHOLDS.eps.batteryCell;
 
 /**
+ * ICP-FRICTION: the same single-source discipline as NEW-FOD-ICP above, applied to the
+ * ADCS button.
+ *
+ * It read "Ramps bearing friction to 0.08". The engine clamps at `Math.min(0.085, …)`
+ * (physicsEngine.ts), so the deck promised a value the injection cannot reach, and the
+ * `0.08` was a second, undeclared copy of the ramp. The caption is now built from the
+ * constants the engine reads (`FOD_THRESHOLDS.adcs.rw2Friction`), and it states the
+ * TIME as well as the ceiling — because the ceiling alone is misleading too: at the
+ * default rate and intensity 1.0 the ramp needs ~46 s to reach 0.080 and saturates at
+ * 0.085 after ~49 s. An instructor reading "to 0.08" could watch for ten seconds,
+ * see nothing, and conclude the button was broken.
+ */
+const RW2_FRICTION = FOD_THRESHOLDS.adcs.rw2Friction;
+const rw2FrictionCeiling = RW2_FRICTION.max;
+/** Mission time for the ramp to saturate at the ceiling, at intensity 1.0. */
+const rw2FrictionSaturationSec = Math.round(
+  (RW2_FRICTION.max - RW2_FRICTION.baseline) / RW2_FRICTION.ratePerSec,
+);
+
+/**
  * NEW-ICP-LITERALS (W67, caption half): the severity caption used to be prose typed a
  * second time beside the slider it describes — `0.2×–2.0×` under `min="0.2" max="2"`.
  * Same duplication class as NEW-FOD-ICP above, except here the twin is the panel's own
@@ -59,7 +79,11 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
   const [intensity, setIntensity] = useState(1.0);
 
   return (
-    <div className="flex flex-col h-full bg-white border border-slate-300 rounded-2xl overflow-hidden shadow-2xl font-mono text-xs">
+    <div
+      role="region"
+      aria-label="Instructor Injection Deck"
+      className="flex flex-col h-full bg-white border border-slate-300 rounded-2xl overflow-hidden shadow-2xl font-mono text-xs"
+    >
       {/* Header */}
       <div className="bg-slate-50 p-3.5 border-b border-slate-200 flex items-center justify-between">
         <div className="flex items-center space-x-2">
@@ -69,7 +93,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
           </span>
         </div>
         <button
+          type="button"
           onClick={onClearAllFaults}
+          aria-label="Reset nominal telemetry and clear all faults"
           className="px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg border border-emerald-300 transition flex items-center space-x-1 font-bold shadow-sm"
         >
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
@@ -82,11 +108,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
         <div>
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-slate-600 uppercase">
-              Curated FDIR Scenarios ({scenarios.length})
+              Curated FDIR Scenarios ({scenarios?.length ?? 0})
             </span>
             {onOpenAuthoringStudio && (
               <button
+                type="button"
                 onClick={onOpenAuthoringStudio}
+                aria-label="Author YAML in scenario authoring studio"
                 className="px-2.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-md border border-indigo-300 transition text-[10px] flex items-center space-x-1 font-bold shadow-sm"
               >
                 <PlusCircle className="w-3 h-3 text-indigo-600" />
@@ -96,12 +124,15 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
           </div>
 
           <div className="space-y-2">
-            {scenarios.map(sc => {
-              const isSelected = sc.id === activeScenario.id;
+            {(scenarios ?? []).map(sc => {
+              const isSelected = Boolean(activeScenario && sc.id === activeScenario.id);
               return (
                 <button
                   key={sc.id}
-                  onClick={() => onSelectScenario(sc)}
+                  type="button"
+                  onClick={() => onSelectScenario?.(sc)}
+                  aria-pressed={isSelected}
+                  aria-label={`Select scenario ${sc.code}: ${sc.title ?? 'Untitled'}`}
                   className={`w-full text-left p-3 rounded-xl border transition shadow-sm flex items-center justify-between ${
                     isSelected
                       ? 'bg-sky-50 border-sky-500 text-sky-900 ring-2 ring-sky-400/20'
@@ -134,7 +165,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             </span>
             <div className="flex items-center space-x-1 text-[10px] text-slate-500 font-semibold">
               <label htmlFor="fault-intensity">Severity:</label>
-              <output className="text-amber-700 font-bold">{intensity.toFixed(1)}x</output>
+              <output className="text-amber-700 font-bold">
+                {(Number.isFinite(intensity) ? intensity : 1.0).toFixed(1)}x
+              </output>
             </div>
           </div>
           <div className="px-1 pb-2 flex items-center space-x-2">
@@ -146,7 +179,10 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
               max={INTENSITY_MAX}
               step={INTENSITY_STEP}
               value={intensity}
-              onChange={(event) => setIntensity(Number(event.target.value))}
+              onChange={(event) => {
+                const v = Number(event.target.value);
+                setIntensity(Number.isFinite(v) ? v : 1.0);
+              }}
               className="flex-1 accent-amber-600"
             />
             <span className="text-[9px] text-slate-400">{INTENSITY_MIN.toFixed(1)}×–{INTENSITY_MAX.toFixed(1)}×</span>
@@ -154,6 +190,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
 
           <div className="grid grid-cols-2 gap-2.5">
             <button
+              type="button"
               onClick={() => onInjectManualFault('RW2_BEARING_DEGRADATION', intensity)}
               className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
             >
@@ -162,11 +199,12 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 <span>ADCS: RW-2 Friction</span>
               </div>
               <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
-                Ramps bearing friction to 0.08
+                Ramps bearing friction to {rw2FrictionCeiling} (saturates ~{rw2FrictionSaturationSec}s)
               </p>
             </button>
 
             <button
+              type="button"
               onClick={() => onInjectManualFault('BATTERY_CELL2_THERMAL_RUNAWAY', intensity)}
               className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
             >
@@ -180,6 +218,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => onInjectManualFault('STAR_TRACKER_LOCK_LOSS', intensity)}
               className="p-2.5 bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl text-left transition group shadow-sm"
             >

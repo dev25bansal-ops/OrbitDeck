@@ -187,10 +187,11 @@ describe('K6R-28 health errors are a bounded enum, not raw upstream text', () =>
 describe('K6R-29 poller intervals are unref-ed', () => {
   /**
    * EXACT INPUT THAT TURNS THIS RED: just calling startStreamPolling() with a mocked
-   * setInterval. Pre-fix the five setInterval(...) results were discarded, so .unref()
-   * was never called and the count below was 0, not 5.
+   * setInterval. Pre-fix the setInterval(...) results were discarded, so .unref()
+   * was never called and the count below was 0, not 8 (five original pollers +
+   * SatNOGS TLE, ISS mirror, N2YO).
    */
-  it('calls .unref() on all five poller intervals', async () => {
+  it('calls .unref() on all eight poller intervals', async () => {
     vi.useFakeTimers();
     const unref = vi.fn();
     vi.spyOn(globalThis, 'setInterval').mockImplementation((() => ({
@@ -205,7 +206,7 @@ describe('K6R-29 poller intervals are unref-ed', () => {
     streams.startStreamPolling();
     await flush();
 
-    expect(unref).toHaveBeenCalledTimes(5);
+    expect(unref).toHaveBeenCalledTimes(8);
   });
 
   it('schedules no intervals at all when streams are disabled', async () => {

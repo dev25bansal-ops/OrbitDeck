@@ -159,6 +159,8 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
 
           <button
             onClick={onClose}
+            aria-label="Close flight operations rulebook"
+            title="Close flight operations rulebook"
             className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
           >
             <X className="w-5 h-5" />

@@ -14,7 +14,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GroundTrackWall, subSatPoint } from './GroundTrackWall';
+import { GroundTrackWall } from './GroundTrackWall';
+import { subSatPoint } from './subSatPoint';
 import { lonLatToXY } from './groundWallMath';
 import type { GroundTrackSample } from '../../utils/passLut';
 
@@ -91,5 +92,64 @@ describe('GroundTrackWall track samples (A06 T7)', () => {
     ];
     const markup = renderToStaticMarkup(<GroundTrackWall compact trackSamples={track} />);
     expect(markup).toContain('AWAITING TRACK');
+  });
+});
+
+/**
+ * The wall's own altitude contract (GroundTrackWall.tsx:123-126):
+ *   `altitudeKm !== undefined && Number.isFinite(altitudeKm) && altitudeKm > 0`
+ *
+ * The CALLER is what was wrong in F1 (`|| 550` at three sites), and the caller
+ * half is pinned in ConsoleLayout.test.tsx / panelSampling.test.ts. This file
+ * pins the wall's half: which numbers reach the header as measurements, and
+ * which resolve to the declared nominal orbit. If the wall ever starts pinning
+ * everything to 550 it becomes a clamped gauge; if it ever starts trusting a
+ * NaN it prints "ALT NaN KM" and a NaN footprint radius.
+ */
+describe('GroundTrackWall altitude header (F1 — the wall half)', () => {
+  const header = (m: string): string => {
+    const hit = /ALT ([-\d.e+]+) KM · FP-R ([-\d.e+]+)°/.exec(m);
+    if (!hit) throw new Error(`no altitude header in markup: ${m.slice(0, 300)}`);
+    return hit[1] as string;
+  };
+  const wall = (altitudeKm: number | undefined): string =>
+    renderToStaticMarkup(
+      <GroundTrackWall trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={altitudeKm} />,
+    );
+
+  it('prints a MEASURED altitude, not the default', () => {
+    // Guards the guard against over-reach. A 412 km reading that silently
+    // rendered as 550 would make the footprint radius describe an orbit the
+    // vehicle is not in — the station-visibility surface would be wrong for
+    // every mission that does not fly exactly at the default altitude.
+    expect(header(wall(412))).toBe('412');
+    expect(header(wall(198))).toBe('198');
+  });
+
+  it('resolves a NON-measurement to the declared nominal orbit, never to NaN', () => {
+    // A failed integration leaves altitudeKm non-finite. `NaN.toFixed(0)` is
+    // the literal string "NaN", so without the guard the header would read
+    // "ALT NaN KM · FP-R NaN°" — the clamped-gauge face's uglier cousin.
+    const m = wall(Number.NaN);
+    expect(header(m), 'a NaN altitude must not reach the header as NaN').toBe('550');
+    expect(m).not.toContain('NaN');
+  });
+
+  it('a 0 km altitude is not an orbit, so it resolves to the nominal — stated, not silent', () => {
+    // 0 km is finite and non-negative but is not a physical orbit (sub-surface /
+    // pre-launch). The wall treats it as "no altitude reported"; the header must
+    // then say the nominal rather than print "ALT 0 KM" and a zero footprint
+    // that no station geometry can be computed from.
+    expect(header(wall(0))).toBe('550');
+  });
+
+  it('omits the header entirely in compact mode', () => {
+    // `compact` drops the chrome row entirely. Pin it so a caller switching a
+    // wall to compact does not silently start (or stop) publishing a header a
+    // screen-reader or a screenshot pipeline was scraping.
+    const m = renderToStaticMarkup(
+      <GroundTrackWall compact trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={412} />,
+    );
+    expect(m, 'compact mode must not render the ALT header').not.toContain('FP-R');
   });
 });

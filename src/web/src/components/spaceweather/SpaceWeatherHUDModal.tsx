@@ -1,6 +1,6 @@
 import React from 'react';
 import { SatelliteState } from '../../types/satellite';
-import { useTelemetryStore, selectF107 } from '../../state/telemetryStore';
+import { useTelemetryStore, selectF107, selectSolarWind, selectTelemetryFeed } from '../../state/telemetryStore';
 import {
   SunMedium, ShieldAlert, X
 } from 'lucide-react';
@@ -41,6 +41,32 @@ interface SpaceWeatherHUDModalProps {
   onClose: () => void;
 }
 
+/** SW-NONFINITE: the absent marker this file already uses for readings it does not have. */
+const ABSENT_READING = '—';
+
+/**
+ * SW-NONFINITE — is this index/reading one the app can actually report on?
+ *
+ * `state.spaceWeather` is written by `physicsEngine.pollLiveExternalFeeds()`, and D-09
+ * already validates that payload at the boundary (type + finite + in-range, failing closed
+ * to "no data"). But that validation covers the LIVE FEED only. Three of the fields the HUD
+ * renders are written unconditionally by the synthetic path every tick —
+ * `solarWindSpeedKmS`, `protonFluxPfu` and `atmosphericDensityKgM3`
+ * (physicsEngine.ts:795/834) — so they have no boundary check at all.
+ *
+ * Measured before this fix: `kpIndex: NaN` rendered as
+ * "Kp NaN · G0 (No Storm Activity)". "G0 (No Storm Activity)" is a VERDICT about the
+ * Earth's magnetic field, printed beside a number that is not a reading. It is the same
+ * defect the ML panel fixed for absent anomaly scores (W59/NAN-3): an absent measurement
+ * drawn as a perfect, reassuring score. `kpStormText(NaN)` returns G0 because every
+ * comparison `NaN >= n` is false, so it falls through to the "all quiet" arm.
+ *
+ * Zero is explicitly NOT this case. Kp 0 is a real, meaningful index value — `physicsEngine`
+ * accepts it (`kpIndex >= 0`), and it renders correctly today. Only non-finite and
+ * out-of-domain values are treated as absent.
+ */
+const isReportable = (v: number): boolean => Number.isFinite(v);
+
 export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ state, onClose }) => {
   const sw = state.spaceWeather;
   // FEAT-12: F10.7 is polled server-side from NOAA f107_cm_flux.json and
@@ -49,7 +75,55 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
   // hardcoded "142.5 sfu". Orbital decay rate is in no feed at all — render an
   // honest "—" rather than the fake "< 1.2 m / day".
   const f107 = useTelemetryStore(selectF107);
-  const f107Flux = f107?.latest?.flux ?? null;
+  const f107Flux = f107?.latest?.flux;
+  const solarWind = useTelemetryStore(selectSolarWind);
+  const solarWindSpeed = solarWind?.latest?.speed;
+  const protonFlux = sw.protonFluxPfu;
+
+
+
+  // W59/ISS-04 (Priority #4): the header badge used to read "NOAA GOES-18 Live
+  // Sync" unconditionally — a claim the code could not make. `fetchLiveStreams`
+  // collapses EVERY failure (datasets not installed, cache still warming on boot,
+  // 5xx, timeout, gateway down) into a null payload, and the store's
+  // `if (!data) return` kept the last good sample with nothing marking it as no
+  // longer updating. An operator watching a frozen Kp index had no way to tell
+  // it from a quiet Sun.
+  //
+  // The badge now reports what is actually true. Note the wording is
+  // deliberately different per state: "the backend is down" is an operational
+  // problem, whereas "the datasets are not installed" is a SETUP problem with a
+  // documented fix (docs/installation.md §5) — conflating them would send an
+  // operator to debug the wrong thing.
+  const feed = useTelemetryStore(selectTelemetryFeed);
+  const feedBadge = (() => {
+    if (feed.datasetsMissing) {
+      return {
+        text: 'DATASETS NOT INSTALLED',
+        title: 'The public datasets (OPSSAT-AD / Telemanom) are not installed on the server, so live telemetry is unavailable. See docs/installation.md §5.',
+        className: 'bg-amber-50 text-amber-900 border-amber-400',
+      };
+    }
+    if (feed.stale) {
+      return {
+        text: 'FEED STALE',
+        title: `Live telemetry is not updating${feed.lastSuccessAt ? ` (last successful poll ${feed.lastSuccessAt})` : ''}. Values shown may be out of date.`,
+        className: 'bg-amber-50 text-amber-900 border-amber-400',
+      };
+    }
+    if (feed.live) {
+      return {
+        text: 'NOAA GOES-18 Live Sync',
+        title: feed.lastSuccessAt ? `Last successful poll ${feed.lastSuccessAt}.` : undefined,
+        className: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+      };
+    }
+    return {
+      text: 'CONNECTING…',
+      title: 'Waiting for the first successful live telemetry poll.',
+      className: 'bg-slate-100 text-slate-600 border-slate-300',
+    };
+  })();
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
@@ -65,8 +139,8 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
                 <h2 className="text-sm font-bold text-slate-900">
                   SPACE WEATHER & ORBITAL RADIATION ENVIRONMENT (SWPC FEED)
                 </h2>
-                <span className="bg-amber-50 text-amber-800 border border-amber-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
-                  NOAA GOES-18 Live Sync
+                <span className={`border text-[10px] px-2 py-0.5 rounded-full font-bold ${feedBadge.className}`} title={feedBadge.title}>
+                  {feedBadge.text}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
@@ -77,6 +151,8 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
 
           <button
             onClick={onClose}
+            aria-label="Close space weather monitor"
+            title="Close space weather monitor"
             className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
           >
             <X className="w-5 h-5" />
@@ -95,7 +171,18 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
               </div>
               <div className="text-2xl font-bold text-amber-700 mt-1 flex items-baseline space-x-1.5">
                 <span>{sw.solarXrayFlux}-Class</span>
-                <span className="text-xs text-slate-400 font-normal">({sw.solarXrayMagnitude.toExponential(1)} W/m²)</span>
+                {/* SW-NONFINITE: the magnitude was the ONE reading in this top grid left
+                    ungated — every sibling (`kpIndex`, `protonFluxPfu`, `density`,
+                    `solarWindSpeedKmS`, `f107Flux`) already routes through `isReportable`.
+                    Ungated it failed two ways, the second worse than the first: a NaN
+                    rendered the literal "NaN W/m²" beside a REAL class letter, and a
+                    null/undefined magnitude threw straight out of render (`.toExponential`
+                    is a number method), taking the modal to the root ErrorBoundary. The
+                    class letter is a separate string field and is preserved — only the
+                    unreadable magnitude is replaced by the shared absence marker. */}
+                <span className="text-xs text-slate-400 font-normal">
+                  ({isReportable(sw.solarXrayMagnitude) ? `${sw.solarXrayMagnitude.toExponential(1)} W/m²` : ABSENT_READING})
+                </span>
               </div>
               <div className="text-[10px] text-slate-500 mt-1">{xrayStatusText(sw.solarXrayFlux)}</div>
             </div>
@@ -107,21 +194,30 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
                 <span className="bg-slate-100 px-1 py-0.2 rounded text-slate-600">0 - 9</span>
               </div>
               <div className="text-2xl font-bold text-sky-700 mt-1">
-                Kp {sw.kpIndex.toFixed(1)}
+                {isReportable(sw.kpIndex) ? `Kp ${sw.kpIndex.toFixed(1)}` : ABSENT_READING}
               </div>
-              <div className="text-[10px] text-slate-500 mt-1">{kpStormText(sw.kpIndex)}</div>
+              {/* SW-NONFINITE: no band is claimed when the index itself is unreadable —
+                  "G0 (No Storm Activity)" is a statement about the Earth, not about a NaN. */}
+              <div className="text-[10px] text-slate-500 mt-1">
+                {isReportable(sw.kpIndex)
+                  ? kpStormText(sw.kpIndex)
+                  : 'index unavailable — storm level not assessed'}
+              </div>
             </div>
 
-            {/* Solar Wind Velocity */}
             <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
               <div className="flex items-center justify-between text-slate-500 text-[10px] font-semibold">
                 <span>SOLAR WIND SPEED</span>
-                <span className="bg-slate-100 px-1 py-0.2 rounded text-slate-600">DSCOVR</span>
+                <span className="bg-slate-100 px-1 py-0.2 rounded text-slate-600">LIVE FEED</span>
               </div>
               <div className="text-2xl font-bold text-emerald-700 mt-1">
-                {sw.solarWindSpeedKmS} <span className="text-xs font-normal text-slate-400">km/s</span>
+                {isReportable(solarWindSpeed ?? NaN)
+                  ? <>{solarWindSpeed} <span className="text-xs font-normal text-slate-400">km/s</span></>
+                  : ABSENT_READING}
               </div>
-              <div className="text-[10px] text-slate-500 mt-1">Proton Flux: {sw.protonFluxPfu.toFixed(1)} pfu</div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                Proton Flux: {isReportable(protonFlux) ? `${protonFlux.toFixed(1)} pfu · simulated` : ABSENT_READING}
+              </div>
             </div>
 
             {/* Single Event Upset (SEU) Risk */}
@@ -135,7 +231,17 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
               }`}>
                 {sw.seuRiskLevel}
               </div>
-              <div className="text-[10px] text-slate-500 mt-1">Radiation Shielding: 2.5mm Al</div>
+              {/* W59: this cell read "Radiation Shielding: 2.5mm Al". Nothing in the repo
+                  models a spacecraft's shielding — there is no `shielding`/`shieldMm` field on
+                  SatelliteState or SpacecraftModel (verified: the only "alumin*" hits in
+                  src/ are procedural-texture comments in components/3d/). So the 2.5 mm figure
+                  was a bare literal sitting in an operator-facing cell of a radiation page,
+                  with no artifact behind it, and nothing in this file reads it back. The
+                  sibling cells in the same grid already model absence honestly (F10.7 and the
+                  decay rate both render "—" with "not available from current feed"), and this
+                  cell now matches them. `seuRiskLevel` above IS computed — it arrives on
+                  state — so the value an operator can act on is preserved. */}
+              <div className="text-[10px] text-slate-500 mt-1">Shielding: not modelled</div>
             </div>
           </div>
 
@@ -172,11 +278,17 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
             <div className="grid grid-cols-3 gap-3 text-[11px] pt-1">
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
                 <span className="text-slate-500 text-[10px] block font-semibold">ATMOSPHERIC DENSITY</span>
-                <span className="font-bold text-slate-800 mt-0.5 block">{sw.atmosphericDensityKgM3.toExponential(3)} kg/m³</span>
+                {/* SW-NONFINITE: density feeds the ML thermal vector, so a NaN here would also
+                    mis-detect upstream; render the absence rather than "NaN kg/m³". */}
+                <span className="font-bold text-slate-800 mt-0.5 block">
+                  {isReportable(sw.atmosphericDensityKgM3)
+                    ? `${sw.atmosphericDensityKgM3.toExponential(3)} kg/m³`
+                    : ABSENT_READING}
+                </span>
               </div>
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
                 <span className="text-slate-500 text-[10px] block font-semibold">SOLAR RADIO FLUX (F10.7)</span>
-                {f107Flux !== null ? (
+                {typeof f107Flux === 'number' && Number.isFinite(f107Flux) ? (
                   <span className="font-bold text-slate-800 mt-0.5 block">{f107Flux.toFixed(1)} sfu</span>
                 ) : (
                   // FEAT-12: feed absent (cache warming / NOAA down) — no fake number.
@@ -200,7 +312,15 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
         {/* Footer */}
         <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
           <span>Space Environment Center / NOAA Space Weather Prediction Center Interface</span>
-          <span>Automatic Solar Radiation Pressure (SRP) Dynamic Compensation Active</span>
+          {/* W59: this span read "Automatic Solar Radiation Pressure (SRP) Dynamic
+              Compensation Active". There is no SRP implementation anywhere in this app —
+              `grep -rni "radiationpressure|srp"` over src/sim/ and src/state/ returns
+              nothing, so no compensation is active and none could be. This is the same
+              unsupported-capability claim shape removed in W59/ISS-06 and ISS-18, and the
+              same disposition K4-14 applied in components/fod/. Replaced with the one
+              space-weather statement this file can support: the values above are read from
+              the feeds, not modelled here. */}
+          <span>Values read from the SWPC feeds · no compensation model in this build</span>
         </div>
       </div>
     </div>

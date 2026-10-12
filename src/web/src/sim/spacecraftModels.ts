@@ -1,23 +1,25 @@
 import { SpacecraftModel } from '../types/satellite';
+import { FLEET_TLES, validateTleChecksum } from '@shared/tleRegistry';
 
-/**
- * Validates the final NORAD checksum digit of a two-line element line.
- * Digits contribute their value, minus signs contribute one, and all other
- * characters contribute zero. The checksum character itself is excluded.
- */
-export function validateTleChecksum(line: string): boolean {
-  if (!/[0-9]$/.test(line)) return false;
+// W59/ISS-01: `validateTleChecksum` and the element sets now live in the shared
+// registry so the web table and the gateway's bundled fallback are ONE table
+// validated by ONE function. See src/shared/tleRegistry.ts for why the
+// duplication this removed was dangerous: the two copies had drifted (the
+// server's carried a canned mean motion and invalid checksums), and because
+// each side only validated itself, both test suites passed while the gateway
+// served corrupt elements.
+//
+// Re-exported because spacecraftModels has been the import site for
+// validateTleChecksum since it was introduced and a test pins that surface.
+export { validateTleChecksum };
 
-  let sum = 0;
-  for (const character of line.slice(0, -1)) {
-    if (character >= '0' && character <= '9') {
-      sum += Number(character);
-    } else if (character === '-') {
-      sum += 1;
-    }
-  }
-
-  return sum % 10 === Number(line.at(-1));
+/** Looks up the shared element set for a NORAD id. Throws if absent — a
+ *  missing entry is a wiring bug, and silently emitting an empty TLE would
+ *  reintroduce exactly the drift this refactor exists to prevent. */
+function fleetTle(noradId: number): { line1: string; line2: string } {
+  const tle = FLEET_TLES.find((t) => t.noradId === noradId);
+  if (!tle) throw new Error(`no shared TLE registered for NORAD ${noradId}`);
+  return { line1: tle.line1, line2: tle.line2 };
 }
 
 export const SPACECRAFT_MODELS: SpacecraftModel[] = [
@@ -33,8 +35,8 @@ export const SPACECRAFT_MODELS: SpacecraftModel[] = [
     payloadType: 'VNIR+SWIR 5-meter Hyperspectral Imager',
     orbitalPeriodMin: 95.2,
     // I2: Representative SSO TLE (Pixxel Firefly epoch 2025-08-26, for SGP4 demo)
-    tleLine1: '1 59112U 24123A   25238.50000000  .00001234  00000-0  45678-4 0  9999',
-    tleLine2: '2 59112  97.4000  45.0000 0012000  90.0000 270.0000 15.15322385 12345',
+    tleLine1: fleetTle(59112).line1,
+    tleLine2: fleetTle(59112).line2,
   },
   {
     id: 'pixxel-firefly-02',
@@ -47,8 +49,8 @@ export const SPACECRAFT_MODELS: SpacecraftModel[] = [
     primaryMission: 'Commercial Agricultural & Mineral Hyperspectral Mapping',
     payloadType: 'VNIR+SWIR 5-meter Hyperspectral Imager',
     orbitalPeriodMin: 95.4,
-    tleLine1: '1 59113U 24123B   25238.50000000  .00001234  00000-0  45678-4 0  9990',
-    tleLine2: '2 59113  97.4000  55.0000 0011000  92.0000 268.0000 15.14005312 12342',
+    tleLine1: fleetTle(59113).line1,
+    tleLine2: fleetTle(59113).line2,
   },
   {
     id: 'galaxeye-drishti-01',
@@ -61,8 +63,8 @@ export const SPACECRAFT_MODELS: SpacecraftModel[] = [
     primaryMission: 'Co-registered Optical + Synthetic Aperture Radar (SAR)',
     payloadType: 'X-Band SAR + Sub-meter Optical Sensor Array',
     orbitalPeriodMin: 95.8,
-    tleLine1: '1 59120U 26123A   25238.50000000  .00001020  00000-0  32100-4 0  9999',
-    tleLine2: '2 59120  53.0000  48.0000 0010000  88.0000 272.0000 15.10393183  8009',
+    tleLine1: fleetTle(59120).line1,
+    tleLine2: fleetTle(59120).line2,
   },
   {
     id: 'dhruva-p30-01',
@@ -75,8 +77,8 @@ export const SPACECRAFT_MODELS: SpacecraftModel[] = [
     primaryMission: 'Hosted Payload & RF IoT Relay Services',
     payloadType: 'Multi-tenant SDR Payload + IoT Gateway',
     orbitalPeriodMin: 94.6,
-    tleLine1: '1 59121U 26123B   25238.50000000  .00001300  00000-0  50000-4 0  9990',
-    tleLine2: '2 59121  98.2000  42.0000 0013000  85.0000 275.0000 15.20278457  8005',
+    tleLine1: fleetTle(59121).line1,
+    tleLine2: fleetTle(59121).line2,
   },
   {
     id: 'isro-ims1-01',
@@ -89,8 +91,8 @@ export const SPACECRAFT_MODELS: SpacecraftModel[] = [
     primaryMission: 'Oceanographic & Disaster Monitoring',
     payloadType: 'Multispectral Camera + Atmospheric Sounder',
     orbitalPeriodMin: 97.2,
-    tleLine1: '1 59122U 26123C   25238.50000000  .00000900  00000-0  29000-4 0  9992',
-    tleLine2: '2 59122  98.0000  50.0000 0008000  95.0000 265.0000 14.79785908  8004',
+    tleLine1: fleetTle(59122).line1,
+    tleLine2: fleetTle(59122).line2,
   }
 ];
 

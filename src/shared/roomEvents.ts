@@ -123,3 +123,128 @@ export interface RoomSessionView {
   activeFaults: string[];
   sessionStartTime: number;
 }
+
+/**
+ * W59/ISS-13: the payload-typed socket contract, single-sourced.
+ *
+ * Until now this file declared only NAME unions (`ClientToServerEvent` is a
+ * union of string literals). The server imported just `MissionRole` and built
+ * `new Server(server, …)` with NO type arguments, so every `socket.on('…')` and
+ * `io.to(…).emit('…')` was an untyped string. The client kept its own
+ * payload-typed interfaces inline in `socketService.ts`.
+ *
+ * The result: a misspelled event name compiled cleanly on BOTH sides and failed
+ * silently at runtime, and the two payload definitions could drift with nothing
+ * to catch it.
+ *
+ * These two maps are the contract. The server passes them to `new Server<…>` so
+ * every emit/on is checked; the client passes them to `Socket<…>` so every
+ * listener and emit is checked against the same definition. A name that is not
+ * a key here is now a compile error on both sides.
+ */
+export interface RoomErrorPayload {
+  code: string;
+  /**
+   * Human-readable text. OPTIONAL because the gateway's validation-error
+   * emissions carry only `{ code, details }` (a zod flatten) — the code is the
+   * stable contract and the details are the diagnostic. Typing `message` as
+   * required surfaced ~25 pre-existing call sites that legitimately omit it.
+   */
+  message?: string;
+  details?: unknown;
+}
+
+/** Events the gateway pushes TO seats, with their payloads. */
+/**
+ * The wire shape the gateway broadcasts for a room: the full session MINUS the
+ * fields that are server-internal and must never leave the process.
+ *
+ * Declared structurally here rather than derived from the server's `RoomSession`
+ * (which is `Omit<…>`-ed into a `RoomSessionBroadcast` alias in server.ts)
+ * because `RoomSession` is a server-side type that carries journal internals.
+ * A structural type keeps the shared package free of server types while still
+ * describing the wire contract precisely — `journal`, `journalSeq`,
+ * `journalReaders` and `lastMirrorSampleAtMs` are omitted ON PURPOSE: the
+ * journal is served by the membership-gated GET /api/rooms/:id/journal route,
+ * not broadcast to every seat.
+ */
+export type RoomSessionBroadcast = {
+  roomId: string;
+  scenarioId: string;
+  spacecraftId: string;
+  createdBy: string;
+  sessionStartTime: number;
+  createdAt: number;
+  traineeSocketIds: string[];
+  instructorSocketId?: string;
+  hostSocketId?: string;
+  hostedBy?: string;
+  activeFaults: string[];
+  [k: string]: unknown;
+};
+
+export interface ServerToClientEventMap {
+  // NOTE: this is the WIRE shape the gateway broadcasts, NOT `RoomSessionView`.
+  // `RoomSessionView` is the client's richer local projection — it adds
+  // `instructorPresent` / `traineeCount`, which the client DERIVES from the
+  // broadcast (S1 m-1) rather than receiving. Typing this as RoomSessionView
+  // was wrong: it made the server's legitimate broadcast look like it was
+  // missing fields it was never supposed to send.
+  session_state_update: (session: RoomSessionBroadcast) => void;
+  mirror_state: (payload: MirrorStatePayload) => void;
+  host_command: (payload: HostCommandPayload) => void;
+  anomaly_triggered: (p: {
+    faultType: string;
+    intensity: number;
+    timestamp: number;
+    injectedBy: string;
+  }) => void;
+  anomaly_broadcast: (p: { faultType: string; timestamp: number }) => void;
+  telecommand_executed: (p: {
+    commandName: string;
+    parameters?: Record<string, unknown>;
+    timestamp: number;
+    executedBy: string;
+    role: MissionRole;
+  }) => void;
+  error: (payload: RoomErrorPayload) => void;
+}
+
+/** What a seat sends; the gateway stamps from/role/ts from the JWT. */
+export type HostCommandIntentShape = Omit<HostCommandPayload, 'from' | 'role' | 'ts'>;
+
+/** Events a seat emits TO the gateway, with their payloads. */
+export interface ClientToServerEventMap {
+  join_room: (p: { roomId: string; spacecraftId?: string; scenarioId?: string }) => void;
+  inject_anomaly: (p: { roomId: string; faultType: string; intensity?: number }) => void;
+  clear_faults: (p: { roomId: string }) => void;
+  telecommand_uplink: (p: {
+    roomId: string;
+    commandName: string;
+    parameters?: Record<string, unknown>;
+  }) => void;
+  host_state: (p: MirrorStatePayload) => void;
+  host_command: (p: HostCommandIntentShape) => void;
+  /** S1 M-3: explicit host-seat release (host toggles HOST PHYSICS off). */
+  host_release: (p: { roomId: string }) => void;
+}
+
+/**
+ * Compile-time proof that the NAME unions above still agree with the payload
+ * maps. A key added to one and not the other fails here rather than at a call
+ * site three files away — this is what keeps the legacy unions and the typed
+ * maps from drifting apart.
+ */
+type _NamesAgree =
+  Exclude<ServerToClientEvent, keyof ServerToClientEventMap> extends never
+    ? Exclude<keyof ServerToClientEventMap, ServerToClientEvent> extends never
+      ? true
+      : never
+    : never;
+type _ClientNamesAgree =
+  Exclude<ClientToServerEvent, keyof ClientToServerEventMap> extends never
+    ? Exclude<keyof ClientToServerEventMap, ClientToServerEvent> extends never
+      ? true
+      : never
+    : never;
+export const ROOM_EVENT_NAMES_AGREE: [_NamesAgree, _ClientNamesAgree] = [true, true];

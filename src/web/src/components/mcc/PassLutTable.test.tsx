@@ -498,3 +498,47 @@ describe('PassLutTable — end to end with computePasses()', () => {
     expect(aosInDomOrder).toEqual([...passes.map((p) => p.aosMs)].sort((a, b) => a - b));
   });
 });
+
+describe('PassLutTable — W59: a non-finite peak elevation never prints "NaN"', () => {
+  // `passRowToLutRows` filters rows on finite aos/los but NOT on the peak
+  // elevation, and every sibling formatter (aosUtc, durationLabel, aosTPlus)
+  // coerces a non-finite input to a dash. `peakElevationDeg.toFixed(1)` was the
+  // one left unguarded, so a row carrying a non-finite peak printed the literal
+  // string "NaN" in the MAX EL column — indistinguishable, to an operator, from
+  // a real reading. Verified red: reverting the guard yields "NaN°".
+  it('renders a dash for a NaN peak elevation', () => {
+    const bad = mkPass('goldstone', NOW + 35 * MIN, 120, Number.NaN);
+    render(<PassLutTable passes={[bad]} nowMs={NOW} />);
+    // Cells: [station, AOS UTC, dur, max-el, status] — no MET column here, so
+    // the elevation is the FOURTH cell (index 3), not the last.
+    const [, , , el] = cellsOf(rowAt(testIdOf(bad)));
+    expect(el).toBe('--°');
+    expect(el).not.toContain('NaN');
+  });
+
+  it('renders a dash for an infinite peak elevation too', () => {
+    const bad = mkPass('goldstone', NOW + 35 * MIN, 120, Number.POSITIVE_INFINITY);
+    render(<PassLutTable passes={[bad]} nowMs={NOW} />);
+    const [, , , el] = cellsOf(rowAt(testIdOf(bad)));
+    expect(el).toBe('--°');
+  });
+
+  it('leaves every finite elevation untouched (no regression to the normal path)', () => {
+    render(<PassLutTable passes={ALL_PASSES} nowMs={NOW} />);
+    // 72.5 -> "72.5", 5.02 -> "5.0", 90 -> "90.0": one decimal, always.
+    expect(cellsOf(rowAt(testIdOf(P_NOW)))[3]).toBe('72.5°');
+    expect(cellsOf(rowAt(testIdOf(P_F2)))[3]).toBe('5.0°');
+    expect(cellsOf(rowAt(testIdOf(P_F3)))[3]).toBe('90.0°');
+  });
+
+  it('sorts and ranks a row with a bad elevation normally — only the cell differs', () => {
+    // A DISTINCT station+AOS: reusing P_F4's would collide with its React key
+    // (`${stationId}-${aosMs}`) and duplicate the row rather than add one.
+    const bad = mkPass('svalbard-norway', NOW + 45 * MIN, 120, Number.NaN);
+    render(<PassLutTable passes={ALL_PASSES.concat(bad)} nowMs={NOW} />);
+    expect(renderedRowIds()).toHaveLength(ALL_PASSES.length + 1);
+    const row = rowAt(testIdOf(bad));
+    expect(row.getAttribute('data-status')).toBe('future');
+    expect(cellsOf(row)[0]).not.toBe(''); // station label still resolved
+  });
+});

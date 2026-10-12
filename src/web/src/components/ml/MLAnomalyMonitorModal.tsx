@@ -7,8 +7,65 @@ import { TelemetryRingBuffer } from '../../utils/telemetryRingBuffer';
 import { ErrorBoundary } from '../ErrorBoundary';
 import mlTrainedModelsMetadata from '../../data/mlTrainedModelsMetadata.json';
 import {
+  distinctEvaluationDates,
+  type MlEvaluationBlock,
+} from '../../../../models/ml/mlMetadataHonesty';
+import {
   BrainCircuit, CheckCircle2, Activity, Zap, Flame, X, BarChart3, SlidersHorizontal
 } from 'lucide-react';
+
+/**
+ * W59 (NAN-3): an inference result that does not exist must render as ABSENT.
+ *
+ * These three helpers exist because the three subsystem cards each rendered a
+ * CONFIDENT VERDICT for a detector that had not produced a reading. Measured, not
+ * assumed — on a state where no inference has run, all three cards printed:
+ *
+ *   badge      "NOMINAL"                          (green)
+ *   score      "0%"                               (emerald text)
+ *   bar        0%-wide, emerald-filled            (a drawn bar)
+ *   confidence ""%                                (literally the empty string + %)
+ *
+ * That state is REACHABLE and not a flash: `adcsResult`/`epsResult`/`thermalResult`
+ * initialise to `null`, and the 400 ms inference interval early-returns WITHOUT setting
+ * them whenever `state.solarArrays[0]` is absent —
+ *
+ *     const array1PowerW = s.solarArrays[0]?.powerWatts;
+ *     if (array1PowerW === undefined) return;
+ *
+ * That guard is correct and stays (feeding a fabricated 0 W into the EPS model would
+ * mis-detect); it is the RENDERER that was wrong. On that path an operator saw, for the
+ * whole time the panel was open, the most reassuring possible reading — three green
+ * "NOMINAL" verdicts, zero anomalies, zero confidence — for subsystems that had not been
+ * evaluated at all. An absent measurement drawn as a perfect score is precisely the
+ * false-precision defect the AAR folder fixed on the debrief panel (W59/NAN-1/2), on the
+ * surface an operator reads DURING a run instead of after one.
+ *
+ * `NOMINAL` is a VERDICT, and there is no verdict without a result — so the badge, the
+ * score, the bar and the confidence are all suppressed rather than defaulted.
+ */
+const ABSENT_READING = '—';
+
+/** The verdict badge, or an explicit "not evaluated" when there is no result to judge. */
+const verdictFor = (r: MLInferenceResult | null): string => {
+  if (!r) return 'NOT EVALUATED';
+  return r.isAnomaly ? 'ANOMALY DETECTED' : 'NOMINAL';
+};
+
+/** The score, or the absent marker. Never a defaulted 0 — 0 is a real, low score. */
+const scoreTextFor = (r: MLInferenceResult | null): string =>
+  r ? `${(r.anomalyScore * 100).toFixed(1)}%` : ABSENT_READING;
+
+/**
+ * Bar fill as a CSS width. An absent result yields an EMPTY STRING, which means the fill
+ * element is not drawn at all — a 0%-wide emerald bar is still a drawn, "nominal" bar.
+ */
+const barWidthFor = (r: MLInferenceResult | null): string =>
+  r ? `${Math.min(100, r.anomalyScore * 100)}%` : '';
+
+/** Confidence, or the absent marker. The old `{r?.confidencePct}%` printed a bare "%". */
+const confidenceFor = (r: MLInferenceResult | null): string =>
+  r ? `${r.confidencePct}%` : ABSENT_READING;
 
 interface MLAnomalyMonitorModalProps {
   state: SatelliteState;
@@ -64,6 +121,46 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   const onnxOperatingPoints = Object.entries(modelCatalog)
     .map(([sub, meta]: [string, any]) => ({ sub, threshold: meta.threshold as number | undefined }))
     .filter(p => typeof p.threshold === 'number');
+
+  /**
+   * The evaluation dates the table below actually mixes.
+   *
+   * The caption over that table used to read `Computed {ADCS.evaluation.computedAt}`
+   * — ONE model's date, presented as the date for every row. That is false: in
+   * the shipped metadata POWER_EPS carries 2026-09-21 while ADCS, THERMAL and
+   * SENSOR_SOLAR carry 2026-09-05. An operator reading one date above four rows
+   * reasonably concludes they were evaluated together; they were not, and the
+   * row order gives no hint which one differs.
+   *
+   * `models/ml/mlMetadataHonesty.ts` declares this exact hazard and ships
+   * `distinctEvaluationDates` for it. This now USES that module rather than
+   * re-deriving the rule: two implementations of one honesty contract would drift,
+   * and only one of them was tested.
+   */
+  const evaluationDates = distinctEvaluationDates(
+    Object.fromEntries(
+      Object.entries(modelCatalog).map(([sub, meta]) => [
+        sub,
+        (meta as { evaluation?: MlEvaluationBlock })?.evaluation,
+      ]),
+    ),
+  ).map((d: string) => d.slice(0, 10));
+  /**
+   * Dedupe AGAIN at DAY granularity, which is the granularity this caption shows.
+   *
+   * `distinctEvaluationDates` compares full timestamps, so two evaluations on the
+   * same calendar day at different clock times count as two. Fine for the module's
+   * purpose; wrong for a caption that prints `YYYY-MM-DD`, because "2 different
+   * dates" beside two rows both reading `2026-09-05` is itself a false statement
+   * — the operator cannot see the difference being claimed.
+   *
+   * Caught by this component's own pin (`names the date SPREAD…`), which went red
+   * the moment the module replaced the local implementation: the module reported a
+   * longer list than the caption could justify.
+   */
+  const evaluationDays = [...new Set(evaluationDates)].sort();
+  /** One day if every model agrees; null when they do not (or none is dated). */
+  const sharedEvaluationDate = evaluationDays.length === 1 ? evaluationDays[0] : null;
   const isAboveThreshold = (r: MLInferenceResult | null): boolean =>
     !!r && (r.inferenceMode === 'z-score' ? r.anomalyScore >= anomalyThreshold : r.isAnomaly);
 
@@ -162,7 +259,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         setFederatedStatus(`Local training produced no update on ${windowRing.getCount()} real ring frames — keep the window running and retry`);
         return;
       }
-      setFederatedStatus(`Local weight delta computed on ${update.samples} real ring frames (privacy noise σ=${update.dpSigma}, not formal differential privacy) → sending to aggregator…`);
+      setFederatedStatus(`Local weight delta computed on ${update.samples} real ring frames (privacy noise σ=${update.noiseSigma}, not formal differential privacy) → sending to aggregator…`);
       const global = await federatedLearningService.sendUpdate(update);
       if (global) {
         // M3 (A12): the demo global model is seeded with priors and aggregated by the
@@ -173,7 +270,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         // Audit fix (H-7/H-8 honest no-op): no live aggregator attached (or server
         // unreachable / token unavailable) — keep the local delta locally and tell the
         // operator explicitly that nothing was uploaded.
-        setFederatedStatus(`No federated aggregator attached — local delta retained (${update.samples} samples, privacy noise σ=${update.dpSigma}, not formal differential privacy). Start the OrbitDeck aggregator service to upload.`);
+        setFederatedStatus(`No federated aggregator attached — local delta retained (${update.samples} samples, privacy noise σ=${update.noiseSigma}, not formal differential privacy). Start the OrbitDeck aggregator service to upload.`);
       }
     } catch (e) {
       if (e instanceof FederatedAuthError) {
@@ -343,7 +440,21 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                 <h2 className="text-sm font-bold text-slate-900">
                   NASA FLIGHT DATA TRAINED MACHINE LEARNING ANOMALY DETECTOR
                 </h2>
-                <span className={`border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold ${onnxLoaded > 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
+                {/* W59 (A11Y-3): this badge is a LIVE status, not decoration. It changes
+                    on its own, with no user action: "Starting ONNX engines…" →
+                    "ONNX IsolationForest (worker) — 4/4 engines live", or →
+                    "Z-Score Baseline (ONNX worker unavailable)". That last transition is
+                    the one that matters operationally — the same anomaly score means
+                    something different once the trained model is gone and a window
+                    heuristic is answering — and it happens on a worker timeout, silently.
+                    Without a status region a screen-reader user is never told, which is
+                    exactly how the co-pilot's equivalent badge already behaves (see
+                    AICoPilotModal.tsx: "an operator-visible claim, so it is a status
+                    region and screen readers hear it change"). */}
+                <span
+                  role="status"
+                  className={`border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold ${onnxLoaded > 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}
+                >
                   {engineBadge}
                 </span>
               </div>
@@ -355,6 +466,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
 
           <button
             onClick={onClose}
+            aria-label="Close NASA ML anomaly monitor"
             className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
           >
             <X className="w-5 h-5" />
@@ -437,29 +549,37 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   <span>ADCS Attitude Model</span>
                 </span>
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                  adcsResult?.isAnomaly ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  !adcsResult
+                    ? 'bg-slate-100 text-slate-500 border border-slate-300'
+                    : adcsResult.isAnomaly
+                    ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                 }`}>
-                  {adcsResult?.isAnomaly ? 'ANOMALY DETECTED' : 'NOMINAL'}
+                  {verdictFor(adcsResult)}
                 </span>
               </div>
 
               <div className="space-y-1 text-[11px] text-slate-600">
                 <div className="flex justify-between">
                   <span>Anomaly Score:</span>
-                  <strong className={isAboveThreshold(adcsResult) ? 'text-rose-600 font-bold' : 'text-emerald-700'}>
-                    {adcsResult ? (adcsResult.anomalyScore * 100).toFixed(1) : 0}%
+                  <strong className={!adcsResult ? 'text-slate-500' : isAboveThreshold(adcsResult) ? 'text-rose-600 font-bold' : 'text-emerald-700'}>
+                    {scoreTextFor(adcsResult)}
                   </strong>
                 </div>
                 <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      adcsResult && adcsResult.isAnomaly ? 'bg-rose-500' : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.min(100, (adcsResult ? adcsResult.anomalyScore : 0) * 100)}%` }}
-                  />
+                  {/* W59 (NAN-3): the fill is only rendered for a REAL result — see
+                      `barWidthFor`. An absent reading leaves the track empty. */}
+                  {adcsResult && (
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        adcsResult.isAnomaly ? 'bg-rose-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: barWidthFor(adcsResult) }}
+                    />
+                  )}
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{adcsResult?.confidencePct}%</strong> ({baselineLabelFor('ADCS')})
+                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{confidenceFor(adcsResult)}</strong> ({baselineLabelFor('ADCS')})
                 </div>
               </div>
             </div>
@@ -476,29 +596,36 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   <span>EPS Power Model</span>
                 </span>
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                  epsResult?.isAnomaly ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  !epsResult
+                    ? 'bg-slate-100 text-slate-500 border border-slate-300'
+                    : epsResult.isAnomaly
+                    ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                 }`}>
-                  {epsResult?.isAnomaly ? 'ANOMALY DETECTED' : 'NOMINAL'}
+                  {verdictFor(epsResult)}
                 </span>
               </div>
 
               <div className="space-y-1 text-[11px] text-slate-600">
                 <div className="flex justify-between">
                   <span>Anomaly Score:</span>
-                  <strong className={isAboveThreshold(epsResult) ? 'text-rose-600 font-bold' : 'text-emerald-700'}>
-                    {epsResult ? (epsResult.anomalyScore * 100).toFixed(1) : 0}%
+                  <strong className={!epsResult ? 'text-slate-500' : isAboveThreshold(epsResult) ? 'text-rose-600 font-bold' : 'text-emerald-700'}>
+                    {scoreTextFor(epsResult)}
                   </strong>
                 </div>
                 <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      epsResult && epsResult.isAnomaly ? 'bg-rose-500' : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.min(100, (epsResult ? epsResult.anomalyScore : 0) * 100)}%` }}
-                  />
+                  {/* W59 (NAN-3): see `barWidthFor` — no fill is drawn without a result. */}
+                  {epsResult && (
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        epsResult.isAnomaly ? 'bg-rose-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: barWidthFor(epsResult) }}
+                    />
+                  )}
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{epsResult?.confidencePct}%</strong> ({baselineLabelFor('POWER_EPS')})
+                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{confidenceFor(epsResult)}</strong> ({baselineLabelFor('POWER_EPS')})
                 </div>
               </div>
             </div>
@@ -515,29 +642,36 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   <span>Thermal Control Model</span>
                 </span>
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                  thermalResult?.isAnomaly ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  !thermalResult
+                    ? 'bg-slate-100 text-slate-500 border border-slate-300'
+                    : thermalResult.isAnomaly
+                    ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                 }`}>
-                  {thermalResult?.isAnomaly ? 'ANOMALY DETECTED' : 'NOMINAL'}
+                  {verdictFor(thermalResult)}
                 </span>
               </div>
 
               <div className="space-y-1 text-[11px] text-slate-600">
                 <div className="flex justify-between">
                   <span>Anomaly Score:</span>
-                  <strong className={isAboveThreshold(thermalResult) ? 'text-rose-600 font-bold' : 'text-emerald-700'}>
-                    {thermalResult ? (thermalResult.anomalyScore * 100).toFixed(1) : 0}%
+                  <strong className={!thermalResult ? 'text-slate-500' : isAboveThreshold(thermalResult) ? 'text-rose-600 font-bold' : 'text-emerald-700'}>
+                    {scoreTextFor(thermalResult)}
                   </strong>
                 </div>
                 <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      thermalResult && thermalResult.isAnomaly ? 'bg-rose-500' : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.min(100, (thermalResult ? thermalResult.anomalyScore : 0) * 100)}%` }}
-                  />
+                  {/* W59 (NAN-3): see `barWidthFor` — no fill is drawn without a result. */}
+                  {thermalResult && (
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        thermalResult.isAnomaly ? 'bg-rose-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: barWidthFor(thermalResult) }}
+                    />
+                  )}
                 </div>
                 <div className="text-[10px] text-slate-400 pt-1">
-                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{thermalResult?.confidencePct}%</strong> ({baselineLabelFor('THERMAL')})
+                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-slate-800">{confidenceFor(thermalResult)}</strong> ({baselineLabelFor('THERMAL')})
                 </div>
               </div>
             </div>
@@ -606,7 +740,13 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
             </div>
           </div>
 
-          {/* 4.3 Federated Learning — GDPR, privacy noise (σ=1e-4, not formal differential privacy), weightDelta not raw telemetry */}
+          {/* 4.3 Federated Learning — weightDelta only (never raw telemetry), L2-clipped
+            and noised client-side. W59/ISS-06: this comment previously opened with
+            "GDPR," which is a compliance claim the code does not support and which
+            contradicted the honesty label rendered directly below this block. The
+            noise is a fixed-magnitude heuristic, not a DP mechanism — there is no
+            sensitivity bound and no (ε, δ) budget — and operators are identifiable
+            in round accounting. Non-private, and now labelled as such here too. */}
           <div className="p-4 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-bold text-indigo-900 flex items-center space-x-1.5">
@@ -718,7 +858,16 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
               <span>Subsystem-Level Operating Points — NASA Telemanom Labeled Test Split</span>
             </span>
             <p className="text-[10px] text-slate-500">
-              Computed {String(modelCatalog.ADCS?.evaluation?.computedAt ?? '—').slice(0, 10)} against the test split with the labeled-anomaly
+              {sharedEvaluationDate ? (
+                <>Computed {sharedEvaluationDate} against the test split with the labeled-anomaly</>
+              ) : (
+                /* The models were NOT all evaluated on one date, so no single
+                   "computed <date>" is true. Name the spread and say the rows
+                   differ, rather than printing one model's date above all four. */
+                <>Computed on {evaluationDays.length > 1
+                  ? `${evaluationDays.length} different dates (${evaluationDays.join(', ')}) — each row's date is its own`
+                  : 'no recorded date'} against the test split with the labeled-anomaly</>
+              )}{' '}
               ground truth ({String(modelCatalog.ADCS?.evaluation?.dataset ?? 'NASA Telemanom test split')}). The operating threshold is a
               train-time percentile of the model's own train scores — the monitor's threshold slider cannot move it (by design).
             </p>

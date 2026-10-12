@@ -5,7 +5,7 @@ import {
   footprintConeRadiusUnits,
   latLonToSceneVec3,
   DEFAULT_CONE_ALTITUDE_KM,
-} from '../../src/components/3d/GroundStationCones';
+} from '../../src/components/3d/groundStationConeGeometry';
 import { GROUND_STATIONS } from '../../src/data/groundStations';
 import { EARTH_RADIUS_KM, SCENE_EARTH_RADIUS } from '../../src/components/3d/tuning';
 

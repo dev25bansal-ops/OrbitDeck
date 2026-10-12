@@ -49,8 +49,8 @@ describe('ML: the shipped metadata file was actually read', () => {
 describe('ML: full metric set, no cherry-picked headline', () => {
   // The core pitch-integrity assertion. The shipped ADCS model has event recall
   // 0.647 but point precision 0.0249 (398 TP vs 15,579 FP). A surface that shows
-  // only recall presents a detector that fires on ~16 of 17 healthy samples as
-  // a 65%-accurate instrument.
+  // only recall presents a detector that false-fires on ≈ 15% of healthy samples
+  // (15,579 of 104,193 — about 1 in 6–7) as a 65%-accurate instrument.
   it('ADCS surfaces the false-positive counterweight alongside its recall', () => {
     const summary = summarizeMetrics(subsystems.ADCS?.evaluation);
     const recall = summary.find((m) => m.label === 'Event-level recall');
@@ -85,6 +85,23 @@ describe('ML: full metric set, no cherry-picked headline', () => {
   it('an absent evaluation yields an empty summary rather than a fabricated zero', () => {
     expect(summarizeMetrics(undefined)).toEqual([]);
   });
+
+  it('does not produce NaN or Infinity when labeledEvents is zero', () => {
+    const zeroLabeled: MlEvaluationBlock = {
+      eventLevel: {
+        labeledEvents: 0,
+        labeledEventsDetected: 0,
+        recall: 0,
+        precision: 0,
+      },
+    };
+    const summary = summarizeMetrics(zeroLabeled);
+    for (const m of summary) {
+      expect(Number.isFinite(m.value), `metric ${m.label} has non-finite value ${m.value}`).toBe(true);
+    }
+    const detectedMetric = summary.find((m) => m.label === 'Labeled events detected');
+    expect(detectedMetric, 'zero labeled events must not yield a 0/0 ratio').toBeUndefined();
+  });
 });
 
 describe('ML: freshness gate refuses to present stale metadata as current', () => {
@@ -94,8 +111,12 @@ describe('ML: freshness gate refuses to present stale metadata as current', () =
     for (const d of dates) expect(Number.isFinite(Date.parse(d))).toBe(true);
   });
 
-  // The concrete inconsistency in the shipped file: POWER_EPS was evaluated on
-  // 2026-09-21 while the other three carry 2026-09-05.
+  // The concrete inconsistency in the shipped file: the four models carry FOUR
+  // distinct evaluation timestamps across three calendar days — ADCS
+  // 2026-09-05T07:51:32Z, SENSOR_SOLAR 2026-09-05T07:56:29Z, POWER_EPS
+  // 2026-09-21T11:55:44Z, and THERMAL 2026-10-08T08:28:23Z (a later retrain).
+  // Two of them share a calendar day but not a timestamp, so "same day" would
+  // still be a false caption.
   it('detects that the models were NOT all evaluated at the same time', () => {
     const dates = distinctEvaluationDates(evaluations);
     expect(dates.length, 'expected a multi-date evaluation spread').toBeGreaterThan(1);

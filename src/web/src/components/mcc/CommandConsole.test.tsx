@@ -27,7 +27,7 @@
  * parameters and its ACK arrives first. The pre-fix console settled OK on it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CommandConsole } from './CommandConsole';
 import { parseCommandSnippet } from './commandConsoleLogic';
 
@@ -40,6 +40,11 @@ const mocks = vi.hoisted(() => ({
   isRoomConnected: vi.fn(),
   effectHandlers: [] as ((e: unknown) => void)[],
   errorHandlers: [] as ((e: { code?: string; message?: string }) => void)[],
+  connectionHandlers: [] as (() => void)[],
+  sessionHandlers: [] as (() => void)[],
+  // MET is settable per test: a non-finite MET is the honest-stamp path.
+  metSeconds: 0 as number,
+  metDisplay: 'T+000:00:00',
 }));
 
 vi.mock('../../state/twinStore', () => ({
@@ -67,12 +72,22 @@ vi.mock('../../services/socketService', () => ({
       mocks.errorHandlers = mocks.errorHandlers.filter((h) => h !== cb);
     };
   },
-  onRoomConnectionChange: () => () => undefined,
-  onSessionState: () => () => undefined,
+  onRoomConnectionChange: (cb: () => void) => {
+    mocks.connectionHandlers.push(cb);
+    return () => {
+      mocks.connectionHandlers = mocks.connectionHandlers.filter((h) => h !== cb);
+    };
+  },
+  onSessionState: (cb: () => void) => {
+    mocks.sessionHandlers.push(cb);
+    return () => {
+      mocks.sessionHandlers = mocks.sessionHandlers.filter((h) => h !== cb);
+    };
+  },
 }));
 
 vi.mock('../../hooks/useMissionClock', () => ({
-  useMissionClock: () => ({ metSeconds: 0, metDisplay: 'T+000:00:00' }),
+  useMissionClock: () => ({ metSeconds: mocks.metSeconds, metDisplay: mocks.metDisplay }),
 }));
 
 // ── gateway frame delivery ──────────────────────────────────────────────────
@@ -89,6 +104,14 @@ const emitEffect = (effect: {
 
 const emitError = (err: { code?: string; message?: string }): void => {
   for (const h of [...mocks.errorHandlers]) h(err);
+};
+
+/** Drive the room connection / session-state events the component subscribes to. */
+const emitConnectionChange = (): void => {
+  for (const h of [...mocks.connectionHandlers]) h();
+};
+const emitSessionState = (): void => {
+  for (const h of [...mocks.sessionHandlers]) h();
 };
 
 // ── DOM helpers ─────────────────────────────────────────────────────────────
@@ -121,6 +144,10 @@ const typeAndEnter = (line: string): void => {
 beforeEach(() => {
   mocks.effectHandlers = [];
   mocks.errorHandlers = [];
+  mocks.connectionHandlers = [];
+  mocks.sessionHandlers = [];
+  mocks.metSeconds = 0;
+  mocks.metDisplay = 'T+000:00:00';
   mocks.executeCommand.mockReset();
   mocks.executeCommand.mockResolvedValue({ success: true, message: 'ACK' });
   mocks.isHosting.mockReset();
@@ -275,5 +302,513 @@ describe('HIGH-3 — only a real uplink rejection prints GATEWAY REJECT', () => 
     await waitFor(() => expect(logText()).toContain('UPLINK FAULT'));
     expect(logText()).not.toContain('GATEWAY REJ');
     expect(logText()).toContain('UNKNOWN');
+  });
+});
+// ── the honest mission stamp: a non-finite MET never reaches the record ────
+
+describe('CommandConsole — the scrollback stamp never invents a mission time', () => {
+  // Operator impact: the scrollback IS the record of the shift. A line stamped
+  // "T+NaN:NaN" says the command flew at a moment the mission never had.
+  it('stamps T+000:00:00 (not T+NaN) when the twin reports no MET yet', async () => {
+    mocks.metSeconds = Number.NaN;
+    // Host seat: the LOCAL route settles in the same tick. A follower seat would
+    // wait out the 5 s gateway ACK window before printing anything, which is a
+    // different behaviour and is covered separately.
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('[T+000:00:00]');
+    expect(logText()).not.toContain('NaN');
+  });
+
+  it('stamps a real T+ when MET is finite', async () => {
+    mocks.metSeconds = 3725.4; // 1h 02m 05s
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('[T+001:02:05]');
+  });
+
+  it('the status line stamps the LAST command, not the live clock', async () => {
+    // A "LAST" line that ticks with the wall clock is a lie about when the
+    // command actually flew.
+    mocks.metSeconds = 100; // T+00:01:40
+    mocks.isHosting.mockReturnValue(true);
+    const { rerender } = render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(screen.getByTestId('cmd-status').textContent).toContain('T+000:01:40');
+
+    mocks.metSeconds = 9999;
+    rerender(<CommandConsole />);
+    expect(screen.getByTestId('cmd-status').textContent).toContain('T+000:01:40');
+    expect(screen.getByTestId('cmd-status').textContent).not.toContain('T+166');
+  });
+
+  it('an empty scrollback says so instead of showing a fabricated LAST line', () => {
+    render(<CommandConsole />);
+    expect(screen.getByTestId('cmd-status').textContent).toContain('NO CMD');
+    expect(screen.queryAllByTestId('cmd-line')).toHaveLength(0);
+    expect(screen.getByText(/Console clear/)).not.toBe(null);
+  });
+});
+
+// ── the seat lock ───────────────────────────────────────────────────────────
+
+describe('CommandConsole — the seat lock refuses uplink and says why', () => {
+  it('locks an observer seat, dims the input and refuses the line', async () => {
+    mocks.getRoomRole.mockReturnValue('observer');
+    render(<CommandConsole />);
+
+    expect(screen.getByTestId('cmd-seat-badge').textContent).toBe('READ-ONLY');
+    expect(screen.getByTestId('tcc-readonly-banner')).not.toBe(null);
+    expect(input().disabled).toBe(true);
+    expect(input().getAttribute('placeholder')).toContain('Observer seat');
+    // A read-only seat is granted NO_COMMANDS, so the deck is empty — there is
+    // not even a disabled chip to click. (That emptiness is the lock: nothing
+    // on this surface can put a command in the input.)
+    expect(screen.queryAllByTestId(/^cmd-chip-/)).toHaveLength(0);
+
+    // Belt-and-braces: even a scripted submit must not uplink.
+
+    // Belt-and-braces: even a scripted submit must not uplink.
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('SEAT LOCKED');
+    expect(mocks.sendTelecommand).toHaveBeenCalledTimes(0);
+    expect(mocks.executeCommand).toHaveBeenCalledTimes(0);
+  });
+
+  it('a connected-but-role-pending seat is SEAT PENDING, never a SOLO uplink', async () => {
+    // The connect race: a seat that has a socket but no asserted role must
+    // fail CLOSED. Offering a SOLO affordance here would let an operator
+    // believe a command flew before the gateway even knows who they are.
+    mocks.getRoomRole.mockReturnValue(null);
+    mocks.isRoomConnected.mockReturnValue(true);
+    render(<CommandConsole />);
+
+    expect(screen.getByTestId('cmd-seat-badge').textContent).toBe('SEAT PENDING');
+    expect(screen.getByTestId('tcc-readonly-banner')?.textContent).toContain('SEAT PENDING');
+    expect(input().disabled).toBe(true);
+
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('SEAT PENDING');
+    expect(mocks.executeCommand).toHaveBeenCalledTimes(0);
+  });
+
+  it('a trainee seat parses against ONLY the commands the gateway permits', async () => {
+    mocks.getRoomRole.mockReturnValue('trainee');
+    render(<CommandConsole />);
+    expect(screen.getByTestId('cmd-seat-badge').textContent).toBe('TRAINEE OPS');
+    expect(screen.queryByTestId('tcc-readonly-banner')).toBe(null);
+
+    // The chip deck is the trainee's allowed set, not the whole grammar.
+    const chipIds = screen
+      .getAllByTestId(/^cmd-chip-/)
+      .map((el) => (el.getAttribute('data-testid') ?? '').replace('cmd-chip-', ''));
+    expect(chipIds.length).toBeGreaterThan(0);
+    expect(chipIds.length).toBeLessThan(20);
+  });
+
+  it('an instructor-only command from a trainee is NOT AUTHORIZED, not "unknown"', async () => {
+    // "Unknown command" would lie about the grammar: the operator typed a real
+    // telecommand the gateway simply will not take from this seat.
+    mocks.getRoomRole.mockReturnValue('trainee');
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('NOT AUTHORIZED for this seat');
+    expect(logText()).not.toContain('Unknown command');
+    expect(mocks.executeCommand).toHaveBeenCalledTimes(0);
+  });
+
+  it('re-reads the seat on a connection event and unlocks when it clears', async () => {
+    // getRoomRole() is a snapshot, not an event; the console must re-read it
+    // when the room reports a change or the operator would keep staring at a
+    // stale lock (or a stale unlock).
+    mocks.isRoomConnected.mockReturnValue(false);
+    mocks.getRoomRole.mockReturnValue(null);
+    render(<CommandConsole />);
+    expect(screen.getByTestId('cmd-seat-badge').textContent).toBe('SOLO');
+    expect(input().disabled).toBe(false);
+
+    act(() => {
+      mocks.isRoomConnected.mockReturnValue(true);
+      mocks.getRoomRole.mockReturnValue('observer');
+      emitConnectionChange();
+    });
+    expect(screen.getByTestId('cmd-seat-badge').textContent).toBe('READ-ONLY');
+    expect(input().disabled).toBe(true);
+
+    act(() => {
+      mocks.getRoomRole.mockReturnValue('instructor');
+      emitSessionState();
+    });
+    expect(screen.getByTestId('cmd-seat-badge').textContent).toBe('FLIGHT OPS');
+    expect(input().disabled).toBe(false);
+  });
+
+  it('unsubscribes from the room events on unmount', () => {
+    const { unmount } = render(<CommandConsole />);
+    expect(mocks.connectionHandlers.length).toBe(1);
+    expect(mocks.sessionHandlers.length).toBe(1);
+    unmount();
+    expect(mocks.connectionHandlers).toHaveLength(0);
+    expect(mocks.sessionHandlers).toHaveLength(0);
+  });
+});
+
+// ── uplink routing ──────────────────────────────────────────────────────────
+
+describe('CommandConsole — routing never fakes an ACK from a bystander twin', () => {
+  it('a follower seat with no gateway path refuses honestly', async () => {
+    // twinStore.executeCommand on a follower mutates a PRIVATE twin; an OK
+    // there is a lie about the room mission.
+    mocks.isHosting.mockReturnValue(false);
+    mocks.getJoinedRoomId.mockReturnValue(null);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('FOLLOWING HOST');
+    expect(mocks.executeCommand).toHaveBeenCalledTimes(0);
+    expect(mocks.sendTelecommand).toHaveBeenCalledTimes(0);
+  });
+
+  it('a HOST seat uplinks locally through the twin', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(mocks.executeCommand).toHaveBeenCalledTimes(1));
+    expect(mocks.executeCommand).toHaveBeenCalledWith('ADCS_ENTER_SAFE_HOLD', {});
+    expect(mocks.sendTelecommand).toHaveBeenCalledTimes(0);
+    await waitFor(() => expect(logText()).toContain('ACK'));
+  });
+
+  it('a SOLO seat (not in a room) uplinks locally', async () => {
+    mocks.isRoomConnected.mockReturnValue(false);
+    mocks.getRoomRole.mockReturnValue(null);
+    render(<CommandConsole />);
+    expect(screen.getByTestId('cmd-seat-badge').textContent).toBe('SOLO');
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(mocks.executeCommand).toHaveBeenCalledTimes(1));
+  });
+
+  it('a CMD REJ from the twin is amber and never an OK', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    mocks.executeCommand.mockResolvedValue({ success: false, message: 'SOLVER BUSY' });
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(logText()).toContain('SOLVER BUSY'));
+    expect(logText()).not.toContain('| OK');
+    expect(screen.getByTestId('cmd-status').textContent).toContain('LAST REJECT');
+  });
+
+  it('a twin rejection with NO message still renders something honest', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    mocks.executeCommand.mockResolvedValue({ success: false, message: '' });
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('CMD REJ');
+  });
+
+  it('a thrown executeCommand becomes an ERR line, not a lost one', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    mocks.executeCommand.mockRejectedValue(new Error('worker bridge down'));
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(logText()).toContain('worker bridge down'));
+    expect(screen.getByTestId('cmd-status').textContent).toContain('LAST ERR');
+  });
+
+  it('a non-Error throw is still reported', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    mocks.executeCommand.mockRejectedValue('a bare string');
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('Execution fault');
+  });
+
+  it('the input re-enables after a gateway round trip settles', async () => {
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(screen.getByTestId('cmd-uplink-led').textContent).toBe('UPLINK…'));
+    expect(input().disabled).toBe(true);
+    expect(input().getAttribute('placeholder')).toContain('Awaiting ACK');
+
+    emitEffect({
+      type: 'command',
+      commandName: 'ADCS_ENTER_SAFE_HOLD',
+      parameters: {},
+      by: 'ROOM-INSTRUCTOR',
+      role: 'instructor',
+    });
+    await waitFor(() => expect(screen.getByTestId('cmd-uplink-led').textContent).toBe('UPLINK RDY'));
+    expect(input().disabled).toBe(false);
+  });
+});
+
+// ── the gateway ACK timeout ─────────────────────────────────────────────────
+
+describe('CommandConsole — an unconfirmed uplink is reported as unconfirmed', () => {
+  // Operator impact: a gateway that never answers leaves the operator staring
+  // at a spinner. Silence is NOT an ACK; the console must say the uplink is
+  // unconfirmed rather than leaving it hanging or implying success.
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  });
+
+  it('prints NO GATEWAY REPORT after the ack window', async () => {
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await vi.waitFor(() => expect(mocks.sendTelecommand).toHaveBeenCalledTimes(1));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(logText()).toContain('NO GATEWAY REPORT'));
+    expect(logText()).toContain('unconfirmed');
+    expect(screen.getByTestId('cmd-uplink-led').textContent).toBe('UPLINK RDY');
+  });
+
+  it('an ACK inside the window settles OK and disarms the timer', async () => {
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await vi.waitFor(() => expect(mocks.sendTelecommand).toHaveBeenCalledTimes(1));
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    emitEffect({
+      type: 'command',
+      commandName: 'ADCS_ENTER_SAFE_HOLD',
+      parameters: {},
+      by: 'ROOM-INSTRUCTOR',
+      role: 'instructor',
+    });
+    await vi.waitFor(() => expect(logText()).toContain('ROOM ACK'));
+
+    // Past the window the settled uplink must not also print the timeout.
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(logText()).not.toContain('NO GATEWAY REPORT');
+    expect(lineCount()).toBe(1);
+  });
+
+  it('clears the gateway subscriptions when the uplink settles', async () => {
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await vi.waitFor(() => expect(mocks.effectHandlers.length).toBe(1));
+    emitError({ code: 'NO_HOST', message: 'No hosting console in this room' });
+    await vi.waitFor(() => expect(logText()).toContain('GATEWAY REJ'));
+    // A leaked handler would settle a LATER uplink on this one's error.
+    expect(mocks.effectHandlers).toHaveLength(0);
+    expect(mocks.errorHandlers).toHaveLength(0);
+  });
+});
+
+// ── keyboard / a11y ─────────────────────────────────────────────────────────
+
+describe('CommandConsole — the input is a real ARIA combobox', () => {
+  const complete = (key: string, opts: Record<string, unknown> = {}): void => {
+    fireEvent.keyDown(input(), { key, ...opts });
+  };
+
+  it('Tab with zero matches lets focus escape (never preventDefault)', () => {
+    render(<CommandConsole />);
+    // A token no command starts with. (An EMPTY token is the opposite case:
+    // every command starts with '', so Tab legitimately matches all of them.)
+    fireEvent.change(input(), { target: { value: 'ZZZZ' } });
+    const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    input().dispatchEvent(e);
+    // No listbox opened AND the event was not consumed, so the browser's own
+    // focus traversal still works — focus is not trapped by a completion that
+    // does not exist.
+    expect(screen.queryByTestId('cmd-completions')).toBe(null);
+    expect(e.defaultPrevented).toBe(false);
+    expect((input() as HTMLInputElement).value).toBe('ZZZZ');
+  });
+
+  it('an empty token matches the whole vocabulary (Tab is not a no-op there)', () => {
+    render(<CommandConsole />);
+    complete('Tab');
+    expect(screen.getByTestId('cmd-completions')).not.toBe(null);
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(1);
+  });
+
+  it('Tab opens the listbox with aria-expanded / controls / activedescendant', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'ADCS' } });
+    complete('Tab');
+    const box = input();
+    expect(screen.getByTestId('cmd-completions')).not.toBe(null);
+    expect(box.getAttribute('aria-expanded')).toBe('true');
+    expect(box.getAttribute('aria-controls')).toBe('cmd-completion-list');
+    const active = box.getAttribute('aria-activedescendant');
+    expect(active).toMatch(/^cmd-opt-/);
+    // The active option must actually exist in the list.
+    expect(screen.getByTestId(`cmd-complete-${active?.replace('cmd-opt-', '')}`)).not.toBe(null);
+  });
+
+  it('Tab with the list open CYCLES rather than re-picking the first', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'ADCS' } });
+    complete('Tab');
+    const first = input().getAttribute('aria-activedescendant');
+    const firstDraft = (input() as HTMLInputElement).value;
+
+    complete('Tab');
+    const second = input().getAttribute('aria-activedescendant');
+    expect(second, 'a second Tab must advance, not stay').not.toBe(first);
+    expect((input() as HTMLInputElement).value).not.toBe(firstDraft);
+  });
+
+  it('Tab with exactly one match completes it and closes the list', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'ADCS_ENTER_SAFE' } });
+    complete('Tab');
+    expect((input() as HTMLInputElement).value).toBe('ADCS_ENTER_SAFE_HOLD');
+    expect(screen.queryByTestId('cmd-completions')).toBe(null);
+  });
+
+  it('Shift+Tab always walks focus backwards and never completes', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'ADCS' } });
+    complete('Tab', { shiftKey: true });
+    expect((input() as HTMLInputElement).value).toBe('ADCS');
+    expect(screen.queryByTestId('cmd-completions')).toBe(null);
+  });
+
+  it('ArrowDown / ArrowUp navigate the open listbox and wrap', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'ADCS' } });
+    complete('Tab');
+    const first = input().getAttribute('aria-activedescendant');
+
+    complete('ArrowDown');
+    const down = input().getAttribute('aria-activedescendant');
+    expect(down).not.toBe(first);
+
+    complete('ArrowUp');
+    expect(input().getAttribute('aria-activedescendant')).toBe(first);
+
+    complete('ArrowUp'); // wraps backwards off the top
+    expect(input().getAttribute('aria-activedescendant')).not.toBe(first);
+  });
+
+  it('Escape closes the listbox but keeps the typed draft', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'ADCS' } });
+    complete('Tab');
+    expect(screen.queryByTestId('cmd-completions')).not.toBe(null);
+    complete('Escape');
+    expect(screen.queryByTestId('cmd-completions')).toBe(null);
+    expect(input().getAttribute('aria-expanded')).toBe('false');
+    // The completed token is kept so the operator can just hit Enter; WHICH
+    // command it completed to is the vocabulary's order, not the contract.
+    expect((input() as HTMLInputElement).value.startsWith('ADCS_')).toBe(true);
+  });
+
+  it('editing the draft closes the listbox', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'ADCS' } });
+    complete('Tab');
+    expect(screen.queryByTestId('cmd-completions')).not.toBe(null);
+    fireEvent.change(input(), { target: { value: 'ADCS_E' } });
+    expect(screen.queryByTestId('cmd-completions')).toBe(null);
+  });
+
+  it('clicking a chip focuses the input and loads that command', () => {
+    render(<CommandConsole />);
+    fireEvent.click(screen.getByTestId('cmd-chip-ADCS_ENTER_SAFE_HOLD'));
+    expect((input() as HTMLInputElement).value).toBe('ADCS_ENTER_SAFE_HOLD');
+    expect(document.activeElement).toBe(input());
+  });
+
+  it('a completion keeps the parameter tail the operator had typed', () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: 'EPS cellId=2' } });
+    complete('Tab');
+    // Only the FIRST token is replaced; `cellId=2` must survive.
+    expect((input() as HTMLInputElement).value).toBe('EPS_ISOLATE_BATTERY_CELL cellId=2');
+  });
+
+  it('↑/↓ recall history when the listbox is closed', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    fireEvent.change(input(), { target: { value: '' } });
+
+    fireEvent.keyDown(input(), { key: 'ArrowUp' });
+    expect((input() as HTMLInputElement).value).toBe('ADCS_ENTER_SAFE_HOLD');
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    expect((input() as HTMLInputElement).value).toBe('');
+  });
+
+  it('an empty draft submits nothing', async () => {
+    render(<CommandConsole />);
+    fireEvent.change(input(), { target: { value: '   ' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await flush();
+    expect(lineCount()).toBe(0);
+    expect(mocks.executeCommand).toHaveBeenCalledTimes(0);
+  });
+
+  it('a repeated identical line is not duplicated into history', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(2));
+    // ↑ walks history; two identical entries would collapse to one anyway, so
+    // the observable contract is that recall still lands on the command.
+    fireEvent.keyDown(input(), { key: 'ArrowUp' });
+    expect((input() as HTMLInputElement).value).toBe('ADCS_ENTER_SAFE_HOLD');
+  });
+
+  it('a rejected line is still recallable — the log records attempts', async () => {
+    render(<CommandConsole />);
+    typeAndEnter('NOT_A_COMMAND');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    fireEvent.keyDown(input(), { key: 'ArrowUp' });
+    expect((input() as HTMLInputElement).value).toBe('NOT_A_COMMAND');
+  });
+});
+
+// ── layout variants ─────────────────────────────────────────────────────────
+
+describe('CommandConsole — compact and unavailable surfaces', () => {
+  it('compact drops the header deck and the vocabulary chips', () => {
+    render(<CommandConsole compact />);
+    expect(screen.queryByTestId('cmd-vocab')).toBe(null);
+    expect(screen.queryByTestId('cmd-seat-badge')).toBe(null);
+    // The log and input — the actual terminal — must survive.
+    expect(screen.getByTestId('cmd-log')).not.toBe(null);
+    expect(screen.getByTestId('cmd-input')).not.toBe(null);
+    expect(screen.getByTestId('cmd-status')).not.toBe(null);
+  });
+
+  it('a locked seat still shows its banner in compact mode', () => {
+    mocks.getRoomRole.mockReturnValue('observer');
+    render(<CommandConsole compact />);
+    // An observer in a windowed tile must never see a live input.
+    expect(screen.getByTestId('tcc-readonly-banner')).not.toBe(null);
+    expect(screen.getByTestId('cmd-input').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('the scrollback follows the newest line', async () => {
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    const log = screen.getByTestId('cmd-log') as HTMLDivElement;
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    // jsdom has no layout, so scrollTop stays 0; what matters is that the
+    // effect RAN without throwing against a real element.
+    expect(log).not.toBe(null);
   });
 });

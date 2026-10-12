@@ -5,7 +5,6 @@ import type { FrameMode } from './OrbitalMotionRig';
 import { SPACECRAFT_MODELS } from '../../sim/spacecraftModels';
 import {
   EARTH_GROUP_POSITION,
-  EARTH_RADIUS_KM,
   ORBIT_TIME_COMPRESSION_DEFAULT,
   COLOR_RW2_HOUSING_AMBER,
   COLOR_SLATE_HOUSING,
@@ -13,6 +12,21 @@ import {
   COLOR_SOLAR_PANEL_EMISSIVE,
 } from './tuning';
 import type { ResolvedQuality } from './qualityTiers';
+// W59: the per-model bus footprint, the orbit-phase quaternion, the
+// even-phase spread, the member-count clamp and the circular-period fallback
+// moved to a three-free sibling so they can be unit-tested (jsdom cannot drive
+// <OrbitalMotionRig>'s useFrame, and this file had none). See its header.
+import {
+  PROXY_CELLS_LIFT_Y,
+  PROXY_FACE_TILT,
+  PROXY_RADIATOR_HEIGHT_Y,
+  PROXY_WING_OFFSET_X,
+  busScaleFor,
+  circularOrbitPeriodMin,
+  evenPhaseOffsets,
+  fleetMemberCount,
+  orbitPhaseQuaternion,
+} from './constellationFleetMath';
 
 /**
  * 3D folder audit §4.1 — Fleet constellation view (ECI scene element).
@@ -28,7 +42,8 @@ import type { ResolvedQuality } from './qualityTiers';
  * Lighting contract ("sceneSunState-lit"): every proxy material is a shared
  * MeshStandardMaterial — a LIT material, so the proxies are illuminated by
  * the same sun directional light the environment drives from
- * `sceneSunState.dir` every frame (RealisticSpaceEnvironment.tsx:505-509).
+ * `sceneSunState.dir` every frame (RealisticSpaceEnvironment.tsx, the
+ * `sceneSunState.dir.copy(...)` write in its useFrame).
  * No proxy re-derives the sun vector; there is exactly one sun in the scene
  * and the proxies inherit it.
  *
@@ -59,14 +74,16 @@ import type { ResolvedQuality } from './qualityTiers';
  *  - NOTHING shared is ever disposed: module-level three objects attached
  *    via the `geometry`/`material` props are externally-owned from R3F's
  *    point of view (it only auto-disposes <primitive> children it built),
- *    same ownership pattern as GroundStationCones' shared disc
- *    (GroundStationCones.tsx:166-170) — unmount is therefore free: the
+ *    same ownership pattern as GroundStationCones' shared disc geometry
+ *    (the module-singleton `discGeometry` memo it hands to every mesh) —
+ *    unmount is therefore free: the
  *    rigs drop their groups and the shared geometry/material singletons
  *    stay warm for the next mount.
  *  - Tier 0 (safe / software rasteriser) renders nothing. All hooks run
  *    unconditionally so a pre-probe (quality=null) mount that later
  *    resolves to tier 0 cannot trip "fewer hooks than expected" — same
- *    CRASH FIX discipline documented in GroundStationCones.tsx:140-147.
+ *    CRASH FIX discipline documented in GroundStationCones (its
+ *    "CRASH FIX (audit)" note about the tier-0 return sitting above the hooks).
  *  - Lazy-mountable: default export (plus named) for `React.lazy`; the only
  *    imports are already resident in the viewer bundle (rig, tuning, three).
  *
@@ -90,8 +107,10 @@ import type { ResolvedQuality } from './qualityTiers';
 // ---------------------------------------------------------------------------
 
 /** Bus box authored at the DEFAULT class dims (1.4×1.3×1.8); per-model dims
- *  are applied by mesh scale (see busScaleFor below and SatelliteModel.tsx:484,
- *  which own the same three bus footprints). */
+ *  are applied by mesh scale (see `busScaleFor` and its
+ *  `PROXY_BUS_GEOMETRY_DIMS` in constellationFleetMath.ts, plus the matching
+ *  `boxGeometry args` ternary for the hero model in SatelliteModel.tsx —
+ *  all three share the same DEFAULT/ISTRAC/SAR footprints). */
 const PROXY_BUS_GEOMETRY = new THREE.BoxGeometry(1.4, 1.3, 1.8);
 
 /** Solar wing substrate (yoke panel backer), both wings share it. */
@@ -149,53 +168,13 @@ const PROXY_RADIATOR_MATERIAL = new THREE.MeshStandardMaterial({
 // SatelliteModel.tsx:484 — the registry busTypes the twin UI also keys on)
 // ---------------------------------------------------------------------------
 
-/** Wing-arm X offset (bus center → wing center) in bus-local units. */
-const PROXY_WING_OFFSET_X = 1.75;
-
-/** Cell face lift above the substrate top face (0.02 + z-fight margin). */
-const PROXY_CELLS_LIFT_Y = 0.025;
-
-/** Radiator height above bus centre (inside the bus-scale group). */
-const PROXY_RADIATOR_HEIGHT_Y = 0.68;
-
-/** Panel-face plane tilt: −90° about X maps the authored +Z normal to +Y
- *  (sun-facing when the body is attitude-level), matching the procedural
- *  model's panel convention (SatelliteModel.tsx:547/573). */
-const PROXY_FACE_TILT: [number, number, number] = [-Math.PI / 2, 0, 0];
-
-/**
- * Bus dims per registry busType → scale of PROXY_BUS_GEOMETRY. Kept in
- * registry order; unknown busTypes fall back to the default-class footprint.
- * Values mirror SatelliteModel.tsx:484 exactly (Pixxel cube 1.1²×1.9,
- * OptoSAR 1.7×1.4×2.3, default 1.4×1.3×1.8).
- */
-function busScaleFor(busType: string): [number, number, number] {
-  switch (busType) {
-    case 'Pixxel Firefly Class':
-      return [1.1 / 1.4, 1.1 / 1.3, 1.9 / 1.8];
-    case 'GalaxEye OptoSAR Class':
-      return [1.7 / 1.4, 1.4 / 1.3, 2.3 / 1.8];
-    default:
-      return [1, 1, 1];
-  }
-}
-
-/**
- * Quaternion that rotates the rig's orbit path by `phaseOffsetRad` along the
- * orbit: the rig's position law is
- *     pos(θ) = (r·cosθ, r·sinθ·sin i, r·sinθ·cos i)
- * whose plane normal is n = (0, −cos i, sin i). Rotating position vectors
- * about n by φ sends θ → θ+φ exactly (see header).
- */
-function orbitPhaseQuaternion(
-  inclinationDeg: number,
-  phaseOffsetRad: number,
-): [number, number, number, number] {
-  const inc = THREE.MathUtils.degToRad(inclinationDeg);
-  const normal = new THREE.Vector3(0, -Math.cos(inc), Math.sin(inc));
-  const q = new THREE.Quaternion().setFromAxisAngle(normal, phaseOffsetRad);
-  return [q.x, q.y, q.z, q.w];
-}
+// W59: `orbitPhaseQuaternion` moved verbatim to ./constellationFleetMath — the
+// doc comment above (which is the derivation contract: the rig's position law
+// pos(θ) = (r·cosθ, r·sinθ·sin i, r·sinθ·cos i) has plane normal
+// n = (0, −cos i, sin i), and rotating about n by φ sends θ → θ+φ exactly) travelled
+// with it. `constellationFleetMath.test.ts` PROVES that end-to-end by rotating
+// a position vector and comparing against pos(θ+φ), so a sign error in the
+// normal can no longer hide behind a unit-quaternion assertion.
 
 /** Double-offset counter for the phase wrapper (see header). */
 const NEG_EARTH_GROUP_POSITION: [number, number, number] = [
@@ -209,19 +188,10 @@ const NEG_EARTH_GROUP_POSITION: [number, number, number] = [
  *  for — registry entries 0..3. */
 export const FLEET_VIEW_DEFAULT_COUNT = 4;
 
-/** Earth standard gravitational parameter (km³/s²) for the period fallback. */
-const EARTH_MU_KM3_S2 = 398600.4418;
-
-/** Circular-orbit period (minutes) from altitude — physics fallback used
- *  only if a registry entry's optional `orbitalPeriodMin` is absent (the
- *  current registry always sets it; the type marks it optional). */
-function circularOrbitPeriodMin(altitudeKm: number): number {
-  const semiMajorKm = EARTH_RADIUS_KM + altitudeKm;
-  const seconds = 2 * Math.PI * Math.sqrt(
-    (semiMajorKm * semiMajorKm * semiMajorKm) / EARTH_MU_KM3_S2,
-  );
-  return seconds / 60;
-}
+// W59: `circularOrbitPeriodMin`, `orbitPhaseQuaternion` and `busScaleFor` now
+// live in ./constellationFleetMath — the same file the component now imports
+// `busScaleFor` from above. The local copies are gone; keeping two would let
+// the NaN guard (period fallback) and the phase quaternion drift apart.
 
 export interface ConstellationFleetViewProps {
   /** Number of fleet members to draw, read in registry order from
@@ -321,19 +291,20 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
   // Fleet config: registry order, exactly `count` members, deterministic
   // phase spread (registry carries no phase column — see header).
   const fleet = useMemo(() => {
-    const n = Math.floor(
-      Math.max(0, Math.min(count, SPACECRAFT_MODELS.length)),
-    );
+    // W59: `fleetMemberCount` owns the clamp and `evenPhaseOffsets` owns the
+    // spread — both are now unit-tested. The old inline
+    // `(i * 2π) / Math.max(1, n)` produced phase 0 for every member when n
+    // was 0 (stacking the whole fleet at one point) instead of an empty
+    // spread, which the `fleet.length === 0` guard downstream then hid.
+    const n = fleetMemberCount(count, SPACECRAFT_MODELS.length);
+    const phases = evenPhaseOffsets(n);
     return SPACECRAFT_MODELS.slice(0, n).map((model, i) => ({
       model,
       // registry carry: period may be absent in the type — physics fallback.
       orbitalPeriodMin:
         model.orbitalPeriodMin ?? circularOrbitPeriodMin(model.orbitAltitudeKm),
       // Even phase spread: member i at phase i·2π/n radians.
-      phaseQuaternion: orbitPhaseQuaternion(
-        model.inclinationDeg,
-        (i * Math.PI * 2) / Math.max(1, n),
-      ),
+      phaseQuaternion: orbitPhaseQuaternion(model.inclinationDeg, phases[i]),
     }));
   }, [count]);
 

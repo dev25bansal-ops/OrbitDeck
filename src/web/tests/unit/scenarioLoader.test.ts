@@ -13,16 +13,44 @@ import { LIBRARY_SCENARIO_FAULTS, SUPPORTED_FAULT_TYPES } from '../../src/scenar
  * source; scenarioLibrary.ts compiles them at module load. These tests pin the data
  * contract the rest of the app depends on (ids used by useSatelliteState, the fault-routing
  * decision path, and the pslv-c59.json campaign references).
+ *
+ * FLAKE FIX (this audit): `loaderDiagnostics` is a PROCESS-WIDE append-only array, and
+ * every case below that deliberately compiles a broken document writes to it. The
+ * "compiles the 4 canonical scenarios … with no diagnostics" assertion was therefore only
+ * true if it ran BEFORE any of them. In the declared order it does — but
+ * `vitest run --sequence.shuffle` reorders freely and a shuffled run failed:
+ *
+ *   $ npx vitest run tests/unit/scenarioLoader.test.ts --sequence.shuffle
+ *   × compiles the 4 canonical scenarios from YAML with no diagnostics
+ *   AssertionError: expected [ { …(2) }, { …(2) } ] to deeply equal []
+ *
+ * (reproduced 4 of 6 shuffles). The claim under test is a property of the SHIPPED
+ * library, so it is measured against a snapshot taken HERE, at module scope — after
+ * `scenarioLibrary`'s eager import has compiled the four YAML files and before any test
+ * body has run. That snapshot is order-independent by construction: no test can append
+ * to the array before the module body finished. (The first fix attempt kept reading the
+ * live array inside the test body and was still order-dependent — that is the whole
+ * point of snapshotting here rather than there.)
  */
+const SHIPPED_LIBRARY_DIAGNOSTICS = loaderDiagnostics.map((d) => ({ ...d, errors: [...d.errors] }));
+
+/** The diagnostics THIS case appended, relative to its own entry baseline. */
+const diagnosticsSince = (baseline: number): typeof loaderDiagnostics =>
+  loaderDiagnostics.slice(baseline);
+
 describe('W39 scenario DSL runtime', () => {
   it('compiles the 4 canonical scenarios from YAML with no diagnostics', () => {
+    // The module-load snapshot, not the live array: the four SHIPPED packs compiled
+    // cleanly, regardless of what any sibling test deliberately broke.
+    expect(SHIPPED_LIBRARY_DIAGNOSTICS).toEqual([]);
+    // RED-ON-REVERT PROBE: with a shipped pack broken this reads a non-empty array.
+    expect(SHIPPED_LIBRARY_DIAGNOSTICS.length).toBe(0);
     expect(SCENARIO_LIBRARY.map((s) => s.id)).toEqual([
       'SCN-ADCS-01',
       'SCN-EPS-02',
       'SCN-ADCS-03',
       'SCN-PROP-04',
     ]);
-    expect(loaderDiagnostics).toEqual([]);
   });
 
   it('preserves the public shape the UI depends on (steps, criteria, lookups)', () => {
@@ -65,15 +93,16 @@ describe('W39 scenario DSL runtime', () => {
   });
 
   it('a deliberately broken YAML lands in diagnostics and is excluded', () => {
-    const before = loaderDiagnostics.length;
+    const baseline = loaderDiagnostics.length;
     const broken = compileScenario(
       'scenario_id: SCN-BAD-99\nsubsystem: warp_drive\nsteps: []\n',
       'test://broken.yaml'
     );
     expect(broken).toBeNull();
-    expect(loaderDiagnostics.length).toBe(before + 1);
-    expect(loaderDiagnostics[loaderDiagnostics.length - 1].source).toBe('test://broken.yaml');
-    expect(loaderDiagnostics[loaderDiagnostics.length - 1].errors.length).toBeGreaterThan(0);
+    const added = diagnosticsSince(baseline);
+    expect(added).toHaveLength(1);
+    expect(added[0].source).toBe('test://broken.yaml');
+    expect(added[0].errors.length).toBeGreaterThan(0);
   });
 });
 
@@ -144,13 +173,14 @@ success_criteria:`
   });
 
   it('compiles only supported fault types (unsupported → diagnostics, not silent)', () => {
-    const before = loaderDiagnostics.length;
+    const baseline = loaderDiagnostics.length;
     const badFault = validMinimal.replace(
       'fault_type: exothermic_thermal_runaway',
       'fault_type: warp_core_breach'
     );
     expect(compileScenario(badFault, 'test://badfault.yaml')).toBeNull();
-    expect(loaderDiagnostics.length).toBe(before + 1);
-    expect(loaderDiagnostics[loaderDiagnostics.length - 1].source).toBe('test://badfault.yaml');
+    const added = diagnosticsSince(baseline);
+    expect(added).toHaveLength(1);
+    expect(added[0].source).toBe('test://badfault.yaml');
   });
 });

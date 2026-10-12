@@ -90,21 +90,12 @@ function projectPoints(pts: readonly LatLon[]): string {
 }
 
 /**
- * A06 MAJOR-1 fix: the live sub-satellite point, normalised once.
- * Longitudes arrive in either convention — ±180 (model path) or 0..360
- * (OrbitPropagator/SGP4 path, e.g. 200°E). lonLatToXY does NOT clamp, so an
- * un-normalised 200°E projected off-canvas (x > width). Wrapping through
- * normalizeLonDeg here keeps the crosshair, footprint ring and station
- * lighting all on-canvas and consistent. Exported pure for unit testing.
+ * W59: `subSatPoint` moved to the sibling `subSatPoint.ts` — a pure
+ * longitude/latitude normaliser has no business forcing a Fast Refresh reload
+ * of this component chunk. Re-exported so `GroundTrackWall.test.tsx`, which
+ * imports it only to pin the A06 MAJOR-1 wrap fix, keeps its import path.
  */
-export function subSatPoint(
-  scLat: number | undefined,
-  scLon: number | undefined,
-): LatLon | null {
-  return scLat !== undefined && scLon !== undefined && Number.isFinite(scLat) && Number.isFinite(scLon)
-    ? { latDeg: scLat, lonDeg: normalizeLonDeg(scLon) }
-    : null;
-}
+import { subSatPoint } from './subSatPoint';
 
 /**
  * A06 T7 fix: validate a raw track sample by normalising its longitude

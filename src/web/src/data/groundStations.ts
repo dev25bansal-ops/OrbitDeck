@@ -1,13 +1,14 @@
 /**
  * M05a — Ground-station network registry (typed, data-driven).
  *
- * Single source of truth for the mission-control ground network. The five
- * stations that physicsEngine.ts currently hard-codes in
- * getInitialNominalState() (READ-ONLY reference, lines ~177-263) are exported
- * here with EXACTLY matching ids and coordinates so a later integration pass
- * can swap the hard-coded array for this registry without breaking ids used by
- * the console UI. The registry additionally covers the real ISTRAC/ISRO
- * network and an NSGS/DSN-style deep-space trio with realistic coordinates.
+ * Single source of truth for the mission-control ground network. This registry
+ * IS what the twin reads: physicsEngine.ts imports and calls
+ * buildInitialGroundStations() (see sim/groundStationSeed.ts), which builds the
+ * five twin stations from GROUND_STATIONS by id — there is no hard-coded
+ * station array left in the engine. ids and coordinates here are therefore
+ * load-bearing for both the engine and the console UI. The registry also covers
+ * the real ISTRAC/ISRO network and an NSGS/DSN-style deep-space trio with
+ * realistic coordinates.
  *
  * NOTE: this interface intentionally differs from the runtime
  * `GroundStation` in src/types/satellite.ts (which carries live pass state).
@@ -265,5 +266,7 @@ export function networkFor(phase: NetworkPhase): GroundStation[] {
       );
     case 'DEEP_SPACE':
       return GROUND_STATIONS.filter((s) => s.role === 'dsn');
+    default:
+      return [];
   }
 }

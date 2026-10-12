@@ -349,7 +349,7 @@ describe('Wave 54 — strip paper cache + annotation layer (MCC audit)', () => {
   });
 
   it('annotation point mapping clamps-free, monotone down as values rise', async () => {
-    const { annotationPointY } = await import('../../src/components/mcc/StripAnnotationLayer');
+    const { annotationPointY } = await import('../../src/components/mcc/annotationPointY');
     const top = annotationPointY(100, 100, 0, 100);
     const mid = annotationPointY(50, 100, 0, 100);
     const bottom = annotationPointY(0, 100, 0, 100);

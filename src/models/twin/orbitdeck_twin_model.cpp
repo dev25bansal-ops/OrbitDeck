@@ -87,9 +87,12 @@ SatelliteTwinEngine::SatelliteTwinEngine(double alt_km, double /*inc_deg*/, doub
 void SatelliteTwinEngine::Step() {
     mission_time_s += dt_s;
 
-    // 1. Orbital Kinematics with Earth Rotation and J2 Nodal Precession
-    //    (TWN-3: the J2 nodal-precession term is declared but not actually
-    //    applied; only circular-orbit phase + Earth rotation run here.)
+    // 1. Orbital Kinematics with Earth Rotation.
+    //    W59/ISS-17: the heading previously read "and J2 Nodal Precession"
+    //    with a note that the J2 constant was "declared but not actually
+    //    applied". Both are now false — the unused constant was deleted from
+    //    the header, so only circular-orbit phase + Earth rotation run here.
+    //    J2 nodal precession remains a roadmap item (README "Model Fidelity").
     double omega_orbit = 360.0 / (95.2 * 60.0);
     double omega_earth = 360.0 / 86400.0;
     orbit.longitude_deg = std::fmod(orbit.longitude_deg + (omega_orbit - omega_earth) * dt_s, 360.0);
@@ -139,6 +142,7 @@ void SatelliteTwinEngine::InjectReactionWheelBearingFault(int wheel_id, double f
 
 // Telecommand Execution Hook
 bool SatelliteTwinEngine::ExecuteTelecommand(const char* cmd_name) {
+    if (cmd_name == nullptr) return false;
     if (std::strcmp(cmd_name, "ADCS_SWITCH_WHEEL_SPARE") == 0) {
         adcs.rw_speeds[1] = 0.0;    // Deselect RW-2
         adcs.rw_speeds[3] = 1800.0; // Spin up spare RW-4

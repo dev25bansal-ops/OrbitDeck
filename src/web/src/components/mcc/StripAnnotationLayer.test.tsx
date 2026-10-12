@@ -25,7 +25,7 @@
  * Gate policy (house template: StackedStripPanel.test.tsx): ZERO jest-dom
  * matchers — plain DOM assertions and callback arguments only.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 // NEW-SAL-5: the mount contract is about the CLASS LISTS the canvas component
 // owns. Read as text (?raw) rather than mounting it: jsdom has no 2d backend and
@@ -34,11 +34,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 // to measure the offset the contract is about. Same reason the house spec for
 // StackedStripPanel stubs this component (see its header).
 import stripChartSrc from './StripChart.tsx?raw';
-import {
-  StripAnnotationLayer,
-  annotationPointY,
-  type AnnotationStripSpec,
-} from './StripAnnotationLayer';
+import { StripAnnotationLayer, type AnnotationStripSpec } from './StripAnnotationLayer';
+import { annotationPointY } from './annotationPointY';
 
 const PAD_L = 34; // mirrors the component's own constant — keep in lockstep
 const PAD_R = 2;

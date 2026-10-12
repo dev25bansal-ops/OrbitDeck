@@ -188,7 +188,14 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
               trackSamples: samples,
               scLat: state.latitudeDeg,
               scLon: state.longitudeDeg,
-              altitudeKm: state.altitudeKm || 550,
+              // CORRECTNESS (F1): the raw altitude, matching ConsoleLayout:349,
+              // VideoWall:65 and MissionTimeline:349. This site had drifted and
+              // still evaluated `state.altitudeKm || 550`, promoting a NaN (a
+              // failed integration — NaN is falsy) to a confident 550 km orbit,
+              // so the floating wall drew a footprint and an "ALT 550 KM"
+              // header for a reading that did not exist. GroundTrackWall's own
+              // guard states the nominal orbit honestly; hand it the raw value.
+              altitudeKm: state.altitudeKm,
               compact: true,
               className: 'h-full',
             }),

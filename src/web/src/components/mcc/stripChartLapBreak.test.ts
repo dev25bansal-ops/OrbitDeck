@@ -19,7 +19,7 @@
  * derivation, with its behaviour-preserving equivalence pinned.
  */
 import { describe, expect, it } from 'vitest';
-import { shouldLiftPen } from './StripChart';
+import { shouldLiftPen } from './stripChartWrapBreak';
 import { wrapTimeToX } from './stripMath';
 
 /** Re-implementation of the PRE-FIX pixel decision, used only as the reference

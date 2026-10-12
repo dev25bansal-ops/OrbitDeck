@@ -4,7 +4,7 @@
  * contextless probe, caching, and __resetGpuCapabilities.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getGpuCapabilities, __resetGpuCapabilities, type GpuCapabilities } from '../../src/components/3d/gpuCapabilities';
+import { getGpuCapabilities, __resetGpuCapabilities } from '../../src/components/3d/gpuCapabilities';
 
 function makeMockGL(opts: {
   vendor?: string;

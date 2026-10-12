@@ -275,3 +275,23 @@ export function isRedlineExceeded(
   if (limits.redlineLow != null && value < limits.redlineLow) return true;
   return false;
 }
+
+/**
+ * W59: the one engineering-precision rule for every strip-chart readout —
+ * below this magnitude a value keeps one decimal, from it up it is rounded to
+ * whole figures.
+ *
+ * WHY IT LIVES HERE: two panels on the same console render the SAME channel —
+ * `StripChart` (the subsystem channel bank) and `TrendRecorder`'s
+ * `OverlayStripChart` (the trend window). TrendRecorder was given this rule in
+ * for K3R-37 ("one rounding rule per panel") at a threshold of 1000, but
+ * StripChart kept its own private threshold of 100, so an altitude of 550.5 km
+ * read "551" on one tile and "550.5" on the other. A single shared constant is
+ * what makes that class of disagreement impossible to reintroduce: neither panel
+ * can now state a threshold without the other's following.
+ *
+ * The value is the one TrendRecorder already shipped and pinned
+ * (`TrendRecorderPanel.test.tsx`, K3R-37), so no displayed number moves except
+ * in the 100..1000 band, which is exactly where the two panels disagreed.
+ */
+export const STRIP_DECIMAL_DROP_ABS = 1000;

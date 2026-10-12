@@ -108,8 +108,15 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
   const trackMemoKey = Math.floor(trackState.missionTimeSeconds / 10);
   const trackSamples = React.useMemo(
     () => deriveTrackSamples(trackState),
+    // W59 (BUG-COLD-TWIN): `modelId` is read in the DEPENDENCY ARRAY, i.e. it
+    // is evaluated during render BEFORE the memo body runs. A COLD twin can
+    // commit a frame before its spacecraft model exists, and the unguarded
+    // `.id` threw a TypeError there — taking down the ENTIRE workspace (tab
+    // bar, seat roster, docked console, timeline) instead of letting
+    // deriveTrackSamples reach its own honest no-track face. This is the same
+    // read panelRegistry.ts:154 guards for K3-28; the two must not drift.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [trackMemoKey, trackState.spacecraftModel.id],
+    [trackMemoKey, trackState.spacecraftModel?.id],
   );
   // A02 MINOR-5: proper tablist keyboard contract — ArrowLeft/ArrowRight move
   // selection + focus with wrap-around (automatic activation: every tab switch

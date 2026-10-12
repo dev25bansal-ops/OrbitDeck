@@ -1728,7 +1728,7 @@
         "dataset": "NASA Telemanom labeled test split (datasets/raw/telemanom_full/data/data/test/*.npy)",
         "groundTruth": "datasets/raw/nasa_telemanom_labeled_anomalies.csv (anomaly_sequences are test-split row indices)",
         "split": "test",
-        "computedAt": "2026-09-05T07:54:46Z",
+        "computedAt": "2026-10-08T08:28:23Z",
         "thresholdUsed": 0.5662293236948093,
         "scoreDefinition": "anomalyScore = -IsolationForest.score_samples(StandardScaler-scaled features); a point is flagged when anomalyScore >= thresholdUsed",
         "pointLevel": {
@@ -1741,7 +1741,10 @@
           "falseNegatives": 7641,
           "totalPoints": 78197,
           "anomalousPoints": 8468,
-          "scoredChannels": 16
+          "scoredChannels": 16,
+          "trainNormalizedChannels": 16,
+          "testNormalizedChannelsExcluded": 0,
+          "testNormalizedChannelIds": []
         },
         "eventLevel": {
           "precision": 0.16596638655462184,
@@ -1753,6 +1756,14 @@
           "predictedEventsTruePositives": 79,
           "tolerancePoints": 0,
           "predictionGapMergePoints": 3
+        },
+        "trainNormalizedOnly": {
+          "precision": 0.267897635244574,
+          "recall": 0.09766178554558337,
+          "f1": 0.14314149718736477,
+          "prAuc": 0.16168861852075053,
+          "channels": 16,
+          "totalPoints": 78197
         },
         "perChannel": {
           "F-1": {
@@ -3061,7 +3072,7 @@
       "parityScoreTransform": "onnx 'score_samples' == sklearn score_samples(Xs); onnx 'scores' == sklearn decision_function(Xs) = score_samples - offset_; app anomaly score = -score_samples = -(onnx scores + offset_). Compared on 100 real featurized rows."
     },
     "deployedDigests": {
-      "computedAtSync": "2026-09-19T08:31:24Z",
+      "computedAtSync": "2026-10-08T08:30:18Z",
       "source": "src/models/ml/onnx",
       "target": "src/web/public/models/onnx",
       "note": "Deployed browser copies are byte-identical to the parity-verified training exports in src/models/ml/onnx (A12/H1 evidence chain). Regenerate with: python tools/sync_onnx_to_public.py; CI gate: --check.",

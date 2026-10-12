@@ -64,7 +64,17 @@ const healthyRw2 = (currentDrawAmps: number) => ({
   health: 100,
 });
 
-/** The canonical fields the certificate hash covers, minus the criteria field. */
+/**
+ * The canonical fields the certificate hash covers, minus the criteria field.
+ *
+ * W59 (ISS-18): deliberately WITHOUT `seniorBaselineComparison`. twinStore now
+ * stamps `basis` into that object on every AAR it builds, so the record it hands
+ * the hash function is no longer baseline-less — but this fixture models the
+ * pre-W59/baseline-less record, which is precisely the case whose byte-identical
+ * canonical form the `successAssessment` omission guarantee depends on. Keeping
+ * the baseline out of this fixture is what lets the assertion below stay true: if
+ * the two omission guards ever conflicted, this test is where it would show.
+ */
 const baseHashFields = {
   scenarioId: 'SCN-ADCS-01',
   scenarioTitle: 'Reaction Wheel Bearing Degradation & Stalling',
@@ -174,6 +184,31 @@ describe('AAR success assessment wiring (W56 S1)', () => {
     expect(parsed.outcome).not.toBe('verified');
     // The scenario identity is bound into the verdict, so the hash covers WHICH run.
     expect(typeof parsed.outcome).toBe('string');
+  });
+
+  /**
+   * W59 (ISS-14c): the live-console AAR record must carry the baseline's `basis`.
+   *
+   * This path reads DEFAULT_AAR_BASELINE rather than the campaign file, because a
+   * free-play console run executes no campaign. That made it the one surface where
+   * the `basis: planning_estimate` marker could be dropped entirely while the
+   * numbers stayed identical — the exact divergence ISS-14 is about. The numbers are
+   * asserted unchanged; only the marker is new.
+   */
+  it('carries the planning-estimate basis into the record the console path builds', () => {
+    store.handleScenarioComplete({ elapsedSeconds: 90, stepCompletions: [8], rejectedCommands: 0 });
+    const record = store.getAarRecord() as unknown as Record<string, unknown>;
+    const baseline = record.seniorBaselineComparison as {
+      expertTimeSeconds: number;
+      averageOperatorTimeSeconds: number;
+      basis?: string;
+    };
+
+    // The figures are deliberately NOT changed by this wave.
+    expect(baseline.expertTimeSeconds).toBe(95);
+    expect(baseline.averageOperatorTimeSeconds).toBe(165);
+    // ...but they now say what they are.
+    expect(baseline.basis).toBe('planning_estimate');
   });
 
   it('keeps the canonical input byte-identical to the pre-W56 form when unassessed', () => {

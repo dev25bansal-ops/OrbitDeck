@@ -25,7 +25,7 @@
  *  - zero React re-renders per frame: telemetry arrives via props into a
  *    ref the draw loop reads.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import {
   advanceSweepClock,
   downsampleSamples,
@@ -33,6 +33,7 @@ import {
   limitBandRects,
   sampleToY,
   selectWindowSamples,
+  STRIP_DECIMAL_DROP_ABS,
   sweepGapSegments,
   wrapTimeToX,
   type StripLimits,
@@ -86,36 +87,19 @@ const PAD_B = 4; // bottom sliver
 const MAX_DPR = 2;
 
 /**
- * K3-10: pure wrap-break decision in TIME terms, exported for the colocated
- * equivalence spec. The old expression `|x - prevX| > plotW * 0.5` with
- * x = plotX + wrapTimeToX(tMs, epoch, windowMs, plotW) reduces exactly to
- * `|offset(curr) - offset(prev)| > windowMs / 2` — the plot width cancels, so
- * a "narrow plot" can never cause the break; the true trigger is a
- * sample-to-sample advance of more than half the window. Both of
- * wrapTimeToX's guard semantics are reproduced: a non-positive window or
- * width maps every sample to the same x (delta 0, the pen never lifts), and
- * a non-finite sample maps to x = plotX, which is the null pipeline below.
+ * W59: the digital readout's decimal-drop point, imported from stripMath so
+ * StripChart and TrendRecorder cannot drift apart again (see the readout comment
+ * below, and DECIMAL_DROP_ABS's own contract).
  */
-export function shouldLiftPen(
-  prevTMs: number,
-  currTMs: number,
-  epochMs: number,
-  windowMs: number,
-  widthPx: number,
-): boolean {
-  if (!(windowMs > 0)) return false;
-  if (!(widthPx > 0)) return false;
-  const offset = (tMs: number): number | null =>
-    Number.isFinite(tMs) && Number.isFinite(epochMs)
-      ? (((tMs - epochMs) % windowMs) + windowMs) % windowMs
-      : null;
-  const a = offset(prevTMs);
-  const b = offset(currTMs);
-  if (a === null && b === null) return false;
-  const pa = a === null ? 0 : a;
-  const pb = b === null ? 0 : b;
-  return Math.abs(pb - pa) > windowMs / 2;
-}
+const DECIMAL_DROP_ABS = STRIP_DECIMAL_DROP_ABS;
+
+/**
+ * W59: `shouldLiftPen` moved to the sibling `stripChartWrapBreak.ts` — a pure
+ * timestamp predicate has no business disabling Fast Refresh for the whole
+ * strip-chart chunk. Re-exported here because `stripChartLapBreak.test.ts`
+ * imports it from './StripChart' to run its pixel-vs-time EQUIVALENCE proof.
+ */
+import { shouldLiftPen } from './stripChartWrapBreak';
 
 export function StripChart({
   title,
@@ -128,9 +112,21 @@ export function StripChart({
 }: StripChartProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // Latest props for the rAF loop (no per-frame React renders).
+  // W59: the latest-props mirror is now written in `useLayoutEffect`, never
+  // during render. A render that never commits (StrictMode double-render, a
+  // concurrent render that gets preempted) used to leave its props here, so
+  // the rAF loop could paint an ABANDONED render's samples — on a live strip
+  // chart that is a trace the vehicle never sent, drawn next to the real one.
+  //
+  // `useLayoutEffect` rather than `useEffect` because the drawing loop reads
+  // this ref from a rAF callback: layout effects run synchronously inside the
+  // commit, before the browser paints and before the next rAF tick, so no
+  // frame is painted from the previous render's props. A passive effect would
+  // land after the paint and let exactly one stale frame through.
   const dataRef = useRef({ samples, range, limits, windowS, nominalValue });
-  dataRef.current = { samples, range, limits, windowS, nominalValue };
+  useLayoutEffect(() => {
+    dataRef.current = { samples, range, limits, windowS, nominalValue };
+  });
   // MAJOR-1: stable sweep clock. The epoch is pinned at the first non-empty
   // frame and survives the sliding source window; advanceSweepClock re-pins
   // it on empty history or a >5 s backward jump (mission restart).
@@ -392,10 +388,18 @@ export function StripChart({
     limits != null &&
     ((limits.warnHigh != null && latest.value > limits.warnHigh) ||
       (limits.warnLow != null && latest.value < limits.warnLow));
+  // W59 — CORRECTNESS: this readout used its own `|v| >= 100` drop point, so a
+  // four-figure-looking value like 550.5 km rendered as "551" here while
+  // TrendRecorder — the panel showing THE SAME channel on the SAME console, one
+  // tile over — rendered "550.5" via the shared >= 1000 rule fixed in for
+  // K3R-37. One engineering value therefore read two ways across two panels,
+  // and the canvas aria-label (which embeds this exact string) carried the wrong
+  // one to assistive tech. Both panels now drop the decimal at the same
+  // threshold; `DECIMAL_DROP_ABS` is the single source of truth for the rule.
   const readout =
     latest == null || !Number.isFinite(latest.value)
       ? '----'
-      : latest.value.toFixed(Math.abs(latest.value) >= 100 ? 0 : 1);
+      : latest.value.toFixed(Math.abs(latest.value) >= DECIMAL_DROP_ABS ? 0 : 1);
 
   return (
     <div ref={wrapRef} className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2">

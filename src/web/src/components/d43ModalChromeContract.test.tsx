@@ -32,6 +32,11 @@ import { Modal } from './layout/Modal';
 import { MissionDebriefModal } from './debrief/MissionDebriefModal';
 import { MissionTheaterModal } from './theater/MissionTheaterModal';
 import { MultiplayerRoomModal } from './multiplayer/MultiplayerRoomModal';
+// W59: the modals' source as TEXT, so the anti-staleness guard below can diff the
+// symbols they import against this file's socketService mock. See the guard's note.
+import rawMultiplayer from './multiplayer/MultiplayerRoomModal.tsx?raw';
+import rawTheater from './theater/MissionTheaterModal.tsx?raw';
+import rawDebrief from './debrief/MissionDebriefModal.tsx?raw';
 
 vi.mock('../state/twinStore', () => ({
   twinStore: {
@@ -45,8 +50,17 @@ vi.mock('../state/twinStore', () => ({
   },
 }));
 
+// W59: this socketService mock had silently gone stale. MultiplayerRoomModal
+// grew an `onRoomError` subscription, but the factory below still omitted it, so
+// the two MultiplayerRoomModal cases failed with
+// `No "onRoomError" export is defined on the mock` — i.e. the contract test was
+// RED for an infrastructure reason and had stopped verifying the contract at all.
+// The `socketExports` guard beneath the mocks turns that class of staleness into
+// a loud, precise failure instead: it asserts this mock covers EVERY symbol the
+// three modals under contract actually import.
 vi.mock('../services/socketService', () => ({
   onRoomConnectionChange: () => () => {},
+  onRoomError: () => () => {},
   onSessionState: () => () => {},
   disconnectFromRoom: vi.fn(),
   getJoinedRoomId: () => null,
@@ -77,6 +91,59 @@ function expectOverlayRootNoDialog(container: HTMLElement) {
 }
 
 describe('D-43 modal chrome contract (one dialog role, host-owned)', () => {
+  /**
+   * W59: anti-staleness guard for the socketService mock above.
+   *
+   * A `vi.mock` factory is an EXECUTED module, not a wildcard — importing a symbol
+   * the factory omits throws at import time, which is how the missing `onRoomError`
+   * surfaced. This test turns that class of failure into a precise, actionable
+   * message by diffing the mocked surface against what the three modals under
+   * contract actually import, read from their real source.
+   *
+   * It asserts the scan is NOT vacuous (per the W59 rule): if the source scan
+   * matched nothing, the test fails loudly as "scan broken" rather than passing
+   * because it compared two empty sets.
+   */
+  it('the socketService mock covers every symbol the contract modals import', async () => {
+    const [multiplayer, theater] = await Promise.all([
+      import('./multiplayer/MultiplayerRoomModal'),
+      import('./theater/MissionTheaterModal'),
+    ]);
+    // The modals must have actually loaded, or the guard below proves nothing.
+    expect(multiplayer.MultiplayerRoomModal).toBeTypeOf('function');
+    expect(theater.MissionTheaterModal).toBeTypeOf('function');
+
+    const socketModule = (await import('../services/socketService')) as Record<string, unknown>;
+    // The three modals' real source, read as TEXT so their import clauses can be
+    // diffed against the mock above.
+    //
+    // W59: NOT `node:fs` + `process.cwd()`. Two blockers, both hit in turn: those
+    // globals are TS2591 errors under this project, and under jsdom
+    // `import.meta.url` is an `http://localhost:3000/...` URL that `fs.readFile`
+    // rejects with ERR_INVALID_URL_SCHEME. Vite's `?raw` needs neither — it inlines
+    // the file as a string at transform time, and `vite/client` is already in this
+    // project's `types`. Same pattern as the 3D-folder source-text suites.
+    const sources: string[] = [rawMultiplayer, rawTheater, rawDebrief];
+    const wanted = new Set<string>();
+    for (const src of sources) {
+      // `s` flag + lazy class: these imports are formatted across MANY lines, so a
+      // `.`-without-`s` match would stop at the first newline and silently find
+      // nothing. `[^}]*` also has to tolerate the `\n  ` inside the braces.
+      const clause = src.match(/import\s*\{([^}]*)\}\s*from\s*'[^']*services\/socketService'/s);
+      if (!clause) continue;
+      for (const name of clause[1].split(',')) {
+        const trimmed = name.trim();
+        if (trimmed) wanted.add(trimmed);
+      }
+    }
+    // Anti-vacuity: if the scan found no imports at all, the regex broke.
+    expect(wanted.size, 'socketService import scan matched nothing — the scan is broken').toBeGreaterThan(0);
+
+    // Every wanted symbol must resolve. Under the mock a missing one is undefined.
+    const missing = [...wanted].filter((name) => socketModule[name] === undefined);
+    expect(missing, 'socketService mock is missing symbols the contract modals import').toEqual([]);
+  });
+
   it('MissionDebriefModal renders its overlay root with no dialog of its own', () => {
     const { container } = render(<MissionDebriefModal onClose={noop} />);
     expectOverlayRootNoDialog(container);

@@ -53,7 +53,6 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { parse } from 'yaml';
 
 import { validateScenarioDocument } from '../shared/scenarioSchema.js';
 import {
@@ -63,6 +62,12 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(HERE, '..', '..');
+
+// `yaml` is a dependency of `src/server` and `src/web`, not `src/scenarios`.
+// Resolve via createRequire anchored at `src/server` so this script can run
+// from any cwd without MODULE_NOT_FOUND.
+const req = createRequire(resolve(REPO_ROOT, 'src/server/package.json'));
+const { parse } = req('yaml') as { parse: (text: string) => unknown };
 
 /**
  * Mirror of src/web/src/scenarios/faultRouting.ts SUPPORTED_FAULT_PARAMETERS

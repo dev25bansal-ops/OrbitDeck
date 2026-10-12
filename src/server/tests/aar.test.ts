@@ -25,6 +25,7 @@ import os from 'os';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'url';
+import { buildCertificateHashInput, type CertificateHashRecord } from '../../shared/aarCanonicalization.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -96,7 +97,19 @@ function aarFixture(overrides: Record<string, unknown> = {}): Record<string, unk
     totalSteps: 11,
     hesitationCount: 2,
     mistakes: ['late star-tracker swap'],
-    seniorBaselineComparison: { averageOperatorTimeSeconds: 950, expertTimeSeconds: 780, userTimeSeconds: 1200 },
+    // KEY ORDER IS THE REAL CLIENT'S (twinStore.ts:1080-1087, campaignOrchestrator.ts:1246
+    // both build it expert-first, basis last). The client hashes THIS object in THIS
+    // order; the server's zod parse (AarRecordSchema) re-orders it to schema order
+    // before storing, and /verify recomputes the digest over the stored (schema-
+    // ordered) copy. The two only hash identically once the shared canonicalizer
+    // is nested-key-order-insensitive — the property lead-shared's recursive
+    // sorted-key fix provides. See the clientCertificateHash note below.
+    seniorBaselineComparison: {
+      expertTimeSeconds: 780,
+      averageOperatorTimeSeconds: 950,
+      userTimeSeconds: 1200,
+      basis: 'planning_estimate',
+    },
     telemetryLogCount: 4213,
     subsystemIntegrityPcts: { adcs: 92, eps: 98, thermal: 95, comms: 99 },
     rejectedCommands: 1,
@@ -105,23 +118,30 @@ function aarFixture(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
-// W54: independent re-implementation of the CLIENT algorithm (see the test
-// header) — same key order as buildCertificateHashInput, SHA-256 lowercase hex.
+// W54: the certificate hash the CLIENT prints over its own record.
+//
+// This is NOT a hand-written mirror — it calls the SAME shared
+// buildCertificateHashInput the client calls (src/web/.../certificateHash.ts
+// re-exports it and sha256s it: `computeCertificateHash(buildCertificateHashInput
+// (record, certNumber))`). The input `record` is the CLIENT's object, whose
+// seniorBaselineComparison is in the client's literal key order (expert-first,
+// see aarFixture). The server, by contrast, reorders that nested object to
+// schema order when it zod-parses POST /api/aar and stores THAT, so /verify
+// recomputes the digest over a nested object in a DIFFERENT key order.
+//
+// That is the property under test: a certificate the client issued over its own
+// record must verify against the server's recomputed hash. The two agree only
+// when the shared canonicalizer is NESTED-KEY-ORDER-INSENSITIVE. Today (pre-fix)
+// buildCertificateHashInput stringifies the nested object verbatim, so the
+// client-order and schema-order inputs hash to different digests → the
+// assertion below is RED. Once the canonicalizer canonicalises nested key order
+// (the recursive sorted-key fix in src/shared/aarCanonicalization.ts), both
+// inputs serialise to the same bytes and the suite goes green. A hand-written
+// order-sensitive mirror would pin only one side's order and stay RED after the
+// fix, so it is the wrong tool here — the faithful client hash routes through
+// the shared function on both sides and isolates exactly the order-sensitivity.
 function clientCertificateHash(record: Record<string, unknown>, certNumber: string): string {
-  const canonical = JSON.stringify({
-    certNumber,
-    scenarioId: record.scenarioId,
-    scenarioTitle: record.scenarioTitle,
-    startTime: record.startTime,
-    endTime: record.endTime,
-    durationSeconds: record.durationSeconds,
-    status: record.status,
-    score: record.score,
-    reactionTimeSeconds: record.reactionTimeSeconds,
-    stepsCompleted: record.stepsCompleted,
-    totalSteps: record.totalSteps,
-    telemetryLogCount: record.telemetryLogCount,
-  });
+  const canonical = buildCertificateHashInput(record as CertificateHashRecord, certNumber);
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
@@ -366,5 +386,95 @@ describe('W54: GET /api/aar/:id/verify', () => {
       .get('/api/aar/AAR-DOES-NOT-EXIST/verify')
       .set('authorization', `Bearer ${mintToken('trainee')}`);
     expect(missing.status).toBe(404);
+  });
+
+  // W59 (ISS-18): the regression this whole change exists for. `score` and
+  // `durationSeconds` were already covered by the hash, but `seniorBaselineComparison`
+  // was not — and both scoring models subtract a multiple of
+  // `(elapsed − expertTimeSeconds)`, so the baseline and the score it determines sat
+  // inside and outside the signature respectively. Before this field was added, the
+  // two records below produced an IDENTICAL recordHash: a certificate would verify
+  // against a baseline it was never issued over.
+  it('changes recordHash when only seniorBaselineComparison changes', async () => {
+    const auth = `Bearer ${mintToken('trainee')}`;
+    const baselineRecord = aarFixture({ id: 'AAR-BASE-A' });
+    // Same score, same duration — only the benchmark the score was computed against
+    // differs. If these ever hash equal, the field has left the canonical form again.
+    const changedBaselineRecord = aarFixture({
+      id: 'AAR-BASE-B',
+      seniorBaselineComparison: { expertTimeSeconds: 95, averageOperatorTimeSeconds: 165, userTimeSeconds: 1200 },
+    });
+    expect(changedBaselineRecord.score).toBe(baselineRecord.score);
+    expect(changedBaselineRecord.durationSeconds).toBe(baselineRecord.durationSeconds);
+    expect(changedBaselineRecord.seniorBaselineComparison)
+      .not.toEqual(baselineRecord.seniorBaselineComparison);
+
+    const postedBaseline = await request(app).post('/api/aar').set('authorization', auth).send(baselineRecord);
+    const postedChanged = await request(app).post('/api/aar').set('authorization', auth).send(changedBaselineRecord);
+    expect(postedBaseline.status).toBe(201);
+    expect(postedChanged.status).toBe(201);
+
+    const certNumber = 'OD-CERT-000001-TN26';
+    const verifyBaseline = await request(app)
+      .get(`/api/aar/${postedBaseline.body.id}/verify`)
+      .set('authorization', auth);
+    const verifyChanged = await request(app)
+      .get(`/api/aar/${postedChanged.body.id}/verify`)
+      .set('authorization', auth);
+
+    expect(verifyBaseline.body.recordHash).toBe(clientCertificateHash(baselineRecord, certNumber));
+    expect(verifyChanged.body.recordHash).toBe(clientCertificateHash(changedBaselineRecord, certNumber));
+    expect(verifyChanged.body.recordHash).not.toBe(verifyBaseline.body.recordHash);
+
+    // And the practical consequence: a hash issued over one baseline does not verify
+    // against the other. This is the check the endpoint exists to perform.
+    const crossCheck = await request(app)
+      .get(`/api/aar/${postedChanged.body.id}/verify?hash=${verifyBaseline.body.recordHash}`)
+      .set('authorization', auth);
+    expect(crossCheck.body.matchesClientHash).toBe(false);
+  });
+
+  // W59 (ISS-18): the backward-compatibility half. The new field is LAST and
+  // `undefined` is omitted by JSON.stringify, so a record that predates the change —
+  // or one simply built without a baseline — must hash to EXACTLY the pre-W59
+  // canonical form. This is what keeps already-issued certificates verifiable rather
+  // than silently failing; without it this change would be a mass invalidation.
+  it('leaves a record with NO seniorBaselineComparison byte-identical to the pre-W59 form', async () => {
+    const { seniorBaselineComparison, ...withoutBaseline } = aarFixture() as {
+      seniorBaselineComparison?: unknown;
+    } & Record<string, unknown>;
+    expect(seniorBaselineComparison).toBeDefined();
+
+    const legacyCanonical = JSON.stringify({
+      certNumber: 'OD-CERT-000001-TN26',
+      scenarioId: withoutBaseline.scenarioId,
+      scenarioTitle: withoutBaseline.scenarioTitle,
+      startTime: withoutBaseline.startTime,
+      endTime: withoutBaseline.endTime,
+      durationSeconds: withoutBaseline.durationSeconds,
+      status: withoutBaseline.status,
+      score: withoutBaseline.score,
+      reactionTimeSeconds: withoutBaseline.reactionTimeSeconds,
+      stepsCompleted: withoutBaseline.stepsCompleted,
+      totalSteps: withoutBaseline.totalSteps,
+      telemetryLogCount: withoutBaseline.telemetryLogCount,
+    });
+    // The pre-W59 byte string, asserted literally: certNumber first, historical
+    // fields in order, closing on the last one — no trailing baseline key.
+    expect(legacyCanonical.endsWith('"telemetryLogCount":4213}')).toBe(true);
+    expect(legacyCanonical).not.toContain('seniorBaselineComparison');
+
+    const post = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(withoutBaseline);
+    expect(post.status).toBe(201);
+    const verify = await request(app)
+      .get(`/api/aar/${post.body.id}/verify`)
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
+    expect(verify.status).toBe(200);
+    expect(verify.body.recordHash).toBe(
+      createHash('sha256').update(legacyCanonical, 'utf8').digest('hex'),
+    );
   });
 });

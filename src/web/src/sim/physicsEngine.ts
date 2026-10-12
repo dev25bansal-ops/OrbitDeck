@@ -50,6 +50,13 @@ export const THRESHOLDS = Object.freeze({
 // nominal value at the end of the tail, so readings never freeze at faulted levels.
 const RECOVERY_TAIL_TAU_SEC = 2.5;
 const RECOVERY_TAIL_DURATION_SEC = 10;
+/** Nominal ST-1 star count — the getInitialNominalState seed. The
+ *  star-tracker recovery tail's target, matching how the other tails decay to
+ *  their seed nominal (friction 0.011, cell-2 temp 24.5, …). The distinct 16 the
+ *  ADCS_RESET_STAR_TRACKER command restores is a *command* outcome (a watchdog
+ *  reset regains a slightly degraded lock), not the pristine nominal a generic
+ *  clear restores — so the tail deliberately targets the seed, not 16. */
+const STAR_TRACKER_NOMINAL_STARS = 18;
 
 // WEB-B20: battery power-balance constants — ONE coherent topology (documented in the
 // section-4 comment of update()): a 4S1P Li-ion pack (cells in SERIES; totalVoltageV is
@@ -62,6 +69,21 @@ export const ORBITDECK_BASE_LOAD_W = 105;   // housekeeping + ADCS + comms bus d
 const ORBITDECK_SHED_SAVINGS_W = 30;        // payload share dropped by emergency shedding (W)
 const ORBITDECK_PACK_NOMINAL_V = 14.8;      // nominal 4S Li-ion pack voltage (Wh math only)
 const ORBITDECK_NOMINAL_CELL_DRAW_A = 0.93; // ≈ 105 W / 28.12 V bus / 4 active strings
+
+// Invalid orbital periods must not reach the fallback's divisions or phase calculation.
+// Values below a minute are inconsistent with an Earth-orbiting spacecraft and are the
+// common failure case (e.g. a zero/default-missing field); valid high-orbit periods remain
+// untouched. Non-finite values are also rejected. This is a fallback-only safety guard;
+// TLE propagation remains authoritative for valid element sets.
+const DEFAULT_ORBITAL_PERIOD_MIN = 95.2;
+const MIN_ORBITAL_PERIOD_MIN = 1;
+const MAX_UPDATE_DT_SECONDS = 10;
+
+function normalizeOrbitalPeriodMin(value: number): number {
+  return Number.isFinite(value) && value >= MIN_ORBITAL_PERIOD_MIN
+    ? value
+    : DEFAULT_ORBITAL_PERIOD_MIN;
+}
 
 // ADCS attitude propagation helpers (section 3c of update()).
 /** Wrap a signed angle into (-180, +180]. */
@@ -253,6 +275,11 @@ export class SatelliteDigitalTwin {
     this.propulsionPurgeReliefBar = 0;
     this.staleHealthPenalty = 0;
     this.recoveryTails.clear();
+    // DEFECT-1: same class as the clearFault re-arm. This method rebuilds every
+    // other piece of per-vehicle fault state and clears activeFaults, but the
+    // RW-2 FOD window was left behind — so vehicle B inherited vehicle A's
+    // partly-accumulated window and could latch `adcs_rw2_warn` immediately.
+    this.rw2CurrentWarningFrames = 0;
     this.initPropagatorForModel(model);
   }
 
@@ -287,7 +314,7 @@ export class SatelliteDigitalTwin {
       longitudeDeg: 77.5946,
       inclinationDeg: model.inclinationDeg,
       inEclipse: false,
-      orbitalPeriodMin: model.orbitalPeriodMin ?? 95.2,
+      orbitalPeriodMin: normalizeOrbitalPeriodMin(model.orbitalPeriodMin ?? DEFAULT_ORBITAL_PERIOD_MIN),
       apogeeKm: model.orbitAltitudeKm + 4.5,
       perigeeKm: model.orbitAltitudeKm - 3.8,
 
@@ -422,6 +449,16 @@ export class SatelliteDigitalTwin {
     if (faultType === 'PROPULSION_OVERPRESSURE') {
       this.propulsionPurgeReliefBar = 0;
     }
+    // DEFECT-1: re-arm the RW-2 FOD debounce window with the fault it belongs to.
+    // The window measures CONSECUTIVE above-band frames of an ACTIVE bearing
+    // degradation; carrying it across a clear meant the next episode started
+    // with stale frames and could latch `adcs_rw2_warn` off a single frame the
+    // new episode never observed. The reset on fault-clear is the load-bearing
+    // one — the in-update reset below only runs while the fault is active, so
+    // with the fault gone nothing else would ever clear it.
+    if (faultType === 'RW2_BEARING_DEGRADATION') {
+      this.rw2CurrentWarningFrames = 0;
+    }
     // WEB-B2: schedule the telemetry recovery tail so degraded readings decay back to
     // nominal inside update() instead of freezing at their last faulted values (the
     // fault handlers are the only writers of e.g. rw2.frictionCoeff / cell-2 temperature).
@@ -448,6 +485,11 @@ export class SatelliteDigitalTwin {
     for (const faultType of this.activeFaults.keys()) {
       this.staleHealthPenalty += this.healthPenaltyForFault(faultType);
       this.scheduleRecoveryTailForFault(faultType);
+      // DEFECT-1: same re-arm as clearFault — "clear all" must not leave the
+      // RW-2 window part-accumulated for the next episode.
+      if (faultType === 'RW2_BEARING_DEGRADATION') {
+        this.rw2CurrentWarningFrames = 0;
+      }
     }
     this.propulsionPurgeReliefBar = 0;
     this.activeFaults.clear();
@@ -459,6 +501,8 @@ export class SatelliteDigitalTwin {
     switch (faultType) {
       case 'RW2_BEARING_DEGRADATION': return 'rw2_recovery';
       case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 'cell2_recovery';
+      case 'PROPULSION_OVERPRESSURE': return 'prop_recovery';
+      case 'STAR_TRACKER_LOCK_LOSS': return 'st_recovery';
       default: return null;
     }
   }
@@ -524,6 +568,53 @@ export class SatelliteDigitalTwin {
             cell2.currentDrawAmps = ORBITDECK_NOMINAL_CELL_DRAW_A;
             cell2.status = 'nominal';
           }
+          return true;
+        }
+        return false;
+      });
+      return;
+    }
+
+    if (faultType === 'PROPULSION_OVERPRESSURE') {
+      const prop = this.state.propulsion;
+      let elapsed = 0;
+      // W59/SCN-PROP-04: decay toward 16.5 bar (midpoint of step 3's requested
+      // 15.0 to 17.5 bar range, safely inside [14.0, 18.0] nominalMaxBar).
+      // Decaying to the 18.2 un-faulted seed left the pressure permanently outside
+      // the nominal envelope and failed the criteria.
+      const targetPressureBar = 16.5;
+      this.recoveryTails.set('prop_recovery', (dtSeconds) => {
+        elapsed += dtSeconds;
+        prop.tankPressureBar = SatelliteDigitalTwin.approach(prop.tankPressureBar, targetPressureBar, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        prop.chamberTempC = SatelliteDigitalTwin.approach(prop.chamberTempC, 21.0, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          prop.tankPressureBar = targetPressureBar;
+          prop.chamberTempC = 21.0;
+          prop.status = 'nominal';
+          return true;
+        }
+        return false;
+      });
+      return;
+    }
+
+    if (faultType === 'STAR_TRACKER_LOCK_LOSS') {
+      const st1 = this.state.starTrackers.find(s => s.id === 1);
+      if (!st1) return;
+      // WEB-B2: the fault handler is the ONLY writer of the tracker's lock/
+      // star-rate telemetry, so without a tail a generic clear (clearFault /
+      // clearAllFaults) froze it at locked=false, stars=1, status=critical
+      // forever. Decay the integer star count (monotone, toward the seed) and
+      // snap every field to nominal at the end of the tail.
+      let elapsed = 0;
+      this.recoveryTails.set('st_recovery', (dtSeconds) => {
+        elapsed += dtSeconds;
+        st1.trackedStars = Math.round(SatelliteDigitalTwin.approach(st1.trackedStars, STAR_TRACKER_NOMINAL_STARS, dtSeconds, RECOVERY_TAIL_TAU_SEC));
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          st1.trackedStars = STAR_TRACKER_NOMINAL_STARS;
+          st1.locked = true;
+          st1.validRate = true;
+          st1.status = 'nominal';
           return true;
         }
         return false;
@@ -724,9 +815,15 @@ export class SatelliteDigitalTwin {
   }
 
   public update(dtSeconds: number = 0.1): SatelliteState {
+    // Invalid elapsed times return the current state unchanged; finite stalls are bounded
+    // to keep a single public update from applying an unbounded state jump. The worker
+    // normally supplies <=1 s ticks; the 10 s ceiling also matches packFlightTest's bound.
+    if (!Number.isFinite(dtSeconds) || dtSeconds < 0) return this.state;
+    const stepSeconds = Math.min(dtSeconds, MAX_UPDATE_DT_SECONDS);
+
     const now = Date.now();
     this.state.timestamp = now;
-    this.state.missionTimeSeconds += dtSeconds;
+    this.state.missionTimeSeconds += stepSeconds;
     // DETERMINISM-1: advance the replay cursor with the mission clock.
     this.tickIndex += 1;
 
@@ -751,14 +848,14 @@ export class SatelliteDigitalTwin {
         // fallback if propagate returns null
         const earthRotDegPerSec = 360 / 86400;
         const satOrbitalSpeedDegPerSec = 360 / (this.state.orbitalPeriodMin * 60);
-        this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * dtSeconds) % 360 + 360) % 360;
+        this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * stepSeconds) % 360 + 360) % 360;
         // A06 MAJOR-2: old sin(t*0.0011)*inc model exceeded ±90° for inc > 90° (97.4° SSO).
         this.state.latitudeDeg = groundTrackLatitudeDeg(this.state.missionTimeSeconds, this.state.inclinationDeg, this.state.orbitalPeriodMin);
       }
     } else {
       const earthRotDegPerSec = 360 / 86400;
       const satOrbitalSpeedDegPerSec = 360 / (this.state.orbitalPeriodMin * 60);
-      this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * dtSeconds) % 360 + 360) % 360;
+        this.state.longitudeDeg = ((this.state.longitudeDeg + (satOrbitalSpeedDegPerSec - earthRotDegPerSec) * stepSeconds) % 360 + 360) % 360;
       this.state.latitudeDeg = groundTrackLatitudeDeg(this.state.missionTimeSeconds, this.state.inclinationDeg, this.state.orbitalPeriodMin);
     }
 
@@ -835,7 +932,7 @@ export class SatelliteDigitalTwin {
     this.state.groundStations.forEach((gs) => {
       if (gs.isInPass) {
         // Currently in pass — count down remaining pass duration
-        gs.passDurationSeconds = Math.max(0, gs.passDurationSeconds - dtSeconds);
+        gs.passDurationSeconds = Math.max(0, gs.passDurationSeconds - stepSeconds);
         if (gs.passDurationSeconds <= 0) {
           // LOS: restore pass duration and schedule next AOS. Durations come
           // from the seed table (was a second hardcoded map duplicating it).
@@ -855,7 +952,7 @@ export class SatelliteDigitalTwin {
           }
         }
       } else if (gs.nextPassInSeconds > 0) {
-        gs.nextPassInSeconds = Math.max(0, gs.nextPassInSeconds - dtSeconds);
+        gs.nextPassInSeconds = Math.max(0, gs.nextPassInSeconds - stepSeconds);
         if (gs.nextPassInSeconds === 0) {
           gs.isInPass = true;
           this.state.activeGroundStation = gs;
@@ -911,14 +1008,14 @@ export class SatelliteDigitalTwin {
         panel.voltageV = 0.2;
         panel.currentAmps = 0;
         panel.powerWatts = 0;
-        panel.temperatureC = Math.max(-40, panel.temperatureC - 0.2 * dtSeconds);
+        panel.temperatureC = Math.max(-40, panel.temperatureC - 0.2 * stepSeconds);
       } else {
         const sunFactor = Math.cos((panel.sunAngleDeg * Math.PI) / 180);
         // H-5 / P1-06 fix: seeded deterministic noise (integer-rounded missionTime + panel idx)
         panel.voltageV = 32.0 + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + idx * 7919) * 0.4 - 0.2);
         panel.currentAmps = (solarIrradiance / 1361) * 2.1 * sunFactor;
         panel.powerWatts = panel.voltageV * panel.currentAmps;
-        panel.temperatureC = Math.min(65, panel.temperatureC + 0.1 * dtSeconds);
+        panel.temperatureC = Math.min(65, panel.temperatureC + 0.1 * stepSeconds);
       }
     });
 
@@ -927,7 +1024,7 @@ export class SatelliteDigitalTwin {
     // 3. Process Active Faults
     // WEB-B2: run pending recovery tails first (exp decay toward nominal), so a
     // re-injected fault's ramp applied below always owns the telemetry.
-    this.applyRecoveryTails(dtSeconds);
+    this.applyRecoveryTails(stepSeconds);
     let healthPenalty = 0;
     // WEB-B20: fault-driven power accounting — reset every tick, re-armed by FAULT 2 and
     // consumed by the section-4 battery balance. Locals (not state) so they stay a pure
@@ -954,22 +1051,47 @@ export class SatelliteDigitalTwin {
           rw2.status = 'critical';
           healthPenalty += 35;
           this.triggerAlarmIfNotExists('adcs_rw2_critical', 'adcs', 'Reaction Wheel #2', 'critical', 'RW-2 High Current Spike & Bearing Thermal Anomaly', 'Deselect RW-2 and activate redundant RW-4.');
-        } else if (rw2.currentDrawAmps > THRESHOLDS.rw2Current.warnAmps || rw2.temperatureC > 32) {
+        } else {
           // DETERMINISM-1: the FOD rule is "N CONSECUTIVE frames" above the warning
           // current, so the debounce counter is the gate. It is engine-private state
           // and travels in TwinCheckpoint, or a restored twin would re-accumulate the
           // window from zero and drop an already-latched warning.
-          this.rw2CurrentWarningFrames += 1;
-          if (isFodAdcsWarning(rw2.currentDrawAmps, this.rw2CurrentWarningFrames)) {
-            rw2.status = 'warning';
-            healthPenalty += 15;
-            this.triggerAlarmIfNotExists('adcs_rw2_warn', 'adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Current Deviation Exceeds Nominal Envelope');
+          //
+          // DEFECT-1 (this branch): the counter was incremented ONLY inside this
+          // arm and reset NOWHERE, so a frame that fell back below the warning
+          // band kept its contribution to the window forever. That silently
+          // dropped the "consecutive" half of the rule: measured pre-fix, three
+          // excursions at I = 0.5522 / 0.5747 / 0.5776 A separated by
+          // below-band frames latched `adcs_rw2_warn` on frames = 3, when only
+          // one frame of each run was ever above 0.55 A. `isFodAdcsWarning`
+          // already implements the correct `current > warn && frames >= N`
+          // conjunction; the defect was entirely in what the engine counted, not
+          // in the shared gate.
+          //
+          // The reset lives on the `else` of the warn/crit test so EVERY frame
+          // that is not currently in the warning band breaks the run — including
+          // frames where the wheel is inactive or the fault is absent, which the
+          // `if (rw2 && rw2.isActive)` guard above skips entirely. A single
+          // one-line reset placed under the guard cannot see those frames.
+          const aboveWarningBand = rw2.currentDrawAmps > THRESHOLDS.rw2Current.warnAmps;
+          if (!aboveWarningBand) {
+            this.rw2CurrentWarningFrames = 0;
+          } else {
+            this.rw2CurrentWarningFrames = Math.min(
+              THRESHOLDS.rw2Current.warnConsecutiveFrames,
+              this.rw2CurrentWarningFrames + 1,
+            );
+            if (isFodAdcsWarning(rw2.currentDrawAmps, this.rw2CurrentWarningFrames)) {
+              rw2.status = 'warning';
+              healthPenalty += 15;
+              this.triggerAlarmIfNotExists('adcs_rw2_warn', 'adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Current Deviation Exceeds Nominal Envelope');
+            }
           }
         }
 
         if (rw2.frictionCoeff > 0.04) {
           // H-5 / P1-06 fix: deterministic pitch perturbation
-          this.state.attitude.pitchDeg += (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 17) * 0.4 - 0.2) * dtSeconds * 10;
+          this.state.attitude.pitchDeg += (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 17) * 0.4 - 0.2) * stepSeconds * 10;
           this.state.attitude.ratesDegS[1] = 0.08 * fault.intensity;
         }
       }
@@ -1021,7 +1143,7 @@ export class SatelliteDigitalTwin {
         st1.status = 'critical';
         healthPenalty += 25;
         this.triggerAlarmIfNotExists('st1_loss', 'adcs', 'Star Tracker #1', 'critical', 'ST-1 Lost Inertial Star Lock - Pattern Match Failed', 'Switch navigation to ST-2 and reset ST-1 FPGA.');
-        this.state.attitude.yawDeg += 0.08 * dtSeconds;
+        this.state.attitude.yawDeg += 0.08 * stepSeconds;
       }
     }
 
@@ -1060,7 +1182,7 @@ export class SatelliteDigitalTwin {
     // hardware it names; τ = 20 s keeps transients smooth and the whole
     // block is a pure function of (state, dt) — replay-deterministic.
     {
-      const relax = 1 - Math.exp(-dtSeconds / 20);
+      const relax = 1 - Math.exp(-stepSeconds / 20);
       const nodeTarget = (id: string, target: number): void => {
         const node = this.state.thermalNodes.find((n) => n.id === id);
         if (node) node.temperatureC = parseFloat((node.temperatureC + (target - node.temperatureC) * relax).toFixed(3));
@@ -1092,7 +1214,7 @@ export class SatelliteDigitalTwin {
       const tauCtrl = 8;                    // control authority (s)
       const kAtt = 0.0015;                  // pointing P gain (°/s per ° error)
       const distAmp = 0.0012;               // disturbance rate bias (°/s)
-      const kCtrl = 1 - Math.exp(-dtSeconds / tauCtrl);
+      const kCtrl = 1 - Math.exp(-stepSeconds / tauCtrl);
       const th2 = 2 * Math.PI * orbitPhase;
       for (let i = 0; i < 3; i++) {
         let cmd: number;
@@ -1115,7 +1237,7 @@ export class SatelliteDigitalTwin {
           }
         }
         att.ratesDegS[i] = parseFloat((att.ratesDegS[i] + (cmd - att.ratesDegS[i]) * kCtrl).toFixed(5));
-        ang[i] = wrap180(ang[i] + att.ratesDegS[i] * dtSeconds);
+        ang[i] = wrap180(ang[i] + att.ratesDegS[i] * stepSeconds);
       }
       att.rollDeg = parseFloat(ang[0].toFixed(3));
       att.pitchDeg = parseFloat(ang[1].toFixed(3));
@@ -1144,7 +1266,7 @@ export class SatelliteDigitalTwin {
       // is powered down; the per-cell draws below follow the reduced bus demand.
       loadDemandWatts = Math.max(0, loadDemandWatts - ORBITDECK_SHED_SAVINGS_W);
       const payloadNode = this.state.thermalNodes.find((n) => n.id === 'PAYLOAD');
-      if (payloadNode) payloadNode.temperatureC = Math.max(12.0, payloadNode.temperatureC - 0.5 * dtSeconds * 10);
+      if (payloadNode) payloadNode.temperatureC = Math.max(12.0, payloadNode.temperatureC - 0.5 * stepSeconds * 10);
     }
     const activeCells = this.state.battery.cells.filter(c => c.status !== 'offline');
     // [28 V BUS equation] I = P / V on the regulated bus.
@@ -1164,7 +1286,7 @@ export class SatelliteDigitalTwin {
 
     // [14.8 V PACK equation] Wh capacity = capacityAh × nominal 4S pack voltage.
     const packCapacityWh = this.state.battery.capacityAh * ORBITDECK_PACK_NOMINAL_V;
-    const socDeltaPct = (this.state.battery.netPowerWatts / packCapacityWh) * 100 * (dtSeconds / 3600);
+    const socDeltaPct = (this.state.battery.netPowerWatts / packCapacityWh) * 100 * (stepSeconds / 3600);
     this.state.battery.stateOfChargePct = Math.max(5, Math.min(100, this.state.battery.stateOfChargePct + socDeltaPct));
 
     // 5. Global Health — L-7 fix: combine the live fault penalty with the stale bucket
@@ -1172,7 +1294,7 @@ export class SatelliteDigitalTwin {
     // gives a ~7-10s recovery tail. Health never drops below 5 (instrumentation floor).
     const totalPenalty = healthPenalty + this.staleHealthPenalty;
     this.state.globalHealth = Math.max(5, 100 - totalPenalty);
-    this.staleHealthPenalty = Math.max(0, this.staleHealthPenalty * (1 - dtSeconds * 0.5));
+    this.staleHealthPenalty = Math.max(0, this.staleHealthPenalty * (1 - stepSeconds * 0.5));
     this.state.activeAlarmsCount = this.alarms.filter(a => !a.cleared).length;
 
     return this.state;
@@ -1209,8 +1331,10 @@ export class SatelliteDigitalTwin {
   // M-10 helper: compute azimuth/elevation/slantRange from sat to ground station.
   // Architecture pass: the spherical-Earth math moved verbatim to
   // utils/orbitalGeometry (was one of three hand-copied implementations);
-  // the 0.1° / 0.1 km display rounding stays HERE so persisted state — and
-  // the physicsGolden / packFlightTest hashes derived from it — is unchanged.
+  // the 0.1° / 0.1 km display rounding stays HERE so the numbers the engine
+  // derives from these angles do not change. (`tests/unit/physicsGolden.test.ts`
+  // pins the run's invariants, not the rounded values themselves — it would not
+  // catch a rounding edit; the rounding is kept for display parity.)
   private computeLookAngles(
     satLatDeg: number,
     satLngDeg: number,
@@ -1392,13 +1516,61 @@ export class SatelliteDigitalTwin {
     if (cell2 && cell2.status !== 'offline' && Math.abs(cell2.temperatureC - 24.5) > 0.5) {
       this.recoveryTails.set('cell2_recovery', this.synthesizeRecoveryTail('cell2_recovery', 'BATTERY_CELL2_THERMAL_RUNAWAY'));
     }
+    const prop = this.state.propulsion;
+    if (prop && !this.activeFaults.has('PROPULSION_OVERPRESSURE') && (
+      Math.abs(prop.tankPressureBar - 16.5) > 0.05 ||
+      Math.abs(prop.chamberTempC - 21.0) > 0.5
+    )) {
+      this.recoveryTails.set('prop_recovery', this.synthesizeRecoveryTail('prop_recovery', 'PROPULSION_OVERPRESSURE'));
+    }
+    const st1 = this.state.starTrackers.find(s => s.id === 1);
+    if (st1 && !this.activeFaults.has('STAR_TRACKER_LOCK_LOSS') && (
+      !st1.locked || !st1.validRate || st1.status !== 'nominal' ||
+      st1.trackedStars < STAR_TRACKER_NOMINAL_STARS
+    )) {
+      this.recoveryTails.set('st_recovery', this.synthesizeRecoveryTail('st_recovery', 'STAR_TRACKER_LOCK_LOSS'));
+    }
   }
 
   /** Deterministic fresh recovery tail for restoreCheckpoint: decays the
    *  CURRENT (checkpointed) readings toward nominal over the standard tail
    *  duration. Deterministic function of state + dt only. */
-  private synthesizeRecoveryTail(key: 'rw2_recovery' | 'cell2_recovery', _faultType: 'RW2_BEARING_DEGRADATION' | 'BATTERY_CELL2_THERMAL_RUNAWAY'): (dtSeconds: number) => boolean {
+  private synthesizeRecoveryTail(
+    key: 'rw2_recovery' | 'cell2_recovery' | 'prop_recovery' | 'st_recovery',
+    _faultType: 'RW2_BEARING_DEGRADATION' | 'BATTERY_CELL2_THERMAL_RUNAWAY' | 'PROPULSION_OVERPRESSURE' | 'STAR_TRACKER_LOCK_LOSS',
+  ): (dtSeconds: number) => boolean {
     let elapsed = 0;
+    if (key === 'st_recovery') {
+      const st1 = this.state.starTrackers.find(s => s.id === 1)!;
+      return (dtSeconds: number) => {
+        elapsed += dtSeconds;
+        st1.trackedStars = Math.round(SatelliteDigitalTwin.approach(st1.trackedStars, STAR_TRACKER_NOMINAL_STARS, dtSeconds, RECOVERY_TAIL_TAU_SEC));
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          st1.trackedStars = STAR_TRACKER_NOMINAL_STARS;
+          st1.locked = true;
+          st1.validRate = true;
+          st1.status = 'nominal';
+          return true;
+        }
+        return false;
+      };
+    }
+    if (key === 'prop_recovery') {
+      const prop = this.state.propulsion;
+      const targetPressureBar = 16.5;
+      return (dtSeconds: number) => {
+        elapsed += dtSeconds;
+        prop.tankPressureBar = SatelliteDigitalTwin.approach(prop.tankPressureBar, targetPressureBar, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        prop.chamberTempC = SatelliteDigitalTwin.approach(prop.chamberTempC, 21.0, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          prop.tankPressureBar = targetPressureBar;
+          prop.chamberTempC = 21.0;
+          prop.status = 'nominal';
+          return true;
+        }
+        return false;
+      };
+    }
     if (key === 'rw2_recovery') {
       const rw2 = this.state.reactionWheels.find(w => w.id === 2)!;
       const targets = rw2.isActive

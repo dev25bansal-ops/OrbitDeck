@@ -2,10 +2,12 @@
  * OrbitDeck Real-Time Data Stream Service
  * Continuously polls public space agency feeds and caches for frontend consumption.
  *
- * Live sources (all public, no auth):
+ * Live sources (all public, no auth unless noted):
  *  - NOAA SWPC: planetary Kp index, GOES-18 solar X-ray flux, solar wind
  *  - CelesTrak: real NORAD TLEs for the fleet satellites
- *  - wheretheiss.at: live ISS sub-satellite point (fallback orbit check)
+ *  - SatNOGS DB: crowdsourced TLE mirror (no-auth, 2h cadence)
+ *  - wheretheiss.at: live ISS sub-satellite point, server-side mirror (no-auth, 15s)
+ *  - N2YO: keyed TLE source, polled ONLY when N2YO_API_KEY is set (hourly cap)
  */
 
 // SRV-L1 fix: the X-ray flux classifier used to be duplicated here; import the
@@ -30,7 +32,28 @@ const EXTERNAL = {
   xray: 'https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json',
   solarWind: 'https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json',
   f107: 'https://services.swpc.noaa.gov/json/f107_cm_flux.json',
+  satnogsTle: 'https://db.satnogs.org/api/tle/?format=json',
+  issPosition: 'https://api.wheretheiss.at/v1/satellites/25544',
 };
+
+const N2YO_ISS_TLE_URL = 'https://api.n2yo.com/rest/v1/satellite/tle/25544';
+
+export interface IssPosition {
+  latitude: number;
+  longitude: number;
+  altitudeKm: number;
+  velocityKmS: number;
+  timestamp: string;
+  fetchedAt: string;
+}
+
+export interface TleEntry {
+  name: string;
+  line1: string;
+  line2: string;
+  noradId: string;
+  fetchedAt: string;
+}
 
 interface Cached<T> { data: T | null; ts: number; lastError: StreamErrorKind | null }
 
@@ -39,13 +62,19 @@ const cache: {
   xray: Cached<{ fluxClass: string; fluxMagnitude: number; timestamp: string }[]>;
   solarWind: Cached<{ density: number | null; speed: number | null; temperature: number | null; timestamp: string }[]>;
   f107: Cached<{ flux: number; timestamp: string }[]>;
-  tles: Cached<{ name: string; line1: string; line2: string; noradId: string; fetchedAt: string }[]>;
+  tles: Cached<TleEntry[]>;
+  satnogs: Cached<TleEntry[]>;
+  iss: Cached<IssPosition>;
+  n2yo: Cached<TleEntry[]>;
 } = {
   kp: { data: null, ts: 0, lastError: null },
   xray: { data: null, ts: 0, lastError: null },
   solarWind: { data: null, ts: 0, lastError: null },
   f107: { data: null, ts: 0, lastError: null },
   tles: { data: null, ts: 0, lastError: null },
+  satnogs: { data: null, ts: 0, lastError: null },
+  iss: { data: null, ts: 0, lastError: null },
+  n2yo: { data: null, ts: 0, lastError: null },
 };
 
 // ---------------------------------------------------------------- error codes
@@ -78,6 +107,9 @@ const FRESH_WINDOWS_MS = {
   solarWind: 10 * 60_000,
   f107: 2 * 3600_000,
   tles: 6 * 3600_000,
+  satnogs: 6 * 3600_000,
+  iss: 60_000,
+  n2yo: 6 * 3600_000,
 } as const;
 
 // Fleet NORAD IDs — real satellites tracked via CelesTrak
@@ -222,9 +254,21 @@ async function pollF107(): Promise<void> {
 
 async function pollTles(): Promise<void> {
   const results: { name: string; line1: string; line2: string; noradId: string; fetchedAt: string }[] = [];
+  let firstError: unknown = null;
+  // Failure accounting is per GROUP, not a TLE count. The old
+  // `failed = FLEET_TLE_GROUPS.length - results.length` was wrong in both
+  // directions: a group can legitimately answer with MORE than one TLE (the
+  // triple loop below), which deflated `failed` below zero and hid real HTTP
+  // failures as a healthy round; and a fetch that succeeds with an EMPTY body
+  // never throws, so an all-empty round reached the total-failure branch with
+  // firstError === null and served classifyStreamError(null) = 'unknown' — a
+  // fabricated kind for a round in which no fetch failed.
+  let failedGroups = 0;
+  let emptyGroups = 0;
   for (const sat of FLEET_TLE_GROUPS) {
     try {
       const text = await fetchText(sat.url, 6000);
+      const groupTles: typeof results = [];
       if (text) {
         const lines = text.split('\n').map(l => l.replace(/\r/g, '')).filter(l => l.trim().length > 0);
         // CelesTrak TLE format: triplets of name, line1 (starts '1 '), line2 (starts '2 ')
@@ -232,7 +276,7 @@ async function pollTles(): Promise<void> {
           const line1 = lines[i + 1];
           const line2 = lines[i + 2];
           if (line1?.startsWith('1 ') && line2?.startsWith('2 ')) {
-            results.push({
+            groupTles.push({
               name: lines[i].trim() || sat.name,
               line1: line1.trim(),
               line2: line2.trim(),
@@ -242,13 +286,161 @@ async function pollTles(): Promise<void> {
           }
         }
       }
+      // Upstream answered (HTTP 200) but yielded zero usable TLEs — a
+      // parse-family signal, the same bucket pollSatnogsTle uses.
+      if (groupTles.length === 0) emptyGroups += 1;
+      results.push(...groupTles);
     } catch (e) {
+      if (firstError === null) firstError = e;
+      failedGroups += 1;
       log.warn({ err: e, sat: sat.name }, '[stream] TLE fetch failed');
     }
   }
+  const errorKind = failedGroups > 0
+    ? classifyStreamError(firstError)
+    : (emptyGroups > 0 ? 'parse' : null);
   if (results.length > 0) {
-    cache.tles = { data: results, ts: Date.now(), lastError: null };
-    log.info(`[stream] TLEs updated: ${results.length} satellites`);
+    // Backlog-7: a partial round must MERGE with the previous cache instead
+    // of replacing it — satellites that failed this round keep their last
+    // known-good TLE (keyed by noradId), so a transient outage cannot drop
+    // the rest of the fleet from the mission console. A fully successful
+    // round clears the error like every sibling poller.
+    const merged = new Map(results.map((r) => [r.noradId, r]));
+    for (const prev of cache.tles.data ?? []) {
+      if (!merged.has(prev.noradId)) merged.set(prev.noradId, prev);
+    }
+    cache.tles = {
+      data: Array.from(merged.values()),
+      ts: Date.now(),
+      lastError: errorKind,
+    };
+    log.info(`[stream] TLEs updated: ${results.length} satellites${errorKind ? ` (${errorKind})` : ''}`);
+  } else if (errorKind !== null) {
+    // A totally failed round: record the error like every sibling poller
+    // (pollKp/pollXray/pollF107 all set lastError in their catch), keeping
+    // the previous data. Without this, /api/streams/health reports
+    // tles.error: null on a dead feed.
+    cache.tles.lastError = errorKind;
+  }
+}
+
+/** Parse one candidate TLE triple. Returns null when the lines are not a
+ *  valid NORAD pair — unusable samples are DROPPED, never defaulted. */
+function toTleEntry(name: unknown, line1: unknown, line2: unknown): TleEntry | null {
+  if (typeof line1 !== 'string' || typeof line2 !== 'string') return null;
+  const l1 = line1.trim();
+  const l2 = line2.trim();
+  if (!l1.startsWith('1 ') || !l2.startsWith('2 ')) return null;
+  const label = typeof name === 'string' && name.trim().length > 0 ? name.trim() : 'UNKNOWN';
+  return {
+    name: label,
+    line1: l1,
+    line2: l2,
+    noradId: l1.substring(2, 7).trim(),
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+async function pollSatnogsTle(): Promise<void> {
+  try {
+    // SatNOGS DB is paginated ({results:[...]}) but a bare array is accepted
+    // so a proxy that unwraps the envelope keeps working.
+    const raw = await fetchJson<{ results?: unknown } | unknown[]>(EXTERNAL.satnogsTle, 8000);
+    const list: unknown[] = Array.isArray(raw)
+      ? raw
+      : (raw && typeof raw === 'object' && Array.isArray((raw as { results?: unknown }).results)
+        ? ((raw as { results: unknown[] }).results)
+        : []);
+    const results: TleEntry[] = [];
+    for (const item of list) {
+      if (results.length >= 500) break; // bound memory: mirror, not archive
+      if (item && typeof item === 'object') {
+        const r = item as Record<string, unknown>;
+        const entry = toTleEntry(
+          r.tle0 ?? r.name ?? r.satellite ?? r.norad_name,
+          r.tle1 ?? r.line1 ?? r.tle_line1,
+          r.tle2 ?? r.line2 ?? r.tle_line2,
+        );
+        if (entry) results.push(entry);
+      }
+    }
+    if (results.length > 0) {
+      cache.satnogs = { data: results, ts: Date.now(), lastError: null };
+      log.info(`[stream] SatNOGS TLEs updated: ${results.length} entries`);
+    } else {
+      cache.satnogs.lastError = 'parse';
+    }
+  } catch (e) {
+    cache.satnogs.lastError = classifyStreamError(e);
+    log.warn({ err: e }, '[stream] SatNOGS TLE poll failed');
+  }
+}
+
+async function pollIssPosition(): Promise<void> {
+  try {
+    const raw = await fetchJson<{
+      latitude?: unknown; longitude?: unknown; altitude?: unknown;
+      velocity?: unknown; timestamp?: unknown;
+    }>(EXTERNAL.issPosition, 8000);
+    const lat = typeof raw?.latitude === 'number' && Number.isFinite(raw.latitude) ? raw.latitude : null;
+    const lng = typeof raw?.longitude === 'number' && Number.isFinite(raw.longitude) ? raw.longitude : null;
+    const alt = typeof raw?.altitude === 'number' && Number.isFinite(raw.altitude) ? raw.altitude : null;
+    const vel = typeof raw?.velocity === 'number' && Number.isFinite(raw.velocity) ? raw.velocity : null;
+    // Domain gate: a non-finite or out-of-range fix is ABSENT data, never a
+    // defaulted (0,0) point that would render the ISS off Africa.
+    if (lat === null || lng === null || alt === null || vel === null
+      || lat < -90 || lat > 90 || lng < -180 || lng > 180 || alt <= 0) {
+      cache.iss.lastError = 'parse';
+      return;
+    }
+    const stamp = typeof raw?.timestamp === 'number' && Number.isFinite(raw.timestamp)
+      ? new Date(raw.timestamp * 1000).toISOString()
+      : new Date().toISOString();
+    cache.iss = {
+      data: {
+        latitude: lat, longitude: lng, altitudeKm: alt, velocityKmS: vel,
+        timestamp: stamp, fetchedAt: new Date().toISOString(),
+      },
+      ts: Date.now(),
+      lastError: null,
+    };
+  } catch (e) {
+    // Negative cache: retain the previous fix, record only the bounded kind.
+    cache.iss.lastError = classifyStreamError(e);
+    log.warn({ err: e }, '[stream] ISS position poll failed');
+  }
+}
+
+async function pollN2yoTle(): Promise<void> {
+  // Keyed source with an hourly transaction cap: absent key means skipped,
+  // never failed — the cache stays null and health reports not-fresh.
+  const apiKey = process.env.N2YO_API_KEY?.trim();
+  if (!apiKey) return;
+  try {
+    // N2YO REST v1: the key is a QUERY PARAMETER. N2YO_ISS_TLE_URL has no
+    // pre-existing query string, so the separator must be "?" — the old
+    // `&apiKey=` put the key in the PATH, every request was keyless, and
+    // the service 403'd the whole keyed feed.
+    const sep = N2YO_ISS_TLE_URL.includes('?') ? '&' : '?';
+    const raw = await fetchJson<{ tle?: unknown }>(`${N2YO_ISS_TLE_URL}${sep}apiKey=${encodeURIComponent(apiKey)}`, 8000);
+    const tle = typeof raw?.tle === 'string' ? raw.tle : null;
+    if (!tle) {
+      cache.n2yo.lastError = 'parse';
+      return;
+    }
+    const lines = tle.split('\n').map((l) => l.replace(/\r/g, '')).filter((l) => l.trim().length > 0);
+    const line1 = lines.find((l) => l.trim().startsWith('1 '));
+    const line2 = lines.find((l) => l.trim().startsWith('2 '));
+    const entry = toTleEntry('ISS (ZARYA)', line1, line2);
+    if (!entry) {
+      cache.n2yo.lastError = 'parse';
+      return;
+    }
+    cache.n2yo = { data: [entry], ts: Date.now(), lastError: null };
+    log.info('[stream] N2YO TLE updated: ISS');
+  } catch (e) {
+    cache.n2yo.lastError = classifyStreamError(e);
+    log.warn({ err: e }, '[stream] N2YO TLE poll failed');
   }
 }
 
@@ -257,8 +449,10 @@ export function startStreamPolling(): void {
   if (process.env.DISABLE_STREAMS === '1') return;
   // Initial poll
   pollKp(); pollXray(); pollSolarWind(); pollF107(); pollTles();
+  pollSatnogsTle(); pollIssPosition(); pollN2yoTle();
 
-  // Cadences: NOAA updates ~1-5 min; TLEs 2x daily but poll 2h for freshness
+  // Cadences: NOAA updates ~1-5 min; TLEs 2x daily but poll 2h for freshness;
+  // ISS position moves ~7.6 km/s so mirror at 15 s with a 60 s fresh window.
   // K6R-29: unref-ed like every interval in server.ts. Without this the five
   // pollers are the only live handles holding the event loop open, so a script
   // or test that imports this module can never exit on its own.
@@ -267,6 +461,9 @@ export function startStreamPolling(): void {
   setInterval(pollSolarWind, 60_000).unref();
   setInterval(pollF107, 30 * 60_000).unref();
   setInterval(pollTles, 2 * 3600_000).unref();
+  setInterval(pollSatnogsTle, 2 * 3600_000).unref();
+  setInterval(pollIssPosition, 15_000).unref();
+  setInterval(pollN2yoTle, 2 * 3600_000).unref();
 }
 
 /**
@@ -277,21 +474,46 @@ export function startStreamPolling(): void {
  * table is shared with getStreamHealth() so the served snapshot and
  * /api/streams/health can never disagree about what is fresh.
  */
-function withFreshness<K extends keyof typeof FRESH_WINDOWS_MS>(
+// W59/ISS-12: `body` is generic rather than `Record<string, unknown>` so the
+// payload type SURVIVES the spread. It was `Record<string, unknown>`, which
+// widened every field to `unknown` and made the return type
+// `Record<string, unknown> & {ageMs, stale}` — so `streams.kp.latest.kp` did
+// not type-check for consumers, and server.ts had to cast. The runtime
+// behaviour is unchanged: the object is still `{...body, ageMs, stale}`.
+function withFreshness<K extends keyof typeof FRESH_WINDOWS_MS, B extends object>(
   key: K,
-  body: Record<string, unknown>,
-): Record<string, unknown> & { ageMs: number; stale: boolean } {
+  body: B,
+): B & { ageMs: number; stale: boolean } {
   const ageMs = Math.max(0, Date.now() - cache[key].ts);
   return { ...body, ageMs, stale: ageMs >= FRESH_WINDOWS_MS[key] };
 }
 
-export function getStreamData() {
+// W59/ISS-12: the explicit return type is load-bearing, not decoration.
+// `withFreshness` is generic, so without an annotation the ternary's inferred
+// type widened to `{}` at the call site in server.ts and `streams.kp.latest.kp`
+// stopped type-checking. Naming the shape here makes the contract explicit for
+// every consumer — server.ts reads kp/xray, the web client reads solarWind/f107.
+export interface StreamData {
+  kp: { latest: { kp: number; timestamp: string }; history: Array<{ kp: number; timestamp: string }>; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  xray: { latest: { fluxClass: string; fluxMagnitude: number; timestamp: string }; history: Array<{ fluxClass: string; fluxMagnitude: number; timestamp: string }>; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  solarWind: { latest: { density: number | null; speed: number | null; temperature: number | null; timestamp: string }; history: unknown[]; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  f107: { latest: { flux: number; timestamp: string }; history: unknown[]; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  tles: { satellites: TleEntry[]; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  satnogs: { satellites: TleEntry[]; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  iss: { latest: IssPosition; fetchedAt: string; ageMs: number; stale: boolean } | null;
+  n2yo: { satellites: TleEntry[]; fetchedAt: string; ageMs: number; stale: boolean } | null;
+}
+
+export function getStreamData(): StreamData {
   return {
     kp: cache.kp.data ? withFreshness('kp', { latest: cache.kp.data[cache.kp.data.length - 1], history: cache.kp.data.slice(-48), fetchedAt: new Date(cache.kp.ts).toISOString() }) : null,
     xray: cache.xray.data ? withFreshness('xray', { latest: cache.xray.data[cache.xray.data.length - 1], history: cache.xray.data.slice(-180), fetchedAt: new Date(cache.xray.ts).toISOString() }) : null,
     solarWind: cache.solarWind.data ? withFreshness('solarWind', { latest: cache.solarWind.data[cache.solarWind.data.length - 1], history: cache.solarWind.data.slice(-60), fetchedAt: new Date(cache.solarWind.ts).toISOString() }) : null,
     f107: cache.f107.data ? withFreshness('f107', { latest: cache.f107.data[cache.f107.data.length - 1], history: cache.f107.data.slice(-30), fetchedAt: new Date(cache.f107.ts).toISOString() }) : null,
     tles: cache.tles.data ? withFreshness('tles', { satellites: cache.tles.data, fetchedAt: new Date(cache.tles.ts).toISOString() }) : null,
+    satnogs: cache.satnogs.data ? withFreshness('satnogs', { satellites: cache.satnogs.data, fetchedAt: new Date(cache.satnogs.ts).toISOString() }) : null,
+    iss: cache.iss.data ? withFreshness('iss', { latest: cache.iss.data, fetchedAt: new Date(cache.iss.ts).toISOString() }) : null,
+    n2yo: cache.n2yo.data ? withFreshness('n2yo', { satellites: cache.n2yo.data, fetchedAt: new Date(cache.n2yo.ts).toISOString() }) : null,
   };
 }
 
@@ -304,6 +526,9 @@ export function getStreamHealth() {
     solarWind: { fresh: fresh(cache.solarWind.ts, 'solarWind'), error: cache.solarWind.lastError },
     f107: { fresh: fresh(cache.f107.ts, 'f107'), error: cache.f107.lastError },
     tles: { fresh: fresh(cache.tles.ts, 'tles'), error: cache.tles.lastError },
+    satnogs: { fresh: fresh(cache.satnogs.ts, 'satnogs'), error: cache.satnogs.lastError },
+    iss: { fresh: fresh(cache.iss.ts, 'iss'), error: cache.iss.lastError },
+    n2yo: { fresh: fresh(cache.n2yo.ts, 'n2yo'), error: cache.n2yo.lastError },
   };
   // P-08 fix: precompute anyFresh once per call. Object.values is cheap
   // but on a hot path the per-call allocation added up.

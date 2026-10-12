@@ -33,76 +33,31 @@ import {
   VELOCITY_ARROW_MIN_SCALE,
   VELOCITY_ARROW_MAX_SCALE,
 } from './tuning';
-import { sceneSunState } from './RealisticSpaceEnvironment';
-import { texUnitVector, solarDeclinationDeg, subsolarLongitudeDeg } from '../../utils/sunGeometry';
+import { sceneSunState } from './sceneSunState';
+// W59: the two PURE sun-direction transforms and the velocity-arrow scale live
+// in a sibling `.ts` module so this component module exports only components —
+// Fast Refresh (`react/only-export-components`) cannot hot-reload a file that
+// mixes the two. Pure three.js math, zero React.
+import {
+  applyVelocityArrowPose,
+  sunArrowWorldToLocal,
+  sunDirectionFromMissionTime,
+} from './guidanceVectorMath';
+// W59 CORRECTION: the two transforms were also re-exported here so
+// `GuidanceVectorsSun.test.ts` could keep its old import path; a re-export
+// re-triggers the rule rather than silencing it, so that suite now imports
+// from `guidanceVectorMath` directly.
+// W63: the models' shared NaN-safe attitude conversion. The frame loop below
+// converts the live attitude degrees through it, so a poisoned angle degrades
+// the arrows to a level attitude instead of writing an all-NaN quaternion —
+// the exact inconsistency vs the models that `safeAttitudeRad` exists to
+// prevent (it folds a non-finite degree to 0; three's Euler does not).
+import { safeAttitudeRad } from './satelliteModelMath';
 
-/**
- * D-32 fix — the guidance sun arrow now points at the SAME sun the scene
- * renders, using the SAME Euler convention the model applies. The arrows
- * are mounted INSIDE the attitude group, which the model rotates with
- * +Euler as X=pitch / Y=yaw / Z=roll (rotation.x/y/z). So:
- *
- *  1. direction source: `sceneSunState` — the LIVE world-space sun vector
- *     written every frame by RealisticSpaceEnvironment (built from
- *     utils/sunGeometry + the Earth orientation quaternion, the same math
- *     that lights the globe and draws the terminator). No hard-coded
- *     `(1,0.8,1)` that can drift from the rendered scene.
- *  2. convention: the world sun direction is brought into the arrow's
- *     local frame with the exact INVERSE of the model's +Euler rotation
- *     (built as the +Euler itself, then quaternion-inverted). The parent
- *     attitude group then re-applies that rotation, cancelling it exactly —
- *     an order-correct inverse, NOT the old per-axis negation
- *     `Euler(-p,-y,-r)`, which is not the inverse of `Euler(p,y,r)` under
- *     three's XYZ composition and made the arrow wobble with attitude.
- *
- * Fallback (environment not mounted, e.g. viewer without the Earth rig):
- * derive the direction from the same sunGeometry helpers against the live
- * mission clock — still the shared source, no magic constant.
- *
- * The pure helper is exported for the vitest contract suite
- * (GuidanceVectorsSun.test.ts).
- */
-
-/** DEG2RAD used when reading attitude degrees (see SatelliteState.attitude). */
-const DEG2RAD = Math.PI / 180;
-
-/**
- * Transform a WORLD-space sun direction into the LOCAL frame of the
- * guidance arrows (children of the attitude group). `attitudeEuler` must
- * be the model's own Euler — `Euler(pitch, yaw, roll, 'XYZ')`, the exact
- * convention SatelliteModel / SatelliteModelGLTF write to the group — and
- * the result is that Euler's true quaternion inverse applied to the sun
- * vector. When the parent group re-applies the attitude rotation the arrow
- * lands on the world sun direction exactly, for any angle combination.
- */
-export function sunArrowWorldToLocal(
-  sunWorldDir: Readonly<THREE.Vector3>,
-  attitudeEuler: THREE.Euler,
-  scratchQuat: THREE.Quaternion,
-  out: THREE.Vector3
-): THREE.Vector3 {
-  scratchQuat.setFromEuler(attitudeEuler).invert();
-  return out.copy(sunWorldDir).applyQuaternion(scratchQuat).normalize();
-}
-
-/**
- * D-32 fallback: world-space sun direction derived from the SAME
- * utils/sunGeometry helpers RealisticSpaceEnvironment uses (declination +
- * westward-drift sub-solar longitude), anchored on the live satellite
- * longitude and mission clock. Used only while the live environment sun
- * has not published yet — never a hard-coded vector.
- */
-export function sunDirectionFromMissionTime(
-  spacecraftLonDeg: number,
-  missionTimeSeconds: number,
-  epochMs: number,
-  out: THREE.Vector3
-): THREE.Vector3 {
-  const decl = solarDeclinationDeg(epochMs);
-  const sunLon = subsolarLongitudeDeg(spacecraftLonDeg, missionTimeSeconds);
-  const [sx, sy, sz] = texUnitVector(decl, sunLon);
-  return out.set(sx, sy, sz).normalize();
-}
+/* W59: `sunArrowWorldToLocal` and `sunDirectionFromMissionTime` moved verbatim to
+ * ./guidanceVectorMath together with the D-32 comment above that documents their
+ * shared-source and Euler-inverse contracts. The long D-32 rationale that introduced
+ * them stays here, since it explains how the ARROWS use these two functions. */
 
 export interface GuidanceVectorsProps {
   /** LIVE twin state ref (read inside useFrame — never a render prop). */
@@ -131,6 +86,20 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
   const tmpDirRef = useRef(new THREE.Vector3());
   const tmpEulerRef = useRef(new THREE.Euler());
   const tmpQuatRef = useRef(new THREE.Quaternion());
+  // W59 follow-up: the wall-clock epoch behind the mission-time fallback's
+  // solar declination, captured ONCE per remount instead of reading the wall
+  // clock inside the ~60 Hz frame body. The per-frame read was the same defect
+  // class the env's W59 fix removed from RealisticSpaceEnvironment (a Date
+  // allocated every frame, against this component's own
+  // zero-per-frame-allocation contract — `solarDeclinationDeg` routes through
+  // `dayOfYear`, which constructs a `new Date(epochMs)` on every call). The
+  // env caches its declination for the tab's lifetime behind a null latch;
+  // this is the same steady state reached the simple way: capture the epoch
+  // once at mount via a zero-dep memo, so the frame body reads a NUMBER and
+  // never touches the wall clock. Declination moves <0.4 deg/day, so
+  // once-per-remount is behaviour-identical at the 5-second Kp-poll
+  // granularity the README documents for time-dependent visuals.
+  const fallbackEpochMs = useMemo(() => Date.now(), []);
 
   // A16-M4 fix: ArrowHelpers are handed to <primitive>, which R3F never
   // auto-disposes — every mount/unmount leaked 6 Line+cone geometries and
@@ -174,21 +143,36 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
     } else {
       // Environment not mounted / not yet published — derive from the same
       // sunGeometry helpers against the live mission clock (shared source,
-      // no magic constant).
-      sunDirectionFromMissionTime(s.longitudeDeg, s.missionTimeSeconds, Date.now(), tmpDir);
+      // no magic constant). The wall-clock epoch is the once-per-remount
+      // memo above — a captured NUMBER, not a fresh wall-clock read — so the
+      // frame body never touches the wall clock (W59 follow-up, see
+      // `fallbackEpochMs`).
+      sunDirectionFromMissionTime(
+        s.longitudeDeg, s.missionTimeSeconds, fallbackEpochMs, tmpDir);
     }
     // Body → arrow-local: the exact inverse of the model's +Euler attitude
     // (X=pitch / Y=yaw / Z=roll). The parent attitude group re-applies that
     // rotation, so the arrow finishes pointing at the live sun in world
     // space without the old negated-Euler drift.
+    //
+    // W63: the degrees go through `safeAttitudeRad` — the SAME conversion
+    // both model paths use — instead of an inline `* DEG2RAD`. The inline
+    // fold was an asymmetry: a poisoned angle (NaN rates walk all three
+    // attitudes through the physics engine's `wrap180`) degraded the
+    // SATELLITE to a level attitude but left this arrow's quaternion
+    // all-NaN — three never recomputes an all-NaN matrixWorld from finite
+    // numbers again, so the sun arrow vanishes for the rest of the session
+    // while the satellite it is supposed to invert still renders level.
+    // `safeAttitudeRad` folds a non-finite degree to 0 (a level attitude),
+    // so the arrow now degrades with the model, not instead of it.
+    const [pitchRad, yawRad, rollRad] = safeAttitudeRad(
+      s.attitude.rollDeg,
+      s.attitude.pitchDeg,
+      s.attitude.yawDeg,
+    );
     sunArrowWorldToLocal(
       tmpDir,
-      tmpEulerRef.current.set(
-        s.attitude.pitchDeg * DEG2RAD,
-        s.attitude.yawDeg * DEG2RAD,
-        s.attitude.rollDeg * DEG2RAD,
-        'XYZ'
-      ),
+      tmpEulerRef.current.set(pitchRad, yawRad, rollRad, 'XYZ'),
       tmpQuatRef.current,
       tmpDir
     );
@@ -198,9 +182,20 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
     arrowHelpers.nadirArrow.setDirection(tmpDir.set(0, 0, -1));
 
     // Velocity arrow: prograde (+Y in LVLH), scaled by velocity (7.5 km/s nominal).
-    const vScale = THREE.MathUtils.clamp(s.velocityKmS / VELOCITY_REF_KMS, VELOCITY_ARROW_MIN_SCALE, VELOCITY_ARROW_MAX_SCALE);
-    arrowHelpers.velArrow.setDirection(tmpDir.set(0, 1, 0));
-    arrowHelpers.velArrow.setLength(2.0 * vScale, 0.35 * vScale, 0.18 * vScale);
+    //
+    // W59: the scale folds a non-finite `velocityKmS` to VELOCITY_ARROW_MIN_SCALE
+    // instead of passing NaN to ArrowHelper.setLength. `src/sim/orbitPropagator.ts`
+    // publishes that field straight from satellite.js with no finiteness check,
+    // and three's own MathUtils.clamp PROPAGATES NaN — so the old inline clamp
+    // wrote an all-NaN scale on the arrow's line and cone, which never recovers.
+    applyVelocityArrowPose(
+      arrowHelpers.velArrow,
+      tmpDir,
+      s.velocityKmS,
+      VELOCITY_REF_KMS,
+      VELOCITY_ARROW_MIN_SCALE,
+      VELOCITY_ARROW_MAX_SCALE,
+    );
   });
 
   return (

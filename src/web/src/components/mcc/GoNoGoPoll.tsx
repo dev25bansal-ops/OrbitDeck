@@ -23,16 +23,12 @@ import {
   type PollConsole,
   type PollResponse,
 } from '../../state/pollSequencer';
-import { CONSOLE_POSITIONS } from './consolePositions';
-
-/** Default MCC roster used when no `consoles` prop is supplied. Derived from
- *  CONSOLE_POSITIONS (id lower-cased for the poll store's key space, callsign
- *  and role = the position's full console title). Exported name kept stable. */
-export const DEFAULT_POLL_CONSOLES: PollConsole[] = CONSOLE_POSITIONS.map((p) => ({
-  id: p.id.toLowerCase(),
-  callsign: p.callsign,
-  role: p.title,
-}));
+// W59: the default roster moved to `defaultPollConsoles.ts` so this component
+// module exports only components (Fast Refresh stays a hot patch). Re-exported
+// here because `GoNoGoPoll.test.tsx` and `LaunchSequencer.test.tsx` both import
+// DEFAULT_POLL_CONSOLES from './GoNoGoPoll'.
+import { DEFAULT_POLL_CONSOLES } from './defaultPollConsoles';
+export { DEFAULT_POLL_CONSOLES } from './defaultPollConsoles';
 
 /** Simulated-poll driver cadence (the per-console delays gate the answers). */
 const DRIVER_INTERVAL_MS = 200;
@@ -138,14 +134,27 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
     switch (snap.phase) {
       case 'POLLING':
         return { text: 'POLLING', cls: 'text-mcc-info border-mcc-info/50' };
-      case 'COMPLETE':
-        return { text: 'ALL GO', cls: 'text-mcc-nominal border-mcc-nominal/50' };
+      case 'COMPLETE': {
+        // The green ALL GO chip is a claim about the WHOLE board, so it is
+        // reserved for a board where every console really answered GO. `isAllGo`
+        // deliberately counts STANDBY as answered — that is the round-progression
+        // rule and it is unchanged — but a board with an outstanding STANDBY is
+        // COMPLETE, not all-GO, and an empty roster (vacuously "all answered") is
+        // not an all-GO board either. Saying ALL GO in those states put the green
+        // nominal label beside an amber STANDBY chip, or beside zero consoles.
+        const everyGo =
+          snap.consoles.length > 0 &&
+          snap.consoles.every((c) => snap.responses[c.id] === 'GO');
+        return everyGo
+          ? { text: 'ALL GO', cls: 'text-mcc-nominal border-mcc-nominal/50' }
+          : { text: 'COMPLETE', cls: 'text-mcc-info border-mcc-info/50' };
+      }
       case 'ABORTED':
         return { text: 'ABORTED', cls: 'text-mcc-critical border-mcc-critical/50' };
       default:
         return { text: 'STANDBY', cls: 'text-mcc-dim border-mcc-line' };
     }
-  }, [snap.phase]);
+  }, [snap]);
 
   return (
     <section

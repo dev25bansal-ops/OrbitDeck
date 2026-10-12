@@ -56,6 +56,9 @@ import type {
 } from '../../types/satellite';
 import type { ChartPoint } from './ReactionWheelChart';
 import { TelemetryDashboard } from './TelemetryDashboard';
+// The single-sourced "something is clearly wrong" trip point the RW-2 tile annunciates
+// on — imported, not restated, so the test cannot drift from the value the tile uses.
+import { ADCS_FAULT_TRIP_CURRENT_AMPS, FOD_THRESHOLDS, isFodBatteryWarning } from '@shared/fodThresholds';
 
 const wheel = (id: number, currentDrawAmps: number, temperatureC: number): ReactionWheelState => ({
   id,
@@ -313,6 +316,15 @@ function submitTerminal(container: HTMLElement, line: string): void {
   fireEvent.submit(form);
 }
 
+/** Switches the subsystem strip to the EPS tab (the default is ADCS). */
+function openEpsTab(container: HTMLElement): void {
+  const tab = Array.from(container.querySelectorAll('button')).find(
+    (b) => b.textContent?.includes('EPS Power'),
+  );
+  if (!tab) throw new Error('EPS Power tab not found');
+  fireEvent.click(tab);
+}
+
 beforeEach(() => {
   executeCommand.mockClear();
 });
@@ -456,5 +468,743 @@ describe('K4-48 — prepended command log keyed by monotonic id, never by positi
       expect.stringContaining('same key'),
     );
     errorSpy.mockRestore();
+  });
+});
+
+/**
+ * CELL2-UNBOUNDED (audit) — the EPS "CELL #2 TEMPERATURE" tile was the last
+ * `.toFixed` on an OPTIONAL-CHAINED lookup in this file. Its sibling RW-2 tiles were
+ * hardened by the `readTelemetry` audit (`:56`) precisely because the twin telemetry
+ * layer models a missing node as absent; cell #2 was missed. Two distinct shapes,
+ * because `?.` short-circuits the WHOLE chain — they fail differently:
+ *
+ *  (a) node ABSENT from `cells`. `find(...)` yields undefined and `?.` short-circuits
+ *      before `.toFixed`, so nothing throws — the tile silently renders a bare `°C`
+ *      with no number beside it. `EPS_ISOLATE_BATTERY_CELL(cellId=2)` produces exactly
+ *      this state, and that command is in the single-sourced flight vocabulary
+ *      (`@shared/commandVocabulary.ts:39`) so this panel's OWN terminal can uplink it.
+ *      A green, unit-only readout is a tile that looks healthy and measures nothing.
+ *  (b) node PRESENT but its `temperatureC` field null/undefined — the malformed-frame
+ *      case the `readTelemetry` audit was filed for. `?.` no longer short-circuits,
+ *      `.toFixed` is reached on null, and the TypeError escapes to the root
+ *      ErrorBoundary, blanking the entire console.
+ */
+describe('CELL2-UNBOUNDED — the cell #2 tile survives a missing reading', () => {
+  it('renders NO DATA, not a bare unit, when cell 2 is absent from cells[]', () => {
+    const withoutCell2: SatelliteState = {
+      ...BASE,
+      battery: { ...BASE.battery, cells: [cell(1), cell(3), cell(4)] },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={withoutCell2}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    // RED on the unguarded expression: the tile renders '°C' with no reading.
+    expect(tileValue(container, 'CELL #2 TEMPERATURE').text).toBe('NO DATA °C');
+    // An ABSENT reading must not annunciate — same rule the RW-2 tiles follow.
+    expect(tileValue(container, 'CELL #2 TEMPERATURE').className).not.toContain('text-mcc-critical');
+  });
+
+  it('renders NO DATA rather than throwing when cell 2 carries a null temperature', () => {
+    // The malformed-frame shape: the node exists, the field does not. `?.` cannot
+    // save this one, so pre-fix the TypeError escapes to the ErrorBoundary and the
+    // whole console blanks. `as unknown as` is scoped to this one deliberately
+    // malformed field; every other field is a real value.
+    const nullField = {
+      ...BASE,
+      battery: {
+        ...BASE.battery,
+        cells: [cell(1), { ...cell(2), temperatureC: null as unknown as number }, cell(3), cell(4)],
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={nullField}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    // RED on the unguarded `.toFixed`: reaching it throws before this line runs.
+    expect(tileValue(container, 'CELL #2 TEMPERATURE').text).toBe('NO DATA °C');
+    expect(tileValue(container, 'CELL #2 TEMPERATURE').className).not.toContain('text-mcc-critical');
+  });
+
+  it('renders NO DATA for a NaN temperature — a non-finite value is not a measurement', () => {
+    // `readTelemetry` rejects NaN by contract (`:56-57`); the cell tile must match,
+    // or a corrupt frame prints 'NaN °C' where its RW-2 siblings print 'NO DATA'.
+    const nanField: SatelliteState = {
+      ...BASE,
+      battery: {
+        ...BASE.battery,
+        cells: [cell(1), { ...cell(2), temperatureC: Number.NaN }, cell(3), cell(4)],
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={nanField}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    expect(tileValue(container, 'CELL #2 TEMPERATURE').text).toBe('NO DATA °C');
+  });
+
+  it('still renders the present-cell value and its annunciation unchanged', () => {
+    // Control: the guard must not swallow a REAL reading. BASE has cell 2 at 22 °C,
+    // under the 40 °C limit, so the tile is nominal. This case is GREEN pre-fix, so
+    // a guard that over-reached (blanking every cell) would go red here.
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    const tile = tileValue(container, 'CELL #2 TEMPERATURE');
+    expect(tile.text).toBe('22.0 °C');
+    expect(tile.className).not.toContain('text-mcc-critical');
+  });
+
+  it('annunciates a real over-limit reading as critical', () => {
+    // Second control: the guard must not break the alarm direction either — 44 °C
+    // is a genuine reading over the 40 °C limit and must stay red.
+    const hot: SatelliteState = {
+      ...BASE,
+      battery: { ...BASE.battery, cells: [cell(1), { ...cell(2), temperatureC: 44 }, cell(3), cell(4)] },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={hot}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    const tile = tileValue(container, 'CELL #2 TEMPERATURE');
+    expect(tile.text).toBe('44.0 °C');
+    expect(tile.className).toContain('text-mcc-critical');
+  });
+});
+
+/**
+ * CELL2-UNBOUNDED (matrix) — the BATTERY CELL HEALTH & VOLTAGE DISTRIBUTION grid
+ * renders every cell's three numeric fields with bare `.toFixed`. That is the same
+ * defect as the cell-#2 tile, but with a wider blast radius: this block renders all
+ * N cells, so a single malformed cell node threw out of the whole EPS panel rather
+ * than out of one tile. Found by execution, not inspection — the null-temperature case
+ * above surfaced `TypeError: Cannot read properties of null (reading 'toFixed')` at
+ * this block's line, one frame after the tile's own guard was fixed.
+ */
+describe('CELL2-UNBOUNDED — the battery cell matrix survives malformed readings', () => {
+  /** The matrix row body: `<voltage> V | <temperature>°C` plus a `<current> A Draw` line. */
+  function matrixRow(container: HTMLElement, cellId: number): { readings: string; draw: string } {
+    const heading = Array.from(container.querySelectorAll('span')).find(
+      (el) => el.textContent?.trim() === `Cell #${cellId}`,
+    );
+    if (!heading?.parentElement?.parentElement) throw new Error(`cell #${cellId} row not found`);
+    // Row children: [0] the "Cell #n" + status header, [1] the readings line, [2] the draw line.
+    const lines = Array.from(heading.parentElement.parentElement.children) as HTMLElement[];
+    return {
+      readings: (lines[1]?.textContent ?? '').trim(),
+      draw: (lines[2]?.textContent ?? '').trim(),
+    };
+  }
+
+  it('renders NO DATA for a null field instead of throwing out of the panel', () => {
+    const malformed: SatelliteState = {
+      ...BASE,
+      battery: {
+        ...BASE.battery,
+        cells: [
+          cell(1),
+          { ...cell(2), temperatureC: null as unknown as number },
+          cell(3),
+          cell(4),
+        ],
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={malformed}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    // RED on the unguarded `.toFixed`: the render throws before this line runs.
+    expect(matrixRow(container, 2).readings).toBe('4.10 V | NO DATA°C');
+    // The healthy neighbours must still render real numbers — the guard is per-field,
+    // not per-cell, so one bad reading cannot blank the pack summary.
+    expect(matrixRow(container, 1).readings).toBe('4.10 V | 22.0°C');
+  });
+
+  it('renders NO DATA for NaN and null on every matrix field', () => {
+    // All three fields were unguarded. `readTelemetry` rejects NaN by contract, so a
+    // corrupt frame prints 'NO DATA' here exactly as its RW-2 siblings do.
+    const allBad: SatelliteState = {
+      ...BASE,
+      battery: {
+        ...BASE.battery,
+        cells: [
+          cell(1),
+          {
+            ...cell(2),
+            voltageV: Number.NaN,
+            temperatureC: Number.NaN,
+            currentDrawAmps: Number.NaN,
+          },
+          cell(3),
+          cell(4),
+        ],
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={allBad}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    const row = matrixRow(container, 2);
+    expect(row.readings).toBe('NO DATA V | NO DATA°C');
+    expect(row.draw).toBe('NO DATA A Draw');
+  });
+
+  it('leaves a healthy matrix row byte-identical to the pre-fix output', () => {
+    // Control: BASE cells are all real readings (4.10 V / 22.0 °C / 0.93 A).
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    const row = matrixRow(container, 2);
+    expect(row.readings).toBe('4.10 V | 22.0°C');
+    expect(row.draw).toBe('0.93 A Draw');
+  });
+
+  it('still renders a real zero reading as 0.00, not NO DATA', () => {
+    // The falsy-vs-absent trap this repo has been bitten by twice. A cell drawing
+    // exactly 0.00 A is a legitimate measurement (an idle or isolated cell) and must
+    // NOT be conflated with a missing one.
+    const zeroed: SatelliteState = {
+      ...BASE,
+      battery: {
+        ...BASE.battery,
+        cells: [cell(1), { ...cell(2), currentDrawAmps: 0, temperatureC: 0 }, cell(3), cell(4)],
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={zeroed}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    const row = matrixRow(container, 2);
+    expect(row.draw).toBe('0.00 A Draw');
+    expect(row.readings).toBe('4.10 V | 0.0°C');
+    expect(row.draw).not.toContain('NO DATA');
+    expect(row.readings).not.toContain('NO DATA');
+  });
+});
+
+describe('TELEMETRY-ROBUSTNESS — subsystem tabs survive null and NaN readings without throwing', () => {
+  it('EPS tab renders NO DATA for null bus voltage and state of charge', () => {
+    const malformed = {
+      ...BASE,
+      battery: {
+        ...BASE.battery,
+        busVoltageV: null as unknown as number,
+        stateOfChargePct: Number.NaN,
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={malformed}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+    expect(tileValue(container, 'BUS VOLTAGE').text).toBe('NO DATA V');
+    expect(tileValue(container, 'BATTERY STATE OF CHARGE').text).toBe('NO DATA%');
+  });
+
+  it('Thermal tab renders NO DATA for null node temperature', () => {
+    const malformed = {
+      ...BASE,
+      thermalNodes: [
+        { id: 'RW_BOX' as const, name: 'RW Box', temperatureC: null as unknown as number, minTempLimitC: -20, maxTempLimitC: 50, heaterActive: false, status: 'nominal' as const },
+      ],
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={malformed}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    const tab = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Thermal Nodes'));
+    fireEvent.click(tab!);
+    expect(container.textContent).toContain('NO DATA °C');
+  });
+
+  it('RF tab renders NO DATA for null snrDb and bitErrorRate', () => {
+    const malformed = {
+      ...BASE,
+      rf: {
+        ...BASE.rf,
+        snrDb: null as unknown as number,
+        bitErrorRate: null as unknown as number,
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={malformed}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    const tab = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('RF Telemetry'));
+    fireEvent.click(tab!);
+    expect(tileValue(container, 'SIGNAL-TO-NOISE (SNR)').text).toBe('NO DATA dB');
+    expect(tileValue(container, 'BIT ERROR RATE (BER)').text).toBe('NO DATA');
+  });
+
+  it('Propulsion tab renders NO DATA for null propulsion readings', () => {
+    const malformed = {
+      ...BASE,
+      propulsion: {
+        ...BASE.propulsion,
+        tankPressureBar: null as unknown as number,
+        propellantMassKg: Number.NaN,
+        chamberTempC: null as unknown as number,
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={malformed}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    const tab = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Propulsion RCS'));
+    fireEvent.click(tab!);
+    expect(tileValue(container, 'TANK PRESSURE').text).toBe('NO DATA Bar');
+    expect(tileValue(container, 'PROPELLANT REMAINING').text).toBe('NO DATA kg');
+    expect(tileValue(container, 'CHAMBER TEMP').text).toBe('NO DATA °C');
+  });
+});
+
+/**
+ * A07 MAJOR-3 (audit) — the uplink terminal's error and in-flight paths. Both are
+ * the difference between an honest console and a dishonest one, and neither had a
+ * test: the `catch` at `TelemetryDashboard.tsx:252` and the `cmdBusyRef` guard at
+ * `:214/:247` were unreachable from the suite, so a regression that swallowed an
+ * RPC rejection — leaving the terminal looking idle-and-clean while the uplink
+ * silently failed — would not have turned anything red.
+ */
+describe('A07 MAJOR-3: the uplink terminal surfaces faults and refuses double uplinks', () => {
+  /** Clicks the Uplink submit button and lets the pending promise settle. */
+  async function uplink(line: string) {
+    submitTerminal(dashboard.container, line);
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+  }
+
+  let dashboard: ReturnType<typeof render>;
+
+  beforeEach(() => {
+    dashboard = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+  });
+
+  it('logs an honest ERR line when the RPC rejects, leaving no clean-looking terminal', async () => {
+    executeCommand.mockImplementationOnce(async () => {
+      throw new Error('gateway timeout after 30s');
+    });
+    await uplink('ADCS_ENTER_SAFE_HOLD');
+
+    const rows = logRows(dashboard.container);
+    const newest = rows[0].textContent ?? '';
+    expect(newest).toContain('ERR:');
+    // The actual failure text is surfaced, not swallowed into a generic string.
+    expect(newest).toContain('gateway timeout after 30s');
+    expect(newest).toContain('ADCS_ENTER_SAFE_HOLD');
+    // A rejected uplink must render in the failure style (text-mcc-critical), never
+    // the nominal green a successful ACK would use.
+    expect(rows[0].className).toContain('text-mcc-critical');
+  });
+
+  it('a non-Error rejection still produces an ERR line rather than "undefined"', async () => {
+    // A socket/library rejection is not guaranteed to be an Error instance; the
+    // message must never render as the string "undefined".
+    executeCommand.mockImplementationOnce(async () => {
+      throw 'gateway closed'; // eslint-disable-line no-throw-literal
+    });
+    await uplink('ADCS_ENTER_SAFE_HOLD');
+
+    const newest = logRows(dashboard.container)[0].textContent ?? '';
+    expect(newest).toContain('ERR:');
+    expect(newest).toContain('Execution fault — no ACK received.');
+    expect(newest).not.toContain('undefined');
+  });
+
+  it('fires exactly ONE uplink for a double-submit while the first is in flight', async () => {
+    // The guard is `cmdBusyRef`, set before the await and cleared in `finally`.
+    // Without it a double-click (or button-mash) fires two uplinks of the same
+    // command — for a flight command that is two commanding actions, not one.
+    let release: (v: { success: boolean; message: string }) => void = () => undefined;
+    executeCommand.mockImplementationOnce(
+      () => new Promise<{ success: boolean; message: string }>((resolve) => { release = resolve; }),
+    );
+
+    // Two submits with no await in between: the second lands while the first is pending.
+    submitTerminal(dashboard.container, 'ADCS_ENTER_SAFE_HOLD');
+    submitTerminal(dashboard.container, 'ADCS_ENTER_SAFE_HOLD');
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+
+    expect(executeCommand, 'the busy guard let a second uplink through').toHaveBeenCalledTimes(1);
+    release({ success: true, message: 'ACK' });
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+
+    // And exactly ONE log line for that one uplink — the refused submit adds nothing.
+    const ackLines = logRows(dashboard.container).filter((r) =>
+      (r.textContent ?? '').includes('ACK'),
+    );
+    expect(ackLines).toHaveLength(1);
+  });
+
+  it('clears the in-flight guard after a fault, so the next uplink still works', async () => {
+    // `cmdBusyRef` is cleared in `finally`, NOT only on the success path. A guard
+    // left set by a thrown RPC would wedge the terminal permanently: every later
+    // command silently dropped with no ERR line and no log entry.
+    executeCommand.mockImplementationOnce(async () => {
+      throw new Error('uplink rejected');
+    });
+    await uplink('ADCS_ENTER_SAFE_HOLD');
+
+    const before = logRows(dashboard.container).length;
+    executeCommand.mockImplementationOnce(async () => ({ success: true, message: 'ACK' }));
+    await uplink('ADCS_SWITCH_WHEEL_SPARE');
+
+    expect(executeCommand).toHaveBeenCalledTimes(2);
+    const rows = logRows(dashboard.container);
+    expect(rows).toHaveLength(before + 1);
+    expect(rows[0].textContent).toContain('ACK');
+  });
+});
+
+/**
+ * THRESHOLD-LABEL (audit) — the RW-2 MOTOR CURRENT tile announces a fault with
+ * `(rw2?.currentDrawAmps ?? 0) > 0.6` (TelemetryDashboard.tsx:374), but its caption
+ * read `Threshold: < 0.50 A` — a number the code never checks. That is a UI string
+ * claiming a threshold the code does not perform: an operator told the limit is
+ * 0.50 A watching the tile sit NOMINAL at 0.55 A is being told the satellite is
+ * fine when it has already crossed the stated line. The 0.6 trip is the single-
+ * sourced `ADCS_FAULT_TRIP_CURRENT_AMPS` (src/shared/fodThresholds.ts), so the
+ * caption must name THAT value, never a different literal.
+ */
+describe('THRESHOLD-LABEL — the RW-2 caption names the value the tile actually trips on', () => {
+  /** The `Threshold: …` caption under the RW-2 MOTOR CURRENT tile (ADCS tab). */
+  function rw2ThresholdCaption(container: HTMLElement): string {
+    const cap = Array.from(container.querySelectorAll('div')).find(
+      (el) => (el.textContent ?? '').trim().startsWith('Threshold:'),
+    );
+    if (!cap) throw new Error('RW-2 threshold caption not found in the ADCS tab');
+    return (cap.textContent ?? '').trim();
+  }
+
+  it('states the single-sourced fault-trip current, not a different number', () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    const caption = rw2ThresholdCaption(container);
+    // RED on the pre-fix `Threshold: < 0.50 A`: the tile trips at 0.6, so a 0.50
+    // caption describes a threshold that does not exist.
+    expect(caption).toContain(`0.${String(ADCS_FAULT_TRIP_CURRENT_AMPS * 100).padStart(2, '0')}`);
+    expect(caption).not.toContain('0.50');
+  });
+});
+
+/**
+ * CELL2-WARN-TIER (audit) — the EPS "CELL #2 TEMPERATURE" tile annunciates a fault with
+ * the private literal `(…?.temperatureC ?? 0) > 40` (TelemetryDashboard.tsx:436), and its
+ * caption prints the SECOND private literal "Limit: 45°C" (TelemetryDashboard.tsx:450).
+ * Neither is a value the tile actually trips on, and neither is the tier the twin classifies
+ * with.
+ *
+ * The twin classifies cell #2's temperature with ONE single-sourced tier: the engine fires
+ * `bat_cell2_warn` on `isFodBatteryWarning(cell2.temperatureC)`
+ * (physicsEngine.ts:1091-1097), whose tier is `FOD_THRESHOLDS.eps.batteryCell.warningTempC`
+ * (35 °C). The `> 40` in the tile is a private copy that drifts from it in BOTH directions:
+ *
+ *   - 35 < T ≤ 40: the twin has already raised a battery warning, yet the tile stays NOMINAL.
+ *     An operator watching cell #2 climb reads "fine" across the whole 35–40 °C band the
+ *     engine is already alarming on.
+ *   - 40 < T ≤ 45: the tile turns red on a tier (40) the twin has no notion of, and the
+ *     caption then names 45 — a tier (emergency, which is temperature AND low voltage via
+ *     `isFodBatteryEmergency`) the tile never checks.
+ *
+ * This is the exact defect W60 (CCS-THRESH) closed for the SAME field in the sibling
+ * CCSDS packet inspector: that suite (CCSDSPacketInspectorModal.thresholds.test.tsx:12,311)
+ * names `> 40` as "a number that corresponds to nothing in [the] [shared] [thresholds]" and
+ * routes the gate to `isFodBatteryWarning` / the 35 °C tier. The TelemetryDashboard tile is
+ * the same private-literal defect W60 left here — a different surface reading the same
+ * reading with a threshold the single source does not publish.
+ *
+ * The single-sourced value (not a restated 35) drives the assertion, so the test cannot
+ * drift from the tier it is checking.
+ */
+describe('CELL2-WARN-TIER — the cell #2 tile trips on the single-sourced warning tier', () => {
+  /** The "Limit: …" caption under the CELL #2 TEMPERATURE tile (EPS tab). */
+  function cell2LimitCaption(container: HTMLElement): string {
+    const cap = Array.from(container.querySelectorAll('div')).find(
+      (el) => (el.textContent ?? '').trim().startsWith('Limit:'),
+    );
+    if (!cap) throw new Error('cell #2 limit caption not found in the EPS tab');
+    return (cap.textContent ?? '').trim();
+  }
+
+  it('annunciates a warning-tier excursion the private > 40 literal misses', () => {
+    // 38 °C is over the single-sourced warning tier (35) — the twin already raises
+    // `bat_cell2_warn` at it — but under the tile's private `> 40` trip, so the tile
+    // stays NOMINAL while the engine is alarming.
+    const excursion: SatelliteState = {
+      ...BASE,
+      battery: {
+        ...BASE.battery,
+        cells: [cell(1), { ...cell(2), temperatureC: 38 }, cell(3), cell(4)],
+      },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={excursion}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    // Guard the premise: 38 °C IS a warning-tier excursion per the single source.
+    expect(isFodBatteryWarning(38)).toBe(true);
+    expect(38 > FOD_THRESHOLDS.eps.batteryCell.warningTempC).toBe(true);
+
+    // RED on the pre-fix `> 40` trip: 38 is below it, so the tile stays nominal even
+    // though the twin classifies this cell as warning.
+    const tile = tileValue(container, 'CELL #2 TEMPERATURE');
+    expect(tile.text).toBe('38.0 °C');
+    expect(tile.className).toContain('text-mcc-critical');
+  });
+
+  it('names the single-sourced warning tier in its caption, not the 45 it does not check', () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+
+    const caption = cell2LimitCaption(container);
+    // RED on the pre-fix "Limit: 45°C": 45 is the EMERGENCY tier, which the engine only
+    // reaches as a temperature-AND-low-voltage conjunction (isFodBatteryEmergency), and
+    // this tile checks neither. The caption must name the tier the tile actually trips on.
+    expect(caption).toContain(String(FOD_THRESHOLDS.eps.batteryCell.warningTempC));
+    expect(caption).not.toContain('45');
+  });
+});
+
+/**
+ * RW2-TEMP-TIER (fix-console) — the ADCS "RW-2 TEMPERATURE" tile annunciated a fault with
+ * the private literal `(rw2?.temperatureC ?? 0) > 35` (TelemetryDashboard.tsx:387). 35 °C is
+ * the BATTERY-CELL warning tier (`FOD_THRESHOLDS.eps.batteryCell.warningTempC` — the tier the
+ * engine raises `bat_cell2_warn` on), NOT the reaction wheel's. The wheel's red trip is the
+ * single-sourced CRITICAL temperature the twin classifies with: `physicsEngine.ts:1018` alarms
+ * `adcs_rw2_critical` on `rw2.temperatureC > THRESHOLDS.rw2Temp.critC`, and
+ * `fodThresholdPhysicsContract.test.ts:9` pins `THRESHOLDS.rw2Temp.critC ===
+ * FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC` (45 °C). So across the whole 36–44 °C band the
+ * dashboard painted the wheel critical-red while the twin held it healthy. The sibling CELL #2
+ * tile was already routed to its single-sourced tier (CELL2-WARN-TIER) one tab over, and the
+ * RW-2 MOTOR CURRENT trip is the shared `ADCS_FAULT_TRIP_CURRENT_AMPS`; this was the one RW-2
+ * tile left on a private literal, with no caption naming the trip, so the drift was invisible.
+ *
+ * The single-sourced value (not a restated 45) drives the assertions, so the test cannot drift
+ * from the tier it is checking.
+ */
+describe('RW2-TEMP-TIER — the RW-2 temperature tile trips on the single-sourced wheel crit tier', () => {
+  /**
+   * The RW-2 TEMPERATURE tile (ADCS tab) is `<div>LABEL</div><div>VALUE</div><div>CAPTION</div>`.
+   * Returns the value element (for text + className) and the caption text, so the trip and its
+   * label are asserted from the SAME single source and cannot drift apart.
+   */
+  function rw2TempTile(container: HTMLElement): { valueEl: HTMLElement; caption: string } {
+    const labelDiv = Array.from(container.querySelectorAll('div')).find(
+      (el) => el.textContent?.trim() === 'RW-2 TEMPERATURE',
+    );
+    if (!labelDiv) throw new Error('RW-2 TEMPERATURE tile not found in the ADCS tab');
+    const valueEl = labelDiv.nextElementSibling;
+    if (!(valueEl instanceof HTMLElement)) throw new Error('RW-2 TEMPERATURE value not found');
+    const caption = (valueEl.nextElementSibling?.textContent ?? '').trim();
+    return { valueEl, caption };
+  }
+
+  const withRw2Temp = (temperatureC: number): SatelliteState => ({
+    ...BASE,
+    reactionWheels: [wheel(1, 0.25, 24), wheel(2, 0.412, temperatureC)],
+  });
+
+  it('stays NOMINAL in the 35–45 °C band the old battery-tier literal painted critical', async () => {
+    // 38 °C: over the BATTERY warning tier (35) but under the WHEEL crit tier (45).
+    const { container } = render(
+      <TelemetryDashboard
+        state={withRw2Temp(38)}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    // Load-bearing preconditions (mirror the CCSDS threshold pin): 38 IS a battery-warning
+    // excursion but NOT a wheel-critical one — the band the old `> 35` got wrong.
+    expect(38 > FOD_THRESHOLDS.eps.batteryCell.warningTempC).toBe(true);
+    expect(38 > FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC).toBe(false);
+
+    const { valueEl } = rw2TempTile(container);
+    expect((valueEl.textContent ?? '').trim()).toBe('38.0 °C');
+    // RED on the pre-fix `> 35`: 38 is above it, so the tile was critical-red while the
+    // twin (critC 45) classifies this wheel healthy.
+    expect(valueEl.className).not.toContain('text-mcc-critical');
+  });
+
+  it('goes critical once the wheel crosses the single-sourced crit tier', async () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={withRw2Temp(FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC + 1)}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    expect(FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC + 1 > FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC).toBe(true);
+    const { valueEl } = rw2TempTile(container);
+    expect(valueEl.className).toContain('text-mcc-critical');
+  });
+
+  it('names the single-sourced wheel crit tier in its caption, not the battery tier it never checks', async () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    const { caption } = rw2TempTile(container);
+    // RED on the pre-fix caption "Bearing Friction Bay": it named no trip at all, so a
+    // 35→45 change stayed green.
+    expect(caption).toContain(String(FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC));
+    // 35 is the battery tier — the value the pre-fix trip wrongly used.
+    expect(caption).not.toContain(String(FOD_THRESHOLDS.eps.batteryCell.warningTempC));
+  });
+});
+
+/**
+ * RW2-CURRENT-TIER (fix-console, sweep) — the RW-2 MOTOR CURRENT tile annunciated with the
+ * private literal `(rw2?.currentDrawAmps ?? 0) > 0.6` (TelemetryDashboard.tsx:377). 0.6 is
+ * exactly the single-sourced `ADCS_FAULT_TRIP_CURRENT_AMPS` (src/shared/fodThresholds.ts) — the
+ * value the sibling tile was documented to already use — so this is a value-preserving
+ * single-source (no behavioral regression to catch): the literal now points at the constant, and
+ * the caption is derived from it, so trip and label cannot drift. The THRESHOLD-LABEL test above
+ * pins the caption; this pins the TRIP boundary itself.
+ */
+describe('RW2-CURRENT-TIER — the RW-2 current tile trips on the single-sourced fault-trip constant', () => {
+  const withRw2Current = (currentDrawAmps: number): SatelliteState => ({
+    ...BASE,
+    reactionWheels: [wheel(1, 0.25, 24), wheel(2, currentDrawAmps, 30)],
+  });
+
+  it('annunciates critical above ADCS_FAULT_TRIP_CURRENT_AMPS', async () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={withRw2Current(ADCS_FAULT_TRIP_CURRENT_AMPS + 0.05)}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    expect(tileValue(container, 'RW-2 MOTOR CURRENT').className).toContain('text-mcc-critical');
+  });
+
+  it('stays nominal below the trip', async () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={withRw2Current(ADCS_FAULT_TRIP_CURRENT_AMPS - 0.05)}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    expect(tileValue(container, 'RW-2 MOTOR CURRENT').className).not.toContain('text-mcc-critical');
   });
 });

@@ -1,156 +1,170 @@
+/**
+ * ConstellationFleetView — the fleet / multi-satellite modal.
+ *
+ * FEAT-10 (honesty): every number this view shows is either DERIVED from
+ * FLEET_SNAPSHOT below or plainly labelled a static demo snapshot. The
+ * summary cards used to carry hard-coded literals ("93.1% Average",
+ * "5 Nominal / 1 Active Anomaly", "ISTRAC Bengaluru GS-1 (AOS)") that had
+ * already drifted out of agreement with the rows printed directly beneath
+ * them — the cards claimed an index the data did not produce. W59 derives
+ * each card from the same helpers the rows use, so a card can no longer
+ * contradict its own table.
+ */
 import React, { useState } from 'react';
 import { SpacecraftModel } from '../../types/satellite';
-import { SPACECRAFT_MODELS } from '../../sim/spacecraftModels';
 import {
   Satellite, X, ChevronRight
 } from 'lucide-react';
+import {
+  FLEET_FILTERS,
+  activePasses,
+  conjunctionAlerts,
+  filterFleet,
+  fleetIntegrityPct,
+  isFaulted,
+  resolveTwinModel,
+  type FleetFilter,
+  type FleetSatellite,
+} from './fleetSelectors';
 
-interface FleetSatellite {
-  id: string;
-  name: string;
-  noradId: number;
-  model: SpacecraftModel;
-  altitudeKm: number;
-  lat: number;
-  lng: number;
-  healthPct: number;
-  status: 'Nominal' | 'Anomaly Active' | 'In Pass' | 'Safe Mode' | 'Eclipse';
-  activeAlarmCount: number;
-  batterySocPct: number;
-  solarWatts: number;
-  nextPassGs: string;
-  nextPassInMin: number;
-  conjunctionRisk: 'LOW' | 'MED' | 'HIGH';
-  missDistanceKm: number;
-}
+const FLEET_SNAPSHOT: FleetSatellite[] = [
+  {
+    id: 'pixxel-firefly-01',
+    name: 'Pixxel Firefly-01 (Shakuntala)',
+    noradId: 52163,
+    model: resolveTwinModel('pixxel-firefly-01'),
+    altitudeKm: 520.4,
+    lat: 13.4,
+    lng: 77.8,
+    healthPct: 65,
+    status: 'Anomaly Active',
+    activeAlarmCount: 2,
+    batterySocPct: 91.2,
+    solarWatts: 134.0,
+    nextPassGs: 'ISTRAC Bengaluru GS-1',
+    nextPassInMin: 0,
+    conjunctionRisk: 'LOW',
+    missDistanceKm: 142.5,
+  },
+  {
+    id: 'pixxel-firefly-02',
+    name: 'Pixxel Firefly-02 (Anand)',
+    noradId: 54361,
+    model: resolveTwinModel('pixxel-firefly-02'),
+    altitudeKm: 524.1,
+    lat: -28.2,
+    lng: 135.4,
+    healthPct: 100,
+    status: 'Nominal',
+    activeAlarmCount: 0,
+    batterySocPct: 98.4,
+    solarWatts: 142.5,
+    nextPassGs: 'Santiago Ground Facility',
+    nextPassInMin: 14,
+    conjunctionRisk: 'LOW',
+    missDistanceKm: 890.0,
+  },
+  {
+    // W59: no twin in SPACECRAFT_MODELS — the Attach control is disabled
+    // rather than silently bound to another spacecraft's model.
+    id: 'pixxel-firefly-03',
+    name: 'Pixxel Firefly-03',
+    noradId: 58922,
+    model: resolveTwinModel('pixxel-firefly-03'),
+    altitudeKm: 518.9,
+    lat: 64.1,
+    lng: -18.2,
+    healthPct: 96,
+    status: 'Eclipse',
+    activeAlarmCount: 0,
+    batterySocPct: 84.5,
+    solarWatts: 0.0,
+    nextPassGs: 'Svalbard Polar Station',
+    nextPassInMin: 6,
+    conjunctionRisk: 'LOW',
+    missDistanceKm: 345.0,
+  },
+  {
+    id: 'galaxeye-drishti-01',
+    name: 'GalaxEye Mission Drishti-01 (OptoSAR)',
+    noradId: 59712,
+    model: resolveTwinModel('galaxeye-drishti-01'),
+    altitudeKm: 535.2,
+    lat: 22.8,
+    lng: 88.4,
+    healthPct: 99,
+    status: 'Nominal',
+    activeAlarmCount: 0,
+    batterySocPct: 94.0,
+    solarWatts: 210.0,
+    nextPassGs: 'ISTRAC Port Blair',
+    nextPassInMin: 11,
+    conjunctionRisk: 'LOW',
+    missDistanceKm: 650.0,
+  },
+  {
+    id: 'dhruva-p30-01',
+    name: 'Dhruva Space P-30 Pathfinder',
+    noradId: 56218,
+    model: resolveTwinModel('dhruva-p30-01'),
+    altitudeKm: 505.0,
+    lat: 45.1,
+    lng: 12.4,
+    healthPct: 100,
+    status: 'Nominal',
+    activeAlarmCount: 0,
+    batterySocPct: 96.8,
+    solarWatts: 88.4,
+    nextPassGs: 'Kiruna ESOC Station',
+    nextPassInMin: 21,
+    conjunctionRisk: 'MED',
+    missDistanceKm: 4.2,
+  },
+  {
+    id: 'isro-ims1-01',
+    name: 'ISRO IMS-1 Disaster Sentinel',
+    noradId: 32789,
+    model: resolveTwinModel('isro-ims1-01'),
+    altitudeKm: 630.0,
+    lat: -8.4,
+    lng: 55.1,
+    healthPct: 98,
+    status: 'Nominal',
+    activeAlarmCount: 0,
+    batterySocPct: 92.5,
+    solarWatts: 165.0,
+    nextPassGs: 'ISTRAC Mauritius Station',
+    nextPassInMin: 32,
+    conjunctionRisk: 'LOW',
+    missDistanceKm: 420.0,
+  }
+];
 
 interface ConstellationFleetViewProps {
   onSelectSatellite: (model: SpacecraftModel) => void;
   onClose: () => void;
+  fleet?: FleetSatellite[];
 }
 
 export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
   onSelectSatellite,
   onClose,
+  fleet,
 }) => {
-  const [filter, setFilter] = useState<'ALL' | 'NOMINAL' | 'ALERT'>('ALL');
+  const [filter, setFilter] = useState<FleetFilter>('ALL');
 
-  const fleetData: FleetSatellite[] = [
-    {
-      id: 'pixxel-firefly-01',
-      name: 'Pixxel Firefly-01 (Shakuntala)',
-      noradId: 52163,
-      model: SPACECRAFT_MODELS[0],
-      altitudeKm: 520.4,
-      lat: 13.4,
-      lng: 77.8,
-      healthPct: 65,
-      status: 'Anomaly Active',
-      activeAlarmCount: 2,
-      batterySocPct: 91.2,
-      solarWatts: 134.0,
-      nextPassGs: 'ISTRAC Bengaluru GS-1',
-      nextPassInMin: 0,
-      conjunctionRisk: 'LOW',
-      missDistanceKm: 142.5,
-    },
-    {
-      id: 'pixxel-firefly-02',
-      name: 'Pixxel Firefly-02 (Anand)',
-      noradId: 54361,
-      model: SPACECRAFT_MODELS[0],
-      altitudeKm: 524.1,
-      lat: -28.2,
-      lng: 135.4,
-      healthPct: 100,
-      status: 'Nominal',
-      activeAlarmCount: 0,
-      batterySocPct: 98.4,
-      solarWatts: 142.5,
-      nextPassGs: 'Santiago Ground Facility',
-      nextPassInMin: 14,
-      conjunctionRisk: 'LOW',
-      missDistanceKm: 890.0,
-    },
-    {
-      id: 'pixxel-firefly-03',
-      name: 'Pixxel Firefly-03',
-      noradId: 58922,
-      model: SPACECRAFT_MODELS[0],
-      altitudeKm: 518.9,
-      lat: 64.1,
-      lng: -18.2,
-      healthPct: 96,
-      status: 'Eclipse',
-      activeAlarmCount: 0,
-      batterySocPct: 84.5,
-      solarWatts: 0.0,
-      nextPassGs: 'Svalbard Polar Station',
-      nextPassInMin: 6,
-      conjunctionRisk: 'LOW',
-      missDistanceKm: 345.0,
-    },
-    {
-      id: 'galaxeye-drishti-01',
-      name: 'GalaxEye Mission Drishti-01 (OptoSAR)',
-      noradId: 59712,
-      model: SPACECRAFT_MODELS[1],
-      altitudeKm: 535.2,
-      lat: 22.8,
-      lng: 88.4,
-      healthPct: 99,
-      status: 'Nominal',
-      activeAlarmCount: 0,
-      batterySocPct: 94.0,
-      solarWatts: 210.0,
-      nextPassGs: 'ISTRAC Port Blair',
-      nextPassInMin: 11,
-      conjunctionRisk: 'LOW',
-      missDistanceKm: 650.0,
-    },
-    {
-      id: 'dhruva-p30-01',
-      name: 'Dhruva Space P-30 Pathfinder',
-      noradId: 56218,
-      model: SPACECRAFT_MODELS[2],
-      altitudeKm: 505.0,
-      lat: 45.1,
-      lng: 12.4,
-      healthPct: 100,
-      status: 'Nominal',
-      activeAlarmCount: 0,
-      batterySocPct: 96.8,
-      solarWatts: 88.4,
-      nextPassGs: 'Kiruna ESOC Station',
-      nextPassInMin: 21,
-      conjunctionRisk: 'MED',
-      missDistanceKm: 4.2,
-    },
-    {
-      id: 'isro-ims1-01',
-      name: 'ISRO IMS-1 Disaster Sentinel',
-      noradId: 32789,
-      model: SPACECRAFT_MODELS[3],
-      altitudeKm: 630.0,
-      lat: -8.4,
-      lng: 55.1,
-      healthPct: 98,
-      status: 'Nominal',
-      activeAlarmCount: 0,
-      batterySocPct: 92.5,
-      solarWatts: 165.0,
-      nextPassGs: 'ISTRAC Mauritius Station',
-      nextPassInMin: 32,
-      conjunctionRisk: 'LOW',
-      missDistanceKm: 420.0,
-    }
-  ];
+  const fleetData = fleet ?? FLEET_SNAPSHOT;
+  const filtered = filterFleet(fleetData, filter);
 
-  const filtered = fleetData.filter(s => {
-    if (filter === 'NOMINAL') return s.status === 'Nominal' || s.status === 'Eclipse';
-    if (filter === 'ALERT') return s.status === 'Anomaly Active' || s.activeAlarmCount > 0;
-    return true;
-  });
+  // Derived summary figures — the cards read from the same snapshot the rows
+  // render, so an operator can never be shown a card that disagrees with the
+  // table under it.
+  const integrityPct = fleetIntegrityPct(fleetData);
+  const faultedCount = fleetData.filter(isFaulted).length;
+  const passes = activePasses(fleetData);
+  const conjunctions = conjunctionAlerts(fleetData);
+  const gsCount = new Set(fleetData.map((s) => s.nextPassGs)).size;
+  const firstWatch = conjunctions[0];
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
@@ -164,10 +178,10 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-sm font-bold text-slate-900">
-                  CONSTELLATION & FLEET OPERATIONS OVERVIEW
+                  CONSTELLATION &amp; FLEET OPERATIONS OVERVIEW
                 </h2>
                 <span className="bg-sky-50 text-sky-800 border border-sky-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
-                  6 In-Orbit Assets
+                  {fleetData.length} In-Orbit Assets
                 </span>
               </div>
               {/* FEAT-10: honest labeling — this is a static demo snapshot, not a live matrix. */}
@@ -178,12 +192,21 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
           </div>
 
           <div className="flex items-center space-x-2">
-            {/* Filter Buttons */}
-            <div className="bg-slate-100 rounded-lg p-0.5 border border-slate-300 flex items-center text-[10px]">
-              {(['ALL', 'NOMINAL', 'ALERT'] as const).map(f => (
+            {/* W59: role="group" + aria-pressed. This is a toggle group — three
+                buttons that swap the visible rows — but it announced as three
+                unrelated buttons with no selected state, so a screen-reader
+                operator could not tell which filter was active. */}
+            <div
+              role="group"
+              aria-label="Filter fleet by status"
+              className="bg-slate-100 rounded-lg p-0.5 border border-slate-300 flex items-center text-[10px]"
+            >
+              {FLEET_FILTERS.map((f) => (
                 <button
                   key={f}
+                  type="button"
                   onClick={() => setFilter(f)}
+                  aria-pressed={filter === f}
                   className={`px-3 py-1 rounded-md transition font-bold ${
                     filter === f ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -193,11 +216,15 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
               ))}
             </div>
 
+            {/* W59: the close control is icon-only; without an accessible name
+                it announced as a bare "button". */}
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close Constellation &amp; Fleet Operations Overview"
               className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -206,39 +233,63 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
         <div className="bg-slate-50/50 p-4 border-b border-slate-200 grid grid-cols-4 gap-3">
           <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
             <div className="text-slate-500 text-[10px] font-bold">TOTAL IN-ORBIT ASSETS</div>
-            <div className="text-xl font-bold text-sky-700 mt-0.5">6 Satellites</div>
-            <div className="text-[10px] text-slate-400 mt-1">4 Indian Commercial + 2 Scientific</div>
+            <div className="text-xl font-bold text-sky-700 mt-0.5">{fleetData.length} Satellites</div>
+            <div className="text-[10px] text-slate-400 mt-1">Tracking {gsCount} ground stations</div>
           </div>
 
           <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
             <div className="text-slate-500 text-[10px] font-bold">FLEET INTEGRITY INDEX</div>
-            <div className="text-xl font-bold text-emerald-700 mt-0.5">93.1% Average</div>
-            <div className="text-[10px] text-slate-400 mt-1">5 Nominal / 1 Active Anomaly</div>
+            {/* W59: derived, not the hard-coded 93.1 the snapshot never produced. */}
+            <div className="text-xl font-bold text-emerald-700 mt-0.5">
+              {integrityPct === null ? '—' : `${integrityPct.toFixed(1)}% Average`}
+            </div>
+            <div className="text-[10px] text-slate-400 mt-1">
+              {fleetData.length - faultedCount} Nominal / {faultedCount} Active Anomaly
+            </div>
           </div>
 
           <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
             <div className="text-slate-500 text-[10px] font-bold">ACTIVE GROUND PASSES</div>
-            <div className="text-xl font-bold text-amber-700 mt-0.5">1 Pass Active</div>
-            <div className="text-[10px] text-slate-400 mt-1">ISTRAC Bengaluru GS-1 (AOS)</div>
+            <div className="text-xl font-bold text-amber-700 mt-0.5">
+              {passes.length} Pass{passes.length === 1 ? '' : 'es'} Active
+            </div>
+            <div className="text-[10px] text-slate-400 mt-1">
+              {passes.length === 0
+                ? 'No passes in progress'
+                : `${passes.map((p) => p.nextPassGs).join(', ')} (AOS)`}
+            </div>
           </div>
 
           <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
             <div className="text-slate-500 text-[10px] font-bold">SPACE TRAFFIC / CONJUNCTIONS</div>
-            <div className="text-xl font-bold text-emerald-700 mt-0.5">0 High Risk</div>
-            <div className="text-[10px] text-slate-400 mt-1">1 Watch: P-30 (4.2km Debris Dist)</div>
+            <div className="text-xl font-bold text-emerald-700 mt-0.5">
+              {fleetData.filter((s) => s.conjunctionRisk === 'HIGH').length} High Risk
+            </div>
+            <div className="text-[10px] text-slate-400 mt-1">
+              {firstWatch
+                ? `${conjunctions.length} Watch${conjunctions.length === 1 ? '' : 'es'}: ${firstWatch.name} (${firstWatch.missDistanceKm.toFixed(1)}km Debris Dist)`
+                : 'No conjunction watch items'}
+            </div>
           </div>
         </div>
 
         {/* Main Satellite Grid */}
         <div className="flex-1 p-5 overflow-y-auto space-y-3 bg-slate-100/50">
+          {/* W59: the filter can legitimately match nothing; the old code left
+              the grid silently blank with no explanation. */}
+          {filtered.length === 0 && (
+            <p role="status" className="p-6 text-center text-slate-500 text-xs">
+              No satellites match the {filter} filter.
+            </p>
+          )}
           {filtered.map(sat => {
-            const isFaulted = sat.status === 'Anomaly Active' || sat.activeAlarmCount > 0;
+            const faulted = isFaulted(sat);
 
             return (
               <div
                 key={sat.id}
                 className={`p-4 rounded-xl border transition flex items-center justify-between shadow-sm ${
-                  isFaulted
+                  faulted
                     ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-300'
                     : 'bg-white border-slate-200 hover:border-slate-300'
                 }`}
@@ -246,18 +297,22 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                 {/* Spacecraft Identification */}
                 <div className="flex items-center space-x-3.5 w-72 shrink-0">
                   <div className={`p-2.5 rounded-xl border shadow-sm ${
-                    isFaulted
+                    faulted
                       ? 'bg-rose-100 border-rose-400 text-rose-700 animate-pulse'
                       : 'bg-slate-50 border-slate-200 text-sky-700'
                   }`}>
-                    <Satellite className="w-5 h-5" />
+                    <Satellite className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div>
                     <div className="flex items-center space-x-2">
                       <span className="font-bold text-slate-900">{sat.name}</span>
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5">
-                      NORAD #{sat.noradId} · {sat.model.category} · Alt: {sat.altitudeKm}km
+                      {/* W59: the bus category came from the (previously
+                          mis-bound) model object, so this line named the wrong
+                          satellite's bus class. Prints an em-dash when the
+                          satellite has no twin rather than inventing one. */}
+                      NORAD #{sat.noradId} · {sat.model?.category ?? 'No twin model'} · Alt: {sat.altitudeKm}km
                     </div>
                   </div>
                 </div>
@@ -268,38 +323,47 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                     <span className="text-[10px] text-slate-500 block font-semibold">STATUS</span>
                     <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase shadow-sm ${
                       sat.status === 'Anomaly Active' ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse' :
+                      sat.status === 'Safe Mode' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
                       sat.status === 'Eclipse' ? 'bg-indigo-100 text-indigo-800 border border-indigo-300' :
-                      'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      sat.status === 'In Pass' ? 'bg-sky-100 text-sky-800 border border-sky-300' :
+                      sat.status === 'Nominal' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
+                      'bg-slate-100 text-slate-700 border border-slate-300'
                     }`}>
-                      {sat.status}
+                      {sat.status ?? 'UNKNOWN'}
                     </span>
                   </div>
 
                   <div className="text-center w-24">
                     <span className="text-[10px] text-slate-500 block font-semibold">BUS HEALTH</span>
                     <span className={`font-extrabold text-sm ${
-                      sat.healthPct > 85 ? 'text-emerald-700' : sat.healthPct > 60 ? 'text-amber-700' : 'text-rose-700'
+                      sat.healthPct != null
+                        ? sat.healthPct > 85
+                          ? 'text-emerald-700'
+                          : sat.healthPct > 60
+                          ? 'text-amber-700'
+                          : 'text-rose-700'
+                        : 'text-slate-400'
                     }`}>
-                      {sat.healthPct}%
+                      {sat.healthPct != null ? `${sat.healthPct}%` : '—'}
                     </span>
                   </div>
 
                   <div className="text-center w-24">
                     <span className="text-[10px] text-slate-500 block font-semibold">BATTERY SOC</span>
-                    <span className="text-slate-800 font-bold">{sat.batterySocPct.toFixed(1)}%</span>
+                    <span className="text-slate-800 font-bold">{sat.batterySocPct != null ? `${sat.batterySocPct.toFixed(1)}%` : '—'}</span>
                   </div>
 
                   <div className="text-center w-24">
                     <span className="text-[10px] text-slate-500 block font-semibold">SOLAR PWR</span>
-                    <span className="text-amber-700 font-bold">{sat.solarWatts.toFixed(0)} W</span>
+                    <span className="text-amber-700 font-bold">{sat.solarWatts != null ? `${sat.solarWatts.toFixed(0)} W` : '—'}</span>
                   </div>
 
                   <div className="text-center w-36">
                     <span className="text-[10px] text-slate-500 block font-semibold">NEXT GROUND PASS</span>
                     <span className="text-sky-700 font-bold">
-                      {sat.nextPassInMin === 0 ? 'IN PASS NOW' : `In -${sat.nextPassInMin}m`}
+                      {sat.nextPassInMin != null ? (sat.nextPassInMin === 0 ? 'IN PASS NOW' : `In ${sat.nextPassInMin}m`) : '—'}
                     </span>
-                    <span className="text-[9px] text-slate-400 block truncate">{sat.nextPassGs}</span>
+                    <span className="text-[9px] text-slate-400 block truncate" title={sat.nextPassGs ?? '—'}>{sat.nextPassGs ?? '—'}</span>
                   </div>
 
                   <div className="text-center w-28">
@@ -307,21 +371,32 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                     <span className={`text-[10px] font-bold ${
                       sat.conjunctionRisk === 'HIGH' ? 'text-rose-600' : sat.conjunctionRisk === 'MED' ? 'text-amber-600' : 'text-emerald-700'
                     }`}>
-                      {sat.conjunctionRisk} ({sat.missDistanceKm.toFixed(1)}km)
+                      {sat.conjunctionRisk ?? 'UNKNOWN'}{sat.missDistanceKm != null ? ` (${sat.missDistanceKm.toFixed(1)}km)` : ''}
                     </span>
                   </div>
                 </div>
 
-                {/* Action: Connect Digital Twin */}
+                {/* Action: Connect Digital Twin. W59: the accessible name now
+                    carries the satellite — six identical "Attach Console"
+                    buttons were indistinguishable in the controls list. The
+                    name still BEGINS with the visible label (WCAG 2.5.3
+                    label-in-name). */}
                 <button
+                  type="button"
+                  disabled={!sat.model}
+                  aria-label={`Attach Console to ${sat.name}`}
+                  title={sat.model
+                    ? `Attach the ${sat.model.name} digital twin`
+                    : 'No digital twin is defined for this satellite'}
                   onClick={() => {
+                    if (!sat.model) return;
                     onSelectSatellite(sat.model);
                     onClose();
                   }}
-                  className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold text-xs flex items-center space-x-1.5 transition shadow"
+                  className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs flex items-center space-x-1.5 transition shadow"
                 >
                   <span>Attach Console</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
             );
@@ -340,3 +415,5 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
     </div>
   );
 };
+
+export default ConstellationFleetView;

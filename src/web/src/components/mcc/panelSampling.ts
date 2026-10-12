@@ -18,8 +18,10 @@
  * - TOTAL: a frozen or absent source (empty history, no extractor, non-finite
  *   state) returns the documented no-data state — [] — and never throws,
  *   never hangs, and never fabricates a trace.
- * - Byte-compatible with the pre-extraction factories: same cadence keys and
- *   same `altitudeKm || 550` fallback the wall tile has always used.
+ *
+ * CORRECTNESS (F1): `sampleWallPasses` originally carried a
+ * `altitudeKm || 550` fallback — see its docstring for why `||` was wrong and
+ * `??` is the contract.
  */
 import type { ChannelDef, StripSample } from '../../types/channels';
 import type { TelemetrySnapshot } from '../../types/replay';
@@ -32,8 +34,9 @@ import { CHANNEL_EXTRACTORS, getChannel } from '../../data/channelCatalog';
 import { CONSOLE_POSITIONS, getConsolePosition } from './consolePositions';
 import type { StripChannel } from './StackedStripPanel';
 
-/** Wall pass-LUT altitude when the twin reports no altitude (the registry
- *  factory's `state.altitudeKm || 550` fallback, named once). */
+/** Wall pass-LUT altitude when the twin reports NO altitude at all. `??`, never
+ *  `||`: see {@link sampleWallPasses} for why a falsy-but-measured altitude must
+ *  not be substituted. */
 const WALL_DEFAULT_ALTITUDE_KM = 550;
 
 /**
@@ -47,17 +50,25 @@ export function sampleWallTrackSamples(state: SatelliteState): GroundTrackSample
 }
 
 /**
- * Pass LUT rows for the windowed wall: `computePasses(track, GROUND_STATIONS,
- * { altitudeKm: altitudeKm || 550 })` — the exact expression the registry
- * factory used. An empty or all-non-finite track returns [] (the honest
- * AWAITING TRACK face), never a fabricated row.
+ * Pass LUT rows for the windowed wall. An empty or all-non-finite track returns
+ * [] (the honest AWAITING TRACK face), never a fabricated row.
+ *
+ * CORRECTNESS (F1): this used to be `{ altitudeKm: altitudeKm || 550 }`. `||`
+ * substitutes on FALSINESS, not absence, so a NaN altitude — a failed
+ * integration — became a confident 550 km orbit and the pass LUT filled with
+ * rows at up to 27 deg peak elevation for a frame carrying no altitude at all:
+ * a measurement invented from an absent reading, on the surface that decides
+ * whether a station is visible. `??` names the fallback for genuinely ABSENT
+ * input only; NaN passes through to computePasses, which produces no passes.
+ * Matches the F1 fix already shipped in ConsoleLayout:349 / VideoWall:65 /
+ * MissionTimeline:349.
  */
 export function sampleWallPasses(
   track: readonly GroundTrackSample[],
   altitudeKm: number | undefined,
 ): PassRow[] {
   return computePasses(track, GROUND_STATIONS, {
-    altitudeKm: altitudeKm || WALL_DEFAULT_ALTITUDE_KM,
+    altitudeKm: altitudeKm ?? WALL_DEFAULT_ALTITUDE_KM,
   });
 }
 

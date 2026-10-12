@@ -31,6 +31,26 @@ export interface StackedStripPanelProps {
 
 const DEFAULT_WINDOW_S = 60;
 
+/**
+ * CORRECTNESS (F6): what the header's lap figure may claim.
+ *
+ * The header printed the shared `{windowS}` while every chart below is rendered
+ * with `ch.windowS ?? windowS` — so a single channel overriding its sweep made
+ * the panel ADVERTISE a lap no chart in it was drawing. The operator reads that
+ * figure to size the time span in front of them, so a wrong one is a fabricated
+ * reading on the one number the panel states about itself.
+ *
+ * A mixed bank (some channels on `windowS`, some overriding) has no single true
+ * figure, so it says `MIXED` rather than picking one and hoping. One lap across
+ * the bank reports that lap.
+ */
+function lapCaption(channels: readonly StripChannel[], windowS: number): string {
+  if (channels.length === 0) return `${windowS}s LAP`;
+  const laps = new Set(channels.map((ch) => ch.windowS ?? windowS));
+  if (laps.size > 1) return 'MIXED LAP';
+  return `${[...laps][0]}s LAP`;
+}
+
 export function StackedStripPanel({
   subsystem,
   channels,
@@ -52,7 +72,7 @@ export function StackedStripPanel({
           {subsystem} STRIPS
         </h3>
         <span className="text-[9px] font-mono text-mcc-dim tabular-nums">
-          {channels.length} CH · {windowS}s LAP
+          {channels.length} CH · {lapCaption(channels, windowS)}
         </span>
       </header>
       {channels.length === 0 ? (

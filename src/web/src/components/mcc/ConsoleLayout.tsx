@@ -26,7 +26,6 @@
 import React, { useMemo, useState } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import type { TelemetrySnapshot } from '../../types/replay';
-import type { SatelliteState } from '../../types/satellite';
 import { CHANNEL_EXTRACTORS } from '../../data/channelCatalog';
 import { twinStore } from '../../state/twinStore';
 import {
@@ -93,6 +92,44 @@ function samplesForChannel(def: ChannelDef, history: TelemetrySnapshot[]): { tMs
 }
 
 // ── shared bits ──────────────────────────────────────────────────────────────
+
+/**
+ * CORRECTNESS (F3): a STABLE React key for one console tile.
+ *
+ * The tile stack used `key={`${panel.kind}-${i}`}` — the array index. The panel
+ * roster is data (CONSOLE_POSITIONS), so inserting, reordering or filtering a
+ * panel shifts every later index, and React then re-keys each tile to the
+ * element that previously occupied that slot: the DOM node, its scroll
+ * position and its local state survive while the panel rendered into it
+ * changes. A strip bank can end up painting one panel's channels under another
+ * panel's title. The key must be the panel's IDENTITY, not its position.
+ *
+ * `kind + title` is that identity and is unique across the shipped roster —
+ * the only untitled panel is the singleton `{ kind: 'alarms' }`, and no console
+ * lists the same kind twice under the same title. A hand-edited roster that
+ * does list a duplicate still needs DISTINCT keys, and two identical React keys
+ * corrupt reconciliation exactly as badly as an index, so a colliding identity
+ * gets an encounter-order suffix rather than being allowed to collide.
+ */
+const panelKey = (panels: readonly PanelRef[]): (panel: PanelRef) => string => {
+  // How many panels share each identity.
+  const counts = new Map<string, number>();
+  for (const p of panels) {
+    const base = p.kind + ' ' + (p.title ?? '');
+    counts.set(base, (counts.get(base) ?? 0) + 1);
+  }
+  const emitted = new Set<string>();
+  return (panel: PanelRef): string => {
+    const base = panel.kind + ' ' + (panel.title ?? '');
+    // Unique across the roster: the key is pure identity, position-independent.
+    if ((counts.get(base) ?? 0) <= 1) return base;
+    // Duplicate: suffix in encounter order so no two tiles ever share a key.
+    let n = 0;
+    while (emitted.has(base + '#' + n)) n += 1;
+    emitted.add(base + '#' + n);
+    return base + '#' + n;
+  };
+};
 
 const TileFrame: React.FC<{ title: string; children: React.ReactNode; className?: string }> = ({
   title,
@@ -298,10 +335,18 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   const samples = React.useMemo<GroundTrackSample[]>(
     () => deriveTrackSamples(state),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [memoKey, state.spacecraftModel.id],
+    [memoKey, state.spacecraftModel?.id],
   );
   const passes = React.useMemo(
-    () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm || 550 }),
+    // CORRECTNESS (F1): `state.altitudeKm || 550` turned a NaN altitude (a
+    // failed integration) into 550 — NaN is falsy — so the FLIGHT director's
+    // pass LUT filled with passes at up to 27 deg peak elevation for a frame
+    // that carried no altitude at all. That is a measurement invented from an
+    // absent reading, on the surface that decides whether a station is visible.
+    // Hand the RAW value to computePasses and let its own
+    // `?? DEFAULT_LEO_ALTITUDE_KM` (passLut.ts:137) state the fallback, so the
+    // fallback is named once, in one place, instead of as a magic literal here.
+    () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm }),
     [samples, state.altitudeKm],
   );
   // C09: Kp storm watch — live reading from the telemetry store (server NOAA
@@ -323,7 +368,7 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
             trackSamples={samples}
             scLat={state.latitudeDeg}
             scLon={state.longitudeDeg}
-            altitudeKm={state.altitudeKm || 550}
+            altitudeKm={state.altitudeKm}
             kpReading={kpReading}
             compact
           />
@@ -467,8 +512,12 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
       <div className="grid grid-cols-12 gap-3">
         <IdentityColumn callsign={pos.callsign} title={pos.title} blurb={pos.blurb} />
         <div className="col-span-12 xl:col-span-9 grid grid-cols-1 2xl:grid-cols-2 gap-3 content-start auto-rows-min">
-          {pos.panels.map((panel, i) => {
-            const key = `${panel.kind}-${i}`;
+          {(() => {
+            const keyFor = panelKey(pos.panels);
+            return pos.panels.map((panel) => {
+            // CORRECTNESS (F3): identity key, never the array index — see
+            // panelKey above.
+            const key = keyFor(panel);
             switch (panel.kind) {
               case 'strip':
                 return <StripTile key={key} panel={panel} history={history} />;
@@ -494,7 +543,8 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
               // without a case here is a compile-visible gap, not a runtime
               // surprise.
             }
-          })}
+            });
+          })()}
         </div>
       </div>
     </section>

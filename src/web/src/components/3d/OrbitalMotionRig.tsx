@@ -11,39 +11,38 @@ import {
 // this exact hook (Satellite3DViewerR3F passes stateRef into the canvas
 // subtree); useTwinStateRef keeps a live ref without re-rendering the rig.
 import { useTwinStateRef } from '../../state/twinStoreHooks';
-// Single lat/lon → unit-vector conversion site (GroundStationCones contract).
-import { texUnitVector } from '../../utils/sunGeometry';
+// W59: the pure sub-satellite-point → orbit-phase projection moved to a sibling `.ts`
+// module so this component module exports only components — Fast Refresh
+// (`react/only-export-components`) cannot hot-reload a file that mixes the two.
+// W59 CORRECTION: it was also re-exported here to preserve the old import path;
+// a re-export re-triggers the rule rather than silencing it, so consumers
+// (`ConstellationFleetView`, `Satellite3DViewerR3F`) import it from
+// `orbitalMotionPhase` directly.
+import { subSatellitePointToOrbitPhaseRad } from './orbitalMotionPhase';
+// W59: the NaN-safe period/radius clamps. `Math.max(FLOOR, periodMin * 60)` alone
+// is NOT a guard — `Math.max` returns NaN when any argument is NaN, so a single
+// non-finite telemetry field turns the phase accumulator into NaN and writes NaN
+// into `worldPosRef`. RealisticSpaceEnvironment then copies that into an all-NaN
+// quaternion on the Earth, the cloud shell and earthSpinSyncRef, and three.js
+// never recovers — the globe, clouds and every ground-station cone vanish for the
+// rest of the session. `src/sim/orbitPropagator.ts` publishes satellite.js's
+// `positionGd.height` with no `Number.isFinite` check and satellite.js returns NaN
+// for a malformed TLE, so this is a reachable input, not a theoretical one.
+import {
+  orbitRadiusUnits,
+  safeOrbitalPeriodSec,
+} from './earthFrameMath';
 
 export type FrameMode = 'lvlh' | 'eci';
 
 /**
  * Pure (audit 2.1(e)): map the twin's LIVE sub-satellite point to the rig's
- * argument-of-latitude theta. The rig parametrises its circular orbit as
+ * argument-of-latitude theta.
  *
- *     û(θ) = (cos θ, sin θ·sin inc, sin θ·cos inc)      [orbit plane]
- *
- * and the sub-satellite direction in the globe's skin frame is
- * p̂ = texUnitVector(lat, lon) (same convention as
- * GroundStationCones.latLonToSceneVec3). Projecting p̂ onto the plane spanned
- * by êx and ên = (0, sin inc, cos inc) gives the best-fit phase:
- *
- *     θ = atan2(p̂·ên, p̂·êx) = atan2(sin(inc)·p̂y + cos(inc)·p̂z, p̂x)
- *
- * Exact whenever the live point lies on the rig's Ω = 0 ground track (the
- * identity texLat = asin(sinθ·sin inc) recovers θ); everywhere else it is the
- * least-squares compromise — the real orbit's RAAN is absorbed by the
- * environment's per-frame Earth orientation, so the seed only needs to put
- * the satellite at a phase consistent with where the twin actually is.
+ * W59: the implementation and its full derivation comment moved verbatim to
+ * ./orbitalMotionPhase. The rig below still seeds from it every time the live
+ * sub-satellite point or the inclination changes.
  */
-export function subSatellitePointToOrbitPhaseRad(
-  latitudeDeg: number,
-  longitudeDeg: number,
-  inclinationDeg: number,
-): number {
-  const incRad = THREE.MathUtils.degToRad(inclinationDeg);
-  const [gx, gy, gz] = texUnitVector(latitudeDeg, longitudeDeg);
-  return Math.atan2(Math.sin(incRad) * gy + Math.cos(incRad) * gz, gx);
-}
 
 /**
  * Orbital motion rig.
@@ -72,7 +71,13 @@ export function OrbitalMotionRig({
    *  publishes the pinned origin too, so readers such as GroundStationBeams
    *  — audit 4.2 — always hold a valid satellite position). */
   worldPosRef?: React.MutableRefObject<THREE.Vector3 | null>;
-  children: React.ReactNode;
+  /**
+   * Optional, as it is in JSX: every sibling here is optional, and a caller that
+   * mounts the rig with no children is well-formed — the frame loop and the
+   * published world position do not depend on them. Declaring it required forced
+   * every such caller to pass an explicit `children={undefined}`.
+   */
+  children?: React.ReactNode;
 }) {
   const rigRef = useRef<THREE.Group>(null);
   const thetaRef = useRef(0);
@@ -81,7 +86,7 @@ export function OrbitalMotionRig({
   const stateRef = useTwinStateRef();
   const prevModeRef = useRef<FrameMode>(frameMode);
 
-  useFrame(({ clock }, delta) => {
+  useFrame((_frameState, delta) => {
     const g = rigRef.current;
     if (!g) return;
 
@@ -123,25 +128,61 @@ export function OrbitalMotionRig({
 
     // ECI: Earth radius scaled to the scene's globe; altitude in real
     // scene units so a 520 km orbit reads as ~39 units and GEO (~36000 km) as ~239.
+    // W59: both derived values now go through the NaN-safe helpers — a NaN here
+    // is not a cosmetic glitch, it is the globe-killing NaN described at the
+    // import above.
     const KM_PER_UNIT = EARTH_RADIUS_KM / SCENE_EARTH_RADIUS;
-    const orbitRadius = SCENE_EARTH_RADIUS + altitudeKm / KM_PER_UNIT;
+    const orbitRadius = orbitRadiusUnits(
+      altitudeKm,
+      KM_PER_UNIT,
+      SCENE_EARTH_RADIUS,
+    );
 
-    const periodSec = Math.max(ORBITAL_PERIOD_FLOOR_S, orbitalPeriodMin * 60);
+    const periodSec = safeOrbitalPeriodSec(orbitalPeriodMin, ORBITAL_PERIOD_FLOOR_S);
     // W101: accumulated phase (theta += dTheta) scaled by timeCompression — a 95-min
     // LEO orbit plays in 95 s at 60x instead of crawling at wall-clock rate.
-    thetaRef.current += (delta * timeCompression / periodSec) * Math.PI * 2;
+    // W59: `delta` is R3F's frame delta and is finite in practice, but a
+    // non-finite `timeCompression` prop would make dTheta NaN and, because
+    // thetaRef is an accumulator, the corruption would persist for the whole
+    // session even after the prop went back to normal. Skip the step instead.
+    const dTheta =
+      Number.isFinite(delta) && Number.isFinite(timeCompression)
+        ? (delta * timeCompression / periodSec) * Math.PI * 2
+        : 0;
+    thetaRef.current += dTheta;
     // Architecture pass: keep the accumulator bounded. cos/sin and the
     // rotateY below are all 2π-periodic, so wrapping is visually identical
     // — but at 900× compression over a multi-hour session an unbounded
     // float eventually loses angular precision (Math.cos of huge args).
-    if (thetaRef.current > Math.PI * 2) thetaRef.current %= Math.PI * 2;
+    // W59: also recovers a poisoned accumulator instead of latching it forever.
+    if (!Number.isFinite(thetaRef.current)) {
+      thetaRef.current = 0;
+    } else if (thetaRef.current > Math.PI * 2) {
+      thetaRef.current %= Math.PI * 2;
+    } else if (thetaRef.current < -Math.PI * 2) {
+      // W59: the old guard only wrapped upward. A negative `timeCompression`
+      // (a user-settable prop in some configs) walks theta negative forever, and
+      // at 900x the accumulator's magnitude grows without bound — exactly the
+      // `Math.cos of huge args` precision loss the branch above was written for.
+      thetaRef.current = -((-thetaRef.current) % (Math.PI * 2));
+    }
     const theta = thetaRef.current;
 
     // T3D-2 fix: circular orbit, inclined about the X axis, with the inclination
     // applied to the POSITION (x = r·cosθ, y = r·sinθ·sin(inc), z = r·sinθ·cos(inc)).
     // Previously the y term was dead code (`* 0`) and `rotation.set(inc,0,0)`
     // tilted only the rig body, so the satellite never left the world XZ plane.
-    const inc = THREE.MathUtils.degToRad(inclinationDeg);
+    // W59: `inclinationDeg` is finite-gated like its two siblings. `altitudeKm`
+    // already goes through `orbitRadiusUnits` and `orbitalPeriodMin` through
+    // `safeOrbitalPeriodSec` — both NaN-safe — but `degToRad(NaN)` was not, so a
+    // non-finite inclination leaked NaN into the y/z position terms AND
+    // `g.rotation.set(inc, 0, 0)`, publishing an all-NaN world position that
+    // RealisticSpaceEnvironment turns into an all-NaN quaternion on the globe.
+    // A non-finite inclination degrades to 0 (an equatorial XZ-plane orbit),
+    // matching the inline `Number.isFinite` guard style used for `dTheta` above.
+    const inc = Number.isFinite(inclinationDeg)
+      ? THREE.MathUtils.degToRad(inclinationDeg)
+      : 0;
     const x = Math.cos(theta) * orbitRadius;
     const y = Math.sin(theta) * orbitRadius * Math.sin(inc);
     const z = Math.sin(theta) * orbitRadius * Math.cos(inc);
