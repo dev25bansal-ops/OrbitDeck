@@ -109,22 +109,33 @@ def build_opssat():
     }
 
     # Stream segments.csv in chunks: 19 MB / ~300k rows — chunked stats, no full-frame hold.
-    n, train_n, anom_n, v_sum, v_sq, v_min, v_max, channels = 0, 0, 0, 0.0, 0.0, None, None, set()
+    # NaN discipline: pandas .sum()/.min()/.max() skip NaN by default, so the moments
+    # below are over the NON-NaN values only — but the denominator must match that,
+    # or one NaN row silently shrinks the mean and inflates the variance (n counted
+    # NaN while sum() did not). value_nan_rows reports how many rows were dropped
+    # rather than absorbing them invisibly; an all-NaN value column yields
+    # value_min/value_max None instead of degenerate NaN/inf in the artifact.
+    n, train_n, anom_n, valid_n, v_sum, v_sq, v_min, v_max, channels = (
+        0, 0, 0, 0, 0.0, 0.0, None, None, set())
     for chunk in pd.read_csv(seg_path, chunksize=50000, usecols=["channel", "value", "train", "anomaly"]):
         vals = chunk["value"].astype(float)
+        valid = vals[~vals.isna()]
         n += len(chunk)
+        valid_n += int(len(valid))
         train_n += int((chunk["train"] == 1).sum())
         anom_n += int((chunk["anomaly"] == 1).sum())
-        v_sum += float(vals.sum())
-        v_sq += float((vals ** 2).sum())
-        v_min = float(vals.min()) if v_min is None else min(v_min, float(vals.min()))
-        v_max = float(vals.max()) if v_max is None else max(v_max, float(vals.max()))
+        if len(valid):
+            v_sum += float(valid.sum())
+            v_sq += float((valid ** 2).sum())
+            v_min = float(valid.min()) if v_min is None else min(v_min, float(valid.min()))
+            v_max = float(valid.max()) if v_max is None else max(v_max, float(valid.max()))
         channels.update(chunk["channel"].unique().tolist())
-    mean = v_sum / n if n else 0.0
-    var = v_sq / n - mean ** 2 if n else 0.0
+    mean = v_sum / valid_n if valid_n else 0.0
+    var = v_sq / valid_n - mean ** 2 if valid_n else 0.0
     out["segments_csv"] = {
         "file": "datasets/raw/opssat_ad_full/segments.csv",
         "rows": n,
+        "value_nan_rows": n - valid_n,  # rows whose value was NaN — dropped from the moments below
         "train_rows": train_n,
         "anomaly_rows": anom_n,
         "anomaly_rate": round(anom_n / n, 6) if n else None,

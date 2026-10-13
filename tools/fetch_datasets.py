@@ -20,10 +20,21 @@ License discipline (see datasets/LICENSE_NOTE.md):
 import hashlib
 import os
 import sys
+import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "datasets", "raw")
+
+# Network discipline: a single 60 s socket timeout is not enough for an 11.6 GB
+# ESA-ADB pull on a flaky link — one dead read would discard the whole attempt.
+# Retry each fetch up to FETCH_MAX_ATTEMPTS times with exponential backoff
+# (2 s, 4 s, 8 s); a completed download is then re-verified against its
+# published digest (or exact byte size when no digest is published), and a
+# mismatch counts as a gap, never as "ok — verify hash before use".
+FETCH_TIMEOUT_S = 60
+FETCH_MAX_ATTEMPTS = 4
+FETCH_BACKOFF_BASE_S = 2.0
 
 # (relative dest, url, md5-or-sha256, bytes or None, license)
 CANONICAL = [
@@ -77,25 +88,62 @@ def md5_of(path):
     return h.hexdigest()
 
 
-def verify(path, digest):
+def verify(path, digest, size=None):
+    """A present file is OK only if its published digest matches — and, when the
+    upstream published an exact byte size, if it has EXACTLY that size.
+
+    The previous version returned True for every digest-less file simply because
+    it existed, so a truncated or rate-limit-retry-fragment (e.g. a half-written
+    telemanom data.zip) passed `--check` and downstream builds consumed it.
+    Size-only verification catches the common failure (truncation) even when no
+    checksum is published; a same-size content corruption is still possible,
+    which is why the OPSSAT/ESA rows carry md5s. The size check applies only to
+    digest-less rows: a row with an md5 is already content-verified, and the
+    ESA-ADB table sizes are rounded approximations, not exact bytes.
+    """
     if not os.path.exists(path):
         return False
     if digest and digest.startswith("md5:"):
         return md5_of(path) == digest[4:]
-    return True  # size-only when no digest published
+    if size is not None and os.path.getsize(path) != size:
+        return False
+    return True
 
 
-def fetch(url, dest):
+def fetch(url, dest, backoff_sleep=time.sleep):
+    """Download `url` to `dest` via a `.part` temp + atomic os.replace.
+
+    Retries with exponential backoff on any network error (timeouts, HTTP 429
+    rate limits, 5xx) so a single dead read does not abort an 11.6 GB pull.
+    `backoff_sleep` is injectable so tests can skip the real waits.
+    """
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     tmp = dest + ".part"
-    req = urllib.request.Request(url, headers={"User-Agent": "OrbitDeck-fetch/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-    os.replace(tmp, dest)
+    last_err = None
+    for attempt in range(1, FETCH_MAX_ATTEMPTS + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "OrbitDeck-fetch/1.0"})
+            with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as r, open(tmp, "wb") as f:
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            os.replace(tmp, dest)
+            return
+        except Exception as e:  # noqa: BLE001 — retry, then re-raise for the caller's gap report
+            last_err = e
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            if attempt < FETCH_MAX_ATTEMPTS:
+                delay = FETCH_BACKOFF_BASE_S * (2 ** (attempt - 1))
+                print(f"  retry {attempt}/{FETCH_MAX_ATTEMPTS - 1} after {e!r} "
+                      f"(backoff {delay:.0f}s)")
+                backoff_sleep(delay)
+    raise last_err
 
 
 def main():
@@ -109,11 +157,12 @@ def main():
             print(f"OK   {rel} (extracted dir present, {lic})")
             ok += 1
             continue
-        if verify(dest, digest):
+        if verify(dest, digest, size):
             print(f"OK   {rel} (present, verified, {lic})")
             ok += 1
         elif check_only:
-            print(f"GAP  {rel} <- {url}")
+            reason = "missing" if not os.path.exists(dest) else "hash/size mismatch"
+            print(f"GAP  {rel} ({reason}) <- {url}")
             gaps.append(rel)
         else:
             gb = f" (~{size / 1e9:.1f} GB)" if size and size > 1e9 else ""
@@ -121,10 +170,17 @@ def main():
             try:
                 fetch(url, dest)
             except Exception as e:  # noqa: BLE001 — report, keep going
-                print(f"FAIL {rel}: {e}")
+                print(f"FAIL {rel}: {e} (after {FETCH_MAX_ATTEMPTS} attempts)")
                 gaps.append(rel)
                 continue
-            print(f"OK   {rel} (downloaded{' — VERIFY HASH BEFORE USE' if not digest else ''})")
+            # Re-verify what actually landed: a completed-but-truncated or
+            # wrong-content download is a GAP, never a silent "ok, verify later".
+            if not verify(dest, digest, size):
+                print(f"FAIL {rel}: download completed but failed hash/size verification "
+                      f"— re-run fetch (a .part fragment was not promoted)")
+                gaps.append(rel)
+                continue
+            print(f"OK   {rel} (downloaded, verified)")
             ok += 1
     if include_hf:
         print("\nHugging Face mirrors (pull with `huggingface_hub.snapshot_download`):")

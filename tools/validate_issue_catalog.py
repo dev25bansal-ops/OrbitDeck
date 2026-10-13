@@ -59,8 +59,10 @@ import tempfile
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT_CATALOG = SCRIPT_DIR.parent / 'ISSUES_CATALOG_v4_2026-09-17.md'
 DEFAULT = ROOT_CATALOG
-# Unversioned near-copy parked next to this script; missing section-7 headings.
-ORPHAN_COPY = SCRIPT_DIR / 'ISSUES_CATALOG_v4_2026-09-17.md'
+# Unversioned near-copy parked in outputs/ (NOT next to this script, which lives
+# in tools/); missing the required section-7 headings. Validating this copy must
+# fire the dedicated "ORPHAN COPY — do not trust" guard, so point at outputs/.
+ORPHAN_COPY = SCRIPT_DIR.parent / 'outputs' / 'ISSUES_CATALOG_v4_2026-09-17.md'
 ID = r'(?:BUG|PERF|SEC|QL|ARCH|TD)-\d{2}'
 HEADER = re.compile(r'^(#{1,6})\s+(.+?)\s*#*\s*$')
 TOKEN = re.compile(r'\b(' + ID + r')\b')

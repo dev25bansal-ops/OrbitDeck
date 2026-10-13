@@ -184,8 +184,15 @@ def sync(check_only: bool = False) -> int:
                  "python tools/sync_onnx_to_public.py; CI gate: --check."),
         "files": new_files,
     }
-    with open(META_PATH, "w", encoding="utf-8") as f:
+    # K7-27 (same discipline as the artifact writers): metadata JSON is
+    # git-tracked, so a mid-write crash (disk full, Ctrl-C) would truncate the
+    # committed file itself — the next clone/checkout carries a JSON fragment and
+    # --check dies on json.load before it can report anything. Write to a
+    # same-directory .tmp, then os.replace() onto the final path.
+    tmp_meta = META_PATH + ".tmp"
+    with open(tmp_meta, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
+    os.replace(tmp_meta, META_PATH)
     # ASCII-only output: Windows cp1252 consoles crash on '→' (UnicodeEncodeError).
     print(f"Metadata digests written: {META_PATH} -> onnx.deployedDigests "
           f"({len(new_files)} detectors, computedAtSync={meta_onnx['deployedDigests']['computedAtSync']})")
