@@ -72,3 +72,7 @@ keys/
 __pycache__/
 *.pyc
 *.pyo
+
+# W67: agent/test scratch dirs (never tracked — W66 commit accidentally added them)
+.tmp-*/
+.tmp-findings.md
