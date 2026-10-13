@@ -92,6 +92,34 @@ describe('W59/AAR-HASH: certificate hash is order-independent for the nested bas
       .toBe(buildCertificateHashInput(baseRecord(deepB), 'OD-CERT-1'));
   });
 
+  it('arrays of objects are order-independent for INNER key order but not for element order', () => {
+    // REVIEW (NEW-SCENCRIT-2 wave): canonicalDeep's array branch maps each item
+    // through the object branch (which sorts keys), so an array field whose
+    // ELEMENTS carry differing inner key order must hash identically — but the
+    // ELEMENTS themselves must stay in order (reordering an array is a content
+    // change, unlike reordering an object's keys). No prior case pinned the
+    // array-of-objects path, so both halves of that contract were unasserted.
+    const arrA = {
+      expertTimeSeconds: 780,
+      readings: [ { channel: 'rw2', value: 0.4 }, { channel: 'bus', value: 28 } ],
+    };
+    // Same content; each element's keys arrive in the reverse insertion order.
+    const arrB = {
+      readings: [ { value: 0.4, channel: 'rw2' }, { value: 28, channel: 'bus' } ],
+      expertTimeSeconds: 780,
+    };
+    // Inner key order differs per element -> still identical hash.
+    expect(buildCertificateHashInput(baseRecord(arrA), 'OD-CERT-1'))
+      .toBe(buildCertificateHashInput(baseRecord(arrB), 'OD-CERT-1'));
+    // Element ORDER differs -> a different hash (array order is content).
+    const arrShuffled = {
+      expertTimeSeconds: 780,
+      readings: [ { value: 28, channel: 'bus' }, { value: 0.4, channel: 'rw2' } ],
+    };
+    expect(buildCertificateHashInput(baseRecord(arrA), 'OD-CERT-1'))
+      .not.toBe(buildCertificateHashInput(baseRecord(arrShuffled), 'OD-CERT-1'));
+  });
+
   it('a changed nested VALUE still changes the hash (content is not ignored)', () => {
     // Guard against over-canonicalising into "drop the content": reordering must
     // be the ONLY thing that is neutralised, not the values themselves.

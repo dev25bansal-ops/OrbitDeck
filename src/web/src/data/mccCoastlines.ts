@@ -39,7 +39,7 @@ export interface CoastlineGroup {
 }
 
 /** Total across all groups: 350 vertices — exactly at the wall budget. */
-export const COASTLINE_GROUPS: readonly CoastlineGroup[] = [
+const COASTLINE_GROUPS_RAW: CoastlineGroup[] = [
   {
     name: 'Africa',
     path: [
@@ -212,6 +212,19 @@ export const COASTLINE_GROUPS: readonly CoastlineGroup[] = [
     ],
   },
 ];
+
+/**
+ * W68: the runtime now matches the declared `readonly` type — each group AND
+ * its `path` are frozen (Object.freeze is shallow), so the 350-vertex registry
+ * cannot be pushed into or re-pointed by a consumer. `sim`/MCC surfaces read
+ * these at render with no writes, so freezing is safe; the compile-time
+ * `readonly` alone was never enforced at runtime (see the reconciled note in
+ * mccCoastlines.test.ts). Same W64 shared-reference-mutation class as
+ * GROUND_STATIONS (frozen in groundStations.ts).
+ */
+export const COASTLINE_GROUPS: readonly CoastlineGroup[] = Object.freeze(
+  COASTLINE_GROUPS_RAW.map((g) => Object.freeze({ ...g, path: Object.freeze([...g.path]) })),
+);
 
 /** Flatten to a single vertex count — handy for budget assertions/tests. */
 export function coastlineVertexCount(): number {

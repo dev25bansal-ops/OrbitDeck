@@ -171,6 +171,51 @@ describe('W59 (HONESTY-2) · the certificate and the debrief tell the same story
     expect(cert).toContain('98.5%');
     expect(cert).not.toMatch(/no usable reading/i);
   });
+
+  // W59 (NAN-5): the score / elapsed / telemetry banner cells, on a record that reports no
+  // usable number. `score: NaN` is a REAL shape, not a contrived one — a run that went
+  // badly enough to produce a non-finite score is exactly the record the certificate's own
+  // suite names as "a real risk here" (the un-signable-record case). The certificate already
+  // guarded those fields (NAN-4); the debrief banner rendered them RAW, so the SAME record
+  // read "NaN / 100" and "NaNs" on the debrief while reading "— / 100" on the certificate —
+  // two aar/ surfaces, one record, two answers, on the exact contract this file exists to
+  // hold.
+  //
+  // Rendered in SEPARATE containers (not via `mountBoth`): a NaN score makes the record
+  // un-signable, so the certificate's digest resolves to "unavailable" and `mountBoth`'s
+  // SHA-256 wait would time out. Each panel is read off its own container, so the two
+  // answers being compared are genuinely each panel's own.
+  it('reports an absent score and elapsed as ABSENT on BOTH surfaces, never as NaN', async () => {
+    const unmeasured = record({ score: NaN, durationSeconds: NaN, telemetryLogCount: 512 });
+
+    const debrief = render(
+      <AfterActionReviewModal record={unmeasured} onClose={() => undefined} onRestart={() => undefined} />,
+    );
+    const certificate = render(<QualificationCertificateModal record={unmeasured} onClose={() => undefined} />);
+    // Let the certificate's (rejected) digest settle so its banner text is final.
+    await waitFor(() => {
+      expect(certificate.container.textContent ?? '').toContain('Verification Hash:');
+    });
+    const debriefText = debrief.container.textContent ?? '';
+    const certText = certificate.container.textContent ?? '';
+
+    // The certificate's own contract (NAN-4) — the answer the debrief must match.
+    expect(certText).toContain('— / 100');
+    expect(certText).not.toContain('NaN');
+
+    // RED on the pre-fix bytes: the debrief banner printed the raw "NaN / 100" and "NaNs".
+    // The score is two spans (`<span>—</span><span>/ 100</span>`), so `textContent` joins
+    // them with no space — match the dash-then-100 tolerance rather than the cert's
+    // single-text-node "— / 100".
+    expect(debriefText).toMatch(/—\s*\/\s*100/);
+    expect(debriefText).not.toContain('NaN');
+    // The elapsed readout is a string the operator keeps on the debrief, not a bar — it
+    // must not read "NaNs" either.
+    expect(debriefText).not.toMatch(/NaN\s*s\b/);
+    // The telemetry count is a real 512 here, so it is NOT dashified — a guard that
+    // blanked every cell regardless of finiteness would have failed this.
+    expect(debriefText).toContain('512 vectors');
+  });
 });
 /**
  * W62 (HONESTY-3) — the RW-2 evaluator prose must be backed by the record.

@@ -148,7 +148,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                       <span className="text-[10px] bg-sky-100 text-sky-900 px-2 py-0.5 rounded-md border border-sky-300">Grounded Arithmetic</span>
                     </div>
                     <p className="text-slate-700">
-                      ISRO fleet target is 200+ satellites; IN-SPACe has granted 113 authorizations. True 24/7 coverage requires ~15-20 FTEs per active console line, representing ₹1.2–2.0+ Crore/year at current aerospace engineer salary benchmarks (PayScale avg ₹7.1L).
+                      ISRO fleet target is 200+ satellites; IN-SPACe has granted 113 authorizations. True 24/7 coverage requires ~15-20 FTEs per active console line. Reconciled band (2026-09-21): ₹2–5 crore/year per ops line — bottom-up arithmetic only (15–20 FTEs × ₹8–25 lakh/FTE, PayScale avg ₹7.1L base); no published per-satellite benchmark exists.
                     </p>
                   </div>
                 </div>
@@ -166,7 +166,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 shadow-sm">
                     <span className="font-bold text-slate-900 block mb-1.5">Key Contracts & Momentum</span>
                     <ul className="list-disc list-inside space-y-1 text-slate-600">
-                      <li>$27M USSF Space Training Environment (CSO award, Jan 2026)</li>
+                      <li>$27M USSF AI warfare training environment (Jan 2026)</li>
                       <li>$69.2M / 4.5-year SBIR Phase III award for MENTAT (AI mission rehearsal, Jul 2026)</li>
                       <li>Digital Space Twin (DST) browser SaaS platform with 3D orbital visualization</li>
                     </ul>
@@ -227,7 +227,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 shadow-sm">
                     <span className="font-bold text-emerald-800 block mb-1">ESA OPSSAT-AD Benchmark</span>
                     <p className="text-slate-700 text-[11px]">
-                      Zenodo DOI 10.5281/zenodo.15108715 (CC-BY-4.0, ~11,000 downloads). Real on-orbit telemetry with verified anomaly annotations from ESA OPS-SAT CubeSat.
+                      Zenodo DOI 10.5281/zenodo.15108715 (CC-BY-4.0, 11,131 downloads per the 2026-08-26 record fetch). Real on-orbit telemetry with verified anomaly annotations from ESA OPS-SAT CubeSat.
                     </p>
                   </div>
 

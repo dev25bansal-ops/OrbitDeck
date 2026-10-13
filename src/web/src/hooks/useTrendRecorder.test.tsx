@@ -58,6 +58,20 @@ function Probe() {
   return <div>{`v${version}:${isRecording ? 'REC' : 'IDLE'}`}</div>;
 }
 
+/** Identity probe: one entry per committed render — the hook's whole result. */
+const identityProbe = vi.hoisted(() => ({
+  results: [] as unknown[],
+}));
+
+function IdentityProbe(_props: { tick: number }) {
+  const res = useTrendRecorder();
+  // Render-phase capture: the subject is "what identity did React hand out on
+  // render N". Nothing renders from identityProbe.
+  // oxlint-disable-next-line react/immutability
+  identityProbe.results.push(res);
+  return null;
+}
+
 /**
  * Lets the pending `import('./twinStore')` settle, i.e. runs the `.then` that
  * performs the attach. Fake timers keep this deterministic while the other
@@ -75,6 +89,7 @@ beforeEach(() => {
   disposeTrendRecorder();
   feed.listeners.length = 0;
   feed.subscribeCalls = 0;
+  identityProbe.results = [];
 });
 
 afterEach(() => {
@@ -161,5 +176,71 @@ describe('K1-11 — a detach while the dynamic import is in flight must not atta
     // owner-less subscription is left behind.
     expect(feed.listeners).toHaveLength(0);
     expect(getTrendRecorder().isAttached()).toBe(false);
+  });
+});
+
+describe('W-layhooks — result identity (ITEM 2a: no per-render minting)', () => {
+  it('a re-render with an unchanged recorder returns the SAME result object and SAME getSeries/stats', async () => {
+    // The hook's result is useMemo([recorder, version]). The churn class the
+    // audit flags is a hook that mints a fresh object (or fresh function
+    // identities) every render — which defeats every React.memo'd chart
+    // consumer of getSeries/stats and can drag a consumer into a re-render
+    // loop when the result feeds a dep array. Pin both directions:
+    //   1. no version change → same result identity (the memo holds);
+    //   2. a real frame bump → new result identity (the memo is not over-frozen).
+    //
+    // The arm seed (startTrendRecorder's post-attach snapshot) may already have
+    // bumped the version once by the time flushArm() settles, so every
+    // assertion below is RELATIVE to the version the probe first saw — the test
+    // does not depend on whether the seed fired.
+    const { rerender } = render(<IdentityProbe tick={0} />);
+    await flushArm();
+    expect(feed.listeners, 'the recorder is not armed for the test').toHaveLength(1);
+
+    const first = identityProbe.results[identityProbe.results.length - 1]! as {
+      getSeries: (id: string) => unknown[];
+      stats: (id: string, w: number) => unknown;
+      version: number;
+      isRecording: boolean;
+    };
+    const firstVersion = first.version;
+
+    // Direction 1: a committed re-render with NO new frame keeps the same
+    // result object AND the same bound-method identities.
+    const rendersAfterMount = identityProbe.results.length;
+    rerender(<IdentityProbe tick={1} />);
+    expect(
+      identityProbe.results.length,
+      'the probe did not commit a second render',
+    ).toBe(rendersAfterMount + 1);
+    const second = identityProbe.results[identityProbe.results.length - 1]! as typeof first;
+    expect(second.version, 'an unchanged recorder bumped the version').toBe(firstVersion);
+    expect(second, 'a no-frame re-render minted a fresh result object').toBe(first);
+    expect(second.getSeries, 'getSeries identity moved across renders').toBe(first.getSeries);
+    expect(second.stats, 'stats identity moved across renders').toBe(first.stats);
+
+    // Direction 2: push a frame that GUARANTEEDLY bumps the version. The seed
+    // left the recorder live (isLive: true), so an isLive: false frame flips
+    // the live flag — the one bump independent of channel data. The result
+    // object must be REPLACED, or a 1 Hz frame would never reach a memoised
+    // consumer.
+    const rendersBeforeFrame = identityProbe.results.length;
+    await act(async () => {
+      for (const l of feed.listeners) {
+        l({ history: [], isLive: false });
+      }
+    });
+    expect(
+      identityProbe.results.length,
+      'a version bump did not re-render the consumer',
+    ).toBeGreaterThan(rendersBeforeFrame);
+    const third = identityProbe.results[identityProbe.results.length - 1]! as typeof first;
+    expect(third.version, 'the pushed frame did not bump the recorder version').toBe(firstVersion + 1);
+    expect(third, 'a real frame did not replace the result object').not.toBe(first);
+    // The bound methods still come from the SAME singleton — only the memoised
+    // object wrapper is new.
+    expect(third.getSeries, 'getSeries stopped coming from the singleton').toBe(first.getSeries);
+    expect(third.stats).toBe(first.stats);
+    expect(third.isRecording, 'the isLive flip did not reach the live flag').toBe(false);
   });
 });

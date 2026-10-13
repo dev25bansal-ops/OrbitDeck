@@ -53,7 +53,7 @@ fdir_checklist:
   - id: step_verify_prop
     phase: verify
     label: "3. Verify Tank Pressure Normalization < 18 Bar"
-    description: "Confirm manifold pressure settles back inside the nominal envelope, 15.0 to 17.5 Bar, and that PROP_VALVE_STATE reports the purge valve commanded Open."
+    description: "Confirm manifold pressure settles back inside the nominal envelope, 15.0 to 17.5 Bar, with nominal chamber temperature. (W-camparch 2026-10-13: the old text also had the operator verify 'PROP_VALVE_STATE reports the purge valve commanded Open' — the engine never sets valveState 'Open', so that verification could never succeed. Removed to match the runtime pack's step 3.)"
     time_limit_s: 40
     consequence_if_delayed: "Secondary overpressure excursion."
 
@@ -64,9 +64,30 @@ acceptance_criteria:
   # a delta-V budget or a thruster impulse -- orbitdeck_twin_model.cpp exposes only
   # orbit / ADCS / EPS state, and the TypeScript twin has no propulsion mass model
   # either. A criterion nobody can measure or falsify is not a hard criterion, it
-  # is decoration. They are replaced below with two criteria that ARE observable
-  # on the declared telemetry_signatures surface, so the scenario keeps four
-  # graded criteria and stays hard.
+  # is decoration.
   - "Tank pressure back inside the nominal envelope [14.0, 18.0] Bar"
-  - "PROP_VALVE_STATE reports the purge valve Open (nominal Closed)"
-  - "Pressure remains below the 21.0 Bar warning level with no re-excursion"
+  # W-camparch (2026-10-13, W63 class -- a mission that can never pass): the two
+  # criteria that REPLACED the K7-19 removals were themselves unsatisfiable on the
+  # compiled twin, and are removed here to match the runtime pack that actually
+  # grades (src/web/src/scenarios/library/04_PROP-VALVE-004.yaml:83-88). Measured
+  # on the real twin (inject PROPULSION_OVERPRESSURE at the authored 0.12 bar/s
+  # ramp + 22.5 bar terminal, purge on the overpressure alarm, 80 s of 1 Hz
+  # steps):
+  #   - "PROP_VALVE_STATE reports the purge valve Open (nominal Closed)":
+  #     the engine NEVER sets valveState 'Open'. It is seeded 'Closed'
+  #     (physicsEngine.ts:356), re-written 'Closed' on every active-fault tick
+  #     (physicsEngine.ts:1166), and the PROPULSION_PURGE_VALVE handler
+  #     (physicsEngine.ts:787-808) never touches it. valveState after a
+  #     successful purge is 'Closed', so the criterion FAILS on a correct
+  #     recovery -- the exact defect class the runtime pack removed on
+  #     2026-10-10 (NEW-SCENCRIT-1, SESSION_HANDOFF.md:328-331).
+  #   - "Pressure remains below the 21.0 Bar warning level with no re-excursion":
+  #     the shared predicate (src/shared/successCriteria.ts:312-321) takes the
+  #     PEAK over the entire history window and requires peak < 21.0. But the
+  #     only trigger for the corrective action is the prop_overpressure_warn
+  #     alarm, which fires only ABOVE 21.0 Bar (physicsEngine.ts:1168,1174) --
+  #     and this pack's own step 1 tells the operator to wait until 21.8 Bar.
+  #     So a scripted run always carries a >= 21.0 sample in the grading window
+  #     (measured peak 21.92) and the criterion can only pass on a run that
+  #     purges within ~23 s of onset, before any alarm -- contrary to the
+  #     detect-first flow this checklist mandates.

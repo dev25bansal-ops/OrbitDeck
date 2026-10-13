@@ -81,5 +81,20 @@ steps:
 success_criteria:
   - "Battery Cell #2 isolated and current drops to 0A"
   - "Bus voltage maintained > 26.5V"
-  - "Payload safely de-powered without bus surge"
+  # NEW-SCENCRIT-2 (applied here): "Payload safely de-powered without bus surge"
+  # was REMOVED. Its evaluator rule (src/shared/successCriteria.ts:200-203) is
+  # hard-wired to return `unevaluable` for ALL inputs — "SatelliteState has no
+  # payload-power field, so this cannot be evaluated". By the honesty rule in
+  # successCriteriaWiring.ts:150-155 an unevaluable criterion downgrades an
+  # otherwise-perfect run to `indeterminate` (verified:false), so a trainee who
+  # flew this scenario flawlessly could NEVER earn a machine-verified
+  # certificate — the exact defect class NEW-SCENCRIT-1 removed from the PROP
+  # pack (04). There is no existing evaluable rule that reads a payload-power
+  # field, so no satisfiable replacement wording exists (inventing one would
+  # require a new rule, which this fix must not add). The "no bus surge" half of
+  # the intent is already covered by "Bus voltage maintained > 26.5V" above.
+  # The campaign copy (src/campaigns/pslv-c59.yaml) and the archival twin
+  # (src/scenarios/eps/EPS-BAT-002.yaml) still carry the string; those are
+  # validated reference templates, not the pack the simulator assesses, and are
+  # owned by another folder.
   - "Recovery completed within 240 seconds (step budgets sum to 195 s + 45 s margin)"

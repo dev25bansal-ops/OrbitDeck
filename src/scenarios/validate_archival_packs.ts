@@ -27,6 +27,23 @@
  *   5. The pack's declared `code` matches the 3-digit suffix of `scenario_id`
  *      (the flight-data id convention in scenarioSchema.ts FLIGHT_DATA_TEMPLATE_ID_PATTERN).
  *
+ * SCOPE HONESTY — `telemetry_signatures` is NOT checked here. The shared
+ * `validateScenarioDocument` does not inspect it either; the ONLY rule set for
+ * that field is `compileTelemetrySignatures` in src/web/src/scenarios/loader.ts.
+ * It cannot be imported from this script: the loader imports `faultRouting.ts`
+ * and `@shared/*`, and `@shared` is a tsconfig path alias (not a package), so a
+ * plain `node`/`tsx` run of this file — the invocation documented above and used
+ * by CI — resolves it to `Cannot find package '@shared/...'`. Re-implementing the
+ * telemetry-signature rules here would create exactly the second rule set this
+ * file exists to prevent (the W56 T3 anti-drift rule), so it is deliberately
+ * NOT copied. The gap is covered instead by
+ * src/web/tests/unit/telemetrySignaturesContract.test.ts, which compiles EVERY
+ * archival pack through the real `compileScenario` (and therefore the real
+ * `compileTelemetrySignatures`), so a malformed entry still fails a gate — just
+ * the web package's, not this script's. If the loader ever becomes
+ * dependency-free (no `@shared` alias, no React type import), import
+ * `compileTelemetrySignatures` verbatim here and delete this paragraph.
+ *
  * NOTE ON FAULT-TYPE RESOLUTION
  * The per-fault parameter contract (`SUPPORTED_FAULT_PARAMETERS`,
  * `unknownFaultParameterKeys`) is owned by src/web/src/scenarios/faultRouting.ts.
@@ -171,18 +188,28 @@ export function validateArchivalPack(
     );
   }
 
-  // (4) onset_time_s must be finite and non-negative (loader.ts:245 rejects
-  // an unparseable declared trigger).
-  if (inject['onset_time_s'] !== undefined) {
-    const onset = Number(inject['onset_time_s']);
-    if (!Number.isFinite(onset) || onset < 0) {
+  // (4) onset_time_s must be a finite non-negative NUMBER. Mirror the loader's
+  // strict gate (loader.ts:261-274, `isFiniteNumber`), NOT a `Number()` coercion:
+  // `Number(true)` is 1, `Number("45")` is 45 and `Number([])` is 0, so a boolean /
+  // numeric-string / empty-array onset would SAIL THROUGH a coercion while the
+  // loader — which reads the value with a `typeof === 'number'` type check — rejects
+  // it. An archival pack that this accepts but the loader would EXCLUDE is exactly
+  // the drift this validator exists to catch, so the type check must match. Absent
+  // and `null` are legitimate (0 = "inject at mission start", A11 MINOR-5) and are
+  // allowed, matching the loader.
+  const onset = inject['onset_time_s'];
+  if (onset !== undefined && onset !== null) {
+    if (typeof onset !== 'number' || !Number.isFinite(onset) || onset < 0) {
       errors.push(
-        `/inject/onset_time_s: must be a finite non-negative number (got ${String(inject['onset_time_s'])})`,
+        `/inject/onset_time_s: must be a finite non-negative number (got ${String(onset)})`,
       );
     }
   }
 
   // (5) flight-data id convention: the slug's 3-digit suffix == code's suffix.
+  // The shared validator already guarantees a flight-data id ENDS in -NNN
+  // (FLIGHT_DATA_TEMPLATE_ID_PATTERN), so for a pack that reached this point
+  // `idDigits` is always present; `code` must carry the SAME 3-digit suffix.
   const code = String(d['code'] ?? '');
   const id = String(d['scenario_id'] ?? '');
   const idDigits = /-(\d{3})$/.exec(id)?.[1];
@@ -190,6 +217,15 @@ export function validateArchivalPack(
   if (idDigits && codeDigits && idDigits !== codeDigits) {
     errors.push(
       `/scenario_id: "${id}" 3-digit suffix (${idDigits}) must match code "${code}" (${codeDigits})`,
+    );
+  } else if (idDigits && !codeDigits) {
+    // The id ends in -NNN but the code has NO 3-digit suffix at all (e.g.
+    // code "ADCS-RW-04"). The old `idDigits && codeDigits &&` guard made this
+    // case silently PASS: `codeDigits` is null, so the conjunction was false and
+    // no error was pushed — even though the code plainly cannot carry the id's
+    // sequence. That is a mismatch, not a match.
+    errors.push(
+      `/scenario_id: "${id}" ends in -${idDigits} but code "${code}" has no 3-digit suffix to match it`,
     );
   }
   return errors;

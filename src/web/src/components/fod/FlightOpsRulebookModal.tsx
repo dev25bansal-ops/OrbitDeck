@@ -31,7 +31,13 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
       id: 'FOD-ADCS-01',
       subsystem: 'ADCS',
       title: 'Reaction Wheel High Motor Current Excursion',
-      triggerCondition: 'I_motor > 0.60 A for > 5 consecutive telemetry frames (10 Hz)',
+      // W68: single-sourced from the shared ADCS rulebook band (K7-37 drift
+      // class). The engine's FOD gate is isFodAdcsWarning: current > warnAmps
+      // (0.55) for >= warnConsecutiveFrames (3) frames. The pre-fix prose read
+      // "0.60 A for > 5 frames" — 0.60 is the DELIBERATELY SEPARATE S6
+      // fault-trip tier (ADCS_FAULT_TRIP_CURRENT_AMPS), not the FOD rulebook
+      // warning band, and 5 frames matches nothing.
+      triggerCondition: `I_motor > ${FOD_THRESHOLDS.adcs.rwCurrent.warningAmps.toFixed(2)} A for > ${FOD_THRESHOLDS.adcs.rwCurrent.warningConsecutiveFrames} consecutive telemetry frames (10 Hz)`,
       hazardLevel: 'CRITICAL',
       immediateAction: 'Uplink command ADCS_SWITCH_WHEEL_SPARE to isolate failed wheel and spin up redundant unit #4.',
       consequenceOfDelay: 'Coil thermal runaway or bearing seizure causing momentum saturation and spacecraft tumble (>0.5°/s).',
@@ -58,7 +64,10 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
       id: 'FOD-EPS-02',
       subsystem: 'EPS',
       title: 'Regulated 28V Main Power Bus Undervoltage',
-      triggerCondition: 'V_bus < 24.5V for > 1.5 seconds',
+      // W68: single-sourced from the shared bus rule (K7-37 drift class) — the
+      // critical-voltage trip and its persistence window the engine's
+      // bus-undervoltage branch gates on, not retyped prose.
+      triggerCondition: `V_bus < ${FOD_THRESHOLDS.eps.bus.criticalV.toFixed(1)}V for > ${FOD_THRESHOLDS.eps.bus.persistenceSec.toFixed(1)} seconds`,
       hazardLevel: 'CRITICAL',
       immediateAction: 'Uplink EPS_ENABLE_EMERGENCY_SHEDDING to de-power optical/SAR payload and payload heaters.',
       consequenceOfDelay: 'Power-On-Reset (POR) brownout loop on On-Board Computer (OBC).',
@@ -67,7 +76,9 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
       id: 'FOD-PROP-01',
       subsystem: 'PROP',
       title: 'RCS Propellant Manifold Overpressure',
-      triggerCondition: 'P_tank > 21.0 Bar (Nominal operating envelope: 14.0 - 18.0 Bar)',
+      // W68: single-sourced from the shared propulsion rule — the warning bar
+      // and the nominal envelope the engine's tank-pressure branch gates on.
+      triggerCondition: `P_tank > ${FOD_THRESHOLDS.propulsion.tankPressure.warningBar.toFixed(1)} Bar (Nominal operating envelope: ${FOD_THRESHOLDS.propulsion.tankPressure.nominalMinBar.toFixed(1)} - ${FOD_THRESHOLDS.propulsion.tankPressure.nominalMaxBar.toFixed(1)} Bar)`,
       hazardLevel: 'WARNING',
       immediateAction: 'Uplink PROPULSION_PURGE_VALVE to vent excess propellant through secondary thruster nozzle.',
       consequenceOfDelay: 'Pneumatic relief seal burst inducing uncommanded delta-V and spin perturbation.',

@@ -89,17 +89,21 @@ export type RemoteEffect =
  * The CLIENT-ENRICHED room view the seats render (headcount, active faults,
  * room config). K6R-13: this is NOT the gateway's wire shape.
  *
- * The gateway emits `RoomSessionBroadcast` (server.ts:2935 =
- * `Omit<RoomSession, 'journal'|'journalSeq'|'journalReaders'|'lastMirrorSampleAtMs'>`),
+ * The gateway emits `RoomSessionBroadcast` (server.ts =
+ * `Omit<RoomSession, 'journal'|'journalSeq'|'journalReaders'|'lastMirrorSampleAtMs'>`,
+ * re-verified at server.ts:3549 on 2026-10-13),
  * which carries the raw seat ids - `instructorSocketId`, `traineeSocketIds`,
  * `hostSocketId` - and no counts, no hostMode boolean. socketService's
- * `session_state_update` handler (socketService.ts:303-318) is the ONLY
+ * `session_state_update` handler (socketService.ts, re-verified at :361-376 on
+ * 2026-10-13) is the ONLY
  * producer of this interface: it derives the two count fields below and is
  * typed against this shape via `SessionStateHandler`.
  *
  * So `instructorPresent` / `traineeCount` are load-bearing client projections,
- * not phantom fields: MultiplayerRoomModal.tsx:306-307 renders them and
- * useSeatOccupancy.ts:81-84 builds its count-only fallback roster from them.
+ * not phantom fields: MultiplayerRoomModal.tsx (re-verified at :506-507 on
+ * 2026-10-13) renders them and
+ * useSeatOccupancy.ts (re-verified at :79-88 on 2026-10-13) builds its count-only
+ * fallback roster from them.
  * Dropping them from this interface would break those readers; adding them to
  * the gateway broadcast would be dead data the handler immediately overwrites.
  */
@@ -180,6 +184,15 @@ export type RoomSessionBroadcast = {
   hostSocketId?: string;
   hostedBy?: string;
   activeFaults: string[];
+  /**
+   * K6R-13 honesty note (2026-10-13): the server's `RoomSession` has since
+   * grown further wire fields that ride this broadcast (e.g. `instructorOperatorId`,
+   * `handover`) WITHOUT being listed above — the catch-all below is what keeps
+   * the structural copy from rejecting them. No client reader consumes them
+   * today (verified: the session_state_update handler derives its projection
+   * from the listed fields only). This is NOT a promise that the field list
+   * above is exhaustive; it is a promise about the NAMED fields' shapes.
+   */
   [k: string]: unknown;
 };
 

@@ -78,6 +78,35 @@ const verdictConsequence = (reason: string | null): string =>
     ? 'the signature could not be checked in this browser context, so the recording is unverified — do not use as evidence.'
     : 'this recording is incomplete or has been altered. Do not use as evidence.';
 
+/**
+ * MISSION-COMP audit (check a): a recharts series must hand a NON-FINITE sample an honest
+ * gap (null), never a point. `?? null` alone only maps ABSENT (undefined) to a gap — a
+ * present NaN in the mirror channels survives it (`NaN ?? null === NaN`) and recharts plots
+ * that as a spike. That is the exact NaN→gap contract the mcc wave already pinned on the
+ * StripChart (a different component). A finite value passes through unchanged, so a
+ * well-formed recording renders identically. (The gateway's own JSON transport sanitizes
+ * NaN→null, but this component's contract must hold for ANY source, not only that one.)
+ */
+const finiteOrGap = (v: number | null | undefined): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+/**
+ * MISSION-COMP audit (check c): the scrub/tick/tooltip mission-time labels format a sampled
+ * `t`, which is unsigned and finite in a well-formed recording. A non-finite or negative `t`
+ * must not print the malformed `T+NaN` / `T+-5` a raw `Number(v).toFixed` produces. Same
+ * clamp/placeholder policy as the debrief modal's stamp helpers; `digits` because the tick
+ * prints whole seconds and the tooltip one decimal.
+ */
+const fmtTPlusSec = (seconds: number, digits: number): string =>
+  Number.isFinite(seconds) ? `T+${Math.max(0, seconds).toFixed(digits)}` : 'T+—';
+
+/**
+ * MISSION-COMP audit (check c): the scrub readout's `T+<n> s` stamp. Same unsigned clamp /
+ * non-finite placeholder as `fmtTPlusSec`, but already carries the trailing " s".
+ */
+const fmtScrubSec = (seconds: number): string =>
+  Number.isFinite(seconds) ? `${Math.max(0, seconds).toFixed(0)} s` : '— s';
+
 interface TheaterProps {
   onClose: () => void;
   /** Room id to load (defaults to the room input below). */
@@ -193,9 +222,9 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
     () =>
       mirrors.slice(0, frame + 1).map((m) => ({
         t: m.t,
-        rw2CurrentAmps: m.channels.rw2CurrentAmps ?? null,
-        globalHealth: m.channels.globalHealth ?? null,
-        socPct: m.channels.socPct ?? null,
+        rw2CurrentAmps: finiteOrGap(m.channels.rw2CurrentAmps ?? null),
+        globalHealth: finiteOrGap(m.channels.globalHealth ?? null),
+        socPct: finiteOrGap(m.channels.socPct ?? null),
       })),
     [mirrors, frame]
   );
@@ -294,7 +323,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
                     aria-label="Scrub mission timeline"
                   />
                   <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
-                    T+{current ? current.t.toFixed(0) : '—'} s ({frame + 1}/{mirrors.length})
+                    T+{current ? fmtScrubSec(current.t) : '— s'} ({frame + 1}/{mirrors.length})
                   </span>
                 </div>
 
@@ -303,9 +332,9 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                      <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => `T+${Number(v).toFixed(0)}`} />
+                      <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
                       <YAxis tick={{ fontSize: 11 }} width={44} />
-                      <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `T+${Number(v).toFixed(1)} s`} />
+                      <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
                       {eventsUpToNow.map((e) => {
                         // Clamp markers to the sampled window: events before the

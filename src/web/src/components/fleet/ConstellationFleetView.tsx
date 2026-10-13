@@ -267,7 +267,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-400 mt-1">
               {firstWatch
-                ? `${conjunctions.length} Watch${conjunctions.length === 1 ? '' : 'es'}: ${firstWatch.name} (${firstWatch.missDistanceKm.toFixed(1)}km Debris Dist)`
+                ? `${conjunctions.length} Watch${conjunctions.length === 1 ? '' : 'es'}: ${firstWatch.name}${Number.isFinite(firstWatch.missDistanceKm) ? ` (${firstWatch.missDistanceKm.toFixed(1)}km Debris Dist)` : ''}`
                 : 'No conjunction watch items'}
             </div>
           </div>
@@ -335,8 +335,12 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
 
                   <div className="text-center w-24">
                     <span className="text-[10px] text-slate-500 block font-semibold">BUS HEALTH</span>
+                    {/* W-FL-HEALTH (audit): a NaN/missing bus health is an UNREADABLE reading,
+                        not a measurement — `!= null` admits NaN, which would render a literal
+                        "NaN%". Number.isFinite (the same test the integrity card applies in
+                        fleetIntegrityPct) routes it to the em-dash the operator expects. */}
                     <span className={`font-extrabold text-sm ${
-                      sat.healthPct != null
+                      Number.isFinite(sat.healthPct)
                         ? sat.healthPct > 85
                           ? 'text-emerald-700'
                           : sat.healthPct > 60
@@ -344,24 +348,24 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                           : 'text-rose-700'
                         : 'text-slate-400'
                     }`}>
-                      {sat.healthPct != null ? `${sat.healthPct}%` : '—'}
+                      {Number.isFinite(sat.healthPct) ? `${sat.healthPct}%` : '—'}
                     </span>
                   </div>
 
                   <div className="text-center w-24">
                     <span className="text-[10px] text-slate-500 block font-semibold">BATTERY SOC</span>
-                    <span className="text-slate-800 font-bold">{sat.batterySocPct != null ? `${sat.batterySocPct.toFixed(1)}%` : '—'}</span>
+                    <span className="text-slate-800 font-bold">{Number.isFinite(sat.batterySocPct) ? `${sat.batterySocPct.toFixed(1)}%` : '—'}</span>
                   </div>
 
                   <div className="text-center w-24">
                     <span className="text-[10px] text-slate-500 block font-semibold">SOLAR PWR</span>
-                    <span className="text-amber-700 font-bold">{sat.solarWatts != null ? `${sat.solarWatts.toFixed(0)} W` : '—'}</span>
+                    <span className="text-amber-700 font-bold">{Number.isFinite(sat.solarWatts) ? `${sat.solarWatts.toFixed(0)} W` : '—'}</span>
                   </div>
 
                   <div className="text-center w-36">
                     <span className="text-[10px] text-slate-500 block font-semibold">NEXT GROUND PASS</span>
                     <span className="text-sky-700 font-bold">
-                      {sat.nextPassInMin != null ? (sat.nextPassInMin === 0 ? 'IN PASS NOW' : `In ${sat.nextPassInMin}m`) : '—'}
+                      {Number.isFinite(sat.nextPassInMin) ? (sat.nextPassInMin === 0 ? 'IN PASS NOW' : `In ${sat.nextPassInMin}m`) : '—'}
                     </span>
                     <span className="text-[9px] text-slate-400 block truncate" title={sat.nextPassGs ?? '—'}>{sat.nextPassGs ?? '—'}</span>
                   </div>
@@ -371,7 +375,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                     <span className={`text-[10px] font-bold ${
                       sat.conjunctionRisk === 'HIGH' ? 'text-rose-600' : sat.conjunctionRisk === 'MED' ? 'text-amber-600' : 'text-emerald-700'
                     }`}>
-                      {sat.conjunctionRisk ?? 'UNKNOWN'}{sat.missDistanceKm != null ? ` (${sat.missDistanceKm.toFixed(1)}km)` : ''}
+                      {sat.conjunctionRisk ?? 'UNKNOWN'}{Number.isFinite(sat.missDistanceKm) ? ` (${sat.missDistanceKm.toFixed(1)}km)` : ''}
                     </span>
                   </div>
                 </div>

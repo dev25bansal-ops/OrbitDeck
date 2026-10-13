@@ -68,6 +68,50 @@ const clampOffsetToHorizon = (seconds: number, horizonS: number): number =>
 const offsetExceedsHorizon = (row: BranchRow, horizonS: number): boolean => row.offsetSec > horizonS;
 
 /**
+ * MISSION-COMP audit (check a): a recharts series must hand a NON-FINITE sample an honest
+ * gap (null), never a point. `?? null` alone only maps ABSENT (undefined) to a gap — a
+ * present NaN survives it (`NaN ?? null === NaN`) and recharts plots that as a spike. That
+ * is the exact NaN→gap contract the mcc wave already pinned on the StripChart (a different
+ * component). A finite value passes through unchanged, so a well-formed run renders
+ * identically.
+ */
+const finiteOrGap = (v: number | null | undefined): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+/**
+ * MISSION-COMP audit (check a, summary figures): a verdict figure is a number the operator
+ * reads as the answer. A non-finite one (e.g. a NaN peak from a non-finite fork frame
+ * surviving the re-sim — `peak` is a `Math.max` reduce, so ONE NaN poisons the whole peak)
+ * must print a visibly-absent placeholder, never the literal string "NaN". "Peak RW-2:
+ * NaN A" is a claim the run did not make. Finite values are unchanged.
+ */
+const fmtFig = (v: number, digits: number): string =>
+  Number.isFinite(v) ? v.toFixed(digits) : '—';
+
+/**
+ * MISSION-COMP audit (check c): a fork-window stamp is mission-ELAPSED seconds. The mission
+ * clock is unsigned and starts at T+0, so a malformed preselect (a negative "fork before
+ * launch" or a NaN) must clamp to T+0 / print a placeholder instead of the malformed
+ * `T+-5 s` / `T+NaN s` the raw `toFixed` produces. This is the seconds-stamp case the
+ * missionClockFormat census lists OUT of HH:MM scope (its `Math.floor`/`padStart` arithmetic
+ * cannot render an hours field), so it clamps per the house unsigned-clock convention
+ * rather than importing the HH:MM formatter.
+ */
+const fmtForkSec = (seconds: number): string =>
+  Number.isFinite(seconds) ? Math.max(0, seconds).toFixed(0) : '—';
+
+/**
+ * MISSION-COMP audit (check c): the chart's mission-time labels (XAxis ticks + tooltip)
+ * format the sampled `t`, which is the fork instant plus elapsed seconds — unsigned and
+ * finite in a well-formed run. A non-finite `t` (a NaN fork frame state) must not print
+ * `T+NaN`. Same clamp/placeholder policy as `fmtForkSec`, but already stamped, and
+ * `digits`-parametrised because the tick prints whole seconds and the tooltip one decimal
+ * (matching the two formatters' historical contracts).
+ */
+const fmtTPlusSec = (seconds: number, digits: number): string =>
+  Number.isFinite(seconds) ? `T+${Math.max(0, seconds).toFixed(digits)}` : 'T+—';
+
+/**
  * K4-29: PURE initial-fork computation. The out-of-window notice is RETURNED
  * as data, never dispatched here — the caller raises it from a mount effect,
  * so a side effect can no longer run twice under StrictMode's double-invoked
@@ -86,7 +130,7 @@ const planInitialFork = (
     if (history.length > 0 && initialForkTimeSec < history[0].timeSec) {
       return {
         idx: 0,
-        outOfWindowMsg: `Fork frame T+${initialForkTimeSec.toFixed(0)} s has scrolled out of the retained history window — starting from the oldest retained frame (T+${history[0].timeSec.toFixed(0)} s).`,
+        outOfWindowMsg: `Fork frame T+${fmtForkSec(initialForkTimeSec)} s has scrolled out of the retained history window — starting from the oldest retained frame (T+${fmtForkSec(history[0].timeSec)} s).`,
       };
     }
     // `timeSec >= initialForkTimeSec` also matches frame 0 whenever the
@@ -243,10 +287,10 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
     if (!result) return [];
     return result.baseline.map((b, i) => ({
       t: b.t,
-      baselineRw2: b.rw2CurrentAmps,
-      branchRw2: result.branch[i]?.rw2CurrentAmps ?? null,
-      baselineRate: b.bodyRateMagDegS,
-      branchRate: result.branch[i]?.bodyRateMagDegS ?? null,
+      baselineRw2: finiteOrGap(b.rw2CurrentAmps),
+      branchRw2: finiteOrGap(result.branch[i]?.rw2CurrentAmps ?? null),
+      baselineRate: finiteOrGap(b.bodyRateMagDegS),
+      branchRate: finiteOrGap(result.branch[i]?.bodyRateMagDegS ?? null),
     }));
   }, [result]);
 
@@ -281,7 +325,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
                 onChange={(e) => setForkIdx(Number(e.target.value))}
                 style={{ marginLeft: 8, verticalAlign: 'middle' }}
               />
-              <strong style={{ marginLeft: 8 }}>T+{fork ? fork.timeSec.toFixed(0) : '—'}</strong>
+              <strong style={{ marginLeft: 8 }}>T+{fork ? fmtForkSec(fork.timeSec) : '—'}</strong>
             </label>
             <label style={{ fontSize: 13 }}>
               Horizon:
@@ -385,19 +429,19 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
         {result && (
           <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
             <legend style={{ fontSize: 12, opacity: 0.8 }}>
-              3 · Verdict — fork at T+{result.fromMissionTimeSeconds.toFixed(0)} s, horizon {result.horizonSeconds} s
+              3 · Verdict — fork at T+{fmtForkSec(result.fromMissionTimeSeconds)} s, horizon {result.horizonSeconds} s
             </legend>
             <p style={{ margin: '4px 0 10px', fontSize: 14, fontWeight: 600 }}>{result.summary.verdict}</p>
             <div style={{ height: 260 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                  <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => `T+${v.toFixed(0)}`} />
+                  <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
                   <YAxis yAxisId="a" tick={{ fontSize: 11 }} width={44} label={{ value: 'A', position: 'insideLeft', fontSize: 11 }} />
                   <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 11 }} width={56} label={{ value: '°/s', position: 'insideRight', fontSize: 11 }} />
                   <Tooltip
                     contentStyle={{ fontSize: 12 }}
-                    labelFormatter={(v) => `T+${Number(v).toFixed(1)} s`}
+                    labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`}
                     formatter={(v, n) => [typeof v === 'number' ? v.toFixed(3) : String(v), String(n)]}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -414,9 +458,9 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
               </ResponsiveContainer>
             </div>
             <div style={{ display: 'flex', gap: 18, fontSize: 13, marginTop: 8, flexWrap: 'wrap' }}>
-              <span>Peak RW-2: <strong>{result.summary.peakRw2CurrentAmps.branch.toFixed(2)} A</strong> vs {result.summary.peakRw2CurrentAmps.baseline.toFixed(2)} A</span>
-              <span>Settle: <strong>{result.summary.settleTimeSeconds.branch !== null ? `${result.summary.settleTimeSeconds.branch.toFixed(0)} s` : 'never'}</strong> vs {result.summary.settleTimeSeconds.baseline !== null ? `${result.summary.settleTimeSeconds.baseline.toFixed(0)} s` : 'never'}</span>
-              <span>End SoC: <strong>{result.summary.socAtEndPct.branch.toFixed(1)}%</strong> vs {result.summary.socAtEndPct.baseline.toFixed(1)}%</span>
+              <span>Peak RW-2: <strong>{fmtFig(result.summary.peakRw2CurrentAmps.branch, 2)} A</strong> vs {fmtFig(result.summary.peakRw2CurrentAmps.baseline, 2)} A</span>
+              <span>Settle: <strong>{result.summary.settleTimeSeconds.branch !== null && Number.isFinite(result.summary.settleTimeSeconds.branch) ? `${result.summary.settleTimeSeconds.branch.toFixed(0)} s` : 'never'}</strong> vs {result.summary.settleTimeSeconds.baseline !== null && Number.isFinite(result.summary.settleTimeSeconds.baseline) ? `${result.summary.settleTimeSeconds.baseline.toFixed(0)} s` : 'never'}</span>
+              <span>End SoC: <strong>{fmtFig(result.summary.socAtEndPct.branch, 1)}%</strong> vs {fmtFig(result.summary.socAtEndPct.baseline, 1)}%</span>
             </div>
           </fieldset>
         )}

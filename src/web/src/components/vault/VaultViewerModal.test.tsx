@@ -300,4 +300,54 @@ describe('M-11 · the curated cards must agree with the shipped ?raw sources', (
     expect(text).not.toMatch(/updates without code change/i);
     expect(text).toMatch(/build-time snapshot/i);
   });
+
+  // miscomp-audit: W64 fixed three card-vs-source drifts (author order, two satellite
+  // statuses, the snapshot label). The class that survived is a CARD FIELD asserting
+  // something the shipped ?raw source does not support — a default/label reading as real
+  // data where the source has no such field, or explicitly reconciled the value away.
+  // All three assertions below are card-scoped (cardText drops the raw <details>
+  // subtree) because the sources legitimately QUOTE the superseded forms inside their
+  // own reconciliation tables.
+  it('CLAIM 4 states the reconciled ops-cost band and cites no published salary benchmark that the source says does not exist', () => {
+    render(<VaultViewerModal onClose={() => undefined} />);
+    const card = cardText();
+    expect(card.length, 'card scan broken: empty card text').toBeGreaterThan(200);
+    // Corrected Claims v2.md, Claim 4 "Reconciled band (2026-09-21)": the defensible
+    // range is ₹2–5 crore/year per ops line (15–20 FTEs at ₹8–25 lakh/FTE) and the same
+    // reconciliation states "no published per-satellite benchmark exists."
+    expect(card).toContain('₹2–5 crore/year per ops line');
+    expect(card).toContain('no published per-satellite benchmark');
+    // …and the superseded framing is gone: "at current aerospace engineer salary
+    // benchmarks" reads a published benchmark into the card where the source's own
+    // reconciliation says none exists (a default standing in for an absent field).
+    expect(card).not.toMatch(/at current aerospace engineer salary benchmarks/i);
+    expect(card).not.toMatch(/₹1\.2–2\.0\+ Crore\/year/i);
+  });
+
+  it('the Slingshot $27M line carries the source award description, not an invented award label', () => {
+    render(<VaultViewerModal onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: /Slingshot Watch File/ }));
+    const card = cardText();
+    expect(card.length, 'card scan broken: empty card text').toBeGreaterThan(200);
+    // Slingshot Watch.md: "$27M AI warfare training (Jan 2026)." The string "CSO" has
+    // zero occurrences anywhere in the vault — the card must not invent an award-type
+    // label for the line (same class as the removed "ISTRAC standard" attribution).
+    expect(card).toContain('AI warfare training');
+    expect(card).toContain('$27M');
+    expect(card).toContain('Jan 2026');
+    expect(card).not.toContain('CSO');
+  });
+
+  it('OPSSAT-AD carries the reconciled download count (11,131), not the superseded ~11,000', () => {
+    render(<VaultViewerModal onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: /OPSSAT-AD & Telemetry Data/ }));
+    const card = cardText();
+    expect(card.length, 'card scan broken: empty card text').toBeGreaterThan(200);
+    // Data Assets.md reconciliation row: claim "~11,000 downloads" → reality 11,131
+    // (Zenodo record fetch 2026-08-26) with the explicit instruction "use 11,131 as
+    // the current figure." The raw source below the card still QUOTES "~11,000" inside
+    // that table, which is why this scan is card-scoped.
+    expect(card).toContain('11,131 downloads');
+    expect(card).not.toMatch(/~?11,000 downloads/i);
+  });
 });

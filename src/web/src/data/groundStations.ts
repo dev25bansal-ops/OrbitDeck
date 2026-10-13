@@ -48,7 +48,7 @@ export interface GroundStation {
  * minElevationDeg). ISTRAC and DSN entries use published real-site
  * coordinates rounded to 4 decimals.
  */
-export const GROUND_STATIONS: readonly GroundStation[] = [
+const GROUND_STATIONS_RAW: GroundStation[] = [
   // ─── Legacy physicsEngine set (ids + coords MUST stay identical) ───
   {
     id: 'istrac-blr',
@@ -237,6 +237,21 @@ export const GROUND_STATIONS: readonly GroundStation[] = [
     role: 'dsn',
   },
 ];
+
+// W68: the runtime matches the declared `readonly` type. `sim/groundStationSeed.ts`
+// reads this registry at BOOT (buildInitialGroundStations) and the MCC surfaces
+// render from it, so a mutation would poison the physics seed AND every later
+// render for the session (the W64 shared-reference-mutation class). Freezing is
+// safe — a read-only write-scan across all consumers found no writes. Pinned by
+// data/groundStations.freeze.test.ts. Each station AND its nested `antennas`
+// array are frozen (Object.freeze is shallow), so no part of a station can drift.
+// The cast is type-only: Object.freeze widens `antennas` to `readonly string[]`,
+// which the declared `GroundStation['antennas']` (`string[]`) doesn't accept, but
+// the runtime value IS a GroundStation (the readonly-ness is exactly the point,
+// and every member is immutable now, so no consumer can ever write through it).
+export const GROUND_STATIONS: readonly GroundStation[] = Object.freeze(
+  GROUND_STATIONS_RAW.map((s) => Object.freeze({ ...s, antennas: Object.freeze([...s.antennas]) })),
+) as unknown as readonly GroundStation[];
 
 /** Look up a station by id. Returns undefined for unknown ids. */
 export function getStation(id: string): GroundStation | undefined {

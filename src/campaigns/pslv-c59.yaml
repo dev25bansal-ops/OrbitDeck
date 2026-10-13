@@ -1,6 +1,6 @@
 # 4.6 Multi-Mission Campaign Orchestrator — PSLV-C59 / ISRO IMS-1 Campaign
 # Chains 10 scenarios across orbital days with automated AAR briefing
-# Validates against AARRecord.seniorBaselineComparison satellite.ts:248-252
+# Validates against AARRecord.seniorBaselineComparison satellite.ts:320-324
 # Title/description corrected 2026-09-21: spacecraft "isro-ims1-01" is the ISRO
 # IMS-1 MicroSat per src/web/src/sim/spacecraftModels.ts (oceanographic &
 # disaster monitoring, 630 km polar) — not ESA Proba-3. campaign_id keeps its
@@ -145,7 +145,11 @@ scenarios:
     fdir_phase: verify
     time_limit_s: 45
     success_criteria: ["Battery Cell #2 isolated and current drops to 0A", "Bus voltage maintained > 26.5V", "Payload safely de-powered without bus surge"]
-    aar_briefing: true  # triggers automated AAR with seniorBaselineComparison
+    aar_briefing: true  # display flag only: labels this scenario "AAR Briefing" in the
+                        # runner (CampaignRunner.tsx) and is boolean-validated. AAR is
+                        # computed for EVERY completed scenario unconditionally
+                        # (campaignOrchestrator.completeCurrentScenario -> buildAAR);
+                        # this flag gates nothing at runtime.
 
 # GroundPassPlanner (advanced §5) — computed via SGP4 for each scenario's pass
 # This YAML is loaded by campaignOrchestrator.ts and drives GroundPassPlanner.ts

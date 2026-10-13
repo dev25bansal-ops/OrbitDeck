@@ -28,12 +28,29 @@ import {
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const LIBRARY_DIR = join(REPO_ROOT, 'src', 'web', 'src', 'scenarios', 'library');
 
-const KNOWN_UNEVALUABLE: Record<string, string> = {
-  'Payload safely de-powered without bus surge':
-    'SatelliteState has no payload-power field',
-  'Attitude errors bounded < 0.05°':
-    'SatelliteState has no attitude-error field; the SPEC defines no proxy',
-};
+/**
+ * NEW-SCENCRIT-2 (2026-10-13): this allowlist used to hold the two criteria
+ * the RUNTIME packs shipped that hit rules hard-wired to `unevaluable`:
+ *
+ *   'Payload safely de-powered without bus surge'  (SCN-EPS-02)
+ *   'Attitude errors bounded < 0.05°'              (SCN-ADCS-03)
+ *
+ * Allowing them "known" masked the real defect: by the honesty rule in
+ * successCriteriaWiring.ts:150-155 an unevaluable criterion downgrades every
+ * run of those scenarios to `indeterminate` (verified:false), so a flawless
+ * flight could never earn a machine-verified certificate — the exact class
+ * NEW-SCENCRIT-1 removed from the PROP pack. The runtime packs
+ * (src/web/src/scenarios/library/02_EPS-BAT-002.yaml, 03_ADCS-ST-003.yaml) no
+ * longer ship those strings, so the allowlist is empty. It is kept (empty)
+ * because "adding to that list is a deliberate act" — and the
+ * `runtime-pack criteria are EVALUABLE` test below now makes that deliberateness
+ * fail-loud: any runtime-pack criterion that grades `unevaluable` is a defect,
+ * allowlist or no allowlist. The campaign (src/campaigns/) and archival
+ * (src/scenarios/) copies still carry the old strings; those are validated
+ * reference templates, not the pack the simulator assesses, and are owned by
+ * other folders.
+ */
+const KNOWN_UNEVALUABLE: Record<string, string> = {};
 
 // `scenario_id` is the canonical pack identity: scenario.schema.json requires
 // it and `code` alongside it, and no library pack carries a bare `id`. Reading
@@ -71,9 +88,50 @@ describe('WAVE-4: every shipped success_criteria entry is machine-evaluable', ()
     }
   });
 
-  it('a known-unevaluable criterion reports unevaluable, NOT pass', () => {
-    for (const text of Object.keys(KNOWN_UNEVALUABLE)) {
-      expect(evaluateCriterion(text, { state: fixture() }).status).toBe('unevaluable');
+  // NEW-SCENCRIT-2 (2026-10-13): the detection gap the reviewer confirmed.
+  // "no criterion is display-only" above asserts only `isCriterionEvaluable`
+  // (a REGEX matched) — a criterion that matches a rule but is HARD-WIRED to
+  // `unevaluable` ("Payload safely de-powered…", "Attitude errors bounded…")
+  // satisfies that check while still capping every run of its pack at
+  // `indeterminate` via the honesty rule in successCriteriaWiring.ts:150-155.
+  // The assertion below is the actual contract the test name promises: a
+  // criterion the RUNTIME packs (the ones the simulator assesses) ship must be
+  // EVALUABLE — given complete telemetry it must yield pass or fail, never
+  // unevaluable.
+  it('runtime-pack criteria are EVALUABLE: with complete telemetry they grade pass or fail, never unevaluable', () => {
+    // A production-shaped context: the 10 s window the "stabilized under"
+    // rule requires, 1 Hz wall-clock stamps (K6R-14), elapsed time for the
+    // duration rules, and initialPropellantKg for the loss rule. No shipped
+    // criterion may hit a hard-unevaluable rule when handed this.
+    const ctx: CriterionContext = {
+      state: fixture({ bar: 16, t: T0_MS + 11_000 }),
+      history: Array.from({ length: 11 }, (_v, i) => fixture({ bar: 16, t: T0_MS + i * 1_000 })),
+      elapsedSeconds: 60,
+      initialPropellantKg: 42,
+    };
+    const bad = allCriteria
+      .map(({ pack, criterion }) => ({ pack, criterion, verdict: evaluateCriterion(criterion, ctx) }))
+      .filter(({ verdict }) => verdict.status === 'unevaluable')
+      .map(({ pack, criterion, verdict }) => `${pack}: "${criterion}" :: ${(verdict as { reason: string }).reason}`);
+    expect(bad).toEqual([]);
+  });
+
+  it('the two documented honesty rules still report unevaluable, NOT pass (direct pin)', () => {
+    // NEW-SCENCRIT-2: these two criteria are NO LONGER shipped in the runtime
+    // packs (which is the whole point of the fix), so they are not in
+    // `allCriteria` and the allowlist-driven loop below would have gone vacuous.
+    // The rules themselves are a DELIBERATE honesty decision (successCriteria.ts
+    // has no payload-power field, no attitude-error field) and must stay
+    // pinned: a rule that starts returning `pass` on a missing field is the
+    // opposite of the module's contract. Pin the two wordings directly.
+    const documentedUnevaluable: ReadonlyArray<readonly [string, string]> = [
+      ['Payload safely de-powered without bus surge', 'no payload-power field'],
+      ['Attitude errors bounded < 0.05°', 'no attitude-error field'],
+    ];
+    for (const [text, reasonFragment] of documentedUnevaluable) {
+      const res = evaluateCriterion(text, { state: fixture() });
+      expect(res.status, `${text} must be unevaluable`).toBe('unevaluable');
+      expect((res as { reason: string }).reason).toContain(reasonFragment);
     }
   });
 
@@ -258,7 +316,7 @@ describe('WAVE-4: every shipped success_criteria entry is machine-evaluable', ()
       for (const c of list) allCriteria.add(c);
     }
 
-    // 26 unique criteria across all 9 packs (library and archival packs are
+    // 23 unique criteria across all 9 packs (library and archival packs are
     // now synchronized on recovery time budgets).
     //
     // 28 → 26 on 2026-10-10 (NEW-SCENCRIT-1): the RUNTIME PROP pack
@@ -271,9 +329,18 @@ describe('WAVE-4: every shipped success_criteria entry is machine-evaluable', ()
     // the propellant criterion is unevaluable under the production context (which
     // is exactly why the `initialPropellantKg: 42` below is misleading) and the
     // attitude criterion is unfalsifiable by any action this scenario offers.
-    // NOTE the count is asserted, not derived, so a future pack edit must update
-    // it deliberately — which is the point of pinning it.
-    expect(allCriteria.size).toBe(26);
+    //
+    // 26 → 23 on 2026-10-13 (NEW-SCENCRIT-2 + concurrent sync). This wave's
+    // shared-scenarios writer removed "Attitude errors bounded < 0.05°" from the
+    // RUNTIME ST pack (src/web/src/scenarios/library/03_ADCS-ST-003.yaml, the
+    // degree-symbol variant — the campaign's "< 0.05 deg" spelling is a DIFFERENT
+    // string and stays), which is −1 to this union; the other −2 come from
+    // concurrent archival-template/campaign synchronization by their owning
+    // writers. NOTE the count is asserted, not derived, so a future pack edit
+    // must update it deliberately — which is the point of pinning it. Because it
+    // spans the library, archival and campaign folders, the campaign/archival
+    // writers must keep it reconciled when they edit those sources.
+    expect(allCriteria.size).toBe(23);
 
     const testState = fixture({ rw2: 0, rw4Rpm: 1800, ratesDegS: [0.001, 0.001, 0.001], bar: 16 });
     (testState.propulsion as Record<string, unknown>).valveState = 'Open';

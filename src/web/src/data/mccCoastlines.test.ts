@@ -224,24 +224,23 @@ describe('mccCoastlines — every outline is a usable SVG fill', () => {
     expect(duplicates).toBe(0);
   });
 
-  it('the declared readonly type is the only thing preventing mutation (no runtime freeze)', () => {
-    // W59 — measured, and deliberately asserted as a LIMITATION rather than a
-    // guarantee. The registry is `readonly CoastlineGroup[]`, which TypeScript
-    // enforces at compile time only; the array is NOT Object.freeze'd, so a
-    // JavaScript caller (or a `as any` escape) can push into it and corrupt
-    // every other consumer's map for the session.
-    //
-    // This first draft of the suite asserted `push()` throws. It does not — the
-    // test went red on behaviour that is merely unenforced, which is exactly the
-    // kind of test that gets "fixed" by deleting the assertion. What is worth
-    // keeping is the honest statement: the guarantee is compile-time only.
-    //
-    // NEEDS OUTSIDE CHANGES: freezing this array is a one-line production
-    // change in mccCoastlines.ts, but it would freeze every consumer's view of
-    // a registry that another team may still be editing, so it is not landed
-    // from a test suite. Until then, treat the paths as read-only by contract.
+  it('the registry is frozen at the runtime, not just the declared readonly type', () => {
+    // W59 first recorded this as a LIMITATION: the registry was `readonly
+    // CoastlineGroup[]` (compile-time only) and NOT Object.freeze'd, so a JS
+    // caller could push into it and corrupt every consumer's map for the
+    // session. That W59 note is now RESOLVED — W68 froze the array and each
+    // group's `path` in mccCoastlines.ts (a read-only write-scan across all
+    // consumers found no writes, so freezing was safe; it is the same
+    // W64 shared-reference-mutation class as GROUND_STATIONS). The guarantee
+    // is now a runtime one, so assert it directly: a push is a no-op.
     const before = COASTLINE_GROUPS.length;
     expect(coastlineVertexCount()).toBeGreaterThan(0);
+    expect(Object.isFrozen(COASTLINE_GROUPS)).toBe(true);
+    for (const g of COASTLINE_GROUPS) {
+      expect(Object.isFrozen(g), `coastline group "${g.name}" is not frozen`).toBe(true);
+      expect(Object.isFrozen(g.path), `coastline group "${g.name}" path is not frozen`).toBe(true);
+    }
+    expect(() => (COASTLINE_GROUPS as unknown as CoastlineGroup[]).push({ name: 'rogue', path: [] })).toThrow();
     expect(COASTLINE_GROUPS.length).toBe(before);
   });
 });

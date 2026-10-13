@@ -333,6 +333,41 @@ describe('W59 (RUN-1) · campaign controls drive the orchestrator', () => {
   });
 });
 
+describe('W67 (CENSUS-1) · the inject log line carries the scenario offset with ONE T+ prefix', () => {
+  /**
+   * `sc.at` is the campaign's "T+HH:MM" offset verbatim — the DSL validates it with
+   * `CAMPAIGN_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})$/` and `loadCampaign` hands the raw `sc`
+   * to the scenarioStart handler without stripping the prefix. The scenario ROW renders
+   * `{sc.at}` bare ("T+00:00"), so the inject LOG LINE must do the same: one `T+` prefix,
+   * the same stamp the row shows. The old template re-prefixed (`T+${sc.at}`) and every
+   * inject line read "T+T+00:00" — a doubled prefix the row never had, on the very line an
+   * operator greps to correlate an inject with its scenario.
+   *
+   * Asserted on the LOG LINE's own shape (`<offset> — <title> (<id>) inject <fault> @
+   * <onset_s>s`), which the row cannot produce, so a fix that only corrected the row would
+   * still fail this. The non-vacuity guard (`inject <fault> @ <onset_s>s` is present)
+   * proves the log line really rendered before the negative claim is made.
+   */
+  it('renders the scenario offset once in the inject log line, never as T+T+', () => {
+    const { handlers } = mountRunner();
+    const sc = campaignJson.scenarios[0];
+
+    act(() => {
+      handlers.get('scenarioStart')?.(sc as never, undefined as never);
+    });
+
+    const text = bodyText();
+    // The log line actually rendered — its unique tail (`inject <fault> @ <onset_s>s`) is
+    // not in the scenario row, so this proves we are reading the log line, not the row.
+    expect(text).toContain(`inject ${sc.inject.fault} @ ${sc.inject.onset_s}s`);
+    // …and it carries the offset with exactly one prefix, in the log line's own order:
+    // `<offset> — <title> (<scenario_id>) inject`.
+    expect(text).toContain(`${sc.at} — ${sc.title} (${sc.scenario_id}) inject ${sc.inject.fault}`);
+    // RED on the pre-fix bytes: the template was `T+${sc.at}`, so the line read "T+T+00:00".
+    expect(text).not.toContain('T+T+');
+  });
+});
+
 describe('W59 · no source-comment text leaks into the rendered panel', () => {
   /**
    * CAMPAIGN-JSX-COMMENT. `CampaignRunner.tsx` carried a bare `//` explanatory comment

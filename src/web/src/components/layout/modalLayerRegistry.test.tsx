@@ -77,7 +77,6 @@ vi.mock('../aar/AfterActionReviewModal', () => ({
     <div data-testid="aar-body"><button>AAR-DIALOG-FOCUSABLE</button></div>
   ),
 }));
-
 // modalStore is the REAL store: the Escape chain and the open map are the unit
 // under test, so mocking them away would make the suite assert nothing.
 
@@ -261,17 +260,136 @@ describe('ModalLayer — the M-5 Escape chain', () => {
     expect(useModalStore.getState().open.vault).toBe(true); // no listener survived
   });
 
-  it('renders exactly one dialog per visible modal — never zero, never two', async () => {
+  it('renders exactly one dialog per visible slot — each slot’s marker in its own dialog', async () => {
     // The d43 contract requires one role="dialog" per SLOT; this pins it for the
     // registry path rather than for three hand-rendered modals.
     //
     // W59: awaited, because each slot's render body is a React.lazy dynamic import.
     // A synchronous count read the tree before the chunks resolved and saw only
     // whichever slot won the race — a measurement artifact, not the contract.
+    //
+    // W-layhooks (reviewer 2c): the old assertion was a TOTAL count of 2 dialogs
+    // for 2 slots — a 2+0 split (both markers in one dialog, the other slot
+    // nested inside it) would have passed while the "one per slot, never zero"
+    // intent went unverified. Now pin it per slot: each slot's unique marker
+    // lives in EXACTLY ONE dialog, and the two slots' dialogs are distinct
+    // (neither marker's dialog contains the other marker).
     useModalStore.setState({ open: { vault: true, rulebook: true } });
     const { container } = render(<ModalLayer ctx={makeCtx()} />);
+    const vaultMarker = await screen.findByTestId('vault');
+    const rulebookMarker = await screen.findByTestId('rulebook');
     await waitFor(() => {
       expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    });
+    const dialogs = Array.from(container.querySelectorAll('[role="dialog"]'));
+    const vaultDialogs = dialogs.filter((d) => d.contains(vaultMarker));
+    const rulebookDialogs = dialogs.filter((d) => d.contains(rulebookMarker));
+    expect(
+      vaultDialogs.length,
+      'the vault slot is not in exactly one dialog (0 = unmounted, 2+ = nested)',
+    ).toBe(1);
+    expect(
+      rulebookDialogs.length,
+      'the rulebook slot is not in exactly one dialog (0 = unmounted, 2+ = nested)',
+    ).toBe(1);
+    // The two slots are siblings, not one nested in the other.
+    expect(
+      vaultDialogs[0]!.contains(rulebookMarker),
+      'the rulebook slot is nested inside the vault dialog',
+    ).toBe(false);
+    expect(
+      rulebookDialogs[0]!.contains(vaultMarker),
+      'the vault slot is nested inside the rulebook dialog',
+    ).toBe(false);
+    // Each slot's dialog carries its own accessible name (the registry title).
+    expect(vaultDialogs[0]!.getAttribute('aria-modal')).toBe('true');
+    expect(rulebookDialogs[0]!.getAttribute('aria-modal')).toBe('true');
+  });
+});
+
+describe('ModalLayer — data-driven visibility across a ctx update', () => {
+  it('a data-driven dialog unmounts the moment the record is cleared (no stale run survives a swap)', async () => {
+    // The W64 contract, layout half: the store clears `aarRecord` on a
+    // spacecraft/scenario swap (twinStore.handleSelectSpacecraft /
+    // handleSelectScenario), App rebuilds modalCtx with aarRecord === null, and
+    // the registry must re-evaluate and UNMOUNT the aar slot — not keep the
+    // previous run's debrief on screen reading the new run's telemetry. The
+    // pure `modalDefVisible` gate is pinned above; this pins the RENDER path
+    // end to end (store flag + record → visible slot → record gone → no dialog).
+    const ctxWithRecord = makeCtx({ aarRecord: { id: 1 } as never, clearAarRecord: vi.fn() });
+    const { container, rerender } = render(<ModalLayer ctx={ctxWithRecord} />);
+    await waitFor(() => {
+      expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    });
+    expect(container.querySelector('[data-testid="aar-body"]')).not.toBeNull();
+
+    // The swap lands: same ctx shape, record cleared.
+    rerender(<ModalLayer ctx={makeCtx({ aarRecord: null, clearAarRecord: vi.fn() })} />);
+
+    expect(container.querySelectorAll('[role="dialog"]'), 'the stale AAR dialog survived its record being cleared').toHaveLength(0);
+    expect(container.querySelector('[data-testid="aar-body"]')).toBeNull();
+  });
+
+  it('a data-driven dialog that closes can be re-opened by a NEW record (the gate is not a ratchet)', async () => {
+    // The mirror: after a swap clears the record, the NEXT completed run must
+    // open the dialog again. A one-way latch (closed stays closed) would make
+    // the trainer impossible to use a second time.
+    const { container, rerender } = render(<ModalLayer ctx={makeCtx({ aarRecord: null, clearAarRecord: vi.fn() })} />);
+    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+
+    rerender(<ModalLayer ctx={makeCtx({ aarRecord: null, clearAarRecord: vi.fn() })} />);
+    rerender(<ModalLayer ctx={makeCtx({ aarRecord: { id: 2 } as never, clearAarRecord: vi.fn() })} />);
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    });
+    expect(container.querySelector('[data-testid="aar-body"]')).not.toBeNull();
+  });
+
+  it('a cleared record also clears the orphaned cert flag (W-layhooks: no stale open.cert)', async () => {
+    // The reviewer-confirmed leak: the operator opens the certificate
+    // (open.cert = true while aarRecord A is on screen), then a
+    // spacecraft/scenario swap clears aarRecord IN THE STORE — a path that
+    // never runs closeModalDef. Both slots unmount via visibility, but
+    // open.cert survives. On the NEXT run's record the cert slot's gate
+    // (open && record !== null) would then auto-open the NEW run's
+    // certificate without the operator ever clicking "View Certificate".
+    // ModalLayer reclaims the flag when the record is cleared.
+    useModalStore.setState({ open: { cert: true } });
+    const withRecord = makeCtx({ aarRecord: { id: 1 } as never, clearAarRecord: vi.fn() });
+    const { container, rerender } = render(<ModalLayer ctx={withRecord} />);
+    expect(useModalStore.getState().open.cert, 'fixture: cert must start open').toBe(true);
+
+    // The swap lands: record cleared, cert flag still set (the store does not
+    // touch it). The layer must reclaim it.
+    rerender(<ModalLayer ctx={makeCtx({ aarRecord: null, clearAarRecord: vi.fn() })} />);
+    expect(
+      useModalStore.getState().open.cert,
+      'open.cert survived the record being cleared — the next run would auto-open its certificate',
+    ).toBeUndefined();
+
+    // And the reclaimed state is the operator's real choice on the next run:
+    // a new record with the flag unset renders AAR alone, no certificate.
+    rerender(<ModalLayer ctx={makeCtx({ aarRecord: { id: 2 } as never, clearAarRecord: vi.fn() })} />);
+    await waitFor(() => {
+      expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    });
+    expect(container.querySelector('[data-testid="aar-body"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="cert-body"]'),
+      'the new run’s certificate auto-opened from the orphaned flag',
+    ).toBeNull();
+  });
+
+  it('an explicitly opened cert is NOT reclaimed while its record is still on screen', async () => {
+    // The mirror guard: the reclaim must key on the RECORD, not clobber a
+    // legitimate open state. Record present + open.cert = true is the
+    // operator having clicked "View Certificate"; the layer must leave it.
+    useModalStore.setState({ open: { cert: true } });
+    render(<ModalLayer ctx={makeCtx({ aarRecord: { id: 1 } as never, clearAarRecord: vi.fn() })} />);
+    expect(useModalStore.getState().open.cert, 'a live cert open was reclaimed with its record present').toBe(true);
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-testid="cert-body"]')).toHaveLength(1);
     });
   });
 });

@@ -294,8 +294,22 @@ function flatten(obj, prefix = '', into = {}) {
  * exactly like the gitignored validator. The E2E job runs in a SEPARATE job
  * (`web-e2e`) and its artifact is not downloaded here, so this field can never
  * match. Provenance-only fields are excluded from the diff.
+ *
+ * W68: the exclusion must match FLATTEN's leaf granularity — `flatten` emits
+ * `e2e.lastLocalRun.status` / `.failedTests` / `.at` (dotted leaves) when the
+ * committed value is an object, and the bare `e2e.lastLocalRun` = 'null' leaf
+ * when the measured value is null (a null isn't recursed, so it stringifies).
+ * A parent-key `IGNORE` entry never matches either (`IGNORE.has('e2e.lastLocalRun.status')`
+ * is false). On a clean runner the measured side has no populated leaves while a
+ * committed file can carry them, so the gate compared committed values against
+ * <absent>/'null' and was red on EVERY clean checkout — which, via
+ * `needs: [server, web]`, also made CI skip the whole health-report job (and
+ * with it the catalog --self-test/--facts steps). Prefix-ignore the whole
+ * subtree (no trailing dot, so the bare leaf is covered too).
  */
-const IGNORE = new Set(['ts', 'gitCommit', 'e2e.lastLocalRun']);
+const IGNORE = new Set(['ts', 'gitCommit']);
+const IGNORE_PREFIXES = ['e2e.lastLocalRun'];
+const isIgnored = (key) => IGNORE.has(key) || IGNORE_PREFIXES.some((p) => key.startsWith(p));
 
 function main() {
   const mode = process.argv[2] || '--write';
@@ -331,7 +345,7 @@ function main() {
     const a = flatten(committed), b = flatten(generated);
     const diffs = [];
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      if (IGNORE.has(key) || key.endsWith('.source') || key === 'generatedBy' || key === 'policy') continue;
+      if (isIgnored(key) || key.endsWith('.source') || key === 'generatedBy' || key === 'policy') continue;
       if (a[key] !== b[key]) diffs.push(`  ${key}: committed=${a[key]}  measured=${b[key]}`);
     }
     if (diffs.length) {

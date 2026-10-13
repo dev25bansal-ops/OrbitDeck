@@ -41,6 +41,12 @@ vi.mock('../state/twinStoreHooks', () => ({
   useTwinAlarms: () => slices.alarms,
 }));
 
+// W-layhooks identity probe sink (see the W-layhooks describe at the end): the
+// hook's whole return object, captured once per committed render.
+const identitySink = vi.hoisted(() => ({
+  out: [] as Array<Record<string, unknown>>,
+}));
+
 import useSatelliteState from './useSatelliteState';
 
 /** The hook's App-level budget: one re-render per 500 ms window (2 Hz). */
@@ -274,5 +280,93 @@ describe('K2-11 — the captured store singletons never change identity', () => 
     expect(twinStore.ringBuffer).toBe(ringBufferAtInit);
     expect(twinStore.ringBuffer.getCount()).toBe(0);
     expect(beforeClear).toBeGreaterThanOrEqual(0);
+  });
+});
+
+/**
+ * W-layhooks (layout+hooks audit, ITEM 2a — identity stability).
+ *
+ * The four compatibility setters (setSatelliteState / setAlarms / setScenarioList
+ * / setTelemetryHistory) were fresh inline arrow closures on every render. App —
+ * the hook's sole consumer — destructures them but never feeds them into a dep
+ * array, so the churn was latent; it did not cause a re-render loop. What it DID
+ * cost is exactly what the audit flags: a setter whose identity moves every
+ * render defeats React.memo for any consumer that captures it, and is the shape
+ * that invites a `useEffect(..., [setX])` loop the moment a future consumer
+ * depends on it. The fix pins all four in a `useCallback` (empty deps — each
+ * closes over the `twinStore` singleton only), and this suite is the deterministic
+ * repro: with the pre-fix inline closures the identity assertion below goes RED.
+ */
+describe('W-layhooks — the compatibility setters keep one identity across re-renders', () => {
+  function IdentityProbe(_props: { tick: number }) {
+    const out = useSatelliteState();
+    // Render-phase capture: the subject of this suite IS "what identity did React
+    // hand out on render N", so these reads are the measurement, not a side
+    // effect. Nothing renders from identitySink.
+    // oxlint-disable-next-line react/immutability
+    identitySink.out.push(out as unknown as Record<string, unknown>);
+    return null;
+  }
+
+  const SETTERS = ['setSatelliteState', 'setAlarms', 'setScenarioList', 'setTelemetryHistory'] as const;
+
+  beforeEach(() => {
+    identitySink.out = [];
+  });
+
+  it('a no-change re-render keeps the SAME identity for every compatibility setter', async () => {
+    // A prop that CHANGES is what forces React to commit another render of the
+    // probe: a bare `rerender(<IdentityProbe />)` with an identical element
+    // bails out before the hook ever runs, which would make an identity
+    // assertion vacuous (it would compare a component against itself).
+    const { rerender } = render(<IdentityProbe tick={0} />);
+    await act(async () => {
+      twinStore.disarmStartupFault();
+      twinStore.stopTicker();
+    });
+    const first = identitySink.out[0]!;
+
+    rerender(<IdentityProbe tick={1} />);
+    expect(identitySink.out.length, 'the probe did not commit a second render').toBe(2);
+    // No store change between the two renders: the slice hooks are frozen and
+    // the live store is quiesced, so the ONLY thing that moved is the probe.
+
+    const last = identitySink.out[1]!;
+    for (const key of SETTERS) {
+      expect(
+        last[key],
+        `${key} minted a fresh closure on a no-change re-render — defeats memoised consumers`,
+      ).toBe(first[key]);
+    }
+  });
+
+  it('the stable setters still WRITE THROUGH to the store (pinning identity did not freeze the path)', async () => {
+    // The inverse failure: a "fix" that returns a cached no-op, or that captures a
+    // stale store handle, would pass the identity test above while silently
+    // breaking the replay escape hatch. Set the state through the hook's own
+    // setter and prove the override reaches the live slice.
+    const { unmount } = render(<IdentityProbe tick={0} />);
+    await act(async () => {
+      twinStore.disarmStartupFault();
+      twinStore.stopTicker();
+    });
+
+    const out = identitySink.out[identitySink.out.length - 1]!;
+    const setSatelliteState = out.setSatelliteState as (updater: unknown) => void;
+    const setAlarms = out.setAlarms as (next: unknown) => void;
+
+    await act(async () => {
+      setSatelliteState({ ...twinStore.getSnapshot().state, altitudeKm: 4242.5 });
+      setAlarms([]);
+      await vi.advanceTimersByTimeAsync(600);
+    });
+
+    expect(twinStore.getSnapshot().state.altitudeKm, 'setSatelliteState did not write through').toBe(4242.5);
+    expect(twinStore.getSnapshot().alarms, 'setAlarms did not write through').toEqual([]);
+    // The published state reached the hook's output — the stable identity is the
+    // hook's current view, not a frozen first-render snapshot.
+    const rendered = identitySink.out[identitySink.out.length - 1]!;
+    expect((rendered.satelliteState as { altitudeKm: number }).altitudeKm).toBe(4242.5);
+    unmount();
   });
 });

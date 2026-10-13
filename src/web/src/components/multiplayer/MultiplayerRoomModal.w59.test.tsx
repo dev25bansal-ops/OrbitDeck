@@ -126,8 +126,12 @@ describe('W59 — an uplink is confirmed only when the gateway actually carried 
     socketMock.getRoomConnection.mockResolvedValue(undefined);
     socketMock.joinRoom.mockResolvedValue(undefined);
     render(<MultiplayerRoomModal onClose={() => undefined} />);
+    // W68: INJECT/CLEAR are now instructor-only, so this dead-link case drives the
+    // INSTRUCTOR seat (the role that can actually send them). The dead-link refusal
+    // under test (the sendToGateway guard) is role-independent.
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^INSTRUCTOR$/i })); });
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /CONNECT AS/ })); });
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /JOIN ROOM/ })); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^JOIN ROOM$/i })); });
     // NOTE: deliberately NOT emitting a connection — this seat's link is down.
     await act(async () => {});
 
@@ -159,8 +163,11 @@ describe('W59 — an uplink is confirmed only when the gateway actually carried 
     socketMock.getRoomConnection.mockResolvedValue(undefined);
     socketMock.joinRoom.mockResolvedValue(undefined);
     render(<MultiplayerRoomModal onClose={() => undefined} />);
+    // W68: CLEAR ALL FAULTS is instructor-only — drive the INSTRUCTOR seat so the
+    // control renders (the dead-link refusal under test is role-independent).
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^INSTRUCTOR$/i })); });
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /CONNECT AS/ })); });
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /JOIN ROOM/ })); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^JOIN ROOM$/i })); });
     await act(async () => {});
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /CLEAR ALL FAULTS/ })); });
@@ -203,8 +210,12 @@ describe('W59 — gateway-side refusals reach the operator', () => {
     socketMock.getRoomConnection.mockResolvedValue(undefined);
     socketMock.joinRoom.mockResolvedValue(undefined);
     render(<MultiplayerRoomModal onClose={() => undefined} />);
+    // W68: INJECT is instructor-only, so this case drives the INSTRUCTOR seat.
+    // The stale-refusal-clear behaviour under test is role-independent, and an
+    // instructor's INJECT emits sendInjectAnomaly (not sendHostCommand).
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^INSTRUCTOR$/i })); });
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /CONNECT AS/ })); });
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /JOIN ROOM/ })); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^JOIN ROOM$/i })); });
 
     // Refused first — link down.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'INJECT' })); });
@@ -215,7 +226,7 @@ describe('W59 — gateway-side refusals reach the operator', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'INJECT' })); });
 
     expect(screen.queryAllByRole('alert')).toHaveLength(0);
-    expect(socketMock.sendHostCommand).toHaveBeenCalled();
+    expect(socketMock.sendInjectAnomaly).toHaveBeenCalled();
   });
 
   it('unsubscribes the error listener on unmount so no emitter outlives the dialog', async () => {

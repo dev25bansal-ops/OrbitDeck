@@ -19,6 +19,13 @@ import { CHANNEL_CATALOG } from '../../data/channelCatalog';
 // telemetry dashboard already enforce. No second policy is invented here.
 import { consoleAccess } from '../mcc/commandConsoleLogic';
 import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
+// W68: the battery-fault gate mirrors the twin's OWN FOD warning tier. The engine
+// raises `bat_cell2_warn` on `isFodBatteryWarning` (temp > FOD_THRESHOLDS.eps.
+// batteryCell.warningTempC, 35 °C); the pre-fix local copy ran a private `> 40`
+// that matched no threshold, so the twin went to CAUTION at 35 °C while the
+// co-pilot the operator is watching stayed NOMINAL until 40 °C. Same
+// single-source discipline as `isRw2Fault` above (NEW-AIC-1).
+import { isFodBatteryWarning } from '@shared/fodThresholds';
 
 /** Membership test over the shared closed flight vocabulary that keeps the literal
  *  union intact. `FLIGHT_COMMANDS.includes(x as never)` type-checks for ANY string,
@@ -171,7 +178,10 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
   // NEW-POSCELL: cell #2 by its declared id — cells[1] was correct only by seed order.
   // Absent cell fails CLOSED (no fault claim) rather than comparing undefined.
   const cell2 = state.battery?.cells?.find((c) => c.id === 2);
-  const isBatFault = (cell2?.temperatureC ?? 0) > 40;
+  // W68: graded on the twin's FOD battery-warning gate (isFodBatteryWarning:
+  // temp > warningTempC), not a private `> 40`. An absent cell still fails
+  // closed (no fault claim).
+  const isBatFault = cell2 !== undefined && isFodBatteryWarning(cell2.temperatureC);
 
   const handleRunDiagnostic = async () => {
     setIsAnalyzing(true);

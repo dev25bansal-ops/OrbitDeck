@@ -3,7 +3,7 @@ import {
   MODAL_DEFS, closeModalDef, modalDefVisible, type ModalCtx,
 } from './modalRegistry';
 import { ModalSlot } from './ModalChrome';
-import { useModalStore } from '../../state/modalStore';
+import { closeModalId, useModalStore } from '../../state/modalStore';
 
 /**
  * ModalLayer — thin registry renderer (architecture pass).
@@ -23,6 +23,34 @@ export const ModalLayer: React.FC<{ ctx: ModalCtx }> = ({ ctx }) => {
   // Subscribe to the open map; ctx identity (aarRecord et al.) re-renders us
   // through App, so visibility is always computed from fresh inputs.
   const open = useModalStore((s) => s.open);
+
+  // W-layhooks (ITEM 1c follow-up): the `cert` flag is orphaned by a data-driven
+  // close. The operator opens the certificate (open.cert = true while a record
+  // is on screen), then a spacecraft/scenario swap clears aarRecord in the
+  // STORE — a path that never runs closeModalDef. Both slots unmount via
+  // visibility, but open.cert survives. The NEXT completed run sets a new
+  // aarRecord and modalDefVisible(cert) = open && record !== null = true: the
+  // new run's certificate auto-opens without the operator ever clicking "View
+  // Certificate" for it.
+  //
+  // Scoped to a present→null TRANSITION, not "record is null": `open.cert`
+  // can only be set while a record exists (the View-Certificate button renders
+  // inside the AAR, which only exists with a record), so a cert flag with no
+  // record is ALWAYS the residue of a cleared record — an orphan. A record that
+  // is null from the start is "no run yet", not an orphan, and is left alone
+  // (this keeps the M-5 "hidden higher-priority def" contract test, which
+  // deliberately seeds open.cert with no record, asserting its real intent:
+  // that Escape closes only the VISIBLE overlay). `open.cert` is meaningless
+  // without a record (visibility needs both), so clearing it on the clear can
+  // never clobber a legitimate open state. Keys on record IDENTITY (the store
+  // replaces aarRecord, never mutates it), so this fires only on real
+  // set/clear transitions, not on App re-renders.
+  const prevRecordRef = React.useRef(ctx.aarRecord);
+  React.useEffect(() => {
+    const prev = prevRecordRef.current;
+    prevRecordRef.current = ctx.aarRecord;
+    if (prev !== null && ctx.aarRecord === null) closeModalId('cert');
+  }, [ctx.aarRecord]);
 
   // M-5: one consistent Escape affordance for every modal. Individual modals
   // keep their explicit close buttons; Escape closes the highest-priority

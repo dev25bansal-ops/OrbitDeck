@@ -13,7 +13,22 @@ export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ hi
   const w = 600;
   const h = 120; // the chart's h-44 content box ≈ 120px of plot area
   const pad = 4;
-  const maxAmps = 1.2; // matches the full chart's Y domain [0, 1.2]
+  // The full chart's Y domain is [0, 1.2] with allowDataOverflow=false (the recharts
+  // default), so recharts EXTENDS the domain to fit any sample above 1.2 A — e.g. the
+  // RW-2 fault ramp that peaks near 3 A. A fixed 1.2 A ceiling here would flat-cap that
+  // ramp at the top of the strip while the annotation below still printed the true
+  // "2.97A": the label would contradict its own line, and a moment later the recharts
+  // chunk lands and the line "jumps" up. Mirror the chart's auto-extend: the baseline
+  // domain stays 1.2 A, but it grows to the peak of the window actually being drawn
+  // (across all three channels, which share the chart's single Y axis), so the fallback
+  // and the real chart agree and the line lands at the value the chunk will draw.
+  const peakAmps = history.reduce((m, p) => {
+    for (const v of [p.rw1_amps, p.rw2_amps, p.rw3_amps]) {
+      if (Number.isFinite(v) && v > m) m = v;
+    }
+    return m;
+  }, 0);
+  const maxAmps = Math.max(1.2, peakAmps);
 
   const n = history.length;
   const x = (i: number) => (n <= 1 ? pad : pad + (i * (w - 2 * pad)) / (n - 1));

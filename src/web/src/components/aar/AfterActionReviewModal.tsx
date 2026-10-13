@@ -89,6 +89,26 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
     }
   }, [record.score]);
 
+  /**
+   * W59 (NAN-5): the score / elapsed / telemetry readouts on the top banner, as
+   * operator-readable strings.
+   *
+   * These three cells rendered `record.score` / `record.durationSeconds` /
+   * `record.telemetryLogCount` RAW, in the JSX. The sibling `QualificationCertificateModal`
+   * already guards the SAME fields (`scoreText` / `recoveryText`, NAN-4) and its own suite
+   * documents a `score: NaN` record as a reachable shape ("a real risk here" —
+   * QualificationCertificateModal.test.tsx, the un-signable-record case). So a NaN-score
+   * record printed "NaN / 100" and "NaNs" on the debrief banner while the certificate
+   * printed "— / 100" — the two `aar/` surfaces disagreed on the exact NaN contract this
+   * folder's W59 work exists to enforce, on the two panels an operator reads back to back.
+   * A non-finite value is an ABSENT reading, so it is rendered `—`, matching the
+   * certificate field-for-field. `telemetryLogCount` is raw in the certificate too (same
+   * class, not a cross-surface disagreement) but is guarded here as well for consistency.
+   */
+  const scoreText = Number.isFinite(record.score) ? String(record.score) : '—';
+  const elapsedText = Number.isFinite(record.durationSeconds) ? `${record.durationSeconds}s` : '—';
+  const telemetryText = Number.isFinite(record.telemetryLogCount) ? String(record.telemetryLogCount) : '—';
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col font-mono text-xs">
@@ -137,7 +157,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
                 Operator Readiness Score
               </span>
               <div className="text-3xl font-black text-emerald-400 mt-1 flex items-baseline space-x-2">
-                <span>{record.score}</span>
+                <span>{scoreText}</span>
                 <span className="text-sm text-slate-500 font-normal">/ 100</span>
               </div>
               <div className="text-xs text-slate-300 mt-1 flex items-center space-x-1.5">
@@ -148,13 +168,13 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
 
             <div className="text-right space-y-1 text-[11px]">
               <div className="text-slate-400">
-                Total Elapsed: <strong className="text-slate-100">{record.durationSeconds}s</strong>
+                Total Elapsed: <strong className="text-slate-100">{elapsedText}</strong>
               </div>
               <div className="text-slate-400">
                 Checklist Steps: <strong className="text-slate-100">{record.stepsCompleted}/{record.totalSteps}</strong>
               </div>
               <div className="text-slate-400">
-                Telemetry Logged: <strong className="text-sky-400">{record.telemetryLogCount} vectors</strong>
+                Telemetry Logged: <strong className="text-sky-400">{telemetryText} vectors</strong>
               </div>
             </div>
           </div>

@@ -279,4 +279,109 @@ describe('FEAT-14: focus restore on close', () => {
     // Focus must not be sitting on the detached node.
     expect(document.activeElement).not.toBe(detached);
   });
+
+  it('a stacked close restores focus to the DIALOG BEHIND, not past it to the page', () => {
+    // The cert+aar pair (production shape: sibling overlays, DOM order cert
+    // first / aar painted on top). Each <Modal> captures the element that held
+    // focus at ITS OWN mount, so the restore order is per-mount: closing the
+    // topmost (aar) must return focus to the buried cert's content — cert's
+    // trap still owns the tree, and its own previouslyFocused (the page)
+    // applies only when CERT closes. A "restore to whatever is focused now /
+    // always to the outermost opener" model would dump the operator on <body>
+    // while a visible dialog still owns the screen.
+    function Host({ aarOpen }: { aarOpen: boolean }) {
+      return (
+        <div>
+          {/* cert slot first — registry order: cert index 0, aar index 1. */}
+          <Modal title="certificate" visibilityFilter={() => true}>
+            <button>CERT-CLOSE</button>
+          </Modal>
+          {aarOpen && (
+            <Modal title="aar" visibilityFilter={() => true}>
+              <button>AAR-CLOSE</button>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+    const { rerender } = render(<Host aarOpen={false} />);
+    const certClose = screen.getByText('CERT-CLOSE');
+    certClose.focus();
+    expect(document.activeElement).toBe(certClose);
+
+    // aar's chunk resolves at scenario completion, on top of the open cert.
+    rerender(<Host aarOpen />);
+    const aarClose = screen.getByText('AAR-CLOSE');
+    // aar's mount stole focus to its own boundary...
+    expect(document.activeElement).not.toBe(aarClose);
+    expect(document.activeElement).not.toBe(certClose);
+
+    // Close the aar: focus must come back to the element that held it BEFORE
+    // aar mounted — inside the buried cert, not on the page.
+    rerender(<Host aarOpen={false} />);
+    expect(document.activeElement, 'closing the top dialog must restore the buried dialog, not the page').toBe(
+      certClose,
+    );
+  });
+
+  it('a DOUBLE unmount of the stacked cert+aar pair restores focus to the original opener', () => {
+    // Production shape, exactly: aar's chunk loads at scenario completion, so aar
+    // mounts FIRST while the operator's focus sits on a page element (the
+    // "header opener"). The operator then clicks "View Certificate" INSIDE aar,
+    // so cert's chunk loads and cert mounts SECOND — capturing that View
+    // Certificate button as its previouslyFocused. A spacecraft swap / record
+    // clear then unmounts BOTH dialogs in ONE commit (the W64 aarRecord → null).
+    //
+    // The keyboard user must land back on the original opener. The hazard (the
+    // one the audit flags): cert's previouslyFocused is the View-Cert button,
+    // which lives INSIDE aar's now-unmounted subtree — so by the time cert's
+    // cleanup runs (after the mutation phase has removed both subtrees) that
+    // target is detached and the isConnected guard at Modal.tsx skips it. If
+    // cert's skipped restore is the LAST one to run, focus strands on <body>.
+    function Host({ mode }: { mode: 'none' | 'aar' | 'both' }) {
+      return (
+        <div>
+          <button data-testid="opener">header opener</button>
+          {/* aar first — its chunk loaded at scenario completion. */}
+          {(mode === 'aar' || mode === 'both') && (
+            <Modal title="aar" visibilityFilter={() => true}>
+              <button data-testid="view-cert">View Certificate</button>
+              <button>AAR-CLOSE</button>
+            </Modal>
+          )}
+          {/* cert second — loads only when the operator clicks View Certificate. */}
+          {mode === 'both' && (
+            <Modal title="certificate" visibilityFilter={() => true}>
+              <button>CERT-CLOSE</button>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+    const { rerender } = render(<Host mode="none" />);
+    const opener = screen.getByTestId('opener');
+    opener.focus();
+    expect(document.activeElement).toBe(opener);
+
+    // aar auto-opens (scenario complete): mounts, captures the opener, steals focus.
+    rerender(<Host mode="aar" />);
+    const viewCert = screen.getByTestId('view-cert');
+    // The operator tabs to "View Certificate" inside aar.
+    viewCert.focus();
+    expect(document.activeElement).toBe(viewCert);
+
+    // cert loads on the click: mounts, captures the View-Cert button, steals focus.
+    rerender(<Host mode="both" />);
+    expect(document.activeElement, 'cert should hold focus after it mounts').toBe(screen.getByText('CERT-CLOSE').closest('[role="dialog"]'));
+
+    // The swap lands: record cleared → BOTH dialogs unmount in one commit.
+    rerender(<Host mode="none" />);
+
+    // The keyboard user is back on the element that held focus before aar opened —
+    // not stranded on <body> or inside a dialog that no longer exists.
+    expect(
+      document.activeElement,
+      'a double unmount stranded focus off the original opener',
+    ).toBe(opener);
+  });
 });

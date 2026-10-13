@@ -66,7 +66,7 @@ import {
 } from '../../services/socketService';
 import { twinStore } from '../../state/twinStore';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
-import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
+import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 import type { RoomSessionView } from '@shared/roomEvents';
 import { showToast } from '../../utils/toast';
 
@@ -158,6 +158,50 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     liveRef.current = connected || phase !== 'setup' || hosting || following;
     seatModeRef.current = hosting ? 'host' : following ? 'follow' : 'plain';
   }, [connected, phase, hosting, following]);
+
+  // W68: the command picker must offer only what the server's RBAC gate lets
+  // THIS seat uplink. The full FLIGHT_COMMANDS is instructor-only; a trainee is
+  // limited to TRAINEE_ALLOWED_COMMANDS (the SAME list the server gate imports,
+  // so the picker cannot drift from it); an observer is read-only and may
+  // uplink nothing. The pre-fix picker rendered all 9 to every role, so a
+  // trainee/observer saw commands their UPLINK would be refused.
+  const uplinkableCommands =
+    role === 'instructor'
+      ? SUPPORTED_COMMANDS
+      : role === 'trainee'
+        ? (TRAINEE_ALLOWED_COMMANDS as readonly string[])
+        : ([] as readonly string[]);
+  const canUplink = uplinkableCommands.length > 0;
+
+  // W68: fault injection and clear-all-faults are INSTRUCTOR-ONLY on the server
+  // (authorizeCommandAction → INSTRUCTOR_REQUIRED for every other role, on both
+  // the server-side inject_anomaly/clear_faults routes and the host_command
+  // relay). The pre-fix INJECT / CLEAR ALL FAULTS buttons were live for every
+  // role, so a trainee or observer clicked INJECT, saw the success-shaped
+  // "Proposed inject … to the host seat." toast FIRST, and only then received
+  // the async INSTRUCTOR_REQUIRED refusal — the same silent-fake class W59
+  // fixed for the gateway-link case. The controls are inert for the roles the
+  // server refuses.
+  const canInject = role === 'instructor';
+
+  // The picker's selected value must always name a command this seat may send —
+  // on a role change it can no longer (e.g. trainee→observer drops to empty;
+  // instructor→trainee may make the current selection instructor-only). Reconcile
+  // to the first uplinkable command, or clear it when the seat has none. This is
+  // what stops a trainee defaulting to ADCS_SWITCH_WHEEL_SPARE (instructor-only).
+  useEffect(() => {
+    if (canUplink) {
+      if (!uplinkableCommands.includes(selectedCommand)) {
+        setSelectedCommand(uplinkableCommands[0]);
+      }
+    } else if (selectedCommand !== '') {
+      setSelectedCommand('');
+    }
+    // `selectedCommand` is intentionally NOT a dependency: the effect reconciles
+    // on ROLE change, and reading the current selection without re-running on
+    // every keystroke in the select keeps the role-switch the only trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role, canUplink]);
 
   // K4-45: unmount (including Escape closing the dialog) tears this seat's
   // socket and twin ownership down — it must never be invisible, so the notice
@@ -293,6 +337,10 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   };
 
   const injectRemote = (faultType: string, intensity = 1.0) => {
+    // W68: backstop for the role gate — even if a click reached this handler for
+    // a non-instructor seat (a stale event, a keyboard path), the server answers
+    // INSTRUCTOR_REQUIRED, so nothing is emitted.
+    if (!canInject) return;
     if (role === 'instructor') {
       if (sendToGateway(`Inject ${faultType}`, () => sendInjectAnomaly(roomId, faultType, intensity))) {
         showToast(`Uplinked inject ${faultType} (RBAC path).`, 'info');
@@ -303,6 +351,9 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   };
 
   const clearRemote = () => {
+    // W68: clear-all-faults is instructor-only (authorizeCommandAction) — same
+    // backstop as injectRemote.
+    if (!canInject) return;
     const emit = () => (role === 'instructor' ? sendClearFaults(roomId) : sendHostCommand({ kind: 'clear' }));
     sendToGateway('Clear-all-faults', emit);
   };
@@ -508,15 +559,21 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
                 value={selectedFault}
                 onChange={(e) => setSelectedFault(e.target.value)}
                 aria-label="Remote fault type to inject"
-                className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white"
+                disabled={!canInject}
+                className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white disabled:opacity-50"
               >
-                {SUPPORTED_FAULT_TYPES.map((f) => (
-                  <option key={f} value={f}>{f}</option>
-                ))}
+                {canInject ? (
+                  SUPPORTED_FAULT_TYPES.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))
+                ) : (
+                  <option value="">(fault injection is instructor-only)</option>
+                )}
               </select>
               <button
-                onClick={() => injectRemote(selectedFault)}
-                className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold transition"
+                onClick={() => { if (canInject) injectRemote(selectedFault); }}
+                disabled={!canInject}
+                className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold transition"
               >
                 INJECT
               </button>
@@ -526,22 +583,32 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
                 value={selectedCommand}
                 onChange={(e) => setSelectedCommand(e.target.value)}
                 aria-label="Remote flight command to uplink"
-                className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white"
+                disabled={!canUplink}
+                className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white disabled:opacity-50"
               >
-                {SUPPORTED_COMMANDS.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
+                {canUplink ? (
+                  uplinkableCommands.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))
+                ) : (
+                  // W68: an observer is read-only — the server refuses every
+                  // uplink for it, so the picker names that instead of offering
+                  // a command that can never be sent.
+                  <option value="">(no uplink rights for this role)</option>
+                )}
               </select>
               <button
-                onClick={() => uplinkRemote(selectedCommand)}
-                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition"
+                onClick={() => uplinkableCommands.length > 0 && uplinkRemote(selectedCommand)}
+                disabled={!canUplink}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold transition"
               >
                 UPLINK
               </button>
             </div>
             <button
-              onClick={clearRemote}
-              className="w-full px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-[11px] font-bold transition"
+              onClick={() => { if (canInject) clearRemote(); }}
+              disabled={!canInject}
+              className="w-full px-3 py-1.5 bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 rounded-lg text-[11px] font-bold transition"
             >
               CLEAR ALL FAULTS
             </button>

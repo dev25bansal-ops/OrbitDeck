@@ -972,7 +972,13 @@ describe('THRESHOLD-LABEL — the RW-2 caption names the value the tile actually
     const caption = rw2ThresholdCaption(container);
     // RED on the pre-fix `Threshold: < 0.50 A`: the tile trips at 0.6, so a 0.50
     // caption describes a threshold that does not exist.
-    expect(caption).toContain(`0.${String(ADCS_FAULT_TRIP_CURRENT_AMPS * 100).padStart(2, '0')}`);
+    // FP-ARTIFACT (reviewer): assert the value the caption ITSELF formats — the caption
+    // is `ADCS_FAULT_TRIP_CURRENT_AMPS.toFixed(2)` (TelemetryDashboard.tsx), so match
+    // that string, not a rebuilt one. Rebuilding via `0.${ADCS_FAULT_TRIP_CURRENT_AMPS *
+    // 100}` is only green today by coincidence (0.6 * 100 === 60 exactly); a trip of 0.55
+    // would rebuild to "55.00000000000001" and the assertion would falsely fail even though
+    // the caption correctly prints "0.55". Matching `.toFixed(2)` is what the code does.
+    expect(caption).toContain(ADCS_FAULT_TRIP_CURRENT_AMPS.toFixed(2));
     expect(caption).not.toContain('0.50');
   });
 });

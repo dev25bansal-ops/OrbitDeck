@@ -59,9 +59,21 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
     // W59: `fdir` is the second half of CampaignOrchestrator's 'scenarioStart'
     // callback contract (on('scenarioStart', (sc, fdir) => void)) — the runner's log
     // line reports the scenario header only, so the parameter stays, underscored.
+    //
+    // W67 (CENSUS-1): `sc.at` is the campaign's "T+HH:MM" offset VERBATIM (the DSL
+    // validates it as `T+HH:MM` — `CAMPAIGN_AT_PATTERN = /^T\+(\d{1,4}):(\d{2})$/` — and
+    // `loadCampaign` hands the raw `sc` to this handler without stripping the prefix, so
+    // `sc.at` is always "T+00:00", never "00:00"). The old template prepended `T+` again,
+    // so every inject log line read "T+T+00:00" while the scenario ROW one panel over
+    // (below) rendered `{sc.at}` bare. The two surfaces of the same offset disagreed by a
+    // duplicated prefix, and a log line an operator greps for "T+" matched twice. The
+    // offset carries its own prefix, so it is printed once — exactly as the row prints it.
+    // (This is census item #1 in missionClockFormat.ts:37 — it is NOT in the "renders
+    // SECONDS" set that item's comment names; it renders the campaign's HH:MM offset, and
+    // the only contract it owns is "one T+ prefix, the same stamp the row shows".)
     orch.on('scenarioStart', (sc, _fdir) => {
       if (!mountedRef.current) return;
-      setLog((prev) => [...prev.slice(-20), `[${new Date().toLocaleTimeString()}] T+${sc.at} — ${sc.title} (${sc.scenario_id ?? 'SCN'}) inject ${sc.inject.fault} @ ${sc.inject.onset_s}s`]);
+      setLog((prev) => [...prev.slice(-20), `[${new Date().toLocaleTimeString()}] ${sc.at} — ${sc.title} (${sc.scenario_id ?? 'SCN'}) inject ${sc.inject.fault} @ ${sc.inject.onset_s}s`]);
       setProgress({ ...orch.getProgress()! });
     });
     orch.on('aar', (aar) => {

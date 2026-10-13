@@ -19,7 +19,10 @@ any value that disagrees with docs/continuous-build/health.json — the file
 tools/generate_health.cjs GENERATED from a real run (§6 step 1). A claim is
 accepted only when (a) it equals the measured value, or (b) the match sits in
 a policy context (budget/limit/threshold within POLICY_LEAD_CHARS, e.g. the 700 KB
-gate), or (c) the number carries an adjacent `health:history` marker (K7-24). There is no
+gate), or (c) the number carries the FIRST `health:history` marker of the
+document (K7-24 — the marker is a per-DOCUMENT budget of one, consumed by the
+first marked number in document order; a second marked number in the same doc
+is still checked, and a stale one fails). There is no
 date-based exemption: "verified 2026-09-21" numbers are exactly what rotted.
 --self-test proves the detector can SEE a planted wrong number (the
 sensitive-measurement rule this repo wrote into its own memory after Wave 34).
@@ -59,8 +62,10 @@ import tempfile
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT_CATALOG = SCRIPT_DIR.parent / 'ISSUES_CATALOG_v4_2026-09-17.md'
 DEFAULT = ROOT_CATALOG
-# Unversioned near-copy parked in outputs/ (NOT next to this script, which lives
-# in tools/); missing the required section-7 headings. Validating this copy must
+# Tracked near-copy (force-added to git at the 2026-09-18 baseline commit,
+# BEFORE /outputs/ was gitignored — tracked files stay exempt from ignore
+# rules) parked in outputs/ (NOT next to this script, which lives in tools/);
+# missing the required section-7 headings. Validating this copy must
 # fire the dedicated "ORPHAN COPY — do not trust" guard, so point at outputs/.
 ORPHAN_COPY = SCRIPT_DIR.parent / 'outputs' / 'ISSUES_CATALOG_v4_2026-09-17.md'
 ID = r'(?:BUG|PERF|SEC|QL|ARCH|TD)-\d{2}'
@@ -167,11 +172,14 @@ def validate(path):
         errors.append('Original active issue incorrectly retired')
     if path.resolve() == ORPHAN_COPY.resolve():
         errors.append(
-            'Orphan copy, NOT the authoritative catalog: this file is an unstaged '
-            'near-copy of the root catalog and its section 7 is missing the required '
-            '"Unreconciled inventory", "RETIRED" and "Closed behavioral fixes" '
-            f'headings. The authoritative catalog is {ROOT_CATALOG}. Do not edit or '
-            'trust this copy; outputs/ is gitignored and not version-controlled.')
+            'Orphan copy, NOT the authoritative catalog: this file is a '
+            'near-copy of the root catalog and its section 7 is missing the '
+            'required "Unreconciled inventory", "RETIRED" and "Closed '
+            'behavioral fixes" headings. The authoritative catalog is '
+            f'{ROOT_CATALOG}. Do not edit or trust this copy: outputs/ is '
+            'gitignored, and although this copy is force-tracked from before '
+            'that rule, it is not the version-controlled source of truth — '
+            'the root catalog is.')
     return {'catalog': str(path), 'passed': not errors,
             'headers': headers, 'definition_count': len(definitions),
             'reference_id_count': len(references), 'duplicate_ids': duplicates,
@@ -367,14 +375,51 @@ def _history_exempt_span(line):
     return best[1] if best else None
 
 
-def check_line(lineno, line, health, pre=''):
+class DocHistoryBudget:
+    """K7-24: a `health:history` marker is a per-DOCUMENT budget of one, not a
+    per-LINE one. The first marker that successfully annotates a claim (in
+    document order) consumes the doc's single exemption; every later marker in
+    the same doc annotates nothing, so those numbers are still checked.
+
+    Pre-fix the gate called `_history_exempt_span` inside `check_line` with no
+    document state, so each line could exempt its own marked number: a doc that
+    carried a "historical" baseline on every line exempted all of them, and a
+    stale number tagged `health:history` on its own line read clean. That was
+    looser than the documented "THE ONE number that marker annotates" (the doc
+    scope the --facts `scope` string and the module docstring both promise).
+    A marker that fails to attach to a nearby claim (returns None) does NOT
+    consume the budget — it annotated nothing, so the doc's one exemption is
+    still available for a real marker later on."""
+
+    def __init__(self):
+        self.spent = False
+
+    def claim(self, line):
+        """Consume the doc's single marker exemption for this line's nearest
+        annotated claim, or return None. Once spent, every call returns None."""
+        if self.spent:
+            return None
+        span = _history_exempt_span(line)
+        if span is not None:
+            self.spent = True
+        return span
+
+
+def check_line(lineno, line, health, pre='', budget=None):
     """Return a list of fact-check errors for one doc line (empty = clean).
 
     `pre` is the previous physical line when it wrapped mid-sentence, so a
     subject named on the line above still owns the number below it.
+    `budget` is the document's K7-24 health:history budget; a caller that
+    checks lines one at a time without one gets fresh per-call semantics
+    (each call may use at most one marker), which is how the line fixtures
+    exercise the detector. check_facts passes ONE budget per document so a
+    second marked number in the same doc is checked, not exempted.
     """
     errors = []
-    exempt = _history_exempt_span(line)
+    if budget is None:
+        budget = DocHistoryBudget()
+    exempt = budget.claim(line)
     window = pre + line
     base = len(pre)
     for pattern, kind in CLAIM_PATTERNS:
@@ -425,6 +470,10 @@ def check_facts(health_path=HEALTH_PATH, live_docs=LIVE_DOCS, root=REPO_ROOT):
         text = path.read_text(encoding='utf-8')
         in_fence = False
         prev = ''
+        # K7-24: one marker budget per DOCUMENT. Created here (not in
+        # check_line) so a second health:history in the same file annotates
+        # nothing and its number is checked like any other.
+        budget = DocHistoryBudget()
         for lineno, line in enumerate(text.splitlines(), 1):
             if line.lstrip().startswith('```'):
                 in_fence = not in_fence
@@ -437,7 +486,7 @@ def check_facts(health_path=HEALTH_PATH, live_docs=LIVE_DOCS, root=REPO_ROOT):
             pre = '' if (not prev or NON_CONTINUATION.match(prev)
                          or ITEM_START.match(line)) else prev
             prev = line
-            for err in check_line(lineno, line, health, pre):
+            for err in check_line(lineno, line, health, pre, budget):
                 errors.append(f'{doc}: {err}')
     return errors
 
@@ -540,6 +589,21 @@ def self_test_facts():
                             '- Web unit suite: 1,833 tests green\n', True),
             ('boundary-stale.md', '- Server unit/integration suite: 392 tests\n'
                                   '- Web unit suite: 1,730 tests green\n', False),
+            # K7-24: the health:history marker exempts ONE number per DOC (first
+            # in document order). The first marked number (541) is a legitimate
+            # historical baseline and consumes the doc's budget; the second
+            # marked number (620, stale vs web.tests=1833) must be CHECKED and
+            # fail. Red-on-revert: pre-fix the gate was line-scoped and exempted
+            # both, so this doc read CLEAN.
+            ('two-marked.md', 'baseline before the restructure: 541 tests '
+                              'health:history\nearlier baseline: 620 tests '
+                              'health:history\n', False),
+            # Control: same shape, but the second marked number is FRESH. The cap
+            # must reject a stale second number, not a current one — 1,833 is
+            # checked (budget spent) and matches web.tests, so the doc is clean.
+            ('two-marked-2nd-fresh.md', 'baseline before the restructure: 541 '
+                                        'tests health:history\ncurrent run: '
+                                        '1,833 tests health:history\n', True),
         ):
             doc = root / name
             doc.write_text(body, encoding='utf-8')
@@ -547,6 +611,16 @@ def self_test_facts():
             if bool(got) == want_clean:
                 failures.append(f'self-test wiring misjudged {name}: '
                                 f'{got or "clean"}')
+    # K7-24 budget UNIT level: a marker with no claim within HISTORY_GAP_CHARS
+    # annotated nothing, so it must NOT spend the doc's one exemption. The next
+    # real marker (541, adjacent) still exempts its number. If the budget spent
+    # on a no-op marker, 541 would be checked as stale and this fails.
+    budget = DocHistoryBudget()
+    if budget.claim('health:history on a line with no number near it') is not None \
+            or budget.spent:
+        failures.append('a marker that annotated nothing spent the doc budget')
+    if budget.claim('541 tests health:history') is None:
+        failures.append('a real marker after a no-op one was denied the budget')
     return failures
 
 

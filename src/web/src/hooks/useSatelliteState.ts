@@ -68,17 +68,50 @@ export function useSatelliteState() {
   const ringBufferRef = useRef<TelemetryRingBuffer>(twinStore.ringBuffer);
   const twinRef = useRef(twinStore.twin);
 
+  // W-layhooks (layout+hooks audit): the four compatibility setters were fresh
+  // inline arrows on every render — a per-identity churn. App (the sole
+  // consumer) does not feed them into a dep array, so the churn was latent,
+  // but it defeats React.memo for any consumer that captures a setter, and a
+  // setter whose identity moves every render is the exact shape that invites a
+  // `useEffect(..., [setX])` loop later. Each closure reads only the `twinStore`
+  // module singleton (never a hook local), so a useCallback with empty deps is
+  // stable for the hook's lifetime. The store's own methods (setIsLive,
+  // handleSeek, ...) are class-property arrows and already stable; only these
+  // four needed pinning.
+  const setSatelliteState = useCallback<Dispatch<SetStateAction<SatelliteState>>>(
+    (updater) => {
+      // Replay-path escape hatch (kept for API compatibility). Write-through
+      // into the store so the next snapshot carries the override.
+      twinStore.overrideState(typeof updater === 'function' ? updater(twinStore.getSnapshot().state) : updater);
+    },
+    [],
+  );
+  const setAlarms = useCallback<Dispatch<SetStateAction<AlarmItem[]>>>(
+    (next) => {
+      twinStore.overrideAlarms(typeof next === 'function' ? next(twinStore.getSnapshot().alarms) : next);
+    },
+    [],
+  );
+  const setScenarioList = useCallback<Dispatch<SetStateAction<FDIRScenario[]>>>(
+    (next) => {
+      twinStore.setScenarioList(typeof next === 'function' ? next(twinStore.getScenarioList()) : next);
+    },
+    [],
+  );
+  const setTelemetryHistory = useCallback<Dispatch<SetStateAction<TelemetrySnapshot[]>>>(
+    (next) => {
+      twinStore.overrideHistory(typeof next === 'function' ? next(twinStore.getSnapshot().history) : next);
+    },
+    [],
+  );
+
   return {
     twinRef,
     ringBufferRef,
     // Live path: a 2 Hz throttled App-level subscription — children own their
     // own fine-grained slices, so App itself must not re-render per tick.
     satelliteState: useTwinLiveState(),
-    setSatelliteState: ((updater: SatelliteState | ((prev: SatelliteState) => SatelliteState)) => {
-      // Replay-path escape hatch (kept for API compatibility). Write-through
-      // into the store so the next snapshot carries the override.
-      twinStore.overrideState(typeof updater === 'function' ? updater(twinStore.getSnapshot().state) : updater);
-    }) as Dispatch<SetStateAction<SatelliteState>>,
+    setSatelliteState,
     // AUDIT FIX (M5 parity): this used to be a local duplicate hook whose
     // fingerprint omitted `cleared` — the twin soft-clears alarms in place,
     // so the App/ModalCtx/TelemetryDashboard surface kept showing CLEARED
@@ -86,22 +119,16 @@ export function useSatelliteState() {
     // The canonical useTwinAlarms (twinStoreHooks.ts, M5 audit A04) owns it
     // now — one signature, rAF-coalesced subscription, cleared included.
     alarms: useTwinAlarms(),
-    setAlarms: ((next: AlarmItem[] | ((prev: AlarmItem[]) => AlarmItem[])) => {
-      twinStore.overrideAlarms(typeof next === 'function' ? next(twinStore.getSnapshot().alarms) : next);
-    }) as Dispatch<SetStateAction<AlarmItem[]>>,
+    setAlarms,
     scenarioList,
-    setScenarioList: ((next: FDIRScenario[] | ((prev: FDIRScenario[]) => FDIRScenario[])) => {
-      twinStore.setScenarioList(typeof next === 'function' ? next(twinStore.getScenarioList()) : next);
-    }) as Dispatch<SetStateAction<FDIRScenario[]>>,
+    setScenarioList,
     activeScenario,
     setActiveScenario: (sc: FDIRScenario) => twinStore.setActiveScenario(sc),
     scenarioRunId,
     selectedComponent,
     setSelectedComponent,
     telemetryHistory,
-    setTelemetryHistory: ((next: TelemetrySnapshot[] | ((prev: TelemetrySnapshot[]) => TelemetrySnapshot[])) => {
-      twinStore.overrideHistory(typeof next === 'function' ? next(twinStore.getSnapshot().history) : next);
-    }) as Dispatch<SetStateAction<TelemetrySnapshot[]>>,
+    setTelemetryHistory,
     isLive,
     setIsLive: twinStore.setIsLive,
     playbackIndex,
