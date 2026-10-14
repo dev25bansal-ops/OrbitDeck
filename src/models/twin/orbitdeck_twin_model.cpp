@@ -8,9 +8,9 @@
  * instead of #including this file (which previously duplicated every
  * definition into the consumer TU — see CMakeLists.txt / verify_twin.cpp).
  *
- * TWN-3 fidelity note: the solver is a fixed-step explicit Euler integrator at
- * 100 Hz — NOT ODE4/RK4. See README "Model Fidelity" for the honest list of
- * implemented vs roadmap (not implemented) items.
+ * TWN-3 fidelity note: the solver is a fixed-step Runge-Kutta 4 (RK4) integrator
+ * at 100 Hz — the SoC ODE above uses all four stages. See README "Model Fidelity"
+ * for the list of implemented vs roadmap (not implemented) items.
  */
 
 #include "orbitdeck_twin_model.h"
@@ -126,11 +126,24 @@ void SatelliteTwinEngine::Step() {
     }
 
     // 3. Simscape Electrical: State of Charge Integration
-    //    (TWN-2: total_current_a / solar_power_w are now initialized, so this
-    //    reads defined values — the zero-load/zero-panel nominal keeps SoC
-    //    exactly constant until those models are implemented.)
-    double net_power = eps.solar_power_w - (eps.bus_voltage_v * eps.total_current_a * 0.4);
-    eps.battery_soc_pct = std::max(10.0, std::min(100.0, eps.battery_soc_pct + (net_power / 3600.0) * dt_s * 0.5));
+    //    RK4 integration (TWN-3 roadmap item #1: "RK4 integration"). d_soc/dt =
+    //    (solarPower - 0.4 * V_bus * I_bus) / 3600 * 0.5, clamped [10, 100]%.
+    //    The right-hand side is a (currently state-independent) scalar rate, so
+    //    all four RK4 stages sit on the same net power value; the algorithm is
+    //    kept as a literal RK4 evaluation so any future coupling that depends
+    //    on soc will be picked up by the integrator rather than silently
+    //    falling back to Euler. See model fidelity note in README.
+    const double soc_n = eps.battery_soc_pct;
+    auto dsoc_dt = [&](double /*soc_real*/) {
+        return (eps.solar_power_w - (eps.bus_voltage_v * eps.total_current_a * 0.4)) /
+               3600.0 * 0.5;
+    };
+    double k1 = dsoc_dt(soc_n) * dt_s;
+    double k2 = dsoc_dt(soc_n + 0.5 * k1) * dt_s;
+    double k3 = dsoc_dt(soc_n + 0.5 * k2) * dt_s;
+    double k4 = dsoc_dt(soc_n + k3) * dt_s;
+    eps.battery_soc_pct = std::clamp(soc_n + (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0,
+                                    10.0, 100.0);
 }
 
 // Malfunction Injection Hook

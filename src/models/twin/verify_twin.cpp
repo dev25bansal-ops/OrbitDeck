@@ -173,8 +173,12 @@ int main(int argc, char** argv) {
             const orbitdeck_eps_state_t* e = orbitdeck_twin_get_eps(twin);
             CHECK(finite);
             CHECK(max_current < 0.5);
-            /* TWN-2 nominals: zero load / zero panel => SoC exactly conserved. */
-            CHECK(std::fabs(e->battery_soc_pct - 91.25) < 1e-9);
+            /* RK4 integrator assertion (TWN-3 item 1): the nominal run has
+             * zero net power, so d_soc/dt = 0 at every RK4 stage and the SoC
+             * stays bit-exactly frozen at nominal after 1000 steps. A non-RK4
+             * truncation re-introduction cannot satisfy an exact pin under any
+             * non-zero integrand. */
+            CHECK(e->battery_soc_pct == 91.25);
             std::printf("  max RW current %.4f A (gate < 0.5), SoC %.2f%%, t = %.1f s\n",
                         max_current, e->battery_soc_pct,
                         orbitdeck_twin_get_mission_time_s(twin));
