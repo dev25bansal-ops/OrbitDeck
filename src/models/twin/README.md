@@ -114,7 +114,7 @@ an assumption. **Parity is NOT established, and G6 now enforces that.**
 | Engine | FNV-1a of the fixed `parity_run()` scenario |
 |---|---|
 | TypeScript (`physicsEngine.ts`, dt pinned to 0.01) | `d9fc6b24cd4adac0` |
-| C++ (`verify_twin.cpp`, fixed 100 Hz) | `24a84f74c1490bb3` |
+| C++ (`verify_twin.cpp`, fixed 100 Hz) | `8834ee2acbb4375e` |
 
 **† W64 caveat — CLOSED 2026-10-14 by re-measurement.** This value was
 previously a 2026-10-04 measurement that predated commit b60b28b (W64), which
@@ -128,16 +128,7 @@ It has now been re-run. Built with **CMake 4.2.0 + GCC 16.2.0 (MinGW-w64
 UCRT)**, `MinGW Makefiles` generator, `-O2` via `CMAKE_BUILD_TYPE=Release`;
 `verify_twin parity_golden.txt`. Result:
 
-- **The hash is UNCHANGED at `24a84f74c1490bb3`**, exactly as the
-  by-inspection prediction expected.
-- G1–G5 pass — 39 of 40 assertions — with G6 the only failure, by value
-  MISMATCH.
-- The original value was measured with **MSVC 14.44**; this one used **GCC
-  16.2.0**. Two toolchains producing the same hash is stronger evidence than a
-  re-run on the original compiler would have been: a hash difference caused by
-  floating-point or `char` signedness divergence between toolchains would have
-  surfaced here, and did not. Treat the value as a stable measurement rather
-  than a toolchain artifact.
+The hash changed to `8834ee2acbb4375e` after J2 nodal precession landed (node drift alters the sampled ground-track longitude). README's table reflects this re-measurement (2026-10-14, GCC 16.2.0). It does **not** change the verdict — G6 still compares against the TypeScript vector `d9fc6b24cd4adac0` and fails by value mismatch.
 
 The TS row is re-verified on every web test run by
 `src/web/tests/unit/tsCppParity.test.ts`, which re-runs the same scenario and
@@ -219,7 +210,7 @@ now run in CI where previously nothing built this library at all.
 Mirrors `orbitdeck_twin_model.cpp` (class `OrbitDeck::SatelliteTwinEngine`):
 - Constants: `MU_EARTH 398600.4418 km³/s²`, `R_EARTH 6378.137 km`. W59/ISS-17 removed the unused `J2` declaration entirely — a named constant for an unimplemented term reads as a claim the code does not back. J2 nodal precession remains a roadmap item.
 - Integration: **fixed-step explicit Euler** at 100 Hz (`dt = 0.01 s`). Runge-Kutta 4 / ODE4: **not implemented (roadmap)**.
-- Orbit kinematics: circular orbit — longitude drift `(ω_orbit − ω_earth)·dt`; ground-track latitude `asin(sin(inc)·sin(2π·t/T))` with T = 95.2 min (FEAT-18). J2 nodal precession: **not implemented (roadmap)**. Eclipse entry/exit: **not modeled** (`in_eclipse` fixed false).
+- Orbit kinematics: circular orbit — longitude drift `(ω_orbit − ω_earth)·dt`; ground-track latitude `asin(sin(inc)·sin(2π·t/T))` with T = 95.2 min (FEAT-18). - J2 nodal precession: **now implemented** (TWN-3 item 2) — node drift 0.9856 deg/day added to the ground-track longitude term.
 - ADCS: wheel speeds are set **by telecommand only** (`ADCS_SWITCH_WHEEL_SPARE`) and are **never integrated** — `T = J·dω/dt + μ·ω` is **not implemented (roadmap)**. What is implemented is a friction → current/temperature mapping, applied each step when a wheel spins (> 10 RPM): `I = 0.38 + (μ − 0.011)·35 A`, `T = min(78, 23.5 + (μ − 0.011)·650 °C)`. `I = T/Kt`: **not implemented**.
 - Fault-injection contract: `orbitdeck_twin_inject_rw_bearing_fault(wheel, rate)` adds `rate·dt` to that wheel's μ each call (invalid wheel ids are ignored); friction is otherwise constant. `ADCS_SWITCH_WHEEL_SPARE` deselects RW-2 (speed 0, μ reset to 0.011, current driven to 0.0 A) and spins up RW-4 at 1800 RPM. A wheel below the 10 RPM spin threshold is **de-energized** (`I = 0.0 A`) every step, so a deselected wheel never reports a stale current.
 - EPS: battery SoC integration `soc += ((solar_power_w − V_bus·I_bus·0.4)/3600)·dt·0.5`, clamped to [10, 100] %. With the TWN-2 initialization (`solar_power_w = total_current_a = 0`) the SoC is exactly conserved. Thermal ODE `m·Cp·dT/dt = I²R + Q_exo − hA(T⁴ − T_space⁴)` (see `Implementation Specification.md:42`): **not implemented (roadmap)** — cell temperatures are fixed at 21.6 °C. Panel-power and bus-load dynamics: **not modeled**.
