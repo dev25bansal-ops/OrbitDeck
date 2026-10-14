@@ -1,59 +1,62 @@
 /**
- * PERF-03 / audit item 3.3 (LOD chain, Wave 52): export `satellite-lod1.glb`,
- * the distant-view LOD, from the shipped LOD0 hero asset.
+ * AUDIT 3.3 / LANE 2 — validate `satellite-lod1.glb`, the distant-view LOD.
  *
- * Pipeline (same building blocks as scripts/optimize-satellite-glb.mjs):
- *   weld     -> unify duplicate vertices so meshopt simplification has indexed
- *               input and maximally shared boundaries;
- *   simplify -> MeshoptSimplifier, target ratio 0.25 (the audit's ~60K -> ~15K
- *               intent; the shipped asset actually has ~8.3K triangles, so the
- *               ratio-equivalent target is ~2K);
- *   dedup    -> drop now-identical accessors;
- *   prune    -> drop degenerate primitives/attributes BUT keep leaf nodes so
- *               every contract node NAME survives (the fault-shader contract
- *               matches nodes by name — see tests/unit/gltfPipeline.test.ts);
- *   quantize -> coarser passes than LOD0 (13/9/11 vs 14/10/12).
+ * ── What this script used to be, and why it changed ─────────────────────────
+ * This file ORIGINALLY produced the LOD1 by post-processing the shipped LOD0:
+ * weld -> MeshoptSimplifier -> dedup -> prune -> quantize. That provably
+ * cannot work on this asset, and the failure was measured, not assumed:
+ * 8266 -> 7254 triangles, a 12% reduction against a 50% gate, and the script
+ * refused to write.
  *
- * WAVE 52 STATUS — do not run this to completion against the shipped asset
- * yet: the meshopt simplifier provably cannot reduce the current satellite.glb.
- * Its triangles are Blender flat-shade fragments (isolated 1-3 triangle
- * islands — the Sphere mesh alone has 80 connected components for 140
- * triangles), and MeshoptSimplifier cannot collapse isolated triangles
- * (controlled experiment: 40 isolated tris -> 40, while a connected 50-tris
- * grid -> 11). gltf-transform v4 weld() also cannot reconnect them (its
- * `overwrite:false` branch skips indexed primitives entirely, and its
- * full-vertex-stream hash never matches across UV/normal seams — measured:
- * 300 -> 300 vertices on the Sphere). A real LOD1 needs the missing Blender
- * source (.blend absent from this repo) re-exported at lower subdivision,
- * or a weld variant that merges on position alone (accepting attribute-seam
- * artifacts). The guard below REFUSES to write a "LOD1" whose triangle count
- * has not actually dropped — a re-quantized LOD0 is not a LOD. Until then the
- * viewer's swap logic (SatelliteModelGLTF.tsx) tolerates the missing file.
+ * Two independent causes, both fixed Blender-side (see below):
  *
- * CRITICAL: the output is written WITHOUT registering EXTMeshoptCompression.
- * The viewer wires no meshopt decoder into GLTFLoader (no setMeshoptDecoder
- * anywhere in src/), and the shipped LOD0 is itself plain (no extensionsUsed),
- * so a meshopt-compressed LOD1 would fail to parse in the app. The PERF-03
- * script's write path had this drift; it is fixed in Wave 52.
+ *   1. ISOLATED ISLANDS. The glTF exporter splits every face to bake
+ *      flat-shaded normals, so the asset arrives as isolated 1-3 triangle
+ *      islands. MeshoptSimplifier cannot collapse an isolated triangle
+ *      (controlled experiment recorded in the original header: 40 isolated tris
+ *      -> 40, while a connected 50-tris grid -> 11).
+ *   2. A WELD THAT CANNOT CROSS SEAMS. glTF-Transform's `weld()` hashes the
+ *      whole vertex stream, so two vertices at the same position with different
+ *      UV or normal data never match — measured 300 -> 300 vertices on the
+ *      Sphere. Nothing on the node side can reconnect the islands.
  *
- * Usage: node scripts/export-satellite-lod1-glb.mjs [in] [out]
- *   in  default: public/models/satellite/satellite.glb   (LOD0, read-only)
- *   out default: public/models/satellite/satellite-lod1.glb
+ * ── How the LOD1 is produced now ────────────────────────────────────────────
+ * At LOWER SUBDIVISION in Blender, before those faces are ever created:
+ *
+ *   ORBITDECK_LOD_SCALE=0.5 ORBITDECK_GLTF_OUT=.../satellite-lod1.glb \
+ *     blender --background --python tools/blender/build_satellite.py
+ *   node scripts/optimize-satellite-glb.mjs .../satellite-lod1.glb
+ *
+ * Fewer segments means fewer faces, so there is nothing to collapse and no seam
+ * to fail to weld across. `optimize-satellite-glb.mjs` then does the size work
+ * (dedup/prune/quantize, no simplify) — a raw Blender export is ~806 KiB, the
+ * optimized LOD1 is ~178 KiB.
+ *
+ * ── Why this file still exists ──────────────────────────────────────────────
+ * As a PRODUCER it is dead: it could only ever exit 1, so leaving it in place
+ * would be a trap for the next person who runs it and concludes the LOD1 is
+ * broken. As a VALIDATOR it is the thing CI and a reviewer actually want: the
+ * two properties a LOD1 must have, checked against the real binaries, which no
+ * amount of source reading can establish.
+ *
+ *   1. It is actually a LOD — materially fewer triangles than the LOD0.
+ *   2. It keeps the W104 node-name contract the fault shaders and kinematics
+ *      match against (see tests/unit/gltfPipeline.test.ts).
+ *
+ * Usage: node scripts/export-satellite-lod1-glb.mjs [lod1] [lod0]
+ *   lod1 default: public/models/satellite/satellite-lod1.glb
+ *   lod0 default: public/models/satellite/satellite.glb
+ * Exit 0 = both gates pass. Exit 1 = the LOD1 is missing or invalid.
  */
 import { NodeIO } from '@gltf-transform/core';
-import {
-  EXTMeshoptCompression, // register for READING meshopt-compressed inputs only
-  EXTTextureWebP,
-  KHRMaterialsSpecular,
-  KHRMaterialsVolume,
-} from '@gltf-transform/extensions';
-import { dedup, prune, quantize, simplify, weld } from '@gltf-transform/functions';
-import { MeshoptSimplifier } from 'meshoptimizer';
 
-const input = process.argv[2] ?? 'public/models/satellite/satellite.glb';
-const output = process.argv[3] ?? 'public/models/satellite/satellite-lod1.glb';
+const lod1 = process.argv[2] ?? 'public/models/satellite/satellite-lod1.glb';
+const lod0 = process.argv[3] ?? 'public/models/satellite/satellite.glb';
 
-/** Total triangle count across the document's mesh primitives. */
+/** How much of the LOD0 triangle budget a LOD1 may keep. */
+const MAX_TRI_RATIO = 0.5;
+
+/** Total triangles across the document's mesh primitives. */
 function countTriangles(root) {
   let tris = 0;
   for (const mesh of root.listMeshes()) {
@@ -74,52 +77,54 @@ const CONTRACT_NODES = [
   'ST_1_LENS', 'ST_2_LENS', 'DISH', 'LED_BEACON',
 ];
 
-// Reader: understand meshopt-compressed sources (the PERF-03 pipeline's on-disk
-// output) even though the shipped LOD0 happens to be plain.
-const reader = new NodeIO()
-  .registerExtensions([EXTMeshoptCompression, EXTTextureWebP, KHRMaterialsSpecular, KHRMaterialsVolume])
-  .registerDependencies({ 'meshopt.simplifier': MeshoptSimplifier });
+const fs = await import('node:fs');
 
-const document = await reader.read(input);
-const trisBefore = countTriangles(document.getRoot());
-
-await document.transform(
-  weld({ tolerance: 0.0001 }),
-  simplify({ simplifier: MeshoptSimplifier, ratio: 0.25, error: 0.02 }),
-  dedup(),
-  // keepLeaves: true — leaf pruning risks deleting named contract nodes; the
-  // name contract is a product requirement, byte savings here are not worth it.
-  prune({ keepAttributes: false, keepLeaves: true }),
-  // Coarser quantization than the LOD0 pass (14/10/12): acceptable for a LOD
-  // that only ever renders at distance.
-  quantize({ quantizePosition: 13, quantizeNormal: 9, quantizeTexcoord: 11 }),
-);
-
-const root = document.getRoot();
-const trisAfter = countTriangles(root);
-
-// VALIDITY GATE: a LOD that kept most of its triangles is not a LOD.
-if (trisAfter > trisBefore * 0.5) {
+if (!fs.existsSync(lod1)) {
   console.error(
-    `lod1 ABORTED: triangle count barely moved (${trisBefore} -> ${trisAfter}). ` +
-      `The shipped asset's flat-shaded triangle islands resist MeshoptSimplifier (see header). ` +
-      `No output written. Re-export a decimated LOD from the Blender source, or fix vertex ` +
-      `welding across attribute seams, then re-run.`,
+    `lod1 MISSING: ${lod1}\n` +
+      'The viewer falls back to ProceduralLod1Layer, so this is not fatal — but ' +
+      'the Blender-side LOD build is not producing the asset. Regenerate with:\n' +
+      '  ORBITDECK_LOD_SCALE=0.5 ORBITDECK_GLTF_OUT=<abs path>/satellite-lod1.glb \\\n' +
+      '    blender --background --python tools/blender/build_satellite.py\n' +
+      '  node scripts/optimize-satellite-glb.mjs <abs path>/satellite-lod1.glb',
   );
   process.exit(1);
 }
 
-// VALIDITY GATE: the node-name contract must survive in the LOD.
+const io = new NodeIO();
+const document = await io.read(lod1);
+const root = document.getRoot();
+const trisLod1 = countTriangles(root);
+const trisLod0 = countTriangles((await io.read(lod0)).getRoot());
+
+let failed = false;
+
+// GATE 1 — it must actually be a LOD. A re-quantized LOD0 is not a LOD, which
+// is precisely what the old producer would have shipped had its guard not
+// caught it.
+const ratio = trisLod0 > 0 ? trisLod1 / trisLod0 : 1;
+if (ratio > MAX_TRI_RATIO) {
+  console.error(
+    `lod1 INVALID: triangle count barely moved (${trisLod0} -> ${trisLod1}, ` +
+      `ratio ${ratio.toFixed(3)} > ${MAX_TRI_RATIO}). A re-quantized LOD0 is not a ` +
+      'LOD. Re-export at a lower ORBITDECK_LOD_SCALE.',
+  );
+  failed = true;
+}
+
+// GATE 2 — the node-name contract must survive. These names are a product
+// requirement, not an optimisation: SatelliteModelGLTF.tsx and the fault
+// shaders resolve parts by name.
 const nodeNames = new Set(root.listNodes().map((n) => n.getName()));
 const missing = CONTRACT_NODES.filter((name) => !nodeNames.has(name));
 if (missing.length > 0) {
-  console.error(`lod1 ABORTED: contract nodes lost: ${missing.join(', ')}. No output written.`);
-  process.exit(1);
+  console.error(`lod1 INVALID: contract nodes lost: ${missing.join(', ')}.`);
+  failed = true;
 }
 
-// Writer: deliberately NO EXTMeshoptCompression (see header — the app cannot
-// decode meshopt buffers).
-const writer = new NodeIO().registerExtensions([EXTTextureWebP, KHRMaterialsSpecular, KHRMaterialsVolume]);
-await writer.write(output, document);
+if (failed) process.exit(1);
 
-console.log(`lod1 exported: ${input} -> ${output} (${trisBefore} -> ${trisAfter} triangles)`);
+console.log(
+  `lod1 VALID: ${lod1} (${trisLod0} -> ${trisLod1} triangles, ratio ${ratio.toFixed(3)}; ` +
+    `${root.listNodes().length} nodes, all ${CONTRACT_NODES.length} contract names present)`,
+);
