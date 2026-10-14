@@ -96,15 +96,45 @@ void SatelliteTwinEngine::Step() {
     double omega_orbit = 360.0 / (95.2 * 60.0);
     double omega_earth = 360.0 / 86400.0;
     orbit.longitude_deg = std::fmod(orbit.longitude_deg + (omega_orbit - omega_earth) * dt_s, 360.0);
-    // FEAT-18: physically correct ground-track latitude for a circular orbit,
-    // lat = asin(sin(inc) * sin(orbit phase)) — bounded by ±min(inc, 90)° and phased
-    // by the actual orbital period (95.2 min, matching omega_orbit above). The prior
-    // sin(t * 0.0011) * 97.4 model exceeded ±90° for the 97.4° SSO inclination and
-    // implied a fixed ~95-minute period regardless of the true period.
     const double pi = std::acos(-1.0);
     const double inc_rad = 97.4 * pi / 180.0;
     const double orbit_phase = 2.0 * pi * mission_time_s / (95.2 * 60.0);
     orbit.latitude_deg = std::asin(std::sin(inc_rad) * std::sin(orbit_phase)) * 180.0 / pi;
+
+    // TWN-3 roadmap item 3 (eclipse entry/exit): geometric umbra test, mirroring
+    // src/web/src/sim/physicsEngine.ts (~1000-1033). Beta from orbit inclination
+    // and the solar declination, then a shadow half-angle defined by Earth's
+    // angular radius at the spacecraft. The model stays `orbit.in_eclipse`.
+    {
+        const double R = 6378.137;
+        const double alt = orbit.altitude_km;
+        const double sinRho = R / (R + alt);
+        const double rhoRad = std::asin(sinRho);
+
+        const double periodS = 95.2 * 60.0;
+        double phase = std::fmod(mission_time_s, periodS);
+        if (phase < 0) phase += periodS;
+        const double orbitPhase = phase / periodS;
+
+        int doy = static_cast<int>(std::floor(mission_time_s / 86400.0)) + 1;
+        doy = (doy - 1) % 365 + 1;
+        double declDeg = 23.44 * std::sin(2.0 * pi * (doy - 81) / 365.0);
+        double deltaRad = declDeg * pi / 180.0;
+        double ltanRad = -22.5 * pi / 180.0;
+        double sinBeta = std::cos(deltaRad) * std::sin(inc_rad) * std::sin(ltanRad) +
+                         std::sin(deltaRad) * std::cos(inc_rad);
+        sinBeta = std::max(-1.0, std::min(1.0, sinBeta));
+        double betaRad = std::asin(sinBeta);
+
+        bool inEcl = false;
+        if (std::fabs(betaRad) <= rhoRad) {
+            double shadowHalfRad = std::acos(std::cos(rhoRad) / std::cos(betaRad));
+            double eclipseFraction = shadowHalfRad / pi;
+            double phaseFromMidnight = std::fabs(orbitPhase - 0.5);
+            inEcl = phaseFromMidnight < (eclipseFraction / 2.0);
+        }
+        orbit.in_eclipse = inEcl;
+    }
 
     // 2. ADCS Reaction Wheel Mechanics
     //    (TWN-3: wheel speeds are telecommand-only and never integrated, so
