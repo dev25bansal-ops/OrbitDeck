@@ -275,77 +275,87 @@ def convert_channel(zip_path: str, channel_name: str):
         "endTime": str(sub.iloc[-1, 0]) if len(sub) and time_col else None,
     })
 
-for f in sorted(os.listdir(os.path.join(SRC, "channels"))):
-    if not f.endswith('.zip'):
-        continue
-    channel_name = f.replace('.zip', '')
-    zip_path = os.path.join(SRC, "channels", f)
-    try:
-        convert_channel(zip_path, channel_name)
-        print(f"OK  {channel_name}")
-    except ValueError as e:
-        # Safe-format refusals (pickle etc.) are tracked separately for visibility.
-        if "REFUSED" in str(e):
-            manifest["refusedPickle"].append({"channel": channel_name, "reason": str(e)})
-            print(f"SKIP {channel_name}: pickle payload refused (C5) — see manifest")
-        else:
+
+def _main():
+    """The filesystem sweep + manifest write — guarded behind __main__ so
+    importing this module (e.g. from a test) does NOT trigger side effects.
+    Tests monkeypatch ORBITDECK_ROOT before importing; without this guard,
+    a bare `import convert_esaadb` would silently overwrite datasets/."""
+    for f in sorted(os.listdir(os.path.join(SRC, "channels"))):
+        if not f.endswith('.zip'):
+            continue
+        channel_name = f.replace('.zip', '')
+        zip_path = os.path.join(SRC, "channels", f)
+        try:
+            convert_channel(zip_path, channel_name)
+            print(f"OK  {channel_name}")
+        except ValueError as e:
+            # Safe-format refusals (pickle etc.) are tracked separately for visibility.
+            if "REFUSED" in str(e):
+                manifest["refusedPickle"].append({"channel": channel_name, "reason": str(e)})
+                print(f"SKIP {channel_name}: pickle payload refused (C5) — see manifest")
+            else:
+                manifest["failed"].append({"channel": channel_name, "error": str(e)[:200]})
+                print(f"FAIL {channel_name}: {e}")
+        except Exception as e:
             manifest["failed"].append({"channel": channel_name, "error": str(e)[:200]})
             print(f"FAIL {channel_name}: {e}")
-    except Exception as e:
-        manifest["failed"].append({"channel": channel_name, "error": str(e)[:200]})
-        print(f"FAIL {channel_name}: {e}")
 
-# Also convert telecommand zips (they contain CSVs of command events)
-TC_OUT = os.path.join(OUT, "telecommands")
-os.makedirs(TC_OUT, exist_ok=True)
-tc_count = 0
-# K7-23: the telecommand sweep sliced [:50] BEFORE filtering, so it took the
-# first 50 directory entries -- directories, notes and non-zips included --
-# and then silently dropped most real archives while recording nothing.
-# Filter first, then take the cap, and RECORD the truncation so the manifest can
-# never imply full coverage.
-_TC_CAP = 50
-_tc_all = sorted(f for f in os.listdir(os.path.join(SRC, "telecommands")) if f.endswith(".zip"))
-_tc_selected = _tc_all[:_TC_CAP]
-_tc_skipped = len(_tc_all) - len(_tc_selected)
-if _tc_skipped > 0:
-    print(f"WARN: {_tc_skipped} telecommand archive(s) beyond the {_TC_CAP} cap were NOT converted")
-for f in _tc_selected:
-    name = f.replace(".zip", "")
-    try:
-        with zipfile.ZipFile(os.path.join(SRC, "telecommands", f)) as zf:
-            members = [n for n in zf.namelist() if not n.endswith("/")]
-            inner = _pick_member(members) if members else None
-            if inner is None:
-                manifest["failed"].append({"telecommand": name,
-                                           "error": "no csv/json/npz member in archive"})
-                print(f"TC FAIL {name}: no csv/json/npz member in archive")
-                continue
-            data = zf.read(inner)
-            inner_name = os.path.basename(inner)
-            try:
-                obj = load_dataframe_safely(data, inner_name)  # C5: was pickle.load
-                obj.to_csv(os.path.join(TC_OUT, f"{name}.csv"), index=False)
-                tc_count += 1
-            except ValueError as e:
-                if "REFUSED" in str(e):
-                    manifest["refusedPickle"].append({"telecommand": name, "reason": str(e)})
-                else:
-                    raise
-    except Exception as e:
-        print(f"TC FAIL {name}: {e}")
-        manifest["failed"].append({"telecommand": name, "error": str(e)[:200]})
-manifest["telecommandsConverted"] = tc_count
-manifest["telecommandsAvailable"] = len(_tc_all)
-manifest["telecommandsTruncated"] = _tc_skipped > 0
-manifest["telecommandsSkipped"] = _tc_skipped
+    # Also convert telecommand zips (they contain CSVs of command events)
+    TC_OUT = os.path.join(OUT, "telecommands")
+    os.makedirs(TC_OUT, exist_ok=True)
+    tc_count = 0
+    # K7-23: the telecommand sweep sliced [:50] BEFORE filtering, so it took the
+    # first 50 directory entries -- directories, notes and non-zips included --
+    # and then silently dropped most real archives while recording nothing.
+    # Filter first, then take the cap, and RECORD the truncation so the manifest can
+    # never imply full coverage.
+    _TC_CAP = 50
+    _tc_all = sorted(f for f in os.listdir(os.path.join(SRC, "telecommands")) if f.endswith(".zip"))
+    _tc_selected = _tc_all[:_TC_CAP]
+    _tc_skipped = len(_tc_all) - len(_tc_selected)
+    if _tc_skipped > 0:
+        print(f"WARN: {_tc_skipped} telecommand archive(s) beyond the {_TC_CAP} cap were NOT converted")
+    for f in _tc_selected:
+        name = f.replace(".zip", "")
+        try:
+            with zipfile.ZipFile(os.path.join(SRC, "telecommands", f)) as zf:
+                members = [n for n in zf.namelist() if not n.endswith("/")]
+                inner = _pick_member(members) if members else None
+                if inner is None:
+                    manifest["failed"].append({"telecommand": name,
+                                               "error": "no csv/json/npz member in archive"})
+                    print(f"TC FAIL {name}: no csv/json/npz member in archive")
+                    continue
+                data = zf.read(inner)
+                inner_name = os.path.basename(inner)
+                try:
+                    obj = load_dataframe_safely(data, inner_name)  # C5: was pickle.load
+                    obj.to_csv(os.path.join(TC_OUT, f"{name}.csv"), index=False)
+                    tc_count += 1
+                except ValueError as e:
+                    if "REFUSED" in str(e):
+                        manifest["refusedPickle"].append({"telecommand": name, "reason": str(e)})
+                    else:
+                        raise
+        except Exception as e:
+            print(f"TC FAIL {name}: {e}")
+            manifest["failed"].append({"telecommand": name, "error": str(e)[:200]})
+    manifest["telecommandsConverted"] = tc_count
+    manifest["telecommandsAvailable"] = len(_tc_all)
+    manifest["telecommandsTruncated"] = _tc_skipped > 0
+    manifest["telecommandsSkipped"] = _tc_skipped
 
-with open(os.path.join(OUT, "manifest.json"), 'w') as fh:
-    json.dump(manifest, fh, indent=2)
+    with open(os.path.join(OUT, "manifest.json"), 'w') as fh:
+        json.dump(manifest, fh, indent=2)
 
-print(f"\nConverted: {len(manifest['converted'])} channels, failed: {len(manifest['failed'])}, "
-      f"pickle-refused: {len(manifest['refusedPickle'])}, telecommands: {tc_count}")
-if manifest["refusedPickle"]:
-    print("C5: some archives contain pickle payloads and were NOT converted — pickle from "
-          "untrusted Zenodo data is arbitrary-code-execution. See manifest.json 'refusedPickle'.")
-print(f"Manifest: {os.path.join(OUT, 'manifest.json')}")
+    print(f"\nConverted: {len(manifest['converted'])} channels, failed: {len(manifest['failed'])}, "
+          f"pickle-refused: {len(manifest['refusedPickle'])}, telecommands: {tc_count}")
+    if manifest["refusedPickle"]:
+        print("C5: some archives contain pickle payloads and were NOT converted — pickle from "
+              "untrusted Zenodo data is arbitrary-code-execution. See manifest.json 'refusedPickle'.")
+    print(f"Manifest: {os.path.join(OUT, 'manifest.json')}")
+
+
+if __name__ == "__main__":
+    _main()
