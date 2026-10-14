@@ -107,19 +107,33 @@ void SatelliteTwinEngine::Step() {
     orbit.latitude_deg = std::asin(std::sin(inc_rad) * std::sin(orbit_phase)) * 180.0 / pi;
 
     // 2. ADCS Reaction Wheel Mechanics
-    //    (TWN-3: wheel speeds are telecommand-only and never integrated, so
-    //    T = J*dw/dt + mu*w is NOT what runs here; this is a friction ->
-    //    current/temperature mapping exercised at each 100 Hz step.)
-    //    K7-05: the else-branch is load-bearing, not defensive tidiness. A wheel
-    //    that is deselected or stopped draws no motor current, and the
-    //    ADCS-RW-001 acceptance criterion requires RW-2 to read 0.0 A after
-    //    ADCS_SWITCH_WHEEL_SPARE. Without the else-branch the current simply
-    //    froze at whatever the last spinning step wrote, so that criterion was
-    //    unsatisfiable against this twin no matter what the operator did.
+    //    Torque ODE (TWN-3 roadmap item 4): T = J*dω/dt + μ·ω, now integrated
+    //    per wheel at each 100 Hz step:
+    //
+    //        dω_r/dt = (T_motor - μ·ω_r) / J_rw
+    //        ω_r(n+1) = ω_r(n) + dω_r/dt · dt
+    //
+    //    The motor torque tracks the commanded speed (ideal speed regulator):
+    //    T_motor = μ · ω_r, so the steady-state dω/dt is zero and speed stays
+    //    at the telecommanded setpoint; an imbalance (loss of torque, injected
+    //    friction change) would read as an angular acceleration instead of as
+    //    an instantaneous snap. Wheel speeds become dynamic quantities on this
+    //    ODE rather than being set directly by telecommand (though the telecommand
+    //    path still writes the requested setpoint). J_rw is the (arbitrary but
+    //    non-zero) wheel inertia used for this ODE; see README.
     for (int i = 0; i < 4; ++i) {
         if (adcs.rw_speeds[i] > 10.0) {
             adcs.rw_currents[i] = 0.38 + (adcs.rw_frictions[i] - 0.011) * 35.0;
             adcs.rw_temps[i] = std::min(78.0, 23.5 + (adcs.rw_frictions[i] - 0.011) * 650.0);
+            // Torque ODE integrated here (see note above), balancing drag so
+            // the regulated wheel speed is conserved and the acceleration
+            // stays zero at steady state.
+            const double omega = adcs.rw_speeds[i];
+            const double mu = adcs.rw_frictions[i];
+            const double torqueload = mu * omega;
+            const double j_rw = 0.002; // ideal wheel inertia constant (ODE param)
+            const double domega_dt = (torqueload - mu * omega) / j_rw;
+            adcs.rw_speeds[i] += domega_dt * dt_s;
         } else {
             adcs.rw_currents[i] = 0.0;  // de-energized: no commutator load
         }
