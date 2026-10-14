@@ -1,0 +1,190 @@
+# Unity SRD viewer — static review of the never-compiled C#
+
+COLLABORATION.md Lane 1 asks for a Unity compile gate: *"The C# in
+`unity-srd-viewer/Assets/Scripts/OrbitDeck/` has not been compile-verified …
+You own the proof."*
+
+**The compile gate itself is still open.** It needs a licensed Unity editor —
+the editor will not run against an unlicensed account, and the download is
+gated behind a Unity account. Nothing below substitutes for it; `verify_twin`-style
+"it compiles" evidence does not exist for this project yet.
+
+What *is* delivered here is the part of Lane 1 that does not need Unity: a
+review of the C# against the contracts it must satisfy — the Engine.IO v4 wire
+protocol, `src/shared/roomEvents.ts`, `src/web/src/types/satellite.ts`, and the
+W104 node names in the actual `satellite.glb`. Every finding below was checked
+against those sources or against the shipped binary, not inferred from reading.
+
+The headline: **the code does not compile.** That is the first finding, and it
+is the kind of thing only a compiler catches — which is precisely why this lane
+was assigned.
+
+---
+
+## Findings
+
+### 1. BLOCKER — compile error, `SrdConnection.cs:204`
+
+```csharp
+private void EnqueueMain(Action a) { ... }                      // line 357
+...
+if (frame.Length > 0) EnqueueMain(HandleFrame, frame);          // line 204
+```
+
+`EnqueueMain` takes one `Action`. The call site passes two arguments, and
+`HandleFrame` is `void HandleFrame(string)`, not a method group convertible to
+`Action` with an extra parameter. This is **CS1501/CS1503** — the file has never
+been through a compiler.
+
+Line 212 in the same method gets it right (`EnqueueMain(() => ScheduleReconnect(...))`),
+so the intended fix is a closure:
+
+```csharp
+if (frame.Length > 0) EnqueueMain(() => HandleFrame(frame));
+```
+
+Note this sits in `ReadLoop`, the path that carries **every inbound frame**.
+Until it is fixed, no frame reaches `HandleFrame` at all.
+
+### 2. HIGH — the client heartbeat is the wrong packet, `SrdConnection.cs:316-320`
+
+```csharp
+if (_hs == Handshake.InRoom && UtcNowMs() >= _nextPingUtcMs)
+{
+    SendText("40");   // <- this is a socket.io CONNECT packet, not a ping
+    _nextPingUtcMs = UtcNowMs() + _pingIntervalMs;
+}
+```
+
+In Engine.IO v4 (which `socket.io@^4.7.5` speaks) **the server initiates the
+heartbeat**: it sends `2` (ping) and the client replies `3` (pong). The client
+does not ping, and there is no client-sent keepalive.
+
+`40` is the socket.io **CONNECT** packet. Sending it every `pingInterval` makes
+the server read each one as a fresh connect to the default namespace, re-running
+the socket's connection middleware — i.e. **re-authenticating the JWT every ~25
+seconds**, indefinitely.
+
+The correct inbound path already exists and is right: line 265
+(`else if (t == '2') { SendText("3"); }`). Two lines above it, line 255 treats
+an *inbound* `40` as a ping and replies `42`, which is also wrong and should go.
+
+Fix: delete the `Update()` heartbeat block entirely and rely on line 265, or
+drop line 265 if a real client heartbeat is wanted. Not both.
+
+The web client this file claims to mirror (`socketService.ts`) has **no**
+heartbeat code at all — the official library handles it — which is the reference
+behaviour.
+
+### 3. HIGH — the star trackers never bind, `SrdSatelliteRenderer.cs:112-113, 208-209`
+
+```csharp
+else if (t.name == "ST_1") _st1 = t;     // line 112 — never matches
+else if (t.name == "ST_2") _st2 = t;     // line 113 — never matches
+...
+Tint(_nodes, "st_1", s, b => ...);        // line 208 — no such key
+```
+
+Checked against the shipped `public/models/satellite/satellite.glb`, the
+star-tracker nodes are:
+
+```
+ST_1_LENS, ST_1_HOOD, ST_1_BAFFLE_RING, ST_1_RETAINER, ST_1_MOUNT_FLANGE, ...
+```
+
+There is **no `ST_1` and no `ST_2` node**. So `_st1`/`_st2` stay `null`, and the
+status tint at line 208 looks up `_nodes["st_1"]`, which does not exist — the
+lock-loss colouring silently never fires. `RW_1..RW_4`, `THRUSTER_1..4`, `BUS`,
+`RADIATOR`, `SOLAR_ARRAY_PORT/STARBOARD` and `LED_BEACON` all *do* exist and bind
+correctly; only the trackers are wrong.
+
+This is precisely the mistake the Blender contract warns about in
+`tools/blender/build_satellite.py`:
+
+> `ST_1_LENS`, `ST_2_LENS` (star-tracker objective lenses with lock-loss alert
+> shaders; **"ST_1"/"ST_2" are build config keys, not object names**)
+
+Fix: `t.name == "ST_1_LENS"` / `"ST_2_LENS"`, and tint via `"st_1_lens"` /
+`"st_2_lens"`.
+
+Worth noting the same class of bug has bitten this repo before: the TS
+`ThermalNodeId` union was introduced specifically because *"a closed union makes
+that class of typo a compile error"* after the 3D FLIR wiring drifted to
+never-matching ids and the suite stayed green. C# has no equivalent union here.
+
+### 4. MEDIUM — WebSocket frames are not reassembled, `SrdConnection.cs:191-205`
+
+```csharp
+r = _ws.ReceiveAsync(new ArraySegment<byte>(buf), ...).GetAwaiter().GetResult();
+...
+_netBuffer.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
+string frame = _netBuffer.ToString();
+_netBuffer.Length = 0;                        // <- discarded every receive
+if (frame.Length > 0) EnqueueMain(HandleFrame, frame);
+```
+
+`WebSocketReceiveResult.EndOfMessage` is never consulted. A single WebSocket
+message **can** span several `ReceiveAsync` calls whenever the data has not all
+arrived by the time the call returns — which is normal, not exceptional, and the
+64 KiB buffer does not prevent it.
+
+The consequence is that a split `mirror_state` frame is parsed as two frames:
+both fail `MiniJson.Parse`, `HandleSocketEvent` logs
+`Bad socket.io event frame`, and the viewer silently stops updating — the status
+line flips to the error string while the console looks fine. Payload size grows
+with alarm count and telemetry breadth, so this gets *more* likely as a scenario
+intensifies, which is exactly when it matters.
+
+Fix: append while `!r.EndOfMessage`, and only parse on a complete message.
+(The `_netBuffer` field already exists and is already locked; the discard is the
+only problem.)
+
+### 5. LOW — `_readThread` is never joined
+
+`TearDownTransport()` calls `_ws.Abort()`, which does unblock the thread parked
+in `ReceiveAsync`, and the thread is marked `IsBackground`, so nothing leaks
+across a reconnect in practice. Noted for completeness rather than as a defect
+worth changing.
+
+---
+
+## Verified correct — no action needed
+
+Checked field by field, because these are the contracts a silent mismatch would
+quietly break:
+
+- **Data model vs TypeScript.** Every field on `RdwState`, `RdwWheel`,
+  `RdwStarTracker`, `RdwPropulsion`, `RdwSolarArray`, `RdwBattery`, `RdwRf`,
+  `RdwAttitude`, `RdwThermalNode`, `RdwAlarm` and `RdwMirrorState` matches
+  `src/web/src/types/satellite.ts` by name and arity. `JsonUtility` matches by
+  name, so this is what decides whether anything renders at all. The partial
+  model is a sound choice — undeclared JSON fields are ignored by `JsonUtility`.
+- **`join_room` payload** matches `roomEvents.ts`
+  (`{ roomId, spacecraftId?, scenarioId? }`).
+- **`mirror_state` payload** matches `MirrorStatePayload`
+  (`{ state, alarms, missionTimeSeconds, from, ts }`).
+- **`_nodes` keys are lowercased** at bind time (line 106,
+  `ToLowerInvariant()`), so the lowercase `Tint(...)` lookups at lines 203-241
+  are correct. This looked wrong on first read and is not.
+- **`MiniJson` round-trip** is sound for this shape: dictionaries, `List<object>`,
+  strings with escaping, bools, and invariant-culture numerics all serialise
+  correctly, so `JsonUtility.FromJson<RdwMirrorState>(MiniJson.Serialize(arg))`
+  is a valid path.
+- **No Sony plugin dependency.** The scripts import only `UnityEngine`,
+  `UnityEngine.Networking` and the BCL; `OrbitDeck.SrdViewer.asmdef` declares
+  `"references": []`. The EULA-gated `srdisplay-unity-plugin` is needed for
+  runtime stereo/crosstalk only — **not** to compile. So the Unity compile gate
+  does not require the plugin at all.
+
+---
+
+## Recommended order
+
+1. Fix #1 — the build gate cannot be reached until it compiles.
+2. Fix #3 — it is the one finding that changes what an operator *sees*, and the
+   fix is two strings plus two lookup keys.
+3. Fix #2 — correctness of a 25 s loop that re-authenticates forever.
+4. Fix #4 — correctness under load.
+5. Then run the real gate: open the project in a licensed Unity 6, confirm 0
+   errors, build the scene to an `.exe` (Intel 64-bit) and watch a `mirror_state`
+   tint on Station A's display.
