@@ -357,13 +357,13 @@ namespace OrbitDeck.SrdViewer
             // tints the bus (tank inside the bus volume) — same coupling the web
             // applies, both as OVERRIDES on top of the PAYLOAD/OBC base above.
             float bat = ThermalTempOrNull(s, "BAT");
-            if (_radiator != null && bat != float.NaN)
+            if (_radiator != null && !float.IsNaN(bat))
             {
                 Color c = SrdFlirPalette.ForTemperature(bat);
                 WriteColor(_radiator, c, c, 0.45f);
             }
             float prop = ThermalTempOrNull(s, "PROPULSION");
-            if (_bus != null && prop != float.NaN)
+            if (_bus != null && !float.IsNaN(prop))
             {
                 Color c = SrdFlirPalette.ForTemperature(prop);
                 WriteColor(_bus, c, c, 0.45f);
@@ -373,12 +373,12 @@ namespace OrbitDeck.SrdViewer
             // paint the wheel through the ramp).
             var rw2 = s.Wheel(2);
             float rw2Temp;
-            if (rw2 != null && rw2.temperatureC != float.NaN && !float.IsInfinity(rw2.temperatureC))
+            if (rw2 != null && !float.IsNaN(rw2.temperatureC) && !float.IsInfinity(rw2.temperatureC))
                 rw2Temp = rw2.temperatureC;
             else
             {
                 float rwBox = ThermalTempOrNull(s, "RW_BOX");
-                rw2Temp = rwBox != float.NaN ? rwBox : THERMAL_FALLBACK_OBC_C;
+                rw2Temp = !float.IsNaN(rwBox) ? rwBox : THERMAL_FALLBACK_OBC_C;
             }
             if (_rw2 != null)
             {
@@ -445,10 +445,13 @@ namespace OrbitDeck.SrdViewer
         // Pulse phase from the wall clock. The web advances phase += dt*freq*scale
         // per frame (advancePulsePhase); integrating dt to the current wall clock
         // is equivalent for a constant-frequency pulse, and avoids a per-frame
-        // accumulator (which was the source of the unused-field dead code).
-        // Wrapped to [0, 2π) to bound float growth over long display sessions.
+        // accumulator. NOT wrapped to [0, 2π): the RW-2/ST/LED pulses use sin(phase)
+        // so a 2π wrap is invisible, BUT the S-Band dish Lissajous y-term uses
+        // sin(phase * 1.618) — an IRRATIONAL ratio — so wrapping phase by 2π
+        // would snap the y-sway ~2° every ~7s. The phase grows unbounded; at
+        // 0.14 Hz that's ~0.88 rad/s, far below where Math.Sin loses precision.
         private static double PulsePhase(double tSec, double freqHz, double radianScale)
-            => (tSec * freqHz * radianScale) % (2.0 * Math.PI);
+            => tSec * freqHz * radianScale;
 
         // pulseIntensity(phase, baseLevel, amp) = baseLevel + sin(phase) * amp
         // (satelliteModelMath.ts:263). A poisoned phase yields baseLevel.
@@ -465,7 +468,7 @@ namespace OrbitDeck.SrdViewer
             {
                 var n = s.thermalNodes[i];
                 if (n != null && n.id == id)
-                    return (n.temperatureC != float.NaN && !float.IsInfinity(n.temperatureC))
+                    return !float.IsNaN(n.temperatureC) && !float.IsInfinity(n.temperatureC)
                         ? n.temperatureC : fallback;
             }
             return fallback;
@@ -480,7 +483,7 @@ namespace OrbitDeck.SrdViewer
             {
                 var n = s.thermalNodes[i];
                 if (n != null && n.id == id)
-                    return (n.temperatureC != float.NaN && !float.IsInfinity(n.temperatureC))
+                    return !float.IsNaN(n.temperatureC) && !float.IsInfinity(n.temperatureC)
                         ? n.temperatureC : float.NaN;
             }
             return float.NaN;
