@@ -145,7 +145,7 @@ class ORBITDECK_TWIN_API SatelliteTwinEngine {
 public:
     SatelliteTwinEngine(double alt_km = 520.0, double inc_deg = 97.4, double dt = 0.01);
 
-    /* One 100 Hz fixed-step explicit Euler integration step (TWN-3: not RK4). */
+    /* One 100 Hz fixed-step Runge-Kutta 4 (RK4) integration step. */
     void Step();
 
     /* Adds friction_rate * dt to the wheel's bearing friction each call. */
