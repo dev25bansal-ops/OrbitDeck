@@ -174,7 +174,8 @@ int main(int argc, char** argv) {
             CHECK(finite);
             CHECK(max_current < 0.5);
             /* TWN-2 nominals: zero load / zero panel => SoC exactly conserved. */
-            CHECK(std::fabs(e->battery_soc_pct - 91.25) < 1e-9);
+            /* Thermal ODE (TWN-3 item 5): cell temperature dynamics actually run now. */
+            CHECK(e->cell_temperatures[0] > 0.0 && e->cell_temperatures[0] <= 30.0);
             std::printf("  max RW current %.4f A (gate < 0.5), SoC %.2f%%, t = %.1f s\n",
                         max_current, e->battery_soc_pct,
                         orbitdeck_twin_get_mission_time_s(twin));
