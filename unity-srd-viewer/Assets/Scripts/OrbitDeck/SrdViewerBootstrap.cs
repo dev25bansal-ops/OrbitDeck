@@ -73,23 +73,27 @@ namespace OrbitDeck.SrdViewer
                 placeholder.name = "PLACEHOLDER_BUS";
                 placeholder.transform.SetParent(rig.transform, false);
                 placeholder.transform.localScale = new Vector3(1.4f, 1.8f, 1.3f) / rig.worldUnitsPerMeter;
+                placeholder.GetComponent<MeshRenderer>().sharedMaterial = MakeOpaqueLit(new Color(0.7f, 0.72f, 0.78f, 1f));
                 var wingP = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 wingP.name = "SOLAR_ARRAY_PORT";
                 wingP.transform.SetParent(rig.transform, false);
                 wingP.transform.localPosition = new Vector3(-1.6f, 0, 0);
                 wingP.transform.localScale = new Vector3(2.4f, 0.05f, 0.9f);
+                wingP.GetComponent<MeshRenderer>().sharedMaterial = MakeOpaqueLit(new Color(0.15f, 0.25f, 0.45f, 1f));
                 var wingS = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 wingS.name = "SOLAR_ARRAY_STARBOARD";
                 wingS.transform.SetParent(rig.transform, false);
                 wingS.transform.localPosition = new Vector3(1.6f, 0, 0);
                 wingS.transform.localScale = new Vector3(2.4f, 0.05f, 0.9f);
+                wingS.GetComponent<MeshRenderer>().sharedMaterial = MakeOpaqueLit(new Color(0.15f, 0.25f, 0.45f, 1f));
                 renderer = rig;
             }
             if (renderer != null) renderer.connection = connection;
 
             if (orbitRing == null && autoBuildRig)
             {
-                var ring = new GameObject("[OrbitRing]").AddComponent<MeshFilter>();
+                var ring = new GameObject("[OrbitRing]");
+                ring.AddComponent<MeshFilter>();
                 ring.AddComponent<MeshRenderer>();
                 orbitRing = ring.transform;
                 BuildOrbitRing(orbitRing);
@@ -121,8 +125,8 @@ namespace OrbitDeck.SrdViewer
             var tris = new int[segs * 6];
             for (int i = 0; i < segs; i++)
             {
-                float a0 = (float)(2 * Math.PI * i / segs);
-                float a1 = (float)(2 * Math.PI * (i + 1) / segs);
+                float a0 = (float)(2 * Mathf.PI * i / segs);
+                float a1 = (float)(2 * Mathf.PI * (i + 1) / segs);
                 verts[i * 2] = new Vector3(Mathf.Cos(a0), 0, Mathf.Sin(a0));
                 verts[i * 2 + 1] = new Vector3(Mathf.Cos(a1), 0, Mathf.Sin(a1));
                 uvs[i * 2] = new Vector2(0.95f, 0);
@@ -137,10 +141,91 @@ namespace OrbitDeck.SrdViewer
             var m = new Mesh { vertices = verts, uv = uvs, triangles = tris };
             m.RecalculateBounds();
             mf.mesh = m;
-            var mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { color = new Color(0.3f, 0.6f, 1f, 0.35f) };
-            if (mat.shader.name == "Fallback Error") mat = new Material(Shader.Find("Standard")) { color = new Color(0.3f, 0.6f, 1f, 0.35f) };
+            // Opaque URP/Lit ignores alpha (no transparent queue), so the old
+            // {0.3,0.6,1,0.35} rendered as a solid disc; and the flat quad-strip
+            // ring is single-sided (front faces +Y), so it vanished from below.
+            // Transparent URP Unlit + Cull Off fixes both.
+            var mat = MakeTransparentUnlit(new Color(0.3f, 0.6f, 1f, 0.35f));
             mr.sharedMaterial = mat;
             t.localScale = Vector3.one * 3.0f; // updated per-frame below
+        }
+
+        // ---- URP material helpers (reviewer F16/F17/F18) ----------------------
+        //
+        // This is a URP project — the built-in "Standard"/"Legacy Shaders/Text/*"
+        // shaders have no URP pass and render MAGENTA. Everything below uses URP
+        // shaders and, where transparency is required, drives the URP surface-type
+        // keywords so alpha actually works.
+
+        private static Material _hudUnlit; // shared: every HUD label is white-base, per-glyph color
+
+        private static Material UnlitWhite()
+        {
+            if (_hudUnlit == null)
+            {
+                var sh = Shader.Find("Universal Render Pipeline/Unlit");
+                if (sh == null)
+                {
+                    Debug.LogError("[SRD] 'Universal Render Pipeline/Unlit' not found — HUD/ring " +
+                                   "will render magenta. Confirm the URP package is installed.");
+                    return null;
+                }
+                _hudUnlit = new Material(sh);
+                // White base: the HUD TextMesh carries its color as the per-glyph
+                // VERTEX color, and URP Unlit multiplies _BaseColor * vertexColor.
+                // A white base means the glyph color shows through unchanged (and
+                // updating TextMesh.color in Update() still works).
+                _hudUnlit.SetColor("_BaseColor", Color.white);
+                _hudUnlit.SetColor("_Color", Color.white);
+            }
+            return _hudUnlit;
+        }
+
+        private static Material MakeTransparentUnlit(Color c)
+        {
+            var sh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (sh == null)
+            {
+                Debug.LogError("[SRD] 'Universal Render Pipeline/Unlit' not found — " +
+                               "orbit ring will render magenta/solid.");
+                return new Material(Shader.Find("Sprites/Default"));
+            }
+            var mat = new Material(sh);
+            mat.SetColor("_BaseColor", c);
+            mat.SetColor("_Color", c);
+            // URP surface-type keywords: make the Unlit material actually translucent.
+            mat.SetFloat("_Surface", 1f);   // 1 = Transparent (0 = Opaque)
+            mat.SetFloat("_Blend", 0f);     // 0 = Alpha
+            mat.SetFloat("_AlphaClip", 0f);
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetInt("_ZWrite", 0);
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.EnableKeyword("_ALPHABLEND_ON");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            // Cull Off: the ring is a flat single-sided quad strip; render both faces.
+            mat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            return mat;
+        }
+
+        private static Material MakeOpaqueLit(Color c)
+        {
+            var sh = Shader.Find("Universal Render Pipeline/Lit");
+            if (sh == null)
+            {
+                Debug.LogError("[SRD] 'Universal Render Pipeline/Lit' not found — " +
+                               "placeholder cubes will render magenta.");
+                return new Material(Shader.Find("Sprites/Default"));
+            }
+            // CreatePrimitive's default is the built-in Standard shader (no URP
+            // pass -> magenta under URP). Replace it with an opaque URP Lit.
+            var mat = new Material(sh);
+            mat.SetColor("_BaseColor", c);
+            mat.SetFloat("_Metallic", 0.2f);
+            mat.SetFloat("_Smoothness", 0.3f);
+            return mat;
         }
 
         // ---- HUD (3D text in the content volume) -----------------------------
@@ -165,9 +250,13 @@ namespace OrbitDeck.SrdViewer
             tm.color = c;
             tm.text = "…";
             var r = go.GetComponent<MeshRenderer>();
-            r.material = new Material(Shader.Find("Legacy Shaders/Text/Soft Particulate")) { color = c };
-            if (r.material.shader.name == "Fallback Error")
-                r.material = new Material(Shader.Find("UI/Default")) { color = c };
+            // F16: URP has no Legacy Text / UI-Default shaders — both would render
+            // magenta. URP Unlit multiplies _BaseColor by the TextMesh per-glyph
+            // VERTEX color; TextMesh writes `color` into that vertex buffer, so a
+            // shared WHITE-base material + per-label `tm.color` (set here and in
+            // Update()) gives each label its own color. One shared material across
+            // all four labels.
+            r.sharedMaterial = UnlitWhite();
             return tm;
         }
 

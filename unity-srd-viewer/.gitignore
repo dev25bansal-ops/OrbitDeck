@@ -16,3 +16,6 @@
 *.mdb
 *.opendb
 *.VC.db
+
+*.slnx
+.vscode/

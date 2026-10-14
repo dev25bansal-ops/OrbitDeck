@@ -1,5 +1,23 @@
 # Station B — remaining work (updated 2026-10-14, post-merge of PR #1)
 
+## Status update (2026-10-14)
+
+- **Task 3 (C++ fidelity roadmap) is DONE** — all 5 roadmap items are merged
+  to master and verified with a real compiler (clang 22.1.5): RK4
+  battery-SoC, wheel torque ODE, J2 nodal precession, geometric eclipse
+  entry/exit, thermal cell ODE. `verify_twin` runs 40/40 assertions (G6
+  TS/C++ parity red-by-design, intentional); C++ hash 8834ee2acbb4375e. Only
+  four small sub-items remain, all **in progress**: make the wheel torque ODE
+  non-vacuous (its numerator is currently structurally zero), `I = T/Kt`
+  motor current, the full nonlinear thermal model, and an honest G6
+  re-baseline.
+- **Task 5.1 (REVIEW.md resolution) is done.**
+- **Station B has stopped working.** Tasks 1, 2, and 4 (and the open C++
+  sub-items above) are now Station A's. The task text below is unchanged and
+  is still the spec for the in-progress work.
+
+---
+
 Your PR #1 ("All four COLLABORATION.md lanes") is **merged** at `6e62b49e`.
 Verified: all four lanes correct, no cross-lane conflicts, and the red CI is
 **inherited from master, not yours** (the same 5 jobs fail identically on

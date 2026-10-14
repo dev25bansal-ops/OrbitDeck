@@ -23,25 +23,24 @@ namespace OrbitDeck.SrdViewer.Editor
         public static void Apply()
         {
             // 1. Scripting backend: Mono (required by the Sony plugin).
-            PlayerSettings.scriptingBackend = new Dictionary<int, ScriptingImplementation>();
-            // The API does not expose a clean setter for per-platform backend on
-            // all Unity versions; the supported, stable path is:
+            // SetScriptingBackend takes a BuildTargetGroup (not a BuildTarget) —
+            // Standalone covers Windows/macOS/Linux standalone builds.
             PlayerSettings.SetScriptingBackend(
-#if UNITY_STANDALONE_WIN
-                BuildTarget.StandaloneWindows,
-#elif UNITY_STANDALONE_OSX
-                BuildTarget.StandaloneOSX,
-#else
-                BuildTarget.StandaloneWindows,
-#endif
+                BuildTargetGroup.Standalone,
                 ScriptingImplementation.Mono2x);
             Debug.Log("[SRD] Scripting backend set to Mono.");
 
-            // 2. Active Input Handling: Both (quickstart: "Input Manager (Old)" or "Both").
-            //    Both keeps the legacy input manager (which the plugin's samples may
-            //    rely on) while still allowing the new InputSystem if you enable it.
-            PlayerSettings.activeInputHandler = ActiveInputHandler.InputManagerAndEnhanced;
-            Debug.Log("[SRD] Active Input Handling set to Both.");
+            // 2. Active Input Handling: Both. Sony's quickstart allows
+            //    "Input Manager (Old)" or "Both". There is NO public
+            //    PlayerSettings API to set this — it is a Player Settings UI
+            //    field (ProjectSettings.asset), and it defaults to "Both"
+            //    automatically because com.unity.inputsystem is in the manifest
+            //    (line 13). So we only verify + remind; a manual change is the
+            //    user's one click in Player Settings > Player > Active Input
+            //    Handling if the editor ever defaults it to "Enhanced".
+            Debug.Log("[SRD] Active Input Handling: confirm it is 'Both' (or " +
+                      "'Input Manager (Old)') in Project Settings > Player. The " +
+                      "inputsystem package is already in Packages/manifest.json.");
 
             // 3. VSync Count: Don't Sync (0) — quickstart requirement.
             //    vSyncCount is a single global property (not per-quality-level),

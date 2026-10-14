@@ -61,21 +61,5 @@ namespace OrbitDeck.SrdViewer
             }
             return Stops[Stops.Length - 1].col;
         }
-
-        // ComponentStatus values, verbatim from src/web/src/types/satellite.ts:
-        // 'nominal' | 'warning' | 'critical' | 'emergency' | 'offline' | 'recovering'
-        public static Color ForStatus(string status)
-        {
-            switch (status)
-            {
-                case "nominal": return new Color(0.20f, 0.85f, 0.45f); // green
-                case "warning": return new Color(1.00f, 0.72f, 0.10f); // amber
-                case "critical": return new Color(0.95f, 0.30f, 0.10f); // red-orange
-                case "emergency": return Color.white; // white-hot — matches the FLIR emergency
-                case "offline": return new Color(0.35f, 0.35f, 0.40f); // dim grey
-                case "recovering": return new Color(0.30f, 0.75f, 0.95f); // cyan
-                default: return Color.white;
-            }
-        }
     }
 }

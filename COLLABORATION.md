@@ -1,8 +1,12 @@
-# OrbitDeck — Collaboration Split (2026-10-14)
+# OrbitDeck — Collaboration Split (2026-10-14 — now single-station)
 
-Two people on the project: **Station A** (the box with the Sony Spatial Reality
-Display connected) and **Station B** (your friend, has the GitHub clone). The
-Unity SRD viewer (`unity-srd-viewer/`) is committed at `1b3d855c`.
+Originally two people: **Station A** (the box with the Sony Spatial Reality
+Display connected) and **Station B** (the friend, had the GitHub clone).
+**Station B stopped working as of 2026-10-14 — Station A now owns every
+remaining lane.** The lane descriptions below are kept unchanged as the
+reference for what each lane was and how it is verified; the current state of
+each lane is in the Status section right after this. The Unity SRD viewer
+(`unity-srd-viewer/`) is committed at `1b3d855c`.
 
 **Architecture (locked):** the Unity viewer is a *display client only*. The web
 console remains the single source of truth (physics engine, server, ML). Unity
@@ -11,9 +15,46 @@ renders the live twin streamed over socket.io `mirror_state` and imports the
 
 ---
 
+## Status (2026-10-14)
+
+**Done (verified):**
+- **Lane B-3 (C++ twin fidelity): DONE.** All 5 roadmap items merged to master
+  and verified with a real compiler (clang 22.1.5): RK4 battery-SoC, wheel
+  torque ODE, J2 nodal precession, geometric eclipse entry/exit, thermal cell
+  ODE. `verify_twin` runs 40/40 assertions; G6 (TS/C++ parity) stays
+  red-by-design (intentional). C++ hash 8834ee2acbb4375e. Remaining open
+  sub-items (small, **in progress**): make the wheel torque ODE non-vacuous
+  (its numerator is currently structurally zero), `I = T/Kt` motor current,
+  the full nonlinear thermal model, and an honest G6 re-baseline.
+- **Lane B-4 (web space-weather staleness): DONE.** All four defects closed on
+  master (engine cache TTL, server freshness pass-through, store per-feed
+  stale/ageMs, HUD badge); the `*.lane4.test.ts`/`.test.tsx` files pass 22/22.
+
+**In progress:**
+- **Unity gate (Lane A-1):** runtime C# compiles with 0 errors; 4 of 5
+  assemblies build; the 5th (the GLB importer,
+  `Assets/Editor/GlbImport/SatelliteGlbImporter.cs`) is being fixed by an
+  active agent. Sony plugin is downloaded at
+  `D:/srd-install/downloads/srdisplay-unity-plugin_v2.6.0.02120.unitypackage`
+  and a separate agent is pre-verifying it imports cleanly.
+- **CI baseline:** master has been red for many pushes; the failures are
+  pre-existing (TrendRecorder.test.tsx tsc errors, perf.spec.ts software-GL on
+  the CI runner, 3 server tests, the compiled-twin workflow's missing-golden
+  config, Docker boot). Being fixed by a separate agent.
+- **Remaining C++ sub-items:** as listed above under Lane B-3 — in progress.
+- **LOD1 detailing (Lane B-2):** in progress (the optional detailing pass;
+  STATION_B_TODO.md records the LOD1 asset at 178 KiB against the 300 KiB
+  budget — verify against current code).
+
+---
+
 ## Station B (friend, no SRD hardware) — the lanes
 
-### Lane 1 — Unity compile + build gate  *(start here, ~1 day)*
+> **2026-10-14 update:** Station B stopped working. Everything below is now
+> Station A's. Lane statuses: B-1 in progress (Unity gate), B-2 in progress
+> (LOD1 detailing), B-3 done (sub-items in progress), B-4 done.
+
+### Lane 1 — Unity compile + build gate  *(IN PROGRESS — Station A, ~1 day original estimate)*
 The C# in `unity-srd-viewer/Assets/Scripts/OrbitDeck/` has **not been
 compile-verified** (Station A's Unity 6000.6.5f1 install is incomplete —
 missing `UnityPackageManager.exe`). You own the proof:
@@ -35,7 +76,8 @@ missing `UnityPackageManager.exe`). You own the proof:
 6. Commit any fixes you make. The viewer will actually run on the display at
    Station A next.
 
-### Lane 2 — Blender / satellite model  *(the documented model gap)*
+### Lane 2 — Blender / satellite model  *(IN PROGRESS — Station A; optional
+detailing pass open, verify asset state against current code)*
 The 3D README documents the one real model defect: **no LOD1**. The node-based
 LOD1 exporter (`unity-srd-viewer` doesn't touch this — it's the web pipeline:
 `src/web/scripts/export-satellite-lod1-glb.mjs`) **provably cannot** decimate
@@ -55,8 +97,12 @@ asset was originally 552 KB before detailing passes).
 4. Gating: `src/web` full vitest (the glTF pipeline tests), the CI asset-budget
    gate, and the W104 node contract.
 
-### Lane 3 — C++ twin parity + fidelity  *(needs a C++ toolchain: MSVC or
-g++ + CMake; Station A has none)*
+### Lane 3 — C++ twin parity + fidelity  *(DONE — all 5 fidelity items merged to master and
+verified with a real compiler (clang 22.1.5); `verify_twin` 40/40, G6
+red-by-design. Open sub-items, in progress: non-vacuous wheel torque ODE,
+`I = T/Kt` motor current, full nonlinear thermal model, honest G6
+re-baseline. Originally needed a C++ toolchain: MSVC or g++ + CMake; Station
+A has none)*
 `src/models/twin/` is the compiled fallback twin. Two things are stuck on a
 missing toolchain:
 
@@ -74,8 +120,9 @@ missing toolchain:
    Keep the TS engine the authority — you're bringing the C++ fallback up to
    it, not the other way around.
 
-### Lane 4 — Web: the space-weather staleness defect  *(biggest open web bug
-from this session's audit)*
+### Lane 4 — Web: the space-weather staleness defect  *(DONE — all four defects closed on
+master; `*.lane4.test.ts`/`.test.tsx` pass 22/22. Originally the biggest open
+web bug from this session's audit)*
 The reviewers confirmed, end-to-end, that a dead NOAA feed keeps the UI
 believing it's live:
 
@@ -100,9 +147,10 @@ server file (see split rules below).
 
 ---
 
-## Station A (the display box) — the lanes
+## Station A (the display box) — the lanes (now the only station)
 
-### Lane 1 — Repair Unity, first live render on the display
+### Lane 1 — Repair Unity, first live render on the display  *(IN PROGRESS — runtime C#
+compiles 0 errors; 4 of 5 assemblies build; GLB importer fix in progress)*
 1. **Reinstall Unity 6000.6.5f1** (or any complete 6000.x) — current install is
    missing `Data/Resources/PackageManager/Server/UnityPackageManager.exe`
    ("corrupt install or antivirus action" per Unity's own error; check the AV
@@ -129,6 +177,11 @@ source of truth — Unity never runs physics.
 ---
 
 ## Split rules
+
+> **2026-10-14 update:** with Station B stopped, these rules only still bind
+> Station A's own branches. The Station B lane names are listed for
+> reference — that work (where still open) now lands under Station A's
+> control.
 
 1. **Lane = branch.** Station B: `lane/unity`, `lane/blender-lod1`,
    `lane/cpp-twin`, `lane/web-spaceweather` (one PR each). Station A:

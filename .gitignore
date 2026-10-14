@@ -87,3 +87,9 @@ __pycache__/
 # W67: agent/test scratch dirs (never tracked — W66 commit accidentally added them)
 .tmp-*/
 .tmp-findings.md
+
+# W-srd: Unity scratch copies (dot-free paths required by Unity; see .tmp-* above)
+tmp-unity/
+tmp-srdplugin/
+tmp-glbfinal/
+tmp-lod1/

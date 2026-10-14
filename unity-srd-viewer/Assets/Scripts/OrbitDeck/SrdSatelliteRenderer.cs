@@ -20,7 +20,6 @@
 // "prepared.rw1Mesh &&" guards.
 
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace OrbitDeck.SrdViewer
@@ -42,103 +41,115 @@ namespace OrbitDeck.SrdViewer
         public float worldUnitsPerMeter = 0.5f;
 
         [Header("Fault visualization")]
-        [Tooltip("Tint components by ComponentStatus (green/amber/red/white). " +
-                 "Same rule the web fault shader applies, but driven by the " +
-                 "telemetry `status` field so the display agrees with the web console.")]
-        public bool tintByStatus = true;
-        public float emissiveBoost = 1.5f; // extra emissive on faulted components
+        [Tooltip("Fault/lock indicators matching the web console's DEFAULT 3D screen: " +
+                 "RW-2 critical (red pulse) / warning (amber) / idle (slate), RW-4 " +
+                 "spare-active (green), star-trackers locked (sky-blue) / lock-loss " +
+                 "(red pulse), carrier LED locked (green) / unlock (red blink), and the " +
+                 "S-Band dish Lissajous sway. These nodes keep their authored colors " +
+                 "when none of these conditions is active — exactly like the web path.")]
+        public bool faultIndicators = true;
+        [Tooltip("FLIR false-color THERMAL mode (the web's `isThermal`): paint the bus " +
+                 "and radiator with the 6-stop FLIR ramp from the live thermal-node " +
+                 "temperatures. Mutually exclusive with the authored-look; this is a " +
+                 "distinct view of the same twin, not a different twin.")]
+        public bool thermalMode = false;
 
-        // W104 node -> the state field that drives its fault state.
-        private class NodeBinding
-        {
-            public Transform transform;
-            public Renderer[] renderers;
-            public string label;             // which state field drives it
-            public Action<RdwState, NodeBinding> apply;
-            public Color baseColor = Color.white;
-            public MaterialPropertyBlock block = new MaterialPropertyBlock();
-        }
-
-        private readonly Dictionary<string, NodeBinding> _nodes = new Dictionary<string, NodeBinding>();
+        // Only the carrier-LED needs its renderer list kept (the other faulted
+        // nodes are retinted in place via their own Renderer, and the rest keep
+        // their authored materials). Everything else is a direct Transform ref.
         private Transform _bus;
+        private Transform _radiator;
         private Transform _rw1, _rw2, _rw3, _rw4;
         private Transform _st1, _st2;
         private Transform _solarPort, _solarStarboard;
-        private Transform _ledBeacon;
-        private NodeBinding _ledBinding;
+        private Transform _dish;
+        private Renderer[] _ledRenderers;
 
-        private float _wheelSpinAccum = 0f; // shared; each wheel keeps its own below
         private float _rw1Accum, _rw2Accum, _rw3Accum, _rw4Accum;
-        private double _ledPhaseUtcMs;      // LED blink phase accumulator (Web parity: LED_BLINK_FREQ_HZ = 1)
-        private double _rw2PulseUtcMs;      // RW-2 fault pulse (Web parity: RW2_PULSE_FREQ_HZ = 3.2)
-        private double _stPulseUtcMs;       // star-tracker lock-loss pulse (Web parity: ST1_PULSE_FREQ = 4)
-        private double _dishSwayUtcMs;      // dish sway Lissajous phase (Web parity: 0.14 Hz, x:1.618 y)
 
+        // ---- Web-parity tunables (all from tuning.ts) -------------------------
         private const float RW_ROTATION_FACTOR = 0.1f;   // tuning.ts RW_ROTATION_FACTOR
-        private const float RW2_PULSE_FREQ = 3.2f;        // tuning.ts RW2_PULSE_FREQ_HZ
-        private const float ST_PULSE_FREQ = 4.0f;         // tuning.ts ST1_PULSE_FREQ
-        private const float LED_BLINK_FREQ = 1.0f;        // tuning.ts LED_BLINK_FREQ_HZ
-        private const float DISH_SWAY_FREQ = 0.14f;       // W102a dish sway (W59: advancePulsePhase)
+        private const float EMISSIVE_HALF = 0.5f;        // tuning.ts EMISSIVE_HALF
+        private const float LED_BLINK_FREQ = 1.0f;       // tuning.ts LED_BLINK_FREQ_HZ
+        private const float LED_LOCKED_INTENSITY = 0.6f; // tuning.ts LED_LOCKED_INTENSITY
+        private const float LED_UNLOCKED_PEAK = 1f;      // tuning.ts LED_UNLOCKED_PEAK
+        private const float LED_UNLOCKED_BASE = 0.15f;   // tuning.ts LED_UNLOCKED_BASE
+        private const float RW2_PULSE_FREQ = 3.2f;       // tuning.ts RW2_PULSE_FREQ_HZ
+        private const float RW2_PULSE_BASE = 0.8f;       // tuning.ts RW2_PULSE_BASE
+        private const float RW2_PULSE_AMP = 0.4f;        // tuning.ts RW2_PULSE_AMP
+        private const float ST_PULSE_FREQ = 4.0f;        // tuning.ts ST1_PULSE_FREQ
+        private const float ST_PULSE_BASE = 0.9f;        // tuning.ts ST1_PULSE_BASE
+        private const float ST_PULSE_AMP = 0.3f;         // tuning.ts ST1_PULSE_AMP
+        private const float DISH_SWAY_FREQ = 0.14f;      // tuning.ts DISH_SWAY_FREQ_HZ
+        private const float DISH_SWAY_DEG = 3f;          // tuning.ts DISH_SWAY_DEG
+        private const float DISH_SWAY_RATIO = 1.618f;    // tuning.ts DISH_SWAY_FREQ2_RATIO
+        private const float THERMAL_FALLBACK_OBC_C = 28f;     // tuning.ts THERMAL_FALLBACK_OBC_C
+        private const float THERMAL_FALLBACK_PAYLOAD_C = 18f; // tuning.ts THERMAL_FALLBACK_PAYLOAD_C
+
+        // ---- Web fault/lock hexes (tuning.ts) -> URP _EmissionColor/_BaseColor ----
+        // (hex -> rgb/255). These are the DEFAULT-screen colors; FLIR thermal
+        // mode uses the 6-stop ramp via SrdFlirPalette.ForTemperature instead.
+        private static readonly Color ColorRw2Red   = new Color(0.937f, 0.267f, 0.267f); // 0xef4444
+        private static readonly Color ColorRedDeep  = new Color(0.863f, 0.149f, 0.149f); // 0xdc2626
+        private static readonly Color ColorRw2Amber = new Color(0.961f, 0.620f, 0.043f); // 0xf59e0b
+        private static readonly Color ColorAmber900 = new Color(0.851f, 0.467f, 0.024f); // 0xd97706
+        private static readonly Color ColorRw2Slate = new Color(0.580f, 0.639f, 0.722f); // 0x94a3b8
+        private static readonly Color ColorGreenAct = new Color(0.063f, 0.725f, 0.506f); // 0x10b981
+        private static readonly Color ColorIndigo   = new Color(0.020f, 0.588f, 0.412f); // 0x059669
+        private static readonly Color ColorHousing  = new Color(0.278f, 0.333f, 0.412f); // 0x475569
+        private static readonly Color ColorSkyBlue  = new Color(0.220f, 0.741f, 0.973f); // 0x38bdf8
+        private static readonly Color ColorRedCrit  = new Color(0.937f, 0.267f, 0.267f); // 0xef4444
+        private static readonly Color ColorLedGreen = new Color(0.133f, 0.773f, 0.369f); // 0x22c55e
+        private static readonly Color ColorBlack    = new Color(0f, 0f, 0f);             // 0x000000
 
         private double _lastApplyUtcMs;
 
         private void Awake()
         {
             if (satelliteRoot == null) satelliteRoot = transform;
+            ResetBindings();
             BindNodes();
         }
 
         private void BindNodes()
         {
-            // Collect every descendant with a W104 name and index it (case
-            // insensitive, matching the web pipeline's /NAME/i regexes).
+            // Bind every W104 node we render by name (case-insensitive, matching
+            // the web pipeline's /NAME/i regexes). First match wins per name —
+            // the GLB may carry sub-parts (RW_1_FIN, SOLAR_ARRAY_PORT_PANEL_*)
+            // that share a prefix, so we require exact match for the rotors,
+            // trackers, dish and LED, and prefix match for the solar-array roots
+            // only (their first child is the wing hinge we rotate).
             foreach (var t in satelliteRoot.GetComponentsInChildren<Transform>(true))
             {
                 if (string.IsNullOrEmpty(t.name)) continue;
-                if (_nodes.ContainsKey(t.name.ToLowerInvariant())) continue;
-                var b = new NodeBinding
+                switch (t.name)
                 {
-                    transform = t,
-                    label = t.name.ToLowerInvariant(),
-                    renderers = t.GetComponentsInChildren<Renderer>(true),
-                    baseColor = SampleBaseColor(t)
-                };
-                _nodes[t.name.ToLowerInvariant()] = b;
-                if (t.name == "BUS") _bus = t;
-                else if (t.name == "RW_1") _rw1 = t;
-                else if (t.name == "RW_2") _rw2 = t;
-                else if (t.name == "RW_3") _rw3 = t;
-                else if (t.name == "RW_4") _rw4 = t;
-                else if (t.name == "ST_1") _st1 = t;
-                else if (t.name == "ST_2") _st2 = t;
-                else if (t.name.StartsWith("SOLAR_ARRAY_PORT")) _solarPort = t;
-                else if (t.name.StartsWith("SOLAR_ARRAY_STARBOARD")) _solarStarboard = t;
-                else if (t.name == "LED_BEACON") _ledBeacon = t;
+                    case "BUS": if (_bus == null) _bus = t; break;
+                    case "RADIATOR": if (_radiator == null) _radiator = t; break;
+                    case "RW_1": if (_rw1 == null) _rw1 = t; break;
+                    case "RW_2": if (_rw2 == null) _rw2 = t; break;
+                    case "RW_3": if (_rw3 == null) _rw3 = t; break;
+                    case "RW_4": if (_rw4 == null) _rw4 = t; break;
+                    case "ST_1_LENS": if (_st1 == null) _st1 = t; break;
+                    case "ST_2_LENS": if (_st2 == null) _st2 = t; break;
+                    case "DISH": if (_dish == null) _dish = t; break;
+                    case "LED_BEACON":
+                        if (_ledRenderers == null)
+                            _ledRenderers = t.GetComponentsInChildren<Renderer>(true);
+                        break;
+                    default:
+                        if (t.name.StartsWith("SOLAR_ARRAY_PORT") && _solarPort == null) _solarPort = t;
+                        else if (t.name.StartsWith("SOLAR_ARRAY_STARBOARD") && _solarStarboard == null) _solarStarboard = t;
+                        break;
+                }
             }
-            if (_ledBeacon != null) _ledBinding = _nodes[_ledBeacon.name.ToLowerInvariant()];
-        }
-
-        // Sample the material's base color so status-tinting restores to the
-        // author's look, not white (the web path re-skins by material name;
-        // here we preserve whatever the author baked).
-        private static Color SampleBaseColor(Transform t)
-        {
-            var r = t.GetComponentInChildren<Renderer>(true);
-            if (r != null && r.sharedMaterial != null)
-            {
-                if (r.sharedMaterial.HasProperty("_BaseColor"))
-                    return r.sharedMaterial.GetColor("_BaseColor");
-                if (r.sharedMaterial.HasProperty("_Color"))
-                    return r.sharedMaterial.GetColor("_Color");
-            }
-            return Color.white;
         }
 
         private void ApplyState(RdwState s)
         {
             if (s == null) return;
             double nowUtc = UtcNowMs();
-            float dt = _lastApplyUtcMs == 0 ? 0.02f : (float)(nowUtc - _lastApplyUtcMs) / 1000.0;
+            float dt = _lastApplyUtcMs == 0 ? 0.02f : (float)((nowUtc - _lastApplyUtcMs) / 1000.0);
             if (dt < 0) dt = 0; if (dt > 0.5f) dt = 0.5f; // clamp hitches (Web parity: dt clamp)
             _lastApplyUtcMs = nowUtc;
 
@@ -159,23 +170,20 @@ namespace OrbitDeck.SrdViewer
             SpinWheel(_rw3, s, 3, ref _rw3Accum, dt);
             SpinWheel(_rw4, s, 4, ref _rw4Accum, dt);
 
-            // ---- thermal tint: every component with a status field ----
-            if (tintByStatus)
+            // ---- fault / lock indicators (web DEFAULT-screen parity) -----------
+            if (faultIndicators)
             {
-                TintFromState(s);
+                ApplyFault(s);
+            }
+
+            // ---- FLIR false-color thermal mode (web `isThermal` parity) --------
+            if (thermalMode)
+            {
+                ApplyThermal(s);
             }
 
             // ---- solar wings: yaw to the sun (Web: solarArrayYawRad) ----
             ApplySolarWings(s);
-
-            // ---- LED beacon blink (Web: LED_BLINK_FREQ_HZ pulse) ----
-            _ledPhaseUtcMs = AdvancePulsePhase(_ledPhaseUtcMs, nowUtc, LED_BLINK_FREQ, 0.0);
-            if (_ledBinding != null)
-            {
-                float blink = PulseIntensity((float)(_ledPhaseUtcMs / (Math.PI * 2)), 0.9f, 0.1f);
-                _ledBinding.block.SetFloat("_EmissionIntensity", blink);
-                foreach (var r in _ledBinding.renderers) r.SetPropertyBlock(_ledBinding.block);
-            }
         }
 
         // Wheel spin — exact Web parity: delta = (rpm/60) * 2π * dt * factor,
@@ -186,107 +194,304 @@ namespace OrbitDeck.SrdViewer
             if (rot == null) return;
             var w = s.Wheel(id);
             if (w == null) return;
-            if (float.IsNaN(w.speedRpm)) return; // Web parity: non-finite RPM -> wheel does not turn
+            // Web parity: isFiniteNumber rejects ±Inf too, not just NaN. A ±Inf
+            // rpm would push `accum` to ±Inf and make the wrap loop below run
+            // forever (an infinite spin = a hard freeze of the render thread).
+            if (float.IsNaN(w.speedRpm) || float.IsInfinity(w.speedRpm)) return; // wheel does not turn
             float delta = (w.speedRpm / 60f) * (2f * Mathf.PI) * dt * RW_ROTATION_FACTOR;
             accum += delta;
-            // wrap into [-π, π] (Web: wrapAngle; NaN -> 0)
-            if (float.IsNaN(accum)) { accum = 0f; }
+            // wrap into [-π, π] (Web: wrapAngle; non-finite -> 0). The guard above
+            // means accum can only be non-finite if `dt` is, which it can't be
+            // (clamped to [0, 0.5]) — but keep the defensive reset.
+            if (float.IsNaN(accum) || float.IsInfinity(accum)) { accum = 0f; }
             else { while (accum > Mathf.PI) accum -= 2f * Mathf.PI; while (accum < -Mathf.PI) accum += 2f * Mathf.PI; }
             rot.localRotation = Quaternion.Euler(0f, accum, 0f);
         }
 
-        // ---- status tinting (Web fault-shader parity, status-driven) ----------
-
-        private void TintFromState(RdwState s)
+        // ---- Fault / lock indicators (Web DEFAULT-screen parity) --------------
+        // Port of SatelliteModelGLTF.tsx sections 5-9. IMPORTANT: the web's
+        // default 3D view tints by per-NODE hexes with specific emissive + pulse
+        // behavior — it is NOT a status->ramp (that getThermalColorFromString
+        // ramp is only used in a UI/thermal context, not the satellite model).
+        // Only RW-2, RW-4, ST-1, ST-2, the S-Band dish, and the carrier LED are
+        // retinted here; every other node (BUS, RADIATOR, RW-1, RW-3, thrusters,
+        // solar wings) KEEPS its authored material color in this mode, exactly
+        // like the web path. When none of these conditions is active a node keeps
+        // its authored color — no per-frame write, no drift.
+        private void ApplyFault(RdwState s)
         {
-            // Reaction wheels: by id.
-            Tint(_nodes, "rw_1", s, b => { var w = s.Wheel(1); return w == null ? "nominal" : w.status; });
-            Tint(_nodes, "rw_2", s, b => { var w = s.Wheel(2); return w == null ? "nominal" : w.status; });
-            Tint(_nodes, "rw_3", s, b => { var w = s.Wheel(3); return w == null ? "nominal" : w.status; });
-            Tint(_nodes, "rw_4", s, b => { var w = s.Wheel(4); return w == null ? "nominal" : w.status; });
-            // Star trackers.
-            Tint(_nodes, "st_1", s, b => { var t = s.Tracker(1); return t == null ? "nominal" : t.status; });
-            Tint(_nodes, "st_2", s, b => { var t = s.Tracker(2); return t == null ? "nominal" : t.status; });
-            // Propulsion / EPS / thermal / bus / radiators — the thermal nodes
-            // drive the radiator and bus panels via their status.
-            if (s.propulsion != null)
+            double nowUtc = UtcNowMs();
+            double tSec = nowUtc / 1000.0;
+
+            // 5. RW-2 Bearing Anomaly (SatelliteModelGLTF.tsx:439-471). The web
+            //    picks the OBC-ambient fallback ONLY for a non-finite RW-2 temp
+            //    (thermal branch); here, in the default (non-thermal) branch, a
+            //    non-finite temp simply falls through to the status-based colors.
+            var rw2 = s.Wheel(2);
+            if (rw2 != null && _rw2 != null)
             {
-                Tint(_nodes, "thruster_1", s, b => s.propulsion.status);
-                Tint(_nodes, "thruster_2", s, b => s.propulsion.status);
-                Tint(_nodes, "thruster_3", s, b => s.propulsion.status);
-                Tint(_nodes, "thruster_4", s, b => s.propulsion.status);
-            }
-            if (s.battery != null)
-            {
-                Tint(_nodes, "bus", s, b => s.battery.status);
-            }
-            if (s.thermalNodes != null)
-            {
-                foreach (var node in s.thermalNodes)
+                if (rw2.status == "critical")
                 {
-                    if (node == null || string.IsNullOrEmpty(node.id)) continue;
-                    // Map the thermal node id to a W104 name (RADIATOR, RADIATOR_LOUVER_*, etc.).
-                    Tint(_nodes, node.id.ToLowerInvariant(), s, b => node.status);
+                    double p = PulsePhase(tSec, RW2_PULSE_FREQ, 2.0 * Math.PI);
+                    double inten = PulseIntensity(p, RW2_PULSE_BASE, RW2_PULSE_AMP);
+                    WriteColor(_rw2, ColorRw2Red, ColorRedDeep, (float)inten);
+                }
+                else if (rw2.status == "warning")
+                {
+                    WriteColor(_rw2, ColorRw2Amber, ColorAmber900, EMISSIVE_HALF);
+                }
+                else
+                {
+                    WriteColor(_rw2, ColorRw2Slate, ColorBlack, 0f);
                 }
             }
-            // Solar wings — by the solarArrays status (port/starboard).
-            if (s.solarArrays != null)
+
+            // 6. RW-4 Spare Active Indicator (SatelliteModelGLTF.tsx:473-485).
+            var rw4 = s.Wheel(4);
+            if (rw4 != null && _rw4 != null)
             {
-                foreach (var a in s.solarArrays)
+                if (rw4.isActive)
+                    WriteColor(_rw4, ColorGreenAct, ColorIndigo, 0.6f);
+                else
+                    WriteColor(_rw4, ColorHousing, ColorBlack, 0f);
+            }
+
+            // 7. Star Tracker 1 & 2 Lock Loss (SatelliteModelGLTF.tsx:487-515).
+            //    Each tracker owns its OWN phase (AUDIT FIX in the web: ST-2
+            //    advancing ST-1's phase left an unlocked ST-2 with a locked ST-1
+            //    frozen). We keep separate phases per tracker to mirror that.
+            var st1 = s.Tracker(1);
+            if (st1 != null && _st1 != null)
+            {
+                if (!st1.locked)
                 {
-                    if (a == null) continue;
-                    // solarArrays has no `status` field in the wire model (it's
-                    // derived); use temperatureC against a nominal band as the
-                    // Web computePanelEmissive does. Keep it simple: > 80 C -> warning.
-                    Tint(_nodes, a.panel == "Port" ? "solar_array_port" : "solar_array_starboard",
-                         s, b => a.temperatureC > 80f ? "warning" : "nominal");
+                    double p = PulsePhase(tSec, ST_PULSE_FREQ, 2.0 * Math.PI);
+                    double inten = PulseIntensity(p, ST_PULSE_BASE, ST_PULSE_AMP);
+                    WriteColor(_st1, ColorBlack, ColorRedCrit, (float)inten); // base keeps authored
+                }
+                else
+                {
+                    WriteColor(_st1, ColorBlack, ColorSkyBlue, 0.3f);
+                }
+            }
+            var st2 = s.Tracker(2);
+            if (st2 != null && _st2 != null)
+            {
+                if (!st2.locked)
+                {
+                    double p = PulsePhase(tSec, ST_PULSE_FREQ, 2.0 * Math.PI);
+                    double inten = PulseIntensity(p, ST_PULSE_BASE, ST_PULSE_AMP);
+                    WriteColor(_st2, ColorBlack, ColorRedCrit, (float)inten);
+                }
+                else
+                {
+                    WriteColor(_st2, ColorBlack, ColorSkyBlue, 0.3f);
+                }
+            }
+
+            // 8. S-Band Dish Lissajous Sway, W102a (SatelliteModelGLTF.tsx:517-543).
+            //    Runs ONLY while the carrier is locked. The phase is deliberately
+            //    NOT wrapAngle-wrapped: the y-term uses sin(phase * 1.618) with an
+            //    IRRATIONAL ratio, so wrapping phase by 2π would shift the y-sway
+            //    every ~3.6 s. At 0.14 Hz the phase grows ~0.88 rad/s — far below
+            //    the magnitude where Math.Sin loses perceptible precision for a 3°
+            //    sway — so unbounded growth is benign (exactly the web's stance).
+            if (_dish != null && s.rf != null && s.rf.carrierLock)
+            {
+                double p = PulsePhase(tSec, DISH_SWAY_FREQ, 2.0 * Math.PI);
+                float sway = DISH_SWAY_DEG * Mathf.Deg2Rad;
+                float rx = (float)(Math.Sin(p) * sway);
+                float ry = (float)(Math.Sin(p * DISH_SWAY_RATIO) * sway);
+                _dish.localRotation = Quaternion.Euler(rx, ry, 0f);
+            }
+
+            // 9. Carrier Lock LED Beacon (SatelliteModelGLTF.tsx:545-557).
+            //    carrierLock===false -> red 0xef4444 square-wave blink (sin>0 ? peak : base)
+            //    carrierLock===true  -> steady green 0x22c55e @ LED_LOCKED_INTENSITY
+            if (_ledRenderers != null && _ledRenderers.Length > 0 && s.rf != null)
+            {
+                if (!s.rf.carrierLock)
+                {
+                    // Web blink selector: blinkIntensity(phase, peak, base) = sin>0 ? peak : base.
+                    // (The web advances phase from π via advancePulsePhase; a π offset of a
+                    //  1 Hz square wave just swaps which half-cycle starts bright — visually a
+                    //  1 Hz blink either way. We use the wall clock directly.)
+                    double p = PulsePhase(tSec, LED_BLINK_FREQ, 2.0 * Math.PI);
+                    float blink = (float)(Math.Sin(p) > 0.0 ? LED_UNLOCKED_PEAK : LED_UNLOCKED_BASE);
+                    WriteColor(_ledRenderers, ColorRedCrit, ColorRedCrit, blink);
+                }
+                else
+                {
+                    WriteColor(_ledRenderers, ColorLedGreen, ColorLedGreen, LED_LOCKED_INTENSITY);
                 }
             }
         }
 
-        private static void Tint(Dictionary<string, NodeBinding> nodes, string name, RdwState s,
-                                  Func<NodeBinding, string> statusOf)
+        // ---- FLIR false-color thermal mode (Web `isThermal` parity) -----------
+        // Port of SatelliteModelGLTF.tsx:559-606. Paints the bus and radiator
+        // (and RW-2) with the 6-stop FLIR ramp driven by LIVE thermal-node
+        // temperatures — this is the `ForTemperature` ramp, not a status color.
+        //   bus       <- OBC temp (fallback THERMAL_FALLBACK_OBC_C)
+        //   radiator  <- PAYLOAD temp (fallback THERMAL_FALLBACK_PAYLOAD_C)
+        //   radiator  <- BAT temp   (override if node present & finite)
+        //   bus       <- PROPULSION temp (override if node present & finite)
+        //   RW-2      <- own temp, or RW_BOX temp, or OBC-ambient fallback
+        // Node ids MUST match the engine roster ('BAT', not 'BATTERY'). A NaN
+        // reading is dropped (the ramp does NOT fold NaN — it would paint white-
+        // hot), matching the web's thermalNodeTempOrNull.
+        private void ApplyThermal(RdwState s)
         {
-            if (!nodes.TryGetValue(name, out var b)) return;
-            string status = statusOf(b);
-            Color c = SrdFlirPalette.ForStatus(status);
-            b.block.SetColor("_BaseColor", status == "nominal" ? b.baseColor : c);
-            b.block.SetFloat("_EmissionIntensity", status == "nominal" ? 0f : emissiveBoost);
-            foreach (var r in b.renderers) r.SetPropertyBlock(b.block);
+            float obcTemp = ThermalTempC(s, "OBC", THERMAL_FALLBACK_OBC_C);
+            float radTemp = ThermalTempC(s, "PAYLOAD", THERMAL_FALLBACK_PAYLOAD_C);
+            if (_bus != null)
+            {
+                Color c = SrdFlirPalette.ForTemperature(obcTemp);
+                WriteColor(_bus, c, c, 0.45f);
+            }
+            if (_radiator != null)
+            {
+                Color c = SrdFlirPalette.ForTemperature(radTemp);
+                WriteColor(_radiator, c, c, 0.45f);
+            }
+            // BAT drives the radiator (thermally coupled plates); PROPULSION
+            // tints the bus (tank inside the bus volume) — same coupling the web
+            // applies, both as OVERRIDES on top of the PAYLOAD/OBC base above.
+            float bat = ThermalTempOrNull(s, "BAT");
+            if (_radiator != null && bat != float.NaN)
+            {
+                Color c = SrdFlirPalette.ForTemperature(bat);
+                WriteColor(_radiator, c, c, 0.45f);
+            }
+            float prop = ThermalTempOrNull(s, "PROPULSION");
+            if (_bus != null && prop != float.NaN)
+            {
+                Color c = SrdFlirPalette.ForTemperature(prop);
+                WriteColor(_bus, c, c, 0.45f);
+            }
+            // RW-2: own temp if finite, else RW_BOX if present, else OBC ambient
+            // (SatelliteModelGLTF.tsx:452, 599-605 — a non-finite temp must not
+            // paint the wheel through the ramp).
+            var rw2 = s.Wheel(2);
+            float rw2Temp;
+            if (rw2 != null && rw2.temperatureC != float.NaN && !float.IsInfinity(rw2.temperatureC))
+                rw2Temp = rw2.temperatureC;
+            else
+            {
+                float rwBox = ThermalTempOrNull(s, "RW_BOX");
+                rw2Temp = rwBox != float.NaN ? rwBox : THERMAL_FALLBACK_OBC_C;
+            }
+            if (_rw2 != null)
+            {
+                Color c = SrdFlirPalette.ForTemperature(rw2Temp);
+                WriteColor(_rw2, c, c, 0.45f);
+            }
         }
 
-        // Solar wing yaw — Web parity: yaw = π - sunAngleDeg (in radians).
+        // Solar wing yaw — Web parity (SatelliteModelGLTF.tsx:417-426):
+        //   const sa0 = s.solarArrays[0];
+        //   const wingYaw = solarArrayYawRad(sa0?.sunAngleDeg);   // π - θ
+        //   if (wingYaw !== null) { solarPort.y = wingYaw; solarStarboard.y = wingYaw; }
+        // BOTH wings are driven from the PORT wing (solarArrays[0]) and get the
+        // IDENTICAL yaw — the wings are rigidly yoked, so a per-wing source or a
+        // mirrored starboard angle is WRONG. A non-finite (or absent) sun angle
+        // leaves the wings where they are instead of snapping them.
         private void ApplySolarWings(RdwState s)
         {
-            if (s == null || s.solarArrays == null) return;
-            foreach (var a in s.solarArrays)
+            if (s == null || s.solarArrays == null || s.solarArrays.Length == 0) return;
+            var a0 = s.solarArrays[0];
+            if (a0 == null) return;
+            // Web parity: non-finite sun angle (NaN/±Inf) -> leave wings alone.
+            if (float.IsNaN(a0.sunAngleDeg) || float.IsInfinity(a0.sunAngleDeg)) return;
+            float yaw = (float)(Math.PI - (a0.sunAngleDeg * Math.PI) / 180.0);
+            if (_solarPort != null) _solarPort.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            if (_solarStarboard != null) _solarStarboard.localRotation = Quaternion.Euler(0f, yaw, 0f);
+        }
+
+        // ---- URP material write helpers ---------------------------------------
+        // URP Lit emission is _EmissionColor (RGBA, alpha = intensity) — there is
+        // NO _EmissionIntensity property (the old float write was a silent no-op,
+        // reviewer F9). We set _BaseColor to the albedo and _EmissionColor to the
+        // emissive color with its intensity in the alpha channel.
+        private static void WriteColor(Transform t, Color baseColor, Color emissive, float intensity)
+        {
+            if (t == null) return;
+            // The web tints a node via a SHARED material, so EVERY mesh under the
+            // node colors at once (BUS is a dozen MLI meshes, RADIATOR a set of
+            // panels). Unity property-blocks are per-renderer, so we must write to
+            // every child renderer — GetComponentInChildren (first only) would
+            // leave the rest un-tinted.
+            WriteColor(t.GetComponentsInChildren<Renderer>(true), baseColor, emissive, intensity);
+        }
+
+        private static void WriteColor(Renderer[] renderers, Color baseColor, Color emissive, float intensity)
+        {
+            if (renderers == null) return;
+            // A fresh block per renderer is required: SetPropertyBlock reads from
+            // the SAME block each iteration, so reusing one would copy renderer 0's
+            // un-overridden props onto every other renderer.
+            foreach (var r in renderers)
             {
-                if (a == null) continue;
-                Transform wing = a.panel == "Port" ? _solarPort : _solarStarboard;
-                if (wing == null) continue;
-                if (float.IsNaN(a.sunAngleDeg)) continue; // Web parity: non-finite -> leave wing
-                float yaw = (float)(Math.PI - (a.sunAngleDeg * Math.PI) / 180.0);
-                wing.localRotation = Quaternion.Euler(0f, yaw, 0f);
+                if (r == null) continue;
+                var block = new MaterialPropertyBlock();
+                r.GetPropertyBlock(block);
+                block.SetColor("_BaseColor", baseColor);
+                block.SetColor("_EmissionColor", new Color(emissive.r, emissive.g, emissive.b, intensity));
+                r.SetPropertyBlock(block);
             }
         }
 
         // ---- Web-parity small helpers -----------------------------------------
 
-        private static float SafeDegToRad(float deg) => float.IsNaN(deg) ? 0f : deg * Mathf.Deg2Rad;
+        // Pulse phase from the wall clock. The web advances phase += dt*freq*scale
+        // per frame (advancePulsePhase); integrating dt to the current wall clock
+        // is equivalent for a constant-frequency pulse, and avoids a per-frame
+        // accumulator (which was the source of the unused-field dead code).
+        // Wrapped to [0, 2π) to bound float growth over long display sessions.
+        private static double PulsePhase(double tSec, double freqHz, double radianScale)
+            => (tSec * freqHz * radianScale) % (2.0 * Math.PI);
 
-        // Web parity: advancePulsePhase (advance only when finite, wrap to 2π).
-        private static double AdvancePulsePhase(double phase, double nowUtcMs, float freqHz, float phase0)
+        // pulseIntensity(phase, baseLevel, amp) = baseLevel + sin(phase) * amp
+        // (satelliteModelMath.ts:263). A poisoned phase yields baseLevel.
+        private static double PulseIntensity(double phase, double baseLevel, double amp)
+            => baseLevel + Math.Sin(phase) * amp;
+
+        // thermalNodeTempC: look up a thermal node's temp, falling back when the
+        // node is absent OR its reading is non-finite (the `||` bug the web fixed
+        // — 0 °C is a real reading, not "missing").
+        private static float ThermalTempC(RdwState s, string id, float fallback)
         {
-            // phase advances by freqHz * 2π per second of wall-clock; we use the
-            // display's wall clock (the Web twin uses delta-seconds; here the
-            // display clock IS the wall clock, which is fine for a pulse).
-            double t = nowUtcMs / 1000.0;
-            return (t * freqHz * 2.0 * Math.PI + phase0) % (2.0 * Math.PI);
+            if (s.thermalNodes == null) return fallback;
+            for (int i = 0; i < s.thermalNodes.Length; i++)
+            {
+                var n = s.thermalNodes[i];
+                if (n != null && n.id == id)
+                    return (n.temperatureC != float.NaN && !float.IsInfinity(n.temperatureC))
+                        ? n.temperatureC : fallback;
+            }
+            return fallback;
         }
 
-        // Web parity: pulseIntensity(phase, base, amp) = base + amp * (0.5 + 0.5 sin(phase))
-        private static float PulseIntensity(float phase, float base, float amp)
-            => base + amp * (0.5f + 0.5f * Mathf.Sin(phase));
+        // thermalNodeTempOrNull: the node's temp, or NaN when the node is absent or
+        // non-finite (NaN here means "skip this override").
+        private static float ThermalTempOrNull(RdwState s, string id)
+        {
+            if (s.thermalNodes == null) return float.NaN;
+            for (int i = 0; i < s.thermalNodes.Length; i++)
+            {
+                var n = s.thermalNodes[i];
+                if (n != null && n.id == id)
+                    return (n.temperatureC != float.NaN && !float.IsInfinity(n.temperatureC))
+                        ? n.temperatureC : float.NaN;
+            }
+            return float.NaN;
+        }
+
+        // Safe float->rad with ±Inf/NaN -> 0 (level). The web's safeAttitudeRad
+        // maps non-finite angles to 0 so a dead attitude reading levels the bus
+        // instead of producing a NaN Quaternion that would vanish the whole
+        // satellite subtree.
+        private static float SafeDegToRad(float deg) =>
+            (float.IsNaN(deg) || float.IsInfinity(deg)) ? 0f : deg * Mathf.Deg2Rad;
 
         private static double UtcNowMs()
             => (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
@@ -303,8 +508,22 @@ namespace OrbitDeck.SrdViewer
         private void OnValidate()
         {
             if (satelliteRoot == null && transform != null) satelliteRoot = transform;
-            _nodes.Clear();
+            ResetBindings();
             if (satelliteRoot != null) BindNodes();
+        }
+
+        // Null every bound node so BindNodes re-resolves them. Required because
+        // BindNodes uses first-match-wins guards (if (x == null)) — without a
+        // reset, a ref bound in Awake would survive a satelliteRoot change and
+        // point at a stale (possibly destroyed) transform.
+        private void ResetBindings()
+        {
+            _bus = null; _radiator = null;
+            _rw1 = null; _rw2 = null; _rw3 = null; _rw4 = null;
+            _st1 = null; _st2 = null;
+            _solarPort = null; _solarStarboard = null;
+            _dish = null;
+            _ledRenderers = null;
         }
     }
 }

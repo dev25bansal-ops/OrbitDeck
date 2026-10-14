@@ -1,0 +1,316 @@
+# ============================================================================
+# SRD protocol + mock host — the executable protocol gate for the Sony SRD viewer
+# ============================================================================
+#
+# WHY THIS JOB EXISTS
+# -------------------
+# The Unity viewer (unity-srd-viewer/) is a DISPLAY CLIENT that speaks raw
+# socket.io v4 / Engine.IO v4 over a bare WebSocket — Unity's built-in WebSocket,
+# NO socket.io-client in the viewer. The protocol layer is the contract that the
+# two Node tools below codify and continuously verify:
+#
+#   * tools/srd-protocol-check/harness.mjs — boots a throwaway OrbitDeck server
+#     on port 4011, mints instructor+trainee tokens, creates a room, runs a real
+#     socket.io-client host emitting at 10 Hz, and runs raw-ws clients that
+#     replicate the Unity C# frame-for-frame in "legacy" (shipped C#) vs "fixed"
+#     (reference socket.io-client) mode. Exits 0 on pass / 1 on fail.
+#   * tools/srd-mock-host/self-test.mjs — boots a throwaway server on port 4012,
+#     runs the scripted 10 Hz mock host + a trainee client, asserts ~10 Hz over
+#     12 s, the field-name checklist vs the Unity C# data model, alarm
+#     appear+clear, and monotonic mission time. Exits 0 on pass / 1 on fail.
+#
+# Both tools SELF-MANAGE their server child (start + kill). This job only runs
+# them. Both are pure Node -> perfect CI citizens.
+#
+# WHAT IS *NOT* IN CI (and why)
+# ------------------------------
+#   * The Unity compile gate — Unity `batchmode` on a Linux GitHub runner cannot
+#     verify the Windows "Intel 64-bit" Sony Spatial Reality Display target the
+#     viewer is built for. That compile + the Sony SDK load are a MANUAL step,
+#     documented in the tools' READMEs, not here.
+#   * The Sony Spatial Reality Display SDK / plugin — it is a Windows-only
+#     binary package with no Linux runner support and no GPU on the hosted
+#     runner. This gate is the PROTOCOL LAYER ONLY.
+#   * Any GPU / real headset.
+# Keeping this job self-contained (no Unity, no Sony, no GPU) is what lets it be
+# a fast, always-green-on-merge gate on every push/PR to the SRD surface.
+#
+# THE .env DESIGN (the "CI has no .env" problem)
+# ----------------------------------------------
+# On a dev box the tools read the developer's real src/server/.env (secrets, etc).
+# On CI there is NO .env — and we must NEVER depend on (or leak) a developer's
+# real secrets. So this job writes a SYNTHETIC src/server/.env before running the
+# tools and removes it after (see the "Restore" step, which is the GitHub-Actions
+# equivalent of a `finally` — it runs even when a tool step fails).
+#
+# The synthetic .env mirrors src/server/.env.example for the full key set so
+# nothing is "required-missing". The two LOAD-BEARING values are:
+#
+#   * TOKEN_REGISTRATION_SECRET  — REQUIRED. Instructor token minting on the
+#     ENH-07 dev path fails CLOSED with 403 when this is empty (server.ts:2672-
+#     2677: `if (!TOKEN_REGISTRATION_SECRET) return 403`). The harness reads it
+#     from THIS FILE (parseDotEnv, harness.mjs:344) and sends it as the mint
+#     request's `registrationSecret` (harness.mjs:361). If the file lacks it, the
+#     client sends '' and mint 403s -> harness exits non-zero. This is the single
+#     value that makes the .env file irreplaceable (the server-side env could in
+#     theory carry it via process.env, but the CLIENT-side registrationSecret comes
+#     from the file).
+#
+#   * JWT_SECRET  — the HS256 signing key. On CI the RS256 key pair is
+#     balanced-absent (see next section), so the server runs HS256
+#     (server.ts:201) and signs/verifies with JWT_SECRET. We supply a real
+#     (non-fallback) value so tokens are deterministic and we never lean on the
+#     `dev-only-insecure-fallback` (server.ts:202).
+#
+# Every other key is empty/harmless per .env.example: PG_URL / REDIS_URL empty
+# (in-memory fallbacks; server.ts:1297 skips the Redis adapter when REDIS_URL is
+# empty), ALLOW_GUEST=false, TWIN_RUNTIME=js-fallback (not read by code today per
+# .env.example), ORBITDECK_REPO_ROOT / ORBITDECK_DATA_DIR empty (auto-detect /
+# gitignored data/).
+#
+# CONSISTENCY GUARANTEE: the file is generated FROM the same job-level `env:`
+# values the tool's spawned server inherits, so the file value and the
+# process.env value are byte-identical. This matters because the server's
+# dotenv.config() (server.ts:88) does NOT override an already-set process.env var
+# — if the file and the process env disagreed, the mint's
+# `safeSecretEqual(registrationSecret, TOKEN_REGISTRATION_SECRET)` (server.ts:2675)
+# would 403. Generating the file from the job env removes that whole class of bug.
+#
+# THE FRESH-CLONE-1 KEYS GUARD (the blocker the .env alone does NOT solve)
+# -------------------------------------------------------------------------
+# src/server/keys/jwt_public.pem is COMMITTED, but src/server/keys/jwt_private.pem
+# is GITIGNORED (.gitignore:68 `keys/`). A fresh CI checkout therefore has a
+# HALF key-pair: hasPublicFile=true, hasPrivateFile=false. server.ts:152 then runs:
+#
+#     if (hasPrivateFile !== hasPublicFile && !isTest) process.exit(1);
+#
+# and the harness FORCES NODE_ENV=development in its child (harness.mjs:345), so
+# isTest=false (logger.ts:16) and the guard fires -> process.exit(1) at import,
+# BEFORE the listener starts (the listener is server.ts:4308, gated `if (!isTest)`
+# at 4289). The harness's waitServerReady (60 s) times out and it exits 2.
+#
+# A .env value cannot fix this: the guard is filesystem-based (fs.existsSync) and
+# fires before env-key loading, and you cannot set isTest=true (that also disables
+# the listener, server.ts:4289). The fix, from the workflow side, is to make the
+# pair BALANCED-ABSENT: delete the orphan jwt_public.pem before running. Then
+# hasPrivateFile===hasPublicFile===false -> `false !== false` -> no exit, and the
+# server takes the documented "neither file present -> dev default (unchanged)"
+# path (server.ts:131) running HS256 with our synthetic JWT_SECRET. The listener
+# still starts because isTest is false. The tracked public key is restored by the
+# "Restore" step via `git checkout --`. The CI checkout is throwaway, so this is
+# safe and never committed.
+#
+# NODE VERSION
+# ------------
+# node-version: 20 — matches .github/workflows/ci.yml EXACTLY (every setup-node
+# there uses `node-version: 20`; e.g. ci.yml:33). We deliberately do NOT introduce
+# a second Node major into CI; both tools are plain modern Node ESM.
+#
+# EXPECTED RUNTIME
+# ----------------
+# Target < 5 min. Realistic breakdown on a hosted ubuntu runner:
+#   setup-node (cached)      ~10 s
+#   node --check (both tools)~2 s
+#   npm ci (server + web)     ~60-90 s
+#   prepare .env + keypair    ~2 s
+#   harness.mjs               ~80-110 s  (server start ~5-10 s + 60 s observation
+#                                         window [pingInterval 25 s + pingTimeout
+#                                         20 s + 15 s grace] + token/room setup)
+#   self-test.mjs             ~30-60 s   (12 s rate window + start/teardown)
+#   TOTAL                     ~4-4.5 min
+# ============================================================================
+
+name: SRD protocol + mock host
+
+on:
+  push:
+    # Path-gated, no branch restriction (per the gate's spec): run whenever the
+    # SRD surface or its executable specification changes. ci.yml restricts push
+    # to [master, main, develop]; this gate is deliberately broader because it is
+    # cheap and only cares about these paths.
+    paths:
+      - 'unity-srd-viewer/**'
+      - 'tools/srd-protocol-check/**'
+      - 'tools/srd-mock-host/**'
+      - 'src/server/**'
+      - 'src/web/src/types/satellite.ts'   # the data-model file the mock host's field checklist tracks
+  pull_request:
+    paths:
+      - 'unity-srd-viewer/**'
+      - 'tools/srd-protocol-check/**'
+      - 'tools/srd-mock-host/**'
+      - 'src/server/**'
+      - 'src/web/src/types/satellite.ts'
+  workflow_dispatch:   # manual
+
+# Job-level env: the SYNTHETIC, NON-SECRET CI credentials the throwaway server
+# needs. These are throwaway CI test credentials — safe to keep in the workflow,
+# never used by any real deployment, and never read from a developer's machine.
+# They are set here (not per-step) so the "Prepare .env" step can generate the
+# synthetic src/server/.env FROM these exact values, guaranteeing the file and
+# the process env agree byte-for-byte (see the .env design note above).
+env:
+  NODE_ENV: development
+  LOG_LEVEL: info
+  # HS256 signing key for the throwaway server (RS256 pair is balanced-absent on
+  # CI, so the server runs HS256 — server.ts:201). Deliberately not the
+  # dev-only-insecure-fallback (server.ts:202) so mint/verify is deterministic.
+  JWT_SECRET: "srd-ci-protocol-gate-hs256-secret-not-real-0123456789abcdef"
+  # REQUIRED for instructor mint (ENH-07 dev path) — server.ts:2672 fails closed
+  # 403 when empty. The harness sends this (read from the synthetic .env) as the
+  # mint request's registrationSecret.
+  TOKEN_REGISTRATION_SECRET: "srd-ci-protocol-gate-registration-secret"
+  ALLOW_GUEST: "false"     # the tools authenticate with tokens; never rely on guest
+  TRUST_PROXY_HOPS: "1"    # mirrors .env.example; only a warning if ORBITDECK_BEHIND_PROXY unset
+  TWIN_RUNTIME: js-fallback # not read by server code today (.env.example note); harmless
+
+jobs:
+  protocol:
+    name: SRD protocol + mock host
+    runs-on: ubuntu-latest
+    # Realistic run ~4-4.5 min; this caps the worst case (a single tool hanging to
+    # its 10-min step cap, plus install). The two tool steps each carry their own
+    # 10-min timeout below.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20 (matches ci.yml exactly)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          # Same npm cache key as ci.yml (both lockfiles) so the SRD gate and the
+          # main CI share one warm cache.
+          cache: npm
+          cache-dependency-path: |
+            src/server/package-lock.json
+            src/web/package-lock.json
+
+      # Fastest possible failure mode: a syntax error in a tool .mjs is caught in
+      # ~2 s, BEFORE the multi-minute npm ci installs and the 10-min tool timeouts.
+      # `node --check` needs no node_modules and no .env. Tolerant of the mock-host
+      # dir not yet having landed (nullglob skips a missing dir); fails only if
+      # NEITHER tool is present.
+      - name: Syntax-check the tool .mjs (node --check, before install)
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          checked=0
+          for f in tools/srd-protocol-check/*.mjs tools/srd-mock-host/*.mjs; do
+            node --check "$f"
+            echo "node --check OK: $f"
+            checked=$((checked + 1))
+          done
+          if [ "$checked" -eq 0 ]; then
+            echo "::error::no *.mjs found under tools/srd-protocol-check or tools/srd-mock-host — did the tool land?"
+            exit 1
+          fi
+          echo "syntax-checked $checked file(s)"
+
+      # The harness resolves its libraries via createRequire from the repo's own
+      # node_modules (harness.mjs:88-91):
+      #   ws             -> src/server/node_modules (transitive via socket.io; confirmed present)
+      #   socket.io-client-> src/web/node_modules  (confirmed present)
+      #   tsx (server launcher, harness.mjs:347) -> src/server/node_modules/tsx (server devDep)
+      # So BOTH trees must be installed. Both package-lock.json files exist
+      # (server 172,795 B, web 225,723 B), so `npm ci` is correct (deterministic,
+      # no resolution drift, faster than `npm install`).
+      - name: Install server deps (ws, tsx, socket.io)
+        working-directory: src/server
+        run: npm ci
+
+      - name: Install web deps (socket.io-client)
+        working-directory: src/web
+        run: npm ci
+
+      # Write the synthetic .env and balance the JWT key pair. See the two big
+      # design-note sections at the top of this file for WHY each line is here.
+      # Fail-closed: this step MUST succeed before either tool runs, so `set -e`.
+      - name: Prepare synthetic .env + balance the JWT key pair
+        run: |
+          set -euo pipefail
+
+          # (1) Safety — refuse to clobber an existing .env. On a CI checkout
+          #     src/server/.env does NOT exist (it is gitignored, .gitignore:16,
+          #     and never committed). If it somehow did, a real dev secret would
+          #     have leaked into CI — fail loud rather than overwrite it.
+          if [ -e src/server/.env ]; then
+            echo "::error::src/server/.env already exists on CI — refusing to overwrite (it is gitignored and should never be checked in; .gitignore:16)"
+            exit 1
+          fi
+
+          # (2) Balance the JWT key pair so the FRESH-CLONE-1 guard
+          #     (server.ts:132-175, exit at :152) does not kill the server at
+          #     import. Fresh checkout => jwt_public.pem present (tracked),
+          #     jwt_private.pem absent (gitignored) => half pair => guard fires
+          #     because the tool forces NODE_ENV=development (isTest=false).
+          #     Removing the orphan public key makes BOTH absent => the guard's
+          #     `hasPrivateFile !== hasPublicFile` is false => no exit, and the
+          #     server runs the documented HS256 dev-default (server.ts:131,
+          #     :201-210) with the synthetic JWT_SECRET. The listener still
+          #     starts (server.ts:4289 `if (!isTest)`). Restored by the "Restore"
+          #     step via git checkout.
+          if [ -f src/server/keys/jwt_public.pem ]; then
+            rm -f src/server/keys/jwt_public.pem
+            echo "balanced key pair: removed orphan src/server/keys/jwt_public.pem (server now HS256 dev-default)"
+          else
+            echo "note: src/server/keys/jwt_public.pem already absent; key pair balanced-absent"
+          fi
+
+          # (3) Write the synthetic .env from the SAME job-level env the spawned
+          #     server inherits, so file == process.env (dotenv won't override an
+          #     already-set process.env var, so a mismatch would 403 the mint).
+          #     `#` lines are ignored by both dotenv and the harness's parseDotEnv.
+          cat > src/server/.env <<EOF
+          # Synthetic CI .env — generated by the SRD protocol gate workflow.
+          # NOT a real deployment env; deleted by the "Restore" step after the job.
+          PORT=4000
+          NODE_ENV=${NODE_ENV}
+          LOG_LEVEL=${LOG_LEVEL}
+          JWT_SECRET=${JWT_SECRET}
+          ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
+          ALLOW_GUEST=${ALLOW_GUEST}
+          TOKEN_REGISTRATION_SECRET=${TOKEN_REGISTRATION_SECRET}
+          PG_URL=
+          REDIS_URL=
+          TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS}
+          TWIN_RUNTIME=${TWIN_RUNTIME}
+          ORBITDECK_REPO_ROOT=
+          ORBITDECK_DATA_DIR=
+          EOF
+
+          echo "wrote src/server/.env ($(wc -l < src/server/.env) lines)."
+          echo "  JWT_SECRET set (HS256), TOKEN_REGISTRATION_SECRET set (instructor mint)."
+          echo "  PORT is cosmetic — each tool overrides PORT in its child spawn (4011 / 4012)."
+
+      # 60-110 s: server start + a 60 s observation window (the legacy client's
+      # fate is only observable after pingInterval + pingTimeout + grace).
+      - name: SRD protocol check (raw-ws legacy vs fixed, C# frame-for-frame)
+        timeout-minutes: 10
+        run: node tools/srd-protocol-check/harness.mjs
+
+      # 30-60 s: 12 s rate window + field checklist + alarm appear/clear +
+      # monotonic mission time against the Unity C# data model.
+      - name: SRD mock-host self-test (10 Hz rate + field-name checklist)
+        timeout-minutes: 10
+        run: node tools/srd-mock-host/self-test.mjs
+
+      # GitHub-Actions equivalent of a `finally`: `if: always()` runs this even if
+      # a tool step above failed, so a failing run cannot leave the synthetic .env
+      # or the deleted key behind in the (throwaway) checkout. Best-effort — a
+      # restore hiccup must not mask the real tool verdict, so no `set -e`.
+      - name: Restore — remove synthetic .env, restore tracked public key
+        if: always()
+        run: |
+          rm -f src/server/.env
+          echo "removed synthetic src/server/.env"
+          # Restore the tracked public key we removed to balance the pair.
+          if ! git checkout -- src/server/keys/jwt_public.pem 2>/dev/null; then
+            echo "note: git checkout of keys/jwt_public.pem was a no-op (already in committed state or absent from HEAD)"
+          else
+            echo "restored src/server/keys/jwt_public.pem to its committed state"
+          fi
+          # Belt-and-suspenders: confirm the working tree has no SRD-gate residue
+          # that could confuse a downstream step (informational only).
+          git status --porcelain src/server/.env src/server/keys/jwt_public.pem || true

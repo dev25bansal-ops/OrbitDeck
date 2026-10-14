@@ -132,7 +132,11 @@ namespace OrbitDeck.SrdViewer
 
         private static bool ParseBool()
         {
-            if (_src.StartsWith("true", _pos)) { _pos += 4; return true; }
+            // string has no StartsWith(string, int) overload — the 2-arg form takes
+            // a StringComparison and checks from index 0, which is NOT what we want.
+            // Guard the length so an out-of-range _pos returns false (no throw),
+            // matching the original intent of "is the next token the word true?".
+            if (_pos + 4 <= _src.Length && _src.Substring(_pos, 4) == "true") { _pos += 4; return true; }
             _pos += 5; return false; // false
         }
 
