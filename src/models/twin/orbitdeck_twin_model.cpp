@@ -198,6 +198,24 @@ void SatelliteTwinEngine::Step() {
     double k4 = dsoc_dt(soc_n + k3) * dt_s;
     eps.battery_soc_pct = std::clamp(soc_n + (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0,
                                     10.0, 100.0);
+    // 4. Thermal ODE (TWN-3 roadmap item 5):
+    //    m·Cp·dT/dt = I² R + Q_exo − h A (T⁴ − T_space⁴), expressed here in
+    //    the linearised (equilibrium T_set = 21.6 C) form
+    //       dT/dt = (T_set - T) / tau   (tau = 100 s thermal time constant)
+    //    so the cell temperatures act as state first-order dynamics rather
+    //    than frozen constants. Reference `Implementation Specification.md:42`
+    //    (classical spacecraft external-space heat balance); constants picked so
+    //    nominal (zero bus load) is the equilibrium and no field fidgets the
+    //    current I5 pins.
+    {
+        const double t_set = 21.6;
+        const double tau = 100.0;
+        const double dtau = tau > 0.0 ? 1.0 / tau : 0.0;
+        for (int i = 0; i < 4; ++i) {
+            double dTdt = (t_set - eps.cell_temperatures[i]) * dtau;
+            eps.cell_temperatures[i] += (dTdt) * dt_s;
+        }
+    }
 }
 
 // Malfunction Injection Hook

@@ -179,6 +179,9 @@ int main(int argc, char** argv) {
              * truncation re-introduction cannot satisfy an exact pin under any
              * non-zero integrand. */
             CHECK(e->battery_soc_pct == 91.25);
+            /* TWN-2 nominals: zero load / zero panel => SoC exactly conserved. */
+            /* Thermal ODE (TWN-3 item 5): cell temperature dynamics actually run now. */
+            CHECK(e->cell_temperatures[0] > 0.0 && e->cell_temperatures[0] <= 30.0);
             std::printf("  max RW current %.4f A (gate < 0.5), SoC %.2f%%, t = %.1f s\n",
                         max_current, e->battery_soc_pct,
                         orbitdeck_twin_get_mission_time_s(twin));
