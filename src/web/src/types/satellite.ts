@@ -13,6 +13,27 @@ export interface SpaceWeatherState {
   isInSaaRegion: boolean; // South Atlantic Anomaly boundary
   seuRiskLevel: 'NOMINAL' | 'ELEVATED' | 'HIGH' | 'CRITICAL';
   atmosphericDensityKgM3: number;
+
+  /**
+   * LANE-4 (web-spaceweather) defect 1: how old the LIVE feed behind
+   * `kpIndex` / `solarXrayFlux` is.
+   *
+   * `physicsEngine` caches the last successful live poll and repaints it into
+   * this state every tick. It used to do so with no age attached, so once the
+   * upstream died the frozen number kept painting forever and was
+   * indistinguishable from a quiet Sun — the exact failure a training console
+   * cannot afford (an instructor running a storm scenario would be reasoning
+   * about a value that stopped updating).
+   *
+   * Optional by design: ABSENT means "this value is nominal/synthetic", which is
+   * the correct reading for every fixture, every scripted replay and every
+   * determinism-locked twin (`enableLiveFeeds: false`). Only a twin that has
+   * actually polled a live feed sets them. See `LIVE_FEED_TTL_MS` in physicsEngine.
+   */
+  kpFeedAgeMs?: number;
+  kpFeedStale?: boolean;
+  xrayFeedAgeMs?: number;
+  xrayFeedStale?: boolean;
 }
 
 export interface SpacecraftModel {

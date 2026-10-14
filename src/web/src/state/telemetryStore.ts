@@ -95,6 +95,19 @@ const EMPTY_SNAPSHOT: TelemetrySnapshot = {
   fetchedAt: null,
 };
 
+/**
+ * LANE-4 (web-spaceweather): memo backing for `selectFeedFreshness`, declared
+ * above the store because `_reset` clears it and the selector rebuilds it.
+ * Keyed on `snapshot.version`, which is bumped on every committed poll.
+ */
+let freshnessCache: {
+  kp: FeedFreshness;
+  xray: FeedFreshness;
+  solarWind: FeedFreshness;
+  f107: FeedFreshness;
+  snapshotVersion: number;
+} | null = null;
+
 type TelemetryState = {
   snapshot: TelemetrySnapshot;
   /** W59/ISS-04: is the data on screen live, stale, or absent? */
@@ -142,7 +155,15 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
     }),
   _markDatasetsMissing: (missing) =>
     set((s) => ({ feed: { ...s.feed, datasetsMissing: missing } })),
-  _reset: () => set({ snapshot: EMPTY_SNAPSHOT, feed: INITIAL_FEED_STATE }),
+  _reset: () =>
+    set((s) => {
+      // LANE-4: drop the memoised freshness too. EMPTY_SNAPSHOT is version 0, so
+      // a cache built at version 0 before the reset would otherwise be handed
+      // back to the next reader and report feeds that no longer exist.
+      freshnessCache = null;
+      void s;
+      return { snapshot: EMPTY_SNAPSHOT, feed: INITIAL_FEED_STATE };
+    }),
 }));
 
 /** Public selectors — preferred over reading `snapshot` directly so consumers
@@ -161,6 +182,52 @@ export const selectTelemetryVersion = (s: TelemetryState) => s.snapshot.version;
  * safe and cheap.
  */
 export const selectTelemetryFeed = (s: TelemetryState) => s.feed;
+
+/**
+ * LANE-4 (web-spaceweather) defect 4: per-feed freshness, derived from the
+ * `ageMs`/`stale` the gateway attaches to each feed in `/api/streams/live`.
+ *
+ * Why this is not the same thing as `selectTelemetryFeed`: that slice reports
+ * TRANSPORT health — did the last poll come back? A poll can succeed with HTTP
+ * 200 while the gateway is serving a cache entry it is well past its freshness
+ * window for, so "the request worked" and "the number is current" are genuinely
+ * different claims. Before LANE-4 the UI only had the first one, which is how a
+ * dead NOAA feed could sit there reading "NOAA GOES-18 Live Sync" indefinitely.
+ *
+ * Per-feed, not one combined boolean: NEW-LTS-1 in liveTelemetryService records
+ * why a shared flag is wrong here — an F10.7 window is 2 h while solar wind is
+ * 10 min, so ANDing them would let one expired feed hide a healthy one, and
+ * ORing them would paint a live feed red because a slow one lapsed. A UI that
+ * wants "is anything stale" can compute it; a UI that wants "is THIS number
+ * current" (which is what the HUD grid shows) must ask per feed.
+ *
+ * A feed with no `stale` field (older fixture, or a build predating the
+ * pass-through) reports `false` — the gateway is the authority, and silence
+ * from it is not evidence of staleness.
+ */
+export type FeedFreshness = { stale: boolean; ageMs: number | null };
+
+const feedFreshness = (f: { ageMs?: number; stale?: boolean } | null | undefined): FeedFreshness => ({
+  stale: f?.stale ?? false,
+  ageMs: typeof f?.ageMs === 'number' && Number.isFinite(f.ageMs) ? f.ageMs : null,
+});
+
+/**
+ * Memoised so the object identity is stable between renders while the feeds
+ * are unchanged — zustand re-renders subscribers on referential change, and
+ * returning a fresh object literal from a selector would defeat that entirely.
+ */
+export const selectFeedFreshness = (s: TelemetryState) => {
+  if (freshnessCache && freshnessCache.snapshotVersion === s.snapshot.version) return freshnessCache;
+  freshnessCache = {
+    snapshotVersion: s.snapshot.version,
+    kp: feedFreshness(s.snapshot.kp),
+    xray: feedFreshness(s.snapshot.xray),
+    solarWind: feedFreshness(s.snapshot.solarWind),
+    f107: feedFreshness(s.snapshot.f107),
+  };
+  return freshnessCache;
+};
 
 /** Polling cadence. Matches the previous 5 s `useEffect` interval so the
  *  aurora / X-ray shading cadence is unchanged. */
