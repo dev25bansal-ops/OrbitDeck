@@ -76,7 +76,8 @@ Real assertions with a non-zero exit code on any violation:
    process produce identical output vectors (FNV-1a hash match). This proves the compiled
    twin is deterministic *against itself*; it says **nothing** about TypeScript parity.
 5. **Facade contracts (G5):** `reset` restores nominals; telecommand accept/reject; invalid fault wheel ids are no-ops; a deselected wheel reports 0.0 A current.
-6. **TypeScript/C++ parity (G6):** the same run hashed and compared against the
+6. **Model pins (G7):** two physics claims the Model-Fidelity section now makes are pinned to the code. (a) *Wheel bearing-fault droop* — driving RW-1's μ past the 0.03 knee at the documented 0.0015/s rate drags its reported speed below the 2450 RPM setpoint by a hand-derived pinned amount (μ → 0.050 ⇒ 2450 − (0.050−0.03)·12000 = **2210 RPM**, pinned ±1 RPM), while an unfaulted control wheel holds its setpoint **exactly** (proving the droop is the fault's, not a global error); this is the assertion that was RED against the removed vacuous ODE. (b) *Cell thermal equilibrium* — at zero bus load the full nonlinear heat balance settles the cell at the 21.6 °C nominal (pinned ±1e-6 °C), the value the I5 pins depend on.
+7. **TypeScript/C++ parity (G6):** the same run hashed and compared against the
    golden vector `parity_golden.txt`, which **exists (committed) and holds the
    TypeScript value** — that is the value G6 exists to check the C++ engine
    against — so the gate fails by **value MISMATCH** rather than by absence.
@@ -91,20 +92,18 @@ Real assertions with a non-zero exit code on any violation:
    vector, and do not hand-tune a hash to force a MATCH. Use `ctest -LE parity`
    to exclude the parity-labeled test while this stays red.
 
-**Current assertion count (re-counted on the present tree, 2026-10-13):** 41
-`CHECK` invocations in the harness source — G1: 4, G2: 11 (including the two
-hand-derived value pins added with this revision), G3: 4, G4: 3, G5: 17
-(including the two null-facade checks W64 added for the
-nullptr-telecommand guard), G6: 2. G6's two sit in mutually exclusive
-branches — `CHECK(false)` for the no-golden case (compiled out of descope
-builds by `#if defined(ORBITDECK_DESCOPE_TS_CPP_PARITY)`) and
-`CHECK(hc == golden)` for the golden comparison — so exactly one of them
-executes per run: **every run in a default build executes 40 assertions**
+**Current assertion count (re-counted on the present tree, 2026-10-14):** 51
+`CHECK` invocations in the harness source — G1: 5, G2: 11 (including the two
+hand-derived value pins), G3: 4, G4: 3, G5: 17 (including the two null-facade
+checks W64 added for the nullptr-telecommand guard), G7: 9 (the wheel-droop
+and thermal-equilibrium pins added with the Item A/C rework), G6: 2. G6's two
+sit in mutually exclusive branches — `CHECK(false)` for the no-golden case
+(compiled out of descope builds by `#if defined(ORBITDECK_DESCOPE_TS_CPP_PARITY)`)
+and `CHECK(hc == golden)` for the golden comparison — so exactly one of them
+executes per run: **every run in a default build executes 50 assertions**
 (enforced or no-golden), and a descope build run with no golden argument
-executes 39. The 2026-10-04 "35 of 36" figure in the table note below is the
-pre-W64 state (36 executed per run, G6 the only failure); W64 added the two
-null-facade checks (36 → 38 executed) and this revision added the two pins
-(38 → 40 executed).
+executes 49. The prior "41" figure (2026-10-13) predated the merged RK4/thermal
+items (41 → 42) and this revision's G7 block (42 → 51).
 
 ## Parity measurement status (W59/ARCH-02) — MEASURED, NOT ASSUMED
 
@@ -129,6 +128,20 @@ UCRT)**, `MinGW Makefiles` generator, `-O2` via `CMAKE_BUILD_TYPE=Release`;
 `verify_twin parity_golden.txt`. Result:
 
 The hash changed to `8834ee2acbb4375e` after J2 nodal precession landed (node drift alters the sampled ground-track longitude). README's table reflects this re-measurement (2026-10-14, GCC 16.2.0). It does **not** change the verdict — G6 still compares against the TypeScript vector `d9fc6b24cd4adac0` and fails by value mismatch.
+
+**Re-measured again 2026-10-14 with clang 22.1.5** (`clang++ -std=c++17 -O2
+-DORBITDECK_TWIN_STATIC`, x86_64-pc-windows-msvc) after the Item A/C rework
+(wheel bearing-fault droop + full nonlinear cell thermal ODE). The measured
+hash is **unchanged at `8834ee2acbb4375e`** — the parity scenario's RW-2
+friction only reaches 0.0185 (below the 0.03 droop knee, so no wheel speed
+moves) and cell temperatures are not in the 21-double snapshot, so neither
+change perturbs the hash. Two compilers, two stdlibs, the same value:
+clang 22.1.5 and GCC 16.2.0 both produce `8834ee2acbb4375e`. This also
+surfaced a **stale `#` comment in `parity_golden.txt`** — its C++-value line
+and W64 note still read `24a84f74c1490bb3` (the pre-J2 value), contradicting
+the table above. That comment is corrected to `8834ee2acbb4375e` with both
+toolchains' measurements recorded (the golden's VALUE line is unchanged — it
+remains the TypeScript vector).
 
 The TS row is re-verified on every web test run by
 `src/web/tests/unit/tsCppParity.test.ts`, which re-runs the same scenario and
@@ -208,12 +221,12 @@ now run in CI where previously nothing built this library at all.
 
 ## Model Fidelity — what the twin ACTUALLY does (TWN-3)
 Mirrors `orbitdeck_twin_model.cpp` (class `OrbitDeck::SatelliteTwinEngine`):
-- Constants: `MU_EARTH 398600.4418 km³/s²`, `R_EARTH 6378.137 km`. W59/ISS-17 removed the unused `J2` declaration entirely — a named constant for an unimplemented term reads as a claim the code does not back. J2 nodal precession: **now implemented** (TWN-3 item 2, applied below).
-- Integration: **fixed-step Runge-Kutta 4 (RK4)** at 100 Hz (`dt = 0.01 s`) for the single state currently integrated (battery SoC, `d_soc/dt = (solarPower - 0.4 * V_bus * I_bus)/3600 * 0.5`); the ODE is lifted into the four-stage form so any future coupling that depends on the state will be integrated instead of Euler-dropped. The orbit/attitude bookkeeping remains analytic at the same grid (RK4 applies to the states that actually have dynamics); a true coupled RK4 over those quantities is a later roadmap item. `orbitdeck_twin_model.cpp` now names the stages explicitly (`k1`..`k4` in Step()).
+- Constants: `MU_EARTH 398600.4418 km³/s²`, `R_EARTH 6378.137 km`. W59/ISS-17 removed the unused `J2` declaration entirely — a named constant for an unimplemented term reads as a claim the code does not back. That rule now applies to every constant in the model: the wheel-droop pair `R_W_DROOP_KNEE 0.03`, `R_W_DROOP_RPM_PER_FRIC 12000` and the six `CELL_THERMAL_*` members (heat capacity, emissivity, Stefan-Boltzmann, area, internal R, environment T) are all **used by Step()**, and each one is therefore backed by the code. J2 nodal precession: **now implemented** (TWN-3 item 2, applied below).
+- Integration: **fixed-step Runge-Kutta 4 (RK4)** at 100 Hz (`dt = 0.01 s`) for the battery SoC (`d_soc/dt = (solarPower - 0.4 * V_bus * I_bus)/3600 * 0.5`); the ODE is lifted into the four-stage form so any future coupling that depends on the state will be integrated instead of Euler-dropped. The cell-temperature ODE is integrated at the same 100 Hz grid with fixed-step Euler (see the EPS bullet). The orbit/attitude bookkeeping remains analytic at the same grid; a true coupled RK4 over those quantities is a later roadmap item. `orbitdeck_twin_model.cpp` names the RK4 stages explicitly (`k1`..`k4` in Step()).
 - Orbit kinematics: circular orbit — longitude drift `(ω_orbit − ω_earth)·dt`; ground-track latitude `asin(sin(inc)·sin(2π·t/T))` with T = 95.2 min (FEAT-18). J2 nodal precession: **now implemented** (TWN-3 item 2) — the SSO RAAN advances at the Sun-tracking rate 0.9856 deg/day, added to the ground-track longitude term. Eclipse entry/exit: **now implemented** (TWN-3 item 3) — geometric umbra test, `in_eclipse` set during Step() (see orbitdeck_twin_model.cpp).
-- ADCS: wheel speeds are now **integrated with a torque ODE** (TWN-3 roadmap item 4): `T = J·dω/dt + μ·ω`, modeled as `ω_r(n+1) = ω_r(n) + (T_motor - μ·ω_r)/J_rw · dt · 0.01 s` with an ideal speed regulator tracking the telecommanded setpoint (`T_motor = μ·ω_r`, so the steady state dω/dt is 0 and speed stays at the setpoint; an imbalance surfaces as angular acceleration rather than a speed snap). Wheel speeds stay **setpoint-controlled by telecommand** — `ADCS_SWITCH_WHEEL_SPARE` still writes RW-2 = 0 / RW-4 = 1800 RPM, and the `T = J dω/dt + μω` relation is now in the code path. Friction→current/temperature mapping `I = 0.38 + (μ − 0.011)·35 A`, `T = min(78, 23.5 + (μ − 0.011)·650 °C)` every spinning step (K7-05). `I = T/Kt`: **not implemented (roadmap)**. Parameters: `J_rw = 0.002` (ODE constant, stated in Step()).
+- ADCS: wheel speed is a **setpoint-held quantity**, not an integrated state — matching the web twin, which holds a spinning wheel at its commanded setpoint and integrates no wheel ODE (the previous "torque ODE" `T = J·dω/dt + μ·ω` was vacuous: it computed `dω/dt = (μ·ω − μ·ω)/J = 0` structurally, so an injected friction change moved speed by exactly zero; it has been removed). A degrading bearing instead **drags the reported speed below the setpoint** via the web twin's linear friction droop `speed = setpoint − max(0, μ − 0.03)·12000` (src/web/src/sim/physicsEngine.ts:1172; the seeded ±20 RPM noise term is the deliberate TS/C++ noise divergence and is omitted here). An injected friction change therefore produces a **visible, bounded** droop — at the capped terminal μ = 0.085 a 1800 RPM wheel reports 1800 − 0.055·12000 = 1320 RPM — not a snap and not an integration (pinned by gate G7). Wheel setpoints stay **commanded by telecommand** — `ADCS_SWITCH_WHEEL_SPARE` writes the RW-2 = 0 / RW-4 = 1800 RPM setpoints. Friction→current/temperature mapping `I = 0.38 + (μ − 0.011)·35 A`, `T = min(78, 23.5 + (μ − 0.011)·650 °C)` every spinning step (K7-05). Motor current: this is the **same empirical friction→current map the web twin uses** (physicsEngine.ts:1170), not a `T/Kt` derivation — the web does not derive current from a torque constant either, so there is no `I = T/Kt` to port (see the constants bullet). Droop parameters: `R_W_DROOP_KNEE = 0.03`, `R_W_DROOP_RPM_PER_FRIC = 12000` (used in Step(); see the header).
 - Fault-injection contract: `orbitdeck_twin_inject_rw_bearing_fault(wheel, rate)` adds `rate·dt` to that wheel's μ each call (invalid wheel ids are ignored); friction is otherwise constant. `ADCS_SWITCH_WHEEL_SPARE` deselects RW-2 (speed 0, μ reset to 0.011, current driven to 0.0 A) and spins up RW-4 at 1800 RPM. A wheel below the 10 RPM spin threshold is **de-energized** (`I = 0.0 A`) every step, so a deselected wheel never reports a stale current.
-- EPS: battery SoC integration `soc += ((solar_power_w − V_bus·I_bus·0.4)/3600)·dt·0.5`, clamped to [10, 100] %. With the TWN-2 initialization (`solar_power_w = total_current_a = 0`) the SoC is exactly conserved. - Thermal ODE: **now integrated (TWN-3 item 5)** — cell temperatures follow `dT/dt = (T_set - T)/τ` (`T_set = 21.6 C`, `τ = 100 s`) rather than freezing at 21.6; `m·Cp·dT/dt = I²R + Q_exo − hA(T⁴−T_space⁴)` reference math stays in `Implementation Specification.md:42`, the linearisation above is the implemented fallback.
+- EPS: battery SoC integration `soc += ((solar_power_w − V_bus·I_bus·0.4)/3600)·dt·0.5`, clamped to [10, 100] %. With the TWN-2 initialization (`solar_power_w = total_current_a = 0`) the SoC is exactly conserved. - Thermal ODE: **now integrated (TWN-3 item 5) as the full nonlinear heat balance** — the `Implementation Specification.md:42` form `m·Cp·dT/dt = I²R − hA·(T⁴ − T_env⁴)` (T in kelvin, `Q_exo = 0` for a healthy cell), applied per cell at the 100 Hz grid. The cell exchanges heat with the TCS-held interior environment `T_env = 21.6 °C`, so at zero bus load (`I²R = 0`) the equilibrium is exactly the 21.6 °C nominal the I5 pins depend on — that is why the model radiates to the TCS interior rather than to deep space (a "radiate to space" variant with physically sane constants settles far below 21.6 °C and would break the pins). Constants are the named `CELL_THERMAL_*` header members (all used by Step() — no unused constant, per W59/ISS-17); the 21.6 °C equilibrium is pinned by gate G7.
 
 For pilot, the TypeScript twin `src/web/src/sim/physicsEngine.ts` remains authoritative.
 This C++ library provides **reproducible single-process determinism** (gate G4 above) —

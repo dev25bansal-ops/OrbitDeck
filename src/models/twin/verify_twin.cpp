@@ -32,6 +32,15 @@
  *                 hard-fails in a default build, or prints FORMALLY DESCOPED
  *                 in a descope build (-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF).
  *                 See the PARITY note printed at the end of this harness.
+ *   G7 wheel-thermal : two model-behavior pins added with the Item A/C rework:
+ *                 (a) wheel bearing-fault DROOP — an injected friction change
+ *                 drags a spinning wheel's reported speed below its commanded
+ *                 setpoint by a hand-derived, pinned amount (the web twin's
+ *                 `setpoint - max(0, mu - 0.03) * 12000` droop), not zero and
+ *                 not an integrated drift; (b) cell thermal EQUILIBRIUM — at
+ *                 zero load the full nonlinear heat balance
+ *                 (m·Cp·dT/dt = I²R − hA(T⁴ − T_env⁴)) settles the cell at the
+ *                 21.6 C nominal (T_env).
  *
  * Replicates the intent of the original numerical gate spec (the Python script
  * tests/numerical/verify_twin_physics.py no longer exists in the repo; its
@@ -388,6 +397,96 @@ int main(int argc, char** argv) {
             /* K7-05: Step() must keep a de-energized wheel at zero current, not
              * leave the last mapped value frozen in place. */
             CHECK(a->rw_currents[1] == 0.0);
+
+            orbitdeck_twin_destroy(twin);
+        }
+    }
+
+    /* ---- G7: wheel bearing-fault droop + cell thermal equilibrium ---------
+     * Two model-behavior pins added with the Item A / Item C rework. These are
+     * NOT parity (G6) and NOT determinism (G4) — they pin that the two physics
+     * claims the README now makes are actually backed by the code:
+     *
+     *   (a) WHEEL DROOP (Item A): the web twin holds a spinning wheel at its
+     *       commanded setpoint and lets a degrading bearing drag the reported
+     *       speed below it via  setpoint - max(0, mu - 0.03) * 12000
+     *       (physicsEngine.ts:1172). The old "torque ODE" was vacuous (its
+     *       numerator was structurally zero, so an injected friction change
+     *       moved the speed by EXACTLY 0). This pin drives RW-1's mu past the
+     *       0.03 knee at the documented 0.0015/s ramp rate and asserts the
+     *       reported speed has moved by a hand-derived, pinned amount — not
+     *       zero, and bounded. Hand-derived:
+     *         setpoint (RW-1)        = 2450 RPM
+     *         mu: 0.011 -> 0.050     (2600 injects x 1.5e-5, at rate 0.0015/s)
+     *         droop = (0.050-0.03)*12000 = 240 RPM
+     *         reported = 2450 - 240 = 2210 RPM
+     *       and a CONTROL wheel whose mu stayed nominal must still hold its
+     *       setpoint EXACTLY (proves the droop is the fault's, not global).
+     *   (b) THERMAL EQUILIBRIUM (Item C): at zero bus load the full nonlinear
+     *       balance (m*Cp*dT/dt = I^2 R - hA(T^4 - T_env^4)) has the 21.6 C
+     *       nominal as its equilibrium (I^2R = 0 => dT/dt = 0 at T = T_env).
+     *       The cell must sit at 21.6 C after a long run — the I5 pins depend
+     *       on it, and any constant error would move it off nominal. */
+    std::printf("[G7] model pins: wheel bearing-fault droop + cell thermal equilibrium\n");
+    {
+        orbitdeck_twin_engine_t* twin = orbitdeck_twin_init(520.0, 97.4, 0.01);
+        CHECK(twin != nullptr);
+        if (twin != nullptr) {
+            /* (a) Wheel droop: ramp RW-1's mu 0.011 -> 0.050 at the documented
+             *     rate (same 0.0015/s as G2), then take one Step so Step()
+             *     derives the reported speed from the setpoint minus droop. */
+            const double rate = 0.0015;   // documented friction ramp rate, 1/s
+            const double dt = 0.01;
+            const double mu0 = 0.011;
+            const double mu_target = 0.050;
+            const int ramp_steps =
+                static_cast<int>(std::ceil((mu_target - mu0) / (rate * dt))); // 2600
+            for (int s = 0; s < ramp_steps; ++s) {
+                orbitdeck_twin_inject_rw_bearing_fault(twin, 0, rate);
+            }
+            orbitdeck_twin_step(twin);
+            const orbitdeck_adcs_state_t* a = orbitdeck_twin_get_adcs(twin);
+            const double setpoint1 = 2450.0;         // RW-1 commanded setpoint
+            const double droop_knee = 0.03;
+            const double droop_gain = 12000.0;       // RPM per unit mu above knee
+            const double expected_droop =
+                (a->rw_frictions[0] > droop_knee)
+                    ? (a->rw_frictions[0] - droop_knee) * droop_gain
+                    : 0.0;
+            const double expected_reported = setpoint1 - expected_droop;
+            CHECK(a->rw_frictions[0] > droop_knee);            // mu actually crossed the knee
+            CHECK(a->rw_speeds[0] < setpoint1);                // droop is VISIBLE (below setpoint)
+            CHECK(std::fabs(a->rw_speeds[0] - expected_reported) <= 1.0); // pinned to the web droop formula
+            CHECK(std::fabs(a->rw_speeds[0] - 2210.0) <= 1.0);           // hand-derived 2210 RPM
+            /* Bounded: even at the capped terminal friction (0.085) a 2450 RPM
+             * wheel reports 2450 - 0.055*12000 = 1790 RPM, never a snap to 0
+             * and never an integration blow-up. */
+            CHECK(a->rw_speeds[0] >= setpoint1 - (0.085 - droop_knee) * droop_gain);
+            /* CONTROL: RW-3 (index 2) had no fault injected, so its mu stayed
+             * at nominal and its reported speed must hold the setpoint EXACTLY.
+             * This is what separates the honest droop model from the vacuous
+             * ODE (which moved every wheel by 0) and from a global error. */
+            CHECK(a->rw_speeds[2] == 2100.0);
+            std::printf("  RW-1 mu %.5f -> reported %.1f RPM (setpoint %.0f, "
+                        "pinned droop to %.1f, 2450->2210 expected); "
+                        "RW-3 control held at %.1f RPM\n",
+                        a->rw_frictions[0], a->rw_speeds[0], setpoint1,
+                        expected_reported, a->rw_speeds[2]);
+
+            /* (b) Thermal equilibrium: zero bus load for the whole run, so I^2R
+             *     = 0 and the cell sits at the T_env equilibrium. Relax for a
+             *     long run (well past any transient) and pin the 21.6 C nominal. */
+            orbitdeck_twin_reset(twin, 520.0, 97.4, 0.01);
+            const int thermal_steps = 5000; // 50 s of mission time
+            for (int s = 0; s < thermal_steps; ++s) {
+                orbitdeck_twin_step(twin);
+            }
+            const orbitdeck_eps_state_t* e = orbitdeck_twin_get_eps(twin);
+            CHECK(std::fabs(e->cell_temperatures[0] - 21.6) <= 1e-6); // full-balance equilibrium = nominal
+            CHECK(e->cell_temperatures[0] > 0.0 && e->cell_temperatures[0] <= 30.0); // I5-style physical band
+            std::printf("  cell temp after %d steps (zero load): %.6f C "
+                        "(pinned to 21.6 C equilibrium)\n",
+                        thermal_steps, e->cell_temperatures[0]);
 
             orbitdeck_twin_destroy(twin);
         }

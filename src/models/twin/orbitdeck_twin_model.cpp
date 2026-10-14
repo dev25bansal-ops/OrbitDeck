@@ -59,6 +59,12 @@ SatelliteTwinEngine::SatelliteTwinEngine(double alt_km, double /*inc_deg*/, doub
     adcs.rw_speeds[1] = 1800.0;
     adcs.rw_speeds[2] = 2100.0;
     adcs.rw_speeds[3] = 0.0; // Standby spare
+    // Item A: the *commanded* setpoints, which Step() holds (plus bearing-fault
+    // droop). Initialized to the same nominals as the reported speeds above; a
+    // wheel reports below its setpoint only while a bearing fault is degrading it.
+    for (int i = 0; i < 4; ++i) {
+        rw_speed_setpoints[i] = adcs.rw_speeds[i];
+    }
     for (int i = 0; i < 4; ++i) {
         adcs.rw_frictions[i] = 0.011; // nominal bearing friction
         adcs.rw_currents[i]  = 0.38;  // nominal quiescent current, A
@@ -82,8 +88,10 @@ SatelliteTwinEngine::SatelliteTwinEngine(double alt_km, double /*inc_deg*/, doub
     }
 }
 
-// 100 Hz Numerical Integration Step — fixed-step explicit Euler
-// (TWN-3: RK4/ODE4 is NOT implemented; see README "Model Fidelity").
+// 100 Hz Numerical Integration Step (TWN-3). The battery SoC ODE below is
+// integrated with a literal four-stage RK4 (k1..k4); the orbit/attitude
+// bookkeeping is analytic at the same grid and the cell thermal ODE is Euler.
+// See README "Model Fidelity" for the implemented-vs-roadmap breakdown.
 void SatelliteTwinEngine::Step() {
     mission_time_s += dt_s;
 
@@ -147,36 +155,46 @@ void SatelliteTwinEngine::Step() {
     }
 
     // 2. ADCS Reaction Wheel Mechanics
-    //    Torque ODE (TWN-3 roadmap item 4): T = J*dω/dt + μ·ω, now integrated
-    //    per wheel at each 100 Hz step:
+    //    Wheel speed is a SETPOINT-HELD quantity, not an integrated state.
+    //    The web twin (the authoritative model) does not integrate wheel
+    //    speed at all: a healthy wheel simply reports its commanded
+    //    setpoint (the seed value from physicsEngine.ts:460-463 is held,
+    //    never advanced by an ODE), and a degrading bearing drags the
+    //    reported speed below that setpoint via a linear friction droop:
     //
-    //        dω_r/dt = (T_motor - μ·ω_r) / J_rw
-    //        ω_r(n+1) = ω_r(n) + dω_r/dt · dt
+    //        speed = setpoint - max(0, mu - 0.03) * 12000
     //
-    //    The motor torque tracks the commanded speed (ideal speed regulator):
-    //    T_motor = μ · ω_r, so the steady-state dω/dt is zero and speed stays
-    //    at the telecommanded setpoint; an imbalance (loss of torque, injected
-    //    friction change) would read as an angular acceleration instead of as
-    //    an instantaneous snap. Wheel speeds become dynamic quantities on this
-    //    ODE rather than being set directly by telecommand (though the telecommand
-    //    path still writes the requested setpoint). J_rw is the (arbitrary but
-    //    non-zero) wheel inertia used for this ODE; see README.
+    //    (physicsEngine.ts:1172: `1800 - (mu > 0.03 ? (mu - 0.03) * 12000 : 0)`;
+    //    the `+ seededNoise` term is deliberately omitted — the C++ twin is
+    //    closed and deterministic, and that seeded +/-20 RPM band is the same
+    //    noise class the README lists as a deliberate TS/C++ divergence).
+    //    The previously-merged "torque ODE" computed domega/dt =
+    //    (mu*omega - mu*omega)/J = 0 structurally, so it added no dynamics and
+    //    its comment over-promised ("an imbalance surfaces as angular
+    //    acceleration") — nothing could enter the imbalance. It is replaced by
+    //    this honest model: an injected friction change (via
+    //    orbitdeck_twin_inject_rw_bearing_fault) produces a visible, bounded
+    //    speed droop below the setpoint, exactly like the web twin.
+    //    Friction->current/temperature mapping (Item B) is the SAME empirical
+    //    map the web twin uses (physicsEngine.ts:1170), pinned by G2:
+    //        I = 0.38 + (mu - 0.011) * 35  A
+    //        T = min(78, 23.5 + (mu - 0.011) * 650)  deg C
     for (int i = 0; i < 4; ++i) {
         if (adcs.rw_speeds[i] > 10.0) {
             adcs.rw_currents[i] = 0.38 + (adcs.rw_frictions[i] - 0.011) * 35.0;
             adcs.rw_temps[i] = std::min(78.0, 23.5 + (adcs.rw_frictions[i] - 0.011) * 650.0);
-            // Torque ODE integrated here (see note above), balancing drag so
-            // the regulated wheel speed is conserved and the acceleration
-            // stays zero at steady state.
-            const double omega = adcs.rw_speeds[i];
-            const double mu = adcs.rw_frictions[i];
-            const double torqueload = mu * omega;
-            const double j_rw = 0.002; // ideal wheel inertia constant (ODE param)
-            const double domega_dt = (torqueload - mu * omega) / j_rw;
-            adcs.rw_speeds[i] += domega_dt * dt_s;
         } else {
             adcs.rw_currents[i] = 0.0;  // de-energized: no commutator load
         }
+        // Reported speed = commanded setpoint, dragged below it only by a
+        // degrading bearing. A wheel at or below the knee holds its setpoint;
+        // beyond the knee it droops linearly. Bounded: at the capped terminal
+        // friction (0.085) a 1800 RPM wheel reports 1800 - 0.055*12000 = 1320
+        // RPM — a visible, finite departure, not a snap and not an integration.
+        const double mu = adcs.rw_frictions[i];
+        const double droop = (mu > R_W_DROOP_KNEE) ? (mu - R_W_DROOP_KNEE) * R_W_DROOP_RPM_PER_FRIC : 0.0;
+        const double setpoint = rw_speed_setpoints[i];
+        adcs.rw_speeds[i] = (setpoint > 10.0) ? std::max(0.0, setpoint - droop) : 0.0;
     }
 
     // 3. Simscape Electrical: State of Charge Integration
@@ -198,22 +216,36 @@ void SatelliteTwinEngine::Step() {
     double k4 = dsoc_dt(soc_n + k3) * dt_s;
     eps.battery_soc_pct = std::clamp(soc_n + (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0,
                                     10.0, 100.0);
-    // 4. Thermal ODE (TWN-3 roadmap item 5):
-    //    m·Cp·dT/dt = I² R + Q_exo − h A (T⁴ − T_space⁴), expressed here in
-    //    the linearised (equilibrium T_set = 21.6 C) form
-    //       dT/dt = (T_set - T) / tau   (tau = 100 s thermal time constant)
-    //    so the cell temperatures act as state first-order dynamics rather
-    //    than frozen constants. Reference `Implementation Specification.md:42`
-    //    (classical spacecraft external-space heat balance); constants picked so
-    //    nominal (zero bus load) is the equilibrium and no field fidgets the
-    //    current I5 pins.
+    // 4. Thermal ODE (TWN-3 roadmap item 5 / Item C): the FULL nonlinear
+    //    spacecraft heat balance from `Implementation Specification.md:42`,
+    //    applied per cell (Q_exo = 0; the cell's only live internal source is
+    //    its ohmic I^2 R term, driven by the bus load current):
+    //
+    //        m·Cp·dT/dt = I²R − hA·(T⁴ − T_env⁴)      (T in kelvin)
+    //        dT/dt     = (I²R − hA·(T⁴ − T_env⁴)) / (m·Cp)
+    //        T(n+1)    = T(n) + dT/dt · dt            (Euler, dt = 0.01 s)
+    //
+    //    Constants are the named CELL_THERMAL_* members (header). Equilibrium:
+    //    at zero load I²R = 0, so dT/dt = 0 at T = T_env = 21.6 °C — the nominal
+    //    the I5 pins depend on. This is why the model radiates to the
+    //    TCS-held interior environment (21.6 °C), not to deep space: a real
+    //    interior cell does not see 2.7 K, and "radiate to space" with sane
+    //    constants would settle the cell far below the 21.6 °C nominal the
+    //    scenario requires. (Q_exo = 0 — no chemical exotherm is modelled for a
+    //    healthy cell; the cell-2 runaway fault is the TS-side analogue and is
+    //    deliberately out of scope for this reference twin.)
     {
-        const double t_set = 21.6;
-        const double tau = 100.0;
-        const double dtau = tau > 0.0 ? 1.0 / tau : 0.0;
+        const double sigma = CELL_EMISSIVITY_EPS * SIGMA_SB;
+        const double radArea = CELL_RAD_AREA_A;
+        const double massCp = CELL_THERMAL_MASS_CP;
+        const double tEnvK = CELL_ENV_TEMP_K;
+        const double envT4 = tEnvK * tEnvK * tEnvK * tEnvK;
         for (int i = 0; i < 4; ++i) {
-            double dTdt = (t_set - eps.cell_temperatures[i]) * dtau;
-            eps.cell_temperatures[i] += (dTdt) * dt_s;
+            const double tK = eps.cell_temperatures[i] + 273.15;
+            const double iSquaredR = eps.total_current_a * eps.total_current_a * CELL_INTERNAL_R_OHM;
+            const double t4 = tK * tK * tK * tK;
+            const double dTdt = (iSquaredR - sigma * radArea * (t4 - envT4)) / massCp;
+            eps.cell_temperatures[i] += dTdt * dt_s;
         }
     }
 }
@@ -229,8 +261,16 @@ void SatelliteTwinEngine::InjectReactionWheelBearingFault(int wheel_id, double f
 bool SatelliteTwinEngine::ExecuteTelecommand(const char* cmd_name) {
     if (cmd_name == nullptr) return false;
     if (std::strcmp(cmd_name, "ADCS_SWITCH_WHEEL_SPARE") == 0) {
-        adcs.rw_speeds[1] = 0.0;    // Deselect RW-2
-        adcs.rw_speeds[3] = 1800.0; // Spin up spare RW-4
+        // Item A: the telecommand writes the COMMANDED setpoint; Step() then
+        // derives the reported speed from it (setpoint held, bearing droop
+        // subtracted). The reported value and current are also set here, now,
+        // so the immediate post-telecommand read (before the next Step) reflects
+        // the switch — K7-05 requires RW-2 to de-energize instantly, not on the
+        // following Step().
+        rw_speed_setpoints[1] = 0.0;      // Deselect RW-2
+        rw_speed_setpoints[3] = 1800.0;   // Spin up spare RW-4
+        adcs.rw_speeds[1] = 0.0;
+        adcs.rw_speeds[3] = 1800.0;
         adcs.rw_currents[1] = 0.0;    // K7-05: de-energize now, not on the next Step()
         adcs.rw_frictions[1] = 0.011;
         return true;

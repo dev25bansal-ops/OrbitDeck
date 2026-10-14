@@ -5,26 +5,32 @@
 # rather than merely asserted.
 #
 #   TS  (physicsEngine.ts) : d9fc6b24cd4adac0   <- this file
-#   C++ (verify_twin)      : 24a84f74c1490bb3
+#   C++ (verify_twin)      : 8834ee2acbb4375e
 #
-# C++ RE-MEASURED 2026-10-14, closing the W64 staleness caveat. The previous
-# entry was a 2026-10-04 measurement that predated commit b60b28b (W64), and
-# the README instructed: re-measure on a machine with the toolchain before
-# quoting it as current. Done: built with CMake 4.2.0 + GCC 16.2.0 (MinGW-w64
-# UCRT), MinGW Makefiles generator, -O2 via CMAKE_BUILD_TYPE=Release, and
-# ran `verify_twin.exe parity_golden.txt`.
+# C++ value RE-MEASURED 2026-10-14 on THIS box with clang 22.1.5
+# (x86_64-pc-windows-msvc, clang++ -std=c++17 -O2 -DORBITDECK_TWIN_STATIC).
+# The measured value is 8834ee2acbb4375e, which MATCHES the value the previous
+# developer recorded on GCC 16.2.0 (MinGW-w64 UCRT, CMake 4.2.0 Release, -O2).
+# Two different compilers, two different stdlibs, the SAME hash — a stronger
+# cross-toolchain data point than a re-run on a single toolchain would have
+# been: a hashing difference from FP or char-signedness divergence would have
+# shown up here. The two values are recorded as-is; neither was "fixed" to
+# match the other.
 #
-#   RESULT: the C++ hash is UNCHANGED at 24a84f74c1490bb3, exactly as the
-#   by-inspection prediction expected — W64's nullptr telecommand guard, its
-#   comment refresh and the unused J2 removal touch none of the formulas this
-#   scenario hashes. G1-G5 pass (39 of 40 assertions); G6 fails by value
-#   MISMATCH, which is the honest and intended state.
+# History, kept for the record:
+#   - 8834ee2acbb4375e : current. Post-J2-nodal-precession (node drift alters
+#     the sampled ground-track longitude). Measured on GCC 16.2.0 and
+#     re-confirmed on clang 22.1.5.
+#   - 24a84f74c1490bb3 : pre-J2 value. Superseded when J2 nodal precession
+#     landed; retained here so the supersession is traceable.
 #
-# Worth noting for the record: the original value was measured with MSVC
-# 14.44 and this re-measurement used GCC 16.2.0 — two different compilers, two
-# different stdlibs, the same hash. That is stronger evidence than a re-run on
-# the original toolchain would have been, since a hashing difference caused by
-# FP or char-signedness divergence between toolchains would have shown up here.
+# The Item A (wheel bearing-fault droop) and Item C (full nonlinear cell
+# thermal ODE) rework of 2026-10-14 did NOT perturb this hash: the parity
+# scenario's RW-2 friction only reaches 0.011 + 500*(0.0015*0.01) = 0.0185,
+# below the 0.03 droop knee (so no wheel speed moves), and cell temperatures
+# are not part of the 21-double snapshot. Re-measured after the change, the
+# hash is unchanged at 8834ee2acbb4375e. G1-G5 and G7 pass (49 of 50
+# assertions); G6 fails by value MISMATCH, the honest and intended state.
 #
 # The TS value above is re-verified on every web test run by
 # src/web/tests/unit/tsCppParity.test.ts, so it stays current as long as

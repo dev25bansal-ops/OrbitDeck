@@ -76,7 +76,8 @@ typedef struct orbitdeck_adcs_state {
     double pitch_deg;               /* deg */
     double yaw_deg;                 /* deg */
     double body_rates[3];           /* wx, wy, wz in deg/s */
-    double rw_speeds[4];            /* RPM — set by telecommand only, never integrated (TWN-3) */
+    double rw_speeds[4];            /* RPM — setpoint-held; a degrading bearing drags it below the
+                                       commanded setpoint (friction droop, see Step / README) */
     double rw_currents[4];          /* Amps — friction->current mapping */
     double rw_temps[4];             /* deg C — friction->temp mapping */
     double rw_frictions[4];         /* bearing friction mu */
@@ -165,6 +166,12 @@ private:
     EPSState   eps;
     double mission_time_s = 0.0;
     double dt_s = 0.01;
+    /* Commanded wheel-speed setpoints (RPM), written by telecommand. Step()
+     * holds each spinning wheel at its setpoint and applies the web-twin
+     * bearing-fault friction droop against it — see Step, section 2. Kept
+     * separate from the *reported* rw_speeds so a drooping (faulted) wheel is
+     * distinguishable from one that was never commanded. */
+    double rw_speed_setpoints[4] = {2450.0, 1800.0, 2100.0, 0.0};
 
     /* Physical constants actually used by the model.
      *
@@ -179,6 +186,43 @@ private:
      * integration step that uses it — not before. */
     static constexpr double MU_EARTH = 398600.4418; /* km^3/s^2 */
     static constexpr double R_EARTH  = 6378.137;    /* km */
+    /*
+     * ADCS wheel bearing-fault droop (Item A). The web twin holds a spinning
+     * wheel at its setpoint and lets a degrading bearing drag the reported
+     * speed below it:  speed = setpoint - max(0, mu - R_W_DROOP_KNEE)
+     * * R_W_DROOP_RPM_PER_FRIC  (src/web/src/sim/physicsEngine.ts:1172, with
+     * the seeded noise term deliberately omitted — see Step, section 2). Both
+     * constants are used by Step(), so (unlike the removed J2) each one is a
+     * claim the code backs.
+     */
+    static constexpr double R_W_DROOP_KNEE        = 0.03;  /* friction mu below which speed holds setpoint */
+    static constexpr double R_W_DROOP_RPM_PER_FRIC = 12000.0; /* RPM lost per unit mu above the knee */
+    /*
+     * Battery-cell thermal balance (Item C) — the full nonlinear form from
+     * `Implementation Specification.md:42`:
+     *
+     *     m·Cp·dT/dt = I²R + Q_exo − hA·(T⁴ − T_env⁴)      (T in kelvin)
+     *
+     * Every constant below is USED by Step(), so each is a claim the code backs
+     * (the W59/ISS-17 rule: no named constant for an unimplemented term).
+     *
+     *  - T_env is the spacecraft thermal-control-setpoint INTERIOR the cell
+     *    exchanges heat with (21.6 °C = 294.75 K). An interior battery cell does
+     *    not radiate to deep space; its equilibrium temperature is the TCS-held
+     *    environment, which is exactly why the cell nominal is 21.6 °C. At zero
+     *    electrical load (I²R = 0, Q_exo = 0) the balance therefore settles at
+     *    T = T_env = 21.6 °C — the nominal the I5 pins depend on.
+     *  - hA = ε·σ·A is the lumped radiative/conductive conductance to that
+     *    environment (Stefan-Boltzmann radiation + conduction, lumped).
+     *  - m·Cp is the lumped cell heat capacity; I²R uses the bus load current
+     *    (zero in the parity/nominal scenarios, so the cell sits at T_env).
+     */
+    static constexpr double CELL_THERMAL_MASS_CP = 45.0;        /* J/K, one cell (~0.05 kg x 900 J/kgK) */
+    static constexpr double CELL_EMISSIVITY_EPS  = 0.8;          /* TCS-coating surface emissivity */
+    static constexpr double SIGMA_SB             = 5.670373e-8;  /* W/m^2/K^4, Stefan-Boltzmann */
+    static constexpr double CELL_RAD_AREA_A      = 0.01;         /* m^2, effective heat-exchange area/cell */
+    static constexpr double CELL_INTERNAL_R_OHM  = 0.002;        /* ohm, cell ohmic (I^2 R) resistance */
+    static constexpr double CELL_ENV_TEMP_K      = 21.6 + 273.15;/* K, TCS-held interior = 21.6 C nominal */
 };
 
 } // namespace OrbitDeck
