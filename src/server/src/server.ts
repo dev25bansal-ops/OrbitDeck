@@ -1788,7 +1788,33 @@ app.get('/api/tle/:noradId', async (req, res) => {
 // I9/SRV-L4 fix: /api/spaceweather caches upstream NOAA responses in a plain
 // in-memory object (`spaceWeatherCache` below) with a 60s TTL — no Redis is
 // involved. AbortController bounds each upstream fetch to 4s.
-const spaceWeatherCache: { data: { kpIndex: number | null; xray: { fluxClass: string; fluxMagnitude: number } | null; fetchedAt: string } | null; ts: number } = { data: null, ts: 0 };
+/**
+ * LANE-4 (web-spaceweather) defect 2 — the shape of an /api/spaceweather payload.
+ *
+ * `fetchedAt` means "when was this DATA fetched upstream", NOT "when was this
+ * response written". The two used to be conflated: the live-streams branch
+ * below stamped `new Date()` on every response regardless of how old the cache
+ * entry it was serving was, so an upstream that died hours ago kept producing
+ * payloads that looked newly fetched. The client polls every 5 s, so nothing
+ * downstream had any way to tell a live reading from a frozen one.
+ *
+ * The per-feed `ageMs`/`stale` pair is passed through from `liveStreams`'s
+ * `withFreshness()`, which is already the single source of truth for freshness
+ * windows (`FRESH_WINDOWS_MS`). This endpoint does not re-derive them.
+ */
+type SpaceWeatherPayload = {
+  kpIndex: number | null;
+  xray: { fluxClass: string; fluxMagnitude: number } | null;
+  /** Upstream fetch time of the OLDEST feed carried here. */
+  fetchedAt: string;
+  /** Age/staleness per feed, straight from withFreshness(). null = feed absent. */
+  kpAgeMs: number | null;
+  kpStale: boolean;
+  xrayAgeMs: number | null;
+  xrayStale: boolean;
+};
+
+const spaceWeatherCache: { data: SpaceWeatherPayload | null; ts: number } = { data: null, ts: 0 };
 // Failure backoff state (see comment in catch block)
 const SW_BACKOFF_BASE_MS = 5_000;
 const SW_BACKOFF_CAP_MS = 300_000;
@@ -1831,12 +1857,34 @@ app.get('/api/spaceweather', spaceWeatherRateLimit, async (_req, res) => {
   const streamKp = streams.kp?.latest?.kp ?? null;
   const streamXray = streams.xray?.latest ?? null;
   if (streamKp !== null || streamXray !== null) {
-    const payload = {
+    // LANE-4 (web-spaceweather) defect 2: this used to stamp
+    // `fetchedAt: new Date().toISOString()` — a FRESH timestamp on every response,
+    // whatever age the live-streams cache entry underneath was. `getStreamData()`
+    // already computes per-feed freshness (`withFreshness()` attaches `ageMs` /
+    // `stale` against FRESH_WINDOWS_MS), so pass those through rather than
+    // re-deriving them here, and date the payload from the OLDEST feed it
+    // carries — one `fetchedAt` has to describe every value in the object, so
+    // the honest answer for a mixed-age payload is its oldest component.
+    const kpFetchedAt = streams.kp?.fetchedAt;
+    const xrayFetchedAt = streams.xray?.fetchedAt;
+    const stamps = [kpFetchedAt, xrayFetchedAt].filter(
+      (s): s is string => typeof s === 'string' && Number.isFinite(Date.parse(s)),
+    );
+    const fetchedAt =
+      stamps.length > 0
+        ? // reduce keeps the earliest parseable stamp without assuming input order.
+          stamps.reduce((oldest, s) => (Date.parse(s) < Date.parse(oldest) ? s : oldest))
+        : new Date().toISOString();
+    const payload: SpaceWeatherPayload = {
       kpIndex: streamKp,
       // liveStreams already stores the parsed shape the client expects, so no
       // re-parse and no second source of truth for the flux classification.
       xray: streamXray ? { fluxClass: streamXray.fluxClass, fluxMagnitude: streamXray.fluxMagnitude } : null,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt,
+      kpAgeMs: streams.kp?.ageMs ?? null,
+      kpStale: streams.kp?.stale ?? false,
+      xrayAgeMs: streams.xray?.ageMs ?? null,
+      xrayStale: streams.xray?.stale ?? false,
     };
     spaceWeatherCache.data = payload;
     spaceWeatherCache.ts = Date.now();
@@ -1902,7 +1950,19 @@ app.get('/api/spaceweather', spaceWeatherRateLimit, async (_req, res) => {
     if (!kpUpstreamOk && !xrayUpstreamOk) {
       throw new Error('SWPC upstream produced no usable reading');
     }
-    const payload = { kpIndex, xray, fetchedAt: new Date().toISOString() };
+    // LANE-4: this leg fetched NOAA directly, so the data IS fresh and the
+    // per-feed freshness fields say so explicitly. Stamping them stale/unknown
+    // would make a genuinely-live reading indistinguishable from a cached one,
+    // which is the same class of lie the live-streams branch above used to tell.
+    const payload: SpaceWeatherPayload = {
+      kpIndex,
+      xray,
+      fetchedAt: new Date().toISOString(),
+      kpAgeMs: kpIndex === null ? null : 0,
+      kpStale: false,
+      xrayAgeMs: xray === null ? null : 0,
+      xrayStale: false,
+    };
     spaceWeatherCache.data = payload;
     // ADV-10: stamp AFTER the fetch, not with the pre-fetch `now` captured at
     // the top of the handler. With the 4s abort, a timing-out fetch marked the

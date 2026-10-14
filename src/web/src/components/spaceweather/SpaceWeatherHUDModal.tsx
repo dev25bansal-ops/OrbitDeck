@@ -1,6 +1,6 @@
 import React from 'react';
 import { SatelliteState } from '../../types/satellite';
-import { useTelemetryStore, selectF107, selectSolarWind, selectTelemetryFeed } from '../../state/telemetryStore';
+import { useTelemetryStore, selectF107, selectSolarWind, selectTelemetryFeed, selectFeedFreshness, type FeedFreshness } from '../../state/telemetryStore';
 import {
   SunMedium, ShieldAlert, X
 } from 'lucide-react';
@@ -96,11 +96,42 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
   // documented fix (docs/installation.md §5) — conflating them would send an
   // operator to debug the wrong thing.
   const feed = useTelemetryStore(selectTelemetryFeed);
+  const freshness = useTelemetryStore(selectFeedFreshness);
   const feedBadge = (() => {
     if (feed.datasetsMissing) {
       return {
         text: 'DATASETS NOT INSTALLED',
         title: 'The public datasets (OPSSAT-AD / Telemanom) are not installed on the server, so live telemetry is unavailable. See docs/installation.md §5.',
+        className: 'bg-amber-50 text-amber-900 border-amber-400',
+      };
+    }
+    // LANE-4 (web-spaceweather) defect 4: a SUCCESSFUL POLL IS NOT A LIVE
+    // FEED. This badge used to be driven purely by `feed.live`, which reports
+    // that the last request came back. `/api/spaceweather` and
+    // `/api/streams/live` both answer 200 from a warm cache long after the
+    // upstream has died, so "the poll worked" and "this number is current" were
+    // conflated and the HUD could claim Live Sync over a frozen Kp for as long
+    // as anyone watched it.
+    //
+    // The gateway now passes per-feed freshness through (`withFreshness()` in
+    // liveStreams.ts), the engine TTL-gates its own cache, and both surface
+    // here. Checked BEFORE `feed.stale` because a per-feed staleness is a more
+    // specific and more actionable statement than "the last poll failed" — the
+    // poll may well have succeeded.
+    const staleFeeds = ([
+      ['Kp', freshness.kp],
+      ['X-ray', freshness.xray],
+      ['solar wind', freshness.solarWind],
+      ['F10.7', freshness.f107],
+    ] as [string, FeedFreshness][]).filter(([, f]) => f.stale);
+    if (staleFeeds.length > 0) {
+      const names = staleFeeds.map(([n]) => n).join(', ');
+      const ages = staleFeeds
+        .map(([n, f]) => `${n}: ${f.ageMs === null ? 'age unknown' : `${Math.round(f.ageMs / 60000)} min old`}`)
+        .join('; ');
+      return {
+        text: `STALE FEED — ${names.toUpperCase()}`,
+        title: `These feeds are past their freshness window but the gateway is still serving them (${ages}). The reading is real but no longer current — do not reason about a storm scenario from it.`,
         className: 'bg-amber-50 text-amber-900 border-amber-400',
       };
     }
@@ -112,9 +143,16 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
       };
     }
     if (feed.live) {
+      const oldest = [freshness.kp, freshness.xray, freshness.solarWind, freshness.f107]
+        .map((f) => f.ageMs)
+        .filter((a): a is number => typeof a === 'number')
+        .sort((a, b) => b - a)[0];
       return {
         text: 'NOAA GOES-18 Live Sync',
-        title: feed.lastSuccessAt ? `Last successful poll ${feed.lastSuccessAt}.` : undefined,
+        title:
+          `Last successful poll ${feed.lastSuccessAt ?? 'unknown'}.` +
+          // Say how fresh, so "Live Sync" is a claim the badge can back up.
+          (oldest === undefined ? '' : ` Oldest feed is ${Math.round(oldest / 60000)} min old.`),
         className: 'bg-emerald-50 text-emerald-800 border-emerald-300',
       };
     }

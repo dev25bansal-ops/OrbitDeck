@@ -49,6 +49,17 @@ b7.txt
 # the oxlint gate by being linted as source)
 dist-perf01debug/
 
+# CMake out-of-source build trees for the compiled twin (src/models/twin). The
+# documented commands are `cmake -S . -B build` and the descope variant
+# `cmake -S . -B build-descope`, both of which landed as untracked noise —
+# hundreds of object/dependency files — because only `dist/` was ignored.
+# Anchored under src/models/twin/ deliberately: an unanchored `build/` would
+# swallow any future directory of that name anywhere in the tree, which is the
+# hazard the `/data/` and `/outputs/` entries above are worded against.
+src/models/twin/build/
+src/models/twin/build-descope/
+src/models/twin/build-*/
+
 # Fleet wave captures: vitest/tsc transcripts and dev-server pids emitted by
 # the orchestrator across Waves 9-30. Anchored to root for the same reason as
 # /data/ above — an unanchored pattern would swallow real source directories.

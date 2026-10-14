@@ -98,10 +98,34 @@ type LiveXray = {
   fluxMagnitude: number;
 };
 
-/** A parsed live space-weather feed: usable numbers, or explicitly no data. */
+/**
+ * LANE-4 (web-spaceweather): how long a successfully-captured live feed may
+ * keep repainting into `state.spaceWeather` after the upstream stops answering.
+ *
+ * Matches `CACHED_VALUE_TTL_MS` in liveTelemetryService and the `kp`/`xray`
+ * windows in the server's `FRESH_WINDOWS_MS` — all three describe the same
+ * NOAA product, so the engine expires on the same clock the service and the
+ * gateway already use rather than inventing a fourth one.
+ */
+export const LIVE_FEED_TTL_MS = 10 * 60_000;
+
+/**
+ * A parsed live space-weather feed: usable numbers, or explicitly no data.
+ *
+ * The `*Stale` / `*AgeMs` pair rides along with the values on purpose. The
+ * server attaches them per feed (`withFreshness()` in liveStreams.ts) and the
+ * engine is the layer that repaints a cached value into the twin every tick, so
+ * this is the last place the age can still be attached before it is lost. The
+ * direct-NOAA fallback below fetches live and therefore reports fresh, which is
+ * what actually happened.
+ */
 interface LiveSpaceWeather {
   kp: number | null;
   xray: LiveXray | null;
+  kpStale?: boolean;
+  kpAgeMs?: number;
+  xrayStale?: boolean;
+  xrayAgeMs?: number;
 }
 
 const FLUX_CLASSES: readonly string[] = ['A', 'B', 'C', 'M', 'X'];
@@ -141,6 +165,19 @@ export function parseLiveSpaceWeather(raw: unknown): LiveSpaceWeather {
   return {
     kp,
     xray: fluxClass !== null && fluxMagnitude !== null ? { fluxClass, fluxMagnitude } : null,
+    // LANE-4 defect 2: the gateway now passes per-feed freshness through
+    // instead of re-stamping a fresh `fetchedAt` on every response, so read it
+    // here. Same fail-closed discipline as the numeric fields above.
+    //
+    // `undefined` (not `null`) means "this payload said nothing about the age".
+    // A gateway that predates the pass-through simply omits the fields, and
+    // inventing a `0` would render an unknown-age feed as brand new — the exact
+    // lie LANE-4 removes. Absent keys are also invisible to `toEqual`, so the
+    // parser's existing contract is unchanged for payloads without freshness.
+    kpStale: typeof o.kpStale === 'boolean' ? o.kpStale : undefined,
+    kpAgeMs: typeof o.kpAgeMs === 'number' && Number.isFinite(o.kpAgeMs) ? o.kpAgeMs : undefined,
+    xrayStale: typeof o.xrayStale === 'boolean' ? o.xrayStale : undefined,
+    xrayAgeMs: typeof o.xrayAgeMs === 'number' && Number.isFinite(o.xrayAgeMs) ? o.xrayAgeMs : undefined,
   };
 }
 
@@ -154,6 +191,27 @@ export class SatelliteDigitalTwin {
   // I9/I10: cached live external data (updated via external 30s poll, not hot loop)
   private cachedLiveKp: number | null = null;
   private cachedLiveXray: LiveXray | null = null;
+  // LANE-4 (web-spaceweather) defect 1: WHEN each cached value was captured.
+  //
+  // These two fields are the whole fix. `cachedLiveKp`/`cachedLiveXray` are
+  // repainted into `state.spaceWeather` on every 10 Hz tick from two places
+  // (the poll and `update()`), so a value captured once lived forever: the
+  // moment the upstream died, the HUD showed a frozen Kp that was
+  // indistinguishable from a quiet Sun, indefinitely.
+  //
+  // Deliberately wall-clock (`Date.now()`), NOT the mission clock: this is
+  // about how long a network reading has been cached, which is independent of
+  // scenario time. The alternative — reading mission time — would make a
+  // determinism-locked replay (pinned epoch, `enableLiveFeeds: false`) expire
+  // differently on every run and break the replay hashes.
+  private cachedLiveKpSetAtMs = 0;
+  private cachedLiveXraySetAtMs = 0;
+  // The gateway's own verdict on this feed, from `withFreshness()`. The TTL
+  // above can only catch a feed that stopped being re-captured; this catches
+  // one the gateway is still serving past its freshness window (e.g. the 4 s
+  // /api/spaceweather response succeeded but was already stale underneath).
+  private cachedLiveKpServerStale = false;
+  private cachedLiveXrayServerStale = false;
   private livePollTimer: ReturnType<typeof setInterval> | null = null;
   // H-2 fix: latched load-shedding state — EPS_ENABLE_EMERGENCY_SHEDDING must persist across ticks
   private loadSheddingActive = false;
@@ -210,18 +268,74 @@ export class SatelliteDigitalTwin {
     }
   }
 
+  /**
+   * LANE-4 (web-spaceweather) defect 1: the ONE place a cached live reading is
+   * allowed to paint itself into `state.spaceWeather`.
+   *
+   * Both the 30 s poll and the 10 Hz `update()` used to do this inline, and
+   * neither checked age — so a cached value never stopped painting. Two gates
+   * now apply, and a value must pass BOTH:
+   *
+   *   1. LOCAL TTL — `Date.now() - cachedLive*SetAtMs < LIVE_FEED_TTL_MS`.
+   *      Catches the feed that simply stopped updating.
+   *   2. SERVER VERDICT — the gateway's `withFreshness()` `stale` flag, latched
+   *      at capture. Catches the feed the gateway is still serving past its own
+   *      window: the poll succeeds (HTTP 200) while the value underneath is old.
+   *      Without this a fresh response over a stale cache would look healthy.
+   *
+   * When a feed fails a gate the VALUE IS LEFT ALONE — the last reading stays on
+   * screen — but `spaceWeather.*FeedStale` flips to true so the UI can say so.
+   * Blanking the number instead would be worse: an operator would read a missing
+   * Kp as "no geomagnetic activity", which is a different and equally wrong
+   * conclusion than a stale one. Age is published on every pass, including the
+   * fresh case, so a consumer never has to infer it.
+   */
+  private applyCachedLiveWeather(now: number = Date.now()): void {
+    const sw = this.state.spaceWeather;
+    if (this.cachedLiveKp !== null) {
+      const ageMs = Math.max(0, now - this.cachedLiveKpSetAtMs);
+      const stale = this.cachedLiveKpServerStale || ageMs >= LIVE_FEED_TTL_MS;
+      if (!stale) sw.kpIndex = this.cachedLiveKp;
+      sw.kpFeedAgeMs = ageMs;
+      sw.kpFeedStale = stale;
+    }
+    if (this.cachedLiveXray !== null) {
+      const ageMs = Math.max(0, now - this.cachedLiveXraySetAtMs);
+      const stale = this.cachedLiveXrayServerStale || ageMs >= LIVE_FEED_TTL_MS;
+      if (!stale) {
+        sw.solarXrayFlux = this.cachedLiveXray.fluxClass;
+        sw.solarXrayMagnitude = this.cachedLiveXray.fluxMagnitude;
+      }
+      sw.xrayFeedAgeMs = ageMs;
+      sw.xrayFeedStale = stale;
+    }
+  }
+
   // I9/I10: Poll external feeds on 30s cadence via backend proxy preferred; not in 10 Hz hot loop
   private async pollLiveExternalFeeds() {
     try {
       // Prefer backend proxy /api/spaceweather (avoids CORS); fallback to direct NOAA
       const proxyKp = await this.fetchViaProxyOrDirect();
-      if (proxyKp.kp !== null) this.cachedLiveKp = proxyKp.kp;
-      if (proxyKp.xray !== null) this.cachedLiveXray = proxyKp.xray;
-      if (this.cachedLiveKp !== null) this.state.spaceWeather.kpIndex = this.cachedLiveKp;
-      if (this.cachedLiveXray !== null) {
-        this.state.spaceWeather.solarXrayFlux = this.cachedLiveXray.fluxClass;
-        this.state.spaceWeather.solarXrayMagnitude = this.cachedLiveXray.fluxMagnitude;
+      if (proxyKp.kp !== null) {
+        this.cachedLiveKp = proxyKp.kp;
+        // LANE-4: re-stamp on every poll that actually returns a reading.
+        //
+        // Deliberately NOT "only when the value differs". A stable Kp is not a
+        // stale Kp: the real feed sits at one value for hours at a time, and
+        // stamping only on change would expire a perfectly healthy feed. The
+        // danger LANE-4 has to catch is the opposite case — the gateway serving
+        // a dead cache — and that is gate 2 below, the gateway's own `stale`
+        // verdict. This local TTL's job is narrower: catch a feed whose polls
+        // stop returning anything at all.
+        this.cachedLiveKpSetAtMs = Date.now();
+        this.cachedLiveKpServerStale = proxyKp.kpStale ?? false;
       }
+      if (proxyKp.xray !== null) {
+        this.cachedLiveXray = proxyKp.xray;
+        this.cachedLiveXraySetAtMs = Date.now();
+        this.cachedLiveXrayServerStale = proxyKp.xrayStale ?? false;
+      }
+      this.applyCachedLiveWeather();
       // I9: ISS proxy conflates altitude — only update lat/lng if altitude within LEO bounds for this bus
       const liveCoords = await liveTelemetryService.fetchLiveSatelliteCoordinates();
       if (liveCoords !== null) {
@@ -249,7 +363,18 @@ export class SatelliteDigitalTwin {
       liveTelemetryService.fetchRealKpIndex(),
       liveTelemetryService.fetchRealXrayFlux(),
     ]);
-    return { kp, xray };
+    // LANE-4: this leg talks to NOAA directly, so anything it returns is
+    // genuinely fresh — say so explicitly rather than leaving the fields
+    // undefined, so a UI reading freshness cannot mistake this path for an
+    // age it was never told.
+    return {
+      kp,
+      xray,
+      kpStale: false,
+      kpAgeMs: kp === null ? undefined : 0,
+      xrayStale: false,
+      xrayAgeMs: xray === null ? undefined : 0,
+    };
   }
 
   private startLiveFeedPolling() {
@@ -828,12 +953,11 @@ export class SatelliteDigitalTwin {
     this.tickIndex += 1;
 
     // I10: Removed hot-loop pollLiveExternalFeeds() — live feeds now polled on 30s interval via startLiveFeedPolling()
-    // Sync cached live weather into state (already done in poll, but keep hot copy here)
-    if (this.cachedLiveKp !== null) this.state.spaceWeather.kpIndex = this.cachedLiveKp;
-    if (this.cachedLiveXray !== null) {
-      this.state.spaceWeather.solarXrayFlux = this.cachedLiveXray.fluxClass;
-      this.state.spaceWeather.solarXrayMagnitude = this.cachedLiveXray.fluxMagnitude;
-    }
+    // Sync cached live weather into state. LANE-4: this used to inline-copy
+    // `cachedLiveKp`/`cachedLiveXray` with no age check, which is what let a
+    // dead feed keep repainting forever; it now goes through the single
+    // TTL-gated applicator (see applyCachedLiveWeather).
+    this.applyCachedLiveWeather(now);
 
     // 1. Orbital Dynamics & Ground Track — I2: SGP4 primary, sine fallback
     if (this.orbitPropagator) {

@@ -114,25 +114,48 @@ an assumption. **Parity is NOT established, and G6 now enforces that.**
 | Engine | FNV-1a of the fixed `parity_run()` scenario |
 |---|---|
 | TypeScript (`physicsEngine.ts`, dt pinned to 0.01) | `d9fc6b24cd4adac0` |
-| C++ (`verify_twin.cpp`, fixed 100 Hz) | `24a84f74c1490bb3` **†** |
+| C++ (`verify_twin.cpp`, fixed 100 Hz) | `24a84f74c1490bb3` |
 
-**† W64 staleness caveat.** Both hashes were measured **2026-10-04** — the TS
-side by `src/web/tests/unit/tsCppParity.test.ts` (which re-runs the same
-scenario and ports this file's 64-bit FNV-1a byte-for-byte, and is still
-re-verified on every web test run, so the TS row is current as long as that
-suite stays green), the C++ side by building this harness with MSVC 14.44 /
-CMake. **The C++ row predates commit b60b28b (W64)**, which edited
-`orbitdeck_twin_model.cpp`/`.h`: a nullptr telecommand guard in
+**† W64 caveat — CLOSED 2026-10-14 by re-measurement.** This value was
+previously a 2026-10-04 measurement that predated commit b60b28b (W64), which
+edited `orbitdeck_twin_model.cpp`/`.h`: a nullptr telecommand guard in
 `ExecuteTelecommand` (dead code for the hashed scenario — it never passes a
 null), a comment refresh, and removal of the unused `J2` constant. By
 inspection that diff touches none of the formulas the `parity_run()` hash
-covers, so the value is *expected* to be unchanged — but the harness has not
-been re-run since, and this box has no C++ toolchain. Treat the C++ row as a
-2026-10-04 measurement and **re-measure it on a machine with the toolchain**
-before quoting it as current. (At the 2026-10-04 measurement the harness had
-36 assertions in its default path, 35 passing with G6 the only failure; W64
-then added two null-facade checks, and this revision adds two value pins —
-see the gate list above for the current count.)
+covers, but the harness had not been re-run since.
+
+It has now been re-run. Built with **CMake 4.2.0 + GCC 16.2.0 (MinGW-w64
+UCRT)**, `MinGW Makefiles` generator, `-O2` via `CMAKE_BUILD_TYPE=Release`;
+`verify_twin parity_golden.txt`. Result:
+
+- **The hash is UNCHANGED at `24a84f74c1490bb3`**, exactly as the
+  by-inspection prediction expected.
+- G1–G5 pass — 39 of 40 assertions — with G6 the only failure, by value
+  MISMATCH.
+- The original value was measured with **MSVC 14.44**; this one used **GCC
+  16.2.0**. Two toolchains producing the same hash is stronger evidence than a
+  re-run on the original compiler would have been: a hash difference caused by
+  floating-point or `char` signedness divergence between toolchains would have
+  surfaced here, and did not. Treat the value as a stable measurement rather
+  than a toolchain artifact.
+
+The TS row is re-verified on every web test run by
+`src/web/tests/unit/tsCppParity.test.ts`, which re-runs the same scenario and
+ports this file's 64-bit FNV-1a byte-for-byte.
+
+**Reproducing the re-measurement** (needs CMake >= 3.16 and a C++17 compiler;
+the repo has no toolchain pinned, so both are prerequisites):
+
+```bash
+cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release   # GCC/MinGW
+cmake --build build
+./build/verify_twin src/models/twin/parity_golden.txt   # G6 enforced -> MISMATCH (exit 1)
+```
+
+Note the generator flag: without it CMake picks a Visual Studio generator and
+fails with `CMAKE_CXX_COMPILER not set` on a machine with MSVC absent but MinGW
+present. `build/` is not in the repo's `.gitignore`, so the documented build
+path leaves untracked noise — see `.gitignore` (lane/cpp-twin).
 
 `parity_golden.txt` holds the **TypeScript** vector — that is the value G6
 exists to check the C++ engine against — so `verify_twin` reports `MISMATCH`

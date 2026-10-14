@@ -54,6 +54,17 @@ vi.mock('../../state/telemetryStore', () => ({
   selectF107: (s: { snapshot: { f107: unknown } }) => s.snapshot.f107,
   selectSolarWind: (s: { snapshot: { solarWind: unknown } }) => s.snapshot.solarWind,
   selectTelemetryFeed: (s: { feed: unknown }) => s.feed,
+  // LANE-4: the header badge now also reads per-feed freshness. Default to
+  // "nothing stale, ages unknown" so the pre-existing W59 badge assertions
+  // (datasetsMissing → stale → live → connecting) still exercise the branch
+  // they were written for. The staleness branch itself is covered in
+  // SpaceWeatherHUDModal.lane4.test.tsx.
+  selectFeedFreshness: () => ({
+    kp: { stale: false, ageMs: null },
+    xray: { stale: false, ageMs: null },
+    solarWind: { stale: false, ageMs: null },
+    f107: { stale: false, ageMs: null },
+  }),
 }));
 
 /**
