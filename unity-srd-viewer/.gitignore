@@ -19,3 +19,7 @@
 
 *.slnx
 .vscode/
+
+# EULA-gated Sony SRD plugin (binary .unitypackage install — never commit; COLLABORATION.md rule 5).
+# Each machine imports it from D:/srd-install/downloads/ via the -importPackage CLI flag (see SETUP.md).
+/Assets/SRDisplayUnityPlugin/
