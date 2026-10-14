@@ -87,15 +87,20 @@ SatelliteTwinEngine::SatelliteTwinEngine(double alt_km, double /*inc_deg*/, doub
 void SatelliteTwinEngine::Step() {
     mission_time_s += dt_s;
 
-    // 1. Orbital Kinematics with Earth Rotation.
-    //    W59/ISS-17: the heading previously read "and J2 Nodal Precession"
-    //    with a note that the J2 constant was "declared but not actually
-    //    applied". Both are now false — the unused constant was deleted from
-    //    the header, so only circular-orbit phase + Earth rotation run here.
-    //    J2 nodal precession remains a roadmap item (README "Model Fidelity").
+    // 1. Orbital Kinematics with Earth Rotation and J2 nodal precession.
+    //    TWN-3 roadmap item 2 (J2 nodal precession): the SSO right ascension of
+    //    the ascending node (RAAN) advances at the Sun-tracking rate 0.9856
+    //    deg/day. The ground-track longitude inherits that node drift on top of
+    //    the circular-orbit phase and the Earth rotation term; latitude is
+    //    unaffected (it is the orbit-phase latitude). J2 proper feeds this.
+    //    (The old "J2 constant removed" note from W59 is superseded by this item.)
     double omega_orbit = 360.0 / (95.2 * 60.0);
     double omega_earth = 360.0 / 86400.0;
-    orbit.longitude_deg = std::fmod(orbit.longitude_deg + (omega_orbit - omega_earth) * dt_s, 360.0);
+    double j2_node_rate_deg_s = (0.9856 / 86400.0); // RAAN advance, deg/s
+    orbit.longitude_deg = std::fmod(orbit.longitude_deg +
+                                        (omega_orbit - omega_earth + j2_node_rate_deg_s) *
+                                            dt_s,
+                                    360.0);
     // FEAT-18: physically correct ground-track latitude for a circular orbit,
     // lat = asin(sin(inc) * sin(orbit phase)) — bounded by ±min(inc, 90)° and phased
     // by the actual orbital period (95.2 min, matching omega_orbit above). The prior
