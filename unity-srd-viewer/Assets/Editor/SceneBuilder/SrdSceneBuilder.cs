@@ -169,85 +169,94 @@ namespace OrbitDeck.SrdViewer.SceneBuilder
                 Debug.Log("[SRD-Scene] Reused existing URP pipeline asset at " + URP_PIPELINE_PATH);
             }
 
-            // --- renderer asset ---
-            // URP 17.6 changed the pipeline->renderer wiring: `UniversalRenderPipelineAsset.renderers`
-            // is now a ReadOnlySpan<ScriptableRenderer> (internal m_Renderers), and the settable list is the
-            // serialized `m_RendererDataList` (exposed only as the read-only `rendererDataList` span). There
-            // is NO public Contains/Add API on a vanilla `UniversalRenderPipelineAsset` anymore, so we can no
-            // longer build a standalone `UniversalRendererData` and `Add()` it to the pipeline from code.
-            //
-            // The renderer is therefore LEFT AT URP DEFAULT: UniversalRenderPipelineAsset.Create() (above)
-            // assigns a default UniversalRendererData, and a freshly-created asset is reset by the editor to
-            // provision its default renderer. The default renderer is sufficient for this demo scene
-            // (forward rendering, no custom SRP render passes are required).
-            //
-            // VERIFY AFTER FIRST OPEN: open Assets/URP/UniversalPipelineAsset.asset in the inspector and
-            // confirm the "Renderer List" contains one default "UniversalRenderer" entry. (If a future run
-            // created an orphan Assets/URP/UniversalRenderer.asset, it is unused — delete it from the
-            // Project window; nothing references it.)
-            //
-            // Custom render passes (if ever needed) would require a CUSTOM UniversalRendererData SUBCLASS
-            // (a [CreateAssetMenu] script deriving UniversalRendererData whose Create()/AddRenderPass() are
-            // overridden), then assigning THAT type via the pipeline asset's Renderer List — not a code Add().
-
-            Debug.Log("[SRD-Scene] URP renderer left at default (vanilla UniversalRenderPipelineAsset no longer supports code-based renderers.Add in URP 17.6).");
+            // --- renderer asset (source-verified against URP 17.6) ---
+            // URP source (Runtime/Data/UniversalRenderPipelineAsset.cs):
+            //   * Create() (line 699) assigns only a TRANSIENT
+            //     CreateInstance<UniversalRendererData>() — it does NOT serialize,
+            //     so the saved pipeline asset ends up with
+            //     m_RendererDataList[0] = {fileID: 0}, CreatePipeline() returns
+            //     null (line 795), and the player build fails with
+            //     "Default Renderer is missing".
+            //   * The Reset() callback that provisions a real renderer asset
+            //     (line 689) fires on inspector interaction only — NEVER in
+            //     batchmode, so it cannot be relied on here.
+            //   * LoadBuiltinRendererData() (line 760, public editor API) is the
+            //     reliable path: it creates a PERSISTENT UniversalRenderer.asset
+            //     and assigns it into slot 0.
+            var renderers = urp.rendererDataList;
+            if (renderers.Length == 0 || renderers[0] == null)
+            {
+                urp.LoadBuiltinRendererData(RendererType.UniversalRenderer);
+                EditorUtility.SetDirty(urp);
+                AssetDatabase.SaveAssets();
+                var wired = urp.rendererDataList.Length > 0 ? urp.rendererDataList[0] : null;
+                Debug.Log("[SRD-Scene] URP renderer provisioned via LoadBuiltinRendererData() -> " +
+                          AssetDatabase.GetAssetPath(wired));
+            }
+            else
+            {
+                Debug.Log("[SRD-Scene] URP pipeline already has a renderer: " +
+                          AssetDatabase.GetAssetPath(urp.rendererDataList[0]));
+            }
 
             // Reasonable defaults. The display is volumetric (Sony handles
             // stereo/crosstalk), so post-process antialiasing matters less; MSAA
-            // is left at URP default (off). Shadow distance ~100 (this is the
-            // mainLightShadow.maxDistance exposed on the pipeline asset).
+            // is left at URP default (off). Shadow distance ~100.
             urp.shadowDistance = 100f;
 
-            // --- assign the pipeline to QualitySettings ---
-            // Public property (settable in URP 17) applies it to the CURRENT
-            // quality level.
-            QualitySettings.renderPipeline = urp;
-
-            // Belt-and-suspenders: also write the serialized m_RenderPipeline on
-            // ProjectSettings so the pipeline is present on EVERY quality level,
-            // not only the selected one. Fully guarded — a failure here only
-            // downgrades to "applied to active level" (already done above) and
-            // never aborts the build.
+            // --- assign the pipeline GLOBALLY + to every quality level ---
+            // A player build fails with "assets in its associated Quality
+            // levels and Graphics Settings that belong to different render
+            // pipelines" unless EVERY quality level AND the GraphicsSettings
+            // default agree on the same pipeline. Setting only the active level
+            // (QualitySettings.renderPipeline) leaves the other levels and
+            // GraphicsSettings at {fileID: 0} -> build error. (This exact
+            // failure was hit and fixed 2026-10-14; the old
+            // WritePipelineToAllQualityLevels searched ProjectSettings.asset for
+            // a non-existent 'm_RenderPipeline' field and only ever patched the
+            // active level.)
+            GraphicsSettings.defaultRenderPipeline = urp;
+            QualitySettings.renderPipeline = urp; // active level (public property)
             WritePipelineToAllQualityLevels(urp);
+            EditorUtility.SetDirty(urp);
+            Debug.Log("[SRD-Scene] URP pipeline assigned to GraphicsSettings default + all " +
+                      QualitySettings.names.Length + " quality levels.");
 
             asset = urp;
         }
 
+        // Every quality level's pipeline lives in ProjectSettings/
+        // QualitySettings.asset as m_QualitySettings[i].customRenderPipeline
+        // (6 entries in this project). The public API only exposes
+        // GetRenderPipelineAssetAt(int) / renderPipeline (active level) — there
+        // is no public per-level SETTER (verified against the 6000.6.5f1
+        // CoreModule XML docs), so write the serialized array directly.
         static void WritePipelineToAllQualityLevels(UniversalRenderPipelineAsset urp)
         {
             try
             {
-                // ProjectSettings/ProjectSettings.asset holds the serialized
-                // QualitySettings (m_RenderPipeline). LoadMainAssetAtPath is the
-                // canonical way to get a SerializedObject on a project-settings
-                // file from an editor script.
-                var proj = AssetDatabase.LoadMainAssetAtPath("ProjectSettings/ProjectSettings.asset");
+                var proj = AssetDatabase.LoadMainAssetAtPath("ProjectSettings/QualitySettings.asset");
                 if (proj == null)
                 {
-                    Debug.LogWarning("[SRD-Scene] Could not load ProjectSettings.asset; relying on QualitySettings.renderPipeline (active level only).");
+                    Debug.LogWarning("[SRD-Scene] Could not load QualitySettings.asset; pipeline applied to the active level + GraphicsSettings only.");
                     return;
                 }
-
                 var so = new SerializedObject(proj);
-                var prop = so.FindProperty("m_RenderPipeline");
-                if (prop != null && prop.propertyType == SerializedPropertyType.ObjectReference)
+                var levels = so.FindProperty("m_QualitySettings");
+                if (levels == null || levels.arraySize == 0)
                 {
-                    prop.objectReferenceValue = urp;
-                    so.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(proj);
-                    Debug.Log("[SRD-Scene] Wrote m_RenderPipeline on ProjectSettings (all quality levels).");
+                    Debug.LogWarning("[SRD-Scene] m_QualitySettings array not found; pipeline applied to the active level + GraphicsSettings only.");
                     return;
                 }
-
-                // VERIFY AFTER FIRST OPEN (Unity not available on authoring box):
-                //   If the above found nothing, open ProjectSettings/ProjectSettings.
-                //   asset in a text editor and check the exact serialized field
-                //   name for the render pipeline (it may be named differently or
-                //   be a per-level array on this URP/Unity version). The direct
-                //   QualitySettings.renderPipeline assignment already applied the
-                //   pipeline to the ACTIVE quality level, which is what the demo
-                //   runs on, so the scene is still buildable either way.
-                Debug.LogWarning("[SRD-Scene] No settable 'm_RenderPipeline' serialized property found; pipeline applied to the active quality level only (QualitySettings.renderPipeline). VERIFY the serialized field name after first open.");
+                for (int i = 0; i < levels.arraySize; i++)
+                {
+                    var crp = levels.GetArrayElementAtIndex(i).FindPropertyRelative("customRenderPipeline");
+                    if (crp != null && crp.propertyType == SerializedPropertyType.ObjectReference)
+                        crp.objectReferenceValue = urp;
+                }
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(proj);
+                Debug.Log("[SRD-Scene] Wrote customRenderPipeline on all " + levels.arraySize + " quality levels (QualitySettings.asset).");
             }
             catch (Exception e)
             {
