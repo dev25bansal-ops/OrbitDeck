@@ -51,10 +51,10 @@ import { useTelemetryStore, selectXray } from '../../state/telemetryStore';
 import { GuidanceVectors } from './GuidanceVectors';
 
 const GLB_URL = '/models/satellite/satellite.glb';
-/** Audit 3.3 (Wave 52): distant-view LOD. The asset is NOT shipped yet (the
- *  export pipeline cannot reduce the flat-shaded source — see
- *  scripts/export-satellite-lod1-glb.mjs). Everything below degrades to
- *  LOD0-only when the file is absent, exactly like today. */
+/** Audit 3.3 (Wave 52) distant-view LOD, LANE 2: the asset now SHIPS —
+ *  3 080 tris vs the hero's 8 266, produced at lower subdivision in Blender.
+ *  The HEAD probe below is kept regardless: it is what makes a missing or
+ *  corrupt LOD1 fall back to ProceduralLod1Layer instead of a blank canvas. */
 const GLB_LOD1_URL = '/models/satellite/satellite-lod1.glb';
 
 /**
@@ -197,13 +197,21 @@ const GltfLod1Layer: React.FC = () => {
   );
 };
 
-/** Audit 3.3 closure: the ALWAYS-AVAILABLE LOD1 floor. The simplified GLB
- *  asset cannot be produced without a Blender source (the shipped hero GLB
- *  is flat-shaded fragments MeshoptSimplifier provably cannot reduce), so the
- *  distance swap falls back to a procedural proxy built from shared module
- *  geometries — ~1% of the hero's 8 266 tris, one shared material, no
- *  per-instance disposal. This makes the LOD chain real today; when a real
- *  LOD1 GLB lands at GLB_LOD1_URL the probe flips back to GltfLod1Layer. */
+/** Audit 3.3 closure: the ALWAYS-AVAILABLE LOD1 floor. While no LOD1 GLB
+ *  existed at GLB_LOD1_URL, the distance swap fell back to a procedural proxy
+ *  built from shared module geometries — ~1% of the hero's 8 266 tris, one
+ *  shared material, no per-instance disposal.
+ *
+ *  LANE 2: a real LOD1 now ships (3 080 tris, 37% of LOD0, 178 KiB), produced
+ *  at LOWER SUBDIVISION in Blender via ORBITDECK_LOD_SCALE rather than by
+ *  post-hoc decimation — see tools/blender/build_satellite.py and the header of
+ *  scripts/export-satellite-lod1-glb.mjs for why the node-side simplifier could
+ *  never have worked on this flat-shaded asset. So GltfLod1Layer is now the path
+ *  actually taken at distance.
+ *
+ *  This proxy is KEPT as the fallback, not deleted: it is what keeps a missing
+ *  or corrupt LOD1 degrading to a cheaper model rather than to a blank canvas,
+ *  which is the whole point of the HEAD probe above. */
 //
 // W59: the five LOD1_* geometry/material singletons moved with
 // `buildLod1ProxyGroup` into `satelliteGltfPipeline.ts`, where the proxy is

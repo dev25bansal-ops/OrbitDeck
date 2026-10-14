@@ -70,6 +70,40 @@ MAT_THERMAL_BLACK = make_mat("THERMAL_BLACK_ANODIZE", (0.02, 0.02, 0.025), 0.30,
 MAT_TAPE = make_mat("MLI_TAPE", (0.88, 0.88, 0.82), 0.10, 0.60)
 MAT_ELASTOMER = make_mat("SILICONE_ELASTOMER", (0.06, 0.06, 0.07), 0.0, 0.85)
 
+# ------------------------------------------------------------------ LOD scale
+# ORBITDECK_LOD_SCALE (default 0 = OFF, i.e. the full-detail LOD0 build that
+# ships as satellite.glb and that CI's 300 KiB asset budget is measured against).
+#
+# Lane 2 of COLLABORATION.md: produce satellite-lod1.glb, the distant-view LOD.
+#
+# WHY SUBDIVISION AND NOT POST-HOC DECIMATION. The obvious approach — build at
+# full detail, then run a simplifier over the exported GLB — provably cannot
+# work on this asset, and src/web/scripts/export-satellite-lod1-glb.mjs already
+# proves it: it reduces 8266 -> 7254 triangles (12%) against a 50% gate and
+# refuses to write. The reason is that the glTF exporter splits every face to
+# bake flat-shaded normals, so the mesh arrives as isolated 1–3 triangle islands
+# that MeshoptSimplifier cannot collapse, and glTF-Transform's weld() cannot
+# reconnect them because it hashes the whole vertex stream and never matches
+# across a UV/normal seam.
+#
+# Re-exporting at LOWER SUBDIVISION sidesteps the problem entirely: fewer
+# segments means fewer faces to begin with, so there is nothing to collapse and
+# no seam to fail to weld across. This is the fix that file's own header points
+# at, and it keeps the node-name contract intact because scaling happens inside
+# the primitive helpers — object names are untouched.
+ORBITDECK_LOD_SCALE = float(os.environ.get("ORBITDECK_LOD_SCALE", "0") or 0)
+# Floor so a heavily-scaled LOD cannot produce a 0- or 1-segment primitive,
+# which Blender rejects (and which would render as a degenerate sliver).
+ORBITDECK_LOD_MIN_SEG = int(os.environ.get("ORBITDECK_LOD_MIN_SEG", "4") or 4)
+
+
+def _seg(n):
+    """Scale a primitive's segment count for the LOD build; identity at scale 0."""
+    if ORBITDECK_LOD_SCALE <= 0:
+        return n
+    return max(ORBITDECK_LOD_MIN_SEG, int(round(n * ORBITDECK_LOD_SCALE)))
+
+
 def add_box(name, size, loc, mat, rot=(0, 0, 0), parent=None):
     bpy.ops.mesh.primitive_cube_add(size=1, location=loc, rotation=rot)
     obj = bpy.context.active_object
@@ -82,7 +116,7 @@ def add_box(name, size, loc, mat, rot=(0, 0, 0), parent=None):
     return obj
 
 def add_cyl(name, radius, depth, loc, mat, rot=(0, 0, 0), vertices=24, parent=None):
-    bpy.ops.mesh.primitive_cylinder_add(radius=radius, depth=depth, location=loc, rotation=rot, vertices=vertices)
+    bpy.ops.mesh.primitive_cylinder_add(radius=radius, depth=depth, location=loc, rotation=rot, vertices=_seg(vertices))
     obj = bpy.context.active_object
     obj.name = name
     obj.data.materials.append(mat)
@@ -92,7 +126,7 @@ def add_cyl(name, radius, depth, loc, mat, rot=(0, 0, 0), vertices=24, parent=No
     return obj
 
 def add_cone(name, radius1, depth, loc, mat, radius2=0.0, rot=(0, 0, 0), vertices=16, parent=None):
-    bpy.ops.mesh.primitive_cone_add(radius1=radius1, radius2=radius2, depth=depth, location=loc, rotation=rot, vertices=vertices)
+    bpy.ops.mesh.primitive_cone_add(radius1=radius1, radius2=radius2, depth=depth, location=loc, rotation=rot, vertices=_seg(vertices))
     obj = bpy.context.active_object
     obj.name = name
     obj.data.materials.append(mat)
@@ -102,7 +136,7 @@ def add_cone(name, radius1, depth, loc, mat, radius2=0.0, rot=(0, 0, 0), vertice
     return obj
 
 def add_sphere(name, radius, loc, mat, segments=24, ring_count=16, parent=None):
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=radius, location=loc, segments=segments, ring_count=ring_count)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=radius, location=loc, segments=_seg(segments), ring_count=_seg(ring_count))
     obj = bpy.context.active_object
     obj.name = name
     obj.data.materials.append(mat)
@@ -114,7 +148,7 @@ def add_sphere(name, radius, loc, mat, segments=24, ring_count=16, parent=None):
 def add_torus(name, major_radius, minor_radius, loc, mat, rot=(0, 0, 0), major_segments=24, minor_segments=8, parent=None):
     bpy.ops.mesh.primitive_torus_add(major_radius=major_radius, minor_radius=minor_radius,
                                      location=loc, rotation=rot,
-                                     major_segments=major_segments, minor_segments=minor_segments)
+                                     major_segments=_seg(major_segments), minor_segments=_seg(minor_segments))
     obj = bpy.context.active_object
     obj.name = name
     obj.data.materials.append(mat)
