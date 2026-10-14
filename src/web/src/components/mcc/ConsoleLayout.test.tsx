@@ -186,6 +186,15 @@ vi.mock('../../state/twinStore', () => ({
 vi.mock('../../state/telemetryStore', () => ({
   selectKp: (snap: TelemetrySnapshotStore): KpReading | undefined => snap.kp,
   useTelemetryStore: (get: (snap: TelemetrySnapshotStore) => unknown): unknown => get(h.telemetry),
+  // LANE-4: the lazily-imported space-weather HUD badge reads per-feed
+  // freshness. ConsoleLayout itself does not, but vi.mock replaces the whole
+  // module, so the export has to exist for the lazy import to resolve.
+  selectFeedFreshness: () => ({
+    kp: { stale: false, ageMs: null },
+    xray: { stale: false, ageMs: null },
+    solarWind: { stale: false, ageMs: null },
+    f107: { stale: false, ageMs: null },
+  }),
 }));
 
 vi.mock('../../utils/mccTrack', () => ({

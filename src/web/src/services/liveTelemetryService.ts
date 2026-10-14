@@ -677,11 +677,21 @@ class LiveTelemetryService {
 
 export interface LiveStreamData {
   status: string;
-  kp: { latest: { kp: number; timestamp: string }; history: { kp: number; timestamp: string }[]; fetchedAt: string } | null;
-  xray: { latest: { fluxClass: string; fluxMagnitude: number; timestamp: string }; history: { fluxClass: string; fluxMagnitude: number; timestamp: string }[]; fetchedAt: string } | null;
-  solarWind: { latest: { density: number | null; speed: number | null; temperature: number | null; timestamp: string }; history: unknown[]; fetchedAt: string } | null;
-  f107: { latest: { flux: number; timestamp: string }; history: { flux: number; timestamp: string }[]; fetchedAt: string } | null;
-  tles: { satellites: FleetTle[]; fetchedAt: string } | null;
+  // LANE-4 (web-spaceweather) defect 3: the gateway attaches `ageMs` + `stale`
+  // to EVERY feed via `withFreshness()` (liveStreams.ts), but these five
+  // primary feeds — the ones an operator actually reads — did not declare them,
+  // so the freshness the server computed had no typed path into the store and
+  // the HUD could not show it. The three optional hub feeds below already
+  // carried the pair; this extends the same contract to the rest.
+  //
+  // Optional so existing fixtures that stub only the value keep compiling;
+  // ABSENT means "this build predates the freshness pass-through", which the
+  // consumers below treat as not-stale rather than as fresh-by-default.
+  kp: { latest: { kp: number; timestamp: string }; history: { kp: number; timestamp: string }[]; fetchedAt: string; ageMs?: number; stale?: boolean } | null;
+  xray: { latest: { fluxClass: string; fluxMagnitude: number; timestamp: string }; history: { fluxClass: string; fluxMagnitude: number; timestamp: string }[]; fetchedAt: string; ageMs?: number; stale?: boolean } | null;
+  solarWind: { latest: { density: number | null; speed: number | null; temperature: number | null; timestamp: string }; history: unknown[]; fetchedAt: string; ageMs?: number; stale?: boolean } | null;
+  f107: { latest: { flux: number; timestamp: string }; history: { flux: number; timestamp: string }[]; fetchedAt: string; ageMs?: number; stale?: boolean } | null;
+  tles: { satellites: FleetTle[]; fetchedAt: string; ageMs?: number; stale?: boolean } | null;
   // B-plan hub feeds: optional so older snapshots (and existing test fixtures
   // that only stub kp) keep typechecking. Absent/null = stale, never defaulted.
   satnogs?: { satellites: FleetTle[]; fetchedAt: string; ageMs: number; stale: boolean } | null;

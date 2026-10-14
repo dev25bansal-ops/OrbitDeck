@@ -65,6 +65,14 @@ vi.mock('../../state/twinStore', () => ({
 vi.mock('../../state/telemetryStore', () => ({
   selectKp: (): null => null,
   useTelemetryStore: (sel: () => null): null => sel(),
+  // LANE-4: see ConsoleLayout.test.tsx — vi.mock replaces the whole module, so
+  // the lazily-imported HUD's freshness selector must exist here too.
+  selectFeedFreshness: () => ({
+    kp: { stale: false, ageMs: null },
+    xray: { stale: false, ageMs: null },
+    solarWind: { stale: false, ageMs: null },
+    f107: { stale: false, ageMs: null },
+  }),
 }));
 
 vi.mock('../../hooks/useMissionClock', () => ({

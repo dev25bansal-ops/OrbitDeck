@@ -72,14 +72,18 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * turns into a per-pack load-time rejection.
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
- * re-measured 2026-10-12. The twin DOES take a params argument: :417 declares
- * `injectFault(faultType, intensity = 1.0, params: InjectParams = {})` and :421-427
- * stores a copy on the active fault, which the arms read as `fault.params.<key>`.
+ * re-measured 2026-10-14 (LANE-4 added the live-feed freshness block ahead of
+ * these arms, so every cited line below moved; the citation test
+ * `faultRouting.test.ts > cites the current physicsEngine read line` is what
+ * proves these numbers are current). The twin DOES take a params argument: :542
+ * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
+ * and :546-552 stores a copy on the active fault, which the arms read as
+ * `fault.params.<key>`.
  * 4 of the 17 keys below are read today, each at the line cited:
- *   friction_rate_per_sec          -> physicsEngine.ts:1043
- *   tracked_stars_drop_to          -> physicsEngine.ts:1141
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1161
- *   terminal_pressure_bar          -> physicsEngine.ts:1162
+ *   friction_rate_per_sec          -> physicsEngine.ts:1167
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1265
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1285
+ *   terminal_pressure_bar          -> physicsEngine.ts:1286
  * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
  * twin, and no arm reads them, so a pack that configures one looks configured and is
  * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
