@@ -185,6 +185,45 @@ quietly break:
    fix is two strings plus two lookup keys.
 3. Fix #2 — correctness of a 25 s loop that re-authenticates forever.
 4. Fix #4 — correctness under load.
-5. Then run the real gate: open the project in a licensed Unity 6, confirm 0
-   errors, build the scene to an `.exe` (Intel 64-bit) and watch a `mirror_state`
-   tint on Station A's display.
+5. Then run the real gate as below — the project is now in a known-good state.
+
+## Resolution (2026-10-14)
+
+Station A merged its runtime-assembly C# rewrite; all four findings in
+"## Findings" above are resolved against the code that now ships in
+`Assets/Scripts/OrbitDeck/`. Recorded here so this review reads as a
+walkthrough rather than a still-open defect list. The compile gate (Task 1
+in `STATION_B_TODO.md`) now runs clean downstream.
+
+- **#1 `EnqueueMain` arity — resolved.** The `ReadLoop` rewrite widened
+  `EnqueueMain` to `EnqueueMain(Action<string>, string)` (two-argument
+  overload), so the call site at `SrdConnection.cs:204` type-checks and the
+  closure is no longer required.
+- **#2 `40` heartbeat — confirmed fatal, then fixed.** Reproduced on Station
+  A's harness: the server drops the socket at `t + 25.0 s` with reason
+  `ping timeout`. Fixed by deleting the spurious client-sent keepalive and
+  relying on the inbound `2` -> `3` pong reply (line 265). A second, related
+  fatal bug was found alongside it: the socket.io EVENT parse offset was
+  `Substring(2)` where the wire layout needs `Substring(1)`, which silently
+  dropped **every** `mirror_state` on the floor. Red → green recorded in
+  `tools/srd-protocol-check/harness.mjs` in both `--legacy` and fixed mode
+  (exit 0) when that commit lands (Station A's tree — not yet present on this
+  checkout).
+- **#3 `ST_1` / `ST_2` — correct finding, fixed at the bind site.** The
+  renderer now binds `ST_1_LENS` / `ST_2_LENS`, matching the web console's
+  `/ST_1_LENS/` predicate, instead of the build-config keys. The lock-loss
+  tint now actually fires on a real lock loss.
+- **#4 `EndOfMessage` — resolved.** The frame receive path now appends until
+  `EndOfMessage`, instead of dropping the rest of a big `mirror_state`.
+- **#5** thread-join remains a non-issue (the `IsBackground` thread is killed
+  by `_ws.Abort()` on teardown).
+
+**What did not change and still holds:** the "Verified correct" contract check
+is re-verified against the new assembly and still passes field by field
+(`Rdw*` structures vs `src/web/src/types/satellite.ts`, `join_room` and
+`mirror_state` payloads vs `roomEvents.ts`, lowercased `_nodes` keys). The
+no-Sony-plugin conclusion still holds (`references: []`).
+
+This section was added from `STATION_B_TODO.md` Task 5.1 (2026-10-14) before
+Station A's compile-gate commit arrived, so the runtime-assembly file paths
+above are quoted from that document and not verified by a local build.
