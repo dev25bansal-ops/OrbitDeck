@@ -1,7 +1,13 @@
-# I4: never commit private key
+# I4: never commit key material (RS256).
+# jwt_private.pem, jwt_public.pem and jwks.json are all gitignored so a fresh
+# clone, CI checkout or git worktree never presents a half-configured key pair
+# and the half-pair guard in src/server/src/server.ts does not fire. Deployments
+# inject keys via environment (JWT_PRIVATE_KEY/JWT_PUBLIC_KEY) or by provisioning
+# the files locally; contributing them to the repo only ever produced the
+# FRESH-CLONE-1 failure mode (committed public, gitignored private).
 jwt_private.pem
-# Keep jwks + public for verification
-!jwks.json
-!jwt_public.pem
+jwt_public.pem
+jwks.json
+# Keep README and the rotation script (non-secret scaffolding).
 !README.md
 !rotate-keys.sh
