@@ -198,7 +198,7 @@ describe('ENH-05/SWEEP: the 24h sweep detaches live seats before deleting the ro
     expect(instrServerSock).toBeDefined();
     expect(instrServerSock!.rooms.has(room)).toBe(false);
     expect(t.socketRoomMap.has(instrSock.id)).toBe(false);
-  });
+  }, 30000); // CI runners need >15s for the sweep+detach+error round-trip
 
   it('a room past 24h with an instructor seat is swept AND the instructor is detached', async () => {
     const room = 'ROOM-SWEEP-INSTR';

@@ -227,22 +227,28 @@ namespace OrbitDeck.SrdViewer
             //    picks the OBC-ambient fallback ONLY for a non-finite RW-2 temp
             //    (thermal branch); here, in the default (non-thermal) branch, a
             //    non-finite temp simply falls through to the status-based colors.
-            var rw2 = s.Wheel(2);
-            if (rw2 != null && _rw2 != null)
+            //    SKIPPED entirely in thermal mode (web: SatelliteModelGLTF.tsx:450-478
+            //    uses an if/else-if chain — when isThermal, thermal colors win and
+            //    the status-based critical/warning/slate block is not computed).
+            if (!thermalMode)
             {
-                if (rw2.status == "critical")
+                var rw2 = s.Wheel(2);
+                if (rw2 != null && _rw2 != null)
                 {
-                    double p = PulsePhase(tSec, RW2_PULSE_FREQ, 2.0 * Math.PI);
-                    double inten = PulseIntensity(p, RW2_PULSE_BASE, RW2_PULSE_AMP);
-                    WriteColor(_rw2, ColorRw2Red, ColorRedDeep, (float)inten);
-                }
-                else if (rw2.status == "warning")
-                {
-                    WriteColor(_rw2, ColorRw2Amber, ColorAmber900, EMISSIVE_HALF);
-                }
-                else
-                {
-                    WriteColor(_rw2, ColorRw2Slate, ColorBlack, 0f);
+                    if (rw2.status == "critical")
+                    {
+                        double p = PulsePhase(tSec, RW2_PULSE_FREQ, 2.0 * Math.PI);
+                        double inten = PulseIntensity(p, RW2_PULSE_BASE, RW2_PULSE_AMP);
+                        WriteColor(_rw2, ColorRw2Red, ColorRedDeep, (float)inten);
+                    }
+                    else if (rw2.status == "warning")
+                    {
+                        WriteColor(_rw2, ColorRw2Amber, ColorAmber900, EMISSIVE_HALF);
+                    }
+                    else
+                    {
+                        WriteColor(_rw2, ColorRw2Slate, ColorBlack, 0f);
+                    }
                 }
             }
 
@@ -368,18 +374,19 @@ namespace OrbitDeck.SrdViewer
                 Color c = SrdFlirPalette.ForTemperature(prop);
                 WriteColor(_bus, c, c, 0.45f);
             }
-            // RW-2: own temp if finite, else RW_BOX if present, else OBC ambient
-            // (SatelliteModelGLTF.tsx:452, 599-605 — a non-finite temp must not
-            // paint the wheel through the ramp).
+            // RW-2: RW_BOX if finite, else own temp if finite, else OBC ambient
+            // (SatelliteModelGLTF.tsx:452, 599-613 — section 9 OVERWRITES section 5's
+            // rw2.temperatureC when RW_BOX exists and is finite, giving RW_BOX priority.
+            // A non-finite temp must not paint the wheel through the ramp).
             var rw2 = s.Wheel(2);
             float rw2Temp;
-            if (rw2 != null && !float.IsNaN(rw2.temperatureC) && !float.IsInfinity(rw2.temperatureC))
+            float rwBox = ThermalTempOrNull(s, "RW_BOX");
+            if (!float.IsNaN(rwBox))
+                rw2Temp = rwBox;
+            else if (rw2 != null && !float.IsNaN(rw2.temperatureC) && !float.IsInfinity(rw2.temperatureC))
                 rw2Temp = rw2.temperatureC;
             else
-            {
-                float rwBox = ThermalTempOrNull(s, "RW_BOX");
-                rw2Temp = !float.IsNaN(rwBox) ? rwBox : THERMAL_FALLBACK_OBC_C;
-            }
+                rw2Temp = THERMAL_FALLBACK_OBC_C;
             if (_rw2 != null)
             {
                 Color c = SrdFlirPalette.ForTemperature(rw2Temp);
