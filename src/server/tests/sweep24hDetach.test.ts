@@ -104,7 +104,14 @@ function connect(token: string): Promise<ClientSocket> {
   });
 }
 
-function nextEvent<T = unknown>(sock: ClientSocket, event: string, timeoutMs = 3000): Promise<T> {
+function nextEvent<T = unknown>(sock: ClientSocket, event: string, timeoutMs = 8000): Promise<T> {
+  // CI runners (GHA shared CPU, slower I/O) need a wider timeout than dev
+  // boxes for the sweepStaleSessions → detachLiveSockets → error round-trip.
+  // 3s was too tight on GHA (timed out at line 109); 8s matches the server's
+  // own test-timeout and passes locally with margin. The test is still
+  // deterministic: the event either arrives or the sweep didn't fire (RED-ON-
+  // REVERT: without detachLiveSockets the error never arrives — the timeout
+  // is the failure signal, not a flaky wait).
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`timeout waiting for ${event}`)), timeoutMs);
     sock.once(event, (payload: T) => { clearTimeout(t); resolve(payload); });
