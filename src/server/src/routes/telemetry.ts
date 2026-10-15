@@ -59,7 +59,10 @@ const __dirname = path.dirname(__filename);
 //   1. ORBITDECK_REPO_ROOT env var — explicit anchor, useful when running from
 //      a copied dist whose parents contain no datasets/ directory
 //   2. walk up from __dirname looking for the `datasets/` directory (bounded)
-//   3. fall back to the historical dist-relative calculation
+//      — present on dev machines, but gitignored (never on a CI checkout)
+//   3. walk up looking for `src/` (a COMMITTED directory present on every
+//      checkout, including CI) — the reliable anchor when datasets/ is absent
+//   4. fall back to the historical dist-relative calculation (corrected depth)
 export function resolveRepoRoot(): string {
   const envRoot = process.env.ORBITDECK_REPO_ROOT;
   if (envRoot) return path.resolve(envRoot);
@@ -70,7 +73,18 @@ export function resolveRepoRoot(): string {
     if (parent === dir) break;
     dir = parent;
   }
-  return path.resolve(__dirname, '../../..');
+  // datasets/ is gitignored — absent on CI. Walk for src/ (committed) instead.
+  dir = __dirname;
+  for (let i = 0; i < 6; i++) {
+    if (fs.existsSync(path.join(dir, 'src', 'server', 'src', 'server.ts'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  // __dirname under tsx dev is src/server/src/routes; the repo root is four
+  // levels up (routes -> src -> server -> src -> <root>). The old ../../..
+  // stopped one level short (at src/), producing src/src/server/... ENOENTs.
+  return path.resolve(__dirname, '../../../..');
 }
 export const REPO_ROOT = resolveRepoRoot();
 const DATASETS_DIR = path.join(REPO_ROOT, 'datasets', 'raw');

@@ -230,15 +230,18 @@ const sizeCanvas = (w = 400, h = 96): (() => void) => {
 const installCountingContext = (): { fills: () => number; restore: () => void } => {
   const origGet = HTMLCanvasElement.prototype.getContext;
   let fills = 0;
-  // @ts-expect-error -- partial 2d context is all the draw path touches
+  // Minimal 2d context stand-in: only the properties the draw path touches.
+  // textAlign/textBaseline must be real CanvasTextAlign/CanvasTextBaseline
+  // literals ('' no longer typechecks under the TS6 DOM lib); the contextually
+  // typed literal below is the whole stubbing seam.
   HTMLCanvasElement.prototype.getContext = () => ({
     fillStyle: '',
     strokeStyle: '',
     lineWidth: 1,
     globalAlpha: 1,
     font: '',
-    textAlign: '',
-    textBaseline: '',
+    textAlign: 'right',
+    textBaseline: 'top',
     setTransform: () => {},
     fillRect: () => {
       fills += 1;
@@ -946,7 +949,8 @@ describe('TrendRecorder — the rAF loop starts, is gated by visibility, and is 
     const orig = globalThis.requestAnimationFrame;
     globalThis.requestAnimationFrame = (() => 1) as typeof globalThis.requestAnimationFrame;
     const origGet = HTMLCanvasElement.prototype.getContext;
-    // @ts-expect-error -- a backend-less environment returns null
+    // A backend-less environment returns null from getContext (valid per the
+    // getContext overloads — no directive needed).
     HTMLCanvasElement.prototype.getContext = () => null;
     try {
       expect(() => render(<TrendRecorder channelId={ALT} />)).not.toThrow();

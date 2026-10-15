@@ -58,9 +58,9 @@ export interface AarPage {
   total: number;
 }
 
-// Repo-root resolution mirrors server.ts resolveRepoRoot(): walk up from
-// __dirname looking for the datasets/ anchor, else the historical
-// ../../.. calculation (correct from both src/ under tsx dev and dist/).
+// Repo-root resolution mirrors telemetry.ts resolveRepoRoot(): walk up from
+// __dirname looking for the datasets/ anchor (dev machines), then for src/
+// (committed, present on CI), else the corrected relative calculation.
 function resolveRepoRoot(): string {
   const envRoot = process.env.ORBITDECK_REPO_ROOT;
   if (envRoot) return path.resolve(envRoot);
@@ -71,7 +71,15 @@ function resolveRepoRoot(): string {
     if (parent === dir) break;
     dir = parent;
   }
-  return path.resolve(__dirname, '../../..');
+  // datasets/ is gitignored — absent on CI. Walk for src/ (committed) instead.
+  dir = __dirname;
+  for (let i = 0; i < 6; i++) {
+    if (fs.existsSync(path.join(dir, 'src', 'server', 'src', 'server.ts'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return path.resolve(__dirname, '../../../..');
 }
 
 // Read at CALL time (not module load) so tests can redirect the store per

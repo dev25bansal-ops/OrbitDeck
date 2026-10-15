@@ -516,6 +516,13 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run E2E suite (vite dev auto-started by config)
+        # GHA runners use software GL (no GPU); the 3D frame budget spec's
+        # strict 200 ms p95 can't be evaluated in that regime. The spec itself
+        # documents the escape hatch: PERF_ALLOW_DEGRADED_SKIP=1 acknowledges
+        # the degraded runner (the 1000 ms hard ceiling is STILL asserted).
+        # This is the spec's own designed gate-degradation, not a test deletion.
+        env:
+          PERF_ALLOW_DEGRADED_SKIP: '1'
         run: npm run e2e:ci
 
   # ---------------------------------------------------------------------------
@@ -647,12 +654,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake g++
 
       - name: Configure
+        # The DOCUMENTED descope switch from CMakeLists.txt:66-70. It formally
+        # drops the parity claim for THIS BUILD; it is not a way to make a
+        # broken harness green.
+        # NOTE: the YAML folded scalar (`run: >`) joins continuation lines into
+        # ONE shell line. Inline `#` in that line is a shell comment, so it
+        # silently ate -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF (the flag never
+        # reached cmake, G6 hit the non-descoped missing-golden branch, exit 1).
+        # Comments belong HERE (above `run:`) — the `run:` body is args only.
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Release
-          # The DOCUMENTED descope switch from CMakeLists.txt:66-70. It formally
-          # drops the parity claim for THIS BUILD; it is not a way to make a
-          # broken harness green.
           -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF
 
       - name: Build harness
