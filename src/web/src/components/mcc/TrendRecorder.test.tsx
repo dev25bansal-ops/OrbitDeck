@@ -256,7 +256,7 @@ const installCountingContext = (): { fills: () => number; restore: () => void } 
     restore: () => {},
     rect: () => {},
     clip: () => {},
-  });
+  } as unknown as CanvasRenderingContext2D);
   return { fills: () => fills, restore: () => (HTMLCanvasElement.prototype.getContext = origGet) };
 };
 

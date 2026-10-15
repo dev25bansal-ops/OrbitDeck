@@ -14,12 +14,52 @@
  *  - HONEST degradation: an unmatchable criterion, or one whose telemetry
  *    field does not exist, is `unevaluable` — which is NOT a pass.
  */
-import type { SatelliteState } from '../web/src/types/satellite.js';
 // The FOD threshold table is the single source of truth for reaction-wheel health.
 // Imported (not re-declared) so a criterion cannot drift from the engine's rules.
 import { FOD_THRESHOLDS, isFodAdcsEmergency } from './fodThresholds.js';
 
-export type CriteriaState = SatelliteState;
+/**
+ * Minimal structural view of the SatelliteState fields this evaluator reads.
+ * Deliberately NOT an import of `SatelliteState` from src/web: that type lives
+ * outside src/shared, and coupling the shared evaluator to a consumer's internal
+ * type would break the Docker build (which compiles server + shared without
+ * src/web). A real `SatelliteState` satisfies this structurally with no cast.
+ * Mirrors the pattern in successCriteriaWiring.ts (CriteriaAssessableRecord).
+ */
+export interface CriteriaState {
+  timestamp: number;
+  attitude?: {
+    ratesDegS?: number[];
+  };
+  reactionWheels: ReadonlyArray<{
+    id: number;
+    status: string;
+    speedRpm: number;
+    targetSpeedRpm: number;
+    currentDrawAmps: number;
+    temperatureC: number;
+    frictionCoeff: number;
+    isActive: boolean;
+  }>;
+  starTrackers: ReadonlyArray<{
+    id: number;
+    locked: boolean;
+    status: string;
+    trackedStars: number;
+  }>;
+  battery: {
+    cells: ReadonlyArray<{ id: number; temperatureC: number; voltageV: number; currentDrawAmps: number }>;
+    busVoltageV: number;
+  };
+  propulsion: {
+    propellantMassKg: number;
+    tankPressureBar: number;
+    valveState: string;
+  };
+  rf?: {
+    carrierLock: boolean;
+  };
+}
 
 export type CriterionVerdict =
   | { status: 'pass'; observed: string }
@@ -246,7 +286,7 @@ export const CRITERION_RULES: ReadonlyArray<readonly [RegExp, Rule]> = [
   [/^Downlink RF link maintained throughout sequence$/i, (_m, c) => {
     const samples = [c.state, ...(c.history ?? [])];
     if (samples.length < 2) return { status: 'unevaluable', reason: 'no history to prove "throughout"' };
-    const dropped = samples.filter((s) => !s.rf.carrierLock).length;
+    const dropped = samples.filter((s) => !s.rf?.carrierLock).length;
     return dropped === 0
       ? { status: 'pass', observed: `carrier lock held across ${samples.length} samples` }
       : { status: 'fail', observed: `${dropped}/${samples.length} samples unlocked`, detail: 'link dropped' };
