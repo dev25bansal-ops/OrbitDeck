@@ -43,21 +43,15 @@ RUN npm ci
 COPY src/web/ ./
 COPY src/shared/ /repo/src/shared/
 # W68: VaultViewerModal imports 5 vault markdowns from src/data/vault-snapshot/
-# via Vite ?raw. They used to resolve with 5-level `../` escapes into
-# ../../OrbitDeckVault, which hard-fails any build context that does not carry
-# the vault as a sibling (CI checkouts, Docker). scripts/copy-vault-docs.mjs —
-# the same step `npm run build` runs as prebuild — snapshots those 5 docs INTO
-# the web package so the app builds from its own tree. The snapshots are
-# COMMITTED, not ignored: the root .gitignore deliberately anchors `/data/` at
-# repo root only, because an unanchored `data/` used to swallow real source
-# under src/web/src/data. Only these two vault directories enter the build
-# context; .dockerignore re-includes them at mirrored depth. D-18: a missing or
-# renamed source doc now FAILS this build (exit 1) — it previously shipped last
-# month's text behind a one-line warning — and the copied set is recorded in
-# .vault-doc-digests.json, which `node scripts/copy-vault-docs.mjs --check`
-# re-validates against the vault sources.
-COPY "OrbitDeckVault/10 Research/" "/repo/OrbitDeckVault/10 Research/"
-COPY "OrbitDeckVault/30 Competitors/" "/repo/OrbitDeckVault/30 Competitors/"
+# via Vite ?raw. scripts/copy-vault-docs.mjs snapshots those 5 docs INTO the
+# web package so the app builds from its own tree. D-18: a missing or renamed
+# source doc FAILS this build. The copied set is recorded in
+# .vault-doc-digests.json, which `--check` re-validates against the vault sources.
+# NOTE: the vault directory names contain spaces ("10 Research", "30 Competitors").
+# Docker COPY splits on unquoted spaces and quoting is fragile across buildkit
+# versions. The fix: COPY the whole OrbitDeckVault tree (the .dockerignore
+# already whitelists exactly these 5 files), then the script reads what it needs.
+COPY OrbitDeckVault /repo/OrbitDeckVault
 RUN node scripts/copy-vault-docs.mjs && npx vite build
 
 # ---------- Stage 2: server production dependencies ----------

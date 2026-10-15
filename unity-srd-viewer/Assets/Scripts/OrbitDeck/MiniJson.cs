@@ -43,13 +43,17 @@ namespace OrbitDeck.SrdViewer
 
         private static object ParseValue()
         {
+            SkipWs();
             if (_pos >= _src.Length) return null;
             char c = _src[_pos];
             if (c == '{') return ParseObject();
             if (c == '[') return ParseArray();
             if (c == '"') return ParseString();
             if (c == 't' || c == 'f') return ParseBool();
-            if (c == 'n') { _pos += 4; return null; } // null
+            if (c == 'n') {
+                if (_pos + 4 <= _src.Length) { _pos += 4; return null; } // null
+                return null; // truncated — don't advance past end
+            }
             return ParseNumber();
         }
 
@@ -137,7 +141,8 @@ namespace OrbitDeck.SrdViewer
             // Guard the length so an out-of-range _pos returns false (no throw),
             // matching the original intent of "is the next token the word true?".
             if (_pos + 4 <= _src.Length && _src.Substring(_pos, 4) == "true") { _pos += 4; return true; }
-            _pos += 5; return false; // false
+            if (_pos + 5 <= _src.Length) { _pos += 5; } // false (guard truncation)
+            return false; // false
         }
 
         private static double ParseNumber()

@@ -104,7 +104,7 @@ function connect(token: string): Promise<ClientSocket> {
   });
 }
 
-function nextEvent<T = unknown>(sock: ClientSocket, event: string, timeoutMs = 8000): Promise<T> {
+function nextEvent<T = unknown>(sock: ClientSocket, event: string, timeoutMs = 15000): Promise<T> {
   // CI runners (GHA shared CPU, slower I/O) need a wider timeout than dev
   // boxes for the sweepStaleSessions → detachLiveSockets → error round-trip.
   // 3s was too tight on GHA (timed out at line 109); 8s matches the server's

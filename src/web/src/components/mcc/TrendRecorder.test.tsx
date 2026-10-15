@@ -232,9 +232,10 @@ const installCountingContext = (): { fills: () => number; restore: () => void } 
   let fills = 0;
   // Minimal 2d context stand-in: only the properties the draw path touches.
   // textAlign/textBaseline must be real CanvasTextAlign/CanvasTextBaseline
-  // literals ('' no longer typechecks under the TS6 DOM lib); the contextually
-  // typed literal below is the whole stubbing seam.
-  HTMLCanvasElement.prototype.getContext = () => ({
+  // literals ('' no longer typechecks under the TS6 DOM lib). The return type
+  // is cast to the getContext overload signature (the stub returns a partial
+  // CanvasRenderingContext2D, not a full one — the real type has ~60 members).
+  HTMLCanvasElement.prototype.getContext = (() => ({
     fillStyle: '',
     strokeStyle: '',
     lineWidth: 1,
@@ -256,7 +257,7 @@ const installCountingContext = (): { fills: () => number; restore: () => void } 
     restore: () => {},
     rect: () => {},
     clip: () => {},
-  } as unknown as CanvasRenderingContext2D);
+  })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   return { fills: () => fills, restore: () => (HTMLCanvasElement.prototype.getContext = origGet) };
 };
 
@@ -951,7 +952,7 @@ describe('TrendRecorder — the rAF loop starts, is gated by visibility, and is 
     const origGet = HTMLCanvasElement.prototype.getContext;
     // A backend-less environment returns null from getContext (valid per the
     // getContext overloads — no directive needed).
-    HTMLCanvasElement.prototype.getContext = () => null;
+    HTMLCanvasElement.prototype.getContext = (() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
     try {
       expect(() => render(<TrendRecorder channelId={ALT} />)).not.toThrow();
     } finally {
