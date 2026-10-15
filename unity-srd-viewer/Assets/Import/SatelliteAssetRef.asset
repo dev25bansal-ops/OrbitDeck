@@ -1,0 +1,38 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 92b8898fc445b284d9536efc2c6d9e9b, type: 3}
+  m_Name: SatelliteAssetRef
+  m_EditorClassIdentifier: OrbitDeck.GlbImport::OrbitDeck.SrdViewer.Editor.SatelliteAssetRef
+  satelliteAsset: {fileID: 792704634090666436, guid: 70b54ed3949d9da4899dc508d664c3a8, type: 3}
+  assetSha256: f89d079c8eaa88b96e432789970c3bba11d0e2845853248a0c0cedfa11d6068e
+  requiredNodes:
+  - BUS
+  - RADIATOR
+  - RW_1
+  - RW_2
+  - RW_3
+  - RW_4
+  - SOLAR_ARRAY_PORT
+  - SOLAR_ARRAY_STARBOARD
+  - ST_1_LENS
+  - ST_2_LENS
+  - DISH
+  - LED_BEACON
+  materialContract:
+  - MLI_GOLD
+  - MLI_SILVER
+  - SOLAR_CELL
+  - DARK_CARBON
+  - LENS_GLASS
+  - DISH_MESH
+  verified: 1
+  verifiedAtUtc: 2026-10-15T03:12:54.4498517Z
