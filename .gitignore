@@ -93,3 +93,6 @@ tmp-unity/
 tmp-srdplugin/
 tmp-glbfinal/
 tmp-lod1/
+tmp-renderer-fix/
+.tmp-reproroot.mjs
+.tmp-shcomment.sh
