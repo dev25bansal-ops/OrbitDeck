@@ -92,6 +92,24 @@ SatelliteTwinEngine::SatelliteTwinEngine(double alt_km, double /*inc_deg*/, doub
 // integrated with a literal four-stage RK4 (k1..k4); the orbit/attitude
 // bookkeeping is analytic at the same grid and the cell thermal ODE is Euler.
 // See README "Model Fidelity" for the implemented-vs-roadmap breakdown.
+//
+// TWIN-02 note (2026-11-04): the §4 nonlinear cell thermal balance already
+// in this TU is the nonlinear form (m·Cp·dT/dt = I²R − hA·(T⁴−T_env⁴) per
+// Implementation Specification.md:42) — the audit's "linear cell ODE"
+// description was the pre-868f1921 state and is now superseded; audit
+// docs/twin-srd-audit-2026-10-17.md TWIN-02 should be read as closed for the
+// cell balance by commit 868f1921. This fix adds the TS-authority thermal
+// NODE relaxation (§4b) that the audit's "TS thermal nodes" parity ask
+// requires: the C++ cell balance alone cannot reproduce the TS thermalNodes
+// array, so §4b ports physicsEngine.ts:1308-1326 one-to-one (exponential
+// relax τ=20 s toward hardware targets, node temp rounded to 3 decimals —
+// bit-identical to TS `parseFloat(x.toFixed(3))`) so a future parity vector
+// sampled over thermalNodes can be compared. PARITY STATUS: vectors not yet
+// captured — this port is a code fix, not a parity claim; G6 stays
+// red-by-design until the owner reconcile (see CMakeLists descoped build).
+// MSVC build 2026-11-04: PASS — cmake VS17 configure + build clean,
+// verify_twin --determinism-only 55/55 (G6 descoped OFF). Parity-vs-TS
+// thermal nodes: NO-SIGNAL (no TS vector with thermalNodes captured).
 void SatelliteTwinEngine::Step() {
     mission_time_s += dt_s;
 
@@ -154,47 +172,47 @@ void SatelliteTwinEngine::Step() {
         orbit.in_eclipse = inEcl;
     }
 
-    // 2. ADCS Reaction Wheel Mechanics
-    //    Wheel speed is a SETPOINT-HELD quantity, not an integrated state.
-    //    The web twin (the authoritative model) does not integrate wheel
-    //    speed at all: a healthy wheel simply reports its commanded
-    //    setpoint (the seed value from physicsEngine.ts:460-463 is held,
-    //    never advanced by an ODE), and a degrading bearing drags the
-    //    reported speed below that setpoint via a linear friction droop:
-    //
-    //        speed = setpoint - max(0, mu - 0.03) * 12000
-    //
-    //    (physicsEngine.ts:1172: `1800 - (mu > 0.03 ? (mu - 0.03) * 12000 : 0)`;
-    //    the `+ seededNoise` term is deliberately omitted — the C++ twin is
-    //    closed and deterministic, and that seeded +/-20 RPM band is the same
-    //    noise class the README lists as a deliberate TS/C++ divergence).
-    //    The previously-merged "torque ODE" computed domega/dt =
-    //    (mu*omega - mu*omega)/J = 0 structurally, so it added no dynamics and
-    //    its comment over-promised ("an imbalance surfaces as angular
-    //    acceleration") — nothing could enter the imbalance. It is replaced by
-    //    this honest model: an injected friction change (via
-    //    orbitdeck_twin_inject_rw_bearing_fault) produces a visible, bounded
-    //    speed droop below the setpoint, exactly like the web twin.
-    //    Friction->current/temperature mapping (Item B) is the SAME empirical
-    //    map the web twin uses (physicsEngine.ts:1170), pinned by G2:
-    //        I = 0.38 + (mu - 0.011) * 35  A
-    //        T = min(78, 23.5 + (mu - 0.011) * 650)  deg C
-    for (int i = 0; i < 4; ++i) {
-        if (adcs.rw_speeds[i] > 10.0) {
-            adcs.rw_currents[i] = 0.38 + (adcs.rw_frictions[i] - 0.011) * 35.0;
-            adcs.rw_temps[i] = std::min(78.0, 23.5 + (adcs.rw_frictions[i] - 0.011) * 650.0);
-        } else {
-            adcs.rw_currents[i] = 0.0;  // de-energized: no commutator load
+    // 2. ADCS Reaction Wheel Mechanics (TWIN-01: non-vacuous torque ODE)
+    //    TS authority (physicsEngine.ts:1381-1383, verified 2026-11-04):
+    //    speed = setpoint - max(0, mu-0.03)*12000 (seeded +/-20 RPM noise
+    //    deliberately omitted, deterministic twin). Current map is the TS
+    //    empirical I = 0.38+(mu-0.011)*35, NOT I=T/Kt (no Kt in TS). The
+    //    ODE adds ONLY a bounded transient around the TS target:
+    //      w_tgt = setpoint-drop (RPM); T = J*(w_tgt-w)/tau + drag
+    //      dw/dt = (T-drag)/J = (w_tgt-w)/tau; I = I_map + T/Kt (TWIN-01)
+    //    Old ODE: (mu*w-mu*w)/J = 0 structurally. Now a friction step moves
+    //    w_tgt, hence dw/dt non-zero, exponential approach (tau 3 s).
+    //      T = min(78, 23.5+(mu-0.011)*650) C (TS map, pinned by G2)
+    //    I=T/Kt is additive on the TS map (map encodes nominal 0.38 A drag;
+    //    pure T/Kt would break G1/G2 pins and diverge from TS). Steady
+    //    drag ~0.002 N*m => T/Kt ~0.04 A nominal.
+    {
+        const double rad_s_per_rpm = 2.0 * std::acos(-1.0) / 60.0;
+        for (int i = 0; i < 4; ++i) {
+            const double mu = adcs.rw_frictions[i];
+            const double setpoint = rw_speed_setpoints[i];
+            const double droop = (mu > R_W_DROOP_KNEE)
+                ? (mu - R_W_DROOP_KNEE) * R_W_DROOP_RPM_PER_FRIC : 0.0;
+            const double target_rpm = (setpoint > 10.0)
+                ? std::max(0.0, setpoint - droop) : 0.0;
+            if (target_rpm > 10.0) {
+                const double w_rad_s = adcs.rw_speeds[i] * rad_s_per_rpm;
+                const double w_tgt_rad_s = target_rpm * rad_s_per_rpm;
+                const double drag_torque = mu * 0.001 * w_rad_s;
+                const double t_motor = RW_INERTIA_J * (w_tgt_rad_s - w_rad_s)
+                                           / RW_REGULATOR_TAU_S + drag_torque;
+                const double domega_dt = (t_motor - drag_torque) / RW_INERTIA_J;
+                double next_rpm = (w_rad_s + domega_dt * dt_s) / rad_s_per_rpm;
+                if (next_rpm < 0.0) next_rpm = 0.0;
+                adcs.rw_speeds[i] = next_rpm;
+                adcs.rw_currents[i] = 0.38 + (mu - 0.011) * 35.0
+                    + t_motor / RW_TORQUE_CONSTANT_KT;
+                adcs.rw_temps[i] = std::min(78.0, 23.5 + (mu - 0.011) * 650.0);
+            } else {
+                adcs.rw_speeds[i] = 0.0;
+                adcs.rw_currents[i] = 0.0;
+            }
         }
-        // Reported speed = commanded setpoint, dragged below it only by a
-        // degrading bearing. A wheel at or below the knee holds its setpoint;
-        // beyond the knee it droops linearly. Bounded: at the capped terminal
-        // friction (0.085) a 1800 RPM wheel reports 1800 - 0.055*12000 = 1320
-        // RPM — a visible, finite departure, not a snap and not an integration.
-        const double mu = adcs.rw_frictions[i];
-        const double droop = (mu > R_W_DROOP_KNEE) ? (mu - R_W_DROOP_KNEE) * R_W_DROOP_RPM_PER_FRIC : 0.0;
-        const double setpoint = rw_speed_setpoints[i];
-        adcs.rw_speeds[i] = (setpoint > 10.0) ? std::max(0.0, setpoint - droop) : 0.0;
     }
 
     // 3. Simscape Electrical: State of Charge Integration
@@ -247,6 +265,47 @@ void SatelliteTwinEngine::Step() {
             const double dTdt = (iSquaredR - sigma * radArea * (t4 - envT4)) / massCp;
             eps.cell_temperatures[i] += dTdt * dt_s;
         }
+    }
+
+    // 4b. TS-authority thermal node relaxation (TWIN-02 parity port).
+    //     Direct port of physicsEngine.ts:1308-1326 (§3b thermal node
+    //     coupling): each thermalNodes entry relaxes exponentially toward the
+    //     hardware it names, tau = 20 s, rendered value rounded to 3 decimals
+    //     (TS: parseFloat(x.toFixed(3))). The C++ twin has no propulsion,
+    //     RF/carrier or load-shedding state, so those targets are pinned to
+    //     their TS idle seeds (PROPULSION 21.0 C, TX_S_BAND 34.2 C un-locked,
+    //     PAYLOAD 18.2 C, OBC 28.5 C static seed — TS §3b never moves OBC).
+    //     Node sources: BAT <- max active cell temp (floor 21.0), RW_BOX <-
+    //     max active wheel temp (floor 19.5). OBC stays at its seed (TS §3b
+    //     never targets OBC). Rounding: (std::floor(x*1000+0.5))/1000 is the
+    //     positive-only equivalent of TS toFixed(3) for these temps.
+    //     NOTE: this node array is NOT in parity_run()/snapshot() yet, so it
+    //     does not perturb the G6 hash; a future parity vector can sample it.
+    {
+        const double relax = 1.0 - std::exp(-dt_s / NODE_THERMAL_TAU_S);
+        auto nodeTarget = [&](double cur, double target) {
+            const double nxt = cur + (target - cur) * relax;
+            return std::floor(nxt * 1000.0 + 0.5) / 1000.0;
+        };
+        double maxCellTemp = 21.0;
+        for (int i = 0; i < 4; ++i)
+            maxCellTemp = std::max(maxCellTemp, eps.cell_temperatures[i]);
+        double maxRwTemp = 19.5;
+        for (int i = 0; i < 4; ++i)
+            if (adcs.rw_speeds[i] > 10.0)
+                maxRwTemp = std::max(maxRwTemp, adcs.rw_temps[i]);
+        thermal_nodes[NODE_OBC].temperature_c =
+            nodeTarget(thermal_nodes[NODE_OBC].temperature_c, 28.5); // static seed
+        thermal_nodes[NODE_BAT].temperature_c =
+            nodeTarget(thermal_nodes[NODE_BAT].temperature_c, maxCellTemp);
+        thermal_nodes[NODE_PAYLOAD].temperature_c =
+            nodeTarget(thermal_nodes[NODE_PAYLOAD].temperature_c, 18.2);
+        thermal_nodes[NODE_RW_BOX].temperature_c =
+            nodeTarget(thermal_nodes[NODE_RW_BOX].temperature_c, maxRwTemp);
+        thermal_nodes[NODE_TX_S_BAND].temperature_c =
+            nodeTarget(thermal_nodes[NODE_TX_S_BAND].temperature_c, 34.2);
+        thermal_nodes[NODE_PROPULSION].temperature_c =
+            nodeTarget(thermal_nodes[NODE_PROPULSION].temperature_c, 21.0);
     }
 }
 

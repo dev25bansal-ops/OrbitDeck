@@ -1,0 +1,148 @@
+{
+  "id": "F04",
+  "title": "Identity, roles, socket RBAC, JWT mint/expiry, and what the RBAC gate enforces",
+  "facts": [
+    {
+      "statement": "Three mission roles exist, matching the JWT `role` claim: `instructor`, `trainee`, `observer` (MissionRole).",
+      "evidence": "src/shared/roomEvents.ts:25",
+      "confidence": "verified"
+    },
+    {
+      "statement": "POST /api/auth/token accepts an optional body {operatorId?, role?, callsign?, registrationSecret?, credential?}; role defaults to 'trainee' when omitted.",
+      "evidence": "src/server/src/server.ts:1534",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Anonymous/trial seats: for any request that does not authenticate a privileged role, the server mints a fresh `op-<randomUUID>` operatorId and IGNORES any client-supplied operatorId. Every mint is a distinct seat identity.",
+      "evidence": "src/server/src/server.ts:2702",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Named/trusted identity exists only for privileged roles (`PRIVILEGED_ROLES = {instructor, observer}`): the supplied operatorId is honored only when authenticated by the per-identity credential hash (registered identity) or, for unregistered names, the shared TOKEN_REGISTRATION_SECRET. If TOKEN_REGISTRATION_SECRET is unset, privileged-role issuance is disabled (403).",
+      "evidence": "src/server/src/server.ts:1550",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The API token response is `{ token, operatorId, role, expiresInSeconds }` — the algorithm is deliberately not advertised on this anonymous route.",
+      "evidence": "src/server/src/server.ts:2729",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Commercial NAMED seats are a separate identity path: POST /api/commercial/account creates an account plus first seat (`operatorId` = `seat-<uuid>`, role defaults to 'trainee') and mints a token carrying the `accountId` claim; POST /api/commercial/session signs an existing named seat in and mints the same account-scoped token.",
+      "evidence": "src/server/src/routes/commercial.ts:325",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A token with no `accountId` (or whose accountId/operatorId pair does not resolve to a seat) is a TRIAL seat and gets platform-default entitlements (`trialEntitlements()`), not a plan.",
+      "evidence": "src/server/src/commercial/accounts.ts:912",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The account is a SECOND identity dimension parallel to the seat identity: `operatorId` remains the seat key; `accountId` is optional and only a pointer (the plan is resolved from the account store on every request, never from the token).",
+      "evidence": "src/server/src/auth.ts:37",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Seat roles in a room: at most one instructor seat (`instructorSocketId`; a second instructor gets `ROOM_HAS_INSTRUCTOR`), and a `traineeSocketIds` list capped at MAX_TRAINEES = 16. Observers join through the same non-instructor list, so an observer consumes a trainee slot.",
+      "evidence": "src/server/src/roomAdmission.ts:51",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Trainees and observers may only join when an instructor is present (`NO_INSTRUCTOR` otherwise); when a session carries a `handover` grant, a non-creator instructor is only admitted if in `grantedTo` and not in `revoked` (`HANDOVER_NOT_AUTHORIZED`).",
+      "evidence": "src/server/src/roomAdmission.ts:114",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The host physics seat is a membership claim, not a role: `host_state` sets `hostSocketId`/`hostedBy`, and only `instructor` or `trainee` may claim it — `observer` gets FORBIDDEN. A live host cannot be stolen (`HOST_TAKEN`).",
+      "evidence": "src/server/src/server.ts:3837",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Exact client-to-server event names: `join_room`, `inject_anomaly`, `clear_faults`, `telecommand_uplink`, `host_state`, `host_command`, `host_release`. Exact server-to-client names: `session_state_update`, `anomaly_triggered`, `anomaly_broadcast`, `telecommand_executed`, `error`, `mirror_state`, `host_command`.",
+      "evidence": "src/shared/roomEvents.ts:28",
+      "confidence": "verified"
+    },
+    {
+      "statement": "`inject_anomaly` is instructor-only: any other role gets `{code:'FORBIDDEN', message:'Only instructor role may inject anomalies'}` before validation.",
+      "evidence": "src/server/src/server.ts:3657",
+      "confidence": "verified"
+    },
+    {
+      "statement": "`clear_faults` is instructor-only with the same FORBIDDEN shape ('Only instructor role may clear faults').",
+      "evidence": "src/server/src/server.ts:3710",
+      "confidence": "verified"
+    },
+    {
+      "statement": "`telecommand_uplink` routes through the single deny-by-default `authorizeCommandAction(role, 'command', name)`: the command must be in FLIGHT_COMMANDS; instructors pass on role; trainees pass only for the two TRAINEE_ALLOWED_COMMANDS (`TELEMETRY_QUERY_ADCS_SUBSYSTEM`, `ADCS_SWITCH_SECONDARY_STAR_TRACKER`); observers and everything else fail FORBIDDEN. Additionally the room must have a live host seat (`NO_HOST`).",
+      "evidence": "src/server/src/server.ts:1370",
+      "confidence": "verified"
+    },
+    {
+      "statement": "`host_command` relay is role-gated with the same `authorizeCommandAction`: kind `inject`/`clear` return INSTRUCTOR_REQUIRED for non-instructors; kind `command` is instructor-any-flight-command or trainee-only-whitelisted, so observers are fully read-only. The intent is emitted only to the host socket.",
+      "evidence": "src/server/src/server.ts:3969",
+      "confidence": "verified"
+    },
+    {
+      "statement": "`host_state` and `host_command` both additionally require the sender's authoritative socketRoomMap binding and a live host for host_command; `host_release` requires the sender to be the current hostSocketId (no role gate beyond that).",
+      "evidence": "src/server/src/server.ts:4041",
+      "confidence": "verified"
+    },
+    {
+      "statement": "`join_room` always derives role from the verified JWT (`user.role`), never from the payload; JoinRoomSchema no longer accepts a `role` field (zod strips unknown keys).",
+      "evidence": "src/server/src/server.ts:3549",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Membership/cross-room enforcement: `inject_anomaly`, `clear_faults`, `telecommand_uplink` require `isSocketSeatedInRoom(socketId, roomId)` (socketRoomMap binding) or return NOT_IN_ROOM; host relays resolve the room from the binding, not the payload.",
+      "evidence": "src/server/src/server.ts:1418",
+      "confidence": "verified"
+    },
+    {
+      "statement": "JWT mint options: issuer `JWT_ISSUER` (default 'orbitdeck-server'), audience `JWT_AUDIENCE` (default 'orbitdeck-client'), expiresIn '90m'. Verify options pin algorithms, issuer, audience and maxAge = 5400 s (JWT_TOKEN_EXPIRY_SECONDS).",
+      "evidence": "src/server/src/auth.ts:139",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Algorithm is RS256 when both JWT_PRIVATE_KEY and JWT_PUBLIC_KEY are present, else HS256 with JWT_SECRET (dev fallback string); production aborts if the fallback secret is used or no credential exists. RS256 PEMs auto-load from keys/jwt_private.pem + keys/jwt_public.pem; a half-present pair is fatal outside tests.",
+      "evidence": "src/server/src/auth.ts:119",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Every token gets a `jti` (jwtid: randomUUID). Revocation is an in-memory `revokedTokenIds` map (jti → exp) pruned every 60 s; `inspectToken` checks signature+expiry first, then that operatorId AND role are present ('incomplete'), then revocation ('revoked'), so an expired token reports 'expired' even if also revoked.",
+      "evidence": "src/server/src/auth.ts:194",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Socket handshake requires the token in the Socket.IO `auth: {token}` payload; the query-string fallback was removed. ALLOW_GUEST=true (forbidden in production) instead admits `GUEST-<id>` as a trainee.",
+      "evidence": "src/server/src/server.ts:3446",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Token minting is rate-limited twice: express `authRateLimit` 20 requests/60 s per IP on the /api/auth/* routes, and a per-IP tokenMint limiter of TOKEN_MINT_MAX=120 per TOKEN_MINT_WINDOW_MS=10 min (with a refund on body-validation failure).",
+      "evidence": "src/server/src/rateLimiting.ts:132",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Room creation is `POST /api/rooms`, instructor-only, with a per-operator cap MAX_ROOMS_PER_OPERATOR = 8 live rooms (429 code ROOM_QUOTA). The configured roomId is validated by RoomIdSchema (`^[a-zA-Z0-9-_]+$`, 1–64 chars).",
+      "evidence": "src/server/src/server.ts:2965",
+      "confidence": "verified"
+    },
+    {
+      "statement": "HTTP RBAC checks that matter for rooms: GET /api/rooms/:roomId/journal requires the caller's operatorId in `journalReaders` (403 otherwise); POST /api/rooms/:roomId/handover requires an instructor JWT that is the creator or current instructor of record; GET /api/admin/jwks-rotation-status requires an instructor token; POST /api/ml/federated/closeRound/:roomId requires seat membership and creator/host/instructor-role.",
+      "evidence": "src/server/src/server.ts:3107",
+      "confidence": "verified"
+    },
+    {
+      "statement": "`authorizeCommandAction` is a centralized deny-by-default gate — there is no fall-through allow branch; it validates the command vocabulary against FLIGHT_COMMANDS BEFORE the role check so even instructors cannot relay an unknown command name.",
+      "evidence": "src/server/src/server.ts:1399",
+      "confidence": "verified"
+    }
+  ],
+  "guidance": "An adoption author may safely claim: OrbitDeck's gateway has three mission roles (instructor, trainee, observer) carried in a signed JWT; anonymous seats get a server-minted `op-<uuid>` identity and are trial seats with no accountId, while named seats exist either through the privileged-role registration/credential path (instructor/observer) or through the commercial account store (seat-<uuid> with an accountId pointer). JWTs are signed HS256 with a shared secret or RS256 with a keypair, scoped by issuer 'orbitdeck-server' and audience 'orbitdeck-client', expire in 90 minutes (5400 s, also enforced as verify maxAge), and carry a jti that an instructor can revoke via an in-memory registry. The RBAC gate is enforced per socket event at the server: inject_anomaly and clear_faults are instructor-only; telecommand_uplink and the host_command relay use one deny-by-default authorizeCommandAction (instructors any FLIGHT_COMMAND, trainees only two whitelisted commands, observers read-only); host_state can only be claimed by instructor/trainee seats; and every mutating event also requires the socket's authoritative room binding. HTTP room creation is POST /api/rooms (instructor only, 8 live rooms/operator) and the journal is readable only by journalReaders. Do not claim a /api/auth/issue-room endpoint exists (only a stale comment references it) and do not claim observers have any write capability.",
+  "gaps": [
+    "server.ts:3492 comment references 'POST /api/auth/issue-room' but no such route exists anywhere in the codebase; the actual room-creation route is POST /api/rooms (server.ts:2965). The comment is stale.",
+    "The observer seat occupies the same traineeSocketIds list as trainees (server.ts:3641) and the cap check in roomAdmission.ts:137-138 reports 'Trainee cap reached (16)', so the 16-seat cap is shared by trainees and observers; the code does not name this explicitly.",
+    "JWT_ISSUER / JWT_AUDIENCE / JWT_SECRET / JWT_PRIVATE_KEY / JWT_PUBLIC_KEY / TOKEN_REGISTRATION_SECRET / ALLOW_GUEST / BILLING_WEBHOOK_SECRET are the env vars actually read; no exhaustive env-var enumeration exists in one place and none should be inferred beyond these.",
+    "The operatorCredentials registry is persisted via persistence.js (loadOperatorCredentials/persistCredentials) but its on-disk schema was not read in this pass."
+  ]
+}

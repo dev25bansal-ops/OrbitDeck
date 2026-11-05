@@ -1,0 +1,37 @@
+{
+  "item_name": "First Orbit product-page depth check (CyberRTS differentiation)",
+  "category": "competitor",
+  "why_it_matters": "The CyberRTS finding (batches 2–3) hinged on one question: does First Orbit's 'anomaly response through hands-on scenarios' mean subsystem fault rehearsal with FDIR procedure execution — OrbitDeck's actual category — or is it orbital-mechanics education with anomaly-response marketing language? The product page answers it, and the answer is reassuring.",
+  "repo_anchor": "CyberRTS_reverified.json follow_up_needed",
+  "verdict": "CONFIRMED",
+  "claim_status": "refuted",
+  "quoted_evidence": "cyberrts.space/first-orbit (fetched 2026-10-16): 'First Orbit is the foundational experience of the CyberRTS platform, giving users an authentic environment to explore satellite movement, orbital mechanics, and real-time telemetry.' 'To provide an accessible, realistic entry point into satellite operations and orbital mechanics. First Orbit empowers students, educators, and space enthusiasts with a free, high-fidelity simulation that mirrors real-world orbital dynamics and satellite behavior.' 'With two custom-designed satellites, CRTS-1 and Bulldog, users can view realistic orbits, analyze telemetry data, and gain insights into how real-world satellite missions operate, all without the need for specialized hardware or advanced technical knowledge.' Core capabilities: 'Physics-Based Simulation — Real-time orbital mechanics using SGP4/SDP4 propagation models, atmospheric drag, and gravitational effects'; 'Live Telemetry Streams — Monitor real-time telemetry from CRTS-1 and Bulldog satellites. Track health, position, velocity, and subsystem status through interactive dashboards and 3D visualization'; 'SDA Mode — Track 12,000+ real satellites from NORAD data updated weekly, plus 44,000+ simulated objects'; 'CAPCOM Assistant — Coming Soon: AI-powered mission support assistant'; 'Learning Center — Coming Soon: Comprehensive educational platform with courses from basic orbital mechanics to advanced mission planning. Interactive tutorials and certification tracks.' Mission satellites: CRTS-1 (Earth Observation, 550 km SSO, 'real-time telemetry display showing power levels, thermal status, and attitude control') and Bulldog (Experimental Vehicle, 800 km polar, docking and small-satellite deployment).",
+  "current_figure": {
+    "actual_product": "Free educational orbital-mechanics simulator with two fictional satellites (CRTS-1, Bulldog)",
+    "audience": "Students, educators, space enthusiasts — 'without the need for specialized hardware or advanced technical knowledge'",
+    "fault_injection": "None advertised",
+    "subsystem_fdir_procedures": "None advertised — telemetry display shows subsystem status (power, thermal, attitude) but no procedure execution or recovery workflows",
+    "instructor_control": "None advertised",
+    "after_action_review": "None advertised",
+    "certification": "'Coming Soon' — Learning Center with 'certification tracks' not yet shipped",
+    "capcom_ai": "'Coming Soon'",
+    "sda_mode": "12,000+ real NORAD satellites + 44,000+ simulated objects (operational now)"
+  },
+  "prior_repo_figure": "Batch 2/3 finding: CyberRTS is 'the closest match to OrbitDeck found in either pass'; the C1 gap statement 'must be rewritten to address CyberRTS'.",
+  "delta": "The threat recedes on inspection. The homepage's 'anomaly response through hands-on scenarios' describes the platform aspiration; the shipped product is an orbital-mechanics teaching simulator. There is no fault injection, no FDIR procedure rehearsal, no instructor-led session control, and no after-action review — the four capabilities that constitute OrbitDeck's product. The C1 gap survives against CyberRTS, and now survives on capability grounds (what the product does) rather than category grounds (what the category is called). The matrix row should describe CyberRTS accurately: a free educational satellite-operations simulator with an SDA mode, aimed at students, with professional training features still marked 'coming soon'.",
+  "diligence_safe_rewrite": "CyberRTS's First Orbit is a free browser-based orbital-mechanics simulator for students and educators, built around two fictional satellites with SGP4/SDP4 propagation, live telemetry dashboards, and a space-domain-awareness mode (12,000+ real NORAD satellites plus 44,000+ simulated objects). Its professional training features — an AI mission-support assistant and a learning center with certification tracks — are advertised as coming soon. No fault injection, subsystem FDIR procedure rehearsal, instructor-led session control, or after-action review is offered. OrbitDeck's differentiation from CyberRTS is therefore capability-level, not category-level: professional fault-response rehearsal with procedure execution and debriefing, versus an educational orbital-mechanics simulator.",
+  "still_unsubstantiated": [
+    "What the 'coming soon' CAPCOM assistant and Learning Center will actually contain — the current product page is the only evidence",
+    "Whether RED WATCH or RED ORBIT carry any operator-training functionality (their pages were not fetched)",
+    "CyberRTS's funding and business model — First Orbit is free and no paid tier is visible"
+  ],
+  "source_url": "https://www.cyberrts.space/first-orbit",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "Homepage (cyberrts.space) fetched 2026-10-16, which frames the same products; the product page is consistent with the homepage's education-first positioning",
+  "source_type": "product_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "MATERIAL in the reassuring direction. The C1 gap statement can now name CyberRTS as the closest adjacent player and then state precisely what separates the two products — which is a stronger position than omitting CyberRTS and hoping the reviewer does not find it.",
+  "urgency": "pre_submission",
+  "notes": "One caution: 'coming soon' features can ship. The Learning Center's 'certification tracks' and CAPCOM assistant are the pieces that would move CyberRTS toward OrbitDeck's category. A quarterly re-check of the First Orbit page is the proportionate response; the entity is small and its site is transparent about what exists versus what is planned.",
+  "follow_up_needed": "Quarterly re-check of cyberrts.space/first-orbit for the CAPCOM/Learning Center launches; check RED WATCH and RED ORBIT pages only if the re-check shows training features shipping."
+}

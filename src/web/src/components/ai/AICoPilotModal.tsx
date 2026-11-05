@@ -157,6 +157,19 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
   // the CURRENT value, and neither is ever needed to render.
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const newId = (prefix: string): string => {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `${prefix}-${crypto.randomUUID()}`;
+      }
+    } catch { /* fallback below */ }
+    return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  };
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, isAnalyzing]);
   // NEW-AIC-UNMOUNT: the active stream reader, so cleanup can close the response body
   // IMMEDIATELY rather than waiting for an in-flight `read()` to settle. `abort()` alone
   // stops the fetch, but the body stays open until the pending read resolves, which for a
@@ -194,10 +207,10 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
       // attempted. It reports the engine that really ran.
       setReasoningSource('local');
       // ENH-03: executeTool is async (worker RPC may back execute_command).
-      const res = await executeTool({ id: `toolu_diag_${Date.now()}`, name: 'explain_physicsAnomaly', input: {} }, { state });
+      const res = await executeTool({ id: newId('toolu_diag'), name: 'explain_physicsAnomaly', input: {} }, { state });
       const text = res.content;
       // Derive suggested command from FOD rulebook via tool
-      const fodRes = await executeTool({ id: `toolu_fod_${Date.now()}`, name: 'check_fdir_rulebook', input: { query: text.slice(0, 80) } }, { state });
+      const fodRes = await executeTool({ id: newId('toolu_fod'), name: 'check_fdir_rulebook', input: { query: text.slice(0, 80) } }, { state });
       let cmd: string | undefined = undefined;
       try {
         const parsed = JSON.parse(fodRes.content);
@@ -222,7 +235,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
       setMessages((prev) => [
         ...prev,
         {
-          id: `msg-${Date.now()}`,
+          id: newId('msg'),
           sender: 'SARASWATI',
           timestamp: new Date().toTimeString().split(' ')[0],
           text: `[TOOL:explain_physicsAnomaly] ${text}${fodRes.content.includes('FOD') ? `\n[FOD Match] ${fodRes.content.slice(0, 200)}` : ''}`,
@@ -241,11 +254,11 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
   // 4.1 — Tool-use streaming (replaces keyword q.includes() with Claude tool-use)
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputQuery.trim()) return;
+    if (!inputQuery.trim() || isAnalyzing) return;
 
     const timeStr = new Date().toTimeString().split(' ')[0];
     const userMsg: SaraswatiMessage = {
-      id: `user-${Date.now()}`,
+      id: newId('user'),
       sender: 'OPERATOR',
       timestamp: timeStr,
       text: inputQuery.trim(),
@@ -259,7 +272,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
     setIsAnalyzing(true);
 
     // Create streaming SARASWATI message that will be updated token-by-token
-    const aiId = `ai-${Date.now()}`;
+    const aiId = newId('ai');
     setMessages((prev) => [
       ...prev,
       {
@@ -510,8 +523,8 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
           </div>
         </div>
 
-        {/* Chat Message Stream */}
-        <div className="flex-1 p-6 overflow-y-auto space-y-4 bg-slate-50/50">
+        {/* Chat Message Stream — auto-scrolls on new replies; aria-live announces them politely without interrupting per-token streaming */}
+        <div ref={scrollRef} className="flex-1 p-6 overflow-y-auto space-y-4 bg-slate-50/50" aria-live="polite" aria-label="SARASWATI replies">
           {messages.map(msg => (
             <div
               key={msg.id}
@@ -621,11 +634,12 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             // labelling the input does not require removing it.
             aria-label="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures"
             placeholder="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures..."
-            className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-indigo-500 shadow-sm"
+            className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shadow-sm"
           />
           <button
             type="submit"
-            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold flex items-center space-x-1.5 transition shadow"
+            disabled={isAnalyzing}
+            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold flex items-center space-x-1.5 transition shadow disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <span>Ask Co-Pilot</span>
             <Send className="w-3.5 h-3.5" />

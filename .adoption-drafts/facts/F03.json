@@ -1,0 +1,268 @@
+{
+  "id": "F03",
+  "title": "Engineering channel catalog: every channel id, its plot definition, live-extractor status, and the rule for adding a channel",
+  "facts": [
+    {
+      "statement": "The catalog declares 35 channel definitions in CHANNEL_CATALOG and 32 extractors in CHANNEL_EXTRACTORS; the three channels without extractors are sci-cam-current, sci-data-rate and sci-nadir-error, which are deliberately untelemetered and must render an honest NO DATA stub.",
+      "evidence": "src/web/src/data/channelCatalog.ts:25-74",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-roll — title 'ROLL ANGLE', unit 'deg', range [-30, 30], nominalValue 0, limits {warnLow -15, warnHigh 15, redlineLow -25, redlineHigh 25}. Live extractor present (line 115) returning s.attitude?.rollDeg ?? null.",
+      "evidence": "src/web/src/data/channelCatalog.ts:27",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-pitch — title 'PITCH ANGLE', unit 'deg', range [-30, 30], nominalValue 0, limits {warnLow -15, warnHigh 15, redlineLow -25, redlineHigh 25}. Live extractor present (line 116) returning s.attitude?.pitchDeg ?? null.",
+      "evidence": "src/web/src/data/channelCatalog.ts:28",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-yaw — title 'YAW ANGLE', unit 'deg', range [-180, 180], nominalValue 0, NO limits. Live extractor present (line 117) returning s.attitude?.yawDeg ?? null.",
+      "evidence": "src/web/src/data/channelCatalog.ts:29",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-rate-x — title 'BODY RATE X', unit 'deg/s', range [-2, 2], nominalValue 0, limits {warnLow -1, warnHigh 1, redlineLow -1.6, redlineHigh 1.6}. Live extractor present (lines 131-134) reading ratesDegS[0] with a length guard, returning null for an empty array.",
+      "evidence": "src/web/src/data/channelCatalog.ts:30",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-rw1-speed — title 'RW-1 WHEEL SPEED', unit 'rpm', range [0, 6000], NO nominalValue, limits {warnHigh 4500, redlineHigh 5500}. Live extractor present (line 135) resolving wheel id 1 by declared id.",
+      "evidence": "src/web/src/data/channelCatalog.ts:31",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-rw2-speed — title 'RW-2 WHEEL SPEED', unit 'rpm', range [0, 6000], NO nominalValue, limits {warnHigh 4500, redlineHigh 5500}. Live extractor present (line 136) resolving wheel id 2.",
+      "evidence": "src/web/src/data/channelCatalog.ts:32",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-rw3-speed — title 'RW-3 WHEEL SPEED', unit 'rpm', range [0, 6000], NO nominalValue, limits {warnHigh 4500, redlineHigh 5500}. Live extractor present (line 137) resolving wheel id 3.",
+      "evidence": "src/web/src/data/channelCatalog.ts:33",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-rw4-speed — title 'RW-4 WHEEL SPEED', unit 'rpm', range [0, 6000], NO nominalValue, limits {warnHigh 4500, redlineHigh 5500}. Live extractor present (line 138) resolving wheel id 4.",
+      "evidence": "src/web/src/data/channelCatalog.ts:34",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-rw2-current — title 'RW-2 MOTOR CURRENT', unit 'A', range [0, 5], nominalValue 1.2, limits {warnHigh 3.5, redlineHigh 4.5}. Live extractor present (line 139) reading wheel id 2's currentDrawAmps.",
+      "evidence": "src/web/src/data/channelCatalog.ts:35",
+      "confidence": "verified"
+    },
+    {
+      "statement": "gnc-st1-lock — title 'ST-1 LOCK', unit '' (dimensionless), range [0, 1], nominalValue 1, limits {redlineLow 0.5}. Live extractor present (lines 140-143) returning 1/0 from star tracker id 1, null when tracker or boolean lock field is absent.",
+      "evidence": "src/web/src/data/channelCatalog.ts:36",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-bus-v — title 'BUS VOLTAGE', unit 'V', range [20, 34], nominalValue 28, limits {warnLow 26, warnHigh 30, redlineLow 24, redlineHigh 32}. Live extractor present (line 145) reading s.battery?.busVoltageV.",
+      "evidence": "src/web/src/data/channelCatalog.ts:39",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-soc — title 'BATTERY SoC', unit '%', range [0, 100], nominalValue 75, limits {warnLow 25, redlineLow 12}. Live extractor present (line 146) reading s.battery?.stateOfChargePct.",
+      "evidence": "src/web/src/data/channelCatalog.ts:40",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-load-i — title 'TOTAL LOAD CURRENT', unit 'A', range [0, 20], NO nominalValue, limits {warnHigh 14, redlineHigh 18}. Live extractor present (line 147) reading s.battery?.totalCurrentAmps.",
+      "evidence": "src/web/src/data/channelCatalog.ts:41",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-net-p — title 'NET POWER', unit 'W', range [-150, 400], nominalValue 60, NO limits. Live extractor present (line 148) reading s.battery?.netPowerWatts.",
+      "evidence": "src/web/src/data/channelCatalog.ts:42",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-sa-cur-p — title 'SA-PORT CURRENT', unit 'A', range [0, 12], nominalValue 6, NO limits. Live extractor present (line 149) resolving solarArrays member with panel === 'Port'.",
+      "evidence": "src/web/src/data/channelCatalog.ts:43",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-sa-cur-s — title 'SA-STARBOARD CURRENT', unit 'A', range [0, 12], nominalValue 6, NO limits. Live extractor present (line 150) resolving solarArrays member with panel === 'Starboard'.",
+      "evidence": "src/web/src/data/channelCatalog.ts:44",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-batt-t — title 'BATT CELL-1 TEMP', unit '°C', range [-10, 45], nominalValue 22, limits {warnLow 5, warnHigh 35, redlineLow -5, redlineHigh 40}. Live extractor present (line 153) resolving battery cell id 1 by identity.",
+      "evidence": "src/web/src/data/channelCatalog.ts:45",
+      "confidence": "verified"
+    },
+    {
+      "statement": "eps-batt-t2 — title 'BATT CELL-2 TEMP', unit '°C', range [-10, 45], nominalValue 22, limits {warnLow 5, warnHigh 35, redlineLow -5, redlineHigh 40}. Live extractor present (line 156) resolving battery cell id 2 by identity (added for the NEW-BATTC2 fault drill).",
+      "evidence": "src/web/src/data/channelCatalog.ts:48",
+      "confidence": "verified"
+    },
+    {
+      "statement": "ttc-rx — title 'RX SIGNAL', unit 'dBm', range [-120, -60], nominalValue -85, limits {warnLow -108, redlineLow -112}. Live extractor present (line 158) reading s.rf?.rxSignalDbm.",
+      "evidence": "src/web/src/data/channelCatalog.ts:51",
+      "confidence": "verified"
+    },
+    {
+      "statement": "ttc-snr — title 'DOWNLINK SNR', unit 'dB', range [0, 30], nominalValue 14, limits {warnLow 6, redlineLow 3}. Live extractor present (line 159) reading s.rf?.snrDb.",
+      "evidence": "src/web/src/data/channelCatalog.ts:52",
+      "confidence": "verified"
+    },
+    {
+      "statement": "ttc-dl-rate — title 'DOWNLINK RATE', unit 'kbps', range [0, 512], nominalValue 256, NO limits. Live extractor present (line 160) reading s.rf?.downlinkDataRateKbps.",
+      "evidence": "src/web/src/data/channelCatalog.ts:53",
+      "confidence": "verified"
+    },
+    {
+      "statement": "ttc-lock — title 'CARRIER LOCK', unit '' (dimensionless), range [0, 1], nominalValue 1, limits {redlineLow 0.5}. Live extractor present (lines 161-162) returning 1/0 from the boolean carrierLock, null when absent.",
+      "evidence": "src/web/src/data/channelCatalog.ts:54",
+      "confidence": "verified"
+    },
+    {
+      "statement": "ttc-doppler — title 'DOPPLER SHIFT', unit 'Hz', range [-12000, 12000], nominalValue 0, NO limits. Live extractor present (line 163) reading s.rf?.dopplerShiftHz.",
+      "evidence": "src/web/src/data/channelCatalog.ts:55",
+      "confidence": "verified"
+    },
+    {
+      "statement": "comms-tx — title 'TX POWER', unit 'dBm', range [20, 44], nominalValue 33, limits {warnHigh 40, redlineHigh 43}. Live extractor present (line 165) reading s.rf?.txPowerDbm.",
+      "evidence": "src/web/src/data/channelCatalog.ts:58",
+      "confidence": "verified"
+    },
+    {
+      "statement": "comms-ul-rate — title 'UPLINK RATE', unit 'kbps', range [0, 64], nominalValue 32, NO limits. Live extractor present (line 166) reading s.rf?.uplinkDataRateKbps.",
+      "evidence": "src/web/src/data/channelCatalog.ts:59",
+      "confidence": "verified"
+    },
+    {
+      "statement": "comms-ber — title 'BIT ERROR RATE', unit '' (dimensionless), range [0, 0.001], nominalValue 0, limits {warnHigh 0.0001, redlineHigh 0.0005}. Live extractor present (line 167) reading s.rf?.bitErrorRate.",
+      "evidence": "src/web/src/data/channelCatalog.ts:60",
+      "confidence": "verified"
+    },
+    {
+      "statement": "comms-freq — title 'DOWNLINK FREQ', unit 'MHz', range [2200, 2300], nominalValue 2250, NO limits. Live extractor present (line 168) reading s.rf?.frequencyMhz.",
+      "evidence": "src/web/src/data/channelCatalog.ts:61",
+      "confidence": "verified"
+    },
+    {
+      "statement": "flt-alt — title 'ALTITUDE', unit 'km', range [400, 700], nominalValue 550, NO limits. Live extractor present (line 170) reading s.altitudeKm.",
+      "evidence": "src/web/src/data/channelCatalog.ts:64",
+      "confidence": "verified"
+    },
+    {
+      "statement": "flt-vel — title 'ORBITAL VELOCITY', unit 'km/s', range [7, 8.5], nominalValue 7.6, NO limits. Live extractor present (line 171) reading s.velocityKmS.",
+      "evidence": "src/web/src/data/channelCatalog.ts:65",
+      "confidence": "verified"
+    },
+    {
+      "statement": "flt-health — title 'GLOBAL HEALTH', unit '%', range [0, 100], nominalValue 95, limits {warnLow 70, redlineLow 40}. Live extractor present (line 172) reading s.globalHealth.",
+      "evidence": "src/web/src/data/channelCatalog.ts:66",
+      "confidence": "verified"
+    },
+    {
+      "statement": "flt-kp — title 'K-INDEX', unit 'Kp', range [0, 9], NO nominalValue, limits {warnHigh 5, redlineHigh 7}. Live extractor present (line 173) reading s.spaceWeather?.kpIndex.",
+      "evidence": "src/web/src/data/channelCatalog.ts:67",
+      "confidence": "verified"
+    },
+    {
+      "statement": "sci-bay-temp — title 'PAYLOAD BAY TEMP', unit '°C', range [-20, 50], nominalValue 20, limits {warnLow -5, warnHigh 35, redlineLow -15, redlineHigh 45}. Live extractor present (line 180) resolving thermal node with id 'PAYLOAD' by identity.",
+      "evidence": "src/web/src/data/channelCatalog.ts:70",
+      "confidence": "verified"
+    },
+    {
+      "statement": "sci-cam-current — title 'CAMERA HARNESS CURRENT', unit 'A', range [0, 4], nominalValue 1.5, NO limits. NO live extractor: deliberately untelemetered, must render the NO DATA stub.",
+      "evidence": "src/web/src/data/channelCatalog.ts:71",
+      "confidence": "verified"
+    },
+    {
+      "statement": "sci-data-rate — title 'PAYLOAD DATA RATE', unit 'Mbps', range [0, 150], nominalValue 100, NO limits. NO live extractor: deliberately untelemetered, must render the NO DATA stub.",
+      "evidence": "src/web/src/data/channelCatalog.ts:72",
+      "confidence": "verified"
+    },
+    {
+      "statement": "sci-nadir-error — title 'POINTING ERROR (NADIR)', unit 'arcsec', range [0, 60], nominalValue 12, limits {warnHigh 30, redlineHigh 45}. NO live extractor: deliberately untelemetered, must render the NO DATA stub.",
+      "evidence": "src/web/src/data/channelCatalog.ts:73",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Single source of truth: the plot definition and the twin-state extractor live side by side in data/channelCatalog.ts; consolePositions.ts re-exports CHANNEL_CATALOG and getChannel so MCC consumers keep one import site, and ConsoleLayout, panelSampling and state/trendRecorder all resolve channels through the same map.",
+      "evidence": "src/web/src/data/channelCatalog.ts:1-23",
+      "confidence": "verified"
+    },
+    {
+      "statement": "isTelemetered(id) is defined as own-property membership in CHANNEL_EXTRACTORS (hasOwnProperty, so prototype keys like 'constructor' do not read as channels); an id with no extractor is deliberately untelemetered and its strip renders NO DATA, never a fabricated trace.",
+      "evidence": "src/web/src/data/channelCatalog.ts:183-186",
+      "confidence": "verified"
+    },
+    {
+      "statement": "There is NO per-spacecraft channel mechanism in the code: channelCatalog.ts and types/channels.ts contain zero references to spacecraftModel, busType or category (grep returns no matches). The catalog is one global registry; every spacecraft model is offered the same channels, and a channel whose underlying field the spacecraft does not supply simply extracts null and renders NO DATA.",
+      "evidence": "src/web/src/data/channelCatalog.ts:25-186",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The extractor signature is (s: SatelliteState) => number | null; null means 'field not present in this frame' and callers must treat it as 'no sample', never as 0. Extractors must not return undefined and must not coerce a genuine 0 to null.",
+      "evidence": "src/web/src/types/channels.ts:52-57",
+      "confidence": "verified"
+    },
+    {
+      "statement": "To add a channel, step 1 is a new ChannelDef appended to CHANNEL_CATALOG with: unique id matching /^[a-z0-9]+(-[a-z0-9]+)*$/, non-blank title, unit field present (may be ''), finite range with min < max, optional limits that are finite, sit inside the range, and have redline outside the warn limit they bound, and nominalValue (when present) inside the range. These invariants are enforced by tests.",
+      "evidence": "src/web/src/components/mcc/consolePositions.test.ts:120-134",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Add-channel step 2 is a matching entry in CHANNEL_EXTRACTORS keyed by the same id; a telemetered channel with no extractor plots NO DATA forever and an extractor with no catalog entry is dead code — both directions are asserted by tests.",
+      "evidence": "src/web/src/data/channelExtractorContract.test.ts:388-404",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Add-channel step 3 (mandatory for any telemetered channel): add the id and its expected value to the EXPECTED table in channelExtractorContract.test.ts; the suite fails if any telemetered catalog channel is missing from that table.",
+      "evidence": "src/web/src/data/channelExtractorContract.test.ts:243-248",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Add-channel step 4 (to surface it on a console): add the id to a strip panel's channelIds array in CONSOLE_POSITIONS; a test asserts every referenced channel id resolves in CHANNEL_CATALOG. The six consoles and their strips are FLIGHT, GNC, EPS, TTC, COMMS, SCIENCE.",
+      "evidence": "src/web/src/components/mcc/consolePositions.ts:72-148",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Add-channel step 5 (to record it in the 30-minute trend viewer): add the id to TREND_CHANNEL_IDS in state/trendRecorder.ts and update the count test, which currently pins exactly 10 recorded channels.",
+      "evidence": "src/web/src/state/trendRecorder.ts:41-54",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Add-channel step 6 (only if adding a deliberately untelemetered channel): update the pinned dark list in geoDataIntegrity.test.ts (deliberatelyDark = sci-cam-current, sci-data-rate, sci-nadir-error), the matching assertion in channelExtractorContract.test.ts:406-416, and channelExtractorReturnContract.test.ts:203-213; otherwise these tests fail on purpose.",
+      "evidence": "src/web/src/data/geoDataIntegrity.test.ts:326-339",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Live rendering path: each history frame is run through the channel's extractor; values that are null or non-finite are dropped, and a channel with zero samples renders the NO DATA / CHANNEL NOT TELEMETERED stub while channels with samples render the live strip. Absent extractor => [] samples.",
+      "evidence": "src/web/src/components/mcc/ConsoleLayout.tsx:82-92",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The 10 Hz telemetry ring buffer is NOT wired to the channel catalog: twinStore constructs TelemetryRingBuffer(600, 32) and pushes a fixed 12-value hand-picked vector (altitude, lat, lon, the three body rates, RW-1/RW-2 current and RW-2 temp, bus voltage, SoC, tank pressure). Adding a catalog channel does not add it to the ring buffer.",
+      "evidence": "src/web/src/state/twinStore.ts:190",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Docs disagree with the code on catalog size: OrbitDeckVault/60 Codebase Map — Data, Twin And ML.md says '34 MCC channels + 31 twin extractors' and docs/audits/foundations-audit-2026-10-15.md says 33 channels (6 GNC, 7 EPS, 6 TTC, 5 COMMS, 5 FLIGHT, 4 SCIENCE). The code has 35 channels and 32 extractors; the actual split is 10 GNC, 8 EPS, 5 TTC, 4 COMMS, 4 FLIGHT, 4 SCIENCE. The code wins.",
+      "evidence": "OrbitDeckVault/60 Codebase Map/Codebase Map — Data, Twin And ML.md:73",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Naming/stability convention: channel ids are stable kebab-case strings ('eps-bus-v') that are the join key between catalog, console roster, trend recorder and tests; array members must be resolved by declared identity (wheel id, cell id, ThermalNodeId, panel name), never by array position — the byIdentity helper encodes this rule and a dedicated test suite pins it.",
+      "evidence": "src/web/src/data/channelCatalog.ts:102-104",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The spacecraft model itself is a plain data registry (SPACECRAFT_MODELS, five entries: Pixxel Firefly-01/02, GalaxEye Drishti-01, Dhruva P-30, ISRO IMS-1) selected at twin construction; physicsEngine defaults to SPACECRAFT_MODELS[0] when no model is given. Nothing in this path filters or alters the channel catalog.",
+      "evidence": "src/web/src/sim/spacecraftModels.ts:38-110",
+      "confidence": "verified"
+    }
+  ],
+  "guidance": "An adoption author can safely claim: the MCC engineering-channel catalog is one global, data-only registry in src/web/src/data/channelCatalog.ts holding 35 ChannelDefs (id/title/unit/range/optional nominalValue/optional warn+redline limits) and 32 live extractors; the three channels sci-cam-current, sci-data-rate and sci-nadir-error are deliberately untelemetered and must render NO DATA. Adding a channel for a new spacecraft is not a per-spacecraft operation — there is no spacecraft-profile or per-bus filtering anywhere in the catalog — it is a fixed checklist against the shared registry: append a ChannelDef that satisfies the id regex and range/limit/nominal invariants, add an extractor keyed by the same id that returns number|null (null for absent, never undefined, never a fabricated 0, resolve array members by declared id not position), add the id and expected value to the EXPECTED table in channelExtractorContract.test.ts, add the id to a console panel's channelIds in consolePositions.ts to surface it, add it to TREND_CHANNEL_IDS if the 30-minute trend view should record it, and update the pinned 'deliberately dark' lists if the channel is intentionally untelemetered. A spacecraft that does not supply the underlying SatelliteState field simply gets an honest NO DATA strip. Claims to avoid: the vault Codebase Map ('34 channels + 31 extractors') and the 2026-10-15 foundations audit ('33 channels', split 6/7/6/5/5/4) are both stale — the code is 35/32 with a 10/8/5/4/4/4 split; and the fast telemetry ring buffer is a separate fixed 12-value vector, not fed by the catalog.",
+  "gaps": [
+    "No documented or code-level mechanism exists for per-spacecraft channel sets: channelCatalog.ts and types/channels.ts never reference spacecraftModel/busType/category, so 'adding a channel for a new spacecraft' can only mean adding a global channel (optionally one whose extractor branches on s.spacecraftModel, which no current extractor does).",
+    "No path from a real external spacecraft telemetry feed into these channels was verified in this pass; all 32 extractors read the simulator's SatelliteState shape (types/satellite.ts:180-253).",
+    "Exact behavior of Channels for a spacecraft frame missing the entire subsystem object (e.g. no `rf` at all) beyond the tested null contract was not separately traced; the tests only cover present-but-empty subsystem shapes.",
+    "The vault Codebase Map (34 channels/31 extractors) and foundations audit (33 channels) counts could not be reconciled with any commit — they are simply stale relative to HEAD; no doc in the repo states the current 35/32 numbers."
+  ]
+}

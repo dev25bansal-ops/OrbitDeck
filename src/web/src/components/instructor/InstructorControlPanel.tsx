@@ -165,7 +165,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             </span>
             <div className="flex items-center space-x-1 text-[10px] text-slate-500 font-semibold">
               <label htmlFor="fault-intensity">Severity:</label>
-              <output className="text-amber-700 font-bold">
+              <output htmlFor="fault-intensity" className="text-amber-700 font-bold">
                 {(Number.isFinite(intensity) ? intensity : 1.0).toFixed(1)}x
               </output>
             </div>
@@ -173,7 +173,6 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
           <div className="px-1 pb-2 flex items-center space-x-2">
             <input
               id="fault-intensity"
-              aria-label="Fault injection severity"
               type="range"
               min={INTENSITY_MIN}
               max={INTENSITY_MAX}

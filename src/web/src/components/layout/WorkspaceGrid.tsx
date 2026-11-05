@@ -72,6 +72,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
       aria-label="Mission Console Workspace"
       className="flex-1 p-3 grid grid-cols-12 gap-3 min-h-0 overflow-hidden outline-none"
     >
+      <h1 className="sr-only">Mission Console Workspace</h1>
       <section
         aria-label={viewMode === '3d' ? '3D Digital Twin Viewport' : 'Orbit Ground Track Map'}
         className="col-span-12 lg:col-span-5 h-full flex flex-col min-h-0"
@@ -102,7 +103,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
         <React.Suspense
           fallback={
             <div className="flex-1 min-h-0 flex items-center justify-center border border-white/10 bg-black/30">
-              <span className="font-mono text-[10px] uppercase tracking-widest text-cyan-200/60">
+              <span className="font-mono text-[12px] leading-tight uppercase tracking-widest text-cyan-200">
                 Loading telemetry…
               </span>
             </div>
@@ -131,7 +132,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
             onRestartScenario={onRestartScenario}
           />
         ) : (
-          <div className="flex-1 min-h-0 flex items-center justify-center border border-white/10 bg-black/30 text-slate-400 font-mono text-xs">
+          <div className="flex-1 min-h-0 flex items-center justify-center border border-white/10 bg-black/30 text-mcc-text font-mono text-xs">
             No active scenario
           </div>
         )}

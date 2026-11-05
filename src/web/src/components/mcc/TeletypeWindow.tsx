@@ -74,7 +74,7 @@ export function TeletypeWindow({ className = '', position = 'FLIGHT' }: Teletype
   // buffer is mutable while its own identity never changes.
   // Bumps once per appended batch; it is never read by name — it exists purely to
   // invalidate the render that then reads the ring buffer.
-  const [, setRevision] = useState(0);
+  const [revision, setRevision] = useState(0);
   // Lazy initialiser: runs once per mount and its return value is the ring's
   // identity for the rest of this component's life.
   const [ring] = useState(() => new TeletypeRing());
@@ -102,10 +102,14 @@ export function TeletypeWindow({ className = '', position = 'FLIGHT' }: Teletype
   }, [feed, paused]);
 
   // Keep the latest line in view while the machine runs; frozen while paused.
+  // Deps: revision (the appended-batch counter — lines.length would miss a
+  // CLEAR that shrinks the roll) and paused. `revision` is read as the value
+  // so the lint rule sees the dep; the scroll itself reads the live DOM.
   useEffect(() => {
     const el = paperRef.current;
     if (el && !paused) el.scrollTop = el.scrollHeight;
-  });
+    void revision;
+  }, [revision, paused]);
 
   // W59 (react/refs): this reads the ring buffer during render, which is only
   // correct because the append effect above bumps `revision` (read implicitly via

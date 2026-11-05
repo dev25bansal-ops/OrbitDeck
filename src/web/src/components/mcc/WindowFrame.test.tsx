@@ -447,13 +447,46 @@ describe('title-bar drag drives moveWindow and the snap assist', () => {
 // ── resize handles ──────────────────────────────────────────────────────────
 
 describe('resize handles', () => {
-  it('renders all eight resize edges as aria-hidden affordances', () => {
+  it('renders all eight resize edges as keyboard-operable separators', () => {
     mount();
     const edges = Array.from(
       frameRoot().querySelectorAll<HTMLElement>('[data-resize-edge]'),
     ).map((el) => el.getAttribute('data-resize-edge'));
     expect(edges.sort().join(',')).toBe('e,n,ne,nw,s,se,sw,w');
-    expect(handle('se').getAttribute('aria-hidden')).toBe('true');
+    // Keyboard parity (audit): handles are focusable separators that resize
+    // on arrows, not aria-hidden pointer-only surfaces.
+    const se = handle('se');
+    expect(se.getAttribute('role')).toBe('separator');
+    expect(se.getAttribute('aria-label')).toContain('Resize south-east');
+    expect(se.getAttribute('aria-valuetext')).toContain('width 400');
+    expect(se.tabIndex).toBe(0);
+    expect(se.getAttribute('aria-hidden')).toBeNull();
+  });
+
+  it('arrow keys on a handle resize through resizeWindow, with Shift for coarse steps', () => {
+    mount();
+    const east = handle('e');
+    fireEvent.keyDown(east, { key: 'ArrowRight' });
+    // 4 px default step: w 400 → 404, x/y/h untouched.
+    expect(spies.resizeWindow).toHaveBeenLastCalledWith('w1', { x: 400, y: 200, w: 404, h: 300 });
+    fireEvent.keyDown(east, { key: 'ArrowRight', shiftKey: true });
+    // 16 px coarse step from the current geometry (404 + 16 = 420, but the
+    // handler reads win.rect from props — a static mount never re-renders, so
+    // both steps start from the last committed rect only via the store, and
+    // the component re-derives from the SAME win.rect prop: 400 + 16 = 416).
+    expect(spies.resizeWindow).toHaveBeenLastCalledWith('w1', { x: 400, y: 200, w: 416, h: 300 });
+    // A vertical arrow on an east handle is inert (no height change).
+    spies.resizeWindow.mockClear();
+    fireEvent.keyDown(east, { key: 'ArrowUp' });
+    expect(spies.resizeWindow).toHaveBeenCalledTimes(0);
+  });
+
+  it('a west handle keeps the opposite corner pinned through the same pure math', () => {
+    mount();
+    const west = handle('w');
+    fireEvent.keyDown(west, { key: 'ArrowLeft' });
+    // resizeRect on 'w' grows westward: w 400 → 404, x 400 → 396.
+    expect(spies.resizeWindow).toHaveBeenLastCalledWith('w1', { x: 396, y: 200, w: 404, h: 300 });
   });
 
   it('an east drag grows the width and leaves x/y/h alone', () => {

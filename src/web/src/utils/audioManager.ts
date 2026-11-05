@@ -26,7 +26,17 @@ class MissionControlAudio {
 
   private initContext() {
     if (!this.ctx && typeof window !== 'undefined') {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      // AUDIT P2: the webkit-prefixed fallback was reached through an
+      // `as any` cast on `window`, which silenced the type checker on the
+      // ONLY path that creates the context — a typo in the property name or a
+      // future `window` shape change would fail silently at runtime (no
+      // context, no audio) instead of at compile time. Narrow via a dedicated
+      // structural type so `webkitAudioContext` is checked.
+      const win = window as unknown as {
+        AudioContext?: typeof AudioContext;
+        webkitAudioContext?: typeof AudioContext;
+      };
+      const AudioCtx = win.AudioContext ?? win.webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
@@ -133,11 +143,18 @@ class MissionControlAudio {
     if (this.isMuted || this.suppressed) return;
     this.initContext();
     if (!this.ctx) return;
+    // AUDIT P2: TS narrowing does not persist into the forEach closure, so
+    // the previous `this.ctx!` non-null assertions were the only thing
+    // standing between a context that died mid-flight and a TypeError inside
+    // the scheduling loop. Capture the narrowed reference once — every osc
+    // and gain now comes from the same context instance and no
+    // `as any`/non-null assertion is needed.
+    const ctx = this.ctx;
 
-    const now = this.ctx.currentTime;
+    const now = ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-      const osc = this.ctx!.createOscillator();
-      const gain = this.ctx!.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
 
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + idx * 0.04);
@@ -146,7 +163,7 @@ class MissionControlAudio {
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.04 + 0.15);
 
       osc.connect(gain);
-      gain.connect(this.ctx!.destination);
+      gain.connect(ctx.destination);
 
       osc.start(now + idx * 0.04);
       osc.stop(now + idx * 0.04 + 0.15);
@@ -181,12 +198,14 @@ class MissionControlAudio {
     if (this.isMuted || this.suppressed) return;
     this.initContext();
     if (!this.ctx) return;
-
-    const now = this.ctx.currentTime;
+    // AUDIT P2: same narrowing discipline as playCommandAck — one captured
+    // context, no `this.ctx!` inside the chords forEach.
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
     const chords = [523.25, 659.25, 783.99, 1046.5, 1318.51];
     chords.forEach((freq, idx) => {
-      const osc = this.ctx!.createOscillator();
-      const gain = this.ctx!.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
 
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, now + idx * 0.08);
@@ -195,7 +214,7 @@ class MissionControlAudio {
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.6);
 
       osc.connect(gain);
-      gain.connect(this.ctx!.destination);
+      gain.connect(ctx.destination);
 
       osc.start(now + idx * 0.08);
       osc.stop(now + idx * 0.08 + 0.6);

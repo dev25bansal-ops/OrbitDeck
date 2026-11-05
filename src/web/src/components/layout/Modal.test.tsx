@@ -385,3 +385,45 @@ describe('FEAT-14: focus restore on close', () => {
     ).toBe(opener);
   });
 });
+
+describe('scroll-lock (dialog-semantics rollout)', () => {
+  it('locks body scroll while a dialog is mounted and restores it on close', () => {
+    document.body.style.overflow = 'auto';
+    const { unmount } = render(
+      <Modal title="locking dialog" visibilityFilter={() => true}>
+        <button>inside</button>
+      </Modal>,
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+    unmount();
+    expect(document.body.style.overflow).toBe('auto');
+    document.body.style.overflow = '';
+  });
+
+  it('keeps the lock until the LAST of stacked dialogs closes (refcounted)', () => {
+    function Host({ top }: { top: boolean }) {
+      return (
+        <div>
+          <Modal title="certificate" visibilityFilter={() => true}>
+            <button>CERT</button>
+          </Modal>
+          {top && (
+            <Modal title="aar" visibilityFilter={() => true}>
+              <button>AAR</button>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+    document.body.style.overflow = 'auto';
+    const { rerender, unmount } = render(<Host top={false} />);
+    expect(document.body.style.overflow).toBe('hidden');
+    rerender(<Host top />);
+    rerender(<Host top={false} />);
+    // The buried certificate is still open — the page must stay locked.
+    expect(document.body.style.overflow).toBe('hidden');
+    unmount();
+    expect(document.body.style.overflow).toBe('auto');
+    document.body.style.overflow = '';
+  });
+});

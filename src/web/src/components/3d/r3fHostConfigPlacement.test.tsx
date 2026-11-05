@@ -25,7 +25,7 @@
 import { describe, it, expect } from 'vitest';
 import React from 'react';
 import * as THREE from 'three';
-import { createSceneRoot, type SceneRoot } from './r3fHostConfig';
+import { createSceneRoot, type SceneRoot } from '../../../tests/helpers/r3fHostConfig';
 
 describe('r3fHostConfig — placement on a second synchronous commit', () => {
   it('appends a conditionally-shown child after an existing sibling', async () => {

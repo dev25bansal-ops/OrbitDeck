@@ -27,7 +27,7 @@
     "pino": "^10.3.1",
     "socket.io": "^4.7.5",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

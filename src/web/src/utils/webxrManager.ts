@@ -59,6 +59,16 @@ class WebXRManager {
       showToast('WebXR not supported — use Quest 3 / Vision Pro with HTTPS', 'warning');
       return;
     }
+    // If re-entering while a previous session existed but cleanup never ran
+    // (e.g. a test harness or a reopened page keeps the singleton alive), make
+    // sure consumers observe the false for the old session before we flip to true.
+    const previousSessionExisted = !!this.session;
+    if (previousSessionExisted) {
+      this.onSessionChange?.(false);
+      this.cleanup();
+      // cleanup() nulls onSessionChange; re-install the fresh listener.
+      this.onSessionChange = onSessionChange ?? null;
+    }
     try {
       const xr = (navigator as unknown as { xr: { requestSession: (mode: string, opts?: unknown) => Promise<XRSession>; isSessionSupported: (m: string) => Promise<boolean> } }).xr;
       const supported = await xr.isSessionSupported('immersive-ar');

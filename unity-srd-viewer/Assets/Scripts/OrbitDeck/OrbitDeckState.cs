@@ -115,6 +115,30 @@ namespace OrbitDeck.SrdViewer
         public string mode;
     }
 
+    // magnetorquers[]  (MagnetorquerState — src/web/src/types/satellite.ts)
+    [System.Serializable]
+    public class RdwMagnetorquer
+    {
+        public string axis; // 'X' | 'Y' | 'Z'
+        public float dipoleMomentAm2;
+        public float currentAmps;
+        public bool isActive;
+    }
+
+    // spaceWeather  (SpaceWeatherState — src/web/src/types/satellite.ts)
+    [System.Serializable]
+    public class RdwSpaceWeather
+    {
+        public string solarXrayFlux; // 'A' | 'B' | 'C' | 'M' | 'X'
+        public float solarXrayMagnitude;
+        public float kpIndex; // 0-9
+        public float solarWindSpeedKmS;
+        public float protonFluxPfu;
+        public bool isInSaaRegion;
+        public string seuRiskLevel;
+        public float atmosphericDensityKgM3;
+    }
+
     // alarm[]  (AlarmItem) — for the volumetric alarm annunciation
     [System.Serializable]
     public class RdwAlarm
@@ -154,6 +178,8 @@ namespace OrbitDeck.SrdViewer
         public RdwRf rf;
         public RdwThermalNode[] thermalNodes;
         public RdwSolarArray[] solarArrays;
+        public RdwMagnetorquer[] magnetorquers;
+        public RdwSpaceWeather spaceWeather;
 
         public float globalHealth; // 0-100
         public int activeAlarmsCount;

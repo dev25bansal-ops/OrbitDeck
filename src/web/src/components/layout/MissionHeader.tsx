@@ -30,7 +30,7 @@ const MissionClockChip: React.FC = () => {
         {cold ? 'MET —' : display}
       </span>
       {held && (
-        <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300 animate-pulse">
+        <span className="px-1.5 py-0.5 rounded text-[12px] leading-tight font-extrabold bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300 animate-pulse motion-reduce:animate-none">
           HELD
         </span>
       )}
@@ -41,32 +41,62 @@ const MissionClockChip: React.FC = () => {
 /** ENH-06: session-expiry chip shown during the final 10 minutes of the JWT.
  *  getApiToken() refreshes with a 5-minute margin, so the chip is advisory —
  *  it tells the operator their session window, and proactive refresh keeps
- *  REST calls alive beyond it. Ticks at 1 Hz; cleaned up on unmount (WEB-B9). */
+ *  REST calls alive beyond it.
+ *
+ *  Audit Med: the chip now ticks at 1 Hz ONLY while the window is visible.
+ *  Previously the `setInterval(tick, 1000)` was started unconditionally and
+ *  ran for the whole session — a wake-up every second for a chip that is
+ *  hidden for the first ~50 minutes of a JWT's life (and permanently hidden
+ *  when `getApiTokenExpiresInMs()` returns null, which is the common case
+ *  after the proactive refresh). The effect structure is now: one immediate
+ *  warm-up probe + one 30 s probe to notice the 10-minute boundary (cheap:
+ *  one getApiTokenExpiresInMs call, no setState when nothing changed), then
+ *  a second effect that arms the 1 Hz interval only when `remainingMs` is
+ *  within the 10-minute window and clears it the moment it leaves the window.
+ *  Cleaned up on unmount (WEB-B9). */
+const SESSION_EXPIRY_VISIBLE_MS = 10 * 60 * 1000;
 const SessionExpiryChip: React.FC = () => {
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
 
+  // Slow probe: warm the token, read it once, then re-probe every 30 s so the
+  // 10-minute boundary is noticed without a per-second wake-up. The state only
+  // changes when the value changes, so the slow probe never re-renders anyone.
   useEffect(() => {
     let cancelled = false;
-    // Warm the token so the expiry is known even before the first API call.
     void getApiToken();
     const tick = () => {
-      if (!cancelled) setRemainingMs(getApiTokenExpiresInMs());
+      if (cancelled) return;
+      const v = getApiTokenExpiresInMs();
+      setRemainingMs((prev) => (prev === v ? prev : v));
     };
     tick();
-    const timer = setInterval(tick, 1000);
+    const timer = setInterval(tick, 30_000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
   }, []);
 
-  if (remainingMs === null || remainingMs > 10 * 60 * 1000) return null;
-  const mm = Math.floor(remainingMs / 60000);
-  const ss = Math.floor((remainingMs % 60000) / 1000);
-  const critical = remainingMs < 2 * 60 * 1000;
+  const visible = remainingMs !== null && remainingMs <= SESSION_EXPIRY_VISIBLE_MS;
+
+  // Fast tick: only while the chip is on screen. Armed after the effect that
+  // first sees the window open, torn down the instant the window closes or
+  // the value becomes null.
+  useEffect(() => {
+    if (!visible) return;
+    const fastTick = () => setRemainingMs(getApiTokenExpiresInMs());
+    const timer = setInterval(fastTick, 1000);
+    return () => clearInterval(timer);
+  }, [visible]);
+
+  if (!visible) return null;
+  const ms = remainingMs as number;
+  const mm = Math.floor(ms / 60000);
+  const ss = Math.floor((ms % 60000) / 1000);
+  const critical = ms < 2 * 60 * 1000;
   return (
     <span
-      className={`flex items-center space-x-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+      className={`flex items-center space-x-1 px-2 py-0.5 rounded-full border text-[12px] leading-tight font-bold ${
         critical
           ? 'bg-mcc-critical/15 border-mcc-critical/50 text-rose-300 animate-pulse'
           : 'bg-mcc-caution/15 border-mcc-caution/50 text-amber-300'
@@ -81,8 +111,8 @@ const SessionExpiryChip: React.FC = () => {
 
 interface MissionHeaderProps {
   satelliteState: SatelliteState;
-  viewMode: '3d' | 'groundtrack' | 'mcc' | 'wall';
-  setViewMode: (m: '3d' | 'groundtrack' | 'mcc' | 'wall') => void;
+  viewMode: '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt';
+  setViewMode: (m: '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt') => void;
   isAudioMuted: boolean;
   onToggleAudio: () => void;
   onSelectSpacecraft: (m: SpacecraftModel) => void;
@@ -143,7 +173,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
             const m = SPACECRAFT_MODELS.find((x) => x.id === e.target.value);
             if (m) onSelectSpacecraft(m);
           }}
-          className="bg-mcc-panel2 border border-mcc-line text-mcc-text px-2.5 py-1 rounded-lg text-[11px] font-bold focus:outline-none focus:border-mcc-accent cursor-pointer shadow-sm min-w-0 max-w-[13rem] xl:max-w-none"
+          className="bg-mcc-panel2 border border-mcc-line text-mcc-text px-2.5 py-1 min-h-[24px] rounded-lg text-[12px] leading-tight font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer shadow-sm min-w-0 max-w-[13rem] xl:max-w-none"
         >
           {SPACECRAFT_MODELS.map((model) => (
             <option key={model.id} value={model.id} className="bg-mcc-panel2 text-mcc-text">
@@ -154,7 +184,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         <button
           onClick={() => openModalId('fleet')}
           aria-label="Open constellation fleet overview"
-          className="px-2.5 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line text-[11px] flex items-center space-x-1.5 transition font-bold shadow-sm whitespace-nowrap shrink-0"
+          className="px-2.5 py-1 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line text-[12px] leading-tight flex items-center space-x-1.5 transition font-bold shadow-sm whitespace-nowrap shrink-0"
         >
           <Satellite className="w-3.5 h-3.5 text-mcc-info" />
           {/* A02 NIT: count derived from the roster, never a hardcoded 6. */}
@@ -206,12 +236,12 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
       <div className="relative min-w-0 shrink">
         <div className="flex items-center space-x-2 min-w-0 overflow-x-auto mcc-hscroll">
           <SessionExpiryChip />
-          <div className="bg-mcc-void rounded-lg p-0.5 border border-mcc-line flex items-center shadow-sm shrink-0">
+          <nav aria-label="Primary views" className="bg-mcc-void rounded-lg p-0.5 border border-mcc-line flex items-center shadow-sm shrink-0">
             <button
               onClick={() => setViewMode('3d')}
               aria-label="Switch to 3D digital twin view"
               aria-pressed={viewMode === '3d'}
-              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === '3d' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+              className={`px-2.5 py-0.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded-md text-[12px] leading-tight font-mono flex items-center space-x-1 transition ${viewMode === '3d' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
             >
               <Layers className="w-3 h-3" />
               <span>3D Twin</span>
@@ -220,7 +250,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
               onClick={() => setViewMode('groundtrack')}
               aria-label="Switch to ground-track map view"
               aria-pressed={viewMode === 'groundtrack'}
-              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'groundtrack' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+              className={`px-2.5 py-0.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded-md text-[12px] leading-tight font-mono flex items-center space-x-1 transition ${viewMode === 'groundtrack' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
             >
               <Globe2 className="w-3 h-3" />
               <span>Ground Track</span>
@@ -231,7 +261,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
               aria-label="Switch to MCC console workspace"
               aria-pressed={viewMode === 'mcc'}
               title="Mission Control Center — console positions, sequencer, poll, voice loop"
-              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'mcc' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+              className={`px-2.5 py-0.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded-md text-[12px] leading-tight font-mono flex items-center space-x-1 transition ${viewMode === 'mcc' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
             >
               <LayoutDashboard className="w-3 h-3" />
               <span>MCC</span>
@@ -241,21 +271,21 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
               aria-label="Switch to video wall big-screen mode"
               aria-pressed={viewMode === 'wall'}
               title="Video wall — control-room big screen (clock, alarms, ground track, sequencer)"
-              className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono flex items-center space-x-1 transition ${viewMode === 'wall' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
+              className={`px-2.5 py-0.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded-md text-[12px] leading-tight font-mono flex items-center space-x-1 transition ${viewMode === 'wall' ? 'bg-mcc-accent text-white font-bold shadow-sm' : 'text-mcc-dim hover:text-mcc-text'}`}
             >
               <MonitorPlay className="w-3 h-3" />
               <span>Wall</span>
             </button>
-          </div>
+          </nav>
           {/* Registry-driven tool nav (architecture pass): label, icon, exact
               classes and aria text for every trigger live in its modalRegistry
               entry — adding a modal no longer touches this file. Group A sits
               before the audio/voice controls, group B after them (the
               historical visual order, preserved). */}
-          {NAV_GROUP_A.map((id) => (
+          <nav aria-label="Tools">{NAV_GROUP_A.map((id) => (
             <ModalNavButton key={id} def={getModalDef(id)} />
-          ))}
-          <button onClick={onToggleAudio} aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'} aria-pressed={isAudioMuted} className="p-1.5 bg-mcc-panel2 hover:bg-mcc-line text-mcc-dim hover:text-mcc-text rounded-lg border border-mcc-line transition shadow-sm shrink-0" title={isAudioMuted ? 'Unmute Audio Cues' : 'Mute Audio'}>
+          ))}</nav>
+          <button onClick={onToggleAudio} aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'} aria-pressed={isAudioMuted} className="p-1.5 min-h-[24px] min-w-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent bg-mcc-panel2 hover:bg-mcc-line text-mcc-dim hover:text-mcc-text rounded-lg border border-mcc-line transition shadow-sm shrink-0" title={isAudioMuted ? 'Unmute Audio Cues' : 'Mute Audio'}>
             {!isAudioMuted ? <Volume2 className="w-3.5 h-3.5 text-mcc-info" /> : <VolumeX className="w-3.5 h-3.5 text-mcc-dim" />}
           </button>
           {/* ADV-03: voice I/O — spoken alarm callouts toggle + push-to-talk uplink. */}
@@ -266,6 +296,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         </div>
         <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-mcc-panel to-transparent" />
       </div>
+      <footer className="sr-only">Mission header</footer>
     </header>
   );
 };

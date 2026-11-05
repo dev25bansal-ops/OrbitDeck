@@ -1,0 +1,133 @@
+{
+  "id": "F02",
+  "title": "Fault vocabulary, aliases, subsystem mapping, and per-fault physics behavior",
+  "facts": [
+    {
+      "statement": "The router's accepted fault vocabulary is exactly four strings: RW2_BEARING_DEGRADATION, BATTERY_CELL2_THERMAL_RUNAWAY, STAR_TRACKER_LOCK_LOSS, PROPULSION_OVERPRESSURE. They are declared once in the shared module and typed as SupportedFaultType.",
+      "evidence": "src/shared/faultNames.ts:26",
+      "confidence": "verified"
+    },
+    {
+      "statement": "faultRouting.ts does not define its own fault list; SUPPORTED_FAULT_TYPES, DEFAULT_FALLBACK_FAULT, LIBRARY_SCENARIO_FAULTS, normalizeFaultType and the SupportedFaultType type are re-exported from @shared/faultNames (alias resolves to src/shared/* per src/web/vite.config.ts:21 and src/web/tsconfig.app.json:16).",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:5",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Alias normalization trims and upper-cases the raw value before a lookup in a table of 11 entries, so matching is case-insensitive and whitespace-insensitive; unknown or non-string values return null.",
+      "evidence": "src/shared/faultNames.ts:76",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Alias groups are: RW2_BEARING_DEGRADATION <- {RW2_BEARING_DEGRADATION, FRICTION_RAMP}; BATTERY_CELL2_THERMAL_RUNAWAY <- {BATTERY_CELL2_THERMAL_RUNAWAY, BAT_CELL2_THERMAL_RUNAWAY, EXOTHERMIC_THERMAL_RUNAWAY}; STAR_TRACKER_LOCK_LOSS <- {STAR_TRACKER_LOCK_LOSS, STAR_TRACKER_BLIND, SEU_RADIATION_BIT_FLIP}; PROPULSION_OVERPRESSURE <- {PROPULSION_OVERPRESSURE, PROP_TANK_LEAK, THERMAL_OVERPRESSURE_RAMP}.",
+      "evidence": "src/shared/faultNames.ts:61",
+      "confidence": "verified"
+    },
+    {
+      "statement": "An authored scenario whose inject.fault_type does not normalize to one of the four is EXCLUDED at load time with a diagnostic naming the supported faults; the loader does not warn-and-install the fallback. This contradicts OrbitDeckVault/60 Codebase Map/Codebase Map - Shared Contracts.md:37 (\"unknown -> warn + DEFAULT_FALLBACK_FAULT\"); the code wins.",
+      "evidence": "src/web/src/scenarios/loader.ts:460",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Fault resolution order for a scenario is: authored faultType if supported -> LIBRARY_SCENARIO_FAULTS[id] -> DEFAULT_FALLBACK_FAULT (which is RW2_BEARING_DEGRADATION). When the authored value was declared but not honored, declaredFaultType is carried for the warning toast.",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:271",
+      "confidence": "verified"
+    },
+    {
+      "statement": "LIBRARY_SCENARIO_FAULTS maps 10 scenario ids (SCN-ADCS-01, SCN-EPS-02, SCN-ADCS-03, SCN-PROP-04, SCN-EPS-05, SCN-ADCS-06, SCN-PROP-07, SCN-ADCS-08, SCN-EPS-09, SCN-ADCS-10) onto the four faults.",
+      "evidence": "src/shared/faultNames.ts:39",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Subsystem attribution, read from the subsystem argument of each fault's alarm calls: RW2_BEARING_DEGRADATION -> 'adcs', BATTERY_CELL2_THERMAL_RUNAWAY -> 'eps', STAR_TRACKER_LOCK_LOSS -> 'adcs', PROPULSION_OVERPRESSURE -> 'propulsion'. SubsystemType is 'adcs' | 'eps' | 'thermal' | 'comms' | 'payload' | 'obc' | 'propulsion'.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1388",
+      "confidence": "verified"
+    },
+    {
+      "statement": "RW2_BEARING_DEGRADATION physics (runs only while RW-2 exists and isActive): frictionCoeff = min(0.085, 0.011 + elapsedSec * friction_rate_per_sec * intensity), default rate 0.0015; currentDrawAmps = 0.38 + (friction-0.011)*35 + seeded noise; temperatureC = min(78, 24.1 + (friction-0.011)*650); speedRpm drops once friction exceeds 0.03.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1373",
+      "confidence": "verified"
+    },
+    {
+      "statement": "RW2 alarm tiers: critical when current > 0.85 A OR temperature > 45 C (health -35, alarm adcs_rw2_critical); warning when current > 0.55 A for >= 3 CONSECUTIVE frames (counter resets on any below-band frame; health -15, alarm adcs_rw2_warn).",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1385",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Above frictionCoeff 0.04 the RW2 arm also perturbs attitude: pitchDeg jitter plus ratesDegS[1] set to 0.08 * intensity each tick.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1427",
+      "confidence": "verified"
+    },
+    {
+      "statement": "BATTERY_CELL2_THERMAL_RUNAWAY physics (runs only while cell 2 exists and is not 'offline'): temperatureC = min(88, 21.8 + elapsedSec*0.8*intensity); voltageV = max(2.1, 4.11 - elapsedSec*0.03*intensity); an extra cell-2 current add-on of min(2.0, elapsedSec*0.05)*intensity; and a bus fault load of min(12 W, elapsedSec*0.8)*intensity.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1444",
+      "confidence": "verified"
+    },
+    {
+      "statement": "BATTERY alarm gates: emergency is a CONJUNCTION of temperature > 45 C AND voltage < 3.2 V (health -45, alarm bat_cell2_critical); warning is temperature > 35 C (health -20, alarm bat_cell2_warn). The thresholds live in shared FOD_THRESHOLDS.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1456",
+      "confidence": "verified"
+    },
+    {
+      "statement": "STAR_TRACKER_LOCK_LOSS physics: st1.locked = false, trackedStars = tracked_stars_drop_to (default 1), validRate = false, status = 'critical', health -25, alarm st1_loss, and yawDeg drifts +0.08 deg/s. This arm reads no fault.intensity at all, so intensity is accepted by the router but has no effect for this fault.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1472",
+      "confidence": "verified"
+    },
+    {
+      "statement": "PROPULSION_OVERPRESSURE physics: tankPressureBar = max(12.0, min(terminal_pressure_bar (default 24.5), 18.2 + elapsedSec*pressure_ramp_rate_bar_per_sec (default 0.12)*intensity - purgeReliefBar)); chamberTempC = min(48, 21 + elapsedSec*0.35*intensity). Warning only when pressure > 21 bar (health -20, alarm prop_overpressure_warn); there is deliberately no critical/emergency tier.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1490",
+      "confidence": "verified"
+    },
+    {
+      "statement": "PROPULSION_PURGE_VALVE vents 1.5 bar per invocation (floor 12.0), and when tank pressure reaches <= 21.0 bar it clears the overpressure fault; on a vehicle without an active overpressure fault the command is an acknowledged no-op rather than mutating nominal telemetry.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1102",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Clearing any of the four faults schedules a deterministic ~10 s exponential recovery tail to nominal (tau 2.5 s): RW2 friction->0.011 / current->0.38 (0 if wheel inactive) / temp->24.1; cell2 temp->24.5 / voltage->4.11 / current->0.93 A; propulsion pressure->16.5 bar / chamber->21 C; star tracker stars->18 then locked/validRate/status nominal.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:812",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The per-fault parameter allow-list contains 17 keys across the four faults (RW2 7, battery 4, star tracker 3, propulsion 3), plus the always-allowed 'intensity'. Only four keys are actually read by the engine: friction_rate_per_sec (:1375), tracked_stars_drop_to (:1478), pressure_ramp_rate_bar_per_sec (:1498), terminal_pressure_bar (:1499).",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:115",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Thirteen allow-listed parameter keys are INERT: they pass the loader gate and reach the twin but never appear anywhere in physicsEngine.ts (grep count 0 for each): friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt, thermal_coupling_c_per_amp, noise_variance_rpm, current_ripple_amps, internal_short_resistance_ohm, exothermic_heating_rate_c_per_sec, terminal_temperature_c, voltage_decay_rate_v_per_sec, corrupted_pattern_matching, quaternion_noise_sigma, burst_threshold_bar.",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:87",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Injection intensity is clamped to [0.1, 2.0]; non-finite or non-positive declared intensities fall back to 1.0. The engine multiplies by intensity in the RW2, battery and propulsion arms only.",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:36",
+      "confidence": "verified"
+    },
+    {
+      "statement": "SatelliteDigitalTwin.injectFault accepts ANY string. An unrecognized string is stored in activeFaults and triggers a critical alarm sound, but update() has no arm for it, healthPenaltyForFault returns 0 and recoveryTailKeyForFault returns null - so it is a complete physics no-op (the 'accepted but no-op' case, reachable only by callers that bypass the router, e.g. branchSimulator.ts:273).",
+      "evidence": "src/web/src/sim/physicsEngine.ts:692",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Some injections are precondition no-ops even for supported faults: RW2_BEARING_DEGRADATION does nothing once RW-2 is deactivated by ADCS_SWITCH_WHEEL_SPARE (arm guarded by rw2.isActive), and BATTERY_CELL2_THERMAL_RUNAWAY does nothing once cell 2 is 'offline' from EPS_ISOLATE_BATTERY_CELL.",
+      "evidence": "src/web/src/sim/physicsEngine.ts:1373",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The server relay schema validates structure, not vocabulary: InjectAnomalySchema.faultType is EnumTokenSchema = z.string().min(1).max(64).regex(/^[A-Z0-9_]+$/), so an instructor can send a fault token the twin does not model and the twin no-ops it. This matches the corrected header in src/shared/faultNames.ts:9-22.",
+      "evidence": "src/server/src/server.ts:1324",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The manual instructor panel exposes only three of the four faults as buttons (RW2 friction, battery cell 2, star tracker); there is no manual PROPULSION_OVERPRESSURE button, and a former PAYLOAD_OVERCURRENT button was removed precisely because the engine had no branch for it.",
+      "evidence": "src/web/src/components/instructor/InstructorControlPanel.tsx:192",
+      "confidence": "verified"
+    }
+  ],
+  "guidance": "An adoption author may safely claim that OrbitDeck models exactly four faults, named RW2_BEARING_DEGRADATION, BATTERY_CELL2_THERMAL_RUNAWAY, STAR_TRACKER_LOCK_LOSS and PROPULSION_OVERPRESSURE, each mapped to a subsystem (adcs, eps, adcs, propulsion respectively), with case-insensitive aliases including FRICTION_RAMP, BAT_CELL2_THERMAL_RUNAWAY, STAR_TRACKER_BLIND, SEU_RADIATION_BIT_FLIP, PROP_TANK_LEAK and THERMAL_OVERPRESSURE_RAMP. Each supported fault has real, deterministic physics with documented alarm tiers and a ~10 s recovery tail on clear, so none of the four is a no-op; however, only four of the seventeen documented per-fault parameter keys (friction_rate_per_sec, tracked_stars_drop_to, pressure_ramp_rate_bar_per_sec, terminal_pressure_bar) actually affect the simulation, STAR_TRACKER_LOCK_LOSS ignores intensity entirely, and any fault string sent outside the router is accepted by injectFault but does nothing physically. Authors should therefore claim 'four modeled faults with alias normalization and parameter validation' rather than implying a general-purpose fault framework, and should not quote the Shared Contracts map's warn-and-fallback loader behavior, which the code contradicts.",
+  "gaps": [
+    "Line numbers cited in the header of src/shared/faultNames.ts (server.ts:1089, :1095-1098) are stale against the current server.ts (InjectAnomalySchema now at :1324, EnumTokenSchema at :1312); the semantic claims were verified but the line citations were not corrected.",
+    "Codebase Map - Shared Contracts.md cites faultNames.ts:13,20,23,26,53; the actual current lines are :26 (SUPPORTED_FAULT_TYPES), :36 (DEFAULT_FALLBACK_FAULT), :39 (LIBRARY_SCENARIO_FAULTS), :61 (alias table), :76 (normalizeFaultType) - stale line numbers only.",
+    "The exact onset-injection timing path (inject.onset_time_s / delay before the fault is applied) is implemented in callers such as campaignOrchestrator.ts and the scenario hook, not in faultRouting.ts or physicsEngine.ts; it was not traced end to end for this fact set.",
+    "Whether any shipped YAML pack currently declares one of the 13 inert parameter keys (which would load cleanly but configure nothing) was not audited; only the allow-list mechanism was verified."
+  ]
+}

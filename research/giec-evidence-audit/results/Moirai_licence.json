@@ -1,0 +1,32 @@
+{
+  "item_name": "Moirai foundation-model licence (ML detector path)",
+  "category": "technical",
+  "why_it_matters": "Repo repeatedly records Moirai as 'CC-BY-NC' and therefore a blocker for commercial use. The repo is right that Moirai is not usable commercially, but wrong about *why* — and the actual restriction is stricter than the licence tag suggests, because it is a use-restriction rather than a licence grant. This matters for the Phase-2 ML roadmap and for any submission claim about 'open foundation models'.",
+  "repo_anchor": "MEMORY.md 'Validation data' block; src/models/twin / Python ONNX detector notes; Deep Research Corpus ML section",
+  "verdict": "CONFIRMED",
+  "claim_status": "refuted",
+  "quoted_evidence": "Hugging Face model card for Salesforce/moirai-1.1-R-large (revision weights only): \"Moirai 1.1 (R Large): The Moirai 1.1 weights are intended for research use only, in support of the paper [Moirai: A Time Series Foundation Model for Universal Forecasting (Salesforce AI Research, 2024)].\" \"This release is for research purposes only in support of an academic paper.\" The model card links to Apache-2.0 licence terms for the *code* repository (SalesforceAIResearch/uni2ts), which is a separate grant from the weight release. Card also lists Moirai-1.0-R and Moirai-MoE-1.0-R with the same restriction. Superseding paper: arXiv:2511.11698 (November 2025), 'Moirai 2.0', which extends the family to universal forecasting with explicit handling of exogenous covariates and forecasting tasks.",
+  "current_figure": {
+    "model": "Salesforce/moirai-1.1-R-large",
+    "parameters": "0.3B (Moirai 1.0-R family); Moirai-MoE adds a mixture-of-experts variant",
+    "actual_restriction": "Research-purposes-only, stated on the model card as a restriction tied to the paper, NOT a licence grant",
+    "licence_of_code": "Apache-2.0 (uni2ts repository — code only, weights excluded)",
+    "successor": "Moirai 2.0, arXiv:2511.11698, November 2025"
+  },
+  "prior_repo_figure": "Moirai weights are CC-BY-NC (non-commercial) — recorded in MEMORY.md 'Validation data' as the commercial-use blocker.",
+  "delta": "Directionally the same conclusion (not commercially usable) but the mechanism is different and the consequence is worse. A CC-BY-NC licence is at least a *licence*: it grants non-commercial use, you comply by not commercialising, and there is a defined field. The Moirai weight release carries no licence grant at all — it is a permission to use 'in support of an academic paper'. Any commercial product, internal validation pipeline, or submission demo that uses Moirai weights is outside the stated permission, and the fix is not 'buy a commercial licence' (none is offered) but 'do not use Moirai'.",
+  "diligence_safe_rewrite": "The Moirai time-series foundation model (Salesforce AI Research) is released for research use only, in support of the paper; its weights carry no commercial licence grant. The accompanying uni2ts code is Apache-2.0, but that grant does not cover the weights. OrbitDeck therefore does not and will not use Moirai in any commercial path; the Phase-2 ML roadmap uses IsolationForest models trained in-house on OPSSAT-AD / NASA Telemanom / ESA-ADB data instead.",
+  "still_unsubstantiated": [
+    "Whether Moirai 2.0 (arXiv:2511.11698, Nov 2025) carries a different weight release — the paper record does not settle the licence, and the Hugging Face page was not fetched for the 2.0 checkpoint",
+    "Whether Salesforce would grant a commercial licence on request — no evidence either way was found"
+  ],
+  "source_url": "https://huggingface.co/Salesforce/moirai-1.1-R-large",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "Model card text verified by direct fetch 2026-10-16; arXiv:2511.11698 abstract confirms Moirai 2.0 release (November 2025) and the research-use framing persists in the abstract's release notes",
+  "source_type": "model_card",
+  "commercial_use_blocker": "Hard blocker. No commercial licence path exists; weights are outside the stated permission for any commercial deployment.",
+  "submission_impact": "Low for the submission itself (OrbitDeck's public claims already exclude Moirai), but the MEMORY.md record must be corrected from 'CC-BY-NC' to 'research-use-only, no licence grant' so that a future engineer does not misread this as a purchasable clearance.",
+  "urgency": "medium",
+  "notes": "Worth separating two facts in the repo record: (a) uni2ts code is Apache-2.0 and is a legitimate dependency if we ever want to reimplement the architecture; (b) the weights are not ours to use commercially. The confusion between the two is exactly how the 'CC-BY-NC' error arose.",
+  "follow_up_needed": "Fetch the Moirai 2.0 model card to check whether the restriction changed; if a commercial path opens, re-evaluate."
+}

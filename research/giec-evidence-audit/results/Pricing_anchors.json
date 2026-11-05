@@ -1,0 +1,35 @@
+{
+  "item_name": "Training/ops pricing anchors, current (OpenC3 COSMOS + Kayhan Satcat)",
+  "category": "market",
+  "why_it_matters": "The P4 differentiation pillar needs a defensible pricing ceiling; the per-satellite ₹20L model was already refuted and replaced with a team-seat ceiling.",
+  "repo_anchor": "OrbitDeckVault/50 Analysis/Strategic Opportunities 2026-09-05.md §P4 pricing anchor",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "openc3.com/training (fetched 2026-10-16): \"Two courses. One for operators, one for builders.\" USER — 1 DAY · REMOTE OR ONSITE — \"$6,500 / day*\"; CONFIG — 1 DAY · REMOTE OR ONSITE — \"$6,500 / day*\". \"* On-site training adds $3,500 / day for travel · On-site requires both days back-to-back\". FAQ: \"Both User and Configuration training are $6,500 per day. On-site delivery adds $3,500 per day for travel.\" openc3.com/pricing: \"COSMOS Core is free. COSMOS Enterprise starts at $33K/year per program — no seats, no nodes, no license keys.\" NewSpace Market (Kayhan Satcat): \"Essentials tier Free / Pro tier (up to 3 satellites) $1,900/month\".",
+  "current_figure": {
+    "openc3_user_training_per_day_remote": 6500,
+    "openc3_config_training_per_day_remote": 6500,
+    "openc3_onsite_travel_surcharge_per_day": 3500,
+    "openc3_onsite_effective_per_day": 10000,
+    "openc3_cosmos_core": "free (OpenC3 Builder License, a modification of Elastic License 2.0)",
+    "openc3_cosmos_enterprise": "from $33,000/year per program",
+    "kayhan_satcat_essentials": "free",
+    "kayhan_satcat_pro_up_to_3_satellites": "$1,900/month"
+  },
+  "prior_repo_figure": "\"team seats below the OpenC3 $33k-100k/yr ceiling; ~$6,500/class training anchor from STRATEGIC_ANALYSIS\" and Global Competitor Matrix: \"Paid training classes ($6.5k remote/$10k onsite)\" and \"Pro from $1,900/mo\"",
+  "delta": "The repo's figures are CONFIRMED and were correct all along: $6,500/day remote and $10,000/day effective onsite (6,500 + 3,500 travel) match the live page exactly, and $1,900/mo for Satcat Pro is confirmed. One correction to the framing: OpenC3 prices per DAY, not per class, and there are TWO courses (User and Configuration), each one day — so a team taking both remotely pays $13,000, on-site $20,000. The repo's \"$6.5k/class\" understates by 2× if read as \"one price per class\" rather than per day. Note: a search snippet claimed \"Six courses, three delivery formats\" while the live page says \"Two courses\" — the snippet is stale or from a different page state; the fetched page wins.",
+  "diligence_safe_rewrite": "OpenC3 charges $6,500/day per training course (User and Configuration, each one day) with a $3,500/day on-site travel surcharge, and COSMOS Enterprise from $33,000/year per program. Kayhan's Satcat Pro is $1,900/month for up to three satellites, with a free Essentials tier.",
+  "still_unsubstantiated": [
+    "Any published Slingshot or GMV training/rehearsal price — neither is published",
+    "The upper end of the OpenC3 range (\"$33k-100k/yr\") — only the $33K starting point is published; the $100K ceiling is an inference"
+  ],
+  "source_url": "https://openc3.com/training",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "openc3.com/pricing (COSMOS Enterprise $33K/yr) and newspacemarket.com/products/kayhan-satcat-platform/ (Satcat $1,900/mo), both 2026-10-16",
+  "source_type": "product_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "The pricing anchor is now dated and primary-sourced, which strengthens rather than changes the pitch.",
+  "urgency": "pre_submission",
+  "notes": "Useful commercial read: OpenC3's \"no seats, no nodes, no license keys\" per-program pricing is a direct competitive wedge against per-seat models — worth a line in the GTM section.",
+  "follow_up_needed": "Re-check at the next competitive refresh; these pages change without announcement."
+}

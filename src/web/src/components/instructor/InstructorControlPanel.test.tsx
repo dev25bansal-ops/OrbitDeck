@@ -103,7 +103,11 @@ describe('NEW-FOD-ICP · EPS injection button advertises the twin gate', () => {
 describe('InstructorControlPanel · ordinary deck behaviour (first coverage)', () => {
   it('injects the named twin fault at the slider severity', () => {
     const { button, onInjectManualFault } = renderDeck();
-    fireEvent.change(screen.getByLabelText('Fault injection severity'), { target: { value: '1.5' } });
+    fireEvent.change(screen.getByLabelText('Severity:'), { target: { value: '1.5' } });
+    // `getByLabelText('Severity:')` reaches the slider through the visible
+    // <label htmlFor="fault-intensity"> — the accessible name the a11y wave
+    // wired up; the test asserts the forwarding either way, so pinning the
+    // locator to the label keeps the visible-copy fix covered.
     fireEvent.click(button);
     expect(onInjectManualFault).toHaveBeenCalledWith('BATTERY_CELL2_THERMAL_RUNAWAY', 1.5);
   });
@@ -184,8 +188,10 @@ function renderSeverityRow() {
       onClearAllFaults={vi.fn()}
     />,
   );
-  const input = screen.getByLabelText('Fault injection severity') as HTMLInputElement;
-  const caption = input.parentElement?.querySelector('span') as HTMLSpanElement | null;
+  const input = screen.getByLabelText('Severity:') as HTMLInputElement;
+  // The caption is the <span> beside the slider (the `0.2×–2.0×` bounds the
+  // test asserts byte-for-byte), not the panel's other <span>s.
+  const caption = input.parentElement?.querySelector(':scope > span') as HTMLSpanElement | null;
   const output = container.querySelector('output') as HTMLOutputElement | null;
   if (!caption || !output) throw new Error('severity caption or readout not rendered');
   return { input, caption, output };
@@ -250,7 +256,7 @@ describe('NEW-ICP-LITERALS · severity caption is the control, not prose', () =>
    */
   it('forwards the slider severity verbatim, not a default', () => {
     const { button, onInjectManualFault } = renderDeck();
-    const input = screen.getByLabelText('Fault injection severity') as HTMLInputElement;
+    const input = screen.getByLabelText('Severity:') as HTMLInputElement;
     fireEvent.change(input, { target: { value: input.min } });
     fireEvent.click(button);
     expect(onInjectManualFault).toHaveBeenCalledWith('BATTERY_CELL2_THERMAL_RUNAWAY', 0.2);

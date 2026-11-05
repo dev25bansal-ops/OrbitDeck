@@ -48,6 +48,30 @@ import { DEFAULT_VISIBLE, queryFocusable, tabWrapTarget } from './modalFocusTrap
 const dialogStack: HTMLDivElement[] = [];
 
 /**
+ * Scroll-lock reference count. Every mounted dialog locks the page scroll; the
+ * lock (and the saved inline overflow value) is released only when the LAST
+ * dialog closes, so closing the AAR while the certificate is still open does
+ * not re-enable background scrolling under the remaining overlay.
+ */
+let scrollLockCount = 0;
+let savedBodyOverflow = '';
+
+function lockBodyScroll(): void {
+  if (scrollLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  scrollLockCount += 1;
+}
+
+function unlockBodyScroll(): void {
+  scrollLockCount = Math.max(0, scrollLockCount - 1);
+  if (scrollLockCount === 0) {
+    document.body.style.overflow = savedBodyOverflow;
+  }
+}
+
+/**
  * The visually-topmost mounted dialog: the one LAST in document (DOM) order.
  *
  * Every dialog renders its own `fixed inset-0 z-50` overlay, so at equal z-index
@@ -123,6 +147,10 @@ export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter 
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     container?.focus({ preventScroll: true });
+    // Scroll-lock: the fixed overlay hides page scrolling the user's eye sees;
+    // without the lock the console beneath still scrolls under wheel/touch.
+    // Refcounted so stacked dialogs release only on the last close.
+    lockBodyScroll();
 
     // K4-12: the container's own onKeyDown can only fire while focus is inside
     // the dialog, so an escaped focus (click on the page background, focus reset
@@ -159,6 +187,7 @@ export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter 
 
     return () => {
       document.removeEventListener('keydown', onDocumentTab, true);
+      unlockBodyScroll();
       const i = dialogStack.indexOf(container!);
       if (i !== -1) dialogStack.splice(i, 1);
       if (previouslyFocused?.isConnected) previouslyFocused.focus();

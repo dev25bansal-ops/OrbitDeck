@@ -1,0 +1,36 @@
+{
+  "item_name": "OPSSAT-AD canonical record re-verification",
+  "category": "dataset",
+  "why_it_matters": "This is the C5 twin-validation basis and the single most self-contradictory external claim in the repo (CONFIRMED in one note, UNVERIFIED in claim_verdicts.json:28).",
+  "repo_anchor": "OrbitDeckVault/10 Research/Data Assets.md:10-16; Codebase Map — Doc Accuracy Register §4",
+  "verdict": "CONFIRMED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "Zenodo API, record 15108715: \"doi\": \"10.5281/zenodo.15108715\", \"conceptrecid\": \"12588358\", \"conceptdoi\": \"10.5281/zenodo.12588358\", \"publication_date\": \"2024-06-24\", \"license\": {\"id\": \"cc-by-4.0\"}, \"stats\": {\"downloads\": 12314, \"unique_downloads\": 9533}. Record 12588359: same conceptrecid 12588358, publication_date 2024-06-29, relations.version index 0, is_last: false. Record 15108715 relations.version index 1, is_last: true.",
+  "current_figure": {
+    "canonical_latest_version_doi": "10.5281/zenodo.15108715",
+    "concept_doi": "10.5281/zenodo.12588358",
+    "prior_version_doi": "10.5281/zenodo.12588359",
+    "downloads_total": 12314,
+    "downloads_unique": 9533,
+    "license": "CC-BY-4.0",
+    "segments_csv_bytes": 18987091,
+    "dataset_csv_bytes": 507550,
+    "code_repository": "https://github.com/kplabs-pl/OPS-SAT-AD"
+  },
+  "prior_repo_figure": "DOI 15108715 (11,131 downloads, fetch 2026-08-26); 12588359 described as \"the earlier versioned record of the same dataset, not a second dataset\"",
+  "delta": "The two-DOI reconciliation is CONFIRMED — both records share conceptrecid 12588358, so both are versions of one dataset. But the repo never cites the CONCEPT DOI (10.5281/zenodo.12588358), which is the version-stable identifier and is the correct thing to cite in a submission. Downloads moved 11,131 → 12,314. The \"2,123 labeled fragments\" figure appears NOWHERE in the record metadata and remains unverifiable from the primary source.",
+  "diligence_safe_rewrite": "OPSSAT-AD (ESA OPS-SAT anomaly-detection telemetry, Zenodo concept DOI 10.5281/zenodo.12588358, latest version 10.5281/zenodo.15108715, CC-BY-4.0, 12,314 downloads as of 2026-10-16) is one of very few public satellite-telemetry datasets with ground-truth anomaly annotations. The labeled-fragment count is not stated in the dataset record and should not be quoted.",
+  "still_unsubstantiated": [
+    "The \"2,123 labeled fragments\" count — absent from the Zenodo record metadata; the paper's own framing is that no such annotated real-satellite dataset existed before this one",
+    "The \"303,493 telemetry segments\" figure in the v2.0-Enterprise audit — also absent from the record; possibly a row count of segments.csv (19 MB, ~303k rows per tools/build_processed.py) conflated with a labeled-fragment count"
+  ],
+  "source_url": "https://zenodo.org/api/records/15108715",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "https://zenodo.org/api/records/12588359 (fetched 2026-10-16) — same conceptrecid, is_last: false, confirming the version relationship",
+  "source_type": "zenodo_record",
+  "commercial_use_blocker": null,
+  "submission_impact": "Citing the concept DOI and dropping the fragment count removes two of the six unresolved citation conflicts.",
+  "urgency": "pre_submission",
+  "notes": "The record metadata describes the files as \"telemetry signals from ESA OPS-SAT aircraft\" (a typo in the source, not a different platform). Authors: Ruszczak, Kotowski, Evans, Nalepa — matching the benchmark paper.",
+  "follow_up_needed": "Count rows in segments.csv locally to see whether 303,493 is the row count; if so, correct the audit's framing rather than the number."
+}

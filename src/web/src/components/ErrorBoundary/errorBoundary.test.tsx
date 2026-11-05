@@ -158,7 +158,7 @@ describe('RouteErrorBoundary — per-route containment', () => {
     expect(alert.textContent).toContain('copilot failure');
   });
 
-  it('announces assertively — a contained fault must reach a screen reader', () => {
+  it('announces via role="alert" only — no assertive aria-live spam', () => {
     withoutConsoleError(() => {
       render(
         <RouteErrorBoundary routeName="/replay">
@@ -167,7 +167,7 @@ describe('RouteErrorBoundary — per-route containment', () => {
       );
     });
     const alert = screen.getByRole('alert');
-    expect(alert.getAttribute('aria-live')).toBe('assertive');
+    expect(alert.getAttribute('aria-live')).toBeNull();
   });
 
   it('"Retry" re-renders the children in place, preserving the live twin', () => {

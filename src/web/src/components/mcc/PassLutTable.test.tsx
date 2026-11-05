@@ -383,41 +383,27 @@ describe('PassLutTable — interaction surface', () => {
     expect(cellRoles.every((r) => r === 'cell')).toBe(true);
   });
 
-  it('makes every pass row keyboard-reachable with a focus-visible ring', () => {
+  it('keeps every pass row NON-interactive: no tabindex, no key handler, no dead-event broadcast (audit)', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
     for (const id of renderedRowIds()) {
       const row = rowAt(id);
-      // Fails if tabIndex is removed from any row.
-      expect(row.getAttribute('tabindex')).toBe('0');
-      // Fails if the focus ring is dropped from the row.
-      expect(row.classList.contains('focus-visible:ring-1')).toBe(true);
-      expect(row.classList.contains('focus-visible:ring-mcc-info')).toBe(true);
+      // Rows are plain table rows, not controls: a tab stop that announced
+      // itself as operable but dispatched an event nobody listened for was an
+      // attractive nuisance. Stripped interactivity must stay stripped until
+      // a real seek consumer lands (and then rows become buttons).
+      expect(row.getAttribute('tabindex')).toBe(null);
+      expect(row.getAttribute('role')).toBe('row');
+      expect(row.classList.contains('focus-visible:ring-1')).toBe(false);
     }
-  });
-
-  it('activates a focused row on Enter and on Space, without scrolling', () => {
-    // Space must be preventDefault-ed or it would scroll the strip, so a
-    // non-cancelable keydown proves preventDefault ran.
-    render(<PassLutTable passes={ALL_PASSES} />);
-    const seen: { stationId: string; aosMs: number }[] = [];
-    wrapper().addEventListener('orbitdeck:pass-lut-row-activate', (e) => {
-      seen.push((e as CustomEvent).detail);
-    });
-    const row = rowAt(testIdOf(P_F1));
-
-    const enter = fireEvent.keyDown(row, { key: 'Enter', code: 'Enter', cancelable: true });
-    // Fails if Enter stops activating the row.
-    expect(seen).toHaveLength(1);
-    expect(seen[0]).toEqual({ stationId: P_F1.stationId, aosMs: P_F1.aosMs });
-    // Fails if preventDefault is dropped for Enter.
-    expect(enter).toBe(false);
-
-    seen.length = 0;
-    const space = fireEvent.keyDown(row, { key: ' ', code: 'Space', cancelable: true });
-    // Fails if Space stops activating the row.
-    expect(seen).toHaveLength(1);
-    // Fails if preventDefault is dropped for Space (would scroll the strip).
-    expect(space).toBe(false);
+    // No click/Enter/Space path may broadcast the orphan event.
+    const seen: unknown[] = [];
+    wrapper().addEventListener('orbitdeck:pass-lut-row-activate', (e) => seen.push(e));
+    const row = rowAt(renderedRowIds()[0]!);
+    fireEvent.click(row);
+    fireEvent.keyDown(row, { key: 'Enter', code: 'Enter', cancelable: true });
+    fireEvent.keyDown(row, { key: ' ', code: 'Space', cancelable: true });
+    expect(seen).toHaveLength(0);
+    expect(wrapper().querySelectorAll('[role="button"], button')).toHaveLength(0);
   });
 
   it('ignores keys that are not Enter or Space, and leaves status and rail intact', () => {

@@ -44,6 +44,22 @@ namespace OrbitDeck.SrdViewer
         [SerializeField] private TextMesh alarmText;
         [SerializeField] private Transform orbitRing;
 
+        // ---- Orbit-ring mapping constants (web tuning.ts values) ------------
+        // SRD-14 parity with the web ECI view (src/web/src/components/3d/tuning.ts):
+        // the orbit ring radius is `SCENE_EARTH_RADIUS + altitudeKm / kmPerUnit`
+        // where kmPerUnit = EARTH_RADIUS_KM / SCENE_EARTH_RADIUS = 176.97.
+        // The scene seeds the torus at 3.0 units (a compact display radius for
+        // the volumetric volume); the per-frame update below scales it by the
+        // web's linear altitude term, so the ring grows from the seeded display
+        // radius rather than the full-scale globe radius.
+        private const float EARTH_RADIUS_KM = 6371f; // tuning.ts EARTH_RADIUS_KM
+        private const float SCENE_EARTH_RADIUS = 36f; // tuning.ts SCENE_EARTH_RADIUS
+        // Scene seed (display units) and the km-per-unit scale the per-frame
+        // update divides altitude by — declared once so the Web-unity parity
+        // test and the runtime agree on the numbers they cite.
+        private const float ORBIT_RING_SEED = 3.0f; // unity display radius, seeded into BuildOrbitRing
+        private const float ORBIT_KM_PER_UNIT = 176.97f; // EARTH_RADIUS_KM / SCENE_EARTH_RADIUS
+
         private string _lastStatus = "";
 
         private void Awake()
@@ -147,7 +163,7 @@ namespace OrbitDeck.SrdViewer
             // Transparent URP Unlit + Cull Off fixes both.
             var mat = MakeTransparentUnlit(new Color(0.3f, 0.6f, 1f, 0.35f));
             mr.sharedMaterial = mat;
-            t.localScale = Vector3.one * 3.0f; // updated per-frame below
+            t.localScale = Vector3.one * ORBIT_RING_SEED; // updated per-frame below
         }
 
         // ---- URP material helpers (reviewer F16/F17/F18) ----------------------
@@ -297,12 +313,17 @@ namespace OrbitDeck.SrdViewer
                     : "LIVE — host " + (connection != null ? "OK" : "?");
             }
             // Orbit ring scale from altitude (linear mapping like the web ECI rig).
+            // Web: orbitRadiusUnits(altitudeKm) = SCENE_EARTH_RADIUS + altitude / kmPerUnit
+            // (earthFrameMath.ts). The scene seeds the torus at ORBIT_RING_SEED for
+            // display, so the ring grows from the seeded radius by the same linear
+            // altitude term rather than the full-scale globe radius — same slope,
+            // display-anchored.
             if (orbitRing != null && s != null && !float.IsNaN(s.altitudeKm))
             {
-                float r = 3.0f + Mathf.Clamp01(s.altitudeKm / 2000f) * 2.0f;
+                float r = ORBIT_RING_SEED + s.altitudeKm / ORBIT_KM_PER_UNIT;
                 orbitRing.localScale = Vector3.one * r;
                 float inc = float.IsNaN(s.inclinationDeg) ? 97.4f : s.inclinationDeg;
-                orbitRing.localRotation = Quaternion.Euler(0f, 0f, inc);
+                orbitRing.localRotation = Quaternion.Euler(inc, 0f, 0f);
             }
         }
 

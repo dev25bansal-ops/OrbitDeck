@@ -136,6 +136,7 @@ namespace OrbitDeck.SrdViewer
 
         private static bool ParseBool()
         {
+            SkipWs();
             // string has no StartsWith(string, int) overload — the 2-arg form takes
             // a StringComparison and checks from index 0, which is NOT what we want.
             // Guard the length so an out-of-range _pos returns false (no throw),
@@ -147,6 +148,7 @@ namespace OrbitDeck.SrdViewer
 
         private static double ParseNumber()
         {
+            SkipWs();
             int start = _pos;
             while (_pos < _src.Length && (char.IsDigit(_src[_pos]) || _src[_pos] == '-' ||
                    _src[_pos] == '+' || _src[_pos] == '.' || _src[_pos] == 'e' || _src[_pos] == 'E'))

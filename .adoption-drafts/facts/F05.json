@@ -1,0 +1,150 @@
+{
+  "id": "F05",
+  "title": "AAR record contents, FDIR scoring models, qualification certificate hash, and where AARs persist (incl. trial-seat durability)",
+  "facts": [
+    {
+      "statement": "AARRecord (the client type) has exactly these fields: scenarioId, scenarioTitle, startTime, endTime, durationSeconds, status, score, reactionTimeSeconds, stepsCompleted, totalSteps, hesitationCount, mistakes: string[], seniorBaselineComparison {averageOperatorTimeSeconds, expertTimeSeconds, userTimeSeconds, basis?}, telemetryLogCount, subsystemIntegrityPcts {adcs, eps, thermal, comms}, and optional isSynthetic. It carries no id, certNumber, ownerOperatorId or successAssessment field.",
+      "evidence": "src/web/src/types/satellite.ts:328-377",
+      "confidence": "verified"
+    },
+    {
+      "statement": "status is the closed union 'Recovered' | 'Mission Impaired' | 'Loss of Vehicle'; score is a plain number 0-100.",
+      "evidence": "src/web/src/types/satellite.ts:334-335",
+      "confidence": "verified"
+    },
+    {
+      "statement": "seniorBaselineComparison.basis is optional and narrowed to the literal 'planning_estimate'; the repo's only producer value is 'planning_estimate'. Absent means 'basis not stated', never 'measured' (baselineQualifier renders '(basis not stated)' for anything else).",
+      "evidence": "src/web/src/types/satellite.ts:366; src/web/src/components/aar/aarEvaluatorObservations.ts:50-59",
+      "confidence": "verified"
+    },
+    {
+      "statement": "DEFAULT_AAR_BASELINE (used by the live-console path) is expert_time_seconds 95, average_operator_time_seconds 165, basis 'planning_estimate' — self-reported planning estimates, explicitly not measured and not traceable to a NASA/NTRS citation.",
+      "evidence": "src/web/src/types/satellite.ts:403-410",
+      "confidence": "verified"
+    },
+    {
+      "statement": "There are exactly two scoring models, both in computeFdirScore. 'campaign': score = clamp0-100( 100 − 0.5×(elapsed − expert) − 5×hesitations ). It is NOT rounded, and the time term is NOT floored at zero, so finishing faster than the expert pushes the raw value above 100 and it saturates at 100.",
+      "evidence": "src/web/src/scenarios/scoring.ts:42-50",
+      "confidence": "verified"
+    },
+    {
+      "statement": "'console' (live MCC): score = round( clamp0-100( 100 − max(0, 0.5×(elapsed − expert)) − 5×missedSteps − 10×rejectedCommands + 15×globalHealth/100 ) ). Unlike 'campaign', the time penalty is floored at 0 (faster than expert earns no bonus) and the result is rounded; the health bonus is 0-15 points scaled from globalHealth 0-100.",
+      "evidence": "src/web/src/scenarios/scoring.ts:51-57",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The campaign path calls computeFdirScore('campaign', …) with elapsedSeconds = run duration, expertSeconds = the campaign YAML aar_baseline.expert_time_seconds (source of truth src/campaigns/pslv-c59.yaml:14-21: 95/165/planning_estimate) and hesitationCount from the checklist; status is 'Recovered' only when durationSeconds <= max(campaign time_limit_s, sum of resolved step time limits).",
+      "evidence": "src/web/src/scenarios/campaignOrchestrator.ts:1233-1256",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The live-console path calls computeFdirScore('console', …) with missedSteps = totalSteps − stepsDone, rejectedCommands, and live state.globalHealth; status is 'Mission Impaired' when any step is incomplete OR globalHealth < 60, otherwise 'Recovered'.",
+      "evidence": "src/web/src/state/twinStore.ts:1046-1057",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The qualification certificate is a client-rendered modal + jsPDF PDF titled 'Certificate of FDIR Operational Competency', issued in the name 'OrbitDeck Aerospace Technologies Pvt. Ltd. · StartupTN Spacetech Sandbox'; the operator name defaults to 'Flight Controller Trainee (DPIIT Pilot Cohort)' and the certificate ID is generated client-side as `OD-CERT-${last 6 digits of Date.now()}-TN26`.",
+      "evidence": "src/web/src/components/aar/QualificationCertificateModal.tsx:30, 34, 196-201",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The certificate body explicitly states it is 'Automated evaluation of the recorded training run — not an external accreditation' and the footer/validation line states the baseline is a planning estimate (or 'basis not stated'), not a measured standard; prior NASA NTRS/ESA OPSSAT-AD/ISTRAC attributions were removed.",
+      "evidence": "src/web/src/components/aar/QualificationCertificateModal.tsx:336-344, 408-427",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The certificate hash is computed over the canonical JSON produced by buildCertificateHashInput, whose top-level key order is exactly: certNumber, scenarioId, scenarioTitle, startTime, endTime, durationSeconds, status, score, reactionTimeSeconds, stepsCompleted, totalSteps, telemetryLogCount, successAssessment, seniorBaselineComparison. This order is load-bearing (JSON.stringify insertion order) and shared, not mirrored, between client and server.",
+      "evidence": "src/shared/aarCanonicalization.ts:161-204",
+      "confidence": "verified"
+    },
+    {
+      "statement": "certNumber is hashed as the first field and defaults to record.certNumber when omitted. GET /api/aar/:id/verify accepts a ?certNumber= override; a POSTed record that omitted certNumber will not reproduce the client's displayed hash without that override.",
+      "evidence": "src/shared/aarCanonicalization.ts:161-163; src/server/src/server.ts:3160-3163, 3420-3429",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The hash covers ONLY the listed fields: mistakes, hesitationCount, subsystemIntegrityPcts, isSynthetic, id and ownerOperatorId are NOT in the canonical input, so changing them does not change the digest.",
+      "evidence": "src/shared/aarCanonicalization.ts:165-203",
+      "confidence": "verified"
+    },
+    {
+      "statement": "seniorBaselineComparison is hashed as a whole object and deep-canonicalised (keys sorted at every depth) so client/server nested key-order differences cannot change the digest, while value changes do; successAssessment is appended last and omitted when undefined, preserving byte-identical output (and therefore previously issued hashes) for records that lack it.",
+      "evidence": "src/shared/aarCanonicalization.ts:138-159, 183-202",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Canonicalisation is fail-closed on non-finite numbers: NaN/±Infinity in any hashed numeric field THROWS rather than being coerced (a sentinel could collide with a legitimate value); -0 is normalised to 0.",
+      "evidence": "src/shared/aarCanonicalization.ts:103-115, 138-145",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The displayed certificate hash is a real SHA-256 (lowercase hex) over the UTF-8 canonical input via WebCrypto; computeCertificateHash returns null when crypto.subtle is unavailable and never fabricates a value.",
+      "evidence": "src/web/src/components/aar/certificateHash.ts:25-34",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The server-side digest is node:crypto createHash('sha256') over the SAME shared canonicalisation; GET /api/aar/:id/verify returns recordHash and, when ?hash= is supplied, matchesClientHash (lowercased comparison), and returns 404 for a record owned by another operator.",
+      "evidence": "src/server/src/persistence.ts:284-297; src/server/src/server.ts:3417-3443",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The modal resolves the digest asynchronously (canonicalisation inside the async function so a throw becomes a rejected promise → null), renders 'Verification Hash: unavailable' when null, and refuses to Print with a warning toast when the hash is unavailable; Export PDF remains available and carries the same text.",
+      "evidence": "src/web/src/components/aar/QualificationCertificateModal.tsx:166-178, 238, 272-281",
+      "confidence": "verified"
+    },
+    {
+      "statement": "POST /api/aar requires a JWT (any role) and is rate-limited per operator at 30 requests/minute. Its zod schema is a loose object requiring id (1-128 chars), scenarioId, stepsCompleted, totalSteps, and at least one of durationSeconds/elapsedSeconds; certNumber is optional; seniorBaselineComparison, when present, is a strict object {averageOperatorTimeSeconds, expertTimeSeconds, userTimeSeconds, basis?: 'planning_estimate'}. The server ignores the client id (mints a crypto randomUUID) and stamps ownerOperatorId from the verified claims.",
+      "evidence": "src/server/src/server.ts:3188-3233, 3149-3186; src/server/src/rateLimiting.ts:146",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Records persist as one JSON object per line appended to <ORBITDECK_DATA_DIR>/aar.jsonl, each line an envelope { storedAt: ISO timestamp, record }. ORBITDECK_DATA_DIR defaults to <repo-root>/data (created lazily on first append); all store operations are serialised on a single promise queue so writes cannot interleave.",
+      "evidence": "src/server/src/persistence.ts:1-18, 87-95, 99-111, 122-132",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The AAR log is bounded: retention is the conjunction of AAR_RETAINED_RECORDS = 10,000 records and a 32 MB byte budget, applied by compaction inside the same queued task that appended (tmp + rename, newest records kept, malformed lines skipped).",
+      "evidence": "src/server/src/persistence.ts:144-150, 164-177, 193-225",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Reads always come from the file, newest-first: GET /api/aar takes limit (capped at 100) and offset, returns only records whose ownerOperatorId matches the caller, and reports the store-wide total separately; GET /api/aar/:id returns 404 for another owner's record. There is no server-side in-memory AAR store.",
+      "evidence": "src/server/src/server.ts:3236-3278; src/server/src/persistence.ts:238-277",
+      "confidence": "verified"
+    },
+    {
+      "statement": "In Docker the data directory is /data, backed by the named volume orbitdeck-data (ORBITDECK_DATA_DIR=/data), so AARs and scenario packs survive container restarts; the compose file states that without the volume a container restart wipes all trainee session records. The repo-root data/ directory is gitignored via an anchored /data/ pattern.",
+      "evidence": "docker-compose.yml:83-90, 123-128; .gitignore:35",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The client's only in-memory AAR copy is twinStore.aarRecord, a UI-state field overwritten by handleScenarioComplete and cleared to null on restart, on a real scenario switch, and on spacecraft reselect; the AAR debrief and certificate modals are data-driven on aarRecord !== null and the campaign runner feeds its AARs in via ctx.setAarRecord.",
+      "evidence": "src/web/src/state/twinStore.ts:167, 702, 762, 808-812, 1122-1133; src/web/src/components/layout/modalRegistry.tsx:132-155, 170",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Trial-seat durability caveat: an unauthenticated POST /api/auth/token mints operatorId `op-${randomUUID()}` per mint; AAR reads are scoped to record.ownerOperatorId === claims.operatorId; the web client caches the token in module memory only (no localStorage/sessionStorage) and tokens expire after 90 minutes (5400 s). Reloading the page therefore yields a different operator with an empty history even though the old rows remain on disk under the retired id.",
+      "evidence": "src/server/src/server.ts:2707-2711, 3218-3222, 3247; src/web/src/services/apiAuth.ts:46; src/server/src/auth.ts:141; src/shared/commercial.ts:57-63; docs/pricing.md:50-54",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The campaign AAR path sets no successAssessment (the returned object has no such field), while the live-console path sets it only when the scenario declares success criteria, as the canonicalAssessment string; the field is absent — not 'not-assessed' — when there are no criteria, precisely so existing certificate hashes stay byte-identical.",
+      "evidence": "src/web/src/scenarios/campaignOrchestrator.ts:1222-1264; src/web/src/state/twinStore.ts:1078-1092; src/shared/successCriteriaWiring.ts:184-196",
+      "confidence": "verified"
+    },
+    {
+      "statement": "docs/pricing.md cites stale line numbers for this area (server.ts:2699/3205/3253/3410), while the code has the anonymous mint at :2711 and the ownership gates at :3221/:3247/:3426; the substance of the doc matches the code, the line references do not — the code wins.",
+      "evidence": "docs/pricing.md:46-48; src/server/src/server.ts:2711, 3221, 3247, 3426",
+      "confidence": "verified"
+    }
+  ],
+  "guidance": "An adoption author can safely claim: an AAR record is the client-side AARRecord (scenario identity and timings, status Recovered/Mission Impaired/Loss of Vehicle, a 0-100 score, reaction time, step counts, hesitation/mistake counts, telemetry log count, four subsystem integrity percentages, a senior-baseline comparison block whose numbers are self-reported PLANNING ESTIMATES marked basis 'planning_estimate', and optional isSynthetic). Two scoring models exist and are single-sourced in scenarios/scoring.ts: the campaign model (100 − 0.5×(elapsed−expert) − 5×hesitations, clamped, unrounded, time term not floored) and the live-console model (100 − max(0,0.5×(elapsed−expert)) − 5×missedSteps − 10×rejectedCommands + 15×globalHealth/100, rounded, clamped). The qualification certificate is a client-generated PDF titled 'Certificate of FDIR Operational Competency' that explicitly says it is an automated evaluation, not an external accreditation; its displayed SHA-256 is computed over a canonical JSON whose key order is certNumber, scenarioId, scenarioTitle, startTime, endTime, durationSeconds, status, score, reactionTimeSeconds, stepsCompleted, totalSteps, telemetryLogCount, successAssessment, seniorBaselineComparison — with the baseline object deep-sorted and non-finite values throwing (fail-closed). Server-side, records POSTed to /api/aar (JWT, 30/min per operator) are appended as JSONL envelopes to <ORBITDECK_DATA_DIR>/aar.jsonl (default <repo-root>/data, lazily created, gitignored; /data on the compose named volume orbitdeck-data, which is what makes them survive container restarts), capped at 10,000 records / 32 MB, and read back newest-first scoped to the caller's operatorId. The durability caveat that must be stated with any records-persist claim: records live on the server disk, but a TRIAL seat's identity is a fresh `op-<uuid>` per token mint cached only in browser module memory with a 90-minute expiry, so a reload makes the operator a different identity and their AAR history appears empty — durable identity is exactly what the paid named-seat tier adds. Claims to avoid: that the shipped web UI currently uploads AARs (no production fetch to /api/aar was found in src/web), that the certificate is externally accredited or server-signed, that the hash covers mistakes/hesitation/integrity fields (it does not), or that the 95 s/165 s baselines are measured standards.",
+  "gaps": [
+    "No production client call site POSTs to /api/aar: a grep of src/web found only a comment reference (campaignOrchestrator.ts:247) and no fetch/axios call, while server.ts:4143-4146 states 'the CLIENT posts the completed record after the mission'. The route works and is covered by server tests, but end-to-end 'the operator's AAR is stored' is not demonstrated by the shipped UI in this pass.",
+    "AARRecord has no `id` field while the POST /api/aar schema requires id (z.string().min(1).max(128)); no client adapter converting AARRecord into the POST body was found, so a raw AARRecord POST would 400.",
+    "The certificate number is derived from the last 6 digits of Date.now(), which repeats every 1,000,000 ms (1000 s); two certificates issued 1000 s apart would share a certNumber. No server-issued sequence exists.",
+    "Whether crypto.subtle (WebCrypto) is present in a given deployment's browser context was not verified at runtime; the code degrades to 'Verification Hash: unavailable' and refuses Print when it is absent.",
+    "Certificates are unsigned client-side artifacts: the server verify endpoint can only recompute a hash for a record that was actually POSTed and stored (and needs the same certNumber), so a purely local certificate cannot be checked server-side.",
+    "No tests were executed in this pass; every statement comes from reading the source files cited."
+  ]
+}

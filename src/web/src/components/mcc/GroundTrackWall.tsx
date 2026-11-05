@@ -89,6 +89,20 @@ function projectPoints(pts: readonly LatLon[]): string {
     .join(' ');
 }
 
+/** Stable content key for an antimeridian-split segment (MCC audit): the
+ *  segment's first vertex + length + a cheap content hash. Index keys (`fp-i`)
+ *  re-key every segment when a split adds/removes one (e.g. the footprint ring
+ *  crossing ±180°), churning DOM nodes mid-flight. The hash is the projected
+ *  points string — identical content always yields the same key. */
+function segmentKey(prefix: string, seg: readonly LatLon[]): string {
+  const points = projectPoints(seg);
+  let h = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    h = ((h << 5) - h + points.charCodeAt(i)) | 0;
+  }
+  return `${prefix}-${seg[0]?.latDeg.toFixed(2) ?? 'x'}-${seg[0]?.lonDeg.toFixed(2) ?? 'x'}-${(h >>> 0).toString(36)}`;
+}
+
 /**
  * W59: `subSatPoint` moved to the sibling `subSatPoint.ts` — a pure
  * longitude/latitude normaliser has no business forcing a Fast Refresh reload
@@ -329,9 +343,9 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
 
         {/* Spacecraft footprint circle (great-circle polygon, antimeridian-safe) */}
         {footprintSegments &&
-          footprintSegments.map((seg, i) => (
+          footprintSegments.map((seg) => (
             <polygon
-              key={`fp-${i}`}
+              key={segmentKey('fp', seg)}
               points={projectPoints(seg)}
               fill="var(--color-mcc-info)"
               fillOpacity={0.1}
@@ -342,9 +356,9 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
           ))}
 
         {/* Ground track polyline, split at the antimeridian */}
-        {trackSegments.map((seg, i) => (
+        {trackSegments.map((seg) => (
           <polyline
-            key={`track-${i}`}
+            key={segmentKey('track', seg)}
             points={projectPoints(seg)}
             fill="none"
             stroke="var(--color-mcc-info)"
@@ -356,9 +370,9 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
 
         {/* W54: next-pass projection — dashed linear extrapolation of the
             current track, antimeridian-split. Display-grade anticipation. */}
-        {projectionSegments.map((seg, i) => (
+        {projectionSegments.map((seg) => (
           <polyline
-            key={`projection-${i}`}
+            key={segmentKey('projection', seg)}
             points={projectPoints(seg)}
             fill="none"
             stroke="var(--color-mcc-info)"
@@ -373,9 +387,9 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
         {/* W54: day/night terminator — the same sun geometry truth the 3D
             scene shows, as a soft band over ocean/coastlines and under the
             interactive layers. */}
-        {terminatorSegments.map((seg, i) => (
+        {terminatorSegments.map((seg) => (
           <polyline
-            key={`terminator-${i}`}
+            key={segmentKey('terminator', seg)}
             points={projectPoints(seg)}
             fill="none"
             stroke="var(--color-mcc-caution)"

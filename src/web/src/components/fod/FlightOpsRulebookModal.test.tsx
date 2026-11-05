@@ -151,7 +151,7 @@ describe('K4-14 · rulebook provenance copy', () => {
 describe('Rulebook behaviour (first coverage for an untested modal)', () => {
   it('filters the list by subsystem, leaving only EPS rules', () => {
     render(<FlightOpsRulebookModal onClose={() => undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: 'EPS' }));
+    fireEvent.click(screen.getByRole('button', { name: /Filter by EPS subsystem/i }));
 
     expect(screen.queryByText('FOD-EPS-01')).not.toBeNull();
     expect(screen.queryByText('FOD-ADCS-01')).toBeNull();

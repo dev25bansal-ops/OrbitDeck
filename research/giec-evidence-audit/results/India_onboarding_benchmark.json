@@ -1,0 +1,30 @@
+{
+  "item_name": "India / commercial-smallsat operator onboarding benchmark",
+  "category": "market",
+  "why_it_matters": "The claim \"no published commercial-smallsat onboarding duration exists\" is load-bearing for the C3 correction and the pilot-deliverable framing. It has never been re-confirmed since Aug 2026.",
+  "repo_anchor": "OrbitDeckVault/10 Research/Evidence Base.md:30-36",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "Satellize: \"A competent console operator certifies in months through classroom, simulator and supervised live operations. Growing shift leads and flight directors takes a mission cycle or two.\" satellitegroundstation.com: \"How long should operator training take? It depends on system complexity, but the key is not time—it's demonstrated competence.\" Refonte Learning (training vendor): \"Compare free, paid, and employer-sponsored satellite operator training programs in 2026 by cost, duration, and real job placement outcomes.\" Qwaltec: \"a series of self-paced satellite operations training lessons... reduce hiring managers' onboarding load.\"",
+  "current_figure": {
+    "published_commercial_smallsat_onboarding_duration": "none found",
+    "government_baselines_still_valid": ["NASA ISS SFRM ~1 year basic / 18 months full (NTRS 20100035175, 20080046153)", "ESA/Astrium ATV control-team campaigns from 6 months pre-launch (AIAA 2012-1275590)", "DLR GSOC 5 days for basics (counter-example)"],
+    "what_exists_instead": "training-course catalogue marketing (Refonte Learning, Qwaltec, SEAC, InDepth Research, Satellize, Orbofleet) with no measured onboarding data"
+  },
+  "prior_repo_figure": "\"No published commercial-smallsat onboarding duration / Zero support anywhere for '8-10 weeks with rehearsal' — it is our hypothesis\"",
+  "delta": "NO CHANGE. Searches surface only course vendors and qualitative statements (\"certifies in months\", \"the key is not time — it's demonstrated competence\"). No measured commercial-smallsat onboarding figure has appeared. The honest-gap framing survives intact and remains the strongest asset in the C3 correction.",
+  "diligence_safe_rewrite": "No published figure exists for how long commercial smallsat operators take to reach console competence. Government baselines are documented (NASA: ~1 year to basic ISS flight-controller certification, 18-month full flow; ESA/Astrium: 6-month pre-launch control-team campaigns; DLR GSOC: 5 days for basics only). OrbitDeck's pilot will generate the first commercial benchmark.",
+  "still_unsubstantiated": [
+    "Any commercial onboarding duration — still none exists",
+    "The 8-10 weeks rehearsal-effect hypothesis — explicitly not claimed as fact"
+  ],
+  "source_url": "https://satellize.com/questions/mission-operations-training/",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "DuckDuckGo searches 2026-10-16 across \"how long does it take to train a satellite operator small constellation\" and adjacent phrasings returned only vendor catalogues",
+  "source_type": "job_posting",
+  "commercial_use_blocker": null,
+  "submission_impact": "Confirms the honest-gap framing is safe to submit; converts a risk into a differentiator (\"our pilot produces the benchmark nobody has\").",
+  "urgency": "pre_submission",
+  "notes": "The absence of a number is itself the finding, and it is now dated. Record it as \"re-checked 2026-10-16, still no published figure\".",
+  "follow_up_needed": "Re-check after the anchor pilot runs — that pilot's measured time-to-qualified-console becomes the first published benchmark and should be treated as a publication-worthy artifact."
+}

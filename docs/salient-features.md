@@ -68,7 +68,7 @@ A HUD shows Kp index, GOES X-ray flux (A/B/C/M/X classification), solar wind and
 F10.7, polled and cached server-side from the public NOAA SWPC endpoints with
 per-feed freshness and error reporting; the South Atlantic Anomaly and storm
 conditions factor into scenario context.
-Where: `src/web/src/components/spaceweather/SpaceWeatherHUDModal.tsx`, `src/server/src/streams/liveStreams.ts`, `spaceWeatherParser.ts`.
+Where: `src/web/src/components/spaceweather/SpaceWeatherHUDModal.tsx`, `src/server/src/streams/liveStreams.ts`, `src/server/src/streams/spaceWeatherParser.ts`.
 
 ## 8. Multi-user instructor/trainee rooms with RBAC
 
@@ -85,7 +85,8 @@ Each completed run produces an AAR with the real recorded metrics, and a
 qualification certificate whose SHA-256 digest is computed from the run record
 via the Web Crypto API — rendered as "unavailable" until the digest resolves,
 never a fabricated value — and exported as a text-based PDF client-side via
-jsPDF.
+jsPDF. AAR retention is bounded: the store holds at most 10,000 records /
+32 MiB, oldest dropped first, so older records are not kept indefinitely.
 Where: `src/web/src/components/aar/AfterActionReviewModal.tsx`, `QualificationCertificateModal.tsx`.
 
 ## 10. C++ digital twin with verification harness

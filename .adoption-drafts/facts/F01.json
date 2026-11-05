@@ -1,0 +1,140 @@
+{
+  "id": "F01",
+  "title": "Scenario YAML authoring contract (keys, types, allowed values, loader behavior)",
+  "facts": [
+    {
+      "statement": "The canonical scenario shape has exactly 11 required top-level keys: scenario_id, code, title, subsystem, difficulty, summary, historical_analog, trigger_time_s, inject, steps, success_criteria. The JSON Schema (scenario.schema.json required array) and the runtime shared validator (SCHEMA_REQUIRED) list the same set.",
+      "evidence": "src/shared/scenarioSchema.ts:38-50",
+      "confidence": "verified"
+    },
+    {
+      "statement": "scenario_id must be a string matching /^SCN-[A-Z0-9]+-[0-9]{2,}$/ (e.g. SCN-ADCS-01). A non-matching id is a validation error and the pack is excluded. On compile it becomes FDIRScenario.id. The legacy flight-data template variant instead accepts a lowercase slug ending -NNN, but only when the document has fdir_checklist and no steps array.",
+      "evidence": "src/shared/scenarioSchema.ts:69",
+      "confidence": "verified"
+    },
+    {
+      "statement": "code is a required string with no pattern or minLength in the schema. The loader only String()-coerces it into FDIRScenario.code for display (FDIR checklist header, instructor scenario picker); the W59 type gate deliberately does NOT type-check it. A purely numeric code would be stringified, not rejected.",
+      "evidence": "src/web/src/scenarios/loader.ts:546",
+      "confidence": "verified"
+    },
+    {
+      "statement": "title, summary and historical_analog must each be non-empty strings (schema minLength 1). The loader's shape gate requires typeof === 'string' and trim() !== '' for all three on the canonical path; blank or non-string values exclude the pack. summary is canonical-only: the flight-data template variant does not require it.",
+      "evidence": "src/web/src/scenarios/loader.ts:175-179",
+      "confidence": "verified"
+    },
+    {
+      "statement": "subsystem must be one of adcs | eps | propulsion | thermal | comms. Validation lowercases the value before comparing, so 'ADCS' is accepted; the compiled value is lowercased. Any other value excludes the pack.",
+      "evidence": "src/shared/scenarioSchema.ts:209-211",
+      "confidence": "verified"
+    },
+    {
+      "statement": "difficulty must be exactly one of Standard | Elevated | Critical — the check is case-sensitive (unlike subsystem), so 'standard' is rejected. Compiled verbatim onto FDIRScenario.difficulty.",
+      "evidence": "src/shared/scenarioSchema.ts:206-208",
+      "confidence": "verified"
+    },
+    {
+      "statement": "trigger_time_s is a required finite number >= 0 for canonical packs; the loader rejects NaN/Infinity/negative. It is used to schedule the fault injection: the compiled triggerTimeSeconds is (trigger_time_s ?? inject.onset_time_s ?? 0), so when both are present trigger_time_s wins for scheduling. Flight-data templates may omit it (they carry timing in inject.onset_time_s).",
+      "evidence": "src/web/src/scenarios/loader.ts:524-532",
+      "confidence": "verified"
+    },
+    {
+      "statement": "inject must be a mapping with a required non-empty fault_type string. The fault must resolve through the shared alias table (case-insensitive, trimmed): supported faults are RW2_BEARING_DEGRADATION, BATTERY_CELL2_THERMAL_RUNAWAY, STAR_TRACKER_LOCK_LOSS, PROPULSION_OVERPRESSURE; accepted aliases include BAT_CELL2_THERMAL_RUNAWAY, FRICTION_RAMP, EXOTHERMIC_THERMAL_RUNAWAY, SEU_RADIATION_BIT_FLIP, STAR_TRACKER_BLIND, PROP_TANK_LEAK, THERMAL_OVERPRESSURE_RAMP. An unknown fault name excludes the pack with a 'not a supported fault' error.",
+      "evidence": "src/shared/faultNames.ts:61-79",
+      "confidence": "verified"
+    },
+    {
+      "statement": "inject.target_component is an optional string in the schema but no code ever reads it: grep finds it only in scenario.schema.json, the authoring-modal template, and the shipped library YAMLs. The compiled FDIRScenario has no field for it, so it is documentation-only metadata.",
+      "evidence": "src/web/src/scenarios/scenario.schema.json:35",
+      "confidence": "verified"
+    },
+    {
+      "statement": "inject.onset_time_s is optional; when present it must be a finite number >= 0 (null or absent is legal and means 'inject at mission start'). It is the fallback timing for flight-data templates and is otherwise superseded by trigger_time_s. Note compileInjectBlock's own onset default of 5 s is NOT used by compileScenario, which defaults an absent trigger to 0.",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:237-240",
+      "confidence": "verified"
+    },
+    {
+      "statement": "inject.intensity is optional and bounded to [0.1, 2]; out-of-range values are a validation error (not silently clamped at load time, though the runtime sanitizer clamps if reached). It may be declared as inject.intensity or inject.parameters.intensity; absent defaults to 1.0. Compiled onto injectParams.intensity.",
+      "evidence": "src/shared/scenarioSchema.ts:238-243",
+      "confidence": "verified"
+    },
+    {
+      "statement": "inject.parameters is an optional mapping, but only per-fault keys are allowed: RW2_BEARING_DEGRADATION {friction_coeff_initial, friction_rate_per_sec, friction_coeff_terminal, motor_torque_constant_kt, thermal_coupling_c_per_amp, noise_variance_rpm, current_ripple_amps}, BATTERY_CELL2_THERMAL_RUNAWAY {internal_short_resistance_ohm, exothermic_heating_rate_c_per_sec, terminal_temperature_c, voltage_decay_rate_v_per_sec}, STAR_TRACKER_LOCK_LOSS {corrupted_pattern_matching, tracked_stars_drop_to, quaternion_noise_sigma}, PROPULSION_OVERPRESSURE {pressure_ramp_rate_bar_per_sec, terminal_pressure_bar, burst_threshold_bar} (plus intensity always allowed). An undeclared key EXCLUDES the pack at load time.",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:115-148",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Allowed parameter values are finite numbers or booleans; numeric strings are coerced, empty strings and NaN/Infinity are rejected. IMPORTANT: only 4 of the 17 allow-listed keys are actually read by physicsEngine — friction_rate_per_sec, tracked_stars_drop_to, pressure_ramp_rate_bar_per_sec, terminal_pressure_bar; the other 13 clear the loader but are inert.",
+      "evidence": "src/web/src/scenarios/faultRouting.ts:83-104",
+      "confidence": "verified"
+    },
+    {
+      "statement": "steps must be a non-empty array. Each step requires id, phase, label, description, action_required, consequences_if_skipped, time_limit_s. phase must be detect | isolate | recover | verify; ids must be unique non-empty strings; time_limit_s must be a finite positive number. Optional command_snippet must parse as COMMAND_NAME or COMMAND_NAME(args) and name a command in ACCEPTED_SCENARIO_COMMANDS (the 9 FLIGHT_COMMANDS plus 3 ENGINE_ONLY_COMMANDS); an unknown command excludes the pack.",
+      "evidence": "src/shared/scenarioSchema.ts:58-66",
+      "confidence": "verified"
+    },
+    {
+      "statement": "success_criteria must be a non-empty array, and every entry must be a non-empty string (the shared validator only checks the array; the loader's shape gate checks each entry). Entries are String()-mapped into FDIRScenario.successCriteria and rendered by the FDIR checklist panel.",
+      "evidence": "src/web/src/scenarios/loader.ts:339-347",
+      "confidence": "verified"
+    },
+    {
+      "statement": "recommended_telemetry_lookups is OPTIONAL (not in SCHEMA_REQUIRED): an array of non-empty strings. Absent compiles to []; a non-array or non-string entry excludes the pack (the loader used to silently drop a bare string). Compiled to FDIRScenario.recommendedTelemetryLookups.",
+      "evidence": "src/web/src/scenarios/loader.ts:323-334",
+      "confidence": "verified"
+    },
+    {
+      "statement": "telemetry_signatures is OPTIONAL: an array of objects each requiring a non-empty 'parameter' string, with optional nominal_envelope (array of finite numbers) and warning_threshold/critical_threshold/emergency_threshold/apid (finite numbers). Extra per-pack keys (e.g. expected_nominal, fault_value) are preserved verbatim. A malformed entry excludes the pack rather than being dropped.",
+      "evidence": "src/web/src/scenarios/loader.ts:382-426",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Unknown top-level keys are NOT rejected: scenario.schema.json sets additionalProperties: true and the loader deliberately allows extras (spacecraft_compatibility, orbit_conditions, validation_benchmark, steps[].expected_alarm are cited as dependencies). The type gate only checks fields the loader reads.",
+      "evidence": "src/web/src/scenarios/loader.ts:151-162",
+      "confidence": "verified"
+    },
+    {
+      "statement": "There is NO `procedure` key. The task's 'steps/procedure' naming is wrong: the only step container is `steps` (canonical) or `fdir_checklist` (legacy flight-data variant). The string 'procedure' appears only in comments/UI copy, never as a YAML key or schema field.",
+      "evidence": "src/web/src/scenarios/scenario.schema.json:57",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A legacy flight-data template shape (fdir_checklist steps with consequence_if_delayed, acceptance_criteria, lowercase-slug scenario_id) is accepted by the shared validator and normalized by the loader to the same FDIRScenario — but the in-app authoring modal explicitly REJECTS it with a 'Legacy DSL — migrate to steps' error, so teams using the modal must author canonical. A hand-crafted POST to the pack endpoint can still use it.",
+      "evidence": "src/web/src/components/scenarios/ScenarioAuthoringModal.tsx:141-143",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Failure behavior: any schema/shape/fault/parameter/signature error EXCLUDES the scenario from the library (compileScenario returns null), records a path-qualified diagnostic in loaderDiagnostics (bounded at 200 entries, drop-oldest) and logs console.warn. Bundled library files are eager-globbed from ./library/*.yaml; a failed file is simply absent from SCENARIO_LIBRARY. The authoring modal surfaces only the FIRST error; POST /api/scenarios/packs returns HTTP 422 with the full error array.",
+      "evidence": "src/web/src/scenarios/loader.ts:436-456",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Publishing a pack to the server is POST /api/scenarios/packs with body {id, yaml} (max 64 / 64,000 chars), instructor JWT required; the server re-parses the YAML and delegates to the SAME shared validateScenarioDocument before persisting. GET /api/scenarios/packs lists packs with validation errors and is intentionally public.",
+      "evidence": "src/server/src/server.ts:3334-3355",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A new scenario_id is not automatically usable in multiplayer: room creation and join validate scenarioId against ALLOWED_SCENARIOS = Object.keys(LIBRARY_SCENARIO_FAULTS), so the id must also be added to the LIBRARY_SCENARIO_FAULTS map in src/shared/faultNames.ts or rooms reject it.",
+      "evidence": "src/server/src/server.ts:1293",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Minimal complete canonical example that compiles (derived from the loader test fixture): scenario_id: SCN-ADCS-99; code: ADCS-TEST-99; title: Test Reaction Wheel Fault; subsystem: adcs; difficulty: Elevated; summary: 'A synthetic scenario used only to exercise the schema validator.'; historical_analog: FOD-ADCS-01; trigger_time_s: 120; inject: {fault_type: RW2_BEARING_DEGRADATION, intensity: 0.8}; steps: [one or more steps with id/phase/label/description/action_required/consequences_if_skipped/time_limit_s]; success_criteria: [at least one non-empty string]. The test asserts this compiles to an FDIRScenario.",
+      "evidence": "src/web/src/scenarios/loader.test.ts:16-47",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Compiled field mapping: scenario_id -> id, code -> code, title -> title, subsystem -> lowercased subsystem, difficulty -> difficulty, summary -> summary, historical_analog -> historicalAnalog, trigger -> triggerTimeSeconds, steps -> FDIRStep[] (each with completed:false), success_criteria -> successCriteria, recommended_telemetry_lookups -> recommendedTelemetryLookups, inject -> faultType + injectParams {params..., intensity}, telemetry_signatures -> telemetrySignatures. The compiled triggerTimeSeconds is consumed by twinStore to schedule injection (setTimeout at trigger * 1000).",
+      "evidence": "src/web/src/scenarios/loader.ts:541-565",
+      "confidence": "verified"
+    }
+  ],
+  "guidance": "An adoption author can safely claim that a team authors a scenario as a single canonical YAML with 11 required top-level keys (scenario_id in SCN-<SUBSYSTEM>-<NN> form, code, title, subsystem in the 5-value enum, difficulty in Standard|Elevated|Critical, summary, historical_analog, trigger_time_s, an inject block whose fault_type must resolve through the shared alias table, a non-empty steps array whose 7 required per-step fields include a detect|isolate|recover|verify phase and a positive finite time_limit_s, and a non-empty success_criteria string array), plus 3 optional blocks: recommended_telemetry_lookups, telemetry_signatures, and a fault-key-restricted inject.parameters. The loader is a hard gate — any violation excludes the pack from the library, emits a path-qualified diagnostic, and (for server-published packs) returns 422 with the full error list, so nothing is silently dropped. Claims to avoid: there is no `procedure` key; target_component is accepted but never read; 13 of 17 fault parameters are allow-listed but inert in the physics engine; and telemetry_signatures/recommended_telemetry_lookups are compiled onto the scenario and test-pinned but no production UI component reading them was found in this pass. Multiplayer use additionally requires the scenario_id to be added to LIBRARY_SCENARIO_FAULTS.",
+  "gaps": [
+    "No `procedure` YAML key exists anywhere in the schema, validator, loader, or library YAMLs — the only step containers are `steps` (canonical) and `fdir_checklist` (legacy, rejected by the authoring modal).",
+    "recommendedTelemetryLookups is compiled onto FDIRScenario but a grep of src/web/src/components found no production consumer (only test fixtures) — do not claim it drives a UI panel.",
+    "telemetrySignatures is compiled and pinned by src/web/tests/unit/telemetrySignaturesContract.test.ts, but no production component reading scenario.telemetrySignatures was found in this pass.",
+    "inject.target_component is schema-declared but never read by loader or any consumer — it has no runtime effect.",
+    "Only 4 of the 17 allow-listed inject.parameters keys are actually consumed by physicsEngine (friction_rate_per_sec, tracked_stars_drop_to, pressure_ramp_rate_bar_per_sec, terminal_pressure_bar); the other 13 are declared-but-inert.",
+    "The exact runtime effect of difficulty (beyond display) was not traced in this pass."
+  ]
+}

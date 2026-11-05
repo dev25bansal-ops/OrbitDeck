@@ -283,6 +283,8 @@ export function parseCommand(raw: string, vocabulary: readonly string[]): Parsed
 export type CommandOutcome = 'OK' | 'REJECT' | 'ERR';
 
 export interface CommandLogEntry {
+  /** Monotonic id minted at pushEntry — stable React key across ring trims. */
+  id?: number;
   /** Mission-elapsed milliseconds at submit (T+ stamp source). */
   tMs: number;
   /** The raw line the operator typed. */

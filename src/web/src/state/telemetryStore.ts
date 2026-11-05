@@ -67,6 +67,13 @@ export type TelemetryFeedState = {
    * the backend is healthy, the data simply is not there.
    */
   datasetsMissing: boolean;
+  /**
+   * AUDIT P2: the MESSAGE of the most recent failed poll, so the HUD can say
+   * WHY the feed is not live instead of an anonymous "stale". Null while the
+   * last poll succeeded. Kind (transport/parse/store-write) is not tracked —
+   * the message is the diagnostic; the feed-health flags carry the lifecycle.
+   */
+  lastError: string | null;
 };
 
 /**
@@ -83,6 +90,7 @@ export const INITIAL_FEED_STATE: TelemetryFeedState = {
   consecutiveFailures: 0,
   lastSuccessAt: null,
   datasetsMissing: false,
+  lastError: null,
 };
 
 const EMPTY_SNAPSHOT: TelemetrySnapshot = {
@@ -108,20 +116,101 @@ let freshnessCache: {
   snapshotVersion: number;
 } | null = null;
 
+/**
+ * AUDIT P2: the store's mutators were public fields (`_setSnapshot`,
+ * `_markLive`, …) on the Zustand store, so ANY consumer could write feed
+ * health directly, bypassing the refresh lifecycle that makes `feed` mean
+ * what it means (e.g. a test or a future panel calling `_markFailed` without
+ * `_setSnapshot` first left `live: false` but a fresh snapshot — exactly the
+ * false "backend down" ISS-04 exists to remove). The mutators are now
+ * module-private functions closed over above; the store exposes only the data
+ * slice (`snapshot`, `feed`) and its selectors. The public test surface is
+ * preserved via the `__test.*` block below, which is clearly marked as not
+ * part of the production contract — the same convention as the transport's
+ * `__resetTwinTransport` — because the telemetry lifecycle tests drive the
+ * store through those private writes to simulate polls.
+ */
 type TelemetryState = {
   snapshot: TelemetrySnapshot;
   /** W59/ISS-04: is the data on screen live, stale, or absent? */
   feed: TelemetryFeedState;
-  /** Internal — exposed only for the lifecycle effect to call. */
+  /** @deprecated test-only; see the `__test` block below. */
   _setSnapshot: (next: TelemetrySnapshot) => void;
-  /** Internal — records a successful poll. */
+  /** @deprecated test-only; see the `__test` block below. */
   _markLive: (at: string) => void;
-  /** Internal — records a failed poll, escalating to `stale` at the threshold. */
+  /** @deprecated test-only; see the `__test` block below. */
   _markFailed: () => void;
-  /** Internal — the gateway confirmed the public datasets are not installed. */
+  /** @deprecated test-only; see the `__test` block below. */
   _markDatasetsMissing: (missing: boolean) => void;
+  /** @deprecated test-only; see the `__test` block below. */
   _reset: () => void;
 };
+
+/**
+ * Test-only mutators — NOT part of the production contract. They wrap the
+ * same private setters the refresh lifecycle drives, so only the test
+ * harness (which must simulate polls without a network) can move the store's
+ * health flags. Production code must go through `refreshTelemetrySnapshot`
+ * / `refreshDatasetPresence`.
+ */
+export const __test = {
+  setSnapshot: (next: TelemetrySnapshot) => setSnapshot(next),
+  markLive: (at: string) => markLive(at),
+  markFailed: () => markFailed(),
+  markDatasetsMissing: (missing: boolean) => markDatasetsMissing(missing),
+  reset: () => reset(),
+};
+
+function setSnapshot(next: TelemetrySnapshot): void {
+  useTelemetryStore.setState({ snapshot: next });
+}
+
+// Hoisting note: the private setters are declared as top-level `function`
+// declarations so they are defined before the store initializer closes over
+// them, and the store's `_setSnapshot` entry below is not a detached arrow
+// over them — the lifecycle calls the named functions directly.
+function markLive(at: string): void {
+  useTelemetryStore.setState((s) => ({
+    feed: {
+      ...s.feed,
+      live: true,
+      stale: false,
+      consecutiveFailures: 0,
+      lastSuccessAt: at,
+      // A successful poll proves the gateway is answering, so a previously
+      // recorded "datasets missing" cannot still be true — clear it so a
+      // mid-session dataset install is picked up without a reload.
+      datasetsMissing: false,
+      lastError: null,
+    },
+  }));
+}
+
+function markFailed(): void {
+  useTelemetryStore.setState((s) => {
+    const consecutiveFailures = s.feed.consecutiveFailures + 1;
+    return {
+      feed: {
+        ...s.feed,
+        live: false,
+        stale: consecutiveFailures >= TELEMETRY_STALE_AFTER_FAILURES,
+        consecutiveFailures,
+      },
+    };
+  });
+}
+
+function markDatasetsMissing(missing: boolean): void {
+  useTelemetryStore.setState((s) => ({ feed: { ...s.feed, datasetsMissing: missing } }));
+}
+
+function reset(): void {
+  // LANE-4: drop the memoised freshness too. EMPTY_SNAPSHOT is version 0, so
+  // a cache built at version 0 before the reset would otherwise be handed
+  // back to the next reader and report feeds that no longer exist.
+  freshnessCache = null;
+  useTelemetryStore.setState({ snapshot: EMPTY_SNAPSHOT, feed: INITIAL_FEED_STATE });
+}
 
 export const useTelemetryStore = create<TelemetryState>((set) => ({
   snapshot: EMPTY_SNAPSHOT,

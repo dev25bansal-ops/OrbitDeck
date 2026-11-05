@@ -1,0 +1,138 @@
+# W39: canonical runtime scenario source (compiled by src/web/src/scenarios/loader.ts).
+# Pack 05 of the ten-pack FDIR library.
+scenario_id: SCN-EPS-05
+code: EPS-SHED-005
+title: "EPS Emergency Load Shedding Under a Cell #2 Thermal Excursion"
+subsystem: eps
+difficulty: Elevated
+summary: >-
+  An internal soft short in Battery Cell #2 drives an exothermic excursion (>45°C) with
+  voltage collapse. The doctrine taught by this pack is SHED-FIRST: the operator reduces
+  bus demand with non-essential load shedding BEFORE the solid-state relay is opened,
+  because the runaway cell's parasitic drain scales with the number of cells still
+  paralleled onto the string. Load shedding is latched in the twin (battery.status
+  drops to 'warning', the payload node falls to 12 °C and the bus current drops from the
+  105 W nominal demand to the 75 W shed demand), and only then is Cell #2 isolated.
+  Sibling of SCN-EPS-09, which teaches the opposite order (isolate first). This pack
+  runs the cell 30% hot so the warning and emergency annunciators arrive ~4 s and ~8 s
+  sooner than the nominal-rate pack.
+historical_analog: "ISS/NEOWISE Li-ion cell internal-short incidents and GSFC Li-polymer cell venting reports."
+trigger_time_s: 5
+recommended_telemetry_lookups: [BAT_TEMPERATURE, BAT_CELL_VOLTAGE, BUS_VOLTAGE]
+
+inject:
+  target_component: "battery.cells[2]"
+  fault_type: exothermic_thermal_runaway   # alias → BATTERY_CELL2_THERMAL_RUNAWAY
+  onset_time_s: 5.0
+  intensity: 1.3   # hotter ramp than the nominal 1.0 pack: the crisis lands sooner
+  # K2-04 closing: the battery arm now READS these four keys (physicsEngine.ts
+  # BATTERY arm). This pack runs a HOTTER ramp than the nominal pack — the
+  # crisis lands sooner — expressed as a faster heating rate, not as the
+  # intensity multiplier alone, so the pack documents its own tuning.
+  parameters:
+    exothermic_heating_rate_c_per_sec: 1.04   # 0.8 × 1.3 — hotter than nominal
+    voltage_decay_rate_v_per_sec: 0.039       # 0.03 × 1.3
+    terminal_temperature_c: 88.0
+    internal_short_resistance_ohm: 200
+
+telemetry_signatures:
+  - parameter: EPS_BAT_CELL2_TEMP_C
+    nominal_envelope: [15.0, 25.0]
+    critical_threshold: 45.0
+    apid: 0x202
+  - parameter: EPS_BAT_CELL2_VOLTAGE_V
+    nominal_envelope: [3.8, 4.15]
+    critical_threshold: 3.20
+    apid: 0x202
+  - parameter: EPS_BUS_VOLTAGE_V
+    nominal_envelope: [27.5, 28.5]
+    critical_threshold: 24.5
+    apid: 0x201
+
+steps:
+  - id: step_detect_eps_shed
+    phase: detect
+    label: "1. Acknowledge BAT Cell #2 Over-Temperature Warning"
+    description: >-
+      Acknowledge the EPS annunciator and read the Cell #2 temperature and voltage
+      strip. The authored intensity 1.3 puts the cell past the 35 °C warning band at
+      T+18 and past the 45 °C / 3.2 V emergency conjunction at T+29.
+    action_required: "Acknowledge the BAT-CELL-2 over-temperature annunciator on the EPS panel."
+    consequences_if_skipped: "The parasitic cell drain keeps the string below its current limit and the pack never recovers."
+    time_limit_s: 30
+  - id: step_shed_loads
+    phase: recover
+    label: "2. Shed Non-Essential Bus Loads"
+    description: >-
+      Command the EPS power manager to drop the non-essential bus loads before touching
+      the cell. In the twin this latches load shedding, cools the payload node to 12 °C
+      and reduces the demanded bus current from the 105 W nominal to the 75 W shed level.
+    command_snippet: "EPS_SHED_NONESSENTIAL_LOADS"
+    action_required: "Uplink the non-essential load-shed command."
+    consequences_if_skipped: "Every cell still paralleled onto the string keeps sourcing the runaway cell's parasitic draw."
+    time_limit_s: 45
+  - id: step_emergency_shedding
+    phase: recover
+    label: "3. Enable Emergency Load Shedding"
+    description: >-
+      Escalate to the emergency shedding configuration so the payload stays in safe
+      standby while the string is reconfigured. The engine treats this as the same
+      latched shedding action as step 2 and acknowledges with the emergency wording.
+    command_snippet: "EPS_ENABLE_EMERGENCY_SHEDDING"
+    action_required: "Enable the emergency load-shedding configuration."
+    consequences_if_skipped: "Bus demand stays at the full payload load and the remaining cells cannot source the string."
+    time_limit_s: 45
+  - id: step_isolate_cell_shed
+    phase: isolate
+    label: "4. Execute Command: Isolate Faulty Cell #2 via SSR Bypass"
+    description: >-
+      With the bus already shed, open solid-state relay SSR-BAT-02 and take Cell #2 off
+      the string. The cell goes offline, its draw collapses to 0 A and the twin clears the
+      runaway fault, after which the recovery tail quenches the cell toward 24.5 °C.
+    command_snippet: "EPS_ISOLATE_BATTERY_CELL(cellId=2)"
+    action_required: "Send the battery cell isolation command sequence."
+    consequences_if_skipped: "Thermal propagation to cells 1 and 3 causes an irreversible pack vent."
+    time_limit_s: 60
+  - id: step_verify_eps_shed
+    phase: verify
+    label: "5. Verify Cell #2 De-Energised and String Quiescent"
+    description: >-
+      Confirm Cell #2 reads 0 A and 'offline', the string current has settled onto the
+      shed demand, and the cell temperature is falling back toward the nominal band.
+    action_required: "Confirm the EPS health indicators and the cell isolation status."
+    consequences_if_skipped: "An unverified string can re-fault on the next thermal cycle."
+    time_limit_s: 45
+
+success_criteria:
+  - "Battery Cell #2 isolated and current drops to 0A"
+  # HONESTY NOTE — why this pack ships TWO criteria and not four.
+  #
+  # "Battery Cell #2 isolated and current drops to 0A" is the ONLY success-criteria
+  # rule in src/shared/successCriteria.ts that reads a battery field the OPERATOR can
+  # move: it grades battery.cells[2].currentDrawAmps, which the twin writes from the
+  # fault arm (fault-inflated draw) and from the SSR isolation (0 A). Measured on the
+  # real twin: unrecovered run reads 3.672 A → FAIL; shed-and-isolated run reads
+  # 0.000 A → PASS.
+  #
+  # The three other battery-flavoured wordings are NOT shipped here, deliberately:
+  #   - "Payload safely de-powered without bus surge" — its rule is hard-wired to
+  #     return `unevaluable` for every input (successCriteria.ts:245-248), so it would
+  #     downgrade a flawless run of this pack to `indeterminate` (the NEW-SCENCRIT-2
+  #     defect class).
+  #   - "Bus voltage maintained > 26.5V" — the rule reads battery.busVoltageV, which
+  #     the twin SEEDS at 28.12 V (physicsEngine.ts:648) and never writes again, so
+  #     the minimum bus voltage is 28.12 V whether the operator acts or not. It cannot
+  #     fail, so it grades nothing.
+  #   - There is no rule that reads the load-shedding state (loadSheddingActive,
+  #     battery.totalCurrentAmps, battery.status or the payload node temperature),
+  #     even though this pack's whole doctrine is load shedding. Inventing one would
+  #     mean adding a rule to the shared evaluator, which is out of this pack's scope;
+  #     instead the shedding steps are graded through the cell-isolation criterion
+  #     and the recovery tempo below, and the omission is recorded here rather than
+  #     papered over with a decorative criterion.
+  - "Recovery completed within 270 seconds (step budgets sum to 225 s + 45 s margin)"
+  # The tempo criterion reads the mission clock (ctx.elapsedSeconds), which the
+  # production caller fills from the run's own duration (twinStore.ts:1086). A trainee
+  # who never works the checklist runs past the 225 s of step budget this pack
+  # declares and fails it; a trainee who completes the five steps inside the budget
+  # passes. It grades tempo, not fault state — deliberately labelled as such.

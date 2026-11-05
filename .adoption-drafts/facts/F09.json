@@ -1,0 +1,67 @@
+{
+  "id": "F09",
+  "title": "Physics engine determinism and the C++ twin parity status",
+  "facts": [
+    {
+      "statement": "The JS/TypeScript physics engine (src/web/src/sim/physicsEngine.ts) is the PRIMARY runtime. The C++ library in src/models/twin is reference-only: it exists so the model can be embedded in another toolchain, not so it can replace the browser engine.",
+      "evidence": "README.md:103-104",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The C++ twin exposes an extern \"C\" API and is verified by a harness (verify_twin) run through CMake/CTest. The harness carries seven gates G1-G7 (49 assertions in total).",
+      "evidence": "src/models/twin/README.md:34-40; docs/twin-srd-audit-2026-10-17.md:16",
+      "confidence": "verified"
+    },
+    {
+      "statement": "G4 is the C++ SELF-determinism gate: two identical fault + telecommand runs inside the same process must hash identically. This gate PASSES.",
+      "evidence": "src/models/twin/README.md:75; docs/twin-srd-audit-2026-10-17.md:16",
+      "confidence": "verified"
+    },
+    {
+      "statement": "G6 is the TypeScript/C++ CROSS-language parity gate. It is RED BY DESIGN against the committed golden vector: the TS engine hashes 369edbd5274d6fe2 and the C++ engine hashes 8834ee2acbb4375e. The mismatch is known and documented, not a flaky test.",
+      "evidence": "docs/twin-srd-audit-2026-10-17.md:16; src/models/twin/README.md:80-82",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The G6 red state is ENFORCED, not skipped: the committed parity_golden.txt holds the TypeScript vector, so any build that runs verify_twin with the golden path fails by value mismatch. Running verify_twin with no golden argument instead prints 'FORMALLY DESCOPED' for G6 and exits 0.",
+      "evidence": "src/models/twin/README.md:34-35,52,59",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The divergence is NARROW: a field-by-field diff of the 21,000-value vector shows exactly THREE fields differ per step - rw_current[1], rw_speed[1] and battery_soc_pct. rw_friction[1] differs ZERO times, so the fault physics itself is bit-identical. The gap is the recovery-tail semantics plus the seeded RW-2 noise band.",
+      "evidence": "README.md:109-113",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Cross-toolchain determinism is STRONGER than the parity status suggests: the same C++ hash 8834ee2acbb4375e is produced by two independent toolchains - GCC/MinGW-w64 16.2 and MSVC 14.44 (VS 2022 BuildTools). A team embedding the C++ library gets reproducible numbers from that library, on either compiler.",
+      "evidence": "docs/twin-srd-audit-2026-10-17.md:17-18,122",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The TypeScript side has its own parity test (tsCppParity.test.ts) which passes 6/6 against the corrected TS golden 369edbd5274d6fe2, so the TS vector is stable and the two-engine gap is a known, bounded semantic difference rather than an unmeasured drift.",
+      "evidence": "docs/twin-srd-audit-2026-10-17.md:17",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The current gate state, measured on 2026-10-17: web 5482/0 across 308 files, server 724/0 across 73 files, web cross-language parity 40/40 pass, C++ G1-G5+G7 green with G6 red-by-design. Player build was still pending at the time of that measurement.",
+      "evidence": "docs/twin-srd-audit-2026-10-17.md:165",
+      "confidence": "verified"
+    },
+    {
+      "statement": "TWIN-03 is tracked as open with priority P3 and owner decision pending: the G6 re-baseline work-in-progress is internally consistent and verified, but it has not been committed. Until it lands, a team that depends on JS<->C++ numerical agreement will hit the mismatch.",
+      "evidence": "docs/twin-srd-audit-2026-10-17.md:47",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The twin C++ CMake build is trivial enough to bypass: the audit records a direct MSVC build script at tmp-unity/msvc-build.bat when CMake was unavailable, which is how the cross-toolchain measurement was obtained.",
+      "evidence": "docs/twin-srd-audit-2026-10-17.md:122,141",
+      "confidence": "verified"
+    }
+  ],
+  "gaps": [
+    "The exact recovery-tail semantics difference between the two engines is not characterised field-by-field in the repo - only the three differing fields are named.",
+    "No published statement of which engine a production deployment relies on beyond 'JS is the primary runtime' - a team must treat the C++ library as reference-only until TWIN-03 lands.",
+    "The player build (Unity) was still pending at the 2026-10-17 measurement; do not claim a shipped player build as verified."
+  ],
+  "guidance": "An adoption author may safely claim: the browser engine is the authoritative runtime; the C++ twin is a reference library with a real extern C API and a real CMake/CTest harness; the C++ library is reproducible on two independent toolchains (GCC and MSVC both produce 8834ee2acbb4375e), which is a strong determinism claim a team can rely on for the library itself. What an author must NOT claim: that JS and C++ agree numerically. They do not - G6 is red by a documented, narrow, enforced mismatch (three fields per step: rw_current[1], rw_speed[1], battery_soc_pct), the fault physics is bit-identical (rw_friction[1] differs zero times), and the fix (TWIN-03 re-baseline) is verified but uncommitted. A team embedding the C++ library in its own toolchain should cite the two-toolchain determinism result, not numerical parity with the browser."
+}

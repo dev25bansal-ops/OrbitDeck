@@ -173,6 +173,19 @@ private:
      * distinguishable from one that was never commanded. */
     double rw_speed_setpoints[4] = {2450.0, 1800.0, 2100.0, 0.0};
 
+    /* Thermal-node array (TWIN-02): mirror of TS thermalNodes
+     * (physicsEngine.ts:511-522 seeds, 1308-1326 coupling). Node order
+     * matches TS id order: OBC, BAT, PAYLOAD, RW_BOX, TX_S_BAND, PROPULSION.
+     * Used by Step() §4b; kept POD for future parity sampling. */
+    struct ThermalNode { double temperature_c; };
+    enum ThermalNodeId {
+        NODE_OBC = 0, NODE_BAT = 1, NODE_PAYLOAD = 2,
+        NODE_RW_BOX = 3, NODE_TX_S_BAND = 4, NODE_PROPULSION = 5,
+        NODE_COUNT = 6
+    };
+    ThermalNode thermal_nodes[NODE_COUNT] = {
+        {28.5}, {21.6}, {18.2}, {23.5}, {34.2}, {21.0}};
+
     /* Physical constants actually used by the model.
      *
      * W59/ISS-17: J2 was previously DECLARED here and never referenced by any
@@ -197,6 +210,20 @@ private:
      */
     static constexpr double R_W_DROOP_KNEE        = 0.03;  /* friction mu below which speed holds setpoint */
     static constexpr double R_W_DROOP_RPM_PER_FRIC = 12000.0; /* RPM lost per unit mu above the knee */
+    /*
+     * Wheel torque ODE (TWIN-01): T = J*dw/dt + c*mu*w (drag torque), so
+     * dw/dt = (T_motor - drag)/J. TS authority (physicsEngine.ts:1381-1383)
+     * still reports speed as setpoint-minus-droop and derives current from
+     * the empirical friction map I = 0.38+(mu-0.011)*35, NOT from I=T/Kt
+     * (no Kt exists in TS to port). The ODE is an AUXILIARY bounded
+     * exponential transient around that TS target (tau = RW_REGULATOR_TAU_S,
+     * the TS rw4 spin-up tau) plus a torque-consistent additive current
+     * I_torque = T_motor/Kt. The old ODE computed (mu*w-mu*w)/J = 0
+     * structurally. J, Kt, tau are USED in Step() (W59 rule: backed claims).
+     */
+    static constexpr double RW_INERTIA_J          = 0.002;   /* kg*m^2, wheel rotor inertia */
+    static constexpr double RW_TORQUE_CONSTANT_KT = 0.05;    /* N*m/A, motor torque constant */
+    static constexpr double RW_REGULATOR_TAU_S    = 3.0;     /* s, spin-up regulator tau (TS rw4) */
     /*
      * Battery-cell thermal balance (Item C) — the full nonlinear form from
      * `Implementation Specification.md:42`:
@@ -223,6 +250,8 @@ private:
     static constexpr double CELL_RAD_AREA_A      = 0.01;         /* m^2, effective heat-exchange area/cell */
     static constexpr double CELL_INTERNAL_R_OHM  = 0.002;        /* ohm, cell ohmic (I^2 R) resistance */
     static constexpr double CELL_ENV_TEMP_K      = 21.6 + 273.15;/* K, TCS-held interior = 21.6 C nominal */
+    /* Thermal-node relaxation tau (physicsEngine.ts:1309, 20 s). Used by §4b. */
+    static constexpr double NODE_THERMAL_TAU_S   = 20.0;
 };
 
 } // namespace OrbitDeck

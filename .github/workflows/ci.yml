@@ -701,3 +701,80 @@ jobs:
             grep '^tsHash' src/models/twin/parity_golden_ts.txt || true
             echo "Compare against the C++ hash printed by ./build/verify_twin."
           fi
+
+  # ---------------------------------------------------------------------------
+  # (e) Archival scenario packs + dataset provenance + SRD harness
+  #
+  # W56 T3: validate_archival_packs.ts was unrunnable standalone
+  # (ERR_MODULE_NOT_FOUND scenarioSchema.js under plain node) and absent
+  # from CI. It must run via tsx (which resolves the .js -> .ts sibling
+  # imports); plain node cannot load .ts. The yaml dep lives in src/server.
+  #
+  # verify_ml_corpus and check_dataset_provenance and build_processed --check
+  # need datasets/ (gitignored) to be meaningful — on a clean checkout they
+  # either error (provenance references datasets/raw/telemanom placeholder)
+  # or skip. They are wired as non-blocking (continue-on-error) signal
+  # steps until the corpus is uploaded as a CI asset; failing them would
+  # make every run red by absence, not by drift (the same class as the
+  # docker-smoke / ml-parity absence gates above).
+  #
+  # SRD harness: heartbeats observed (not hung). --timeout bounds the run;
+  # --mock-host is the CI-safe self-test (no real server, no secrets).
+  # The full real-server run needs TOKEN_REGISTRATION_SECRET in .env,
+  # which CI does not have — so CI runs --mock-host, not the full harness.
+  # ---------------------------------------------------------------------------
+  archival-and-provenance:
+    name: Archival packs + dataset provenance + SRD harness (mock-host)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            src/server/package-lock.json
+            src/web/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install server deps (tsx + yaml for the archival validator)
+        working-directory: src/server
+        run: npm ci
+
+      - name: Install web deps (ws + socket.io-client for the harness)
+        working-directory: src/web
+        run: npm ci --ignore-scripts
+
+      - name: Validate archival scenario packs (tsx)
+        working-directory: src/server
+        run: npx tsx ../scenarios/validate_archival_packs.ts
+
+      - name: SRD protocol harness — mock-host self-test (CI-safe)
+        run: node tools/srd-protocol-check/harness.mjs --mock-host --timeout=60
+
+      - name: SRD harness — usage (timeout flag surface)
+        run: node tools/srd-protocol-check/harness.mjs --help
+
+      # Dataset gates: non-blocking until datasets/ is a CI asset. Each is
+      # continue-on-error so absence (not drift) does not redden every run.
+      - name: Install Python deps for dataset gates
+        run: pip install --no-cache-dir numpy pandas
+        continue-on-error: true
+
+      - name: build_processed --check (needs datasets/ on disk)
+        run: python tools/build_processed.py --check
+        continue-on-error: true
+
+      - name: verify_ml_corpus (needs datasets/raw on disk)
+        run: python tools/verify_ml_corpus.py
+        continue-on-error: true
+
+      - name: check_dataset_provenance (needs datasets/raw on disk)
+        run: python tools/check_dataset_provenance.py
+        continue-on-error: true
+

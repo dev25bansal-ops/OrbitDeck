@@ -43,12 +43,18 @@ function toFlightTest(scenario: FDIRScenario): FlightTestScenario {
 }
 
 describe('A11 MINOR-9: library packs flight-test at their authored intensity', () => {
-  it('covers all four canonical library scenarios', () => {
+  it('covers all ten canonical library scenarios', () => {
     expect(SCENARIO_LIBRARY.map((s) => s.id).sort()).toEqual([
       'SCN-ADCS-01',
       'SCN-ADCS-03',
+      'SCN-ADCS-06',
+      'SCN-ADCS-08',
+      'SCN-ADCS-10',
       'SCN-EPS-02',
+      'SCN-EPS-05',
+      'SCN-EPS-09',
       'SCN-PROP-04',
+      'SCN-PROP-07',
     ]);
   });
 

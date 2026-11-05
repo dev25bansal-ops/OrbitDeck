@@ -3,8 +3,11 @@
     "rootNamespace": "OrbitDeck.SrdViewer.SceneBuilder",
     "references": [
         "OrbitDeck.SrdViewer",
+        "OrbitDeck.SrdViewer.Editor",
+        "OrbitDeck.GlbImport",
         "Unity.RenderPipelines.Universal.Runtime",
-        "Unity.RenderPipelines.Universal.Editor"
+        "Unity.RenderPipelines.Universal.Editor",
+        "Unity.RenderPipelines.Core.Runtime"
     ],
     "includePlatforms": [
         "Editor"

@@ -63,13 +63,15 @@ import { GuidanceVectors } from './GuidanceVectors';
 // See that file's header for the NaN hazard the guards exist for.
 import {
   advancePulsePhase,
+  applyAttitude,
+  applyRwThermal,
+  applyWingPower,
   blinkIntensity,
   computePanelEmissive,
   isFiniteNumber,
   pulseIntensity,
   rotorColorRampT,
   rotorEmissiveRampT,
-  safeAttitudeRad,
   solarArrayYawRad,
   thermalNodeTempC,
   thermalNodeTempOrNull,
@@ -314,28 +316,70 @@ export const SatelliteModel = React.memo(function SatelliteModel({
   // PBR Textures
   // Report 1: switched bus MLI to brushed anisotropic map. The goldMLI texture
   // is now async (off-main-thread worker), so we resolve it via useEffect and
-  // store the resolved CanvasTexture in state. Other textures remain sync.
+  // store the resolved CanvasTexture in state. Other textures remain sync,
+  // but deferred to requestIdleCallback (fallback: setTimeout 0) so the first
+  // 3D frame paints without the 512–1024² canvas-texture block on the main
+  // thread at mount. The `map` bindings tolerate null (colour-only PBR) until
+  // the idle callback resolves — same degradation the goldMLI async path uses.
   const [goldMLI, setGoldMLI] = useState<THREE.CanvasTexture | null>(null);
   useEffect(() => {
     let cancelled = false;
     getKaptonBrushedAnisotropic().then((tex) => {
       if (!cancelled) setGoldMLI(tex);
     }).catch(() => {
-      // A rejected texture pipeline (worker unavailable AND the sync fallback
-      // failing — e.g. no 2d canvas context) must not become an unhandled
-      // Promise rejection. `goldMLI` stays null, which is exactly the
-      // pre-resolution state the JSX already renders: `map={… : textures.goldMLI}`
-      // with a null map is a colour-only PBR bus. The degradation is one
-      // material's albedo, never the app.
       if (!cancelled) setGoldMLI(null);
     });
     return () => { cancelled = true; };
   }, []);
+  // Audit Med-2: defer the synchronous 512²–1024² canvas textures off the
+  // critical mount path. requestIdleCallback with a 1 s deadline ensures the
+  // textures still appear even under continuous main-thread load; environments
+  // without rIC fall back to a macrotask so the first frame is not blocked.
+  const [syncTextures, setSyncTextures] = useState<{
+    silverMLI: THREE.CanvasTexture;
+    solarCells: THREE.CanvasTexture;
+    carbonFiber: THREE.CanvasTexture;
+  } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const build = (): void => {
+      if (cancelled) return;
+      try {
+        setSyncTextures({
+          silverMLI: getSilverMLITexture(),
+          solarCells: getSolarCellTexture(),
+          carbonFiber: getCarbonFiberTexture(),
+        });
+      } catch {
+        // Texture generation failed (e.g. no 2d context) — null maps degrade
+        // to colour-only PBR, never a blank canvas.
+      }
+    };
+    let idleHandle: number | undefined;
+    let timeoutHandle: number | undefined;
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: IdleRequestCallback, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      idleHandle = ric.call(window, build, { timeout: 1000 });
+    } else {
+      timeoutHandle = window.setTimeout(build, 0);
+    }
+    return () => {
+      cancelled = true;
+      if (idleHandle !== undefined) {
+        (window as unknown as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback?.(idleHandle);
+      }
+      if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
+    };
+  }, []);
   const textures = useMemo(() => ({
     goldMLI,
-    silverMLI: getSilverMLITexture(),
-    solarCells: getSolarCellTexture(),
-    carbonFiber: getCarbonFiberTexture(),
+    silverMLI: syncTextures?.silverMLI ?? null,
+    solarCells: syncTextures?.solarCells ?? null,
+    carbonFiber: syncTextures?.carbonFiber ?? null,
     // K4-08: both normal maps are 512² per-pixel generators, so build them
     // only when the resolved tier will actually bind them. Mirrors the tier
     // gating the environment uses for its own normal-map fetch
@@ -344,7 +388,7 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     mliNormal: normalMapsEnabled ? getMLINormalMap() : null,
     // Report 2: applied AR coating normal map
     solarCellAR: normalMapsEnabled ? getSolarCellAntiReflective() : null,
-  }), [goldMLI, normalMapsEnabled]);
+  }), [goldMLI, syncTextures, normalMapsEnabled]);
 
   // Architecture pass: the guidance arrows + body axes (and their per-frame
   // re-orientation / disposal discipline) moved to the shared
@@ -368,24 +412,32 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     // `matrixWorld` that hides the entire satellite subtree for the rest of
     // the session with nothing in the console.
     if (groupRef.current) {
-      const [pitchRad, yawRad, rollRad] = safeAttitudeRad(
-        s.attitude.rollDeg,
-        s.attitude.pitchDeg,
-        s.attitude.yawDeg,
-      );
-      groupRef.current.rotation.x = pitchRad;
-      groupRef.current.rotation.y = yawRad;
-      groupRef.current.rotation.z = rollRad;
+      applyAttitude(groupRef.current.rotation, s.attitude);
     }
 
     // 1b. Guidance arrows + body axes are re-oriented by the shared
     // <GuidanceVectors/> component (its own useFrame, same stateRef).
 
-    // 2. High-speed Reaction Wheel Flywheel Rotation
-    const rw1 = s.reactionWheels.find(w => w.id === 1);
-    const rw2 = s.reactionWheels.find(w => w.id === 2);
-    const rw3 = s.reactionWheels.find(w => w.id === 3);
-    const rw4 = s.reactionWheels.find(w => w.id === 4);
+    // 2. High-speed Reaction Wheel Flywheel Rotation.
+    // Audit Med-3: the frame loop previously ran SEVEN linear searches every
+    // frame at ~60 Hz — four `reactionWheels.find(...)` (ids 1-4), two
+    // `solarArrays.find(...)` (panel 'Port' / 'Starboard') and one
+    // `starTrackers.find(...)` (id 1). Each is a small array (4/2/2), so the
+    // cost is modest on its own, but the loop is P-01 "zero per-frame
+    // allocation" discipline: five closure allocations per frame for no lookup
+    // benefit. All seven lookups now come from ONE pass that builds index maps
+    // for the arrays this frame reads; the maps are frame-local and never
+    // escape, so a reordered telemetry array only changes which slot a wheel
+    // lands in, never which wheel a ref receives.
+    const rwById = new Map<number, (typeof s.reactionWheels)[number]>();
+    for (const w of s.reactionWheels) rwById.set(w.id, w);
+    const saByPanel = new Map<string, (typeof s.solarArrays)[number]>();
+    for (const w of s.solarArrays) saByPanel.set(w.panel, w);
+    const st1 = s.starTrackers.find((st) => st.id === 1);
+    const rw1 = rwById.get(1);
+    const rw2 = rwById.get(2);
+    const rw3 = rwById.get(3);
+    const rw4 = rwById.get(4);
 
     // W59: `wheelSpinRadDelta` + `wrapAngle`. The spin rate is now a FUNCTION of
     // telemetry rather than an accumulator the frame loop `+=`s in place: the
@@ -441,42 +493,39 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     // Look up each wing by its `panel` discriminator rather than array index to stay
     // robust to ordering changes. Reuse the material's existing emissive Color so we
     // do not allocate any new objects per frame.
-    const portWing = s.solarArrays.find(w => w.panel === 'Port');
-    const starboardWing = s.solarArrays.find(w => w.panel === 'Starboard');
+    const portWing = saByPanel.get('Port');
+    const starboardWing = saByPanel.get('Starboard');
     applyPanelEmissive(portPanelMatRef, portWing?.powerWatts, xrayBoostRef.current);
     applyPanelEmissive(starboardPanelMatRef, starboardWing?.powerWatts, xrayBoostRef.current);
 
     // 3. RW-2 Friction Anomaly Thermal Glow & Status Shaders
-    if (rw2MatRef.current && rw2 && rw2MatRef.current.color && rw2MatRef.current.emissive) {
-      if (isThermal) {
-        // A16-M6: compute the ramp colour once per material, not twice.
-        // W59: a non-finite RW-2 temperature falls back to the OBC ambient
-        // reading rather than painting the wheel through the FLIR ramp —
-        // the ramp does NOT fold NaN: `Math.max(0, Math.min(1, NaN))` is
-        // NaN, the segment loop finds nothing, and the tail paints WHITE-HOT
-        // (the hottest colour) from a wheel with no reading.
-        const c = getThermalColorInto(
-          thermalScratchRef.current,
-          isFiniteNumber(rw2.temperatureC) ? rw2.temperatureC : THERMAL_FALLBACK_OBC_C,
-        );
-        rw2MatRef.current.color.copy(c);
-        rw2MatRef.current.emissive.copy(c);
-        rw2MatRef.current.emissiveIntensity = EMISSIVE_HALF;
-      } else if (rw2.status === 'critical') {
-        rw2MatRef.current.color.setHex(COLOR_RW2_HEX_RED);
-        rw2MatRef.current.emissive.setHex(COLOR_RED_DEEP);
-        // B-02 fix: accumulated phase instead of Date.now() — deterministic replay.
-        rw2PhaseRef.current = advancePulsePhase(rw2PhaseRef.current, delta, RW2_PULSE_FREQ_HZ, Math.PI * 2);
-        rw2MatRef.current.emissiveIntensity = pulseIntensity(rw2PhaseRef.current, RW2_PULSE_BASE, RW2_PULSE_AMP);
-      } else if (rw2.status === 'warning') {
-        rw2MatRef.current.color.setHex(COLOR_RW2_HEX_AMBER);
-        rw2MatRef.current.emissive.setHex(COLOR_AMBER_900);
-        rw2MatRef.current.emissiveIntensity = EMISSIVE_HALF;
-      } else {
-        rw2MatRef.current.color.setHex(COLOR_RW2_HEX_SLATE);
-        rw2MatRef.current.emissive.setHex(COLOR_HEX_BLACK);
-        rw2MatRef.current.emissiveIntensity = 0;
-      }
+    {
+      const { nextPhase } = applyRwThermal(
+        rw2MatRef.current,
+        rw2,
+        isThermal,
+        thermalScratchRef.current,
+        rw2PhaseRef.current,
+        delta,
+        THERMAL_FALLBACK_OBC_C,
+        {
+          red: COLOR_RW2_HEX_RED,
+          redDeep: COLOR_RED_DEEP,
+          amber: COLOR_RW2_HEX_AMBER,
+          amberDeep: COLOR_AMBER_900,
+          slate: COLOR_RW2_HEX_SLATE,
+          black: COLOR_HEX_BLACK,
+          half: EMISSIVE_HALF,
+        },
+        {
+          pulseFreqHz: RW2_PULSE_FREQ_HZ,
+          pulseBase: RW2_PULSE_BASE,
+          pulseAmp: RW2_PULSE_AMP,
+          radianScale: Math.PI * 2,
+        },
+        (target, tempC) => getThermalColorInto(target as THREE.Color, tempC),
+      );
+      rw2PhaseRef.current = nextPhase;
     }
 
     // Spare RW-4 Commanded Active Indicator
@@ -493,7 +542,8 @@ export const SatelliteModel = React.memo(function SatelliteModel({
     }
 
     // Star Tracker 1 Lock Loss Alert
-    const st1 = s.starTrackers.find(st => st.id === 1);
+    // `st1` is already bound by the single-pass indexed lookup above; reuse it
+    // rather than re-finding (and rather than shadowing the binding).
     if (st1LensMatRef.current && st1 && st1LensMatRef.current.emissive) {
       if (!st1.locked) {
         st1LensMatRef.current.emissive.setHex(COLOR_RED_CRITICAL);

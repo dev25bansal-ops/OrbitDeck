@@ -41,6 +41,14 @@ export interface CommandResult {
 export type TwinCheckpoint = import('./physicsEngine').TwinCheckpoint;
 
 const WORKER_CALL_TIMEOUT_MS = 5000;
+/**
+ * AUDIT P2: deadline for a FIRE-AND-FORGET mutation ack. Deliberately longer
+ * than the awaited-call deadline: a mutation ack normally lands within one
+ * tick, so twice the RPC budget is unambiguous silence, and keeping the two
+ * windows distinct means a flush() racing an ack reports its own named
+ * "flush timeout" rather than being pre-empted by this watchdog.
+ */
+const WORKER_MUTATION_ACK_TIMEOUT_MS = WORKER_CALL_TIMEOUT_MS * 2;
 /** Worker-boot grace: if no snapshot arrives within this window after the
  *  first startTicker, the worker is presumed dead and we fail over. Generous
  *  enough for dev-mode dependency optimization of the worker graph. */
@@ -263,6 +271,18 @@ export class WorkerClient implements TwinTransport {
     { resolve: (r: CommandResult) => void; reject: (e: Error) => void; timer: number; method: string; args: unknown[] }
   >();
   private outstanding = new Set<number>();
+  /** AUDIT P2: fire-and-forget mutations (injectFault/clearAllFaults/
+   *  acknowledgeAlarm/setSpacecraftModel) are posted with a correlation id but
+   *  nothing awaited the ack — so a worker that stopped REPLying while its
+   *  event loop stayed alive left those ids in `outstanding` forever, and every
+   *  later flush() waited on them until its own 5 s deadline killed the worker.
+   *  Each unawaited id now gets its own deadline: on expiry the id is retired
+   *  (so flush stops waiting on a reply that will never come) and the worker is
+   *  declared dead through the normal failover path — the same signal the RPC
+   *  timeout uses. A mutation ack normally lands within one tick (the worker
+   *  pushes a snapshot right after every mutation), so the generous 5 s window
+   *  never fires on a healthy worker. */
+  private mutationAckTimers = new Map<number, number>();
   private flushWaiters = new Set<{
     ids: Set<number>;
     resolve: () => void;
@@ -284,7 +304,12 @@ export class WorkerClient implements TwinTransport {
     this.worker = new Worker(new URL('./physics.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (ev: MessageEvent<PhysicsWorkerResponse>) => {
       if (this.dead) return;
-      const msg = ev.data;
+      // AUDIT P2: `ev.data` is untrusted at the transport boundary — a null,
+      // primitive, or foreign payload (a rogue message, a serialization
+      // artifact) previously reached `msg.type` and threw a TypeError inside
+      // this handler, which took the rest of the turn with it. Drop it.
+      const msg = ev.data as PhysicsWorkerResponse | null | undefined;
+      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
       if (msg.type === 'snapshot') {
         this.lastSnapshot = {
           state: structuredClone(msg.state),
@@ -302,6 +327,11 @@ export class WorkerClient implements TwinTransport {
           this.pending.delete(msg.id);
           if (msg.ok) p.resolve(msg.result as CommandResult);
           else p.reject(new Error(msg.error));
+        }
+        const mutationTimer = this.mutationAckTimers.get(msg.id);
+        if (mutationTimer !== undefined) {
+          window.clearTimeout(mutationTimer);
+          this.mutationAckTimers.delete(msg.id);
         }
         if (this.outstanding.delete(msg.id)) {
           for (const waiter of this.flushWaiters) {
@@ -367,6 +397,8 @@ export class WorkerClient implements TwinTransport {
     if (this.bootTimer !== null) clearTimeout(this.bootTimer);
     if (this.livenessTimer !== null) clearTimeout(this.livenessTimer);
     for (const [, p] of this.pending) clearTimeout(p.timer);
+    for (const [, timer] of this.mutationAckTimers) window.clearTimeout(timer);
+    this.mutationAckTimers.clear();
     this.rejectFlushes(new WorkerDeadError(reason));
     this.onDead(reason);
   }
@@ -493,6 +525,8 @@ export class WorkerClient implements TwinTransport {
     this.rejectFlushes(new WorkerDeadError('disposed'));
     if (this.bootTimer !== null) clearTimeout(this.bootTimer);
     if (this.livenessTimer !== null) clearTimeout(this.livenessTimer);
+    for (const [, timer] of this.mutationAckTimers) window.clearTimeout(timer);
+    this.mutationAckTimers.clear();
     for (const pending of this.drainPendingCommands()) {
       pending.reject(new Error('Twin transport disposed'));
     }
@@ -506,13 +540,30 @@ export class WorkerClient implements TwinTransport {
 
   private post(msg: PhysicsWorkerRequest): void {
     if (!this.dead) {
-      if (msg.type === 'call') this.outstanding.add(msg.id);
+      if (msg.type === 'call') {
+        this.outstanding.add(msg.id);
+        // AUDIT P2: a fire-and-forget mutation has no `pending` entry to carry
+        // its own deadline, so give the unawaited ack one here. Result-bearing
+        // calls (executeCommand/exportCheckpoint) manage their deadline in
+        // call(); arming a second one would die the worker on a healthy reply.
+        if (!this.pending.has(msg.id)) this.armMutationAckDeadline(msg.id);
+      }
       try {
         this.worker.postMessage(msg);
       } catch {
         this.die('postMessage threw');
       }
     }
+  }
+
+  /** Retire a fire-and-forget mutation id on its deadline and fail over.
+   *  See `mutationAckTimers` for why an unawaited id must not live forever. */
+  private armMutationAckDeadline(id: number): void {
+    this.mutationAckTimers.set(id, window.setTimeout(() => {
+      this.mutationAckTimers.delete(id);
+      this.outstanding.delete(id);
+      this.die(`mutation ack timeout (no reply for mutation id ${id} within ${WORKER_MUTATION_ACK_TIMEOUT_MS}ms)`);
+    }, WORKER_MUTATION_ACK_TIMEOUT_MS));
   }
 }
 

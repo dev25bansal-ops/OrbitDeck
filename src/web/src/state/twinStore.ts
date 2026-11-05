@@ -36,7 +36,7 @@ import { showToast } from '../utils/toast';
 import { audioManager } from '../utils/audioManager';
 import { getTwinTransport, TwinTransport } from '../sim/twinTransport';
 import { SatelliteDigitalTwin, type TwinCheckpoint } from '../sim/physicsEngine';
-import { loadScenarioPacks } from '../services/scenarioPackService';
+import { loadScenarioPacks, type ScenarioPackLoadResult } from '../services/scenarioPackService';
 // S1 (W56): the mission-success assessment. Until this import existed the whole
 // evaluator stack (`successCriteria.ts` + `successCriteriaWiring.ts`) had ZERO
 // production consumers — a "Qualification Certificate of FDIR Operational
@@ -628,6 +628,20 @@ class TwinStore {
     }
   };
 
+  /** Teardown: stop the ticker, unsubscribe, cancel timers, dispose the
+   *  worker transport. Idempotent — safe for StrictMode double-mount /
+   *  HMR remounts; the exported `twinStore` singleton is only dead until
+   *  the next `getTwinTransport()` call, which rebuilds it. */
+  dispose = (): void => {
+    this.tickerCount = 0;
+    this.transport.stopTicker();
+    this.unsubscribeSnapshots();
+    this.unsubscribeRoom?.();
+    this.disarmStartupFault();
+    this.disarmScenarioFault();
+    this.transport.dispose();
+  };
+
   // ── ADV-01: mission-event journal ───────────────────────────────────────
   /** Journal one mutation stamped with the LIVE twin's mission clock
    *  (this.lastState — updated by every transport snapshot even while the
@@ -881,7 +895,20 @@ class TwinStore {
    * packs toast their errors instead of being silently dropped.
    */
   refreshScenarioPacks = (): Promise<void> => {
-    return loadScenarioPacks().then(({ scenarios, invalid }) => {
+    return loadScenarioPacks().then((result) => {
+      // K1-13: `loadScenarioPacks()` is an ASYNC BOUNDARY and its resolver may be any
+      // implementation (a degraded provider, a stale mock, a future API change) — the
+      // declared return type does not verify the payload. Destructuring
+      // `({ scenarios, invalid })` directly threw out of the boot path when the result
+      // was null or omitted a key; the boot `.catch(...)` swallowed it, so the failure
+      // was visible only as a console error. Normalise here so the boundary can never
+      // throw, and the "invalid pack" toast still fires when packs genuinely were bad.
+      const packResult =
+        result && typeof result === 'object'
+          ? (result as Partial<ScenarioPackLoadResult>)
+          : {};
+      const scenarios = Array.isArray(packResult.scenarios) ? packResult.scenarios : [];
+      const invalid = Array.isArray(packResult.invalid) ? packResult.invalid : [];
       // Deterministic base + every valid pack scenario (deduped by scenario id
       // so a re-published pack replaces its earlier compile, not duplicates it).
       const byId = new Map<string, FDIRScenario>(SCENARIO_LIBRARY.map((s) => [s.id, s]));
@@ -899,7 +926,11 @@ class TwinStore {
       // notifyScenario() inside is this method's existing final notification.
       this.setScenarioList(next);
       if (invalid.length) {
-        const detail = invalid.map((p) => `${p.id}: ${p.errors[0]}`).join('; ');
+        // K1-13: an invalid-pack entry may itself be malformed (no `errors` array),
+        // so the detail line cannot index `p.errors[0]` unguarded.
+        const detail = invalid
+          .map((p) => `${p?.id ?? 'unknown'}: ${Array.isArray(p?.errors) && p.errors.length ? p.errors[0] : 'no error detail'}`)
+          .join('; ');
         showToast(`Scenario packs loaded with ${invalid.length} invalid pack(s) — ${detail}`, 'warning');
       } else if (scenarios.length) {
         showToast(`${scenarios.length} instructor scenario pack(s) hot-loaded into the library.`, 'success');

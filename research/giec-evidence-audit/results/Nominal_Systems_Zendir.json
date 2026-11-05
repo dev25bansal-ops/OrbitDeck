@@ -1,0 +1,36 @@
+{
+  "item_name": "Nominal Systems current product scope",
+  "category": "competitor",
+  "why_it_matters": "Rated HIGH (watch) in the competitor matrix with \"sites unreachable at scan time\" — the entire threat assessment rested on an unverified row.",
+  "repo_anchor": "OrbitDeckVault/30 Competitors/Global Competitor Matrix.md:13",
+  "verdict": "CONFIRMED",
+  "claim_status": "refuted",
+  "quoted_evidence": "NewSpace Market (newspacemarket.com/products/zendir-studio/): \"Zendir (Nominal Systems) Zendir Engine is the core digital twin and simulation technology powering operator training, mission rehearsal, and orbital automation for spacecraft missions.\" F6S: \"Zendir is Nominal Systems' system-level digital twin platform for satellite missions. It provides integrated digital twins of individual satellites and entire constellations to bridge design, testing, and operations. Key capabilities include real-time system-level simulation, mission rehearsal and training, operational automation...\" Preqin: \"Nominal Studio, a concept design and mission planning environment; Nominal Editor, which serves as a customizable digital twin sandbox; and Nominal API... These products enable users to create realistic simulations and training scenarios.\" AWS Marketplace: \"Nominal delivers high-fidelity digital twin and simulation solutions that empower organisations to design, test, and operate complex systems in space... from mission design and operational planning to advanced training and education.\"",
+  "current_figure": {
+    "product_name": "Zendir (Zendir Engine / Zendir Studio)",
+    "product_suite": ["Nominal Studio", "Nominal Editor", "Nominal API", "Zendir Engine"],
+    "explicitly_markets": ["operator training", "mission rehearsal", "training scenarios", "training and education"],
+    "commercially_purchasable": "AWS Marketplace listing exists",
+    "scope": "spacecraft and constellation digital twins; also non-space systems (rover power/thermal/radiation modelling)",
+    "browser_based_3d": "not stated",
+    "subsystem_fault_rehearsal": "not stated"
+  },
+  "prior_repo_figure": "\"Cloud spacecraft simulation (digital twin) / Engineering sim for design/test; Seraphim-backed; sites unreachable at scan time (TLS)\" — threat HIGH (watch)",
+  "delta": "MATERIAL CHANGE. Nominal Systems now markets operator training and mission rehearsal under the Zendir product name, and is purchasable on AWS Marketplace. The matrix's \"engineering sim for design/test\" framing is out of date. What is still NOT claimed: browser-based 3D interactivity, and spacecraft-subsystem fault rehearsal with FDIR procedures. So the C1 narrow form (browser + 3D interactive + subsystem fault rehearsal) survives — but the \"adjacent engineering sim\" column no longer describes them accurately.",
+  "diligence_safe_rewrite": "Nominal Systems sells Zendir, a system-level spacecraft and constellation digital-twin platform explicitly marketed for operator training and mission rehearsal, purchasable via AWS Marketplace. It does not advertise browser-based 3D interactive subsystem fault rehearsal, which remains the gap OrbitDeck occupies.",
+  "still_unsubstantiated": [
+    "Zendir's delivery model (browser vs desktop vs cloud API) — not established from these sources",
+    "Pricing — none published on the surfaces found",
+    "Whether any FDIR procedure library or scoring rubric exists — not claimed anywhere found",
+    "Customer base and scale (Crunchbase/Preqin entries are paywalled profiles)"
+  ],
+  "source_url": "https://newspacemarket.com/products/zendir-studio/",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "F6S (f6s.com/software/zendir), Preqin profile, and AWS Marketplace listing, all fetched via search results 2026-10-16",
+  "source_type": "product_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "The competitor matrix must be updated before the GIEC submission — a reviewer who checks Nominal Systems finds a training product the matrix calls an engineering sim. This is the single most consequential finding of this batch.",
+  "urgency": "blocker",
+  "notes": "The matrix row's threat rating should move from \"HIGH (watch)\" to \"HIGH — product scope confirmed to include operator training\". Watch trigger: does Zendir add subsystem fault scenarios or FDIR procedure rehearsal?",
+  "follow_up_needed": "Fetch zendir.io or nominal.io directly for delivery model, pricing, and whether fault scenarios exist. Also check Seraphim portfolio entry for funding round size."
+}

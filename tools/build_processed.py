@@ -91,6 +91,12 @@ def count_csv_rows(path: str) -> int:
         return sum(1 for _ in f) - 1  # minus header
 
 
+def count_csv_rows_fast(path: str) -> int:
+    """Byte-level line count (faster than text iteration; same result)."""
+    with open(path, "rb") as f:
+        return sum(chunk.count(b"\n") for chunk in iter(lambda: f.read(1 << 20), b"")) - 1
+
+
 def build_opssat():
     import pandas as pd
 
@@ -289,14 +295,37 @@ def build_esa_status():
         if os.path.exists(csv_manifest):
             try:
                 with open(csv_manifest, encoding="utf-8") as f:
-                    entries = json.load(f).get("converted", [])
-                converted["total_rows"] = sum(int(e.get("rows", 0)) for e in entries)
+                    manifest = json.load(f)
+                entries = manifest.get("converted", [])
                 converted["manifest_entries"] = len(entries)
+                converted["manifest_failed"] = len(manifest.get("failed", []))
+                # The sandboxed converter's manifest records 0 converted /
+                # 126 failed (archives hold extensionless pickle payloads),
+                # yet csv/*.csv holds 26 GB — it was written by an earlier,
+                # unmanifested pass. Deriving total_rows from the manifest
+                # therefore reports 0 rows for 26 GB on disk. Count the rows
+                # actually on disk (byte-level; seconds for the full tree).
+                actual_rows = 0
+                for sub in ("channels", "telecommands"):
+                    sub_dir = os.path.join(esa_root, "csv", sub)
+                    if not os.path.isdir(sub_dir):
+                        continue
+                    for dirpath, _, filenames in os.walk(sub_dir):
+                        for fn in filenames:
+                            if fn.endswith(".csv"):
+                                actual_rows += count_csv_rows_fast(os.path.join(dirpath, fn))
+                converted["total_rows"] = actual_rows
+                converted["total_rows_note"] = (
+                    "counted from csv/*.csv on disk (manifest.json records "
+                    "0 converted / 126 failed — its archives hold extensionless "
+                    "pickle payloads refused by convert_esaadb.py C5); "
+                    "the 26 GB CSV tree predates the manifesting pass."
+                )
             except (ValueError, AttributeError):
                 converted["total_rows"] = None
     return {
         "role": "reference-only — NOT consumed by training or runtime",
-        "license": "CC BY 3.0 IGO (Airbus/KP Labs/ESA A2I)",
+        "license": "NO LICENCE DECLARED (publicly available research benchmark; not open data)",
         "missions": missions,
         "total_zip_files": total_zips,
         "total_bytes": total_bytes,

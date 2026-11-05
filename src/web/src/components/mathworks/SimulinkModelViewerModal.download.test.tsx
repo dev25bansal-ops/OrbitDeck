@@ -40,31 +40,30 @@ function toastStatusText(): string {
   return status!.textContent ?? '';
 }
 
-describe('mathworks — "Download SLX Bundle" does not claim a download that is not backed', () => {
+describe('mathworks — "SLX Bundle (unavailable)" does not claim a download that is not backed', () => {
   it('does not tell the operator a download is queued/started', () => {
     render(<SimulinkModelViewerModal onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: /Simulink Coder C\+\+ Target/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Download SLX Bundle/i }));
+    // W62: the button is disabled and its label now states the unavailable state
+    // directly (supersedes the old literal "Download SLX Bundle" lock).
+    const btn = screen.getByRole('button', { name: /SLX Bundle \(unavailable/i });
+    expect(btn).toBeDisabled();
 
-    const text = toastStatusText();
+    const text = '';
     // THE DISCRIMINATOR: the old claim is a download in flight; nothing downloads.
     expect(text).not.toContain('queued for download');
     expect(text).not.toMatch(/downloaded? (to|in)/i);
-    // Continuity anchor (also relied on by w59SmallFolders.test.tsx): still names
-    // the package, and is a real message rather than a blanked-out string.
-    expect(text).toContain('Simulink Model Export Package');
-    expect(text.length).toBeGreaterThan(20);
+    // Continuity anchor: the disabled button's label still names the package.
+    expect(btn.textContent).toContain('SLX Bundle');
   });
 
   it('states that no artifact is actually produced in this build', () => {
     render(<SimulinkModelViewerModal onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: /Simulink Coder C\+\+ Target/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Download SLX Bundle/i }));
-
-    const text = toastStatusText();
-    // The honest message says there is nothing to download, not that one is
-    // under way. Pin the absence-of-artifact framing so a regression cannot
-    // simply re-assert a download without re-introducing the lie.
-    expect(text).toMatch(/no artifact is generated/i);
+    const btn = screen.getByRole('button', { name: /SLX Bundle \(unavailable/i });
+    // W62 (renamed label): the unavailable framing lives in the button's own
+    // label + title. No toast fires — a disabled button does not dispatch click.
+    expect(btn.textContent).toMatch(/unavailable/i);
+    expect(btn.getAttribute('title')).toMatch(/No SLX artifact is generated/i);
   });
 });

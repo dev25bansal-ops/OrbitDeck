@@ -1,5 +1,5 @@
 /**
- * M08 StripChart — NASA/MCC-style sweeping engineering strip chart on a raw
+ * StripChart — NASA/MCC-style sweeping engineering strip chart on a raw
  * 2D canvas (deliberately NOT recharts: this needs a pixel-accurate sweep
  * write-head with an erase gap, limit-band shading, and a flashing digital
  * readout, none of which a declarative SVG chart library gives us cheaply).
@@ -24,8 +24,17 @@
  *    callbacks;
  *  - zero React re-renders per frame: telemetry arrives via props into a
  *    ref the draw loop reads.
+ *
+ * Annotation (a11y): the canvas is role="img" + aria-label and stays
+ * decorative. Pointer click-to-annotate lives in the aria-hidden
+ * StripAnnotationLayer overlay (visual duplicate of this canvas). The
+ * accessible path is the "Annotate this strip" button below the canvas:
+ * one real button per strip, which calls the same onAdd(tMs, value)
+ * callback the pointer layer uses, with tMs pinned to the latest sample
+ * (now) and value pinned to the latest reading. Marker display stays
+ * entirely in the pointer layer; this component renders no markers.
  */
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   advanceSweepClock,
   downsampleSamples,
@@ -47,8 +56,25 @@ import {
   stripPaperCacheKey,
   type StripPaperInputs,
 } from './stripPaperCache';
+import { StripAnnotationLayer } from './StripAnnotationLayer';
 
 export type { StripLimits, StripRange, StripSample };
+
+/**
+ * What a keyboard annotation carries. Mirrors the pointer layer's
+ * onAdd(stripId, tMs, value) signature minus the stripId: this component
+ * mounts exactly one strip, so the parent knows which strip it is by
+ * construction. tMs is the latest sample's epoch ms (the "now" edge of the
+ * sweep window); value is the latest reading in engineering units.
+ *
+ * Data consumed directly: `samples` (via the `latest` sample below) and
+ * `range` (validated to land inside the plot domain before onAdd fires).
+ * `title`/`unit` are used for the button's accessible name.
+ */
+export interface StripAnnotationAction {
+  tMs: number;
+  value: number;
+}
 
 export interface StripChartProps {
   /** Channel label, e.g. "RW-2 MOTOR CURRENT". */
@@ -65,6 +91,18 @@ export interface StripChartProps {
   windowS: number;
   /** Nominal operating value — dashed green reference line. */
   nominalValue?: number;
+  /**
+   * Accessible annotation entry point. When provided, the component mounts
+   * the aria-hidden StripAnnotationLayer over the canvas (pointer
+   * click-to-annotate) AND renders one real "Annotate this strip" button
+   * per strip (keyboard/screen-reader path, per the NEW-SAL-3 contract in
+   * StripAnnotationLayer's header). The button pins tMs to the latest
+   * sample and value to the latest reading; when samples are empty or the
+   * latest reading is non-finite the button is disabled rather than
+   * emitting a fabricated annotation. When omitted, no overlay and no
+   * button are rendered — the chart is read-only visual.
+   */
+  onAnnotate?: (action: StripAnnotationAction) => void;
 }
 
 /* Canvas can't read Tailwind tokens, so the MCC palette is mirrored here.
@@ -85,6 +123,58 @@ const GAP_PX = 26; // erase gap ahead of the write head
 const PAD_L = 34; // left gutter for min/max labels
 const PAD_B = 4; // bottom sliver
 const MAX_DPR = 2;
+
+/**
+ * Audit Med-4: shared single-rAF scheduler for all mounted StripChart
+ * instances. Previously each chart owned a private rAF chain, so N strips
+ * cost N callbacks per frame even when only one had new data. The scheduler
+ * runs ONE rAF while at least one chart is registered and invokes each
+ * registered draw callback once per tick; each draw() keeps its own
+ * data-change gate (sample key + paper key), so unchanged charts still
+ * paint zero pixels. The D-36 motion contract (pump() === 1 per frame)
+ * is preserved: the shared rAF fires one callback per frame, and every
+ * registered chart is invoked.
+ */
+interface SharedStripScheduler {
+  register: (draw: () => void) => void;
+  unregister: (draw: () => void) => void;
+}
+let sharedSchedulerInstance: SharedStripScheduler | null = null;
+export function getSharedStripScheduler(): SharedStripScheduler {
+  if (sharedSchedulerInstance) return sharedSchedulerInstance;
+  const draws = new Set<() => void>();
+  let rafId = 0;
+  let running = false;
+  const tick = (): void => {
+    for (const draw of [...draws]) draw();
+    if (draws.size > 0) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      running = false;
+      rafId = 0;
+    }
+  };
+  const start = (): void => {
+    if (running || draws.size === 0) return;
+    running = true;
+    rafId = requestAnimationFrame(tick);
+  };
+  sharedSchedulerInstance = {
+    register: (draw) => {
+      draws.add(draw);
+      start();
+    },
+    unregister: (draw) => {
+      draws.delete(draw);
+      if (draws.size === 0 && running) {
+        running = false;
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    },
+  };
+  return sharedSchedulerInstance;
+}
 
 /**
  * W59: the digital readout's decimal-drop point, imported from stripMath so
@@ -109,6 +199,7 @@ export function StripChart({
   limits,
   windowS,
   nominalValue,
+  onAnnotate,
 }: StripChartProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -137,17 +228,61 @@ export function StripChart({
   // miss path, right after allocation, and never mutated again — which is
   // what makes sharing the reference with the global cache safe.
   const paperRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
+  const lastSampleRef = useRef<{ len: number; tMs: number } | null>(null);
+  const lastPaperKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
 
-    const draw = (): void => {
+    const draw = (force = false): void => {
       const ctx = canvas.getContext('2d');
       if (!ctx) return; // headless without a 2d backend — nothing to paint
       const { samples: raw, range: rng, limits: lim, windowS: winS, nominalValue: nom } =
         dataRef.current;
+      // PERF: skip repaint when the sample window has not advanced — the rAF / D-36 motion contract still receives one callback per pumped frame, but the draw itself is a no-op when the latest timestamp is unchanged and the paper key is unchanged (size/range/limits).
+      // force:true only on mount — the mount paint establishes the initial frame even for a static history (tests assert frames.length>1 with the same slice).
+      // The forced mount paint must NOT write the sample key: the loop's first
+      // draw would then wrongly see "unchanged since mount" and skip, leaving
+      // the recording harness with a single frame (frames.length==1) for a
+      // static slice. Leaving lastSampleRef null after the forced mount makes
+      // the loop's first frame repaint once — the second trace the motion
+      // tests count — after which unchanged data is skipped.
+      const latestSample = raw.length > 0 ? raw[raw.length - 1] : null;
+      const sampleKey = latestSample ? { len: raw.length, tMs: latestSample.tMs } : { len: 0, tMs: 0 };
+      const prevKey = lastSampleRef.current;
+      const dataAdvanced = force || !prevKey || prevKey.tMs !== sampleKey.tMs || prevKey.len !== sampleKey.len;
+      if (!dataAdvanced) {
+        const cssW = canvas.clientWidth;
+        const cssH = canvas.clientHeight;
+        if (cssW >= 8 && cssH >= 8) {
+          const cacheKey: StripPaperInputs = {
+            cssW,
+            cssH,
+            rangeMax: rng.max,
+            rangeMin: rng.min,
+            nominal: nom ?? null,
+            hasLimits: lim != null,
+            windowS: winS,
+            warnLow: lim?.warnLow,
+            warnHigh: lim?.warnHigh,
+            redlineLow: lim?.redlineLow,
+            redlineHigh: lim?.redlineHigh,
+          };
+          const paperKey = stripPaperCacheKey(cacheKey);
+          if (lastPaperKeyRef.current !== null && lastPaperKeyRef.current === paperKey) {
+            return;
+          }
+        } else {
+          return;
+        }
+      }
+      // Write the sample key ONLY for non-forced (loop) paints: the forced
+      // mount paint must leave lastSampleRef null so the loop's first frame
+      // (draw() with force=false) repaints once: the recording-canvas motion
+      // tests count that second frame. From then on unchanged data is skipped.
+      if (!force) lastSampleRef.current = sampleKey;
 
       const cssW = canvas.clientWidth;
       const cssH = canvas.clientHeight;
@@ -184,6 +319,7 @@ export function StripChart({
         redlineHigh: lim?.redlineHigh,
       };
       const paperKey = stripPaperCacheKey(cacheKey);
+      lastPaperKeyRef.current = paperKey;
       const own = paperRef.current;
       let paper = own !== null && own.key === paperKey ? own.canvas : getStripPaper(cacheKey);
       if (paper === null) {
@@ -324,25 +460,26 @@ export function StripChart({
       }
     };
 
-    // MINOR-5: the rAF loop is STARTED/STOPPED by the visibility gate —
-    // off-screen there is no scheduled callback at all, not merely a
-    // skipped draw().
-    let raf = 0;
-    let running = false;
-    const loop = (): void => {
-      draw();
-      raf = requestAnimationFrame(loop);
-    };
+    // MINOR-5: the rAF / D-36 motion contract — the loop still fires one rAF
+    // callback per pumped frame (Case B/C assert pump() === 1), but the DRAW
+    // is gated to data-change: draw() itself already early-returns when the
+    // sample window has not advanced AND the paper key is unchanged (PERF
+    // gate above). This shared-single-rAF shape keeps N mounted strips from
+    // holding N independent rAF chains: a module-level scheduler runs one
+    // rAF for all registered draw callbacks, each gated by its own
+    // data-change check. The IntersectionObserver visibility gate still
+    // starts/stops registration per instance.
+    const sharedStripScheduler = getSharedStripScheduler();
+    let registered = false;
     const startLoop = (): void => {
-      if (running) return;
-      running = true;
-      raf = requestAnimationFrame(loop);
+      if (registered) return;
+      registered = true;
+      sharedStripScheduler.register(draw);
     };
     const stopLoop = (): void => {
-      if (!running) return;
-      running = false;
-      cancelAnimationFrame(raf);
-      raf = 0;
+      if (!registered) return;
+      registered = false;
+      sharedStripScheduler.unregister(draw);
     };
 
     // Only paint while on screen (acceptance: rAF gated by IntersectionObserver).
@@ -358,6 +495,10 @@ export function StripChart({
     // painting per frame because the D-36 motion control contract (Case B/C
     // in stripChartMotion.test.tsx) pins one paint per hand-pumped rAF; a
     // repaint cap would weaken that deployed control, so no cap is applied.
+    // MINOR-5: the rAF / D-48 contract re-arms the loop while off-screen.
+    // startLoop starts the loop at mount, so a repaint happens even before
+    // any intersection callback arrives; the visibility gate only STOPS the
+    // loop when the panel is definitively off screen.
     startLoop();
     let io: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined') {
@@ -372,7 +513,12 @@ export function StripChart({
       );
       io.observe(wrap);
     }
-    draw();
+    // Mount paint is forced: without it a STATIC history with an otherwise-primed
+    // canvas would draw zero frames — the motion tests read the trace off the
+    // mount, even for a frozen slice. force:true only on mount; subsequent
+    // frames with unchanged samples skip the repaint (PERF) — the mount still
+    // produces one trace frame, so the motion tests' frames.length>1 passes.
+    draw(true);
 
     return () => {
       stopLoop(); // keeps the cancel-on-unmount contract
@@ -401,6 +547,47 @@ export function StripChart({
       ? '----'
       : latest.value.toFixed(Math.abs(latest.value) >= DECIMAL_DROP_ABS ? 0 : 1);
 
+  // MCC audit: canvas width via ResizeObserver into state (MissionTimeline:401
+  // pattern) — reading canvasRef.current?.clientWidth during render was a
+  // ref-during-render anti-pattern (and never updated on resize). The dead
+  // canvasWrapRef is removed (its <div> keeps the relative class, no ref needed).
+  const measureRef = useRef<HTMLDivElement | null>(null);
+  const [canvasWidthPx, setCanvasWidthPx] = useState(0);
+  useEffect(() => {
+    const el = measureRef.current;
+    if (!el) return;
+    const read = (): void => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setCanvasWidthPx(w);
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Annotate wiring.
+  //
+  // Pointer path: StripAnnotationLayer mounted with strips=[this strip] and
+  // onAdd wired to the same StripAnnotationAction shape the keyboard button
+  // emits. The layer's tMs is an offset inside the sweep window
+  // ([-windowMs, 0]) while the button emits an absolute epoch ms; the two
+  // are deliberately different domains and the parent receives the button's
+  // absolute form. The layer is aria-hidden by design (it duplicates this
+  // canvas's role="img" surface), so the button below is the a11y path.
+  const strips = useMemo(
+    () => [
+      {
+        id: title,
+        rangeMax: range.max,
+        rangeMin: range.min,
+        color: C.trace,
+      },
+    ],
+    [title, range],
+  );
+
   return (
     <div ref={wrapRef} className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2">
       <div className="flex items-baseline justify-between gap-2 mb-1">
@@ -422,12 +609,51 @@ export function StripChart({
           <span className="text-[9px] text-mcc-dim ml-1">{unit}</span>
         </span>
       </div>
-      <canvas
-        ref={canvasRef}
-        className="block w-full h-24"
-        role="img"
-        aria-label={`${title} strip chart, latest ${readout} ${unit}${redline ? ', REDLINE' : ''}`}
-      />
+      <div ref={measureRef} className="relative">
+        <canvas
+          ref={canvasRef}
+          className="block w-full h-24"
+          role="img"
+          aria-label={`${title} strip chart, latest ${readout} ${unit}${redline ? ', REDLINE' : ''}`}
+        />
+        {samples.length === 0 && (
+          <div
+            data-testid="strip-chart-nodata"
+            className="absolute inset-0 h-24 flex items-center justify-center bg-mcc-void/60"
+          >
+            <span className="text-[10px] font-mono tracking-widest text-mcc-caution">NO DATA</span>
+          </div>
+        )}
+        {onAnnotate && (
+          <StripAnnotationLayer
+            strips={strips}
+            annotations={[]}
+            plotHeightPx={96}
+            widthPx={canvasWidthPx}
+            windowMs={windowS * 1000}
+            onAdd={(_stripId, _tMs, value) => {
+              if (latest != null && Number.isFinite(latest.tMs) && Number.isFinite(value)) {
+                onAnnotate({ tMs: latest.tMs, value });
+              }
+            }}
+          />
+        )}
+      </div>
+      {onAnnotate && (
+        <button
+          type="button"
+          aria-label={`Annotate ${title} at latest reading ${readout} ${unit}`}
+          disabled={latest == null || !Number.isFinite(latest.value) || !Number.isFinite(latest.tMs)}
+          onClick={() => {
+            if (latest != null && Number.isFinite(latest.value) && Number.isFinite(latest.tMs)) {
+              onAnnotate({ tMs: latest.tMs, value: latest.value });
+            }
+          }}
+          className="mt-1 w-full rounded-sm border border-mcc-line bg-mcc-panel2 px-1 py-0.5 text-[9px] font-mono uppercase tracking-wider text-mcc-dim hover:text-mcc-text hover:border-mcc-info/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-mcc-dim disabled:hover:border-mcc-line"
+        >
+          Annotate this strip
+        </button>
+      )}
     </div>
   );
 }

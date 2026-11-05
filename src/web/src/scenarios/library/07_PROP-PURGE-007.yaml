@@ -1,0 +1,142 @@
+# W39: canonical runtime scenario source (compiled by src/web/src/scenarios/loader.ts).
+# Pack 07 of the ten-pack FDIR library.
+# Propulsion / tank overpressure on the pressurised propellant tank.
+# Doctrine: BLEED FIRST — purge at the annunciator, before you go near anything that
+# isolates hardware downstream of the tank.
+#
+# HONESTY NOTE (doctrine vs. the twin):
+# The twin has exactly ONE propulsion command, PROPULSION_PURGE_VALVE, and no
+# "isolate the downstream valve" command at all. The ordering doctrine therefore has
+# to be expressed through the thing the twin DOES model: the purge relief is a
+# fixed 1.5 Bar ABSOLUTE drop (physicsEngine.ts PROPULSION_OVERPRESSURE arm and the
+# PROPULSION_PURGE_VALVE handler), not a proportional one. Purging at the 21 Bar
+# annunciator lands the tank at ~19.5 Bar, which clears the fault. Purging after the
+# tank has run to terminal leaves it ABOVE 21 Bar even after the 1.5 Bar relief, the
+# fault does not clear, and the excursion keeps climbing. So "purge before you isolate
+# anything downstream" is taught as "purge at the annunciator, not after the pressure
+# has run away" — which is the same lesson with the mechanism the twin actually has.
+scenario_id: SCN-PROP-07
+code: PROP-PURGE-007
+title: "Tank Overpressure: Bleed the Tank at the Annunciator"
+subsystem: propulsion
+difficulty: Critical
+summary: >-
+  The pressurised propellant tank is creeping up through its nominal envelope: 18.2 Bar
+  at seed, climbing at 0.18 Bar/s. The 21 Bar annunciator is the only warning the twin
+  raises for this fault, and the relief it grants is a fixed 1.5 Bar absolute drop.
+  A crew that waits to "see if it settles", or that reaches for a downstream isolation
+  before bleeding the tank, spends the margin it will not get back: the fault only
+  clears if the post-purge pressure lands at or below 21.0 Bar. This pack is the
+  sibling of SCN-PROP-04 — same subsystem, same fault, opposite emphasis: pack 04
+  teaches that you must bleed the tank at all, pack 07 teaches that you must bleed it
+  AT THE ANNUNCIATOR, because a late purge cannot undo a runaway tank.
+historical_analog: >-
+  Cryogenic and bipropellant tank overpressure events (Apollo 13 oxygen tank,
+  Mir-24 transfer line ruptures, and the small-pressurisation overshoots recorded
+  in ground-test campaigns) all share the same lesson: the relief event has to happen
+  while the vessel is still inside the annunciator band, because the vent path has a
+  fixed capacity, not an unlimited one.
+trigger_time_s: 5
+inject:
+  target_component: "propulsion.tank"
+  fault_type: PROPULSION_OVERPRESSURE
+  onset_time_s: 5.0
+  intensity: 1.0
+  # HONEST PARAMETER NOTE (measured against src/web/src/sim/physicsEngine.ts):
+  # the PROPULSION_OVERPRESSURE arm reads exactly TWO parameter keys —
+  # `pressure_ramp_rate_bar_per_sec` and `terminal_pressure_bar` — and both are
+  # declared here. The third allow-listed key, `burst_threshold_bar`, is INERT (no arm
+  # reads it), so it is NOT declared: a knob that does nothing makes the pack look
+  # tuned and is not. `intensity` IS multiplied into the ramp, so it is declared as
+  # well.
+  parameters:
+    pressure_ramp_rate_bar_per_sec: 0.18
+    terminal_pressure_bar: 23.5
+recommended_telemetry_lookups: [PROP_TANK_PRESSURE, PROP_VALVE_STATE]
+telemetry_signatures:
+  - parameter: PROP_TANK_PRESSURE_BAR
+    nominal_envelope: [14.0, 18.0]
+    warning_threshold: 21.0
+    critical_threshold: 23.5
+    apid: 0x301
+  - parameter: PROP_CHAMBER_TEMP_C
+    nominal_envelope: [18.0, 26.0]
+    critical_threshold: 48.0
+    apid: 0x301
+steps:
+  - id: step_detect_prop_purge
+    phase: detect
+    label: "1. Acknowledge the 21 Bar Tank Pressure Annunciator"
+    description: >-
+      The tank annunciator comes in at 21 Bar, roughly 16 s after the excursion
+      starts at the authored 0.18 Bar/s ramp. Acknowledge it and read the tank
+      pressure and chamber temperature before committing to anything.
+    action_required: "Acknowledge the PROP-TANK-PRESSURE annunciator on the propulsion panel."
+    consequences_if_skipped: "The excursion keeps climbing at 0.18 Bar/s toward the 23.5 Bar terminal the pack declares."
+    time_limit_s: 25
+  - id: step_confirm_prop_purge
+    phase: isolate
+    label: "2. Confirm the Excursion Is a Tank-Side Rise, Not a Sensor Fault"
+    description: >-
+      Read the propulsion subsystem back and confirm the pressure rise is real and
+      monotonic against the seeded 18.2 Bar start point. This is a read-only
+      confirmation: it costs no propellant and it does not touch the tank.
+    command_snippet: "TELEMETRY_QUERY_ADCS_SUBSYSTEM(PROPULSION)"
+    action_required: "Pull the propulsion telemetry and confirm the tank pressure trend before acting."
+    consequences_if_skipped: "Acting on an unconfirmed reading risks bleeding a healthy tank for no gain."
+    time_limit_s: 30
+  - id: step_purge_prop
+    phase: recover
+    label: "3. Execute Command: Purge the Tank Through the Relief Valve"
+    description: >-
+      Open the relief path while the tank is still inside the annunciator band. The
+      purge drops the tank by a fixed 1.5 Bar; from the 21 Bar annunciator that lands
+      near 19.5 Bar, which is below the 21.0 Bar clear threshold, so the twin clears
+      the overpressure fault and the recovery tail settles the tank toward 16.5 Bar.
+      A purge issued after the tank has reached terminal pressure would leave it
+      above 21 Bar and would NOT clear the fault.
+    command_snippet: "PROPULSION_PURGE_VALVE"
+    action_required: "Uplink the tank relief purge command at the annunciator."
+    consequences_if_skipped: "Without the relief the tank sits above the warning band and the pressure criteria can never be met."
+    time_limit_s: 45
+  - id: step_verify_prop_purge
+    phase: verify
+    label: "4. Verify the Tank Is Back Inside Its Envelope"
+    description: >-
+      Confirm the tank pressure has come back down inside the nominal envelope and
+      that it holds there, and that the chamber temperature has stopped climbing.
+    action_required: "Read the tank pressure and chamber temperature and confirm both have settled."
+    consequences_if_skipped: "A tank that is still climbing will re-trip the annunciator with no margin left."
+    time_limit_s: 40
+success_criteria:
+  - "Tank pressure stabilized under 19.5 Bar"
+  - "Tank pressure back inside the nominal envelope [13.5, 17.5] Bar"
+  - "Recovery completed within 200 seconds (step budgets sum to 140 s + 60 s margin)"
+  # HONESTY NOTE — why this pack ships THREE criteria and not five.
+  #
+  # "Tank pressure stabilized under 19.5 Bar" reads propulsion.tankPressureBar over
+  # the last 10 s of mission history (the rule's default sustained window) and grades
+  # the PEAK in that window. The operator moves that field: the fault arm writes the
+  # rising pressure and the purge plus the recovery tail writes it back down. A
+  # do-nothing crew leaves the tank above 21 Bar and FAILS this criterion.
+  #
+  # "Tank pressure back inside the nominal envelope [13.5, 17.5] Bar" reads the FINAL
+  # tank pressure. Measured on the real twin: a run that purges at the annunciator
+  # settles at 16.500 Bar (the PROPULSION recovery tail's terminal value) — inside
+  # this envelope; a run that never purges reads 23.500 Bar — outside it. The bounds
+  # are deliberately tighter than pack 04's [14.0, 18.0] Bar because this pack's
+  # doctrine is the PROMPT purge, which buys margin.
+  #
+  # The three propulsion-flavoured wordings that are NOT shipped here, deliberately:
+  #   - "Pressure remains below the 21.0 Bar warning level (with no re-excursion)" —
+  #     the rule grades the peak over ALL samples, and the annunciator this pack is
+  #     built around fires AT 21 Bar, so the peak is exactly 21.000 and a strict
+  #     `peak < 21.0` comparison fails a flawless run. The rule is not usable here.
+  #   - "PROP_VALVE_STATE reports the purge valve Open (nominal Closed)" — the arm
+  #     writes valveState = 'Closed' every tick it runs, and the purge handler does
+  #     not change it, so the 'Open' wording can never pass. The 'Closed' wording
+  #     would pass whether or not the operator purged, so it grades nothing.
+  #   - "No delta-V attitude perturbation" — the propulsion arm writes no attitude
+  #     channel, so the criterion reads a field this fault never touches.
+  # The omission of the valve-state criterion is the honest cost of a twin that has
+  # no "purged" flag to read; the pressure pair above carries the doctrine instead.

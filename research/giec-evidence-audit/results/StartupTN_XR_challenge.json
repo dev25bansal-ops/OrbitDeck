@@ -1,0 +1,36 @@
+{
+  "item_name": "StartupTN XR Innovation Challenge '26 / GIEC requirement set",
+  "category": "submission",
+  "why_it_matters": "The repo treats \"GIEC submission before 2026-12-25\" as a hard deadline and records that the four mandated Level-2 guideline answers exist only in a dead chat transcript. The programme structure was never verified externally.",
+  "repo_anchor": "OrbitDeckVault/50 Analysis/Beyond the Brief 2026-09-05.md §1; Concept Note v1 Extracts.md",
+  "verdict": "REPORTED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "StartupTN on X (x.com/TheStartupTN/status/2069360993516564683): \"XR Innovation Challenge '26 Important Dates * XR Technical Introduction & AMA Session: 13 July 2026 * EOI Submission Deadline: 31 July 2026. Register Now: form.startuptn.in/XRDI. Notification & Guidelines: view.startuptn.in/XRDI\". Multiple aggregator listings (fundsforcompanies, scholarshipbob, F6S, LinkedIn via giec-vmrf-du) describe it as an \"Innovation Sprint\" for immersive technologies spanning \"tourism, heritage preservation, healthcare, industrial applications, space technology, and other emerging sectors\", deadline July 31 2026, open to \"researchers, developers, startups, innovators, designers, students, and technology enthusiasts\".",
+  "current_figure": {
+    "programme": "StartupTN XR Innovation Challenge '26 (National XR Development Innovation Sprint 2026)",
+    "xr_technical_intro_and_ama": "2026-07-13",
+    "eoi_submission_deadline": "2026-07-31",
+    "registration_url": "form.startuptn.in/XRDI",
+    "guidelines_url": "view.startuptn.in/XRDI",
+    "sponsor_hint": "GIEC appears linked to VMRF Deemed University (LinkedIn account giec-vmrf-du)",
+    "focus_areas_listed": ["tourism", "heritage preservation", "healthcare", "industrial applications", "space technology"]
+  },
+  "prior_repo_figure": "\"GIEC submission readiness (hard deadline: before Dec 25 2026)\", \"Nothing mandated by the Level-2 guideline exists yet\", and the concept note was submitted as DOC-OD-CN-001 in July 2026",
+  "delta": "The programme is CONFIRMED to exist and to be an XR innovation sprint with space technology among its focus areas, and the July 2026 concept-note submission is consistent with the 2026-07-31 EOI deadline. BUT the \"2026-12-25\" date is NOT corroborated by any source found, and the Level-1 → Level-2 structure, the mandated document list, and the four guideline answers are all still unverified. The EOI deadline (31 July 2026) has already passed, so the repo is working inside a later round whose requirements are externally unknown.",
+  "diligence_safe_rewrite": "OrbitDeck submitted to the StartupTN XR Innovation Challenge '26 (EOI deadline 31 July 2026; guidelines at view.startuptn.in/XRDI). Subsequent-stage deadlines and document requirements should be taken from the programme's own notification, not from internal assumption.",
+  "still_unsubstantiated": [
+    "The 2026-12-25 date — no external corroboration found",
+    "The Level-2 guideline's mandated document set",
+    "The four guideline answers (Sony ELF-SR1 booking, mentorship asks, Sep-Dec milestones, demo-day hardware)",
+    "Whether GIEC is the awarding body or a co-brand (the VMRF DU linkage is inferred from a LinkedIn handle only)"
+  ],
+  "source_url": "https://x.com/TheStartupTN/status/2069360993516564683",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "fundsforcompanies.fundsforngos.org, scholarshipbob.com, f6s.com/xr-innovation-challenge-26 — all list the same July 31 2026 deadline and the same focus areas",
+  "source_type": "news",
+  "commercial_use_blocker": null,
+  "submission_impact": "HIGH. The single hardest deadline in the project's plan rests on an unverified date. If 2026-12-25 is wrong, the entire P0/P1/P2 sequencing in Beyond the Brief §8 is misaligned. This should be resolved by fetching view.startuptn.in/XRDI directly, before any further planning.",
+  "urgency": "blocker",
+  "notes": "The guidelines URL (view.startuptn.in/XRDI) is the primary source that would settle this in one fetch. It was not fetched in this pass.",
+  "follow_up_needed": "Fetch https://view.startuptn.in/XRDI and form.startuptn.in/XRDI to obtain the actual current-stage deadline, mandated documents, and evaluation criteria. This is the highest-value single fetch outstanding."
+}

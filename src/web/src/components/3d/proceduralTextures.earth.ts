@@ -52,6 +52,19 @@ const EARTH_NOISE_SEED = 0x2545f491;
 export const textureCache: Map<string, THREE.CanvasTexture> = new Map();
 
 /**
+ * Dispose every cached CanvasTexture and clear the cache.
+ * Called on WebGL context loss / canvas remount (Satellite3DViewerR3F
+ * handleContextRestore) so the fresh context cannot be served stale
+ * GPU-bound textures. The next get* call rebuilds from scratch.
+ */
+export function disposeTextureCache(): void {
+  for (const tex of textureCache.values()) {
+    try { tex.dispose(); } catch { /* already disposed / foreign context */ }
+  }
+  textureCache.clear();
+}
+
+/**
  * D-33/B-09: single gate for off-main-thread texture builds. COI is NOT
  * required (see the T3D-3 note on getKaptonBrushedAnisotropic) — only
  * actual feature support is checked here; the sync fallback remains for

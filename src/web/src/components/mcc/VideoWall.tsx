@@ -33,8 +33,17 @@ export interface VideoWallProps {
 // ── live tiles (M10: modules shipped, guarded OFFLINE slots retired) ────────
 
 /** Ground-track wall tile: coastlines + footprint + station visibility with
- *  the computed pass LUT underneath. Track recomputed per 10 s window. */
-const WallGroundTrack: React.FC<{ className?: string }> = ({ className = '' }) => {
+ *  the computed pass LUT underneath. Track recomputed per 10 s window.
+ *
+ *  Audit Med (K3R-53): the wall re-renders every tileFocus tick (every 8 s)
+ *  and every stationFocus tick (every 2.5 s), and `WallGroundTrack` is the
+ *  expensive one — it renders `GroundTrackWall` (a full map) and
+ *  `PassLutTable`. Wrapping it in `React.memo` is what stops the focus ring
+ *  from re-rendering a map the operator never interacts with, twice a cycle,
+ *  forever. The wrapper divs carry the ring class and are NOT memoized, so
+ *  the ring still moves. `ClockHero` and `StationList` keep their own state
+ *  sources and are memoized below for the same reason. */
+const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function WallGroundTrack({ className = '' }) {
   // M11 MINOR-3 fix: signature-cached slice throttled to ~1 Hz (one render
   // per whole-second bucket of the physics timestamp) instead of the full
   // 10 Hz useTwinState — the wall tile's scLat/scLon/altitudeKm readout and
@@ -83,15 +92,15 @@ const WallGroundTrack: React.FC<{ className?: string }> = ({ className = '' }) =
       <PassLutTable passes={passes} />
     </div>
   );
-};
+});
 
 // ── tiles ────────────────────────────────────────────────────────────────────
 
-const ClockHero: React.FC = () => {
+const ClockHero: React.FC = React.memo(function ClockHero() {
   const clock = useMissionClock();
   return (
     <div className="mcc-panel px-4 py-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 h-full">
-      <span className="mcc-label text-[10px] tracking-[0.25em]">ORBITDECK MISSION CONTROL · MAIN DISPLAY UNIT</span>
+      <span className="mcc-label text-[12px] leading-tight tracking-[0.25em]">ORBITDECK MISSION CONTROL · MAIN DISPLAY UNIT</span>
       <span
         data-testid="videowall-clock"
         className={`mcc-readout text-3xl font-bold tracking-wider leading-none ${
@@ -100,7 +109,7 @@ const ClockHero: React.FC = () => {
       >
         {clock.tMinusDisplay ?? clock.metDisplay}
       </span>
-      <div className="flex items-center gap-4 text-[10px] font-mono tabular-nums">
+      <div className="flex items-center gap-4 text-[12px] leading-tight font-mono tabular-nums">
         <span className="text-mcc-dim">
           TET <span className="mcc-readout">{clock.tetDisplay}</span>
         </span>
@@ -117,9 +126,9 @@ const ClockHero: React.FC = () => {
       </div>
     </div>
   );
-};
+});
 
-const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
+const StationList: React.FC<{ focusIdx: number }> = React.memo(function StationList({ focusIdx }: { focusIdx: number }) {
   // CORRECTNESS (F5): this used to be `const rows = useMemo(() =>
   // GROUND_STATIONS.map((s) => s.id), [])`. GROUND_STATIONS is a module
   // CONSTANT, so the memo could never invalidate — it recomputed nothing and
@@ -134,7 +143,7 @@ const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
       className="mcc-panel p-2 flex flex-col min-h-0 h-full"
       aria-label="Ground station network rotation"
     >
-      <header className="mcc-label flex items-baseline justify-between px-1 pb-1 text-[9px]">
+      <header className="mcc-label flex items-baseline justify-between px-1 pb-1 text-[12px] leading-tight">
         <span className="tracking-[0.2em]">GROUND NETWORK · ISTRAC / DSN</span>
         <span className="tabular-nums">{stationCount} SITES</span>
       </header>
@@ -146,7 +155,7 @@ const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
               key={s.id}
               data-station={s.id}
               data-focused={focused ? '1' : '0'}
-              className={`flex items-center gap-2 px-2 py-1 rounded border text-[10px] font-mono transition-colors ${
+              className={`flex items-center gap-2 px-2 py-1 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded border text-[12px] leading-tight font-mono transition-colors ${
                 focused
                   ? 'border-mcc-accent bg-mcc-accent/10 text-mcc-text'
                   : 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
@@ -168,7 +177,7 @@ const StationList: React.FC<{ focusIdx: number }> = ({ focusIdx }) => {
       </ul>
     </section>
   );
-};
+});
 
 // ── wall ─────────────────────────────────────────────────────────────────────
 
@@ -199,14 +208,25 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
   const ring = (idx: number): string =>
     tileFocus === idx ? 'ring-1 ring-mcc-accent' : 'ring-0 ring-transparent';
 
+  // K3R-53: the alarm panel and the sequencer are store-subscribing panels, not
+  // children of the wall's focus state. Each of them is memoized at its own
+  // boundary (they already re-render only when their store slices change), so
+  // the wall's 8 s / 2.5 s focus rotations do not re-render them: the tile
+  // wrappers below are the only nodes rebuilt on a focus change. `WallGroundTrack`
+  // and `ClockHero` are already memoized above; these two complete the set so
+  // a focus tick rebuilds four divs, not four panels.
+  const MemoMasterAlarmPanel = React.memo(MasterAlarmPanel, (_prev, _next) => true);
+  const MemoLaunchSequencer = React.memo(LaunchSequencer, (_prev, _next) => true);
+
   return (
-    <section
+    <main
       id="main-content"
       tabIndex={-1}
       data-testid="video-wall"
       aria-label="Mission control video wall"
       className={`bg-mcc-void border border-mcc-line rounded-lg p-2 grid grid-cols-4 grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
     >
+      <h1 className="sr-only">Mission Control Video Wall</h1>
       <div className="col-span-4 min-h-0">
         <ClockHero />
       </div>
@@ -214,15 +234,15 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
         <WallGroundTrack />
       </div>
       <div className={`col-span-2 min-h-0 overflow-hidden ${ring(1)}`}>
-        <MasterAlarmPanel className="h-full" />
+        <MemoMasterAlarmPanel className="h-full" />
       </div>
       <div className={`col-span-1 min-h-0 ${ring(2)}`}>
-        <LaunchSequencer compact className="h-full overflow-hidden" />
+        <MemoLaunchSequencer compact className="h-full overflow-hidden" />
       </div>
       <div className={`col-span-1 min-h-0 ${ring(3)}`}>
         <StationList focusIdx={stationFocus} />
       </div>
-    </section>
+    </main>
   );
 };
 

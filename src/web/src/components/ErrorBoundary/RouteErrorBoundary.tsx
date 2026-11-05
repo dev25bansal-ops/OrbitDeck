@@ -15,7 +15,10 @@ interface Props {
 interface State {
   hasError: boolean;
   error: Error | null;
+  retryCount: number;
 }
+
+const MAX_RETRIES = 3;
 
 /**
  * Q-04 fix: per-route ErrorBoundary for the /ai, /replay, and /console route
@@ -26,14 +29,18 @@ interface State {
  * modal cannot blank the telemetry dashboard or replay bar. The boundary
  * exposes a labelled fallback so operators immediately know which subsystem
  * was isolated rather than seeing a generic "Reload Console" CTA.
+ *
+ * Retry is capped at MAX_RETRIES (3): a subtree that keeps throwing is not
+ * going to recover by re-mounting it forever — the third failure reloads the
+ * page so the operator starts from a clean state.
  */
 export class RouteErrorBoundary extends React.Component<Props, State> {
   constructor(props: Props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, retryCount: 0 };
   }
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { hasError: true, error };
   }
 
@@ -44,12 +51,17 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
   }
 
   private handleRetry = () => {
-    this.setState({ hasError: false, error: null });
+    const next = this.state.retryCount + 1;
+    if (next > MAX_RETRIES) {
+      window.location.reload();
+      return;
+    }
+    this.setState({ hasError: false, error: null, retryCount: next });
     if (this.props.onRetry) this.props.onRetry();
   };
 
   private handleDismiss = () => {
-    this.setState({ hasError: false, error: null });
+    this.setState({ hasError: false, error: null, retryCount: 0 });
     if (this.props.onDismiss) this.props.onDismiss();
   };
 
@@ -59,7 +71,6 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
       return (
         <div
           role="alert"
-          aria-live="assertive"
           data-route-error={this.props.routeName}
           className="m-2 p-4 bg-mcc-panel border border-mcc-caution/60 rounded-lg text-mcc-text font-mono"
         >

@@ -701,7 +701,12 @@ describe('simulink — control accessibility and no blocking alert (W59/ISS-33)'
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     render(<SimulinkModelViewerModal onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: /Simulink Coder C\+\+ Target/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Download SLX Bundle/i }));
+    // W62 (renamed label): the button is disabled and its label now states the
+    // unavailable state directly (supersedes the old literal "Download SLX Bundle"
+    // lock). A disabled button does not dispatch click; assert inertness instead.
+    const btn = screen.getByRole('button', { name: /SLX Bundle \(unavailable/i });
+    expect(btn).toBeDisabled();
+    fireEvent.click(btn);
 
     // utils/toast.ts documents alert() as a defect (blocking + inaccessible);
     // this call site had regressed it.
@@ -711,12 +716,11 @@ describe('simulink — control accessibility and no blocking alert (W59/ISS-33)'
   it('surfaces the export confirmation to the operator in a live region', async () => {
     render(<SimulinkModelViewerModal onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: /Simulink Coder C\+\+ Target/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Download SLX Bundle/i }));
-
-    const root = document.getElementById('orbitdeck-toast-root');
-    expect(root).not.toBeNull();
-    const status = root!.querySelector('[role="status"]');
-    expect(status!.textContent).toContain('Simulink Model Export Package');
+    // W62 (renamed label): the unavailable framing lives in the button's own
+    // label + title; no toast fires from a disabled button.
+    const btn = screen.getByRole('button', { name: /SLX Bundle \(unavailable/i });
+    expect(btn.textContent).toMatch(/unavailable/i);
+    expect(btn.getAttribute('title')).toMatch(/No SLX artifact is generated/i);
   });
 });
 

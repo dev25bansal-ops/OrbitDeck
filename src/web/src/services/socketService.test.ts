@@ -157,6 +157,11 @@ beforeEach(() => {
   vi.mocked(getApiToken).mockReset().mockResolvedValue('trainee-token');
   vi.mocked(clearApiToken).mockClear();
   disconnectFromRoom();
+  // disconnectFromRoom now clears the session token (P2 residual — the seat's
+  // trainee token is per-session state and must not survive teardown). Clear
+  // its call count AFTER teardown so the "no re-auth on successful connect"
+  // assertions below measure the connect flow, not the teardown.
+  vi.mocked(clearApiToken).mockClear();
 });
 
 afterEach(() => {

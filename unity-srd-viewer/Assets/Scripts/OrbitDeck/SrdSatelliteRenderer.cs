@@ -67,6 +67,69 @@ namespace OrbitDeck.SrdViewer
 
         private float _rw1Accum, _rw2Accum, _rw3Accum, _rw4Accum;
 
+        // ---- External state override (replay / scrub / simulated frames) ----
+        // Display-only arbitration: when an override is active, the renderer
+        // shows the override frame instead of the live connection frame.
+        // This backs the replay scrub and the offline simulator without
+        // touching the uplink or the socket. Tests pin the precedence via
+        // SelectRenderState and the IsExternalStateOverrideActive flag.
+        private RdwState _externalStateOverride;
+        private bool _externalStateOverrideActive;
+        private RdwState _simulatedState;
+
+        /// <summary>Active external (replay/scrub) frame, or null.</summary>
+        public RdwState ExternalStateOverride => _externalStateOverride;
+        /// <summary>True while an external frame owns rendering.</summary>
+        public bool IsExternalStateOverrideActive => _externalStateOverrideActive;
+        /// <summary>True while replay holds the renderer (simulator must not inject).</summary>
+        public bool IsReplayHoldingState => _externalStateOverrideActive && _externalStateOverride != null;
+        /// <summary>The frame every visual consumer should read: override wins when active and non-null, else simulated, else live connection.</summary>
+        public RdwState CurrentDisplayedState
+        {
+            get
+            {
+                var live = connection != null ? connection.LastState : null;
+                var selected = SelectRenderState(_externalStateOverrideActive, _externalStateOverride, live);
+                return selected != null ? selected : _simulatedState;
+            }
+        }
+
+        /// <summary>Pure arbitration used by Update and pinned by tests.</summary>
+        public static RdwState SelectRenderState(bool overrideActive, RdwState overrideState, RdwState liveState)
+            => (overrideActive && overrideState != null) ? overrideState : liveState;
+
+        /// <summary>Pin the renderer to a historical frame (replay scrub).</summary>
+        public void SetExternalStateOverride(RdwState state)
+        {
+            _externalStateOverride = state;
+            _externalStateOverrideActive = true;
+        }
+
+        /// <summary>Release the external frame; renderer returns to live.</summary>
+        public void ClearExternalStateOverride()
+        {
+            _externalStateOverride = null;
+            _externalStateOverrideActive = false;
+        }
+
+        /// <summary>Offline simulator frame (no uplink).</summary>
+        public void SetSimulatedState(RdwState state) { _simulatedState = state; }
+
+        // Bound-node accessors for callouts, cones, guidance vectors (display-only).
+        /// <summary>Re-resolve every bound node against the current satelliteRoot (public for scene wiring + tests).</summary>
+        public void RebindNodes()
+        {
+            ResetBindings();
+            BindNodes();
+        }
+
+        public Transform BusTransform => _bus;
+        public Transform RadiatorTransform => _radiator;
+        public Transform DishTransform => _dish;
+        public Transform SolarPortTransform => _solarPort;
+        public Transform GetWheelTransform(int id) => id switch { 1 => _rw1, 2 => _rw2, 3 => _rw3, 4 => _rw4, _ => null };
+        public Transform GetTrackerTransform(int id) => id switch { 1 => _st1, 2 => _st2, _ => null };
+
         // ---- Web-parity tunables (all from tuning.ts) -------------------------
         private const float RW_ROTATION_FACTOR = 0.1f;   // tuning.ts RW_ROTATION_FACTOR
         private const float EMISSIVE_HALF = 0.5f;        // tuning.ts EMISSIVE_HALF
@@ -145,7 +208,7 @@ namespace OrbitDeck.SrdViewer
             }
         }
 
-        private void ApplyState(RdwState s)
+        public void ApplyState(RdwState s)
         {
             if (s == null) return;
             double nowUtc = UtcNowMs();
@@ -273,11 +336,11 @@ namespace OrbitDeck.SrdViewer
                 {
                     double p = PulsePhase(tSec, ST_PULSE_FREQ, 2.0 * Math.PI);
                     double inten = PulseIntensity(p, ST_PULSE_BASE, ST_PULSE_AMP);
-                    WriteColor(_st1, ColorBlack, ColorRedCrit, (float)inten); // base keeps authored
+                    WriteTrackerColor(_st1, ColorRedCrit, (float)inten);
                 }
                 else
                 {
-                    WriteColor(_st1, ColorBlack, ColorSkyBlue, 0.3f);
+                    WriteTrackerColor(_st1, ColorSkyBlue, 0.3f);
                 }
             }
             var st2 = s.Tracker(2);
@@ -287,11 +350,11 @@ namespace OrbitDeck.SrdViewer
                 {
                     double p = PulsePhase(tSec, ST_PULSE_FREQ, 2.0 * Math.PI);
                     double inten = PulseIntensity(p, ST_PULSE_BASE, ST_PULSE_AMP);
-                    WriteColor(_st2, ColorBlack, ColorRedCrit, (float)inten);
+                    WriteTrackerColor(_st2, ColorRedCrit, (float)inten);
                 }
                 else
                 {
-                    WriteColor(_st2, ColorBlack, ColorSkyBlue, 0.3f);
+                    WriteTrackerColor(_st2, ColorSkyBlue, 0.3f);
                 }
             }
 
@@ -414,11 +477,16 @@ namespace OrbitDeck.SrdViewer
             if (_solarStarboard != null) _solarStarboard.localRotation = Quaternion.Euler(0f, yaw, 0f);
         }
 
-        // ---- URP material write helpers ---------------------------------------
-        // URP Lit emission is _EmissionColor (RGBA, alpha = intensity) — there is
-        // NO _EmissionIntensity property (the old float write was a silent no-op,
-        // reviewer F9). We set _BaseColor to the albedo and _EmissionColor to the
-        // emissive color with its intensity in the alpha channel.
+        // ---- URP + glTFast material write helpers ---------------------------
+        // The satellite is imported by glTFast, whose materials declare glTF
+        // PBR property names (`baseColorFactor`, `emissiveFactor`), while the
+        // procedural fallback uses URP Lit names (`_BaseColor`, `_EmissionColor`).
+        // A MaterialPropertyBlock ignores unknown property names, so we write
+        // BOTH spellings — writing only the URP pair is a silent no-op on the
+        // real model (regression guard 2026-10-20). Emission intensity is
+        // premultiplied into the emissive RGB with alpha 1: URP's
+        // SurfaceInput.hlsl samples `_EmissionColor.rgb` only (alpha is
+        // discarded) and glTFast's `emissiveFactor` has no intensity channel.
         private static void WriteColor(Transform t, Color baseColor, Color emissive, float intensity)
         {
             if (t == null) return;
@@ -430,19 +498,47 @@ namespace OrbitDeck.SrdViewer
             WriteColor(t.GetComponentsInChildren<Renderer>(true), baseColor, emissive, intensity);
         }
 
-        private static void WriteColor(Renderer[] renderers, Color baseColor, Color emissive, float intensity)
+        // Star-tracker lock indicators: the web twin only ever sets emissive /
+        // emissiveIntensity on a tracker lens and NEVER touches `color`, so
+        // the authored albedo survives. WriteTrackerColor honours that by
+        // writing emissive only — a ColorBlack base would paint the lens
+        // opaque black (regression guard 2026-10-20).
+        private static void WriteTrackerColor(Transform t, Color emissive, float intensity)
         {
+            if (t == null) return;
+            var renderers = t.GetComponentsInChildren<Renderer>(true);
             if (renderers == null) return;
-            // A fresh block per renderer is required: SetPropertyBlock reads from
-            // the SAME block each iteration, so reusing one would copy renderer 0's
-            // un-overridden props onto every other renderer.
+            Color premultiplied = new Color(
+                emissive.r * intensity, emissive.g * intensity, emissive.b * intensity, 1f);
             foreach (var r in renderers)
             {
                 if (r == null) continue;
                 var block = new MaterialPropertyBlock();
                 r.GetPropertyBlock(block);
+                block.SetColor("_EmissionColor", premultiplied);
+                block.SetColor("emissiveFactor", premultiplied);
+                r.SetPropertyBlock(block);
+            }
+        }
+
+        private static void WriteColor(Renderer[] renderers, Color baseColor, Color emissive, float intensity)
+        {
+            if (renderers == null) return;
+            Color premultiplied = new Color(
+                emissive.r * intensity, emissive.g * intensity, emissive.b * intensity, 1f);
+            foreach (var r in renderers)
+            {
+                if (r == null) continue;
+                var block = new MaterialPropertyBlock();
+                r.GetPropertyBlock(block);
+                // URP Lit names (procedural fallback materials) ...
                 block.SetColor("_BaseColor", baseColor);
-                block.SetColor("_EmissionColor", new Color(emissive.r, emissive.g, emissive.b, intensity));
+                block.SetColor("_EmissionColor", premultiplied);
+                // ... and glTFast glTF PBR names (the real W104 model).
+                // `baseColorFactor`'s alpha is the material's alpha, not an
+                // intensity channel, so it stays at the authored value.
+                block.SetColor("baseColorFactor", new Color(baseColor.r, baseColor.g, baseColor.b, 1f));
+                block.SetColor("emissiveFactor", premultiplied);
                 r.SetPropertyBlock(block);
             }
         }
@@ -510,8 +606,7 @@ namespace OrbitDeck.SrdViewer
 
         private void Update()
         {
-            if (connection == null) return;
-            var s = connection.LastState;
+            var s = CurrentDisplayedState;
             if (s != null) ApplyState(s);
         }
 

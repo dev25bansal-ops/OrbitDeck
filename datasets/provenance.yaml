@@ -1,0 +1,48 @@
+# W61 — Dataset provenance manifest (diligence artifact; pairs with LICENSE_NOTE.md)
+# Rule: every dataset consumed by build/train/runtime is listed here with source,
+# license, and verification. The OPS-SAT case imagery (CC BY-NC-SA conflict) is
+# deliberately ABSENT — it must not ship commercially until resolved with ESA.
+datasets:
+  - id: opssat-ad
+    role: [ml-training, ml-evaluation, telemetry-streaming]
+    source: "Zenodo OPSSAT-AD, DOI 10.5281/zenodo.15108715"
+    license: "CC BY 4.0"
+    attribution: "ESA OPS-SAT Radio Data Collection (AD) dataset, Zenodo. CC BY 4.0."
+    files: [datasets/raw/opssat_ad_full/]
+    notes: "Primary labeled corpus; evaluation metrics in src/web/src/data/mlTrainedModelsMetadata.json. The Zenodo record ships dataset.csv + segments.csv + two notebooks + requirements.txt; the shipped folder additionally carries a local LICENSE file claiming MIT (KP Labs) — that contradicts the Zenodo record's CC BY 4.0 and is flagged for the coordinator in LICENSE_NOTE.md. The manifest below records the Zenodo licence, which is the authoritative one."
+  - id: nasa-telemanom
+    role: [ml-training, ml-evaluation]
+    source: "NASA JPL Telemanom corpus (SMAP + MSL), Hundman et al., KDD 2018"
+    license: "Apache-2.0 (code); public research data"
+    attribution: "Hundman, K. et al. 'Detecting Spacecraft Anomalies Using LSTMs and Nonparametric Dynamic Thresholding', KDD 2018."
+    files: [datasets/raw/telemanom_full/, datasets/raw/nasa_telemanom_labeled_anomalies.csv]
+  - id: nasa-telemanom-parquet
+    role: [ml-training, ml-evaluation]
+    source: "NASA JPL Telemanom corpus, columnar Parquet projection of telemanom_full"
+    license: "Apache-2.0 (code); public research data"
+    attribution: "Hundman, K. et al. 'Detecting Spacecraft Anomalies Using LSTMs and Nonparametric Dynamic Thresholding', KDD 2018."
+    files: [datasets/raw/telemanom_parquet/]
+    notes: "ADDED 2026-10-17 (GOV gap): 14 Parquet files / 834 KB derived from telemanom_full — same corpus as nasa-telemanom above, stored columnar for faster training loads. Was absent from this manifest entirely, so the corpus had an unregistered footprint."
+  - id: esa-adb
+    role: [reference-only]
+    source: "ESA Anomaly Dataset (ESA-ADB), Zenodo 12528696 / 15237121"
+    license: "none declared (publicly available research benchmark; do not describe as open data)"
+    attribution: "ESA Anomaly Dataset. No licence declared; publicly available research benchmark."
+    files: [datasets/raw/esa_adb/]
+    notes: "47 GB; reference corpus, not consumed by training or runtime (W27 finding MLF-10). Pickle payloads refused by converter (C5)."
+  - id: telemanom-empty-placeholder
+    role: []
+    source: "none — empty directory, no data"
+    license: "n/a (no data shipped)"
+    attribution: "n/a"
+    files: [datasets/raw/telemanom/]
+    notes: "EMPTY placeholder directory with no corpus in it. The real Telemanom corpus is datasets/raw/telemanom_full/ (nasa-telemanom above) and its Parquet projection is datasets/raw/telemanom_parquet/ (nasa-telemanom-parquet). Declared here so the tree has no unregistered footprint; safe to delete (research/ENGINEERING-ASSESSMENT-2026-10-17.md DATA-02)."
+  - id: opssat-segments-duplicate
+    role: []
+    source: "Same bytes as opssat-ad (datasets/raw/opssat_ad_full/segments.csv)"
+    license: "CC BY 4.0 (inherits opssat-ad)"
+    attribution: "ESA OPS-SAT Radio Data Collection (AD) dataset, Zenodo. CC BY 4.0."
+    files: [datasets/raw/opssat_segments.csv]
+    notes: "Byte-identical duplicate of opssat_ad_full/segments.csv (18,987,091 B; sha256 d5201e9e751eb2a5…) — retained only for path-compat with the server telemetry read path (src/server/src/routes/telemetry.ts:91); safe to delete after the server path is canonicalized."
+verification:
+  method: "manual checksum against Zenodo-published SHA256 at download time (2026-08); re-verify before external release"

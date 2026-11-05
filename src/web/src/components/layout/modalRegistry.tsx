@@ -78,6 +78,10 @@ export interface ModalNav {
 export interface ModalDef {
   /** Registry key; 'aar' is data-driven (see header). */
   id: ModalId | 'aar';
+  /** Flag-driven store id for the header/slot controls. Null for the record-driven 'aar' def.
+   *  ModalChrome's nav buttons and ModalLayer's visibility both read this, so the
+   *  `def.id as ModalId` casts at those call sites are unnecessary. */
+  readonly storeId: ModalId | null;
   /** Accessible dialog name (ModalSlot title). */
   title: string;
   /** RouteErrorBoundary label. */
@@ -124,6 +128,7 @@ const AlarmHistoryModal = React.lazy(() => import('../mcc/AlarmHistoryModal').th
 export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'cert',
+    storeId: 'cert',
     title: 'Certificate of FDIR Operational Competency',
     routeName: '/modal:cert',
     escapeOrder: 0,
@@ -135,6 +140,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'aar',
+    storeId: null,
     title: 'After-Action Review (AAR) Debrief',
     routeName: '/modal:aar',
     escapeOrder: 1,
@@ -153,6 +159,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'campaign',
+    storeId: 'campaign',
     title: 'PSLV-C59 Campaign Orchestrator',
     routeName: '/modal:campaign',
     escapeOrder: 2,
@@ -170,6 +177,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'instructor',
+    storeId: 'instructor',
     title: 'Instructor Control Panel',
     routeName: '/modal:instructor',
     escapeOrder: 3,
@@ -197,6 +205,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'aicopilot',
+    storeId: 'aicopilot',
     title: 'SARASWATI — AI Flight Controller Co-Pilot',
     routeName: '/ai',
     escapeOrder: 4,
@@ -213,6 +222,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'ml',
+    storeId: 'ml',
     title: 'NASA Flight Data Trained Machine Learning Anomaly Detector',
     routeName: '/modal:ml-anomaly',
     escapeOrder: 5,
@@ -230,6 +240,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'realdata',
+    storeId: 'realdata',
     title: 'Real-Time Telemetry Feeds & Public On-Orbit Data Assets',
     routeName: '/modal:real-data',
     escapeOrder: 6,
@@ -245,6 +256,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'spaceweather',
+    storeId: 'spaceweather',
     title: 'Space Weather & Orbital Radiation Environment (SWPC Feed)',
     routeName: '/modal:space-weather',
     escapeOrder: 7,
@@ -260,6 +272,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'authoring',
+    storeId: 'authoring',
     title: 'FDIR Scenario Authoring Studio & YAML Compiler',
     routeName: '/modal:scenario-authoring',
     escapeOrder: 8,
@@ -269,6 +282,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'fleet',
+    storeId: 'fleet',
     title: 'Constellation & Fleet Operations Overview',
     routeName: '/modal:fleet',
     escapeOrder: 9,
@@ -281,6 +295,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'simulink',
+    storeId: 'simulink',
     title: 'MATLAB / Simulink Aerospace Blockset & Digital Twin Architecture',
     routeName: '/modal:simulink',
     escapeOrder: 10,
@@ -296,6 +311,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'ccsds',
+    storeId: 'ccsds',
     title: 'CCSDS 133.0-B-2 Space Packet Protocol (SPP) Telemetry Stream Inspector',
     routeName: '/modal:ccsds',
     escapeOrder: 11,
@@ -311,6 +327,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'rulebook',
+    storeId: 'rulebook',
     title: 'Flight Operations Directive (FOD) Malfunction & FDIR Rulebook',
     routeName: '/modal:rulebook',
     escapeOrder: 12,
@@ -326,6 +343,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'vault',
+    storeId: 'vault',
     title: 'OrbitDeck Knowledge Vault',
     routeName: '/modal:vault',
     escapeOrder: 13,
@@ -340,6 +358,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'room',
+    storeId: 'room',
     title: 'Multiplayer Training Room — Instructor / Trainee Session',
     routeName: '/modal:room',
     escapeOrder: 14,
@@ -354,6 +373,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'debrief',
+    storeId: 'debrief',
     title: 'Mission Debrief — Counterfactual Branching',
     routeName: '/modal:debrief',
     escapeOrder: 15,
@@ -366,6 +386,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'theater',
+    storeId: 'theater',
     title: 'Mission Theater — Room Session Replay',
     routeName: '/modal:theater',
     escapeOrder: 16,
@@ -380,6 +401,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   },
   {
     id: 'alarmHistory',
+    storeId: 'alarmHistory',
     title: 'Alarm History — Mission Timeline',
     routeName: '/modal:alarm-history',
     escapeOrder: 17,
@@ -398,7 +420,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
 /** Default close: clear the store flag. */
 export function closeModalDef(def: ModalDef, ctx: ModalCtx): void {
   if (def.close) def.close(ctx);
-  if (def.id !== 'aar') closeModalId(def.id);
+  if (def.storeId !== null) closeModalId(def.storeId);
 }
 
 /**

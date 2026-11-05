@@ -449,14 +449,37 @@ namespace OrbitDeck.SrdViewer
             }
             else if (name == "error")
             {
-                string msg = "server error";
-                if (evt[1] is Dictionary<string, object> err && err["message"] is string m) msg = m;
+                string msg = FormatServerErr(evt[1]);
                 SetStatus("Server: " + msg);
                 OnServerError?.Invoke(msg);
             }
             // Other events (session_state_update, anomaly_triggered, telemetry_*)
             // are not needed for the spatial render; the alarm annunciation uses
             // the `alarms` array that travels inside mirror_state.
+        }
+
+        // SRD-13: format the gateway `error` payload (RoomErrorPayload
+        // {code?, message?, details?}) for the display. Code wins; a bare
+        // message is prefixed; a legacy bare string is kept; nothing matches
+        // the pre-fix "server error" default. Pinned by
+        // SrdConnectionErrorFormatTests.
+        public static string FormatServerErr(object payload)
+        {
+            if (payload is string s && !string.IsNullOrEmpty(s)) return "server error: " + s;
+            if (payload is Dictionary<string, object> err)
+            {
+                string code = err.TryGetValue("code", out var c) ? c as string : null;
+                string message = err.TryGetValue("message", out var m) ? m as string : null;
+                // Defense-in-depth: roomAdmission.ts returns {code, reason}; the
+                // join gate maps reason -> message before emitting today
+                // (server.ts:3168), but honour a bare `reason` too so the
+                // operator is never shown a code alone on a future path.
+                if (string.IsNullOrEmpty(message) && err.TryGetValue("reason", out var r)) message = r as string;
+                if (!string.IsNullOrEmpty(code) && !string.IsNullOrEmpty(message)) return code + ": " + message;
+                if (!string.IsNullOrEmpty(code)) return code;
+                if (!string.IsNullOrEmpty(message)) return "server error: " + message;
+            }
+            return "server error";
         }
 
         // ---- reconnect (main thread) ----------------------------------------

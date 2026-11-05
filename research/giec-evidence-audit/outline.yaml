@@ -1,0 +1,152 @@
+# OrbitDeck GIEC pre-submission evidence audit — research outline
+# Generated 2026-10-16 alongside RESEARCH-PROMPT-v2.md. Ready for /research-deep.
+
+topic: OrbitDeck GIEC pre-submission evidence audit (competitor delta, unverified claims, India ops benchmark, open telemetry datasets)
+date: 2026-10-16
+deadline: 2026-12-25   # GIEC submission freeze; submission must be final before this date
+
+# What is already answered and must NOT be re-researched (Aug 2026 sweep, 33 agents, ~2400 fetches):
+already_settled:
+  - C1-C5 claim rewrites (Corrected Claims v2)
+  - Bruno et al. 38% of 1580 JPL ISA reports (NTRS 19940007062)
+  - IN-SPACe 113 authorizations / 52 entities (2026-08-12)
+  - ISRO 200+ satellite target
+  - Indian operator status snapshot (Pixxel/GalaxEye/Digantara/Dhruva)
+  - Government training-duration baselines (NASA SFRM, ESA ATV, DLR GSOC 5-day counter-example)
+  - The five differentiation pillars and their measurable targets
+
+items:
+  - name: Slingshot Aerospace watch re-check
+    category: competitor
+    description: >
+      Re-check all five monthly trigger points from the Slingshot Watch file
+      (2026-08-26): DST feature announcements mentioning fault/anomaly-response/FDIR/
+      training for commercial fleets; commercial operator logos in case studies
+      (Planet, Spire, Maxar/SES); pricing page for a training or rehearsal tier;
+      MENTAT scope expanding beyond USSF toward commercial resale; acquisition
+      activity. Also capture current award total ($121M+ pre-2026, $27M Jan 2026,
+      $69.2M MENTAT Jul 2026) and any new figure.
+    why: Named "the single most important competitive fact"; the C1 gap closes when they pivot.
+
+  - name: Nominal Systems current product scope
+    category: competitor
+    description: >
+      Sites were unreachable via TLS at the 2026-08-26 scan time. Determine current
+      product scope, pricing, delivery model, and whether any operator-training
+      (not engineering-sim) capability is marketed. AU/UK, Seraphim-backed.
+    why: HIGH-threat competitor row, entirely unverified in the current matrix.
+
+  - name: GMV and CGI trainer productisation
+    category: competitor
+    description: >
+      Whether GMV (Columbus Desktop Trainer, orbitSIM, SimCraft, OST Suite) or CGI
+      (operational satellite simulators) now ship a browser-delivered or
+      commercially-sold operator-training product rather than a bespoke institutional
+      deliverable.
+    why: MED threat rows; "all ingredients internal, could productise".
+
+  - name: New entrants in browser-based satellite-ops rehearsal
+    category: competitor
+    description: >
+      Any vendor founded or pivoted into browser-based 3D satellite operations or
+      FDIR rehearsal since 2026-08-26, globally. Check Saber Astronautics (SBMS/
+      Commander), Kayhan Space, Quindar, Antaris TrueTwin, Reliant Space, Satrec
+      Initiative, plus any new commercial FDIR-training product announcement.
+    why: The defensible gap statement is time-boxed; "closing window" needs evidence.
+
+  - name: OPSSAT-AD canonical record re-verification
+    category: dataset
+    description: >
+      Fetch the Zenodo record directly. Resolve: canonical DOI (15108715 vs 12588359
+      = one dataset, two versioned records?), current version, licence (CC-BY-4.0),
+      download count (8.5K on 2026-08-25 vs 11,131 on 2026-08-26 — current figure),
+      and whether the labeled-fragment count ("2,123 labeled fragments") is verifiable
+      (CONFIRMED in the landscape report, UNVERIFIED in claim_verdicts.json:28).
+    why: This is the C5 validation basis and the single most self-contradictory external claim in the repo.
+
+  - name: OPSSAT-AD benchmark paper journal DOI
+    category: citation
+    description: >
+      Resolve which DOI is canonical for the "AI-ready" anomaly-detection benchmark
+      paper (arXiv:2407.04730). Candidates: 10.1038/s41597-025-05035-3,
+      s41597-024-03237-0, s41597-024-03689-1. Confirm via doi.org resolution.
+    why: Three variants in circulation; only one was cross-checked on 2026-09-21 (03237-0 returned 404).
+
+  - name: India commercial-operator onboarding benchmark
+    category: market
+    description: >
+      Confirm whether any published commercial-smallsat operator onboarding or
+      qualification duration exists. Government baselines are documented (NASA ISS
+      SFRM ~1 yr / 18 months; ESA/Astrium ATV control-team certification starting
+      6 months pre-launch; DLR GSOC 5 days for basics). The claim "no published
+      commercial-smallsat onboarding duration exists" has never been re-confirmed
+      since Aug 2026.
+    why: Load-bearing for the C3 correction and the pilot-deliverable framing.
+
+  - name: Training/ops pricing anchors, current
+    category: market
+    description: >
+      Current published prices for: OpenC3 COSMOS training classes ($6.5k remote /
+      $10k onsite per the Aug 2026 scan), Kayhan Space Satcat Pro ($1,900/mo), any
+      published Slingshot or GMV training/rehearsal price, and any comparable
+      instructor-led satellite-ops training course pricing.
+    why: P4 pillar pricing anchor; the per-satellite ₹20L model was already refuted.
+
+  - name: India ops cost reconciliation
+    category: market
+    description: >
+      Resolve the four conflicting ranges in circulation (₹1.2-2 cr, ₹0.6-1.5 cr,
+      ₹2-5 cr per ops line/year, and "overstated ~2-4x"). Recompute from primary
+      salary benchmarks and state which arithmetic is defensible, with the FTE and
+      salary assumptions named.
+    why: Four ranges for one number is a diligence failure waiting to happen.
+
+  - name: Bruno et al. citation forms
+    category: citation
+    description: >
+      Confirm the author order and the two date forms (SOAR 1992 workshop proceedings
+      Vol. 2, published Feb 1993; NTRS 19940007062) for "Analyzing Human Errors in
+      Flight Mission Operations" — Bruno, Welz, Sherif & Barnes vs Barnes & Sherif.
+    why: Two author orders and two year-forms in circulation for the single primary source behind the problem statement.
+
+  - name: New anomaly-labeled telemetry corpora
+    category: dataset
+    description: >
+      Any public spacecraft telemetry corpus with ground-truth anomaly labels added
+      since 2026-08-26 on Zenodo, Hugging Face, or GitHub. Known inventory to diff
+      against: appleparan/telemanom, THUgewu/SMAP, NCass/esa-adb-mission1,
+      patrickfleith/GOCE-satellite-telemtry, juliensimon/esa-mars-express-observations,
+      alerterra/satellite_anomaly, Daemons-Q/qsh-satellite-telemanom-esa.
+    why: Feeds the scenario-library moat (12 scenarios by Dec 2026, each traced to a published anomaly).
+
+  - name: Foundation-model weight licence risk
+    category: dataset
+    description: >
+      Licence status of candidate time-series foundation models for synthetic fault
+      telemetry or fine-tuning: Chronos (Amazon), TimesFM (Google), MOMENT
+      (CMU/AutonLab), Lag-Llama, Moirai/Moirai-MoE (Salesforce). Flag any CC-BY-NC or
+      otherwise commercially-restricted weight set.
+    why: Moirai is CC-BY-NC — a commercial-use blocker already flagged once; needs a current verdict.
+
+  - name: Federal/defence training spend signal
+    category: market
+    description: >
+      Current status of USSF NITE-STAR training-infrastructure IDIQ ($981M, 15 primes,
+      Jul 31 2026) and any comparable large training-infrastructure award or
+      procurement signal since Aug 2026. Government willingness-to-pay proof.
+    why: Cited as "proof governments pay at scale for exactly this category".
+
+  - name: GIEC submission requirement set
+    category: submission
+    description: >
+      The StartupTN XR Innovation Challenge '26 / GIEC Level-2 submission guideline
+      requirements — what documents, screenshots, and answers are mandated, and any
+      changes since the July 2026 concept note. Include the four guideline answers
+      (Sony ELF-SR1 booking, mentorship asks, Sep-Dec milestones, demo-day hardware)
+      which the repo records as existing only in a dead chat transcript.
+    why: The four mandated answers are unrecoverable from the repo; re-derivation is required before 2026-12-25.
+
+execution:
+  batch_size: 3
+  items_per_agent: 2
+  output_dir: ./results

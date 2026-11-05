@@ -1,0 +1,158 @@
+{
+  "id": "F08",
+  "title": "CCSDS feature set in the web client: what is implemented (synthetic SPP frame generator, APIDs, CRC-16-CCITT, per-APID sequence counter) and what is not (parser, transfer frames, ingest, TC)",
+  "facts": [
+    {
+      "statement": "CCSDS support in the product source is exactly two modules: the inspector component CCSDSPacketInspectorModal.tsx and the pure-rules module ccsdsFrameRules.ts. ccsdsFrameRules exports only two functions, crc16Ccitt and nextSequenceCount; no other non-test, non-dist CCSDS source exists under src/ (web, server, shared, models).",
+      "evidence": "src/web/src/components/ccsds/ccsdsFrameRules.ts:16",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The inspector GENERATES synthetic CCSDS Space Packet Protocol frames; it is not a parser or receiver. The code comment says it 'Generates synthetic CCSDS Space Packet Protocol (SPP) frames from selected live-state fields', the UI badge reads 'Synthetic TM Stream', and the subtitle reads 'Synthetic CCSDS TM/SPP frames - state fields are illustrative, not decoded from payload bytes'. The negative CRC test file states outright that the component 'is not a parser, so there is no sync-marker / version-bit / truncation rejection path'.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:76",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Packet framing: each frame begins with a 6-octet CCSDS primary header built by bit-packing version=0 (3 bits), type=0 (1 bit, telemetry), secondary-header flag=1 (1 bit), APID (11 bits, masked & 0x7FF) into the 16-bit Packet ID word, most significant byte first.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:117-122",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Sequence flags are hard-coded to 3 (binary 11 = unsegmented) in the top 2 bits of the sequence word, with a 14-bit sequence count in the low bits. The frame test decodes the rendered bytes and asserts grouping flags == 3 and a zero-based first count.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:123-125",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The Packet Data Length field is computed per CCSDS 133.0-B-2 section 4.1.4 as (secondary header 6 + user data 14) - 1 = 19, explicitly excluding the 6-octet primary header and the 2-octet frame CRC. The frame test decodes the field and asserts lengthField + 1 + 6 + 2 == total frame octets.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:142-148",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A complete generated frame is 28 octets on the wire: 6 primary header + 6 secondary header + 14 user data + 2 frame CRC. The frame and CRC-fail tests both assert octets.length === 28.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:148",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The secondary header is a custom 6-octet wall-clock layout, not a CCSDS 301.0-B time code: hours, minutes and seconds each packed as one BCD octet (packBcd throws unless the value is 0..99 integer), followed by the millisecond value as two raw big-endian octets, then a 0x00 octet. There is no preamble field or CCSDS epoch; the BCD rule is verified by decoding the rendered hex dump back to the pinned clock.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:173-186",
+      "confidence": "verified"
+    },
+    {
+      "statement": "CRC-16-CCITT is implemented as the CCITT-FALSE variant: polynomial 0x1021 (x^16+x^12+x^5+1), initial value 0xFFFF, no input/output reflection, no final XOR. The unit test pins the standard check value: crc16Ccitt over ASCII '123456789' equals 0x29B1.",
+      "evidence": "src/web/src/components/ccsds/ccsdsFrameRules.ts:16-26",
+      "confidence": "verified"
+    },
+    {
+      "statement": "CRC verification is real, not a self-comparison: the transmitted CRC is read from the last two frame octets, the CRC is recomputed over every octet except those two, and crcPassed = (computed === transmitted). A mismatch renders 'CRC FAIL' in the stream row and 'FAILED' in the detail panel; the crcfail suite forces a corrupted frame deterministically and asserts the row never reads VALID.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:204-209",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The only simulated corruption is a CRC-octet flip: on ~2% of frames (Math.random() < 0.02) the low CRC byte is XORed with 0xFF. Payload and header bytes are never corrupted, so the inspector exercises CRC-mismatch rejection only, never body bit-flips or truncation.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:198-201",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Sequence counts are per-APID, monotonic, 14-bit, starting at 0 and wrapping 0x3FFF -> 0. The Map of counters lives in a useRef so it survives pause/resume but resets when the modal remounts. The unit suite pins increment, per-APID independence, and the 16384 wrap.",
+      "evidence": "src/web/src/components/ccsds/ccsdsFrameRules.ts:31-36",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Exactly seven APIDs are hard-coded: 0x101 ADCS_ATTITUDE_ESTIMATION, 0x102 ADCS_WHEEL_TELEMETRY, 0x201 EPS_BUS_VOLTAGE_CURRENT, 0x202 EPS_BATTERY_CELL_MATRIX, 0x301 THERMAL_NODAL_STATUS, 0x401 RF_DOWNLINK_BER_SNR, 0x501 PROPULSION_PRESSURE_RCS. One is chosen at random per generated packet; there is no APID registration, configuration, or user-supplied mapping anywhere in the source.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:85-95",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Emission cadence is one packet per 400 ms setInterval tick (2.5 packets/s), not the 10/5/2 Hz per-APID rates the vault doc lists. The packet list is capped at 41 entries (new + prev.slice(0, 40)), and the toolbar labels the rate 'Synthetic frame rate: 560 bps' (28 octets x 8 bits / 0.4 s = 560 bps).",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:80",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The 'Calibrated Engineering Telemetry Parameters' panel is not a decoder: rw2CurrentA, rw2TempC, busVoltageV, batterySocPct, tankPressureBar etc. are read directly from the live SatelliteState object and formatted, while the 14 payload octets are filled with Math.random() bytes. The UI itself discloses this ('state fields are illustrative, not decoded from payload bytes').",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:230-239",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The only frame-rejection rule implemented is the CRC check. There is no decoder for externally supplied bytes: no sync-marker search, no version-bit validation, no length/truncation rejection, no packet extraction from a byte stream.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.crcfail.test.tsx:4-8",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Telecommand (TC) packets are not generated: the packet type bit is hard-coded to 0 (TM) and there is no code path that sets it to 1.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:119",
+      "confidence": "verified"
+    },
+    {
+      "statement": "No CCSDS TM Transfer Frame (131.0-B) layer exists: no spacecraft ID, virtual channel ID, frame secondary header, OCF, FECF, randomization, Reed-Solomon/convolutional coding, CADU, or ASM sync marker appears anywhere under src/ (web, server, shared, models). These are absent, not merely disabled.",
+      "evidence": "absent",
+      "confidence": "absent"
+    },
+    {
+      "statement": "There is no binary telemetry transport. The server serializes session state with JSON.stringify, the socket service delivers JSON event payloads, and the one real-data path (ESA OPS-SAT) fetches JSON rows of {channel, timestamp, value, anomaly} from a REST endpoint - no ArrayBuffer/DataView/binary frame handling exists in these paths.",
+      "evidence": "src/server/src/server.ts:690",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The inspector is wired into the app as modal id 'ccsds' with routeName '/modal:ccsds', escapeOrder 11, a nav button whose accessible name is 'Open CCSDS telemetry packet inspector', and a lazy-loaded chunk; the modal ID union in modalStore includes 'ccsds'.",
+      "evidence": "src/web/src/components/layout/modalRegistry.tsx:300-313",
+      "confidence": "verified"
+    },
+    {
+      "statement": "src/web/src/utils contains no CCSDS code at all. Its modules are audioManager, groundPassPlanner, groundTrack, mccTones, mccTrack, orbitalGeometry, passLut, sunGeometry, telemetryRingBuffer (a Float64Array channel buffer, not a packet buffer), toast, and webxrManager; grep for 'ccsds' in that directory returns no matches.",
+      "evidence": "absent",
+      "confidence": "absent"
+    },
+    {
+      "statement": "Scenario packs may declare an optional numeric 'apid' on telemetry_signatures entries; the loader's TELEMETRY_SIGNATURE_NUMERIC_KEYS includes 'apid' and rejects non-finite values. But no runtime consumer maps these signatures to the CCSDS inspector - telemetrySignatures is referenced only by loader.ts and its type declaration.",
+      "evidence": "src/web/src/types/satellite.ts:293",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The vault document 'CCSDS Telemetry Architecture.md' disagrees with the code and the code wins: it claims the platform 'generates and parses standard binary Space Packets' and that frames arrive 'via WebSocket transport', and its APID table lists 10/5/2 Hz decode rates and decoded quaternions/voltages. The code generates only (no parser), transports JSON, emits one random APID at 2.5 Hz with random payload bytes, and copies engineering values from simulator state rather than decoding them.",
+      "evidence": "OrbitDeckVault/40 Build/CCSDS Telemetry Architecture.md:13",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A CCSDS encode call shown in the Simulink viewer ('EncodeCCSDSTelemetryFrame(y, &y->downlink_packet)') is an illustrative code snippet inside a roadmap panel, not working code: the same modal explicitly says the MATLAB Production Server bridge is 'Roadmap (not built)' and that the in-browser physics engine is what actually runs.",
+      "evidence": "src/web/src/components/mathworks/SimulinkModelViewerModal.tsx:190",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The fleet view footer label 'CCSDS Standard Space-Ground Telemetry Transport Protocol' is marketing text beside the disclosure 'Static demo dataset - live fleet telemetry is on the roadmap'; no fleet telemetry transport exists.",
+      "evidence": "src/web/src/components/fleet/ConstellationFleetView.tsx:412",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The TelemetryDashboard event line 'CCSDS TM/TC SYNC OK - 100 Hz PHYSICS / 10 Hz TELEMETRY' is a hard-coded decorative log string, not evidence of a TC or sync service; no TC packet path exists in the source.",
+      "evidence": "src/web/src/components/console/TelemetryDashboard.tsx:112",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The AAR evaluator deliberately removed 'CCSDS S-Band downlink' claims because AARRecord carries no downlink record - an in-code acknowledgment that no CCSDS downlink telemetry record is captured anywhere in the app.",
+      "evidence": "src/web/src/components/aar/aarEvaluatorObservations.ts:67-73",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Test coverage of the CCSDS area is substantial at the unit/component level: CRC check-value and sequence-counter unit suites; four colocated modal suites (frame header/BCD/length decode, CRC-fail negative plus intact-CRC control, engineering-threshold parity, ADCS anomaly gate); and an e2e spec that opens the inspector and asserts VALID and (PASSED) badges. The suite was read, not executed, in this pass.",
+      "evidence": "src/web/tests/unit/ccsds.test.ts:5-8",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The modal carries explicit honesty labels a team can rely on when describing the feature: 'Synthetic TM Stream' badge, 'not decoded from payload bytes' subtitle, 'Synthetic frame rate: 560 bps', and 'Framing: CCSDS TM/SPP only'. The header text claims CCSDS 133.0-B-2 Space Packet Protocol framing, which the generated primary header does implement.",
+      "evidence": "src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx:281",
+      "confidence": "verified"
+    }
+  ],
+  "guidance": "An adoption author may safely claim that OrbitDeck ships a browser-based CCSDS Space Packet Protocol (133.0-B-2) frame demonstrator inside the web console: it builds synthetic 28-octet TM packets with a spec-shaped 6-octet primary header (version/type/secondary-header-flag/11-bit APID), 2-bit unsegmented sequence flags with a 14-bit per-APID monotonic sequence count, and a packet-data-length field of 19 (secondary header + user data minus one), followed by a custom 6-octet BCD wall-clock secondary header and a 2-octet CRC-16-CCITT (CCITT-FALSE, poly 0x1021, init 0xFFFF, check value 0x29B1) that is genuinely verified against the frame body, with a 2% CRC-octet corruption injection driving PASS/FAIL verdicts. Seven fixed APIDs (0x101-0x501) are supported and the frame bytes are decodable by tests. What must NOT be claimed: that OrbitDeck ingests, parses, decodes, or archives a real downlink. Frames are generated client-side at 2.5 packets/s; the engineering-values panel copies simulator state rather than decoding payload bytes; all transports are JSON; there is no CCSDS 131.0-B transfer-frame layer, no CADU/sync marker/randomization/FEC, no telecommand packets, no user-configurable APIDs, no export of the hex dump, and no downlink record. A team whose ground segment emits genuine TM transfer frames, or that wants to feed its own SPP byte stream in, would have to write the decoder themselves; the only directly reusable, unit-tested artifacts are crc16Ccitt and nextSequenceCount in src/web/src/components/ccsds/ccsdsFrameRules.ts.",
+  "gaps": [
+    "No CCSDS 131.0-B TM Transfer Frame support anywhere in src/ (web, server, shared, models/twin): no spacecraft ID, virtual channel, frame secondary header, OCF, FECF, randomization, Reed-Solomon/convolutional coding, CADU, or ASM sync marker. Confidence absent - grep for CADU/AOS/transfer frame/randomization/sync marker/FECF found no such code.",
+    "No binary ingest path: no parser or decoder function exists for externally supplied CCSDS bytes, and no REST/WebSocket route accepts binary frames. The inspector only generates frames in the browser.",
+    "src/web/src/utils - explicitly in this review's scope - contains zero CCSDS code; all CCSDS logic lives under src/web/src/components/ccsds/. Treat any claim of shared CCSDS utilities as unsupported.",
+    "No mechanism to configure or register custom APIDs, packet layouts, or downlink formats; the 7 APIDs are hard-coded in the modal.",
+    "No export/copy/download of the hex dump; the byte dump is display-only inside the modal.",
+    "The 2-octet CRC is appended by the app after the Space Packet (the length field excludes it); it is not a field defined by CCSDS 133.0-B-2 packets, and no transfer-frame FECF is implemented. The code comments acknowledge the CRC sits outside the Space Packet.",
+    "The BCD secondary-header time code does not match CCSDS 301.0-B conventions (no preamble field, no CCSDS epoch); whether the code's citation of 133.0-B-2 section 4.2.2 for the time format is correct could not be verified from the repo, and the same section is cited for sequence flags.",
+    "Behavior was established by reading source and colocated test files; the vitest/e2e suites were not executed in this pass. A cached result file shows the CCSDS suites previously passing, but that is not a live verification.",
+    "The vault document OrbitDeckVault/40 Build/CCSDS Telemetry Architecture.md overstates the implementation (claims parsing, binary WebSocket ingest, and per-APID decode rates); do not source adoption claims from it."
+  ]
+}

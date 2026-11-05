@@ -1,0 +1,102 @@
+# Field definitions for the OrbitDeck GIEC evidence audit
+# Companion to outline.yaml · generated 2026-10-16
+# Detail levels: 极简 (minimal) → 简要 (brief) → 详细 (detailed)
+
+field_categories:
+
+  - category: 基本信息 (basic_info)
+    description: Identity and provenance of the research item
+    fields:
+      - name: item_name
+        description: The research item name, matching outline.yaml
+        detail_level: 极简
+      - name: category
+        description: competitor | dataset | citation | market | submission
+        detail_level: 极简
+      - name: why_it_matters
+        description: One sentence: which repo claim or decision this item gates
+        detail_level: 简要
+      - name: repo_anchor
+        description: file:line or file path of the claim this item addresses
+        detail_level: 简要
+
+  - category: 调研结论 (findings)
+    description: What the fetched sources actually say
+    fields:
+      - name: verdict
+        description: CONFIRMED | REPORTED | UNVERIFIED  (house vocabulary)
+        detail_level: 极简
+      - name: claim_status
+        description: supported | partially_supported | refuted  (the ✅/🟡/❌ mapping)
+        detail_level: 极简
+      - name: quoted_evidence
+        description: The exact sentence or figure as it appears in the source
+        detail_level: 详细
+      - name: current_figure
+        description: The number as it stands today (price, count, download total, award size)
+        detail_level: 简要
+      - name: prior_repo_figure
+        description: What the repo currently claims, with its citation
+        detail_level: 简要
+      - name: delta
+        description: What changed since the repo's last check, or "no change"
+        detail_level: 简要
+      - name: diligence_safe_rewrite
+        description: A replacement sentence a reviewer cannot falsify (required for every 🟡/❌ row)
+        detail_level: 详细
+      - name: still_unsubstantiated
+        description: What could NOT be verified and must never be asserted as fact
+        detail_level: 详细
+
+  - category: 信息来源 (sources)
+    description: Provenance — mandatory for every row
+    fields:
+      - name: source_url
+        description: Fetched URL of the primary source
+        detail_level: 极简
+      - name: fetch_date
+        description: Date the source was fetched (ISO 8601)
+        detail_level: 极简
+      - name: secondary_confirmation
+        description: A second independent fetch, with URL and date, where one exists
+        detail_level: 简要
+      - name: source_type
+        description: product_page | award_notice | zenodo_record | doi_resolution | job_posting | news | regulation
+        detail_level: 极简
+
+  - category: 风险与影响 (risk)
+    description: Commercial and submission consequences
+    fields:
+      - name: commercial_use_blocker
+        description: Licence or legal risk that blocks commercial distribution (CC-BY-NC, AGPL, CC-BY-NC-SA), or null
+        detail_level: 简要
+      - name: submission_impact
+        description: What this does to the GIEC submission if left as-is vs corrected
+        detail_level: 简要
+      - name: urgency
+        description: blocker | pre_submission | post_submission
+        detail_level: 极简
+
+  - category: 其他信息 (other)
+    description: Additional context worth carrying into the report
+    fields:
+      - name: notes
+        description: Anything material not covered by the categories above
+        detail_level: 简要
+      - name: follow_up_needed
+        description: What a second research pass should answer
+        detail_level: 简要
+
+uncertain:
+  - verdict
+  - current_figure
+  - source_url
+  - fetch_date
+  - still_unsubstantiated
+
+# Rules
+# 1. A row without a fetched URL and fetch date is not a row.
+# 2. quoted_evidence must be the source's own words, not a paraphrase.
+# 3. prior_repo_figure must cite the file it comes from.
+# 4. still_unsubstantiated is never left empty on purpose — if nothing is
+#    unsubstantiated, say so explicitly and show the fetches that proved it.

@@ -64,6 +64,11 @@
  * so run it from either package):
  *   cd src/server ; npx tsx ../scenarios/validate_archival_packs.ts
  * Exit code 0 = all packs valid; 1 = at least one pack is invalid.
+ *
+ * NOTE: run via `npx tsx` (or vite-node) — the `.js` extensions on the
+ * `../shared/*` imports below are intentional: tsx resolves them to the
+ * sibling `.ts` files, while plain `node` fails with ERR_MODULE_NOT_FOUND
+ * (node cannot load `.ts`). Do not strip the extensions.
  */
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';

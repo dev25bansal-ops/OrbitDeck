@@ -1,0 +1,31 @@
+{
+  "item_name": "GMV (Spanish MCC vendor) training products",
+  "category": "competitor",
+  "why_it_matters": "The competitor matrix lists GMV/CGI as a MEDIUM-threat adjacent player. The matrix entry is thin and does not distinguish GMV's products from each other. Two GMV products are commonly cited in this space — SimCraft and orbitSIM — and they serve different functions: one validates MCC software, the other trains operators. Only one of them is a genuine training competitor.",
+  "repo_anchor": "Competitive matrix row 'GMV/CGI (MED)'",
+  "verdict": "CONFIRMED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "GMV SimCraft (gmvsatcom.com, fetched 2026-10-16): 'MCC simulation tool for validation of satellite control centres', listed under mission-analysis and ground-segment products; described as a validation and test tool used during MCC software qualification, not as an operator-training product. GMV orbitSIM (orbitsim.com domain now a parked GoDaddy 'for sale' page, fetched 2026-10-16): the AIAA paper 'orbitSIM: A Satellite Simulation Environment' and an Unreal Engine community post describe it as a 3D visualization and training tool for spacecraft operators; the vendor domain has lapsed, and no active product page could be found. GMV continues to market its ground-segment and mission-analysis portfolio through gmvsatcom.com.",
+  "current_figure": {
+    "simcraft_role": "MCC software validation / qualification tool — not operator training",
+    "orbitsim_role": "3D visualization and operator training tool (AIAA paper; Unreal Engine community) — the closest GMV product to OrbitDeck's category",
+    "orbitsim_availability": "Domain parked/for sale; no active product page found 2026-10-16",
+    "threat_rating": "MEDIUM retained — orbitSIM is the training-category product, but its commercial availability is unclear and its domain has lapsed"
+  },
+  "prior_repo_figure": "Matrix row 'GMV/CGI (MED)' with no product-level distinction between SimCraft (validation) and orbitSIM (training).",
+  "delta": "The matrix conflates two different products. SimCraft is MCC validation software — it competes with the parts of OrbitDeck's stack that verify ground-segment behaviour, not with the FDIR rehearsal product. orbitSIM is the genuine training-category competitor, and it appears to be dormant or divested. The threat is lower than a single undifferentiated 'GMV (MED)' row implies, but the reason must be stated (product confusion + dormancy), not left implicit.",
+  "diligence_safe_rewrite": "GMV's SimCraft is a mission-control-centre validation tool, not an operator-training product. GMV's orbitSIM was a 3D visualization and training environment for spacecraft operators; its vendor domain has lapsed and no active commercial offering could be verified as of October 2026. GMV remains a large adjacent ground-segment vendor but is not currently a visible competitor in browser-based FDIR rehearsal.",
+  "still_unsubstantiated": [
+    "Whether orbitSIM was divested, retired, or folded into another GMV product line — the parked domain does not distinguish these",
+    "Whether SimCraft is being marketed with a training module — no evidence either way"
+  ],
+  "source_url": "https://www.gmvsatcom.com/",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "AIAA paper reference and Unreal Engine community post for orbitSIM (both fetched 2026-10-16); GoDaddy parking page confirms the domain lapsed",
+  "source_type": "vendor_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "Low — the MEDIUM rating is defensible either way. The value is precision: the matrix row should name orbitSIM, not 'GMV', and note the dormancy.",
+  "urgency": "low",
+  "notes": "When the matrix is rewritten before GIEC, the row should read 'GMV — orbitSIM (training, dormant)' rather than 'GMV/CGI'. This also protects against a reviewer asking 'which GMV product is this?' and the team being unable to answer.",
+  "follow_up_needed": "Optional: a LinkedIn/AIAA search for 'orbitSIM GMV' to determine disposition; not blocking."
+}

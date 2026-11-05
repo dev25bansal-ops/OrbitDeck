@@ -48,8 +48,8 @@
  * same rule the rest of this file already follows for its chrome (K4-11, K4-45:
  * admit ignorance rather than show a definite state).
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert, X } from 'lucide-react';
 import {
   configureRoomRole,
   createRoom,
@@ -95,9 +95,11 @@ const UNMOUNT_NOTICES: Record<SeatMode, string> = {
 };
 
 // W59: onClose stays in the props contract — modalRegistry wires it to the shared
-// Modal's `close` and every test renders it — but the shared Modal chrome owns
-// dismissal for this modal, so the body never invokes it directly.
-export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onClose: _onClose }) => {
+// Modal's `close`. The shared Modal chrome owns Escape; the body now also renders
+// its own named close control (bare-overlay audit: the prop was renamed `_onClose`
+// and never invoked, so the dialog had no clickable dismissal of its own).
+export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onClose }) => {
+  const headingId = useId();
   const [role, setRole] = useState<Role>('trainee');
   const [secret, setSecret] = useState('');
   const [roomId, setRoomId] = useState('room-demo-1');
@@ -339,14 +341,11 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   const injectRemote = (faultType: string, intensity = 1.0) => {
     // W68: backstop for the role gate — even if a click reached this handler for
     // a non-instructor seat (a stale event, a keyboard path), the server answers
-    // INSTRUCTOR_REQUIRED, so nothing is emitted.
+    // INSTRUCTOR_REQUIRED, so nothing is emitted. canInject === (role ===
+    // 'instructor'), so after the early return only the instructor arm remains.
     if (!canInject) return;
-    if (role === 'instructor') {
-      if (sendToGateway(`Inject ${faultType}`, () => sendInjectAnomaly(roomId, faultType, intensity))) {
-        showToast(`Uplinked inject ${faultType} (RBAC path).`, 'info');
-      }
-    } else if (sendToGateway(`Inject ${faultType}`, () => sendHostCommand({ kind: 'inject', faultType, intensity }))) {
-      showToast(`Proposed inject ${faultType} to the host seat.`, 'info');
+    if (sendToGateway(`Inject ${faultType}`, () => sendInjectAnomaly(roomId, faultType, intensity))) {
+      showToast(`Uplinked inject ${faultType} (RBAC path).`, 'info');
     }
   };
 
@@ -354,7 +353,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     // W68: clear-all-faults is instructor-only (authorizeCommandAction) — same
     // backstop as injectRemote.
     if (!canInject) return;
-    const emit = () => (role === 'instructor' ? sendClearFaults(roomId) : sendHostCommand({ kind: 'clear' }));
+    const emit = () => sendClearFaults(roomId);
     sendToGateway('Clear-all-faults', emit);
   };
 
@@ -376,7 +375,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-slate-50 text-slate-700 border border-slate-300 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
         <div className="p-6 space-y-4">
       {/* status row */}
@@ -387,7 +386,15 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
             {connected ? `GATEWAY LINKED · SEAT: ${role.toUpperCase()}` : 'NOT CONNECTED'}
           </span>
         </div>
-        <span className="text-[10px] text-slate-400 font-mono">room: {roomId}</span>
+        <span id={headingId} className="text-[10px] text-slate-400 font-mono">room: {roomId}</span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close multiplayer training room"
+          className="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       {/* W59: one banner, two sources. `lastError` is this seat's own click failing

@@ -1,0 +1,30 @@
+{
+  "item_name": "NITE-STAR task-order activity (negative finding)",
+  "category": "market",
+  "why_it_matters": "Batch 2 confirmed the NITE-STAR award itself and flagged 'whether task orders have been placed since July 2026' as the open question. If task orders naming operator consoles or mission-control training had been placed, that would be direct evidence of demand in OrbitDeck's category. A negative finding is still useful — it bounds the claim that can be made.",
+  "repo_anchor": "NITE-STAR_contract.json follow_up_needed",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "Searches for NITE-STAR task orders (multiple queries, 2026-10-16) returned no task-order awards. The only additional source found is a Chinese-language industry briefing dated 2026-08-27 (mp.weixin.qq.com): '7月30日,太空系统司令部授予15家公司"国家空间测试与训练综合体创新技术与工程——空间测试与训练场能力开发"(NITE-STAR,简称"夜星")项目合同。该合同为期6年、总金额高达9.81亿美元,旨在建立一个实景训练场,让太空军士兵在战争成…' — which independently corroborates the award (Space Systems Command, 15 companies, six years, $981 million, realistic training ground for wartime scenarios) but reports no task orders either. SAM.gov task-order records were not directly searchable without an applicant account.",
+  "current_figure": {
+    "task_orders_found": 0,
+    "award_status": "IDIQ ceiling in place; no individual task orders surfaced as of 2026-10-16",
+    "secondary_confirmation": "Chinese-language briefing (2026-08-27) independently confirms award terms"
+  },
+  "prior_repo_figure": "'Check SAM.gov or SSC for any NITE-STAR task-order awards that mention operator consoles or mission-control training.'",
+  "delta": "No task orders have surfaced publicly in the three months since the award. That is consistent with normal IDIQ pacing (ceiling first, orders follow), so it is not evidence against the programme — just absence of the specific evidence that would have strengthened the category claim. The independent Chinese-language corroboration of the award terms is a small positive: it shows the award was reported accurately and widely.",
+  "diligence_safe_rewrite": "As of October 2026 the NITE-STAR IDIQ remains a ceiling award with no publicly reported task orders. Its value as a market signal is therefore the award decision itself — a $981M commitment to space training infrastructure — not demonstrated spend.",
+  "still_unsubstantiated": [
+    "Task-order activity behind SAM.gov's searchable surface (an applicant-side query would settle this; a public search does not)",
+    "Whether any of the 15 primes are building operator-console FDIR training"
+  ],
+  "source_url": "https://mp.weixin.qq.com/s?__biz=MzI2NTMyMDAxOQ==&mid=2247548938&idx=1&sn=65e69e4801c5212825bbf589d939e9e2",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "SSC press release 4561435 (primary, batch 2) plus the Chinese-language briefing (this batch)",
+  "source_type": "search_negative",
+  "commercial_use_blocker": null,
+  "submission_impact": "Low. Prevents overstating the NITE-STAR signal; the corrected framing (ceiling award, no orders yet) is already captured in NITE-STAR_contract.json.",
+  "urgency": "low",
+  "notes": "Closed as a negative. Re-check in ~6 months if the NITE-STAR signal is being used in a later submission round.",
+  "follow_up_needed": "Optional re-check at the next submission cycle."
+}

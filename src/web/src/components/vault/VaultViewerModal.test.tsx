@@ -115,9 +115,18 @@ describe('W59 (A11Y-5) · the open document is announced and the close control i
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('hands ZERO dialog roles to the shared Modal host (D-43 layering contract)', () => {
+  it('owns its dialog semantics for standalone renders (registry host still owns the Modal role)', () => {
+    // D-43 still holds in production: ModalSlot wraps this body in the shared
+    // <Modal> primitive, which owns the trap/restore. But standalone renders
+    // (tests, deep links) must still expose a named dialog, so the overlay
+    // root declares role/aria-modal/aria-labelledby itself. Two dialogs only
+    // if the host ALSO wraps it — which the registry no longer does twice
+    // (see d43ModalChromeContract for the host-owned invariant).
     const { container } = render(<VaultViewerModal onClose={() => undefined} />);
-    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+    expect(dialog?.getAttribute('aria-labelledby')).toBeTruthy();
     expect(container.querySelector('.fixed.inset-0.z-50')).not.toBeNull();
   });
 });
@@ -269,11 +278,12 @@ describe('M-11 · the curated cards must agree with the shipped ?raw sources', (
     render(<VaultViewerModal onClose={() => undefined} />);
     const card = cardText();
     expect(card.length, 'card scan broken: empty card text').toBeGreaterThan(200);
-    // Corrected Claims v2.md §Claim 2 and the Round-2 corrections table both give
-    // the fetched NTRS order: Bruno, Welz, Sherif & Barnes. The pre-reconciliation
-    // order is the one the source explicitly supersedes.
-    expect(card).toContain('Sherif & Barnes');
-    expect(card).not.toContain('Barnes & Sherif');
+    // Canonical: NTRS API fetch for 19940007062 (2026-10-16, GIEC audit Bruno_et_al_citation.json)
+    // gives author sequence Bruno → Welz → Barnes → Sherif. The pre-reconciliation
+    // "Sherif & Barnes" order (from the Doc Accuracy Register, itself wrong per that audit)
+    // is the superseded form.
+    expect(card).toContain('Barnes & Sherif');
+    expect(card).not.toContain('Sherif & Barnes');
   });
 
   it('does not present the end-of-life and lost-contact satellites as flying', () => {
@@ -338,16 +348,17 @@ describe('M-11 · the curated cards must agree with the shipped ?raw sources', (
     expect(card).not.toContain('CSO');
   });
 
-  it('OPSSAT-AD carries the reconciled download count (11,131), not the superseded ~11,000', () => {
+  it('OPSSAT-AD carries the reconciled download count (12,314), not the superseded 11,131 or ~11,000', () => {
     render(<VaultViewerModal onClose={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: /OPSSAT-AD & Telemetry Data/ }));
     const card = cardText();
     expect(card.length, 'card scan broken: empty card text').toBeGreaterThan(200);
-    // Data Assets.md reconciliation row: claim "~11,000 downloads" → reality 11,131
-    // (Zenodo record fetch 2026-08-26) with the explicit instruction "use 11,131 as
-    // the current figure." The raw source below the card still QUOTES "~11,000" inside
-    // that table, which is why this scan is card-scoped.
-    expect(card).toContain('11,131 downloads');
+    // Canonical: Zenodo API record 15108715 fetch 2026-10-16 (GIEC audit OPSSAT-AD_canonical_record.json)
+    // stats.downloads = 12,314. The 11,131 figure (fetch 2026-08-26) and the earlier ~11,000 are
+    // superseded snapshots — the raw source below the card still QUOTES them inside its
+    // reconciliation table, which is why this scan is card-scoped.
+    expect(card).toContain('12,314 downloads');
     expect(card).not.toMatch(/~?11,000 downloads/i);
+    expect(card).not.toContain('11,131 downloads');
   });
 });

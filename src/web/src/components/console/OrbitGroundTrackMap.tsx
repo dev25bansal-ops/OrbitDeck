@@ -40,6 +40,26 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   const satX = projectLongitudeX(state.longitudeDeg);
   const satY = Number.isFinite(state.latitudeDeg) ? ((90 - state.latitudeDeg) / 180) * 60 : 30;
 
+  // Audit Med-5: dynamic accessible label for the live ground-track SVG.
+  // The old static "2D orbital ground track and ground station pass map"
+  // never reflected the live satellite position, so a screen-reader user
+  // got no orientation change as the twin moved. Build the label from the
+  // same telemetry the badge renders, with NO DATA fallbacks matching it.
+  const fmtLatLon = (): string => {
+    const lat = Number.isFinite(state.latitudeDeg) ? state.latitudeDeg : null;
+    const lon = Number.isFinite(state.longitudeDeg) ? state.longitudeDeg : null;
+    if (lat === null || lon === null) return 'no position data';
+    const wrapped = (((lon + 180) % 360) + 360) % 360 - 180;
+    const latStr = lat >= 0 ? `${lat.toFixed(2)}°N` : `${Math.abs(lat).toFixed(2)}°S`;
+    const lonStr = wrapped >= 0 ? `${wrapped.toFixed(2)}°E` : `${Math.abs(wrapped).toFixed(2)}°W`;
+    return `satellite at ${latStr} latitude and ${lonStr} longitude`;
+  };
+  const inEclipseText = state.inEclipse ? ', in eclipse' : '';
+  const activeGsText = state.activeGroundStation
+    ? `, in pass over ${state.activeGroundStation.name}`
+    : '';
+  const groundTrackAriaLabel = `2D orbital ground track and ground station pass map — ${fmtLatLon()}${activeGsText}${inEclipseText}, altitude ${Number.isFinite(state.altitudeKm) ? `${state.altitudeKm.toFixed(1)} km` : 'no data'}, velocity ${Number.isFinite(state.velocityKmS) ? `${state.velocityKmS.toFixed(2)} km/s` : 'no data'}`;
+
   // D-42: latest authoritative mission epoch from the twin's snapshot stream.
   // It exists to key the memo below — the memo itself reads the module `_twinRef`
   // registered by the effect — so the twin-anchored polyline replaces the
@@ -118,7 +138,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
         <svg
           viewBox="0 0 100 60"
           role="img"
-          aria-label="2D orbital ground track and ground station pass map"
+          aria-label={groundTrackAriaLabel}
           className="w-full h-full border border-mcc-line rounded-lg bg-mcc-void shadow-inner"
         >
           {/* Latitude & Longitude Grid Lines */}
@@ -287,28 +307,38 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
       </div>
 
       {/* Ground Station Network Table Footer */}
-      <div className="bg-mcc-panel2 p-2.5 border-t border-mcc-line grid grid-cols-5 gap-2 text-[10px]">
-        {(state.groundStations ?? []).map(gs => (
-          <div
-            key={gs.id}
-            className={`p-2 rounded-lg border shadow-sm ${
-              gs.isInPass
-                ? 'bg-mcc-info/15 border-mcc-info/50 text-cyan-300 font-bold'
-                : 'bg-mcc-panel border-mcc-line text-mcc-text'
-            }`}
-          >
-            <div className="truncate font-bold">{gs.name.split(' ')[0]}</div>
-            <div className="text-[9px] text-mcc-dim truncate">{gs.country} ({gs.frequencyBand})</div>
-            <div className="text-[9px] mt-0.5">
-              {gs.isInPass ? (
-                <span className="text-mcc-nominal font-bold animate-pulse">IN PASS (AOS)</span>
-              ) : (
-                <span className="text-mcc-dim">Pass in ~{Math.floor(gs.nextPassInSeconds / 60)}m</span>
-              )}
+      {(state.groundStations ?? []).length === 0 ? (
+        <div
+          role="status"
+          className="bg-mcc-panel2 p-3 border-t border-mcc-line text-[10px] leading-relaxed text-mcc-dim"
+        >
+          NO GROUND STATIONS IN THIS STATE — the map shows the ground track with no station
+          markers. Pass predictions and network status are unavailable.
+        </div>
+      ) : (
+        <div className="bg-mcc-panel2 p-2.5 border-t border-mcc-line grid grid-cols-5 gap-2 text-[10px]">
+          {(state.groundStations ?? []).map(gs => (
+            <div
+              key={gs.id}
+              className={`p-2 rounded-lg border shadow-sm ${
+                gs.isInPass
+                  ? 'bg-mcc-info/15 border-mcc-info/50 text-cyan-300 font-bold'
+                  : 'bg-mcc-panel border-mcc-line text-mcc-text'
+              }`}
+            >
+              <div className="truncate font-bold">{gs.name.split(' ')[0]}</div>
+              <div className="text-[9px] text-mcc-dim truncate">{gs.country} ({gs.frequencyBand})</div>
+              <div className="text-[9px] mt-0.5">
+                {gs.isInPass ? (
+                  <span className="text-mcc-nominal font-bold animate-pulse">IN PASS (AOS)</span>
+                ) : (
+                  <span className="text-mcc-dim">Pass in ~{Math.floor(gs.nextPassInSeconds / 60)}m</span>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

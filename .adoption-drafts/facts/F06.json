@@ -1,0 +1,142 @@
+{
+  "id": "F06",
+  "title": "Deployment topology, ports, env vars, TLS, and persistence split",
+  "facts": [
+    {
+      "statement": "The shipped deployment is a two-service docker-compose stack: a `server` service (Node/Express/Socket.IO from Dockerfile target `server`) and a `web` service (nginx from Dockerfile target `web`), plus an optional `redis` service behind the `full` profile. There is no Kubernetes/Helm manifest in the repo; docker-compose.yml is the only orchestration file.",
+      "evidence": "docker-compose.yml:41-121",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Only the web (nginx) service publishes host ports: 8080:80 and 8443:443. The Node server's 4000:4000 mapping is deliberately commented out; port 4000 is reachable only over the compose network and only through nginx. The redis service publishes no ports either.",
+      "evidence": "docker-compose.yml:48-54,99-106,117-121",
+      "confidence": "verified"
+    },
+    {
+      "statement": "nginx listens on both 80 and 443 (443 with `ssl`, `http2 on`, TLSv1.2/1.3) and serves the built Vite SPA from /usr/share/nginx/html. It reverse-proxies exactly four upstream surfaces: /api/, the exact route /.well-known/jwks.json, the exact route /metrics, and /socket.io/ (with WebSocket upgrade via a $connection_upgrade map).",
+      "evidence": "deploy/nginx.conf:22-25,39-42,80-81,165-232",
+      "confidence": "verified"
+    },
+    {
+      "statement": "TLS is provisioned by baking a self-signed certificate into the web image at build time (openssl, CN=orbitdeck.local, SAN DNS:localhost,DNS:orbitdeck.local,IP:127.0.0.1, 3650 days) at /etc/nginx/certs/fullchain.pem and privkey.pem. For a real chain, an operator mounts their own certs at /etc/nginx/certs; that volume mount exists only as a commented-out example in compose. nginx will not start without a cert at that path.",
+      "evidence": "Dockerfile:113-125; docker-compose.yml:100-106; deploy/nginx.conf:52-53",
+      "confidence": "verified"
+    },
+    {
+      "statement": "GET /metrics is proxied by nginx but allowlisted to 127.0.0.1, 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 with `deny all` for everything else — so a public browser gets 403 while a host-side or compose-network scraper works.",
+      "evidence": "deploy/nginx.conf:190-213",
+      "confidence": "verified"
+    },
+    {
+      "statement": "TOKEN_REGISTRATION_SECRET is the only compose-mandatory environment variable: `${TOKEN_REGISTRATION_SECRET:?...}` makes `docker compose up` fail fast when it is unset.",
+      "evidence": "docker-compose.yml:70",
+      "confidence": "verified"
+    },
+    {
+      "statement": "JWT_SECRET is optional at the compose level (`${JWT_SECRET:-}`) because RS256 keypairs are an alternative. The server itself is fail-closed: in NODE_ENV=production it calls process.exit(1) at boot when neither JWT_SECRET nor JWT_PRIVATE_KEY is set, and again if the known insecure HS256 fallback string is somehow in effect.",
+      "evidence": "docker-compose.yml:65; src/server/src/auth.ts:122-134",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The compose header documents `JWT_PRIVATE_KEY=\"$(cat jwt_private.pem)\" JWT_PUBLIC_KEY=... docker compose up`, but the JWT_PRIVATE_KEY/JWT_PUBLIC_KEY pass-through lines in the server `environment:` block are COMMENTED OUT, so as committed those PEM values never enter the container and a production compose boot would abort at the auth.ts fail-closed check. This is a code-vs-comment conflict inside docker-compose.yml itself.",
+      "evidence": "docker-compose.yml:31-33,66-67",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Optional server env vars and their effective defaults: PORT=4000, ALLOWED_ORIGINS (compose sets http://localhost:8080; code default is http://localhost:5173,http://localhost:3000), ALLOW_GUEST=false, REDIS_URL empty (=> in-memory sessions), ORBITDECK_DATA_DIR=/data in compose (code default <repo-root>/data), ORBITDECK_BEHIND_PROXY=true in compose, TRUST_PROXY_HOPS=1, LOG_LEVEL=info, JWT_ISSUER=orbitdeck-server, JWT_AUDIENCE=orbitdeck-client, PG_URL empty, DISABLE_STREAMS unset, ORBITDECK_REPO_ROOT auto-detected, N2YO_API_KEY unset (N2YO poller disabled), BILLING_WEBHOOK_SECRET empty.",
+      "evidence": "docker-compose.yml:56-88; src/server/src/server.ts:157,169,4244,713,4226; src/server/src/auth.ts:139-140; src/server/src/logger.ts:19; src/server/src/persistence.ts:64-91; src/server/src/streams/liveStreams.ts:442,474",
+      "confidence": "verified"
+    },
+    {
+      "statement": "ALLOW_GUEST=true throws at module load in production (SEC-06), and ALLOWED_ORIGINS=* causes process.exit(1) in production. So a production deployment must set an explicit origin list and leave guests disabled.",
+      "evidence": "src/server/src/server.ts:116-118,1248-1251",
+      "confidence": "verified"
+    },
+    {
+      "statement": "BILLING_WEBHOOK_SECRET is read but not set anywhere in compose or .env.example; when empty the billing webhook route refuses with HTTP 503 'Billing is not configured on this deployment' rather than accepting unsigned events.",
+      "evidence": "src/server/src/server.ts:4223-4226; src/server/src/routes/commercial.ts:499-502",
+      "confidence": "verified"
+    },
+    {
+      "statement": "TWIN_RUNTIME is documented but dead: no code reads it (confirmed by grepping process.env in src/server; the .env.example and installation.md both disclose it as not read by any code).",
+      "evidence": "docs/installation.md:45; src/server/.env.example:32-36",
+      "confidence": "verified"
+    },
+    {
+      "statement": "PERSISTED state: a named Docker volume `orbitdeck-data` is mounted at /data and ORBITDECK_DATA_DIR=/data points the app at it. It holds aar.jsonl, scenario-packs/ (YAML + .owner sidecars), federated-global.json, credentials.json, commercial/accounts.json, and session-checkpoint.json.",
+      "evidence": "docker-compose.yml:88-90,123-128; src/server/src/persistence.ts:5-8,302-303,599-600,663-664,729-730; src/server/src/commercial/accounts.ts:29",
+      "confidence": "verified"
+    },
+    {
+      "statement": "IN-MEMORY state: live room sessions are a plain Map when REDIS_URL is unset (InMemorySessionStore); a restart loses all rooms except what the graceful-shutdown session checkpoint restores. At boot, session-checkpoint.json is loaded and sessions are re-inserted through activeSessions.set() before server.listen binds.",
+      "evidence": "src/server/src/server.ts:584-592,1017,4356-4386,4400-4410,4427-4441",
+      "confidence": "verified"
+    },
+    {
+      "statement": "When REDIS_URL is set, sessions move to RedisSessionStore: full-snapshot keys orbitdeck:session:<id> with 24h TTL, an append-only WAL under orbitdeck:wal:<id> (LTRIM-bounded), and a 15-second local read-through TTL. A Socket.IO Redis adapter is enabled and multi-instance mode explicitly requires sticky sessions at the load balancer.",
+      "evidence": "src/server/src/server.ts:730-738,858,889-920,1254-1279",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The compose redis service is EPHEMERAL by design: `redis-server --save \"\" --appendonly no`, so its restart wipes sessions even with the `full` profile.",
+      "evidence": "docker-compose.yml:117-121",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Postgres (PG_URL) is write-through only: each session write does one `INSERT INTO sessions (room_id, payload) ... ON CONFLICT DO UPDATE`, and the read path (hydrate) reads Redis only. There is no CREATE TABLE for `sessions` anywhere in the repo, so an operator enabling PG_URL must provision the table themselves.",
+      "evidence": "src/server/src/server.ts:859-866,808-843",
+      "confidence": "verified"
+    },
+    {
+      "statement": "/api/health is liveness-only: it always answers 200 with status OPERATIONAL once the listener is up (fields activeSessionCount, uptime, redis) and has no 503 path. The Docker HEALTHCHECK polls it with --interval=30s --start-period=15s --retries=5. There is no healthcheck on the web or redis services; web uses depends_on: condition: service_healthy.",
+      "evidence": "src/server/src/server.ts:1574-1585; Dockerfile:102-106; docker-compose.yml:107-111",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Datasets (datasets/) and trained models are NOT in any image (also excluded by .dockerignore). /api/streams/live and /api/streams/tles answer 503 while their caches are cold or datasets are absent; telemetry stream caches live only in process memory and are re-polled on every boot.",
+      "evidence": "Dockerfile:28-32; .dockerignore:25-26; src/server/src/server.ts:1594-1610",
+      "confidence": "verified"
+    },
+    {
+      "statement": "docs/installation.md:151-155 states 'no volumes are mounted, so nothing persists' — this is contradicted by docker-compose.yml, which mounts the orbitdeck-data named volume at /data. The compose file (and the server code that writes there) wins; the doc line is stale.",
+      "evidence": "docs/installation.md:151-155; docker-compose.yml:89-90,123-128",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Inbound firewall for an IT department: publish only 8080/tcp (HTTP) and 8443/tcp (HTTPS) on the Docker host. Port 4000 must NOT be opened; it is compose-internal and nginx is the only intended path to it. The nginx comment advises dropping the :80 mapping (or 301-ing it) for any shared-network deployment.",
+      "evidence": "docker-compose.yml:48-54,99-106; deploy/nginx.conf:33-38",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Outbound egress required from the server container: services.swpc.noaa.gov (Kp, X-ray, solar wind, F10.7), celestrak.org (TLE polls), db.satnogs.org (TLE), api.wheretheiss.at (ISS position), and api.n2yo.com only when N2YO_API_KEY is set. The browser also calls services.swpc.noaa.gov and api.wheretheiss.at directly, and the server CSP connectSrc allows exactly those two plus 'self', ws:, wss:.",
+      "evidence": "src/server/src/streams/liveStreams.ts:31-39,117-122,442-450; src/web/src/services/liveTelemetryService.ts:319,346,387; src/server/src/server.ts:189",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The server container runs as the non-root `node` user. Body caps: express.json 16kb globally and 96kb scoped to /api/scenarios/packs; nginx client_max_body_size 128k sits above both so the API keeps producing its own typed 413s.",
+      "evidence": "Dockerfile:100; src/server/src/server.ts:236-237; deploy/nginx.conf:47-50",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The web image ships security headers on every listener: HSTS (max-age=31536000; includeSubDomains), nosniff, X-Frame-Options DENY, Referrer-Policy strict-origin-when-cross-origin, COOP same-origin, Permissions-Policy geolocation/camera off and microphone self, server_tokens off. CSP is deliberately absent at the nginx layer; the Node server sets its own CSP via helmet.",
+      "evidence": "deploy/nginx.conf:44-46,60-78; src/server/src/server.ts:180-196",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Shutdown persistence: SIGTERM/SIGINT trigger a graceful close that AWAITS the session-checkpoint write before process.exit(0), with an 8-second watchdog as a safety net. A hard kill (docker compose kill / SIGKILL) therefore skips the checkpoint and loses in-memory rooms.",
+      "evidence": "src/server/src/server.ts:4454-4489,4413-4441",
+      "confidence": "verified"
+    }
+  ],
+  "gaps": [
+    "The compose header's documented RS256 workflow (JWT_PRIVATE_KEY/JWT_PUBLIC_KEY on the docker compose command line) cannot work as committed because the corresponding environment pass-through lines are commented out (docker-compose.yml:66-67); an adopter must uncomment them or use a compose override.",
+    "No PostgreSQL schema/migration for the `sessions` table exists in the repo; PG_URL requires the operator to create the table and there is no read-back path from Postgres (only Redis is read).",
+    "No healthcheck is defined for the web (nginx) service in compose, so `depends_on: service_healthy` only gates web on the server; nothing gates on nginx being able to serve.",
+    "docs/installation.md:151-155 is stale about volumes ('no volumes are mounted'), directly contradicting docker-compose.yml:89-90.",
+    "No Kubernetes/Helm/Terraform manifests exist; any enterprise orchestration must be authored by the adopter.",
+    "There is no `.env` file mounted into the compose stack (no env_file key); every variable must come from the shell environment or a compose-adjacent .env used only for substitution.",
+    "N2YO_API_KEY, LOG_LEVEL, TRUST_PROXY_HOPS, DISABLE_STREAMS, PG_URL, BILLING_WEBHOOK_SECRET and ORBITDECK_REPO_ROOT are read by the server but not declared in docker-compose.yml's environment block, so they cannot be set for the container without editing compose or an override.",
+    "docs/installation.md:154-155 describes the healthcheck start period as generous, while the Dockerfile sets start-period=15s (Dockerfile:105)."
+  ],
+  "guidance": "An adoption author may safely describe OrbitDeck's shipped topology as a two-container compose stack in which nginx (the only published service, 8080/tcp and 8443/tcp on the host) serves the SPA and proxies /api/, /socket.io/, /.well-known/jwks.json and the loopback/RFC1918-restricted /metrics to a non-published Node gateway on port 4000 running as the non-root node user; TLS is a build-time self-signed cert replaced by mounting a real chain at /etc/nginx/certs. Only TOKEN_REGISTRATION_SECRET is compose-mandatory, while the server fail-closes in production unless JWT_SECRET or an RS256 keypair is supplied — and the committed compose does not actually pass an RS256 PEM pair through, so that path needs an override. State splits cleanly: room sessions are process memory by default, Redis-backed and explicitly ephemeral under the full profile, while AARs, scenario packs, federated weights, operator credentials, commercial accounts and the shutdown session checkpoint persist on the orbitdeck-data volume at /data; datasets and telemetry caches are ephemeral and re-fetched. For IT, open inbound 8080 and 8443 only, and allow server egress to services.swpc.noaa.gov, celestrak.org, db.satnogs.org and api.wheretheiss.at (plus api.n2yo.com only if N2YO_API_KEY is configured), with browsers also needing the two NOAA/wheretheiss hosts per the server CSP. Do not repeat the installation guide's stale 'no volumes are mounted' claim."
+}

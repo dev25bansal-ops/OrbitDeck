@@ -35,7 +35,6 @@ export type SubsystemHealthBand = 'nominal' | 'degraded' | 'faulted';
  */
 export function getSubsystemHealth(subsystem: SubsystemType, state: SatelliteState): SubsystemHealthBand {
   if (!state) return 'faulted';
-
   const isBad = (s?: ComponentStatus) => s === 'critical' || s === 'emergency' || s === 'offline';
   const isWarn = (s?: ComponentStatus) => s === 'warning' || s === 'recovering';
   /**
@@ -53,6 +52,7 @@ export function getSubsystemHealth(subsystem: SubsystemType, state: SatelliteSta
   switch (subsystem) {
     case 'adcs': {
       const wheels = state.reactionWheels ?? [];
+      if (wheels.length === 0) return 'degraded';
       const active = wheels.filter(w => w.isActive);
       const pool = active.length ? active : wheels;
       if (pool.some(w => isBad(w.status))) return 'faulted';
@@ -63,13 +63,16 @@ export function getSubsystemHealth(subsystem: SubsystemType, state: SatelliteSta
       return 'nominal';
     }
     case 'eps': {
-      if (isBad(state.battery?.status)) return 'faulted';
-      const cells = state.battery?.cells ?? [];
-      if (isWarn(state.battery?.status) || cells.some(c => isWarn(c.status) || isBad(c.status))) return 'degraded';
+      if (!state.battery) return 'degraded';
+      if (isBad(state.battery.status)) return 'faulted';
+      const cells = state.battery.cells ?? [];
+      if (cells.length === 0) return 'degraded';
+      if (isWarn(state.battery.status) || cells.some(c => isWarn(c.status) || isBad(c.status))) return 'degraded';
       return 'nominal';
     }
     case 'thermal': {
       const nodes = state.thermalNodes ?? [];
+      if (nodes.length === 0) return 'degraded';
       if (nodes.some(n => isBad(n.status) || (typeof n.temperatureC === 'number' && typeof n.maxTempLimitC === 'number' && n.temperatureC > n.maxTempLimitC) || (typeof n.temperatureC === 'number' && typeof n.minTempLimitC === 'number' && n.temperatureC < n.minTempLimitC))) return 'faulted';
       // A non-finite temperature reading can't be certified in-limits (NaN > limit and
       // NaN < limit are both false), so it degrades rather than nominating.
@@ -77,10 +80,10 @@ export function getSubsystemHealth(subsystem: SubsystemType, state: SatelliteSta
       return 'nominal';
     }
     case 'comms': {
-      if (isBad(state.battery?.status) && !state.rf?.carrierLock) return 'faulted';
-      // A non-finite SNR (a channel with no usable reading) can't be certified above the
-      // 3 dB margin, so it degrades — `NaN < 3` is false and would otherwise pass it.
-      if (!state.rf?.carrierLock || isUnreadable(state.rf?.snrDb) || (typeof state.rf?.snrDb === 'number' && state.rf.snrDb < 3)) return 'degraded';
+      // Comms health is an RF-link property; judge it from RF status, not battery status.
+      if (!state.rf) return 'degraded';
+      if (!state.rf.carrierLock) return 'faulted';
+      if (isUnreadable(state.rf.snrDb) || (typeof state.rf.snrDb === 'number' && state.rf.snrDb < 3)) return 'degraded';
       return 'nominal';
     }
     // payload / obc / propulsion: fall back to the twin-wide health scalar when no dedicated
@@ -91,21 +94,17 @@ export function getSubsystemHealth(subsystem: SubsystemType, state: SatelliteSta
         if (isWarn(state.propulsion.status)) return 'degraded';
         return 'nominal';
       }
-      const health = state.globalHealth ?? 100;
+      const health = state.globalHealth;
+      if (health === undefined || health === null || isUnreadable(health)) return 'degraded';
       const alarms = state.activeAlarmsCount ?? 0;
-      // A non-finite global health (the twin can produce one — see isUnreadable) is a
-      // missing reading, not a 100: `NaN < 60` / `NaN < 85` are both false, so without
-      // this it certifies nominal on a value that was never read.
-      if (isUnreadable(health)) return 'degraded';
       if (health < 60 || alarms > 0) return 'faulted';
       if (health < 85) return 'degraded';
       return 'nominal';
     }
     default: {
-      const health = state.globalHealth ?? 100;
+      const health = state.globalHealth;
+      if (health === undefined || health === null || isUnreadable(health)) return 'degraded';
       const alarms = state.activeAlarmsCount ?? 0;
-      // Same non-finite guard as the propulsion proxy: a missing global health is not a 100.
-      if (isUnreadable(health)) return 'degraded';
       if (health < 60 || alarms > 0) return 'faulted';
       if (health < 85) return 'degraded';
       return 'nominal';

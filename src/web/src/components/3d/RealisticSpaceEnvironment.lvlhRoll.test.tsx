@@ -76,7 +76,7 @@ vi.mock('./proceduralTextures', async (importOriginal) => {
   };
 });
 
-import { createSceneRoot, type SceneRoot } from './r3fHostConfig';
+import { createSceneRoot, type SceneRoot } from '../../../tests/helpers/r3fHostConfig';
 import RealisticSpaceEnvironment from './RealisticSpaceEnvironment';
 import { sceneSunState } from './sceneSunState';
 import type { SatelliteState, SpacecraftModel } from '../../types/satellite';

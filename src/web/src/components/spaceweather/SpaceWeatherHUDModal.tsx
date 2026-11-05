@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { SatelliteState } from '../../types/satellite';
 import { useTelemetryStore, selectF107, selectSolarWind, selectTelemetryFeed, selectFeedFreshness, type FeedFreshness } from '../../state/telemetryStore';
 import {
@@ -68,6 +68,7 @@ const ABSENT_READING = '—';
 const isReportable = (v: number): boolean => Number.isFinite(v);
 
 export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ state, onClose }) => {
+  const headingId = useId();
   const sw = state.spaceWeather;
   // FEAT-12: F10.7 is polled server-side from NOAA f107_cm_flux.json and
   // exposed via /api/streams/live -> telemetry store, but it is NOT part of
@@ -164,7 +165,7 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
   })();
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white border border-slate-300 rounded-2xl max-w-4xl w-full h-[84vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -174,7 +175,7 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-900">
+                <h2 id={headingId} className="text-sm font-bold text-slate-900">
                   SPACE WEATHER & ORBITAL RADIATION ENVIRONMENT (SWPC FEED)
                 </h2>
                 <span className={`border text-[10px] px-2 py-0.5 rounded-full font-bold ${feedBadge.className}`} title={feedBadge.title}>

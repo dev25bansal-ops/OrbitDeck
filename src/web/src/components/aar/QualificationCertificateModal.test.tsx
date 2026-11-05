@@ -135,6 +135,17 @@ const mountCertificate = async (aar: AARRecord, operatorName?: string) => {
   return view;
 };
 
+/**
+ * jsPDF is now dynamically imported (`await import('jspdf')`) inside the
+ * Export/Print handlers, so the PDF composition is async. Await `pdfCalls.save`
+ * (or `autoPrint`) appearing before asserting on `pdfCalls.texts` — a bare
+ * fireEvent + sync read would see zero texts because the import microtask has
+ * not flushed yet.
+ */
+const awaitPdfComposed = async (terminal: 'save' | 'autoPrint' = 'save') => {
+  await waitFor(() => expect(pdfCalls[terminal]).toHaveBeenCalled());
+};
+
 /** The `<strong>` content of the line matching `pattern`, with whitespace collapsed. */
 const textOf = (pattern: RegExp): string => {
   const el = document.querySelector(`strong`)!;
@@ -440,6 +451,7 @@ describe('W59 · certificate fields render the record, not literals', () => {
     await mountCertificate(record({ subsystemIntegrityPcts: allUnreadable }));
 
     fireEvent.click(screen.getByLabelText('Download qualification certificate'));
+    await awaitPdfComposed('save');
 
     const written = pdfCalls.texts.join('\n');
     // The cell is still there and still labelled — the fix removes the invented number,
@@ -599,6 +611,7 @@ describe('W59 · the exported PDF carries the same facts as the page', () => {
     const { container } = await mountCertificate(aar);
 
     fireEvent.click(screen.getByLabelText('Download qualification certificate'));
+    await awaitPdfComposed('save');
 
     const written = pdfCalls.texts.join('\n');
     // The grid: every cell must be the record's value, not a hardcoded 91/8/90.
@@ -638,6 +651,11 @@ describe('W59 · the exported PDF carries the same facts as the page', () => {
 
     fireEvent.click(screen.getByLabelText('Download qualification certificate'));
 
+    await waitFor(() => {
+      const toastText = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toastText).toMatch(/could not be written/i);
+    });
+
     const toastText = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
     expect(toastText).toMatch(/could not be written/i);
     expect(toastText).toMatch(/download blocked by the browser/);
@@ -673,6 +691,7 @@ describe('W59 · the Print button produces a verifiable artifact', () => {
     await mountCertificate(record());
 
     fireEvent.click(screen.getByLabelText('Print qualification certificate'));
+    await awaitPdfComposed('autoPrint');
 
     const printed = pdfCalls.texts.join('\n');
     const digest = (document.body.textContent ?? '').match(/SHA-256 ([0-9a-f]{64})/)?.[1];
@@ -791,6 +810,7 @@ describe('W59 · the Print button produces a verifiable artifact', () => {
     });
 
     fireEvent.click(screen.getByLabelText('Download qualification certificate'));
+    await awaitPdfComposed('save');
 
     const written = pdfCalls.texts.join('\n');
     expect(written).not.toContain('NaN');
@@ -812,6 +832,16 @@ describe('W59 · the Print button produces a verifiable artifact', () => {
     expect(container.querySelector('.certificate-print-root')).not.toBeNull();
     expect(container.querySelector('.certificate-print-body')).not.toBeNull();
     expect(container.querySelectorAll('.print-hidden').length).toBe(2);
+  });
+
+  it('refuses to print or export a synthetic demo run and stamps it on screen', async () => {
+    const { container } = await mountCertificate(record({ isSynthetic: true }));
+    expect(container.textContent ?? '').toContain('SYNTHETIC — DEMO RUN — NOT A QUALIFICATION');
+    fireEvent.click(screen.getByLabelText('Print qualification certificate'));
+    expect(document.getElementById('orbitdeck-toast-root')?.textContent ?? '').toMatch(/synthetic demo run/i);
+    expect(pdfCalls.autoPrint).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Download qualification certificate'));
+    expect(pdfCalls.save).not.toHaveBeenCalled();
   });
 });
 

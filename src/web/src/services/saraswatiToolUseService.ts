@@ -234,11 +234,16 @@ export async function executeTool(
         const mins = Math.min(90, Math.max(1, (tool.input.minutes_ahead as number) || 10));
         const m = state.spacecraftModel as { tleLine1?: string; tleLine2?: string };
         let future = null;
+        let propagatorUsed = false;
         if (m.tleLine1 && m.tleLine2) {
           try {
             const prop = new OrbitPropagator(m.tleLine1, m.tleLine2);
             const futureDate = new Date(twinEpochMs(state, context.twinRef) + mins * SECONDS_PER_MINUTE * MS_PER_SECOND);
             future = prop.propagate(futureDate);
+            // The propagator ran and returned a usable fix. A null return
+            // (malformed element set) is NOT a propagation — it falls through
+            // to the linear fallback below and must be labelled estimated.
+            if (future !== null) propagatorUsed = true;
           } catch { /* fallback */ }
         }
         // Crude fallback, NOT Kepler (K1-14): constant-rate linear lat/lon drift plus a 2 km
@@ -246,7 +251,7 @@ export async function executeTool(
         // element is involved, so what it returns is an order-of-magnitude estimate for the
         // case where the model carries no TLE — the label used to claim a propagation this
         // code does not perform.
-        if (!future) {
+        if (future === null) {
           future = {
             latitudeDeg: state.latitudeDeg + mins * 0.05,
             longitudeDeg: ((state.longitudeDeg + mins * 3.5 + 540) % 360) - 180,
@@ -270,10 +275,17 @@ export async function executeTool(
           .sort((a, b) => (a.in_pass_now === b.in_pass_now
             ? a.nextPassInSeconds - b.nextPassInSeconds
             : a.in_pass_now ? -1 : 1))[0];
+        // estimated:true on the linear fallback (P1 residual). The fallback is
+        // a constant-rate drift — it is explicitly not a propagation. The
+        // payload must SAY so: a consumer reading `future_position` as an SGP4
+        // propagation that is actually a linear extrapolation makes an orbit
+        // plan against a number the code never computed. The SGP4 path carries
+        // estimated:false; the linear path carries estimated:true.
+        const estimated = !propagatorUsed;
         return {
           tool_call_id: tool.id,
           name: tool.name,
-          content: JSON.stringify({ minutes_ahead: mins, future_position: future, next_gs_pass: nextPass || 'no ground station in state', eclipse: state.inEclipse ? 'eclipse' : 'sunlit' }, null, 2),
+          content: JSON.stringify({ minutes_ahead: mins, future_position: future, next_gs_pass: nextPass || 'no ground station in state', eclipse: state.inEclipse ? 'eclipse' : 'sunlit', estimated }, null, 2),
         };
       }
       case 'check_fdir_rulebook': {

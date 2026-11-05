@@ -1,0 +1,32 @@
+{
+  "item_name": "OPSSAT-AD benchmark paper journal DOI",
+  "category": "citation",
+  "why_it_matters": "Three DOI variants in circulation across the repo; only one was cross-checked on 2026-09-21 (03237-0 returned 404).",
+  "repo_anchor": "OrbitDeckVault/10 Research/Data Assets.md:14; Codebase Map — Doc Accuracy Register §4",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "Crossref API for 10.1038/s41597-025-05035-3: {\"title\": [\"The OPS-SAT benchmark for detecting anomalies in satellite telemetry\"], \"container-title\": [\"Scientific Data\"], \"published\": {\"date-parts\": [[2025, 4, 29]]}, \"author\": [Ruszczak, Kotowski, Evans, Nalepa]}. Crossref API for 10.1038/s41597-024-03237-0: \"Resource not found.\" Crossref API for 10.1038/s41597-024-03689-1: \"Resource not found.\"",
+  "current_figure": {
+    "canonical_doi": "10.1038/s41597-025-05035-3",
+    "title": "The OPS-SAT benchmark for detecting anomalies in satellite telemetry",
+    "journal": "Scientific Data",
+    "published": "2025-04-29",
+    "authors": ["Bogdan Ruszczak", "Krzysztof Kotowski", "David Evans", "Jakub Nalepa"],
+    "correction_doi": "10.1038/s41597-025-05751-w",
+    "correction_published": "2025-08-18",
+    "dead_dois": ["10.1038/s41597-024-03237-0", "10.1038/s41597-024-03689-1"]
+  },
+  "prior_repo_figure": "Three variants in circulation: s41597-025-05035-3 (canonical per the 2026-09-21 check), s41597-024-03237-0 (groundsegment_scan.json:180), s41597-024-03689-1 (claim_verdicts.json:29, self-flagged unconfirmed)",
+  "delta": "All three tested authoritatively. Only 05035-3 resolves. Both alternates are dead DOIs. The 2026-09-21 cross-check was correct and can now be retired.",
+  "diligence_safe_rewrite": "Ruszczak, Kotowski, Evans & Nalepa, \"The OPS-SAT benchmark for detecting anomalies in satellite telemetry,\" Scientific Data, 2025 (DOI 10.1038/s41597-025-05035-3; correction 10.1038/s41597-025-05751-w, Aug 2025).",
+  "still_unsubstantiated": [],
+  "source_url": "https://api.crossref.org/works/10.1038/s41597-025-05035-3",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "https://api.crossref.org/works/10.1038/s41597-024-03237-0 and .../10.1038/s41597-024-03689-1 both returned \"Resource not found\" on 2026-10-16",
+  "source_type": "doi_resolution",
+  "commercial_use_blocker": null,
+  "submission_impact": "Second of the six unresolved citation conflicts closed.",
+  "urgency": "pre_submission",
+  "notes": "nature.com itself is behind an idp.nature.com auth wall, so Crossref is the correct machine-readable resolver — a useful precedent for future DOI checks.",
+  "follow_up_needed": "Check whether the 2025-08-18 correction affects any claim OrbitDeck makes (it removed a KP Labs affiliation for Nalepa — cosmetic, but worth noting if author affiliation is quoted)."
+}

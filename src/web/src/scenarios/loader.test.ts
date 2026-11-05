@@ -761,12 +761,18 @@ describe('W59: every shipped pack still survives the shape gate', () => {
     expect(scenario, `${source} must survive the W59 shape gate`).not.toBeNull();
   }
 
-  it('found the four bundled library packs (a zero-match walk would pass vacuously)', () => {
+  it('found the ten bundled library packs (a zero-match walk would pass vacuously)', () => {
     expect(libraryPacks).toEqual([
       'library/01_ADCS-RW-001.yaml',
       'library/02_EPS-BAT-002.yaml',
       'library/03_ADCS-ST-003.yaml',
       'library/04_PROP-VALVE-004.yaml',
+      'library/05_EPS-SHED-005.yaml',
+      'library/06_ADCS-RW-006.yaml',
+      'library/07_PROP-PURGE-007.yaml',
+      'library/08_ADCS-ST-008.yaml',
+      'library/09_EPS-CELL-009.yaml',
+      'library/10_ADCS-FOD-010.yaml',
     ]);
   });
 
@@ -779,7 +785,7 @@ describe('W59: every shipped pack still survives the shape gate', () => {
     ]);
   });
 
-  it('records NO diagnostics while compiling the eight shipped packs', () => {
+  it('records NO diagnostics while compiling the shipped packs', () => {
     // W59: the ring is already at its cap from the D-47 test above, so this cannot compare
     // a before/after length. It asserts the SHIPPED CONTENT compiles, and separately that no
     // diagnostic was recorded for any of the eight shipped files - as opposed to the

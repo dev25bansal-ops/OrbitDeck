@@ -56,6 +56,15 @@ import { startStreamPolling, getStreamData, getStreamHealth } from './streams/li
 import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js';
 import { registerTelemetryRoutes } from './routes/telemetry.js';
 import { registerMetricsRoute } from './routes/metrics.js';
+import {
+  RedisSessionStore, InMemorySessionStore, serializeSession, deserializeSession,
+  watchRedisClient, getRedisHealth, closePgPool, type IoRedisModule, type SocketIoRedisAdapterModule,
+  type ReadThroughRedisClient, type RoomSession, type SessionStore,
+} from './rooms/sessionStore.js';
+// Re-exported so existing imports via src/server.js (tests, s2Hygiene, etc.) keep working.
+export { RedisSessionStore, InMemorySessionStore, serializeSession, deserializeSession, watchRedisClient } from './rooms/sessionStore.js';
+export type { ReadThroughRedisClient, RoomSession, SessionStore } from './rooms/sessionStore.js';
+
 import { SERVER_PKG_DIR } from './paths.js';
 import {
   esaAdbIndexHitsTotal, recordEsaAdbIndexLookup, roomLifecycleTotal,
@@ -70,11 +79,20 @@ import {
   resolveRepoRoot,
 } from './routes/telemetry.js';
 import { log, isTest } from './logger.js';
+import {
+  JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, JWT_ALGO, JWT_SECRET,
+  JWT_ISSUER, JWT_AUDIENCE, JWT_TOKEN_EXPIRY_SECONDS,
+  getJwtSignOptions, getJwtVerifyOptions, getJwtVerifyKey, getJwtSignKey,
+  revokedTokenIds, pruneRevokedTokenIds,
+  verifyAuthHeader, inspectToken, verifyToken, readTokenFromAuth, signMissionToken,
+  type JwtPayload,
+} from './auth.js';
+import { canJoinRoom, type CanJoinRoomResult } from './roomAdmission.js';
 import { qStr } from './util.js';
 import { RateLimiter } from './rateLimiter.js';
 import {
   installGlobalRateLimit, authRateLimit, resetGlobalRateLimitForTest,
-  resetAuthRateLimitForTest, pruneRateLimiters, isJoinRateLimited,
+  resetAuthRateLimitForTest, resetCommercialAuthRateLimitForTest, pruneRateLimiters, isJoinRateLimited,
   PRUNED_RATE_LIMITERS,
   joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter,
   hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter,
@@ -194,54 +212,12 @@ if (TRUST_PROXY_HOPS > 0 && process.env.ORBITDECK_BEHIND_PROXY !== 'true') {
   log.warn('[SEC] TRUST_PROXY_HOPS>0 but ORBITDECK_BEHIND_PROXY is not "true" — if this process is exposed directly (no reverse proxy), clients can spoof X-Forwarded-For and bypass IP rate limits. Set TRUST_PROXY_HOPS=0 for direct exposure, or ORBITDECK_BEHIND_PROXY=true behind the shipped nginx topology.');
 }
 
-// I4: JWT hardening — support RS256 when keys provided, else HS256 with stronger enforcement
-// Production requires JWT_SECRET or RS256 keys; expiry shortened to 90m (was 12h)
-const JWT_PRIVATE_KEY = process.env.JWT_PRIVATE_KEY; // PEM for RS256 signing
-const JWT_PUBLIC_KEY = process.env.JWT_PUBLIC_KEY;   // PEM for RS256 verification
-const JWT_ALGO = (JWT_PRIVATE_KEY && JWT_PUBLIC_KEY) ? 'RS256' as const : 'HS256' as const;
-const JWT_SECRET: string = process.env.JWT_SECRET || 'dev-only-insecure-fallback-do-not-use-in-prod';
-
-if (!process.env.JWT_SECRET && !JWT_PRIVATE_KEY) {
-  if (process.env.NODE_ENV === 'production') {
-    log.error('[FATAL] JWT_SECRET or JWT_PRIVATE_KEY/PUBLIC_KEY required in production. Aborting.');
-    process.exit(1);
-  }
-  log.warn('[WARN] JWT_SECRET not set — using insecure dev fallback. Set JWT_SECRET or JWT_PRIVATE_KEY in .env');
-}
-if (process.env.NODE_ENV === 'production' && JWT_ALGO === 'HS256' && JWT_SECRET === 'dev-only-insecure-fallback-do-not-use-in-prod') {
-  log.error('[FATAL] Insecure JWT_SECRET fallback used in production. Aborting.');
-  process.exit(1);
-}
-
-// SEC-09: deployment-scoped token context. Mint and verify share the same
-// issuer/audience below so a token issued by one deployment (issuer) for one
-// audience is rejected anywhere else instead of being accepted cross-environment.
-const JWT_ISSUER = process.env.JWT_ISSUER || 'orbitdeck-server';
-const JWT_AUDIENCE = process.env.JWT_AUDIENCE || 'orbitdeck-client';
-const JWT_TOKEN_EXPIRY_SECONDS = 5400; // 90m
-
-function getJwtSignOptions(): jwt.SignOptions {
-  const context = { issuer: JWT_ISSUER, audience: JWT_AUDIENCE };
-  if (JWT_ALGO === 'RS256' && JWT_PRIVATE_KEY) {
-    return { algorithm: 'RS256', expiresIn: '90m', ...context };
-  }
-  return { algorithm: 'HS256', expiresIn: '90m', ...context };
-}
-function getJwtVerifyOptions(): jwt.VerifyOptions {
-  // SEC-09: pin the audience+issuer and enforce an explicit maxAge policy on
-  // top of the library's built-in `exp` check, so expired or wrong-context
-  // tokens fail closed even if the payload happens to carry a valid signature.
-  return {
-    algorithms: [JWT_ALGO],
-    issuer: JWT_ISSUER,
-    audience: JWT_AUDIENCE,
-    maxAge: JWT_TOKEN_EXPIRY_SECONDS,
-  };
-}
-function getJwtVerifyKey(): string {
-  if (JWT_ALGO === 'RS256' && JWT_PUBLIC_KEY) return JWT_PUBLIC_KEY;
-  return JWT_SECRET;
-}
+// ─── Auth ────────────────────────────────────────────────────────────────────
+// The JWT credential layer lives in ./auth.ts (single source; see that file's
+// header). server.ts imports it — it no longer re-declares JWT_PRIVATE_KEY /
+// JWT_ALGO / sign/verify options / verifyAuthHeader / revokedTokenIds inline,
+// which had drifted into a dead duplicate of the module the commercial routes
+// and the unit suites actually use.
 
 const ALLOWED_ORIGINS: string[] = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:3000')
   .split(',')
@@ -382,8 +358,9 @@ app.use((req, res, next) => {
 installGlobalRateLimit(app);
 
 // MissionRole now comes from shared/roomEvents (was a local re-declaration —
-// a drift hazard against the web client's role union).
-interface JwtPayload { operatorId: string; role: MissionRole; callsign: string; jti?: string; iat?: number; exp?: number }
+// a drift hazard against the web client's role union). JwtPayload comes from
+// ./auth.ts (imported above) — the local duplicate interface was removed with
+// the inline verifier.
 
 /**
  * Q-03: typed Socket.IO handshake auth contract. Socket.IO types `handshake.auth`
@@ -395,69 +372,9 @@ export interface SocketAuth {
   token?: string;
 }
 
-function readTokenFromAuth(auth: unknown): string | undefined {
-  if (!auth || typeof auth !== 'object') return undefined;
-  const t = (auth as Record<string, unknown>).token;
-  return typeof t === 'string' ? t : undefined;
-}
+// readTokenFromAuth is imported from ./auth.ts (single source) — the inline
+// duplicate was deleted with the inline verifier.
 
-interface RoomSession {
-  roomId: string;
-  scenarioId: string;
-  spacecraftId: string;
-  instructorSocketId?: string;
-  // W53 (audit B-6): the operatorId currently holding the instructor seat.
-  // `createdBy` never changes (the reclaim contract keeps rooms reusable);
-  // this records who actually leads the room right now, and a handover is
-  // journaled so the evidence bundle shows the succession.
-  instructorOperatorId?: string;
-  // W56 (audit item 1): EXPLICIT handover authorization. `createdBy` never
-  // changes, so "who may lead this room after the current instructor drops"
-  // cannot be answered by it alone — the deployed reclaim contract
-  // (gateCodes.test.ts:5-17) deliberately lets ANY instructor claim an
-  // instructor-less room. This field is the opt-in narrowing of that: an
-  // instructor who is neither `createdBy` nor listed here may NOT take over,
-  // even on a free seat. Undefined/empty ⇒ the original reclaim contract
-  // applies unchanged, which is what keeps every pre-existing case green.
-  //
-  // `grantedTo` is an ALLOWLIST of operatorIds; `revoked` is a durable denial
-  // that outranks it, so a revoke can never be undone by re-adding to
-  // `grantedTo`. Both are explicit: nothing is authorized by omission.
-  handover?: {
-    /** operatorIds explicitly authorized to take the instructor seat. */
-    grantedTo: string[];
-    /** operatorIds explicitly denied — wins over grantedTo. */
-    revoked: string[];
-    /** who authorized the handover (accountability in the journal). */
-    grantedBy: string;
-    grantedAt: number;
-  };
-  traineeSocketIds: string[];
-  activeFaults: string[];
-  sessionStartTime: number;
-  // SRV-M8 fix: wall-clock creation time. sessionStartTime is consumed by the
-  // client for mission-elapsed time; createdAt drives the stale-room sweep so
-  // the two lifetimes can evolve independently.
-  createdAt: number;
-  createdBy: string;
-  // ENH-07: host-authoritative multiplayer. The hosting console (any member
-  // seat) owns the physics twin and streams host_state mirrors; non-host
-  // seats receive room-wide mirror_state events. Tracking the host seat lets
-  // the relay skip echoing mirrors back to the host and lets host_command
-  // intents be addressed; on disconnect the seat is released so any member
-  // can claim hosting.
-  hostSocketId?: string;
-  hostedBy?: string;
-  // ADV-02: session journal (recording for the Mission Theater debrief).
-  journal: RoomJournal;
-  /** ADV-02: shared seq counter for ALL journal entries (events + mirrors) —
-   *  the chain seals in true append order, so verification merges on it. */
-  journalSeq: number;
-  /** ADV-02: last 1 Hz mirror-sample wall-clock (sampling gate). */
-  lastMirrorSampleAtMs?: number;
-  /** ADV-02: operatorIds entitled to read the journal (seats + creator). */
-  journalReaders: Set<string>;
-}
 
 // ─── ADV-02: room session journal ─────────────────────────────────────────
 /** Bounded journal storage: events cap + a guard against pathological
@@ -637,449 +554,6 @@ function journalSessionStart(session: RoomSession, actor: string): void {
   });
 }
 
-// I8: Session store abstraction — in-memory default, pluggable Redis/PG via env
-// Enable: REDIS_URL=redis://:pass@host:6379 + PG_URL=postgres://...
-interface SessionStore {
-  get(roomId: string): RoomSession | undefined;
-  set(roomId: string, s: RoomSession): void;
-  delete(roomId: string): void;
-  size(): number;
-  values(): IterableIterator<RoomSession>;
-  has(roomId: string): boolean;
-}
-class InMemorySessionStore implements SessionStore {
-  private map = new Map<string, RoomSession>();
-  get(id: string) { return this.map.get(id); }
-  set(id: string, s: RoomSession) { this.map.set(id, s); }
-  delete(id: string) { this.map.delete(id); }
-  size() { return this.map.size; }
-  values() { return this.map.values(); }
-  has(id: string) { return this.map.has(id); }
-}
-// I8: Redis-backed store (optional, falls back to memory if REDIS_URL not set or ioredis missing)
-// Q-03: typed shapes for the dynamically imported modules. The `await import(...)`
-// returns `any` at the call site; these interfaces let us drop the `as unknown`
-// casts on the imported module shape and catch field typos at compile time.
-interface IoRedisModule {
-  default: new (url: string) => IoRedisClient;
-}
-interface IoRedisClient {
-  // W44: `get` backs the read-through cache in RedisSessionStore below.
-  get: (key: string) => Promise<string | null>;
-  set: (key: string, value: string, mode: string, ttl: number) => Promise<unknown>;
-  del: (key: string) => Promise<unknown>;
-  duplicate: () => IoRedisClient;
-  // SRV-L3/L14: needed to attach the health 'error'/'ready' listeners below.
-  on: (event: string, listener: (...args: unknown[]) => void) => unknown;
-}
-// W44: minimal async Redis surface the read-through cache needs. The
-// RedisSessionStore constructor accepts an injected implementation so tests
-// can exercise the read-through path without a real Redis.
-// S2 serialization note: RoomSession is ALMOST plain JSON, but journalReaders
-// is a Set<string> — JSON.stringify(Set) silently yields `{}`, so a naive
-// round-trip dropped every journal reader and hydrate() handed back a session
-// whose journalReaders.has(...) crashed the membership-gated routes. set() and
-// hydrate() therefore go through serializeSession/deserializeSession below,
-// which map the Set to/from a string[] explicitly.
-export interface ReadThroughRedisClient {
-  get: (key: string) => Promise<string | null>;
-  set: (key: string, value: string, mode: string, ttl: number) => Promise<unknown>;
-  // W59/ISS-03: variadic to match real Redis DEL, so tearing a room down can
-  // drop its session key AND its orphaned WAL in one round-trip. A test double
-  // declaring `del(key)` still satisfies this (a single-arg function is
-  // assignable to a rest-param signature).
-  del: (key: string, ...moreKeys: string[]) => Promise<unknown>;
-  // W56 (audit item 5, the real O(n²)): append-only WAL primitives
-  // (RPUSH/LRANGE). OPTIONAL — a client that omits them (every W44 injected
-  // test double included) falls back to the full-snapshot write, which is the
-  // exact pre-W56 behaviour. Optionality is what keeps this additive: no new
-  // requirement is imposed on any existing caller.
-  rpush?: (key: string, value: string) => Promise<unknown>;
-  lrange?: (key: string, start: number, stop: number) => Promise<string[]>;
-  // W59/ISS-03: LTRIM is what actually bounds the WAL — see appendWal. Optional
-  // for the same reason rpush/lrange are: a client that omits it keeps the
-  // pre-W59 unbounded behaviour rather than breaking, so existing injected test
-  // doubles need no change.
-  ltrim?: (key: string, start: number, stop: number) => Promise<unknown>;
-}
-/** One journal append, as written to the WAL: self-describing enough to replay
- *  without re-reading the journal, and `chainHeadAfter` makes the replayed head
- *  EXACT rather than a recomputation that could drift from the writer. */
-interface JournalWalEntry {
-  seq: number;
-  kind: 'event' | 'mirror';
-  payload: JournalEvent | JournalMirrorSample;
-  chainHeadAfter: string;
-  ts: number;
-}
-// SRV-L3/L14: shared Redis client health, surfaced on /api/health as
-// 'ok' | 'down' | 'disabled'. ioredis emits 'error' on every failed reconnect
-// attempt, so the listeners log once per state change instead of per event.
-let redisHealth: 'ok' | 'down' | 'disabled' = process.env.REDIS_URL ? 'ok' : 'disabled';
-function setRedisHealth(state: 'ok' | 'down'): void {
-  if (redisHealth === state) return;
-  redisHealth = state;
-  log.warn({ state }, `[Redis] health -> ${state}`);
-}
-function watchRedisClient(client: IoRedisClient): void {
-  client.on('error', () => setRedisHealth('down'));
-  client.on('ready', () => setRedisHealth('ok'));
-}
-interface PgModule {
-  Pool: new (config: { connectionString: string }) => PgPool;
-}
-interface PgPool {
-  query: (sql: string, params: unknown[]) => Promise<unknown>;
-}
-interface SocketIoRedisAdapterModule {
-  createAdapter: (pub: IoRedisClient, sub: IoRedisClient) => unknown;
-}
-// W44 read-through design: the SessionStore interface is synchronous (every
-// internal call site — join_room, inject_anomaly, deleteSession, canJoinRoom —
-// reads it without await), so get()/has() cannot await Redis. Instead, on a
-// local miss or a stale read-hydrated entry they kick off `hydrate()`
-// fire-and-forget; the next call after the Redis round-trip sees the value.
-// Entries written by set() are locally authoritative (no TTL); entries
-// hydrated from Redis get a short READ_TTL_MS freshness window so writes made
-// on another instance converge instead of being shadowed forever. Concurrent
-// misses share one in-flight promise (`pending` map) so a join storm costs one
-// Redis GET, not N.
-// S2 (Redis Set serialization): RoomSession.journalReaders is a Set<string>.
-// JSON.stringify(Set) silently produces `{}` and JSON.parse cannot restore a
-// Set, so a naive round-trip through Redis dropped every journal reader and
-// hydrate() returned a session whose journalReaders.has(...) crashed the
-// membership-gated routes (journal GET, federated rounds). These two helpers
-// are the ONLY serialization path for session payloads: the Set is stored as
-// a plain string[] under the same key and rebuilt on read. Unknown shapes
-// degrade to null (treated as a cache miss by hydrate()).
-function serializeSession(s: RoomSession): string {
-  return JSON.stringify({ ...s, journalReaders: Array.from(s.journalReaders ?? []) });
-}
-function deserializeSession(raw: string): RoomSession | null {
-  try {
-    const parsed = JSON.parse(raw) as RoomSession & { journalReaders?: unknown };
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.roomId !== 'string') return null;
-    parsed.journalReaders = new Set<string>(
-      Array.isArray(parsed.journalReaders) ? parsed.journalReaders.filter((x): x is string => typeof x === 'string') : []
-    );
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-// SRV-H3 fix: module-level lazy pg Pool singleton. Previously every
-// RedisSessionStore.set() with PG_URL set constructed a fresh Pool (dynamic
-// import + `new Pool(...)`), leaking one pool per session write — each pool
-// keeps idle clients and timers alive. One process-wide pool is created on
-// first use and reused for every subsequent write.
-let pgPoolPromise: Promise<PgPool> | null = null;
-function getPgPool(): PgPool {
-  if (!pgPoolPromise) {
-    const pgUrl = process.env.PG_URL as string;
-    const created: Promise<PgPool> = import('pg').then((mod: unknown) => {
-      const Pool = (mod as PgModule).Pool;
-      return new Pool({ connectionString: pgUrl });
-    });
-    created.catch(() => { pgPoolPromise = null; }); // allow retry after a failed import
-    pgPoolPromise = created;
-  }
-  const poolPromise = pgPoolPromise;
-  return {
-    // PgPool is the sync-query interface the store uses; the singleton wraps
-    // the async pool creation so the first write races are absorbed by the
-    // shared promise (later writes reuse the resolved pool).
-    query: (sql: string, params: unknown[]) => poolPromise.then((p) => p.query(sql, params)),
-  };
-}
-
-class RedisSessionStore implements SessionStore {
-  private mem = new Map<string, RoomSession>(); // local shadow + TTL
-  private expiry = new Map<string, number>(); // W44: freshness window for hydrated entries
-  private pending = new Map<string, Promise<RoomSession | undefined>>(); // W44: in-flight dedup
-  private redis: ReadThroughRedisClient | null = null;
-  private readonly readTtlMs: number;
-  // W44: freshness window for entries hydrated from Redis. Overridable in
-  // tests (real Redis stays at the default).
-  static readonly READ_TTL_MS = 15_000;
-  // ─── W56 (audit item 5): append-only WAL + coalesced snapshot ─────────────
-  // The journal append path used to re-serialize the ENTIRE session (journal
-  // included) per entry — O(N²) bytes for N appends. These fields make an append
-  // O(1) (push one WAL record) while keeping the full snapshot as the recovery
-  // base, coalesced behind a timer instead of written per event. A room has an
-  // unflushed snapshot iff it holds a walTimers entry below — that Map is the
-  // sole pending-flush tracker. A prior `walPending` Set ("rooms with unflushed
-  // WAL appends") was dead: it was only ever cleared/deleted, never populated or
-  // read, so removing it (and its clears) changes no observable behaviour — the
-  // WAL lifecycle is verified unchanged by tests/walBounding.test.ts.
-  private readonly walTimers = new Map<string, NodeJS.Timeout>();
-  /** journalSeq as of the last FULL snapshot for a room — the high-water mark
-   *  that tells `set()` whether the incoming state carries new journal appends
-   *  (a WAL delta is owed) or only non-journal mutations (snapshot directly). */
-  private readonly lastSnapshottedSeq = new Map<string, number>();
-  private closed = false;
-  /** Snapshot coalescing window. Every journal append inside one window writes
-   *  ONE snapshot for the room, so snapshot cost is O(N/window) not O(N). */
-  static readonly SNAPSHOT_COALESCE_MS = 1_000;
-  /** W59/ISS-03: how many WAL entries to RETAIN behind the write head.
-   *
-   *  The WAL exists so a journal append is one RPUSH instead of a full snapshot
-   *  write, and `appendWal` trims to this many newest entries (via LTRIM, when
-   *  the client implements it — see the interface note on `ltrim` below). Trimming exactly
-   *  at the snapshot high-water mark would need an LLEN round-trip per append to
-   *  convert a sequence number into an index — which would put back the per-entry
-   *  network cost the WAL removes.
-   *
-   *  256 is chosen to sit comfortably ABOVE the largest burst a single
-   *  coalescing window can produce: MAX_JOURNAL_EVENTS caps a room at 10 000
-   *  entries, but between two snapshots at most one window's worth of appends
-   *  (SNAPSHOT_COALESCE_MS) can be outstanding. At the 10 Hz host-mirror rate a
-   *  1 s window yields ~10 mirror samples, so 256 retains more than an order of
-   *  magnitude of headroom. The cost of the slack is bounded redundant replay
-   *  on recovery; the cost of setting it too low would be losing an entry that
-   *  no snapshot yet covers. */
-  static readonly WAL_SLACK_ENTRIES = 256;
-  constructor(injectedClient?: ReadThroughRedisClient, opts?: { readTtlMs?: number }) {
-    this.readTtlMs = opts?.readTtlMs ?? RedisSessionStore.READ_TTL_MS;
-    if (injectedClient) {
-      // W44: test injection — no REDIS_URL / dynamic import needed.
-      this.redis = injectedClient;
-      return;
-    }
-    const url = process.env.REDIS_URL;
-    if (url) {
-      // Q-03: type-checked dynamic import. The shape of `mod` is constrained by
-      // the IoRedisModule interface above, so we no longer need the
-      // `as unknown as { default: ... }` cast and any drift in the field names
-      // will surface at compile time.
-      import('ioredis').then((mod: unknown) => {
-        const Redis = (mod as IoRedisModule).default;
-        const client = new Redis(url);
-        // SRV-L3/L14: track connection health for /api/health.
-        watchRedisClient(client);
-        this.redis = client;
-        log.info({ url: url.replace(/:[^@]+@/, ':***@') }, '[SessionStore] Redis connected');
-        // Hydrate on reconnect: SCAN keys orbitdeck:session:*
-      }).catch(() => log.warn('[SessionStore] ioredis not installed — falling back to memory'));
-    }
-  }
-  /**
-   * W44: read-through. On a fresh local hit, returns the cached value without
-   * touching Redis. On a miss (or a hydrated copy past its TTL), fetches from
-   * Redis, JSON-parses into the local cache with a fresh TTL window, and
-   * returns the value. Concurrent callers share one in-flight promise.
-   * get()/has() call this fire-and-forget because the SessionStore interface
-   * they implement is synchronous.
-   */
-  async hydrate(id: string): Promise<RoomSession | undefined> {
-    const exp = this.expiry.get(id);
-    if (this.mem.has(id) && (exp === undefined || exp > Date.now())) return this.mem.get(id);
-    const inflight = this.pending.get(id);
-    if (inflight) return inflight;
-    const p = (async () => {
-      try {
-        const raw = this.redis ? await this.redis.get(`orbitdeck:session:${id}`) : null;
-        if (raw == null) {
-          // Deleted (or never written) on the authoritative store — drop any
-          // stale local shadow so a later get()/has() sees the miss.
-          this.mem.delete(id);
-          this.expiry.delete(id);
-          return undefined;
-        }
-        const s = deserializeSession(raw);
-        if (!s) {
-          // Malformed payload — treat as a miss and drop any stale shadow.
-          this.mem.delete(id);
-          this.expiry.delete(id);
-          return undefined;
-        }
-        this.mem.set(id, s);
-        this.expiry.set(id, Date.now() + this.readTtlMs);
-        return s;
-      } catch {
-        // Redis down — treat as a miss; the 15s TTL bounds any stale shadow a
-        // concurrent delete could theoretically race back into the map.
-        return undefined;
-      } finally {
-        this.pending.delete(id);
-      }
-    })();
-    this.pending.set(id, p);
-    return p;
-  }
-  get(id: string): RoomSession | undefined {
-    const exp = this.expiry.get(id);
-    if (this.mem.has(id) && (exp === undefined || exp > Date.now())) return this.mem.get(id);
-    // Miss or stale hydrated copy: warm the cache in the background. This call
-    // still returns the current local answer (undefined on a hard miss); the
-    // dedup'd hydrate makes the value visible to the next call.
-    void this.hydrate(id);
-    return this.mem.get(id);
-  }
-  /** Write the full session snapshot (recovery base) for a room. */
-  private writeSnapshot(id: string, s: RoomSession): void {
-    // W44: locally written — authoritative, no read-through TTL needed.
-    // Async persist (fire-and-forget) with 24h TTL. S2: serializeSession maps
-    // the journalReaders Set to a string[] (JSON.stringify(Set) yields `{}`).
-    this.redis?.set(`orbitdeck:session:${id}`, serializeSession(s), 'EX', 86400).catch(()=>{});
-    // PG hook (if PG_URL set) — INSERT INTO sessions (room_id, scenario_id, spacecraft_id, created_by, payload) ...
-    // SRV-H3 fix: the pg Pool is a module-level lazy singleton (getPgPool
-    // below). The old code constructed a fresh Pool per set() call, leaking
-    // one pool (and its idle-client timers) per session write.
-    if (process.env.PG_URL) {
-      const pool = getPgPool();
-      pool.query('INSERT INTO sessions (room_id, payload) VALUES ($1,$2) ON CONFLICT (room_id) DO UPDATE SET payload=$2', [id, serializeSession(s)]).catch(()=>{});
-    }
-  }
-  /** Schedule a coalesced snapshot for a room. Repeated appends inside one
-   *  window collapse into a SINGLE full write, which is what turns the
-   *  snapshot cost from O(N) writes into O(N/window). */
-  private scheduleSnapshot(id: string, s: RoomSession): void {
-    if (this.walTimers.has(id)) return; // a flush is already pending for this room
-    const timer = setTimeout(() => {
-      this.walTimers.delete(id);
-      const latest = this.mem.get(id);
-      if (latest) {
-        // Advance the high-water mark so later set() calls for this room know
-        // the snapshot now covers every journal entry written so far.
-        this.lastSnapshottedSeq.set(id, latest.journalSeq);
-        this.writeSnapshot(id, latest);
-      }
-    }, RedisSessionStore.SNAPSHOT_COALESCE_MS);
-    // Never hold the process open for a snapshot.
-    timer.unref?.();
-    this.walTimers.set(id, timer);
-  }
-  /** Append-only WAL write. Returns false when the client has no WAL support,
-   *  so the caller falls back to the full snapshot (pre-W56 behaviour). */
-  private appendWal(id: string, entry: JournalWalEntry): boolean {
-    const rpush = this.redis?.rpush;
-    if (!rpush || !this.redis) return false;
-    const key = `orbitdeck:wal:${id}`;
-    rpush(key, JSON.stringify(entry)).catch(() => {});
-    // W59/ISS-03: bound the WAL. This comment USED to describe a trim that was
-    // never implemented — `appendWal` only ever called `rpush`, and there was no
-    // `LTRIM` anywhere in src/server, so `orbitdeck:wal:<id>` grew by one entry
-    // per journal append for the room's whole life AND was never deleted on
-    // teardown. A long-running deployment accumulated orphaned lists in Redis
-    // with no cap and no owner.
-    //
-    // `LTRIM key -K -1` keeps the K newest entries and drops the rest from the
-    // head. That is the right end to trim: the list is append-only, so the head
-    // holds the oldest entries and the tail the newest.
-    //
-    // Dropping the head is safe precisely because the SNAPSHOT is the recovery
-    // base and it advances behind the WAL (lastSnapshottedSeq). Any entry older
-    // than WAL_SLACK_ENTRIES is, by construction, already covered by a newer
-    // snapshot — so the trim can never remove the only copy of a journal event.
-    //
-    // The slack is what makes this O(1) per append: the exact trim bound would
-    // need an LLEN round-trip to index by `seq`, which would reintroduce the
-    // per-append network cost the WAL exists to eliminate. Slack costs a bounded
-    // amount of redundant replay on recovery and bounds memory without it.
-    //
-    // Fire-and-forget and error-swallowing to match the rpush above: the WAL is
-    // an optimisation, so a failed trim degrades to the old unbounded behaviour
-    // and never to data loss (the snapshot remains authoritative).
-    const ltrim = this.redis?.ltrim;
-    if (ltrim) ltrim(key, -RedisSessionStore.WAL_SLACK_ENTRIES, -1).catch(() => {});
-    return true;
-  }
-  set(id: string, s: RoomSession) {
-    this.mem.set(id, s);
-    // W44: locally written — authoritative, no read-through TTL needed.
-    this.expiry.delete(id);
-    // W56: non-journal mutations (seat join/leave, host seat, fault set) must
-    // still be reflected in the durable copy immediately — there is no WAL delta
-    // for them, so they write the snapshot directly.
-    const journalDelta = s.journalSeq - (this.lastSnapshottedSeq.get(id) ?? 0);
-    const hasDelta = journalDelta > 0;
-    if (hasDelta && this.appendWal(id, this.pendingWalEntry(id, s))) {
-      // O(1) append + coalesced snapshot.
-      this.scheduleSnapshot(id, s);
-    } else {
-      // No WAL support, or a non-journal mutation: write the snapshot now.
-      this.lastSnapshottedSeq.set(id, s.journalSeq);
-      this.writeSnapshot(id, s);
-    }
-  }
-  /** Build the WAL delta for the most recent journal append on this room. */
-  private pendingWalEntry(id: string, s: RoomSession): JournalWalEntry {
-    const lastEvent = s.journal.events[s.journal.events.length - 1];
-    const lastMirror = s.journal.mirrors[s.journal.mirrors.length - 1];
-    const useMirror = lastMirror !== undefined
-      && (lastEvent === undefined || lastMirror.seq > lastEvent.seq);
-    const payload = useMirror ? lastMirror : lastEvent;
-    if (!payload) {
-      // Defensive: a delta was computed but no entry exists (should be
-      // unreachable). Fall back to a snapshot rather than write a hole.
-      this.lastSnapshottedSeq.set(id, s.journalSeq);
-      return { seq: s.journalSeq, kind: 'event', payload: null as never, chainHeadAfter: s.journal.chainHead, ts: Date.now() };
-    }
-    return {
-      seq: payload.seq,
-      kind: useMirror ? 'mirror' : 'event',
-      payload,
-      chainHeadAfter: s.journal.chainHead,
-      // The two entry kinds carry their timestamp under different fields;
-      // `useMirror` (not a `kind` property — JournalMirrorSample has none)
-      // is what discriminates them here.
-      ts: useMirror ? (payload as JournalMirrorSample).wallClockMs : (payload as JournalEvent).ts,
-    };
-  }
-  delete(id: string) {
-    // W44: deleting invalidates the local read-through cache (value + TTL
-    // window) AND writes the delete through to Redis, so other instances'
-    // next hydrate sees the miss instead of resurrecting the room.
-    this.mem.delete(id);
-    this.expiry.delete(id);
-    // W56: cancel any pending coalesced snapshot and drop the WAL high-water
-    // mark, so a room id reused after deletion does not skip its first snapshot.
-    const timer = this.walTimers.get(id);
-    if (timer) { clearTimeout(timer); this.walTimers.delete(id); }
-    this.lastSnapshottedSeq.delete(id);
-    this.redis?.del(`orbitdeck:session:${id}`).catch(()=>{});
-    // W59/ISS-03: delete the WAL too. The room is being torn down, so its WAL
-    // is orphaned — the previous code left `orbitdeck:wal:<id>` in Redis
-    // permanently, holding every journal entry ever written for that room. With
-    // the LTRIM bound in appendWal the list is bounded in size (for clients that
-    // implement LTRIM — real ioredis does; a client that omits LTRIM is still
-    // unbounded, the intentional pre-W59 fallback), but without this DEL it is
-    // still an unbounded COUNT of dead keys: one per room ever created. `del`
-    // takes several keys, so the two deletes are one round-trip.
-    const del = this.redis?.del;
-    if (del) del(`orbitdeck:session:${id}`, `orbitdeck:wal:${id}`).catch(()=>{});
-  }
-  // D-21: shutdown hook — quit the Redis client so in-flight writes are not
-  // dropped inside the 8s exit window.
-  // W56: flush pending coalesced snapshots BEFORE quitting, otherwise every
-  // journal append inside the last coalescing window is lost on shutdown —
-  // the durable copy would be one window stale exactly when the process exits.
-  close(): void {
-    this.closed = true;
-    for (const [id, timer] of this.walTimers) {
-      clearTimeout(timer);
-      const latest = this.mem.get(id);
-      if (latest) {
-        this.lastSnapshottedSeq.set(id, latest.journalSeq);
-        this.writeSnapshot(id, latest);
-      }
-    }
-    this.walTimers.clear();
-    const client = this.redis as ({ quit?: () => Promise<unknown> } | null) | null;
-    client?.quit?.().catch(() => {});
-  }
-  size() { return this.mem.size; }
-  values() { return this.mem.values(); }
-  has(id: string) {
-    if (this.mem.has(id)) return true;
-    // W44: not cached locally — trigger a background read-through so the room
-    // (if it exists on the authoritative store) is visible to the next call.
-    // The sync interface cannot await the round-trip here.
-    void this.hydrate(id);
-    return false;
-  }
-}
 const activeSessions: SessionStore = process.env.REDIS_URL ? new RedisSessionStore() : new InMemorySessionStore();
 // S-04 fix: lower socketRoomMap cap from 5000 → 1000. Even with the bounded
 // cleanup loop, attacker-controlled disconnect storms could grow this to 5k
@@ -1531,12 +1005,20 @@ const HostCommandSchema = z
     faultType: z.string().regex(/^[A-Z0-9_]{1,64}$/).optional(),
     intensity: z.number().min(0).max(2).optional(),
     commandName: z.string().regex(/^[A-Z0-9_]{1,64}$/).optional(),
+    // D-20 wire caps: <=64 keys / <=16 KiB whole payload. journalSafeParameters
+    // truncation now dead but intentional — writer defense-in-depth net. The
+    // relay rejects the pathological payload instead of silently truncating
+    // the evidence record post-hoc. Mirrors HostStateSchema's whole-object
+    // byte budget (K6R-05).
     parameters: z
       .record(
         z.string().max(64),
         z.union([z.number().finite(), z.string().max(HOST_PARAM_VALUE_MAX_CHARS), z.boolean()])
       )
-      .optional(),
+      .optional()
+      .refine((p) => !p || Object.keys(p).length <= MAX_JOURNAL_PARAM_KEYS, {
+        message: 'parameter key count exceeds the 64-key cap',
+      }),
   })
   .superRefine((val, ctx) => {
     // Per-kind required fields (the old hand-rolled checks).
@@ -1545,6 +1027,18 @@ const HostCommandSchema = z
     }
     if (val.kind === 'inject' && !val.faultType) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['faultType'], message: 'faultType is required for kind=inject' });
+    }
+    if (val.parameters) {
+      let bytes = 0;
+      try {
+        bytes = Buffer.byteLength(JSON.stringify(val.parameters), 'utf8');
+      } catch {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['parameters'], message: 'parameters is not serializable' });
+        return;
+      }
+      if (bytes > MAX_JOURNAL_PARAM_TOTAL_BYTES) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['parameters'], message: 'parameter byte count exceeds the 16 KiB cap' });
+      }
     }
   });
 
@@ -1573,6 +1067,7 @@ const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(['instructor', 'observer']
 // random credential (stored hashed, rotatable, revocable); the shared secret
 // only BOOTSTRAPs identities with no registry entry.
 let operatorCredentials: Record<string, OperatorCredential> = {};
+let credentialsLoadFailed = false;
 void loadOperatorCredentials()
   .then((loaded) => {
     if (loaded) {
@@ -1580,7 +1075,11 @@ void loadOperatorCredentials()
       log.info({ identities: Object.keys(loaded).length }, '[Auth] Operator credential registry hydrated');
     }
   })
-  .catch(() => {});
+  .catch((err: unknown) => {
+    credentialsLoadFailed = true;
+    log.error({ err: err instanceof Error ? err.message : String(err) }, '[Auth] operator credential registry failed to load — failing closed');
+    process.exitCode = 1;
+  });
 function hashCredential(credential: string): string {
   return createHash('sha256').update(`orbitdeck-cred:${credential}`).digest('hex');
 }
@@ -1588,15 +1087,9 @@ function hashCredential(credential: string): string {
 function persistCredentials(): Promise<void> {
   return saveOperatorCredentials(operatorCredentials);
 }
-// Issued-token revocation: jti → exp. In-memory by design — tokens live 90 m,
-// so the set self-heals on restart and prunes on the 60 s sweeper below.
-const revokedTokenIds = new Map<string, number>();
-function pruneRevokedTokenIds(now: number = Date.now()): void {
-  for (const [jti, exp] of revokedTokenIds) {
-    if (exp <= now) revokedTokenIds.delete(jti);
-  }
-}
-setInterval(() => pruneRevokedTokenIds(), 60_000).unref();
+// Issued-token revocation (jti → exp) + its 60 s sweeper live in
+// ./auth.ts (imported above). The inline duplicate was deleted with the
+// inline verifier — one registry, not two.
 
 app.get('/api/health', (_req, res) => {
   // SRV-L5 fix: this endpoint used to disclose the full ALLOWED_ORIGINS list,
@@ -1607,7 +1100,7 @@ app.get('/api/health', (_req, res) => {
     status: 'OPERATIONAL',
     activeSessionCount: activeSessions.size(),
     uptime: process.uptime(),
-    redis: redisHealth,
+    redis: getRedisHealth(),
   });
 });
 
@@ -2588,19 +2081,8 @@ app.get('/.well-known/jwks.json', (_req, res) => {
   }
 });
 
-function verifyAuthHeader(authHeader: string | undefined): JwtPayload | null {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7);
-  try {
-    const decoded = jwt.verify(token, getJwtVerifyKey() as string, getJwtVerifyOptions()) as JwtPayload;
-    if (!decoded.operatorId || !decoded.role) return null;
-    // D-03: a revoked token id fails closed even while the signature is valid.
-    if (decoded.jti && revokedTokenIds.has(decoded.jti)) return null;
-    return decoded;
-  } catch {
-    return null;
-  }
-}
+// verifyAuthHeader is imported from ./auth.ts (single source; the inline
+// duplicate was deleted with the inline verifier).
 
 // SEC-04 fix (2026-09-09): registration-secret comparisons now run in constant
 // time. `===` short-circuits on the first differing byte, leaking a timing
@@ -2708,6 +2190,9 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
   let operatorIdTrusted = false;
   if (PRIVILEGED_ROLES.has(requestedRole)) {
     const entry = operatorId ? operatorCredentials[operatorId] : undefined;
+    if (credentialsLoadFailed) {
+      return res.status(503).json({ error: 'Operator credential registry failed to load — service unavailable' });
+    }
     if (entry) {
       // D-03: the identity is registered — the per-identity credential is the
       // ONLY thing that authenticates it. The shared secret is no longer
@@ -3511,95 +2996,12 @@ io.use((socket, next) => {
   }
 });
 
-// S-04 fix: room ownership is bound to a role on the active session. A socket
-// may join a room only if:
-//   1. The room already exists in `activeSessions` (no longer auto-create on
-//      join — caller must POST /api/auth/issue-room or have been invited).
-//   2. The joiner holds an instructor/trainee/observer role.
-//   3. The room has not hit its role-specific participant cap.
-//
-// Returns { ok, reason } so the socket handler can emit the matching error
-// code without re-implementing the rules.
-interface CanJoinRoomResult { ok: boolean; reason?: string; code?: string }
-/** W56 (audit item 1): may `operatorId` hold the instructor seat of `session`?
- *
- *  The three-tier rule, in order:
- *   1. The creator (`createdBy`) may ALWAYS reclaim. This is not a courtesy —
- *      it is the deployed contract gateCodes.test.ts:5-17 and
- *      w53LeadServer.test.ts pin, and denying it would strand a room forever.
- *   2. A durable REVOCATION always denies, even against an active grant.
- *   3. Otherwise, if the session has an explicit `handover` grant, only an
- *      allowlisted operator may take over; everyone else is denied.
- *  With NO `handover` object at all, tier 3 does not run and the original
- *  anyone-may-claim behaviour applies — which is what preserves every
- *  pre-existing reclaim case exactly.
- */
-function instructorSeatAuthorized(session: RoomSession, operatorId: string): boolean {
-  if (session.createdBy === operatorId) return true;
-  const grant = session.handover;
-  if (!grant) return true; // no explicit narrowing ⇒ deployed reclaim contract
-  if (grant.revoked.includes(operatorId)) return false;
-  return grant.grantedTo.includes(operatorId);
-}
-function canJoinRoom(socket: { id: string; data: { user?: JwtPayload } }, roomId: string): CanJoinRoomResult {
-  const user = socket.data.user as JwtPayload | undefined;
-  if (!user || !user.role) {
-    return { ok: false, code: 'UNAUTHENTICATED', reason: 'Socket missing JWT payload' };
-  }
-  if (!activeSessions.has(roomId)) {
-    return { ok: false, code: 'ROOM_NOT_FOUND', reason: `Room ${roomId} does not exist` };
-  }
-  const session = activeSessions.get(roomId)!;
-  // Role-bound ownership: instructor owns the room; trainees/observers may
-  // only join if the instructor is present and there is room for them.
-  // Wave 53 (audit B-6): while the creating instructor still HOLDS the seat,
-  // nobody else may take it — before this check any instructor JWT could seat
-  // a room another instructor created and inherit its inject/clear/journal/
-  // round rights. Ownership is intentionally released when the creator's seat
-  // is released on disconnect (the deployed reclaim contract: a room whose
-  // instructor drops is instructor-claimable again), so the guard is scoped
-  // to the live-seat case, not to the room's lifetime.
-  if (user.role === 'instructor') {
-    // Deployed contract: a room with SOME instructor seated reports
-    // ROOM_HAS_INSTRUCTOR (gateCodes pins this code).
-    //
-    // W53 (audit B-6) considered a hard `createdBy` refusal here and measured
-    // why it is wrong: the shipped reclaim contract (gateCodes "instructor
-    // disconnect releases the seat; the surviving room is instructor-claimable
-    // again") is intentional product behaviour — rooms are reusable. What the
-    // audit's evidence actually shows is an ACCOUNTABILITY gap, not a join
-    // gap: a different instructor could inherit inject/clear/journal/round
-    // rights with nothing in the record saying the leadership changed. That is
-    // closed at the seat-assignment site below, which journals the handover.
-    if (session.instructorSocketId && session.instructorSocketId !== socket.id) {
-      return { ok: false, code: 'ROOM_HAS_INSTRUCTOR', reason: 'Room already has an instructor; only one instructor per mission' };
-    }
-    // W56 (audit item 1): the FREE-seat case is where cross-instructor seizure
-    // actually lived. Before this, ANY instructor could take over a room
-    // created by someone else the moment its instructor dropped — inheriting
-    // inject/clear/journal/round rights. `createdBy` is still not a hard gate
-    // (that would break the pinned reclaim contract above), so the narrowing is
-    // EXPLICIT and opt-in: it applies only when the session carries a `handover`
-    // grant. With no grant, behaviour is byte-for-byte the pre-W56 contract.
-    if (!instructorSeatAuthorized(session, user.operatorId)) {
-      return {
-        ok: false,
-        code: 'HANDOVER_NOT_AUTHORIZED',
-        reason: 'Instructor handover for this room has not been authorized; ask the room\'s creator to authorize you',
-      };
-    }
-    return { ok: true };
-  }
-  // Trainee / observer paths
-  if (!session.instructorSocketId) {
-    return { ok: false, code: 'NO_INSTRUCTOR', reason: 'Room has no instructor present; trainees cannot join an unowned room' };
-  }
-  const MAX_TRAINEES = 16;
-  if (session.traineeSocketIds.length >= MAX_TRAINEES) {
-    return { ok: false, code: 'ROOM_FULL', reason: `Trainee cap reached (${MAX_TRAINEES})` };
-  }
-  return { ok: true };
-}
+// ─── Room admission ──────────────────────────────────────────────────────────
+// canJoinRoom + its result type live in ./roomAdmission.ts (imported above,
+// single source). The inline duplicate (canJoinRoom / instructorSeatAuthorized
+// / CanJoinRoomResult — S-04 gate, W53/W56 rules) was deleted: the extracted
+// module carries the rules verbatim and is what roomAdmission.test.ts pins.
+// server.ts supplies the room lookup (`activeSessions`) at the call site.
 
 /** ADV-02: the session broadcast shape. The full RoomSession now carries the
  *  journal (multi-MB) plus journal bookkeeping — none of it belongs in a
@@ -3634,7 +3036,7 @@ io.on('connection', (socket) => {
     // session state. Previously any authenticated socket could join any
     // roomId and silently create it; that opened the door to enumeration
     // (roomId = "room-1", "room-2", ...) and unbounded session creation.
-    const gate = canJoinRoom(socket, roomId);
+    const gate = canJoinRoom(socket, roomId, (id) => activeSessions.get(id));
     if (!gate.ok) {
       socket.emit('error', { code: gate.code ?? 'JOIN_DENIED', message: gate.reason });
       return;
@@ -4286,7 +3688,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: canJoinRoom, pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 /**
  * W59/ISS-04: restore sessions from the last-good checkpoint at boot.
@@ -4400,11 +3802,7 @@ async function closePersistenceResources(): Promise<void> {
       log.error({ err }, '[Shutdown] session checkpoint write failed');
     }
   }
-  if (pgPoolPromise) {
-    void pgPoolPromise
-      .then((pool) => (pool as unknown as { end?: () => Promise<unknown> }).end?.() ?? undefined)
-      .catch(() => undefined);
-  }
+  await closePgPool();
   try {
     (activeSessions as SessionStore & { close?: () => void }).close?.();
   } catch {

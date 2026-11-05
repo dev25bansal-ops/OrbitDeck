@@ -244,6 +244,21 @@ class LiveTelemetryService {
    *  SUCCESSFUL one, so a 500 ms poll loop reports an outage once instead of
    *  twice a second. See the catch in refreshOpssatCache. */
   private opssatRefreshWarned = false;
+  /**
+   * Per-method outage latches for the catch{return null} fallbacks.
+   *
+   * These fetches are polled (5–30 s cadence), so an unconditional warn from
+   * each would emit ~a line per poll and bury the one that matters. One
+   * console.warn per METHOD per outage (cleared on the next success), same
+   * pattern as `opssatRefreshWarned`.
+   */
+  private issProxyWarned = false;
+  private liveStreamsWarned = false;
+  private fleetTlesWarned = false;
+  private esaAdbCatalogWarned = false;
+  private esaAdbChannelWarned = false;
+  private esaAdbFrameWarned = false;
+  private esaAdbLabelsWarned = false;
   private esaAdbChannels: string[] = [];
   private esaAdbChannelIdx = 0;
   private esaAdbRowOffset = 0;
@@ -394,9 +409,17 @@ class LiveTelemetryService {
         console.warn(`[LiveTelemetry] ISS proxy frame rejected (unusable ${rejectedFields.join(', ')}) — keeping synthetic twin`);
         return null;
       }
+      this.issProxyWarned = false;
       return frame;
-    } catch {
-      // Fallback gracefully — ISS proxy offline
+    } catch (err) {
+      // Fallback gracefully — ISS proxy offline (silent-failure residual:
+      // the null degrade is correct for physicsEngine, but it must be visible).
+      if (!this.issProxyWarned) {
+        this.issProxyWarned = true;
+        console.warn(
+          `[LiveTelemetry] ISS proxy fetch failed (${err instanceof Error ? err.message : String(err)}); keeping synthetic twin.`,
+        );
+      }
     }
     return null;
   }
@@ -539,7 +562,7 @@ class LiveTelemetryService {
         esa: datasets?.opssat || null,
         nasa: summary || null,
         dataSourceNames: [
-          'ESA OPS-SAT On-Orbit Telemetry (Zenodo DOI: 10.5281/zenodo.15108715) — CC-BY-4.0',
+          'ESA OPS-SAT On-Orbit Telemetry (Zenodo DOI: 10.5281/zenodo.12588358) — CC-BY-4.0',
           'NASA JPL Telemanom Labeled Spacecraft Telemetry (SMAP / MSL) — Apache-2.0',
           'NOAA Space Weather Prediction Center (GOES-18 Primary X-Ray) — Public Domain',
           'Live NORAD Two-Line Element (TLE) LEO Orbit Tracker — CelesTrak',
@@ -565,19 +588,50 @@ class LiveTelemetryService {
       // cannot pin the 5 s poll loop (paired with the in-flight guard in
       // telemetryStore.refreshTelemetrySnapshot). Timeout applies to this call only.
       const res = await fetch('/api/streams/live', { signal: AbortSignal.timeout(8000) });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch { return null; }
+      if (!res.ok) {
+        if (!this.liveStreamsWarned) {
+          this.liveStreamsWarned = true;
+          console.warn(`[LiveTelemetry] Unified live streams request failed (HTTP ${res.status}); feeds read stale/absent.`);
+        }
+        return null;
+      }
+      const data = (await res.json()) as LiveStreamData;
+      this.liveStreamsWarned = false;
+      return data;
+    } catch (err) {
+      if (!this.liveStreamsWarned) {
+        this.liveStreamsWarned = true;
+        console.warn(
+          `[LiveTelemetry] Unified live streams fetch failed (${err instanceof Error ? err.message : String(err)}); feeds read stale/absent.`,
+        );
+      }
+      return null;
+    }
   }
 
   // 7. Real CelesTrak TLEs for fleet satellites
   public async fetchFleetTles(): Promise<FleetTle[] | null> {
     try {
       const res = await fetch('/api/streams/tles', { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (!this.fleetTlesWarned) {
+          this.fleetTlesWarned = true;
+          console.warn(`[LiveTelemetry] Fleet TLEs request failed (HTTP ${res.status}); ground track falls back to synthetic.`);
+        }
+        return null;
+      }
       const data = await res.json();
+      this.fleetTlesWarned = false;
       return data.satellites || null;
-    } catch { return null; }
+    } catch (err) {
+      if (!this.fleetTlesWarned) {
+        this.fleetTlesWarned = true;
+        console.warn(
+          `[LiveTelemetry] Fleet TLEs fetch failed (${err instanceof Error ? err.message : String(err)}); ground track falls back to synthetic.`,
+        );
+      }
+      return null;
+    }
   }
 
   // 7b. Server-side ISS mirror + SatNOGS TLE mirror via the unified snapshot.
@@ -601,18 +655,52 @@ class LiveTelemetryService {
   public async fetchEsaAdbCatalog(): Promise<EsaAdbCatalog | null> {
     try {
       const res = await fetch(`${API_BASE}/esaadb/catalog`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch { return null; }
+      if (!res.ok) {
+        if (!this.esaAdbCatalogWarned) {
+          this.esaAdbCatalogWarned = true;
+          console.warn(`[LiveTelemetry] ESA-ADB catalog request failed (HTTP ${res.status}); channel walk stays empty.`);
+        }
+        return null;
+      }
+      const data = (await res.json()) as EsaAdbCatalog;
+      this.esaAdbCatalogWarned = false;
+      return data;
+    } catch (err) {
+      if (!this.esaAdbCatalogWarned) {
+        this.esaAdbCatalogWarned = true;
+        console.warn(
+          `[LiveTelemetry] ESA-ADB catalog fetch failed (${err instanceof Error ? err.message : String(err)}); channel walk stays empty.`,
+        );
+      }
+      return null;
+    }
   }
 
   // 9. ESA-ADB channel frames — paginated real telemetry from converted pickle data
   public async fetchEsaAdbChannel(channel: string, offset = 0, limit = 100): Promise<EsaAdbPage | null> {
     try {
       const res = await fetch(`${API_BASE}/esaadb/${encodeURIComponent(channel)}?offset=${offset}&limit=${limit}`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch { return null; }
+      if (!res.ok) {
+        if (!this.esaAdbChannelWarned) {
+          this.esaAdbChannelWarned = true;
+          console.warn(
+            `[LiveTelemetry] ESA-ADB channel '${channel}' request failed (HTTP ${res.status}); frame reads no-data.`,
+          );
+        }
+        return null;
+      }
+      const data = (await res.json()) as EsaAdbPage;
+      this.esaAdbChannelWarned = false;
+      return data;
+    } catch (err) {
+      if (!this.esaAdbChannelWarned) {
+        this.esaAdbChannelWarned = true;
+        console.warn(
+          `[LiveTelemetry] ESA-ADB channel '${channel}' fetch failed (${err instanceof Error ? err.message : String(err)}); frame reads no-data.`,
+        );
+      }
+      return null;
+    }
   }
 
   // 10. ESA-ADB next frame stream — cycles through converted channels like OPSSAT
@@ -657,21 +745,49 @@ class LiveTelemetryService {
       // This reader's documented no-data value is null (see its catch); a
       // non-numeric cell is exactly that, not a zero.
       if (value === null) return null;
+      this.esaAdbFrameWarned = false;
       return {
         channel: page.channel,
         timestamp: String(row.time ?? row.timestamp ?? ''),
         value,
       };
-    } catch { return null; }
+    } catch (err) {
+      if (!this.esaAdbFrameWarned) {
+        this.esaAdbFrameWarned = true;
+        console.warn(
+          `[LiveTelemetry] ESA-ADB frame walk failed (${err instanceof Error ? err.message : String(err)}); stream reads no-data.`,
+        );
+      }
+      return null;
+    }
   }
 
   // 11. ESA-ADB anomaly labels
   public async fetchEsaAdbLabels(): Promise<{ totalLabels: number; rows: { ID: string; Channel: string; StartTime: string; EndTime: string }[] } | null> {
     try {
       const res = await fetch(`${API_BASE}/esaadb-labels`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch { return null; }
+      if (!res.ok) {
+        if (!this.esaAdbLabelsWarned) {
+          this.esaAdbLabelsWarned = true;
+          console.warn(`[LiveTelemetry] ESA-ADB labels request failed (HTTP ${res.status}); anomaly overlay reads empty.`);
+        }
+        return null;
+      }
+      const data = (await res.json()) as {
+        totalLabels: number;
+        rows: { ID: string; Channel: string; StartTime: string; EndTime: string }[];
+      };
+      this.esaAdbLabelsWarned = false;
+      return data;
+    } catch (err) {
+      if (!this.esaAdbLabelsWarned) {
+        this.esaAdbLabelsWarned = true;
+        console.warn(
+          `[LiveTelemetry] ESA-ADB labels fetch failed (${err instanceof Error ? err.message : String(err)}); anomaly overlay reads empty.`,
+        );
+      }
+      return null;
+    }
   }
 }
 

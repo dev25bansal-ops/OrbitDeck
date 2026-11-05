@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import React from 'react';
 import * as THREE from 'three';
-import { createSceneRoot, type SceneRoot } from './r3fHostConfig';
+import { createSceneRoot, type SceneRoot } from '../../../tests/helpers/r3fHostConfig';
 
 let root: SceneRoot;
 

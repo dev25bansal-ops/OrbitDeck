@@ -28,7 +28,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import * as THREE from 'three';
-import { createSceneRoot, type SceneRoot } from './r3fHostConfig';
+import { createSceneRoot, type SceneRoot } from '../../../tests/helpers/r3fHostConfig';
 import type { R3FHarness } from '../../../tests/helpers/r3fHarness';
 
 const h = vi.hoisted(() => ({ r: null as null | R3FHarness }));

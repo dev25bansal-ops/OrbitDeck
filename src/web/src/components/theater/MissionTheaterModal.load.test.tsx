@@ -188,6 +188,15 @@ describe('W59 · the theater loads a journal and reports what it verified', () =
     fireEvent.click(load);
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it('rejects a journal payload missing mirrors or events arrays without setting the journal', async () => {
+    stubFetch({ roomId: 'room-w59' });
+    render(<MissionTheaterModal onClose={() => undefined} initialRoomId="room-w59" />);
+    fireEvent.click(screen.getByRole('button', { name: 'LOAD JOURNAL' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    expect(screen.getByRole('alert').textContent ?? '').toMatch(/malformed/i);
+    expect(bodyText()).not.toContain('0 events');
+  });
 });
 
 describe('W59 (THEATER-1) · the scrub bar and playback stay inside the sample window', () => {

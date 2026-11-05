@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   Play, Pause, Download, GitBranch
 } from 'lucide-react';
@@ -31,6 +31,12 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2 | 5>(1);
+  // P2: onSeek via a ref so the playback interval stays subscribed — a parent
+  // re-render (1 Hz history tick) must not tear down and recreate the timer.
+  const onSeekRef = useRef(onSeek);
+  useLayoutEffect(() => {
+    onSeekRef.current = onSeek;
+  });
   const playbackRef = useRef({ index: playbackIndex, length: history.length });
   // BUG-01: assigned in useLayoutEffect (never during render) so a concurrent
   // re-render cannot commit a torn snapshot into the replay interval below.
@@ -76,11 +82,11 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
       // last + 1 whenever the index is already at the end — one past the
       // newest frame, i.e. out of range for the bar's own `max`.
       const next = Math.min(Math.max(0, index) + 1, last);
-      onSeek(next);
+      onSeekRef.current(next);
       if (next >= last) setIsPlaying(false);
     }, 1000 / playbackSpeed);
     return () => clearInterval(interval);
-  }, [isLive, isPlaying, onSeek, playbackSpeed]);
+  }, [isLive, isPlaying, playbackSpeed]);
 
   // W59/ISS-31: leaving replay mode must also stop the transport. The timer
   // effect above returns early when isLive, so a play state raised just before
@@ -154,7 +160,10 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
   const currentSnapshot = history[safeIndex];
   // A07 NIT-2: keep the frame index while scanning — the old code re-ran
   // history.indexOf(evt) (O(n)) per bookmark per render; this is O(n) once.
-  const bookmarkedEvents = history.flatMap((h, i) => (h.eventLabel ? [{ frame: i, evt: h }] : []));
+  const bookmarkedEvents = useMemo(
+    () => history.flatMap((h, i) => (h.eventLabel ? [{ frame: i, evt: h }] : [])),
+    [history],
+  );
   // A07 MINOR-2: the scrubber's visible position (live rides the newest frame).
   const playheadIndex = isLive ? maxIndex : safeIndex;
 
@@ -168,7 +177,9 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             additive and cannot collide with it. */}
         <button
           type="button"
+          disabled={history.length === 0}
           onClick={() => {
+            if (history.length === 0) return;
             if (isLive) {
               onToggleLive(false);
               setIsPlaying(true);
@@ -178,7 +189,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           }}
           aria-label={!isLive && isPlaying ? 'Pause replay' : 'Play historical telemetry'}
           aria-pressed={!isLive && isPlaying}
-          className={`p-1.5 rounded-lg transition border shadow-sm ${
+          className={`p-1.5 rounded-lg transition border shadow-sm disabled:opacity-40 disabled:cursor-not-allowed ${
             !isLive && isPlaying
               ? 'bg-mcc-caution text-black border-mcc-caution'
               : 'bg-mcc-panel2 text-mcc-info border-mcc-line hover:bg-mcc-line'
@@ -235,7 +246,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             what it is so the header MET and this readout can never again
             read as one clock contradicting the other. */}
         <span className="text-[10px] text-slate-400 font-semibold shrink-0" title="Replay buffer frame (1 frame = 1 s snapshot)">
-          BUF #{Math.max(0, playheadIndex).toString().padStart(3, '0')}
+          {history.length === 0 ? 'NO DATA' : `BUF #${Math.max(0, playheadIndex).toString().padStart(3, '0')}`}
         </span>
 
         <div className="relative flex-1 flex items-center">
@@ -244,11 +255,14 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             min={0}
             max={maxIndex}
             value={playheadIndex}
+            disabled={history.length === 0}
             onChange={(e) => {
               if (history.length === 0) return;
               onToggleLive(false);
               setIsPlaying(false);
-              onSeek(Number(e.target.value));
+              const v = Number(e.target.value);
+              if (!Number.isFinite(v)) return;
+              onSeek(Math.min(Math.max(0, Math.floor(v)), maxIndex));
             }}
             /* A07 MINOR-2: a bare slider announced only its numeric value to
                screen readers; label + valuetext say what it IS and where the
@@ -298,7 +312,11 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
       <div className="flex items-center space-x-3 shrink-0 text-[10px]">
         {/* A07 MINOR-4: slate-400 for the 10px metric label contrast. */}
         <div className="text-slate-400 font-semibold">
-          BUFFER: <strong className="text-mcc-text">{history.length} frames</strong>
+          {history.length === 0 ? (
+            <span role="note">NO DATA — buffer empty</span>
+          ) : (
+            <>BUFFER: <strong className="text-mcc-text">{history.length} frames</strong></>
+          )}
         </div>
         {onForkCounterfactual && (
           <button

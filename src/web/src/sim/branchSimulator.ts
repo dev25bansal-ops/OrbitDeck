@@ -246,15 +246,42 @@ function firstSettleTime(series: BranchSeriesPoint[]): number | null {
   return null;
 }
 
+/** Upper bound for a counterfactual horizon. Above this the run costs tens of
+ *  thousands of engine ticks — past any useful debrief and well beyond the
+ *  D-45 worker budget — so it is refused up front with a message the operator
+ *  can act on, instead of burning the full timeout. */
+export const MAX_BRANCH_HORIZON_SECONDS = 7200;
+
 /** Run one timeline forward from a checkpoint. The branch twin is SILENT
  *  (twin-scoped flag — the live console's audio is never muted, even on the
- *  main-thread fallback path). */
+ *  main-thread fallback path).
+ *
+ *  D-42 (audit P2): validates the horizon before constructing any engine.
+ *  A NaN/0/negative horizon previously produced a vacuous zero-length series
+ *  (and `Math.ceil(NaN / STEP_S)` = NaN steps, so the loop never ran); a
+ *  multi-day horizon ran unbounded ticks inside the worker. Both now throw a
+ *  named RangeError that `runCounterfactual`/the modal's error surface render.
+ */
 function simulateTimeline(
   checkpoint: TwinCheckpoint,
   missionStartMs: number,
   events: BranchEvent[],
   horizonSeconds: number
 ): BranchSeriesPoint[] {
+  if (typeof horizonSeconds !== 'number' || !Number.isFinite(horizonSeconds) || horizonSeconds <= 0) {
+    throw new RangeError(
+      `branchSimulator: horizonSeconds must be a positive finite number, got ${String(horizonSeconds)}`,
+    );
+  }
+  if (horizonSeconds > MAX_BRANCH_HORIZON_SECONDS) {
+    throw new RangeError(
+      `branchSimulator: horizonSeconds ${horizonSeconds} exceeds the ${MAX_BRANCH_HORIZON_SECONDS} s maximum — shorten the horizon or fork at a later frame`,
+    );
+  }
+  if (typeof missionStartMs !== 'number' || !Number.isFinite(missionStartMs)) {
+    throw new RangeError(`branchSimulator: missionStartMs must be a finite epoch, got ${String(missionStartMs)}`);
+  }
+
   const twin = new SatelliteDigitalTwin(checkpoint.state.spacecraftModel, {
     missionStartMs,
     enableLiveFeeds: false,

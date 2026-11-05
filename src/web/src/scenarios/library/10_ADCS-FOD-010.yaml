@@ -1,0 +1,195 @@
+# W39: canonical runtime scenario source (compiled by src/web/src/scenarios/loader.ts).
+# Pack 10 of the ten-pack FDIR library.
+# ADCS / reaction-wheel #2 — the FALSE-ALARM / DISCRIMINATION drill.
+# Doctrine: CONFIRM THE TELL, THEN COMMIT. Nothing is isolated until the
+# telemetry proves the deviation is real, and a warning-band excursion that has
+# not reached the 0.85 A critical line does NOT justify spending the spare
+# wheel or parking the vehicle in safe-hold.
+scenario_id: SCN-ADCS-10
+code: ADCS-FOD-010
+title: "RW-2 Current-Deviation Warning: Confirm the Telemetry Before You Commit the Spare"
+subsystem: adcs
+difficulty: Standard
+summary: >-
+  This pack is the DISCRIMINATION sibling of SCN-ADCS-01 and SCN-ADCS-06. Packs 01
+  and 06 teach the opposite judgement: a wheel fault that has crossed the critical
+  current line is committed to the spare, fast. This pack teaches the harder half of
+  the doctrine — the call you make BEFORE that line is crossed. The annunciator here
+  is a WARNING-band current deviation on a single slowly-degrading wheel: the bearing
+  friction is climbing, the wheel is warm, and it is still delivering nominal torque
+  at nominal speed. The correct operator reads the wheel-bay strip, confirms the
+  deviation is real and isolated to RW-2, checks that RW-4 is healthy and that the
+  attitude is undisturbed, and then holds. Isolating RW-2 on a warning-band
+  deviation trades a working wheel and the vehicle's pointing plan for nothing, and
+  a blanket safe-hold is worse still: the twin's ADCS_ENTER_SAFE_HOLD pins the body
+  rates at 0.010 deg/s, and this pack's 0.005 deg/s bar is exactly what catches that
+  over-reaction. The authored severity is deliberately low: with an effective ramp of
+  4.0e-5 per second the current crosses the 0.55 A warning line around T+150 and
+  does not reach the 0.85 A critical line until roughly T+310, which is past the
+  end of this drill's step budget. If the excursion does continue past that point,
+  the correct answer changes to the doctrine of pack 01 — commit the spare.
+historical_analog: >-
+  The early-advisory pattern in reaction-wheel health monitoring on long-duration
+  observatories: a single wheel's current slowly walks out of its nominal envelope
+  while the wheel keeps spinning and the attitude stays quiet, and the accepted
+  response is to pull the wheel telemetry, confirm the trend against the sibling
+  wheel, and continue operating until the fault crosses the critical line — not to
+  burn a redundant wheel or a propellant margin on a warning.
+trigger_time_s: 5
+inject:
+  target_component: "RW-2"
+  fault_type: RW2_BEARING_DEGRADATION
+  onset_time_s: 5.0
+  # Low severity on purpose: this pack is about the judgement BELOW the critical
+  # line. `intensity` is multiplied into the bearing ramp (physicsEngine.ts:1376),
+  # so it is the honest knob for "how far this excursion gets".
+  intensity: 0.25
+  # HONEST PARAMETER NOTE (measured on the real twin, physicsEngine.ts:1368-1434):
+  # the RW2 arm reads exactly ONE parameter key — friction_rate_per_sec — and
+  # multiplies it by the injected intensity:
+  #   frictionCoeff = min(0.085, 0.011 + elapsed * friction_rate_per_sec * intensity)
+  #   currentDrawAmps = 0.38 + (frictionCoeff - 0.011) * 35 + noise(+/- 0.04 A)
+  #   temperatureC     = min(78.0, 24.1 + (frictionCoeff - 0.011) * 650)
+  #   speedRpm         = 1800 - (frictionCoeff > 0.03 ? (frictionCoeff - 0.03) * 12000 : 0)
+  # so 0.00016 * 0.25 = 4.0e-5 per second of mission time, an effective ramp of
+  # 4.0e-5 (the engine's historical default for this key is 0.0015, which is ~37x
+  # faster and would blow straight through the critical line). The other six RW
+  # keys the loader ALLOWS (friction_coeff_initial, friction_coeff_terminal,
+  # motor_torque_constant_kt, thermal_coupling_c_per_amp, noise_variance_rpm,
+  # current_ripple_amps) are declared-but-inert here, so this pack declares none
+  # of them: a knob that does nothing is worse than no knob, because the pack then
+  # looks tuned and is not.
+  parameters:
+    friction_rate_per_sec: 0.00016
+recommended_telemetry_lookups: [RW_CURRENT_DRAW, RW_TEMPERATURE, ATTITUDE_RATES]
+telemetry_signatures:
+  - parameter: ADCS_RW2_CURRENT_AMPS
+    nominal_envelope: [0.35, 0.45]
+    warning_threshold: 0.55
+    critical_threshold: 0.85
+    apid: 0x102
+  - parameter: ADCS_RW2_TEMPERATURE_C
+    nominal_envelope: [20.0, 26.0]
+    warning_threshold: 30.0
+    critical_threshold: 45.0
+    apid: 0x102
+  - parameter: ADCS_RW4_CURRENT_AMPS
+    nominal_envelope: [0.35, 0.45]
+    apid: 0x102
+steps:
+  - id: step_detect_fod_warning
+    phase: detect
+    label: "1. Acknowledge the RW-2 Current-Deviation Warning (Do Not Act Yet)"
+    description: >-
+      Acknowledge the ADCS annunciator and note the time. The deviation is a
+      WARNING-band current excursion on RW-2 — the wheel's bearing friction is
+      climbing, but the wheel is still commanded to run at 1800 rpm and is still
+      delivering torque. Nothing is isolated at this step, because nothing has
+      been confirmed yet: the annunciator says a channel is out of envelope, not
+      that the fault is critical. A blanket safe-hold here is a mistake, not
+      caution — the vehicle is pointed, the attitude is quiet, and a warning-band
+      current deviation does not justify parking the stack.
+    action_required: "Acknowledge the RW-2 current-deviation annunciator on the ADCS panel and record the time of annunciation."
+    consequences_if_skipped: "The annunciator stays latched and the operator loses the timestamp that every later judgement is measured against."
+    time_limit_s: 30
+  - id: step_confirm_wheel_bay
+    phase: detect
+    label: "2. Confirm the Deviation on the Wheel-Bay Telemetry"
+    description: >-
+      Pull the wheel-bay strip and establish three things from the data rather
+      than from the annunciator: RW-2's current is genuinely above the 0.55 A
+      warning line and not a single-frame glitch; RW-2's temperature is climbing
+      but is nowhere near the 45 degC critical line; and RW-4 is drawing its
+      nominal current, so the deviation is isolated to one wheel rather than a
+      bus-level disturbance. The read-only diagnostic is a query, not an uplink:
+      it changes nothing on the spacecraft, which is the point — you cannot
+      confirm a fault by acting on it.
+    command_snippet: "TELEMETRY_QUERY_ADCS_SUBSYSTEM(RW_BAY)"
+    action_required: "Request the reaction-wheel bay telemetry and read RW-2 current, temperature and RW-4 current."
+    consequences_if_skipped: "The distinction between a real degradation and a telemetry transient is never established, and the call to hold or to commit is made blind."
+    time_limit_s: 35
+  - id: step_cross_check_sibling
+    phase: detect
+    label: "3. Cross-Check the Sibling Wheel and the Attitude Channels"
+    description: >-
+      Compare against the rest of the ADCS picture: RW-4 must be healthy and
+      available as the spare, and the body rates must still be inside the
+      0.005 deg/s band, which is the evidence that the wheel is degrading
+      WITHOUT a pointing excursion behind it. A real pointing anomaly would
+      show up here as a rate excursion that a wheel swap would not fix. If both
+      of these read clean, the correct action is still no action: hold, and keep
+      the spare in reserve.
+    action_required: "Confirm RW-4 is healthy and available, and confirm the attitude rate channels are still inside the nominal band."
+    consequences_if_skipped: "A degraded wheel and a pointing anomaly look identical on the annunciator panel, and holding through a real pointing anomaly is a much worse error than holding through a wheel warning."
+    time_limit_s: 25
+  - id: step_verify_fod_hold
+    phase: verify
+    label: "4. Verify the Excursion Is Still Warning-Band and the Vehicle Is Undisturbed"
+    description: >-
+      Close out the check: confirm RW-2 is still commanded to run and still
+      within the warning band rather than the critical band, confirm the
+      attitude rates have stayed inside 0.005 deg/s, and confirm the vehicle is
+      still on its pointing plan. If the current has since walked past the
+      0.85 A critical line, this drill's doctrine has been overtaken and the
+      correct response is pack 01's: deselect RW-2 and bring RW-4 up. Within
+      the authored severity of this pack the excursion does not get there inside
+      the step budget.
+    action_required: "Read the final RW-2 current and the attitude rate channels, and confirm the vehicle is still on the pointing plan."
+    consequences_if_skipped: "An excursion that was never closed out can be walked into the critical line with no one watching the trend."
+    time_limit_s: 25
+success_criteria:
+  - "Spacecraft body rates < 0.005°/s"
+  - "Total recovery executed under 320 seconds (step budgets sum to 115 s + 205 s margin)"
+  # HONESTY NOTE — why this pack ships TWO criteria, and what it does NOT claim.
+  #
+  # This pack is graded in the OPPOSITE direction to the other nine: the correct
+  # answer is to NOT act, so the criteria have to PASS for an operator who
+  # correctly changes nothing. Both shipped criteria do exactly that, and both
+  # are still falsifiable:
+  #
+  # 1. "Spacecraft body rates < 0.005°/s" reads max |attitude.ratesDegS| and
+  #    FAILS the over-reaction this pack exists to prevent. Measured on the real
+  #    twin: the twin's ADCS_ENTER_SAFE_HOLD handler pins ratesDegS at
+  #    [0.010, 0.010, 0.010] deg/s, so a blanket safe-hold reads 0.010 against
+  #    this 0.005 bar and FAILS. A hold-the-line operator leaves the rates
+  #    nominal and PASSES. The same bar is also what a thruster fight would
+  #    break, because the RW2 arm only writes a rate channel
+  #    (ratesDegS[1] = 0.08 * intensity) once the bearing friction passes 0.04,
+  #    which at this pack's authored severity it never does.
+  #
+  # 2. "Total recovery executed under 320 seconds" reads ctx.elapsedSeconds, the
+  #    operator's own clock, and grades TEMPO: the excursion was acknowledged,
+  #    confirmed and closed out inside the pack's budget. The number is larger
+  #    than the other packs' bars on purpose, because THIS pack's annunciator
+  #    arrives late by design (a slow bearing ramp crosses the 0.55 A warning
+  #    line around T+150), and the operator's clock runs from the start of the
+  #    mission, not from the annunciator. 320 s = 115 s of step budget plus the
+  #    ramp wait plus margin. The flight-test harness measures from the
+  #    annunciator instead, which is why the pack still flight-tests clean.
+  #
+  # The wordings deliberately NOT shipped here, and why:
+  #   - "RW-2 current draw drops to 0.0A" — this pack's whole point is that the
+  #     wheel is NOT deselected, so this criterion would grade the correct
+  #     answer as a failure (the wheel keeps drawing its warning-band current).
+  #     It is also the pack that would reward the needless isolation this
+  #     doctrine forbids.
+  #   - "RW-4 successfully commanded to 1800 RPM" — a needless wheel swap brings
+  #     RW-4 up to 1800 rpm and therefore PASSES this criterion, so it would
+  #     reward exactly the over-reaction the pack is against. It is omitted for
+  #     that reason, not because it is unevaluable.
+  #   - "Attitude errors bounded < 0.05°" — hard-wired to return `unevaluable`
+  #     for every input, which would downgrade a flawless run to `indeterminate`.
+  #   - "Downlink RF link maintained throughout sequence" — the rule is gated on
+  #     the environment's RF carrier, so whether it passes has nothing to do with
+  #     the operator's judgement.
+  #
+  # THE LIMITATION OF THIS PACK, STATED PLAINLY: no shipped rule can express
+  # "the trainee must NOT have commanded a wheel swap", because the twin models a
+  # needless swap as a CLEAN success — RW-2 goes healthy and idle, RW-4 spins up
+  # without a fault, the attitude is untouched — so every recovery-shaped rule
+  # passes it. A needless ADCS_SWITCH_WHEEL_SPARE is therefore invisible to the
+  # grader, and only a needless safe-hold (caught above) is. This pack grades
+  # the attitude discipline and the tempo and TEACHES the rest through its
+  # procedure, which deliberately contains no isolation and no safe-hold
+  # command. That is an honest limitation of the shared rule set, not a
+  # criterion this pack was hiding.

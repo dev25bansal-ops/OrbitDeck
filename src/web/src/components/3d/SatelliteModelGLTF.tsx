@@ -1,7 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
+import { useGLTF, Html } from '@react-three/drei';
 import type { SatelliteState } from '../../types/satellite';
 import { SatelliteModel, type ViewShading } from './SatelliteModel';
 import { useQualityFeature } from './viewerContexts';
@@ -92,10 +92,11 @@ import {
 // `safeAttitudeRad`.
 import {
   advancePulsePhase,
+  applyAttitude,
+  applyRwThermal,
+  applyWingPower as applyWingPowerVisual,
   blinkIntensity,
-  isFiniteNumber,
   pulseIntensity,
-  safeAttitudeRad,
   solarArrayYawRad,
   thermalNodeTempC,
   thermalNodeTempOrNull,
@@ -126,12 +127,7 @@ function applyWingPower(
   xrayBoost: number,
 ): void {
   if (!mats.length || watts === undefined) return;
-  const visual = computeWingPower(watts, inEclipse, xrayBoost);
-  for (const m of mats) {
-    m.emissiveIntensity = visual.intensity;
-    m.emissive.setHex(visual.emissiveHex);
-    m.color.setHex(visual.albedoHex);
-  }
+  applyWingPowerVisual(mats, computeWingPower(watts, inEclipse, xrayBoost));
 }
 
 function checkAssetAvailable(url: string): Promise<boolean> {
@@ -376,14 +372,7 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     // fallback to a level attitude (a NaN in `rotation` writes an all-NaN
     // `matrixWorld` that hides the entire satellite subtree silently).
     if (groupRef.current) {
-      const [pitchRad, yawRad, rollRad] = safeAttitudeRad(
-        s.attitude.rollDeg,
-        s.attitude.pitchDeg,
-        s.attitude.yawDeg,
-      );
-      groupRef.current.rotation.x = pitchRad;
-      groupRef.current.rotation.y = yawRad;
-      groupRef.current.rotation.z = rollRad;
+      applyAttitude(groupRef.current.rotation, s.attitude);
     }
 
     // 2. Reaction wheels spin
@@ -445,37 +434,33 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     applyWingPower(prepared.starboardPanelMats, stbdWing?.powerWatts, inEclipse, xrayBoostRef.current);
 
     // 5. RW-2 Bearing Anomaly Thermal Shader & Status
-    const rw2Mat = prepared.rw2Mat;
-    if (rw2Mat && rw2) {
-      if (isThermal) {
-        // A16-M6/K4-26: ONE shared scratch for every thermal write — see the
-        // thermalScratchRef comment above. W59: a non-finite RW-2 temperature
-        // takes the OBC ambient fallback rather than painting the wheel
-        // through the FLIR ramp — that ramp does NOT fold NaN:
-        // `Math.max(0, Math.min(1, NaN))` is NaN, the segment loop finds
-        // nothing, and the tail paints WHITE-HOT (the hottest colour). (The
-        // single-line argument list is load-bearing:
-        // tests/unit/gltfPipeline.test.ts counts these six call sites by
-        // exact shape.)
-        const rw2TempC = isFiniteNumber(rw2.temperatureC) ? rw2.temperatureC : THERMAL_FALLBACK_OBC_C;
-        const c = getThermalColorInto(thermalScratchRef.current, rw2TempC);
-        rw2Mat.color.copy(c);
-        rw2Mat.emissive.copy(c);
-        rw2Mat.emissiveIntensity = EMISSIVE_HALF;
-      } else if (rw2.status === 'critical') {
-        rw2Mat.color.setHex(COLOR_RW2_HEX_RED);
-        rw2Mat.emissive.setHex(COLOR_RED_DEEP);
-        rw2PhaseRef.current = advancePulsePhase(rw2PhaseRef.current, delta, RW2_PULSE_FREQ_HZ, Math.PI * 2);
-        rw2Mat.emissiveIntensity = pulseIntensity(rw2PhaseRef.current, RW2_PULSE_BASE, RW2_PULSE_AMP);
-      } else if (rw2.status === 'warning') {
-        rw2Mat.color.setHex(COLOR_RW2_HEX_AMBER);
-        rw2Mat.emissive.setHex(COLOR_AMBER_900);
-        rw2Mat.emissiveIntensity = EMISSIVE_HALF;
-      } else {
-        rw2Mat.color.setHex(COLOR_RW2_HEX_SLATE);
-        rw2Mat.emissive.setHex(COLOR_HEX_BLACK);
-        rw2Mat.emissiveIntensity = 0;
-      }
+    {
+      const { nextPhase } = applyRwThermal(
+        rw2Mat,
+        rw2,
+        isThermal,
+        thermalScratchRef.current,
+        rw2PhaseRef.current,
+        delta,
+        THERMAL_FALLBACK_OBC_C,
+        {
+          red: COLOR_RW2_HEX_RED,
+          redDeep: COLOR_RED_DEEP,
+          amber: COLOR_RW2_HEX_AMBER,
+          amberDeep: COLOR_AMBER_900,
+          slate: COLOR_RW2_HEX_SLATE,
+          black: COLOR_HEX_BLACK,
+          half: EMISSIVE_HALF,
+        },
+        {
+          pulseFreqHz: RW2_PULSE_FREQ_HZ,
+          pulseBase: RW2_PULSE_BASE,
+          pulseAmp: RW2_PULSE_AMP,
+          radianScale: Math.PI * 2,
+        },
+        (target, tempC) => getThermalColorInto(target as THREE.Color, tempC),
+      );
+      rw2PhaseRef.current = nextPhase;
     }
 
     // 6. Spare RW-4 Active Indicator
@@ -681,6 +666,51 @@ class GltfLoadBoundary extends React.Component<
   }
 }
 
+/**
+ * Audit Med-1: Suspense fallback for the 283 KB satellite GLB. The old
+ * `fallback={null}` painted a blank canvas while three.js fetched/parsed the
+ * model (283 KB ~ several frames on slow links). Show a lightweight HTML
+ * spinner via drei `Html` — no procedural 3D work (the previous procedural
+ * fallback built 30+ primitives + textures then immediately discarded them).
+ */
+function GltfLoadingFallback() {
+  return (
+    <Html center>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        aria-label="Loading satellite twin"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '8px',
+          color: '#e2e8f0',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          fontSize: '11px',
+          letterSpacing: '0.08em',
+          textTransform: 'uppercase',
+        }}
+      >
+        <div
+          aria-hidden="true"
+          style={{
+            width: '24px',
+            height: '24px',
+            borderRadius: '50%',
+            border: '2px solid rgba(148,163,184,0.3)',
+            borderTopColor: '#e2e8f0',
+            animation: 'orbitdeck-spin 0.8s linear infinite',
+          }}
+        />
+        <span>Loading twin…</span>
+        <style>{'@keyframes orbitdeck-spin { to { transform: rotate(360deg); } }'}</style>
+      </div>
+    </Html>
+  );
+}
+
 export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (props) => {
   const [glbOk, setGlbOk] = useState<boolean | null>(null);
   useEffect(() => {
@@ -705,7 +735,7 @@ export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (pr
           A blank frame while the cached 283 KB GLB parses is honest and
           nearly free; the boundary fallback (procedural) still covers a
           genuine load failure. */}
-      <Suspense fallback={null}>
+      <Suspense fallback={<GltfLoadingFallback />}>
         <GltfSatellite {...props} />
       </Suspense>
     </GltfLoadBoundary>

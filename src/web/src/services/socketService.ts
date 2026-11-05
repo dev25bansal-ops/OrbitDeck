@@ -31,6 +31,7 @@ import type {
   ServerToClientEventMap,
   ClientToServerEventMap,
 } from '@shared/roomEvents';
+import { ENTITLEMENT_CODES } from '@shared/commercial';
 
 // Same-origin as the REST client services (vite dev proxy / reverse proxy).
 const ROOM_URL = ''; // socket.io connects to window.location.origin by default
@@ -136,16 +137,24 @@ let requestedRole: MissionRole = 'trainee';
  * journal reader set and the host seat all key on this operatorId, so the
  * instructor/observer seat needs a STABLE, secret-backed name across re-mints.
  */
+/**
+ * In-flight privileged mint latch — mirrors apiAuth's `inflightMint`.
+ *
+ * Without it every `createRoom()` / `getRoomConnection()` call mint fresh
+ * (the old code only WROTE roomTokenCache and never read it), burning
+ * tokenMintRateLimiter (10 per 10 min) and authRateLimit (20/min), which a
+ * 30-student classroom behind one NAT exhausts for everyone. A coalesced
+ * latch means concurrent callers share ONE mint.
+ */
+let roomTokenMintInflight: Promise<string | null> | null = null;
+
 async function getRoomToken(): Promise<string | null> {
   if (requestedRole === 'trainee') return getApiToken();
+  if (roomTokenMintInflight) return roomTokenMintInflight;
+  const pending = (async (): Promise<string | null> => {
   // Privileged role: mint a fresh token through the same endpoint apiAuth
   // uses, attaching the registration secret. A dedicated cache (module-scope)
   // avoids colliding with apiAuth's trainee-token cache/expiry bookkeeping.
-  //
-  // The old code only WROTE roomTokenCache and never read it, so every
-  // createRoom() and getRoomConnection() minted fresh — burning
-  // tokenMintRateLimiter (10 per 10 min) and authRateLimit (20/min), which a
-  // 30-student classroom behind one NAT exhausts for everyone.
   if (
     roomTokenCache !== null &&
     roomTokenExpiresAtMs !== null &&
@@ -190,6 +199,13 @@ async function getRoomToken(): Promise<string | null> {
     if (roomTokenExpiresAtMs === null) roomTokenCache = token;
   }
   return token;
+  })();
+  roomTokenMintInflight = pending;
+  try {
+    return await pending;
+  } finally {
+    if (roomTokenMintInflight === pending) roomTokenMintInflight = null;
+  }
 }
 
 /** Registration secret for privileged-role minting (set by the room UI). */
@@ -231,22 +247,38 @@ export function configureRoomRole(role: MissionRole, secret?: string, credential
  *
  * The exact codes the gateway emits on the join path
  * (src/server/src/server.ts — join_room / canJoinRoom):
- *   UNAUTHENTICATED, ROOM_NOT_FOUND, ROOM_HAS_INSTRUCTOR, NO_INSTRUCTOR,
+ *   UNAUTHENTICATED, ROOM_NOT_FOUND, ROOM_HAS_INSTRUCTOR,
+ *   HANDOVER_NOT_AUTHORIZED, NO_INSTRUCTOR,
  *   ROOM_FULL, JOIN_DENIED, VALIDATION_ERROR, CAPACITY
  * and NOT_IN_ROOM / FORBIDDEN / RATE_LIMITED are NOT join failures.
+ *
+ * DERIVED, not hand-listed: room admission codes ∪ the shared contract's
+ * entitlement codes (`ENTITLEMENT_CODES` in @shared/commercial), minus the
+ * explicit exclusions — so a new entitlement refusal code cannot drift in
+ * unnoticed. The contract's own comment: an entitlement refusal MUST carry
+ * a code the join path classifies, or the client reads it as a generic
+ * non-fatal error and hangs until the join timeout.
  */
-const JOIN_FAILURE_CODES: ReadonlySet<string> = new Set([
+const ROOM_ADMISSION_CODES = [
   'UNAUTHENTICATED',
   'ROOM_NOT_FOUND',
   'ROOM_HAS_INSTRUCTOR',
+  'HANDOVER_NOT_AUTHORIZED',
   'NO_INSTRUCTOR',
   'ROOM_FULL',
   'JOIN_DENIED',
   'VALIDATION_ERROR',
   'CAPACITY',
-]);
+] as const;
 
-function isJoinFailure(code: string | undefined, message: string): boolean {
+const NOT_JOIN_FAILURE_CODES = ['NOT_IN_ROOM', 'FORBIDDEN', 'RATE_LIMITED'] as const;
+
+export const JOIN_FAILURE_CODES: ReadonlySet<string> = new Set<string>([
+  ...ROOM_ADMISSION_CODES,
+  ...ENTITLEMENT_CODES,
+].filter((code) => !(NOT_JOIN_FAILURE_CODES as readonly string[]).includes(code)));
+
+export function isJoinFailure(code: string | undefined, message: string): boolean {
   if (code) return JOIN_FAILURE_CODES.has(code);
   // No structured code: fall back to anchored matches on the gateway's own
   // strings. Deliberately narrow — the old loose regex both missed real
@@ -310,6 +342,32 @@ function notify<T>(set: Set<Listener<T>>, payload: T): void {
   }
 }
 
+/**
+ * Retries-exhausted teardown (P1 residual).
+ *
+ * When the handshake budget is spent, the old code surfaced the error but
+ * left the rejected socket installed: `socket` still pointed at a dead
+ * transport, `connecting` held a settled promise, and `isRoomConnected()`
+ * read true/false against a credential the gateway had just refused. A
+ * later `getRoomConnection()` short-circuited on that dead socket or on the
+ * settled latch. Tear it down (disconnect + null socket/connecting + bump
+ * the generation so any in-flight connect abandons) so the next connect
+ * mints from a clean state. The ERROR is surfaced by the caller.
+ */
+function staleTeardownOnRetriesExhausted(): void {
+  const stale = socket;
+  socket = null;
+  connecting = null;
+  connectionGeneration += 1; // abandon any in-flight connect on the dead socket
+  // NOTE: handshakeFailures is deliberately NOT reset here. The budget resets
+  // on a successful `connect` (bindCoreHandlers), not on teardown — resetting
+  // it here would let each "spent" failure immediately re-arm the budget, so
+  // a dead gateway becomes an unbounded mint loop (exactly what the budget
+  // exists to prevent). The next connect after this teardown starts with the
+  // spent budget, and a successful connect resets it.
+  stale?.disconnect();
+}
+
 function bindCoreHandlers(s: RoomSocket): void {
   s.on('connect', () => {
     handshakeFailures = 0;
@@ -330,6 +388,11 @@ function bindCoreHandlers(s: RoomSocket): void {
       // Server-side expiry/kick: drop the cached token so the next connect
       // mints a fresh one (auto-reconnect reuses the ORIGINAL auth payload).
       clearApiToken();
+      // roomTokenCache clear on server disconnect — the privileged room token
+      // is a credential too; a kick must not leave a live seat token readable
+      // in service state for the next connect to reuse.
+      roomTokenCache = null;
+      roomTokenExpiresAtMs = null;
     }
   });
   s.on('connect_error', (err) => {
@@ -355,6 +418,9 @@ function bindCoreHandlers(s: RoomSocket): void {
       });
       return;
     }
+    // Retries exhausted: disconnect so the seat does not sit on a dead socket
+    // presenting a rejected credential forever, and surface the failure.
+    staleTeardownOnRetriesExhausted();
     notify(errorListeners, { code: 'CONNECT', message: err.message });
   });
 
@@ -570,7 +636,6 @@ function installWakeListeners(): void {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (!lastJoinParams) return;
     if (!shouldReauthOnWake(Date.now(), lastWakeReauthAtMs)) return;
-    lastWakeReauthAtMs = Date.now();
     clearApiToken();
     roomTokenCache = null;
     roomTokenExpiresAtMs = null;
@@ -579,9 +644,17 @@ function installWakeListeners(): void {
     connecting = null;
     connectionGeneration += 1;
     stale?.disconnect();
-    void getRoomConnection().catch(() => {
-      /* surfaced through the normal connection listeners */
-    });
+    void getRoomConnection()
+      .then(() => {
+        // Stamp ONLY on success: a failed re-auth must not consume the wake
+        // budget, or the next wake is refused for a full window while the
+        // seat is still dead. Stamping here (not before the attempt) means a
+        // flapping link that keeps failing re-auths at most once per window.
+        lastWakeReauthAtMs = Date.now();
+      })
+      .catch(() => {
+        /* surfaced through the normal connection listeners */
+      });
   };
   document.addEventListener('visibilitychange', onWake);
   if (typeof window !== 'undefined') window.addEventListener('online', onWake);
@@ -641,13 +714,29 @@ export async function createRoom(opts: {
 }): Promise<{ ok: boolean; status: number; error?: string }> {
   const token = await getRoomToken();
   if (!token) return { ok: false, status: 0, error: 'No gateway token — is the session service running?' };
-  try {
-    const res = await fetch('/api/rooms', {
+  const doFetch = (bearer: string) =>
+    fetch('/api/rooms', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
       body: JSON.stringify(opts),
       signal: deadlineSignal(ROOM_REST_TIMEOUT_MS),
     });
+  try {
+    let res = await doFetch(token);
+    if (res.status === 401) {
+      // Stale/rejected credential, not a plan refusal: drop both caches and
+      // re-mint exactly once, same as commercialService.gatedFetch. A second
+      // failure is surfaced as the refusal it is.
+      clearApiToken();
+      roomTokenCache = null;
+      roomTokenExpiresAtMs = null;
+      const fresh = await getRoomToken();
+      if (fresh && fresh !== token) res = await doFetch(fresh);
+      else if (fresh === token) {
+        // The cache still hands back the same (rejected) credential — do not
+        // loop; fall through to the refusal below.
+      }
+    }
     if (res.ok) return { ok: true, status: res.status };
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     return { ok: false, status: res.status, error: body.error ?? `HTTP ${res.status}` };
@@ -668,6 +757,29 @@ export async function joinRoom(roomId: string, spacecraftId?: string, scenarioId
       cleanup();
       reject(new Error('Join timed out (gateway did not confirm membership)'));
     }, 8000);
+    // joinRoom settle on disconnect (P1 residual): if the transport drops
+    // mid-join, the join must settle (reject) rather than hang until the 8 s
+    // timeout — a dead seat holding a pending join promise blocked the room
+    // modal from recovering on exactly the path that needed it.
+    let settled = false;
+    const onDisconnect = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Join failed: room connection disconnected before membership was confirmed'));
+    };
+    const settleResolve = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
     // S1 m-5 fix (audit A10 m-5): the ack must carry THIS seat's confirmation
     // (the gateway broadcasts session_state_update to the whole room on every
     // membership change — a broadcast triggered by ANOTHER seat joining the
@@ -680,8 +792,7 @@ export async function joinRoom(roomId: string, spacecraftId?: string, scenarioId
       const mine = session.instructorSocketId === myId || (session.traineeSocketIds ?? []).includes(myId);
       if (!mine) return;
       lastJoinParams = { roomId, spacecraftId, scenarioId };
-      cleanup();
-      resolve();
+      settleResolve();
     };
     // S1 m-5: scoped to join-related failures only — an unrelated error (a
     // rate-limit warning from another surface) must not fail this join.
@@ -696,17 +807,18 @@ export async function joinRoom(roomId: string, spacecraftId?: string, scenarioId
       //    reported as a join failure.
       // Prefer the structured `code`; fall back to an anchored message match.
       if (isJoinFailure(err.code, msg)) {
-        cleanup();
-        reject(new Error(msg));
+        settleReject(new Error(msg));
       }
     };
     const cleanup = () => {
       clearTimeout(timer);
       s.off('session_state_update', onSession);
       s.off('error', onError);
+      s.off('disconnect', onDisconnect);
     };
     s.on('session_state_update', onSession);
     s.on('error', onError);
+    s.on('disconnect', onDisconnect);
     s.emit('join_room', { roomId, spacecraftId, scenarioId });
   });
 }
@@ -800,6 +912,11 @@ export function sendTelecommand(roomId: string, commandName: string, parameters?
 export function disconnectFromRoom(): void {
   socket?.disconnect();
   socket = null;
+  // disconnectFromRoom clearApiToken (P2 residual): the seat's trainee token is
+  // also per-session state. Leaving it cached meant the NEXT occupant of a
+  // shared kiosk tab inherited the previous seat's identity until it expired —
+  // the same D-11 hazard as the privileged secret below it. Drop it here.
+  clearApiToken();
   // Invalidate any in-flight getRoomConnection(). The old teardown reset six
   // fields but NOT `connecting`, and getRoomConnection awaits getRoomToken()
   // BEFORE assigning `socket`. So: operator clicks CONNECT (slow mint), closes

@@ -1,0 +1,187 @@
+{
+  "id": "F07",
+  "title": "ML anomaly detectors: training a team's own IsolationForest, ONNX export, browser serving, and model metadata",
+  "facts": [
+    {
+      "statement": "Training is one Python entry point, src/models/ml/train_on_real_data.py, with three CLI flags: --no-eval (skip the labeled-test evaluation pass), --subsystem (repeatable; choices ADCS, POWER_EPS, THERMAL, SENSOR_SOLAR; default all four), and --eval-only (re-run evaluation against existing joblib bundles without retraining or re-exporting ONNX).",
+      "evidence": "src/models/ml/train_on_real_data.py:587-599",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Training inputs are hardcoded module-level paths, not CLI arguments: Telemanom train and test .npy directories, the NASA Telemanom labels CSV, and ESA OPS-SAT segments.csv under datasets/raw/. The repo root is found by a bounded walk-up to the directory containing 'datasets', overridable with the ORBITDECK_ROOT environment variable.",
+      "evidence": "src/models/ml/train_on_real_data.py:54-81",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The model is scikit-learn IsolationForest(n_estimators=100, contamination=0.03, random_state=42, n_jobs=-1) fit on StandardScaler-transformed features; the fitted scaler and model are bundled into a dict and persisted with joblib to src/models/ml/detector_<subsystem>.joblib.",
+      "evidence": "src/models/ml/train_on_real_data.py:274-280",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Each timestep becomes a 26-dim feature vector: current value, 5 lags (1,2,3,5,10), 4 diffs (1,2,3,5), rolling mean/std/min/max/range over 20 samples, mean/std over 60 samples, and a 20-sample median, then zero-padded to 26. Only the first 18 slots are real; slots 18-25 are padding.",
+      "evidence": "src/models/ml/train_on_real_data.py:93-126",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Before featurization each channel is z-normalized with its own train-split mean/std as (x - mean) / (std + 1e-9), and channels longer than the cap are decimated by fixed-stride chunk means (4000 rows per Telemanom channel, 20000 for OPS-SAT segments) so lags and rolling windows keep a uniform time step.",
+      "evidence": "src/models/ml/train_on_real_data.py:128-141,223-227,260-264",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The detector threshold is the percentile(100*(1-contamination)) of training anomaly scores where anomalyScore = -IsolationForest.score_samples(scaled features); it is a calibration prior, not a tuned operating point, and the labeled-test evaluation later records the same threshold as thresholdUsed.",
+      "evidence": "src/models/ml/train_on_real_data.py:281-285,305",
+      "confidence": "verified"
+    },
+    {
+      "statement": "ONNX export wraps the scaler and fitted model in a sklearn Pipeline and calls skl2onnx to_onnx with input FloatTensorType([None, 26]), options keyed by id(model) requesting the score_samples output, and target_opset {\"\": 17, \"ai.onnx.ml\": 3}; the graph is written to src/models/ml/onnx/detector_<subsystem>.onnx.",
+      "evidence": "src/models/ml/train_on_real_data.py:309-327",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Export includes an sklearn-vs-ONNX parity check on 100 real featurized training rows: onnx 'score_samples' is compared to sklearn score_samples and onnx 'scores' to sklearn decision_function, with a pass threshold of max|diff| < 1e-5; the measured max diff, sample count, tolerance and score-transform documentation are written into the metadata.",
+      "evidence": "src/models/ml/train_on_real_data.py:331-361",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The trainer writes src/web/src/data/mlTrainedModelsMetadata.json itself: a top-level metadata block (training source, algorithm, feature vector, validation standard, retrainedOn), per-subsystem entries, and per-subsystem onnx documentation. It rewrites the whole file, merging prior subsystems when run with --subsystem.",
+      "evidence": "src/models/ml/train_on_real_data.py:601-634,803-805",
+      "confidence": "verified"
+    },
+    {
+      "statement": "After writing metadata the trainer imports tools/sync_onnx_to_public.py and runs its sync() so the deployed browser copies in src/web/public/models/onnx are replaced atomically (temp file plus os.replace, post-copy size and sha256 verification) and {file, bytes, sha256} digests are recorded under onnx.deployedDigests. If the sync fails it warns and the metadata deliberately carries no deployedDigests rather than stale ones.",
+      "evidence": "src/models/ml/train_on_real_data.py:807-825; tools/sync_onnx_to_public.py:89-199",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The digest chain holds right now: I ran 'python tools/sync_onnx_to_public.py --check' and it passed for all four detectors (deployed bytes == parity bytes == recorded digests); the recorded sha256 values are in the metadata's onnx.deployedDigests block with computedAtSync 2026-10-20T03:05:09Z.",
+      "evidence": "src/web/src/data/mlTrainedModelsMetadata.json:3076-3100; tools/sync_onnx_to_public.py:109-168",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The browser serves the models as static files: src/web/public/models/onnx/detector_<subsystem>.onnx lands at URL /models/onnx/detector_<subsystem>.onnx, and the service maps each subsystem to that filename with a hardcoded table (it does not read onnxPath from metadata for loading). In production the built web dist is copied wholesale into nginx.",
+      "evidence": "src/web/src/services/mlAnomalyDetectorService.ts:296-307; Dockerfile:112",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Inference runs only in a Web Worker (mlInference.worker.ts), the only module that imports onnxruntime-web; the import is lazy on first message and the session is created with executionProviders ['wasm'] and graphOptimizationLevel 'all'. The main thread holds no ORT session.",
+      "evidence": "src/web/src/services/mlInference.worker.ts:46-53,74-82; src/web/src/services/mlAnomalyDetectorService.ts:204-209",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Immediately after session creation the worker probes the graph with two synthetic rows (all-zero 18 real dims plus 8 zero pad = inlier-like, and 10s on the 18 real dims = anomaly-like) to detect whether the label encoding is -1/+1 or 0/1. If the probe cannot discriminate, or fails, the service refuses to trust the trained verdict and falls back to the z-score heuristic with an explicit inferenceNote.",
+      "evidence": "src/web/src/services/mlWorkerProtocol.ts:54-58,224-262; src/web/src/services/mlInference.worker.ts:84-112; src/web/src/services/mlAnomalyDetectorService.ts:823-836",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Browser feature construction mirrors the trainer's 18 real features plus 8-slot zero pad, and normalizes with the train-time constants from metadata (subsystems[name].normalization.channels[channelId] = {mean, std}) when usable, otherwise with statistics over the browser's own history window. History is 80 samples and the ONNX path waits for 20 before scoring.",
+      "evidence": "src/web/src/services/mlAnomalyDetectorService.ts:563-599,668-686; src/web/src/services/mlWorkerProtocol.ts:31-40",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The anomaly decision comes from the ONNX 'label' output mapped through the detected label domain; the display score prefers -score_samples and otherwise -(decision_function). The metadata threshold is used only for the display logistic squash (k=20) and for the z-score fallback's decision line; the ONNX path's isAnomaly is not a threshold comparison in app code.",
+      "evidence": "src/web/src/services/mlAnomalyDetectorService.ts:811-861,198-202,997-1018",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Only the first element of each telemetry vector feeds the trained series (telemetryValues[0]), and the normalization constants used are those of the detector's first alphabetically sorted trained channel (trainedChannel[0]). For ADCS that channel is A-1 whose recorded std is 1.11e-16, below the 1e-9 usability floor, so the browser actually uses window-fallback normalization for ADCS, not train constants.",
+      "evidence": "src/web/src/services/mlAnomalyDetectorService.ts:139-145,153-161,177-189,651; src/web/src/data/mlTrainedModelsMetadata.json:232-236",
+      "confidence": "verified"
+    },
+    {
+      "statement": "If the worker is unavailable, times out, crashes, or returns unusable outputs, the service serves each subsystem with a statistical per-channel window z-score heuristic (20-frame warm-up, RMS z divided by 4) and labels it inferenceMode 'z-score' with a note that it is not the trained model.",
+      "evidence": "src/web/src/services/mlAnomalyDetectorService.ts:396-444,900-970",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Per-detector metadata records: scaler_mean/scaler_scale (and duplicate featureMeans/featureScales), onnxPath, trainingSamples, featuresCount, threshold, modelType, trainedChannel records (channelId, file, rows, sourceRows), normalization scheme plus per-channel mean/std, thresholdDefinition, and an evaluation block. Existing values: ADCS 51512 samples / threshold 0.5854; POWER_EPS 64024 / 0.5553; THERMAL 36357 / 0.5662; SENSOR_SOLAR 59232 / 0.5887.",
+      "evidence": "src/web/src/data/mlTrainedModelsMetadata.json:128-131,230-232,300,727-730,1547-1550,2204-2207; src/models/ml/train_on_real_data.py:287-306",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The ADCS detector's training channels are 16 records (A-1..A-9, G-1..G-7 minus G-5, plus the OPS-SAT segments corpus at 18968 decimated rows from 303493 source rows); POWER_EPS has 22, THERMAL 17, SENSOR_SOLAR 27. trainingSamples equals the sum of decimated rows per subsystem.",
+      "evidence": "src/web/src/data/mlTrainedModelsMetadata.json:132-229; src/models/ml/train_on_real_data.py:195-272",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Evaluation scores the labeled NASA Telemanom TEST split at original resolution using train-time normalization constants, reporting point-level precision/recall/F1/PR-AUC and event-level metrics (labeled events detected, predicted events, tolerance 0, gap merge 3) plus a per-channel breakdown, with assertions that per-channel integer sums equal the point and event aggregates.",
+      "evidence": "src/models/ml/train_on_real_data.py:381-585",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The shipped evaluation numbers are weak at point level and strong at event level; for ADCS point precision is 0.0249 (398 TP vs 15579 FP), point recall 0.0353, event recall 0.647 (11 of 17 events); for SENSOR_SOLAR point precision 0.4176, point recall 0.8118, event recall 0.9667 (29 of 30 events).",
+      "evidence": "src/web/src/data/mlTrainedModelsMetadata.json:308-330,2493-2520",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The four evaluation blocks were computed at four different timestamps: ADCS 2026-09-05T07:51:32Z, POWER_EPS 2026-09-21T11:55:44Z, THERMAL 2026-10-08T08:28:23Z, SENSOR_SOLAR 2026-09-05T07:56:29Z, so no single 'computed on' date is true for the catalog.",
+      "evidence": "src/web/src/data/mlTrainedModelsMetadata.json:305,963,1733,2490",
+      "confidence": "verified"
+    },
+    {
+      "statement": "An honesty layer (src/models/ml/mlMetadataHonesty.ts) plus a server test that reads the real shipped JSON enforces that headline event recall is never presented without the false-positive counterweight, and defines a metadata freshness budget. Only distinctEvaluationDates has a production caller (the ML monitor modal); the staleness/freshness functions are test-only.",
+      "evidence": "src/models/ml/mlMetadataHonesty.ts:1-92; src/server/tests/mlMetadataHonesty.test.ts:41-120",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Metadata integrity tests exist in the web suite: the JSON must contain exactly the metadata/subsystems/onnx blocks, all numbers finite, every onnxPath equal to /models/onnx/detector_<subsystem>.onnx, and the deployed ONNX digests (size plus full sha256) must match the public files and the src/models/ml/onnx sources.",
+      "evidence": "src/web/src/data/mlTrainedModelsMetadata.json.integrity.test.ts:77-101,163-164; src/web/tests/unit/onnxDeployedDigests.test.ts:53-85",
+      "confidence": "verified"
+    },
+    {
+      "statement": "CI's ml-parity job installs numpy/pandas/scikit-learn/joblib/skl2onnx/onnxruntime/pytest with NO version pins, runs pytest src/models/ml/, runs the deployed-vs-parity ONNX digest check, and asserts that train_on_real_data.py --subsystem ADCS --no-eval exits 0 with 'SKIP ADCS: no training data' on a runner that has no datasets directory.",
+      "evidence": ".github/workflows/ci.yml:598-643",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The repo also ships tools/verify_ml_corpus.py, which re-derives row counts, decimation lengths, padding contract and scaler means from datasets/raw and fails on drift. I ran it against the shipped metadata and datasets: all four subsystems reproduce with maxAbsDiff 0.0000 on all 18 real slots and (mean=0, scale=1) on the 8 padded slots, 'checked 82 channel files', exit OK.",
+      "evidence": "tools/verify_ml_corpus.py:105-272",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A team's own telemetry is NOT a supported runtime input: there is no flag, env var, or config file to point the trainer at another mission's CSV. Input paths and the channel-prefix-to-subsystem map (A/G to ADCS, P/E to POWER_EPS, T/F to THERMAL, M/S/D/R/C to SENSOR_SOLAR) are hardcoded, so adopting a new spacecraft requires editing load_telemanom/load_opssat and CHANNEL_MAP.",
+      "evidence": "src/models/ml/train_on_real_data.py:75-91,195-272",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The OPS-SAT segments corpus has no held-out evaluation: evaluate_subsystem iterates only Telemanom labeled channels from the labels CSV and test npy files, so the ~19k OPS-SAT ADCS training rows contribute to training but are never scored against ground truth.",
+      "evidence": "src/models/ml/train_on_real_data.py:399-402,415",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The current working-tree metadata file contains mojibake em dashes ('\\u00e2\\u20ac\\u201d' rendered as a-circumflex, euro, curly quote) where HEAD stored \\u2014 escapes; both metadata writers call json.dump without ensure_ascii=False, which is how Windows/cp1252 console runs corrupt the UTF-8 text.",
+      "evidence": "src/web/src/data/mlTrainedModelsMetadata.json:8,131; src/models/ml/train_on_real_data.py:803-805; tools/sync_onnx_to_public.py:192-195",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The web UI only ever evaluates three subsystems per tick: the ML monitor builds vectors for ADCS, POWER_EPS and THERMAL and batches exactly those; SENSOR_SOLAR's ONNX session is pre-warmed but its detector result is never requested by any production caller.",
+      "evidence": "src/web/src/components/ml/MLAnomalyMonitorModal.tsx:324-359; src/web/src/services/mlAnomalyDetectorService.ts:295-301",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The server exposes GET /api/ml/models, but it reports joblib bundle availability and metadata sample counts, not the browser ONNX state; its note text still says the frontend should use z-score until WASM/ONNX transpilation is deployed, which contradicts the shipped in-browser ONNX path (server code stale relative to web code).",
+      "evidence": "src/server/src/routes/telemetry.ts:907-923",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The browser serves the model graph itself, not just the score: no telemetry or feature vector leaves the client for inference, and anomaly scores stay client-side; the only network fetches are the ONNX file and the onnxruntime-web WASM bundle.",
+      "evidence": "src/web/src/services/mlInference.worker.ts:2-7,46-53,79-82; docs/technical-stack.md:15",
+      "confidence": "verified"
+    }
+  ],
+  "gaps": [
+    "No supported path to train on a team's own telemetry: dataset paths (src/models/ml/train_on_real_data.py:75-78) and the channel-prefix map (:85-91) are hardcoded; adopting a new spacecraft means editing the loaders.",
+    "Serve-side features are built from telemetryValues[0] only (mlAnomalyDetectorService.ts:651) and normalized with trainedChannel[0]'s constants (:139-145); for every subsystem the UI feeds a different physical quantity (e.g. RW2 current draw for ADCS, MLAnomalyMonitorModal.tsx:324-331) than the SMAP channel those constants describe. For ADCS the first channel's std is 1.11e-16, below MIN_CHANNEL_STD 1e-9, so ADCS actually runs window-fallback normalization at serve time. No test asserts numeric train-vs-serve feature parity; mlWorkerProtocol.test.ts:24 pins only the width (26).",
+    "The ADCS evaluation block predates the shipped ADCS model: subsystems.ADCS.retrainedOn is 2026-10-20 while evaluation.computedAt is 2026-09-05T07:51:32Z, and the entry carries no evaluationCarriedOver marker (metadata:300-305). The marker code exists only in the uncommitted working-tree diff of train_on_real_data.py:739-752, not in HEAD.",
+    "File-level retrainedOn 2026-10-20 (metadata:8) reflects only ADCS; POWER_EPS, THERMAL and SENSOR_SOLAR have retrainedOn null, so the file-level date overstates what was retrained.",
+    "ONNX parity (onnx.<sub>.parityPass) is asserted only at training time on 100 rows; CI re-checks byte identity of the files, not ONNX Runtime output. Nothing in CI re-runs the graphs against sklearn.",
+    "skl2onnx / scikit-learn versions are not pinned anywhere: CI installs them unpinned (ci.yml:622) while code comments cite skl2onnx 1.20 / scikit-learn 1.8 (train_on_real_data.py:321,337) and docs/technical-stack.md:66 claims CI matches the producing toolchain. A future skl2onnx change could alter output names or score semantics, which the worker would detect only via the label-domain probe.",
+    "tools/verify_ml_corpus.py, the only tool that proves the metadata's scaler constants describe the on-disk datasets, is not wired into any CI workflow (no reference under .github/); it is a manual check.",
+    "The shipped metadata JSON currently contains mojibake em dashes in string values (metadata:8, 131, etc.), so any automated text matching on metadata strings should expect either the escape form (HEAD) or corrupted text (working tree).",
+    "confidencePct is a display heuristic (85 + normalized*14.4, mlAnomalyDetectorService.ts:854), not a calibrated probability; do not describe it as confidence in the statistical sense.",
+    "The datasets are gitignored and absent on CI runners; reproducing the shipped models on a fresh clone requires running tools/fetch_datasets.py (network downloads with md5/size verification) first.",
+    "No model card or intended-use document exists beyond the metadata's thresholdDefinition/parityScoreTransform strings; contamination=0.03 is a fixed prior and the threshold is a train-score percentile, not a tuned operating point.",
+    "The server endpoint GET /api/ml/models (src/server/src/routes/telemetry.ts:907-923) has stale note text implying browser ONNX is not deployed; any adopter reading server output would get a contradictory picture.",
+    "SENSOR_SOLAR's ONNX session is loaded but never evaluated by the production UI (MLAnomalyMonitorModal.tsx:355-359), so its evaluation numbers describe a model that no screen currently exercises."
+  ],
+  "guidance": "An adoption author may safely claim that OrbitDeck ships a reproducible, self-contained training pipeline: one script (src/models/ml/train_on_real_data.py) trains four per-subsystem scikit-learn IsolationForests (100 trees, contamination 0.03) on NASA Telemanom channels plus ESA OPS-SAT segments, exports them to ONNX with skl2onnx at opset 17, records a 100-row sklearn-vs-ONNX parity result and full per-detector metadata (training samples, threshold, trained channels, normalization constants, labeled-test precision/recall/F1/PR-AUC and event-level metrics), and copies the graphs byte-identically into the web app with sha256 digests that CI enforces. The browser then runs the graphs entirely client-side in a Web Worker via onnxruntime-web (WASM), with an honest z-score fallback when the worker or model is unavailable. What may NOT be claimed: that a team can point the trainer at its own telemetry via configuration (it cannot; paths and the channel map are hardcoded), that serve-side features are numerically equivalent to training features (only the width is tested, and the fed quantity differs from the trained channel), that the shipped detector precision is good (ADCS point precision is 0.0249), that the ADCS evaluation describes the shipped ADCS model (it is 45 days older and unmarked), or that skl2onnx/sklearn versions are pinned (they are not). Quote event-level recall only alongside the point-level false-positive counterweight, and do not present confidencePct as a calibrated probability."
+}

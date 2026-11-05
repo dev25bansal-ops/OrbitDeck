@@ -35,12 +35,28 @@ export type SupportedFaultType = (typeof SUPPORTED_FAULT_TYPES)[number];
 /** Safe fallback when a scenario declares nothing usable. */
 export const DEFAULT_FALLBACK_FAULT: SupportedFaultType = 'RW2_BEARING_DEGRADATION';
 
-/** Library scenario id → fault mapping (library YAMLs keep this as fallback). */
+/**
+ * Library scenario id → fault mapping (library YAMLs keep this as fallback).
+ *
+ * One entry per RUNTIME pack under src/web/src/scenarios/library/. This map is
+ * load-bearing beyond the fault fallback: the server derives its room
+ * `ALLOWED_SCENARIOS` allowlist from these keys (src/server/src/server.ts), so a
+ * shipped pack with no entry here cannot be selected when a room is created.
+ * Pinned against the compiled library by
+ * tests/unit/scenarioLoader.test.ts > "library scenarios carry their authored
+ * fault through the supported set".
+ */
 export const LIBRARY_SCENARIO_FAULTS: Record<string, SupportedFaultType> = {
   'SCN-ADCS-01': 'RW2_BEARING_DEGRADATION',
   'SCN-EPS-02': 'BATTERY_CELL2_THERMAL_RUNAWAY',
   'SCN-ADCS-03': 'STAR_TRACKER_LOCK_LOSS',
   'SCN-PROP-04': 'PROPULSION_OVERPRESSURE',
+  'SCN-EPS-05': 'BATTERY_CELL2_THERMAL_RUNAWAY',
+  'SCN-ADCS-06': 'RW2_BEARING_DEGRADATION',
+  'SCN-PROP-07': 'PROPULSION_OVERPRESSURE',
+  'SCN-ADCS-08': 'STAR_TRACKER_LOCK_LOSS',
+  'SCN-EPS-09': 'BATTERY_CELL2_THERMAL_RUNAWAY',
+  'SCN-ADCS-10': 'RW2_BEARING_DEGRADATION',
 };
 
 /**

@@ -64,6 +64,22 @@ export const authRateLimit = rateLimit({ windowMs: 60_000, limit: 20, standardHe
 export function resetAuthRateLimitForTest(): void {
   for (const key of ['::ffff:127.0.0.1', '127.0.0.1', '::1']) authRateLimitStore.resetKey(key);
 }
+// Auth-audit fix: the commercial credential endpoints (POST
+// /api/commercial/account, POST /api/commercial/session) took email+password
+// with NO dedicated budget — only the global 120/min/IP. A credential-stuffing
+// host could try ~120 logins/min. 10/min/IP mirrors the precedent of the other
+// narrow credential-scoped budgets (auth 20/min, TLE 10/min) while staying
+// above a human signing in and re-signing in. This is an express-rate-limit
+// (per-IP HTTP) limiter, NOT a RateLimiter (per-socket bucket) — it therefore
+// does NOT go into PRUNED_RATE_LIMITERS, which sweeps only RateLimiter
+// instances (sec08LimiterPrune.test.ts counts declarations vs. that array and
+// stays green). It gets its own resettable store like the other two HTTP
+// layers so suites can reset the loopback bucket.
+const commercialAuthRateLimitStore = new MemoryStore();
+export const commercialAuthRateLimit = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, store: commercialAuthRateLimitStore });
+export function resetCommercialAuthRateLimitForTest(): void {
+  for (const key of ['::ffff:127.0.0.1', '127.0.0.1', '::1']) commercialAuthRateLimitStore.resetKey(key);
+}
 // T-08: unify three per-socket rate-limit maps into a single RateLimiter class.
 // Per-connection semantics preserved (cap/window match the prior constants).
 // L-4 fix: bounded cleanup — attacker rotating socketIds (rapid connect without disconnect) could grow map unbounded.

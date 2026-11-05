@@ -144,9 +144,27 @@ export const FrameBudgetChip: React.FC<{
   const fpsColor =
     stats.fps >= 50 ? 'text-emerald-400' : stats.fps >= 30 ? 'text-amber-400' : 'text-rose-400';
 
+  // C3D-04: the chip is the app's only frame-timing surface, so its numbers
+  // must reach AT too. A polite live region whose label carries the SAME
+  // values the visible text shows (units spelled out, because "16.6ms" is
+  // not what a screen reader announces intelligibly). The heap clause is
+  // omitted entirely when the browser exposes no performance.memory — a
+  // "heap null megabytes" announcement would be worse than silence.
+  const ariaLabel =
+    `${stats.fps.toFixed(0)} frames per second, ` +
+    `p50 ${stats.p50Ms.toFixed(1)} milliseconds, ` +
+    `p95 ${stats.p95Ms.toFixed(1)} milliseconds, ` +
+    `${stats.drawCalls} draw calls, ` +
+    `${stats.triangles.toLocaleString('en-US')} triangles` +
+    (stats.heapUsedMb !== null ? `, heap ${stats.heapUsedMb.toFixed(0)} megabytes` : '') +
+    `, tier ${tier}`;
+
   return (
     <div
       data-testid="frame-budget-overlay"
+      role="status"
+      aria-live="polite"
+      aria-label={ariaLabel}
       className="absolute bottom-12 left-2 z-20 pointer-events-none font-mono text-[10px] leading-tight bg-slate-950/85 text-slate-200 border border-slate-700 rounded-lg px-2 py-1.5 shadow-lg"
     >
       <div className="font-bold text-slate-400 mb-0.5">

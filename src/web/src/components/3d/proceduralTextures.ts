@@ -30,7 +30,6 @@ import { textureCache, isOffThreadCanvasAvailable } from './proceduralTextures.e
 /* ==================================================================== */
 export {
   getEarthRoughnessMap,
-  getEarthSpecularRoughness,
   applyEarthGradeSync,
   getEarthTexture,
   getEarthNightLights,
@@ -375,260 +374,6 @@ export function getCarbonFiberTexture(): THREE.CanvasTexture {
   textureCache.set(cacheKey, texture);
   return texture;
 }
-
-/**
- * High-resolution 2x2 twill weave carbon-fiber PBR map generator.
- *
- * Draws the canonical aerospace 2x2 twill pattern (warp/weft bundles that pass
- * over two, under two, then shift by one) with an anisotropic highlight cue
- * so the fabric catches directional light like real prepreg CFRP. The cache
- * key is parameterised by w/h so different tiling resolutions are memoised
- * independently.
- *
- * colorSpace = NoColorSpace: this is treated as raw PBR data (anisotropic
- * specular mask), NOT as an sRGB albedo.
- */
-export function getCarbonFiberTwillTexture(w: number, h: number): THREE.CanvasTexture {
-  const cacheKey = `carbon_fiber_twill_${w}x${h}`;
-  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  // Base resin: very dark blue-black
-  ctx.fillStyle = '#020617';
-  ctx.fillRect(0, 0, w, h);
-
-  // Twill cell = 4 strands wide (2 over + 2 under), period of one full weave unit.
-  // We use 8px strands on a 16px cell so the weave is readable at typical tiling.
-  const strand = 8;
-  const cell = strand * 4; // 32
-
-  // Direction-based shading: warp (vertical) strands reflect more strongly
-  // along the Y axis; weft (horizontal) along the X axis. The anisotropic cue
-  // comes from the gradient direction on each strand.
-  const img = ctx.createImageData(w, h);
-  const d = img.data;
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      // Position within the 4-strand cell
-      const lx = x % cell;
-      const ly = y % cell;
-      const cellX = Math.floor(lx / strand); // 0..3
-      const cellY = Math.floor(ly / strand); // 0..3
-      // 2x2 twill phase: warp passes over when (cellX - cellY + 4) % 4 < 2
-      const warpOver = (cellX - cellY + 4) % 4 < 2;
-      // Position inside this single strand (0..strand-1) for the anisotropic highlight
-      const sx = lx % strand;
-      const sy = ly % strand;
-      // Anisotropic gradient: warp strands get a vertical gradient, weft a horizontal one
-      let highlight: number;
-      if (warpOver) {
-        // Warp (top) strand — highlight runs horizontally (across the strand)
-        const t = Math.abs(sx - strand / 2) / (strand / 2); // 0 centre, 1 edge
-        highlight = 1 - t * 0.65;
-      } else {
-        // Weft (under) strand — highlight runs vertically
-        const t = Math.abs(sy - strand / 2) / (strand / 2);
-        highlight = 1 - t * 0.75;
-      }
-
-      // Base luminance: weft (under) is darker, warp (over) is brighter
-      const base = warpOver ? 70 : 28;
-      const v = Math.min(255, base + highlight * 130);
-
-      // Subtle blue-cool tint typical of cured CFRP
-      d[i] = v;
-      d[i + 1] = Math.round(v * 0.96);
-      d[i + 2] = Math.round(v * 1.02);
-      d[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  // Resin-pool shadow lines along the under-strand edges for micro-surface
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-  ctx.lineWidth = 1;
-  for (let y = 0; y <= h; y += cell) {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-  }
-  for (let x = 0; x <= w; x += cell) {
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.NoColorSpace; // data map (anisotropic specular mask)
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
-  tex.anisotropy = 8;
-  tex.needsUpdate = true;
-  textureCache.set(cacheKey, tex);
-  return tex;
-}
-
-// Solar cell SiNx anti-reflective coating normal. colorSpace=NoColorSpace. Cache: solar_arc_normal_v1.
-/**
- * Tangent-space NORMAL map for solar-cell anti-reflective coating (ARC).
- *
- * Solar cells are coated with a thin SiNx anti-reflective layer that creates
- * a real specular sheen when sunlight glances off. A pure flat normal map
- * would just be (0.5, 0.5, 1.0) everywhere and add nothing. We perturb the
- * normal slightly with two scales of variation:
- *   - Cell-grid micro-relief: the silicon wafer texture itself
- *   - High-frequency coating noise: the SiNx thin-film interference
- *
- * colorSpace = NoColorSpace: normal maps are tangent-space vectors and must
- * NOT be sRGB-decoded (decoding would destroy the +X / +Y / +Z encoding).
- *
- * Guarded: when software WebGL is detected we still build it (the consumer
- * can decide whether to apply it), but it is safe to construct because we
- * never touch WebGL here.
- */
-export function getAntireflectiveSolarGlassNormalMap(): THREE.CanvasTexture {
-  const cacheKey = 'solar_arc_normal_v1';
-  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
-
-  const w = 512;
-  const h = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  const img = ctx.createImageData(w, h);
-  const d = img.data;
-
-  // Cell layout: must match getSolarCellTexture (4 cols x 8 rows)
-  const cellCols = 4;
-  const cellRows = 8;
-  const cellW = w / cellCols;
-  const cellH = h / cellRows;
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-
-      // Coarse cell-edge relief: the chamfered silicon corners create a tiny
-      // bump where the cell meets its neighbour. Use distance to nearest cell
-      // border as the gradient source.
-      const lx = x % cellW;
-      const ly = y % cellH;
-      const dx = Math.min(lx, cellW - lx) / cellW; // 0 at edge, 0.5 at centre
-      const dy = Math.min(ly, cellH - ly) / cellH;
-      // Convex cell: surface slopes toward the centre, edges drop off
-      const edgeX = (dx - 0.5) * 2; // [-1..1]
-      const edgeY = (dy - 0.5) * 2;
-      let nx = -edgeX * 0.18;
-      let ny = -edgeY * 0.18;
-
-      // High-frequency ARC thin-film noise (SiNx coating is not perfectly smooth)
-      const n1 = Math.sin(x * 0.43 + y * 0.21) * 0.06;
-      const n2 = Math.cos(x * 0.97 - y * 0.61) * 0.04;
-      const n3 = Math.sin((x + y) * 0.13) * 0.03;
-      nx += n1 + n2;
-      ny += n3 - n1 * 0.5;
-
-      // Normalise to unit vector with z dominant
-      const len = Math.hypot(nx, ny, 1) || 1;
-      nx /= len; ny /= len; const nz = 1 / len;
-
-      // Pack to 0..255 with the standard (-1..1 -> 0..1 -> 0..255) encoding
-      d[i] = (nx * 0.5 + 0.5) * 255;
-      d[i + 1] = (ny * 0.5 + 0.5) * 255;
-      d[i + 2] = (nz * 0.5 + 0.5) * 255;
-      d[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.NoColorSpace; // tangent-space vector data
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  textureCache.set(cacheKey, tex);
-  return tex;
-}
-
-/**
- * Roughness map for the solar-panel honeycomb substrate.
- *
- * Honeycomb panels (aluminium 5056 core + carbon-fibre face sheets) have a
- * fairly uniform matte-to-satin finish. A single dark-grey value (~0.55) is
- * physically correct: it gives the panel a subtle sheen off-specular without
- * looking wet or mirror-like.
- *
- * We add a tiny bit of cell-scale variance (~±0.05) so large flat panels do
- * not look perfectly uniform, which would betray the procedural origin.
- *
- * colorSpace = NoColorSpace: roughness maps must NOT be sRGB-decoded.
- */
-export function getRoughnessMapSatellite(): THREE.CanvasTexture {
-  const cacheKey = 'satellite_roughness_v1';
-  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
-
-  const w = 256;
-  const h = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  // Honeycomb cell size: 6.35mm (1/4") typical for aerospace panels.
-  // We map that onto ~32px cells in the texture.
-  const cell = 32;
-  const img = ctx.createImageData(w, h);
-  const d = img.data;
-
-  // Base roughness for aluminium-honeycomb with CF face sheets ≈ 0.55
-  const base = 0.55;
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      // Cell-local coordinates (0..1)
-      const lx = (x % cell) / cell;
-      const ly = (y % cell) / cell;
-
-      // Honeycomb core: each cell has a hexagonal depression.
-      // We approximate it with a radial falloff from the cell centre.
-      const dx = lx - 0.5;
-      const dy = ly - 0.5;
-      const r = Math.hypot(dx, dy) * 2; // 0 centre, ~1.41 corner
-      // Slightly rougher on the cell walls, smoother near the centre
-      const wallBoost = Math.max(0, r - 0.7) * 0.12;
-
-      // Per-cell variance so adjacent cells aren't identical (deterministic)
-      const cellX = Math.floor(x / cell);
-      const cellY = Math.floor(y / cell);
-      const variance = (((cellX * 73856093) ^ (cellY * 19349663)) & 0xffff) / 0xffff;
-      const cellJitter = (variance - 0.5) * 0.08;
-
-      const r01 = Math.min(1, Math.max(0, base + wallBoost + cellJitter));
-      const v = Math.round(r01 * 255);
-
-      d[i] = v;
-      d[i + 1] = v;
-      d[i + 2] = v;
-      d[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.NoColorSpace; // data map — no sRGB decode
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  textureCache.set(cacheKey, tex);
-  return tex;
-}
-
 
 /* ==================================================================== */
 /* Realism upgrades: normal maps, IBL environment, sun glare             */
@@ -985,93 +730,6 @@ export function getSunLensFlare(): THREE.CanvasTexture {
   return tex;
 }
 
-// Anisotropic tangent-space normal map for machined/brushed aluminium. colorSpace=NoColorSpace. Cache: anisotropic_normal_v1.
-/**
- * Anisotropic tangent-space NORMAL map for machined / brushed metal.
- *
- * Real machined surfaces (anodised aluminium satellite chassis, milled
- * brackets, brushed-steel RF waveguides) do NOT scatter light uniformly:
- * their tooling marks form micro-grooves that catch grazing-angle light
- * along one axis only, producing the long horizontal highlight you see
- * on a turned barrel or a milled extrusion.
- *
- * Encoding:
- *   nx, ny  = the cross-section slope of each micro-groove
- *             (we use a horizontal groove, so ny is the dominant term)
- *   nz      = nearly 1 (the surface mostly faces the camera)
- *   packed  = (n * 0.5 + 0.5) * 255  per channel
- *
- * colorSpace = NoColorSpace: tangent-space vector data must NOT be sRGB-decoded.
- *
- * Guarded by the project rule: do not feed this to a software-rasterizer
- * path; consumers should check getGpuCapabilities() first. Construction
- * itself is pure Canvas2D so it is always safe.
- */
-export function getAnisotropicNormalMap(): THREE.CanvasTexture {
-  const cacheKey = 'anisotropic_normal_v1';
-  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
-
-  const w = 512;
-  const h = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  const img = ctx.createImageData(w, h);
-  const d = img.data;
-
-  // Groove period in pixels — controls how tight the brush marks look.
-  // Real machined aluminium has ~10-50um marks; at our scale ~8px reads
-  // as a fine satin finish without aliasing.
-  const period = 8;
-
-  // Per-pixel build:
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-
-      // Horizontal grooves: the surface normal tilts along Y, not X.
-      // sin() of the position along the groove period gives a smooth
-      // wavy cross-section. Multiplying by a tight amplitude (0.45)
-      // keeps nz dominant so the surface still reads as "mostly flat".
-      const phase = (x / period) * Math.PI * 2;
-      const slopeY = Math.sin(phase) * 0.45;
-
-      // Add a tiny X component so consecutive grooves are not perfectly
-      // parallel — real brushed metal wobbles by a few degrees.
-      const slopeX = Math.cos(phase * 0.5 + y * 0.013) * 0.04;
-
-      // High-frequency chatter from the cutting tool tip.
-      const chatter = (Math.sin(x * 1.7 + y * 0.31) * 0.5 +
-                       Math.cos(x * 0.83 - y * 1.21) * 0.5) * 0.03;
-      const nx = slopeX + chatter;
-      const ny = slopeY;
-
-      // Normalise so nz can carry the rest. We need a unit vector.
-      const len = Math.hypot(nx, ny, 1) || 1;
-      const ux = nx / len;
-      const uy = ny / len;
-      const uz = 1 / len;
-
-      d[i] = (ux * 0.5 + 0.5) * 255;
-      d[i + 1] = (uy * 0.5 + 0.5) * 255;
-      d[i + 2] = (uz * 0.5 + 0.5) * 255;
-      d[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.NoColorSpace; // tangent-space vector data
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
-  tex.needsUpdate = true;
-  textureCache.set(cacheKey, tex);
-  return tex;
-}
-
 // Report 1: PBR Anisotropy & Anisotropic Maps — owns this function. Do not edit from other agents.
 /**
  * Gold-tinted Kapton MLI with a strong horizontal brushed anisotropy cue.
@@ -1096,8 +754,8 @@ export function getAnisotropicNormalMap(): THREE.CanvasTexture {
  */
 export async function getKaptonBrushedAnisotropic(width = 1024, height = 1024): Promise<THREE.CanvasTexture> {
   // Audit 1.3: key by dimensions so a (2048, 2048) caller can never receive
-  // a previously cached 1024² texture — mirrors getCarbonFiberTwillTexture's
-  // `carbon_fiber_twill_${w}x${h}` contract.
+  // a previously cached 1024² texture — the same `${w}x${h}` contract the
+  // solar-cell AR generator below uses.
   const cacheKey = `kapton-brushed-anisotropic-${width}x${height}`;
   // Return the cached texture (already resolved) immediately.
   if (textureCache.has(cacheKey)) {
@@ -1275,8 +933,8 @@ function _kaptonBrushedAnisotropicSync(width: number, height: number): THREE.Can
  * because CanvasTexture is a concrete subtype.
  */
 export function getSolarCellAntiReflective(width = 512, height = 512): THREE.CanvasTexture {
-  // Dimension-parameterised, matching getCarbonFiberTwill (333) and
-  // getKaptonBrushedAnisotropic (1039): a single fixed key served a
+  // Dimension-parameterised, matching the Kapton brushed-MLI generator
+  // above: a single fixed key served a
   // 512x512 call to every later caller, so getSolarCellAntiReflective(1024)
   // silently returned the 512x512 canvas wrapped in a fresh texture.
   const cacheKey = `solar-cell-anti-reflective-${width}x${height}`;

@@ -5,16 +5,23 @@ import {
 import { Activity } from 'lucide-react';
 
 /**
- * PERF-01 (2026-09-13): the recharts strip chart used to live inline in
- * TelemetryDashboard, which is statically imported by WorkspaceGrid → App
- * entry. That single eager consumer kept the entire recharts + d3 + redux
- * stack (~400 KB min / ~114 KB gz) on the critical path via the entry's
- * static `charts-*` import and its modulepreload link.
+ * ReactionWheelChart — reaction-wheel motor-current strip chart (recharts).
  *
- * Extracted here so the dashboard can `React.lazy()` the chart (see
- * WorkspaceGrid-style lazy pattern: React.lazy + Suspense at the panel
- * boundary). The dashboard itself renders immediately; the chart subtree
- * streams in while a lightweight SVG sparkline keeps the ADCS tab live.
+ * Extracted from TelemetryDashboard so the dashboard can React.lazy() the
+ * chart: the dashboard renders immediately while this subtree streams in
+ * behind a lightweight SVG sparkline that keeps the ADCS tab live.
+ *
+ * Data consumed directly: `history` (ChartPoint[]) drives the three Line
+ * series and the sr-only data table below.
+ *
+ * A11y (audited):
+ *  - the chart itself is an interactive SVG (tooltip + Brush). It is NOT
+ *    exposed to assistive tech as role="img" — screen readers would get a
+ *    caption with no data. Instead an sr-only table under the chart carries
+ *    every RW series value in DOM order, so the data is readable without
+ *    the graphical chart.
+ *  - the Brush travellers are pointer-drag surfaces at 8 px wide, below
+ *    the 24 px WCAG target; keyboard users use the table above instead.
  */
 export interface ChartPoint {
   time: string;
@@ -52,9 +59,11 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
             <Line type="monotone" dataKey="rw1_amps" stroke="#059669" strokeWidth={2} dot={false} name="RW-1 (Nominal)" />
             <Line type="monotone" dataKey="rw2_amps" stroke="#dc2626" strokeWidth={2.5} dot={false} name="RW-2 (Fault)" />
             <Line type="monotone" dataKey="rw3_amps" stroke="#0284c7" strokeWidth={2} dot={false} name="RW-3 (Nominal)" />
-            {/* §3.D quick-win: history scrubber — drag the handles to inspect a
-                sub-range of the rolling 30-sample window (the cap in the
-                accumulator above is untouched; Brush only selects a slice). */}
+            {/* History scrubber — drag the handles to inspect a sub-range of
+                the rolling 30-sample window. The travellers stay 8 px: they
+                are pointer accelerators only; the sr-only table below is the
+                keyboard path, so enlarging them would buy pointer comfort at
+                the cost of a misleading announced control. */}
             <Brush
               dataKey="time"
               height={22}
@@ -66,6 +75,32 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
           </LineChart>
         </ResponsiveContainer>
       </div>
+      {/* Screen-reader data table: the chart above is an interactive SVG with
+          pointer-only Brush travellers; the table carries every series value
+          so no data is chart-only. */}
+      <table className="sr-only" aria-label="Reaction wheel motor current data (amps)">
+        <caption>
+          Reaction wheel motor current in amps, by telemetry sample. Rows are most recent last.
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Time</th>
+            <th scope="col">RW-1 (Nominal)</th>
+            <th scope="col">RW-2 (Fault)</th>
+            <th scope="col">RW-3 (Nominal)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {history.map((p, i) => (
+            <tr key={i}>
+              <th scope="row">{p.time}</th>
+              <td>{Number.isFinite(p.rw1_amps) ? p.rw1_amps.toFixed(2) : 'NO DATA'}</td>
+              <td>{Number.isFinite(p.rw2_amps) ? p.rw2_amps.toFixed(2) : 'NO DATA'}</td>
+              <td>{Number.isFinite(p.rw3_amps) ? p.rw3_amps.toFixed(2) : 'NO DATA'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 };

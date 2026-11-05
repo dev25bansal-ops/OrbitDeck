@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { CampaignOrchestrator, Campaign, CampaignProgress, takeCampaignFDIRTiming } from '../../scenarios/campaignOrchestrator';
 import { predictPasses } from '../../utils/groundPassPlanner';
 import { SPACECRAFT_MODELS } from '../../sim/spacecraftModels';
@@ -15,6 +15,32 @@ import { baselineQualifier } from '../aar/aarEvaluatorObservations';
 // rather than wired, since adding a transport step is a feature, not a lint fix.
 import { Clock, Play, Pause, Award, X, Satellite } from 'lucide-react';
 import campaignJson from '../../data/pslv-c59.json';
+
+const CAMPAIGN = campaignJson as unknown as Campaign;
+const _CampaignCheck = (null as unknown as typeof CAMPAIGN) satisfies Campaign;
+void _CampaignCheck;
+
+/** Runtime shape guard: CampaignRunner must never run a malformed campaign document. */
+function isValidCampaign(c: unknown): c is Campaign {
+  if (typeof c !== 'object' || c === null) return false;
+  const rec = c as Record<string, unknown>;
+  return (
+    typeof rec.campaign_id === 'string' &&
+    typeof rec.title === 'string' &&
+    typeof rec.spacecraft === 'string' &&
+    Array.isArray(rec.ground_stations) &&
+    typeof rec.aar_baseline === 'object' &&
+    rec.aar_baseline !== null &&
+    Array.isArray(rec.scenarios)
+  );
+}
+
+function requireCampaign(): Campaign {
+  if (!isValidCampaign(CAMPAIGN)) {
+    throw new Error('Bundled campaign document (pslv-c59.json) failed Campaign shape validation');
+  }
+  return CAMPAIGN;
+}
 
 /** ENH-03: the runner only injects faults + reads the last alarm count; the
  *  transport-backed proxy (twinStore.twin) satisfies both in worker mode. */
@@ -34,6 +60,7 @@ interface CampaignRunnerProps {
  * with seniorBaselineComparison (expert 95s vs avg 165s) and GroundPassPlanner SGP4 passes.
  */
 export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, onClose }) => {
+  const headingId = useId();
   const orchestratorRef = useRef<CampaignOrchestrator | null>(null);
   const mountedRef = useRef(true);
   const [progress, setProgress] = useState<CampaignProgress | null>(null);
@@ -53,7 +80,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
   // Initialize orchestrator with twin
   useEffect(() => {
     mountedRef.current = true;
-    const campaign = campaignJson as unknown as Campaign;
+    const campaign = requireCampaign();
     const orch = new CampaignOrchestrator(twinRef.current);
     orch.loadCampaign(campaign);
     // W59: `fdir` is the second half of CampaignOrchestrator's 'scenarioStart'
@@ -74,7 +101,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
     orch.on('scenarioStart', (sc, _fdir) => {
       if (!mountedRef.current) return;
       setLog((prev) => [...prev.slice(-20), `[${new Date().toLocaleTimeString()}] ${sc.at} — ${sc.title} (${sc.scenario_id ?? 'SCN'}) inject ${sc.inject.fault} @ ${sc.inject.onset_s}s`]);
-      setProgress({ ...orch.getProgress()! });
+      setProgress(orch.getProgress() ? { ...orch.getProgress()! } : null);
     });
     orch.on('aar', (aar) => {
       if (!mountedRef.current) return;
@@ -91,7 +118,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
       setProgress({ ...p });
     });
     orchestratorRef.current = orch;
-    setProgress({ ...orch.getProgress()! });
+    setProgress(orch.getProgress() ? { ...orch.getProgress()! } : null);
 
     // Also demo GroundPassPlanner for first scenario's station
     try {
@@ -110,7 +137,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
     };
   }, [twinRef]);
 
-  const campaign = campaignJson as unknown as Campaign;
+  const campaign = requireCampaign();
   const current = progress?.currentScenario;
   const isCampaignComplete = (progress?.completed.length ?? 0) >= campaign.scenarios.length;
   const hasStarted = hasStartedState || isRunning || (progress?.completed.length ?? 0) > 0;
@@ -160,12 +187,13 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
         : {},
     );
     if (aar && orchestratorRef.current) {
-      setProgress({ ...orchestratorRef.current.getProgress()! });
+      const p = orchestratorRef.current.getProgress();
+      if (p) setProgress({ ...p });
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full h-[86vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -173,7 +201,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
               <Satellite className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">{campaign.title}</h2>
+              <h2 id={headingId} className="text-sm font-bold text-slate-900">{campaign.title}</h2>
               <p className="text-[11px] text-slate-500">{campaign.campaign_id} • {campaign.scenarios.length} scenarios • {campaign.spacecraft} • AAR expert {campaign.aar_baseline.expert_time_seconds}s vs avg {campaign.aar_baseline.average_operator_time_seconds}s{campaign.aar_baseline.basis ? ' (planning estimate)' : ''}</p>
             </div>
           </div>

@@ -1,0 +1,54 @@
+# Mapping your FDIR to the supported fault taxonomy
+
+## Why this matters to you
+
+Your failure modes and OrbitDeck's fault model are not the same set, and the gap between them decides what you can rehearse. This is the single most important reconciliation a mission team does before authoring scenarios, and it is much cheaper to do it honestly on paper than to discover it after writing ten YAML files that the loader rejects.
+
+The taxonomy is small. That is a limitation, and it is also the reason the platform can be trusted: what it models, it models correctly.
+
+## What you need
+
+- `src/shared/faultNames.ts` — the fault vocabulary and its aliases.
+- `src/web/src/scenarios/faultRouting.ts` — the router that resolves a fault name to engine behaviour, and the per-fault parameter allow-list.
+- Your own FMECA or failure-mode register.
+
+## The vocabulary
+
+There are exactly **four** supported faults:
+
+- `RW2_BEARING_DEGRADATION` — reaction-wheel friction ramp and stalling.
+- `BATTERY_CELL2_THERMAL_RUNAWAY` — an exothermic battery cell failure.
+- `STAR_TRACKER_LOCK_LOSS` — loss of star-tracker lock.
+- `PROPULSION_OVERPRESSURE` — a propulsion tank pressure ramp toward burst.
+
+An alias table accepts common synonyms and maps them onto those four — among others `FRICTION_RAMP`, `BAT_CELL2_THERMAL_RUNAWAY`, `EXOTHERMIC_THERMAL_RUNAWAY`, `SEU_RADIATION_BIT_FLIP`, `STAR_TRACKER_BLIND`, `PROP_TANK_LEAK` and `THERMAL_OVERPRESSURE_RAMP`. An **unrecognised** fault name **excludes the whole pack** with a "not a supported fault" error; it does not degrade gracefully.
+
+## Step by step
+
+1. **Write your failure modes in a column.** Every row of your FMECA that has an operational consequence, not just the catastrophic ones.
+
+2. **Mark each row representable, aliasable, or out of scope.** Representable means the fault exists by name. Aliasable means your name maps onto one of the four through the alias table and the *modelling assumption* is close enough. Out of scope means the engine does not model it.
+
+3. **For each aliasable row, check the assumption.** A `PROP_TANK_LEAK` aliased onto `PROPULSION_OVERPRESSURE` gives you a pressure problem, not a propellant-loss problem. The rehearsal teaches pressure response, which may or may not be the thing you wanted.
+
+4. **For each representable row, check which parameters actually do anything.** The router allow-lists seventeen parameter keys, and only four are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec` and `terminal_pressure_bar`. The remaining thirteen clear validation and are inert. A pack that sets `thermal_coupling_c_per_amp` looks tuned and is not; do not build a training exercise around a parameter that does nothing.
+
+5. **Accept the out-of-scope rows as engine work.** If a failure mode matters enough to rehearse, it matters enough to implement. See [contributing](contribute-and-support) for how a new fault joins the vocabulary.
+
+## Honest limits
+
+**Four faults is the whole vocabulary.** A realistic small-satellite FMECA has dozens of failure modes. Most of yours will not map, and the ones that do map through an alias will map with a changed modelling assumption. Plan for that before you promise a rehearsal programme.
+
+**Thirteen of seventeen fault parameters are accepted but inert.** This is the trap that costs teams the most time: a well-tuned-looking YAML file that behaves exactly like the default because the engine only reads four keys.
+
+**`inject.target_component` is schema-declared but never read.** It is documentation metadata; setting it changes nothing.
+
+**Aliasing is not modelling.** Mapping `SEU_RADIATION_BIT_FLIP` onto a supported fault gives you a rehearsal of *something*, not of a bit flip. Be explicit with your team about which rehearsal they are actually doing.
+
+**Extending the vocabulary is a code change, not a configuration change.** The fault list is compiled into the shared package and consumed by both the web client and the server's room validation.
+
+## Worked example: an FMECA row through the taxonomy
+
+Take the row *"Reaction wheel bearing degradation → increased friction → attitude jitter → recover by switching to cold spare."* It maps directly to `RW2_BEARING_DEGRADATION`, and the parameter that matters is `friction_rate_per_sec` — one of the four live keys. You can tune how fast the wheel degrades and rehearse the isolation-and-switch procedure in a library scenario close to your own.
+
+Now take *"Gyro bias drift → attitude estimation error → recover by re-calibrating."* There is no gyro in the vocabulary and no alias that means gyro. The honest mapping is **out of scope**: you can rehearse the *attitude-estimation* consequence by aliasing onto `STAR_TRACKER_LOCK_LOSS` if the recovery procedure is similar enough, but you would be rehearsing a sensor-loss response, not a bias-drift response. Marking it out of scope is the honest choice, and it is the one that tells your team where the engine work is.

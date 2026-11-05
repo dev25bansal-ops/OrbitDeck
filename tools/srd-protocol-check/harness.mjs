@@ -40,6 +40,19 @@
  *
  * Run:  node harness.mjs           (fixed + legacy, the full comparison)
  *       node harness.mjs --legacy  (legacy-only quick repro)
+ *
+ * Options:
+ *   --legacy              primary client is the OLD (buggy) C#; default is FIXED
+ *   --timeout=<seconds>   overall watchdog: hard-exit (code 124) if the run has
+ *                         not finished by then (default 120 s; 0 = no watchdog).
+ *                         The heartbeat heartbeats (engine 2->3 each pingInterval)
+ *                         are observed, NOT hung — this flag only bounds CI.
+ *   --mock-host           run against a mock host (in-process fake socket.io
+ *                         host emitting host_state/mirror_state) instead of
+ *                         the real server; exercises the raw-client protocol
+ *                         without spawning src/server. Exit 0 iff the fixed
+ *                         client receives >= 5 parsed mirror_state frames.
+ *   --help, -h            print this usage and exit 0
  */
 
 import { spawn } from 'node:child_process';
@@ -60,6 +73,40 @@ const SPACECRAFT_ID = 'pixxel-firefly-01';
 
 // --legacy → this run's "primary" model is the OLD C#; default is the FIXED C#.
 const LEGACY_MODE = process.argv.includes('--legacy');
+const MOCK_HOST = process.argv.includes('--mock-host');
+const HELP = process.argv.includes('--help') || process.argv.includes('-h');
+
+// --timeout=<seconds>: overall watchdog (default 120 s; 0 disables). Armed
+// in main() so --help/--mock-host can still return quickly.
+const _tArg = process.argv.find((a) => a.startsWith('--timeout'));
+let TIMEOUT_MS = 120_000;
+if (_tArg !== undefined) {
+  const raw = _tArg.includes('=') ? _tArg.split('=')[1] : process.argv[process.argv.indexOf(_tArg) + 1];
+  const secs = Number(raw);
+  if (!Number.isFinite(secs) || secs < 0) {
+    console.error(`error: --timeout expects a non-negative number of seconds (got ${JSON.stringify(raw)})`);
+    process.exit(2);
+  }
+  TIMEOUT_MS = secs * 1000;
+}
+
+// --help short-circuits before any server spawn / dep load.
+if (HELP) {
+  console.log([
+    'OrbitDeck SRD protocol check — red→green harness',
+    '',
+    'Usage: node harness.mjs [--legacy] [--timeout=<seconds>] [--mock-host] [--help]',
+    '',
+    '  --legacy           primary client is the OLD (buggy) C#; default is FIXED',
+    '  --timeout=<sec>    overall watchdog (default 120 s; 0 = off; exit 124 on expiry)',
+    '  --mock-host        mock-host self-test: fake host emitting mirror_state,',
+    '                     no real server — exit 0 iff fixed client parses >= 5 frames',
+    '  --help, -h         print this usage and exit 0',
+    '',
+    '  (no flags)         full fixed+legacy comparison against the real server',
+  ].join('\n'));
+  process.exit(0);
+}
 
 // The two raw clients. Each run always contains one LEGACY and one FIXED so the
 // comparison is made against a single shared server + host.
@@ -383,6 +430,50 @@ process.on('SIGINT', () => { killServer(); process.exit(130); });
 process.on('SIGTERM', () => { killServer(); process.exit(143); });
 
 async function main() {
+  // Watchdog: --timeout=<sec> (default 120 s). Heartbeats were observed
+  // (not hung) — this only bounds the run so CI cannot hang forever.
+  const watchdog = TIMEOUT_MS > 0
+    ? setTimeout(() => {
+        console.error(`[harness] TIMEOUT after ${TIMEOUT_MS / 1000}s (--timeout) — aborting (exit 124)`);
+        killServer();
+        process.exit(124);
+      }, TIMEOUT_MS)
+    : null;
+  const clearWatchdog = () => { if (watchdog) clearTimeout(watchdog); };
+
+  // --mock-host: self-test against an in-process fake host. No real server,
+  // no token minting — exercises the raw-client frame protocol only.
+  if (MOCK_HOST) {
+    const fixed = new RawClient('FIXED', 'mock-token', 'fixed');
+    log(`=== SRD protocol check — mock-host self-test ===\n  fixed client only; fake host emits mirror_state at 10 Hz\n`);
+    // Fake Engine.IO/socket.io server: open + CONNECT ack + periodic mirror_state.
+    const wsServer = new WebSocket.Server({ port: PORT });
+    wsServer.on('connection', (ws) => {
+      ws.send('0{"sid":"mock","upgrades":[],"pingInterval":5000,"pingTimeout":5000}');
+      ws.on('message', (data) => {
+        const f = String(data);
+        if (f.startsWith('40')) ws.send('40');
+        if (f.startsWith('42')) {
+          const iv = setInterval(() => {
+            if (ws.readyState !== 1) { clearInterval(iv); return; }
+            ws.send('42["mirror_state",{"attitude":{"roll":0,"pitch":0,"yaw":1},"missionTimeSeconds":1}]');
+          }, 100);
+        }
+      });
+    });
+    await fixed.open();
+    await new Promise((res) => {
+      const iv = setInterval(() => { if (fixed.mirrorCount >= 5 || fixed.closedAtMs) { clearInterval(iv); res(); } }, 50);
+      setTimeout(() => { clearInterval(iv); res(); }, 15_000);
+    });
+    const pass = fixed.mirrorCount >= 5;
+    console.log(`mock-host: ${pass ? 'PASS' : 'FAIL'} parsed=${fixed.mirrorCount} rawMirrorFrames=${fixed.rawMirrorFrames}`);
+    fixed.close();
+    wsServer.close();
+    clearWatchdog();
+    process.exit(pass ? 0 : 1);
+  }
+
   log(`\n=== SRD protocol check ===\n  primary mode: ${LEGACY_MODE ? 'legacy' : 'fixed'} | clients: ${MODES.join(' + ')}\n`);
 
   // 1. start the real server on 4011
@@ -514,6 +605,7 @@ async function main() {
   log(`\n================ ${allPass ? 'ALL PASS' : 'SOME FAILED'} ================\n`);
 
   // teardown
+  clearWatchdog();
   fixed.close(); legacy.close();
   clearInterval(host._iv);
   host.socket?.disconnect();

@@ -182,7 +182,14 @@ function handleCall(id: number, method: string, args: unknown[]): void {
 }
 
 ctx.onmessage = (ev: MessageEvent<PhysicsWorkerRequest>) => {
-  const msg = ev.data;
+  // AUDIT P2: `ev.data` is caller-controlled at the worker's trust boundary —
+  // a null/undefined or non-protocol payload (a rogue postMessage, a future
+  // caller passing a transfer list wrong) previously hit `msg.type` and threw
+  // a TypeError inside the handler, silently killing that turn with no reply.
+  // A malformed message is dropped, not crashed on; well-formed requests are
+  // unaffected.
+  const msg = ev.data as PhysicsWorkerRequest | null | undefined;
+  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
   if (msg.type === 'start') {
     ensureTwin();
     if (!ticker) {

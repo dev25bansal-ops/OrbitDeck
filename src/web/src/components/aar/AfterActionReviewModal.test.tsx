@@ -37,7 +37,7 @@
  * first, per the rule that a scan matching nothing must fail loudly rather than pass vacuously.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AfterActionReviewModal } from './AfterActionReviewModal';
 import type { AARRecord } from '../../types/satellite';
 
@@ -325,13 +325,14 @@ describe('W59 · every operator-visible number traces to a record field', () => 
     expect(text).not.toContain('no telecommands were rejected');
   });
 
-  it('celebrates a passing score and does not celebrate a failing one', () => {
+  it('celebrates a passing score and does not celebrate a failing one', async () => {
     const { unmount } = mountAar(record({ score: 91 }));
-    expect(confetti).toHaveBeenCalledTimes(1);
+    // canvas-confetti is now dynamically imported, so the call is async.
+    await waitFor(() => expect(confetti).toHaveBeenCalledTimes(1));
     unmount();
 
     mountAar(record({ score: 40 }));
-    expect(confetti).toHaveBeenCalledTimes(1); // unchanged by the low score
+    await waitFor(() => expect(confetti).toHaveBeenCalledTimes(1)); // unchanged by the low score
     cleanup();
   });
 });

@@ -34,6 +34,16 @@ export async function computeCertificateHash(canonicalInput: string): Promise<st
 }
 
 /**
+ * COMP-01: sanitize user-supplied names for standard Helvetica PDF rendering.
+ * Normalizes combining diacritics to their base Latin characters (e.g. é -> e)
+ * and strips non-printable characters so jsPDF doesn't produce mojibake question marks.
+ */
+export function sanitizePdfName(name: string): string {
+  if (!name) return '';
+  return name.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '').trim();
+}
+
+/**
  * W59: the canonical input re-exported under a local name as well, so this module
  * exposes both halves of the hash contract as its own public surface. The modal imports
  * `buildCertificateHashInput` from here; every pre-existing importer still resolves the

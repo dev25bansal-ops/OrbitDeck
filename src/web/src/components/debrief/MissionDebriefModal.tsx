@@ -219,11 +219,20 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
 
   // Keep the pickers fed while live (history grows at 1 Hz; the journal can
   // also grow — a live inject while the debrief is open must be replayable).
+  // P2: setState ONLY when the feeds actually changed (length / id sequence)
+  // — an unconditional setState re-rendered the whole debrief every second
+  // even with a static store. Returning the previous reference bails out.
   React.useEffect(() => {
+    const sameHistory = (a: typeof history, b: typeof history) =>
+      a.length === b.length && a.every((f, i) => f.timeSec === b[i]?.timeSec);
+    const sameEvents = (a: typeof events, b: typeof events) =>
+      a.length === b.length && a.every((e, i) => e.seq === b[i]?.seq);
     const id = window.setInterval(() => {
       if (!mountedRef.current) return;
-      setHistory(twinStore.getHistory());
-      setEvents(twinStore.getMissionEventJournal().slice());
+      const h = twinStore.getHistory();
+      setHistory((prev) => (sameHistory(prev, h) ? prev : h));
+      const ev = twinStore.getMissionEventJournal().slice();
+      setEvents((prev) => (sameEvents(prev, ev) ? prev : ev));
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
@@ -310,6 +319,12 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
           the baseline doubles as a checkpoint-fidelity check against the real history.
         </p>
 
+        {!fork && (
+          <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#fca5a5' }} role="note">
+            NO DATA — no history frames are retained, so there is no fork frame. Wait for telemetry or reset the scenario.
+          </p>
+        )}
+
         {/* ── Fork picker ─────────────────────────────────────────────── */}
         <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
           <legend style={{ fontSize: 12, opacity: 0.8 }}>1 · Fork frame</legend>
@@ -348,7 +363,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
             </p>
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {rows.map((r) => (
+            {rows.map((r, rowIdx) => (
               <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
                 <select value={r.kind} onChange={(e) => updateRow(r.id, { kind: e.target.value as BranchRow['kind'] })}>
                   <option value="inject">inject fault</option>
@@ -356,20 +371,20 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
                   <option value="command">telecommand</option>
                 </select>
                 {r.kind === 'command' ? (
-                  <select aria-label={`Branch row ${rows.indexOf(r) + 1} telecommand`} value={r.commandName ?? ''} onChange={(e) => updateRow(r.id, { commandName: e.target.value })}>
+                  <select aria-label={`Branch row ${rowIdx + 1} telecommand`} value={r.commandName ?? ''} onChange={(e) => updateRow(r.id, { commandName: e.target.value })}>
                     <option value="" disabled>select command…</option>
                     {FLIGHT_COMMANDS.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
                 ) : r.kind === 'inject' ? (
                   <>
-                    <select aria-label={`Branch row ${rows.indexOf(r) + 1} fault to inject`} value={r.faultType ?? ''} onChange={(e) => updateRow(r.id, { faultType: e.target.value })}>
+                    <select aria-label={`Branch row ${rowIdx + 1} fault to inject`} value={r.faultType ?? ''} onChange={(e) => updateRow(r.id, { faultType: e.target.value })}>
                       <option value="" disabled>select fault…</option>
                       {SUPPORTED_FAULT_TYPES.map((f) => <option key={f} value={f}>{f}</option>)}
                     </select>
                     <label>
                       ×{r.intensity.toFixed(1)}
                       <input
-                        type="range" aria-label={`Branch row ${rows.indexOf(r) + 1} fault intensity`} min={0.2} max={2} step={0.1} value={r.intensity}
+                        type="range" aria-label={`Branch row ${rowIdx + 1} fault intensity`} min={0.2} max={2} step={0.1} value={r.intensity}
                         onChange={(e) => updateRow(r.id, { intensity: Number(e.target.value) })}
                         style={{ marginLeft: 6, verticalAlign: 'middle' }}
                       />

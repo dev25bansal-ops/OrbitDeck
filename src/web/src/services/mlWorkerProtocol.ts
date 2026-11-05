@@ -74,15 +74,54 @@ export function isExpectedModelUrl(url: unknown): url is string {
  * hardcoded map, but the worker is a separate trust boundary: assert both the
  * URL shape and the exact feature dimensionality before touching ORT, so a
  * wrong-shaped vector fails loudly instead of being silently misread.
+ *
+ * AUDIT P2: the previous check read only `.length` — any length-26 container
+ * passed (a `Float64Array`, a typed-array VIEW of 52 bytes, an array of 26
+ * leftover object references), and `new Float32Array(features)` in `runOne`
+ * would then coerce the OTHERS into 0 silently, producing a validly-shaped,
+ * entirely-wrong model input. The wire type is `Float32Array`, so require it,
+ * and require every element be a real finite number — an infected element
+ * (NaN from a detached buffer, Infinity from a corrupted service) must fail at
+ * the boundary, not become the model's answer.
  */
 export function assertInferenceInput(modelUrl: unknown, features: unknown): void {
   if (!isExpectedModelUrl(modelUrl)) {
     throw new Error(`worker: refusing unexpected model URL ${JSON.stringify(modelUrl)}`);
   }
-  const len = (features as { length?: unknown } | null | undefined)?.length;
-  if (len !== MAX_FEATURES) {
-    throw new Error(`worker: feature vector has ${String(len)} dims, expected exactly MAX_FEATURES=${MAX_FEATURES}`);
+  if (!(features instanceof Float32Array)) {
+    throw new Error(
+      `worker: feature vector must be a Float32Array of length ${MAX_FEATURES}, got ${Array.isArray(features) ? 'Array' : typeof features}`,
+    );
   }
+  if (features.length !== MAX_FEATURES) {
+    throw new Error(`worker: feature vector has ${features.length} dims, expected exactly MAX_FEATURES=${MAX_FEATURES}`);
+  }
+  for (let i = 0; i < features.length; i += 1) {
+    const v = features[i]!;
+    if (!Number.isFinite(v)) {
+      throw new Error(
+        `worker: feature vector element [${i}] is not a finite number (${String(v)}) — refusing to run inference on corrupted input`,
+      );
+    }
+  }
+}
+
+/**
+ * AUDIT P2: structural validation for a message arriving at the worker's
+ * `onmessage`. The type system states every request carries
+ * `{type, id: number, ...}`, but postMessage data is untyped at runtime: a
+ * message with `id: '7'` (e.g. a JSON round-trip from a dev harness) would
+ * correlate against `undefined` and leave the main thread's bookkeeper waiting
+ * on a gap in its id sequence. Returns null for a malformed message so the
+ * worker can drop it silently instead of replying to an id that was never
+ * allocated; otherwise returns the validated request unchanged.
+ */
+export function validateWorkerProtocolRequest(payload: unknown): WorkerProtocolRequest | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const obj = payload as Record<string, unknown>;
+  if (typeof obj.id !== 'number' || !Number.isFinite(obj.id)) return null;
+  if (obj.type !== 'init' && obj.type !== 'run' && obj.type !== 'batch') return null;
+  return payload as WorkerProtocolRequest;
 }
 
 /** Worker → main response payload for one tensor output (plain object, clone-safe). */

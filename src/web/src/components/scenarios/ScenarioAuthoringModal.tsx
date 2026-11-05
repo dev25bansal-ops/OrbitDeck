@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { parseDocument } from 'yaml';
 import { FDIRScenario } from '../../types/satellite';
 import {
@@ -96,6 +96,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   onAddCustomScenario,
   onClose,
 }) => {
+  const headingId = useId();
   const [isPublishing, setIsPublishing] = useState(false);
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   // ── ADV-06: physics-grounded pack validation ("flight-tested packs") ─────
@@ -109,27 +110,27 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   // computed from makes the gate self-invalidating.
   const [flightTest, setFlightTest] = useState<{ status: string; report?: FlightTestReport; running: boolean }>({ status: '', running: false });
   const [yamlCode, setYamlCode] = useState(DEFAULT_CANONICAL_YAML);
+  // P2: debounce the validation input — parseDocument + canonical
+  // validation + compile run ~300 ms after the last keystroke, not per
+  // keystroke. The editor itself stays on `yamlCode` (immediate).
+  const [debouncedYaml, setDebouncedYaml] = useState(yamlCode);
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedYaml(yamlCode), 300);
+    return () => window.clearTimeout(id);
+  }, [yamlCode]);
+  // P2: the debounce must not silently compile a stale document on Flight
+  // Test / Save / Publish — those actions call `validationNow()` below
+  // (compile the exact on-screen text) instead of the debounced mirror.
   // W59: the exact YAML the current flight-test verdict belongs to. See the state
   // comment above — this is what makes "flight-tested" a claim about the document
   // that is about to be published rather than about whatever was authored earlier.
   const [testedYaml, setTestedYaml] = useState<string | null>(null);
 
-  /**
-   * A11 MAJOR-2: single validation/compile path.
-   *  1. YAML must parse and be a mapping.
-   *  2. Legacy DSL (fdir_checklist / acceptance_criteria, no `steps`) is REJECTED
-   *     with an honest migration error — it can never reach a false PASS.
-   *  3. The canonical schema validator (shared vocabulary from @shared/scenarioSchema)
-   *     produces path-qualified errors.
-   *  4. fault_type must resolve through the shared fault-name table (pre-checked so an
-   *     unsupported fault surfaces as a clean error, not loader diagnostics spam).
-   *  5. compileScenario (the library's own compiler) yields the FDIRScenario that the
-   *     simulator, the flight test and the publish round-trip all consume.
-   */
-  const yamlValidation = useMemo<YamlValidationResult>(() => {
+  /** Single validation/compile path over an explicit text (see A11 steps below). */
+  const validateYaml = (text: string): YamlValidationResult => {
     const invalid = (error: string): YamlValidationResult => ({ valid: false, error, data: null, compiled: null });
     try {
-      const doc = parseDocument(yamlCode);
+      const doc = parseDocument(text);
       if (doc.errors.length) return invalid(doc.errors[0].message);
       const data = doc.toJSON() as Record<string, unknown> | null;
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -146,7 +147,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
       if (!normalizeFaultType(inject.fault_type)) {
         return invalid(`/inject/fault_type: "${String(inject.fault_type)}" is not a supported fault (supported: ${SUPPORTED_FAULT_TYPES.join(', ')} and the alias names in shared/faultNames.ts).`);
       }
-      const compiled = compileScenario(yamlCode, 'authoring://modal');
+      const compiled = compileScenario(text, 'authoring://modal');
       if (!compiled) {
         // Unreachable in practice (schema + fault checks passed); never a silent PASS.
         return invalid('Scenario failed canonical compilation — see loader diagnostics.');
@@ -155,7 +156,24 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
     } catch (error) {
       return invalid(error instanceof Error ? error.message : 'Invalid YAML.');
     }
-  }, [yamlCode]);
+  };
+
+  /**
+   * A11 MAJOR-2: single validation/compile path (render path, debounced).
+   *  1. YAML must parse and be a mapping.
+   *  2. Legacy DSL (fdir_checklist / acceptance_criteria, no `steps`) is REJECTED
+   *     with an honest migration error — it can never reach a false PASS.
+   *  3. The canonical schema validator (shared vocabulary from @shared/scenarioSchema)
+   *     produces path-qualified errors.
+   *  4. fault_type must resolve through the shared fault-name table (pre-checked so an
+   *     unsupported fault surfaces as a clean error, not loader diagnostics spam).
+   *  5. compileScenario (the library's own compiler) yields the FDIRScenario that the
+   *     simulator, the flight test and the publish round-trip all consume.
+   */
+  const yamlValidation = useMemo<YamlValidationResult>(() => validateYaml(debouncedYaml), [debouncedYaml]);
+  // Actions compile the EXACT on-screen text (bypassing the 300 ms debounce
+  // lag for the compile below, while the render path above stays debounced).
+  const validationNow = () => validateYaml(yamlCode);
 
   /** Metadata form mirrors the YAML — the document is the single source of truth. */
   const metaField = (key: string): string => {
@@ -164,7 +182,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   };
 
   const handleSaveScenario = () => {
-    const compiled = yamlValidation.compiled;
+    const compiled = validationNow().compiled;
     if (!yamlValidation.valid || !compiled) {
       showToast(`Cannot compile scenario: ${yamlValidation.error}`, 'error');
       return;
@@ -192,7 +210,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
     // after the await would race an operator who keeps typing during a 30 s headless
     // run and would tag the verdict to a document the run never saw.
     const testedText = yamlCode;
-    const compiled = yamlValidation.compiled;
+    const compiled = validationNow().compiled;
     if (!compiled || !compiled.steps.length) return null;
     const steps = compiled.steps.map((step) => ({
       id: step.id,
@@ -233,8 +251,11 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
    * constants (@shared/scenarioSchema), so a modal-PASS is a server-PASS.
    */
   const handlePublishToServer = async () => {
-    if (!yamlValidation.valid || !yamlValidation.data) {
-      showToast(`Cannot publish: ${yamlValidation.error}`, 'error');
+    // P2: gate and derive the pack id from the exact on-screen text so a
+    // 300 ms debounce lag can never publish the previous document.
+    const now = validationNow();
+    if (!now.valid || !now.data) {
+      showToast(`Cannot publish: ${now.error}`, 'error');
       return;
     }
     // ADV-06: flight-test FIRST — an untested pack is blocked from publish.
@@ -266,7 +287,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
       return;
     }
     // Derive a filesystem-safe pack id from the YAML's scenario_id (schema-required).
-    const rawId = String((yamlValidation.data as Record<string, unknown>).scenario_id);
+    const rawId = String((now.data as Record<string, unknown>).scenario_id);
     const packId = rawId.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
     if (!packId) {
       showToast('Cannot derive a pack id from scenario_id — set a valid scenario_id first.', 'error');
@@ -313,7 +334,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -323,7 +344,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-900">
+                <h2 id={headingId} className="text-sm font-bold text-slate-900">
                   FDIR SCENARIO AUTHORING STUDIO & YAML COMPILER
                 </h2>
                 <span className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
@@ -499,7 +520,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
                   testedYaml !== yamlCode ? 'text-amber-700' : flightTest.report.pass ? 'text-emerald-700' : 'text-rose-700'
                 }`}
                 title={flightTest.report.verdict +
-                  (flightTest.report.alarmTimings.length ? `\nFirst alarm: ${flightTest.report.alarmTimings[0].subsystem}/${flightTest.report.alarmTimings[0].severity} at T+${flightTest.report.alarmTimings[0].firedAt.toFixed(0)}s` : '\nNo alarms fired') +
+                  (flightTest.report.alarmTimings.length ? `\nFirst alarm: ${flightTest.report.alarmTimings[0].subsystem}/${flightTest.report.alarmTimings[0].severity} at T+${Number.isFinite(flightTest.report.alarmTimings[0].firedAt) ? flightTest.report.alarmTimings[0].firedAt.toFixed(0) : '—'}s` : '\nNo alarms fired') +
                   (flightTest.report.failures.length ? `\nFailing steps: ${flightTest.report.failures.map(f => f.id).join(', ')}` : '')}
               >
                 {testedYaml !== yamlCode

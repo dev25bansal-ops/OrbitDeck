@@ -1,0 +1,35 @@
+{
+  "item_name": "Slingshot watch triggers 2–5 (completes trigger sweep)",
+  "category": "competitor",
+  "why_it_matters": "The Slingshot Watch file carries five monthly re-check triggers. Trigger 1 was re-checked in batch 1 (clear); trigger 3 (Kayhan) closed in batch 2. This file closes 2, 4, and 5, completing the trigger sweep — plus documents one near-miss where a search snippet's date would have produced a false positive.",
+  "repo_anchor": "Slingshot Watch file (2026-08-26); outline item 'Slingshot Aerospace watch re-check'",
+  "verdict": "CONFIRMED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "News page inventory (slingshot.space/news, fetched 2026-10-16, headlines undated on the index page): no Planet, Spire, Maxar, SES, Intelsat or Iridium customer announcements; no MENTAT-named announcements; no acquisition/merger headlines. Acquisition headline found is 'Slingshot Aerospace Makes Double Acquisition, Acquiring Numerica's Space Division and Seradata' — Via Satellite article dated **August 3, 2022** (satellitetoday.com/technology/2022/08/03/...): 'Space simulation software company Slingshot Aerospace has acquired two companies — Numerica's Space Domain Awareness (SDA) division and Seradata — to increase its space situational awareness (SSA) capabilities.' The 2026-02-12 date that surfaced next to this headline in search results belongs to a different article ('The Compression Company Announces $3.4M Pre-Seed Round') in the same archive listing. Training-related headlines: 'Slingshot Aerospace Awarded $27 Million Space Force Contract to Power the AI-Driven Training Environment for Space Warfare' (Inside the Air Force, posted 2026-01-15) and 'Slingshot Aerospace Wins $69.2 Million U.S. Space Force Contract to Advance AI-Powered Mission Readiness for Space Defense'. Funding: 'Trinity Capital Inc. Provides $30 Million in Growth Capital to Slingshot Aerospace'. Growth: 'Slingshot Portal User Base Grows More Than 400% as Slingshot Expands AI-Powered Space Operations Capabilities'. Also: 'Slingshot Aerospace Selected for $151B MDA SHIELD IDIQ'; 'Beyond Space Domain Awareness: Defining Space Operations Intelligence & Autonomy'; Nik Smith hired 'to Drive International Expansion'; new Ottawa, Canada headquarters; Scott Humphrys COO; Adrian Thompson Chief of AI & Data Science.",
+  "current_figure": {
+    "trigger_1_dst_features": "Clear (batch 1) — DST page unchanged: pure SSA/orbital viz, 'for operators, analysts, and educators alike'",
+    "trigger_2_case_study_logos": "NOT TRIPPED — no Planet/Spire/Maxar/SES announcements on the news page; secondary sources (Baidu Baike, Sohu) mention SpaceX, OneWeb, NASA, Intelsat as customers, but no watch-list operators appear in recent press",
+    "trigger_3_pricing_tier": "NOT TRIPPED — /pricing returns 404; only 'Try Portal free' is advertised; no published training/rehearsal tier",
+    "trigger_4_mentat_commercial_resale": "NOT TRIPPED for MENTAT specifically — no commercial-resale announcements. Adjacent movement: TALOS markets 'Fleet Operators' as a use case and 'space training & operations'",
+    "trigger_5_acquisitions": "NOT TRIPPED — the only acquisition on record is the August 2022 Numerica-SDA/Seradata double acquisition, already known; nothing new in 2026",
+    "new_funding": "Trinity Capital $30M growth capital",
+    "other_contracts": "$27M Space Force AI-driven training environment (Jan 2026); $69.2M MENTAT (Jul 2026); $151B MDA SHIELD IDIQ selection; NOAA TraCSS presentation layer; joint US DoD/UK MoD contract; UK Space Agency tracking"
+  },
+  "prior_repo_figure": "Triggers 2–5 unassessed; the watch file's last sweep was 2026-08-26.",
+  "delta": "All three remaining triggers come back negative — no commercial case-study logos, no pricing tier, no new acquisitions, and no MENTAT commercial-resale move. The competitive picture has nonetheless tightened in an adjacent direction: the $27M Space Force training-environment contract (January 2026) plus TALOS's 'space training' and 'Fleet Operators' language means Slingshot is now visibly in the government space-training business even though its commercial training product does not exist. And the trigger-5 check nearly produced a false positive: a search snippet dated the 2022 Numerica/Seradata acquisition to February 2026. Fetching the actual article corrected the date by four years — a live demonstration of why the house rule (always fetch the primary source) exists.",
+  "diligence_safe_rewrite": "Slingshot Aerospace's public announcements as of October 2026 show continued government-focused momentum — a $27M Space Force contract for an AI-driven training environment (January 2026), the $69.2M MENTAT award (July 2026), and selection for the $151B MDA SHIELD IDIQ — alongside $30M in growth capital from Trinity Capital and a Portal user base growth of over 400%. No commercial operator case studies from the watch list, no public training/rehearsal pricing tier, and no acquisition activity beyond the August 2022 Numerica/Seradata deal have appeared. Slingshot remains a government and defence training-infrastructure vendor; its commercial training product remains invisible.",
+  "still_unsubstantiated": [
+    "Dates for the news-page headlines — the index page carries no publication dates; individual articles would need fetching to date them precisely",
+    "Whether the $27M training-environment contract and MENTAT overlap in scope (both are Space Force training/mission-readiness vehicles)",
+    "MENTAT's actual commercial resale posture — absence of announcements is not proof of absence"
+  ],
+  "source_url": "https://www.slingshot.space/news",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "Via Satellite archive (satellitetoday.com/focus/software/) fetched 2026-10-16 for the acquisition article and its 2022 date; Inside the Air Force citation for the $27M contract (2026-01-15) via Baidu Xueshu; defensescoop.com TALOS article (2025-07-29) fetched 2026-10-16",
+  "source_type": "vendor_news_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "Material for the competitive matrix. The matrix can now state, with dated evidence, that Slingshot has no commercial training product, no public pricing, and no watch-list operator case studies — while noting the $27M training-environment contract as the clearest government-willingness-to-pay signal for the category.",
+  "urgency": "pre_submission",
+  "notes": "One caveat on the negative findings: an undated news index page cannot prove a negative across all time. The defensible statement is 'as of the October 2026 fetch, the news index shows…' rather than 'Slingshot has never…'. Also worth noting for the matrix: the $27M training contract predates MENTAT and is arguably the single closest government analogue to OrbitDeck's product — AI-driven training environment for satellite operations.",
+  "follow_up_needed": "Date the key headlines by fetching the individual articles if the submission needs precise dates; otherwise cite 'as of October 2026'."
+}

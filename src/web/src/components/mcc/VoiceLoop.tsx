@@ -62,8 +62,13 @@ import {
   type PttState,
 } from './voiceLoopLogic';
 
-/** TX timer refresh cadence while keyed (progress bar + auto-cutoff check). */
-const TX_TICK_MS = 100;
+/** TX timer refresh cadence while keyed (progress bar + auto-cutoff check).
+ *  MCC audit: raised from 100 ms — 10 full-subtree renders/sec was the
+ *  dominant VoiceLoop cost. 500 ms is still smooth for a 30 s cutoff bar
+ *  (1.7% step) and costs 5× less. The PTT cutoff itself is computed from
+ *  performance.now() elapsed, so the coarser tick only delays the visual
+ *  bar, never the deadline math. */
+const TX_TICK_MS = 500;
 /** Pointer press shorter than this latches TX on (click); longer is hold. */
 const LATCH_PRESS_MS = 250;
 
@@ -372,17 +377,18 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
       aria-label="Air-to-ground voice loop and intercom"
       className={`flex flex-col gap-2 p-2 rounded-lg border border-mcc-line bg-mcc-panel font-mono ${className}`}
     >
+      <h1 className="sr-only">Voice Loop</h1>
       {/* Header: title + TX LED */}
       <header className="flex items-center justify-between gap-2">
-        <h3 className={`${compact ? 'text-[9px]' : 'text-[11px]'} font-bold tracking-widest text-mcc-text uppercase flex items-center gap-1.5`}>
+        <h3 className={`${compact ? 'text-[12px] leading-tight' : 'text-[12px] leading-tight'} font-bold tracking-widest text-mcc-text uppercase flex items-center gap-1.5`}>
           <Radio className="w-3 h-3 text-mcc-info" aria-hidden="true" />
           Voice Loop
         </h3>
         <span
           data-testid="vo-ptt-phase"
-          className={`px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest ${
+          className={`px-1.5 py-0.5 rounded border text-[12px] leading-tight font-bold tracking-widest ${
             txActive
-              ? 'border-mcc-critical bg-mcc-critical/20 text-mcc-critical animate-pulse'
+              ? 'border-mcc-critical bg-mcc-critical/20 text-mcc-critical animate-pulse motion-reduce:animate-none'
               : 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
           }`}
         >
@@ -395,7 +401,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         <div
           data-testid="vo-tts-banner"
           role="status"
-          className="px-2 py-1 rounded border border-mcc-caution bg-mcc-caution/10 text-mcc-caution text-[9px] font-bold tracking-widest"
+          className="px-2 py-1 rounded border border-mcc-caution bg-mcc-caution/10 text-mcc-caution text-[12px] leading-tight font-bold tracking-widest"
         >
           VOICE OUTPUT UNAVAILABLE — TRANSCRIPT MODE
         </div>
@@ -425,7 +431,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
                 data-testid={`vo-channel-${c.id}`}
                 disabled={txActive}
                 onClick={() => setChannelId(c.id)}
-                className={`flex-1 px-1.5 py-1 rounded border text-[9px] font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info focus-visible:ring-inset ${
+                className={`flex-1 px-1.5 py-1 rounded border text-[12px] leading-tight font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info focus-visible:ring-inset ${
                   active
                     ? `border-mcc-info/60 bg-mcc-info/10 text-mcc-text ${KIND_TAG[c.kind]}`
                     : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text'
@@ -448,7 +454,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
             onChange={(e) => setTranscriptQuery(e.target.value)}
             placeholder="Search transcript…"
             aria-label="Search loop transcript"
-            className="flex-1 min-w-0 px-2 py-1 rounded border border-mcc-line bg-mcc-void text-mcc-text text-[10px] placeholder:text-mcc-dim/60 focus:outline-none focus:border-mcc-info/60"
+            className="flex-1 min-w-0 px-2 py-1 rounded border border-mcc-line bg-mcc-void text-mcc-text text-[12px] leading-tight placeholder:text-mcc-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-info"
           />
           <button
             type="button"
@@ -456,7 +462,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
             onClick={() => setTranscriptQuery('')}
             disabled={!hasTranscriptQuery}
             aria-label="Reset transcript filter"
-            className="px-2 py-1 rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text disabled:opacity-50"
+            className="px-2 py-1 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text disabled:opacity-50"
           >
             RESET
           </button>
@@ -472,12 +478,12 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         className={`mcc-inset rounded overflow-y-auto flex-1 min-h-0 ${compact ? 'max-h-full' : 'max-h-56'} px-1.5 py-1 flex flex-col gap-0.5`}
       >
         {transcript.length === 0 && !hasTranscriptQuery && (
-          <p className="text-[9px] text-mcc-dim italic px-0.5">
+          <p className="text-[12px] leading-tight text-mcc-dim italic px-0.5">
             Loop quiet — callouts roll in as the clock crosses each node.
           </p>
         )}
         {filteredTranscript.length === 0 && hasTranscriptQuery && (
-          <p data-testid="vo-transcript-empty" className="text-[9px] text-mcc-caution italic px-0.5">
+          <p data-testid="vo-transcript-empty" className="text-[12px] leading-tight text-mcc-caution italic px-0.5">
             No transcript lines match “{transcriptQuery}”.
           </p>
         )}
@@ -485,7 +491,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
           <div
             key={e.id}
             data-testid="vo-line"
-            className={`flex items-start gap-1.5 text-[10px] leading-snug px-0.5 py-0.5 rounded ${
+            className={`flex items-start gap-1.5 text-[12px] leading-tight leading-snug px-0.5 py-0.5 rounded ${
               e.dir === 'OUT' ? 'bg-mcc-info/5' : ''
             }`}
           >
@@ -496,14 +502,14 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
               <ArrowDownLeft className="w-3 h-3 shrink-0 text-mcc-nominal mt-0.5" aria-label="receive" />
             )}
             <span
-              className={`shrink-0 px-1 rounded border text-[9px] font-bold tracking-wider ${
+              className={`shrink-0 px-1 rounded border text-[12px] leading-tight font-bold tracking-wider ${
                 e.from === 'FLIGHT' ? 'border-mcc-info/50 text-mcc-info' : 'border-mcc-line text-mcc-text'
               }`}
             >
               {e.from}
             </span>
             {!compact && (
-              <span className="shrink-0 text-[8px] text-mcc-dim uppercase tracking-wider mt-px">
+              <span className="shrink-0 text-[12px] leading-tight text-mcc-dim uppercase tracking-wider mt-px">
                 {DEFAULT_LOOP_CHANNELS.find((c) => c.id === e.channel)?.name.split(' ').pop()}
               </span>
             )}
@@ -548,7 +554,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
               disabled={txActive}
               placeholder={txActive ? 'Transmitting…' : 'Message for the loop…'}
               aria-label="Message to transmit"
-              className="flex-1 min-w-0 px-2 py-1.5 rounded border border-mcc-line bg-mcc-void text-mcc-text text-[11px] placeholder:text-mcc-dim/60 focus:outline-none focus:border-mcc-info/60 disabled:opacity-60"
+              className="flex-1 min-w-0 px-2 py-1.5 rounded border border-mcc-line bg-mcc-void text-mcc-text text-[12px] leading-tight placeholder:text-mcc-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-info disabled:opacity-60"
             />
             <button
               type="button"
@@ -567,9 +573,9 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
               onPointerCancel={releaseTx}
               onClick={handleClick}
               disabled={!txActive && draft.trim().length === 0}
-              className={`px-3 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors select-none ${
+              className={`px-3 py-1.5 rounded border text-[12px] leading-tight font-bold tracking-widest transition-colors select-none ${
                 txActive
-                  ? 'border-mcc-critical bg-mcc-critical/25 text-mcc-critical animate-pulse'
+                  ? 'border-mcc-critical bg-mcc-critical/25 text-mcc-critical animate-pulse motion-reduce:animate-none'
                   : draft.trim()
                     ? 'border-mcc-critical/60 bg-mcc-critical/10 text-mcc-critical hover:bg-mcc-critical/20'
                     : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
@@ -604,10 +610,10 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
               aria-label="Loop speaker volume"
               className="flex-1 h-1 accent-mcc-info"
             />
-            <span className="mcc-readout text-[9px] text-mcc-dim tabular-nums w-8 text-right">
+            <span className="mcc-readout text-[12px] leading-tight text-mcc-dim tabular-nums w-8 text-right">
               {muted ? 'MUTE' : `${Math.round(volume * 100)}%`}
             </span>
-            <span className="mcc-label text-[8px]">{channel.callsigns.length} STN</span>
+            <span className="mcc-label text-[12px] leading-tight">{channel.callsigns.length} STN</span>
           </div>
         </>
       )}

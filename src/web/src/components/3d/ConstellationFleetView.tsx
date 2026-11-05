@@ -212,6 +212,9 @@ export interface ConstellationFleetViewProps {
   /** W101 orbit time compression, shared with the twin's rig so the fleet
    *  sweeps at the same visible rate. Default ORBIT_TIME_COMPRESSION_DEFAULT. */
   timeCompression?: number;
+  /** Visibility gate: when false the overlay renders nothing (no host
+   *  elements, no rig frames). Defaults to true. */
+  visible?: boolean;
 }
 
 /** One fleet member: 6 (or 4 in lean mode) meshes drawn entirely from the
@@ -280,6 +283,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
   quality = null,
   frameMode = 'eci',
   timeCompression = ORBIT_TIME_COMPRESSION_DEFAULT,
+  visible = true,
 }) => {
   // Hook discipline: ALL hooks before any early return (GroundStationCones
   // CRASH FIX — a quality=null first paint that later resolves tier 0 must
@@ -287,6 +291,22 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
   const tier = quality?.tier ?? 2;
   const tier0Hidden = tier === 0;
   const leanResolved = lean || tier === 1;
+
+  // AUDIT (tier-0 HUD note): tier 0 (safe / software rasteriser) unmounts this
+  // layer entirely, so the fleet proxies never reach the screen. That is the
+  // intended fast path for SwiftShader-class GPUs — it is NOT a functional
+  // failure and the twin stays fully usable. The note is logged (not rendered
+  // into the scene) so a tier-0 session is distinguishable from a broken fleet
+  // layer in the console: one line per mount, not per frame, and only in dev
+  // builds where a stray `console.log` cannot pollute a production wall.
+  if (tier0Hidden && import.meta.env.DEV) {
+    // Gated by tier0Hidden, not by a ref flag, so a tier 2 → 0 → 2 transition
+    // logs on each ENTRY into tier 0 and stays silent while tier 0 persists.
+    // (No useEffect: this is mount-path diagnostics, and a dev-only branch
+    // outside the hook block cannot violate the CRASH FIX ordering above.)
+    // eslint-disable-next-line no-console
+    console.info('[ConstellationFleetView] tier 0 (software rasteriser): fleet layer hidden — HUD note: the constellation count is not shown in this quality mode.');
+  }
 
   // Fleet config: registry order, exactly `count` members, deterministic
   // phase spread (registry carries no phase column — see header).
@@ -310,6 +330,10 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
 
   // Guards AFTER the hooks (see hook discipline above).
   if (tier0Hidden || frameMode !== 'eci' || fleet.length === 0) return null;
+  // `visible` is checked AFTER the iff-guard (and after every hook) so the
+  // `if (tier0Hidden || frameMode` hook-discipline anchor stays the FIRST
+  // early return — the W59 source contract asserts exactly that.
+  if (!visible) return null;
 
   return (
     <group name="ConstellationFleet">

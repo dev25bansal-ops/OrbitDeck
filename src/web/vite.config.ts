@@ -4,7 +4,7 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 // `.js` extension is required: tsconfig.node.json uses moduleResolution nodenext.
 import { perf01VendorDynamicImport } from './scripts/vite-plugin-perf01-vendor-dynamic-import.js'
 
@@ -14,9 +14,11 @@ export default defineConfig({
   // ENH-10: the shared twin-event contract package (src/shared) is imported by
   // both the web app and the server; alias it so bundler + vitest resolution
   // works uniformly from any depth (server consumes it via relative path).
+  // INF-02: fileURLToPath with import.meta.url replaces legacy __dirname,
+  // eliminating Vite configLoader 'native' deprecation warnings cleanly.
   resolve: {
     alias: {
-      '@shared': path.resolve(__dirname, '../shared'),
+      '@shared': fileURLToPath(new URL('../shared', import.meta.url)),
     },
   },
   plugins: [
@@ -60,6 +62,12 @@ export default defineConfig({
   worker: { format: 'es' },
   build: {
     target: 'esnext',
+    // PERF-01 triage: three-vendor (~1.1 MB) is deliberately >500 KB and lazy-only
+    // (React.lazy 3D viewer); LineChart (~350 KB) and jspdf (~400 KB) are also
+    // lazy-only dynamic chunks. Keeping the default 500 KB warning would train
+    // readers to ignore it. 1,200 KB keeps three-vendor from warning while still
+    // firing on any chunk that outgrows it (e.g. a future xr-vendor leak).
+    chunkSizeWarningLimit: 1200,
     // WEB-P1 / PERF-01 (2026-09-13): vendor code-splitting. The eager entry had grown
     // because heavy vendors and app code shared it. The split:
     //   - react-vendor: react + react-dom + scheduler + zustand (+ use-sync-external-
@@ -138,6 +146,14 @@ export default defineConfig({
     // alternative — patching each file as it fails — is how a suite ends up with
     // arbitrary numbers nobody can justify.
     testTimeout: 20_000,
+    // Same load sensitivity applies to beforeEach/afterEach (hookTimeout is a
+    // SEPARATE budget from testTimeout; vitest defaults it to 10 s). The W59
+    // stability audit's beforeEach dynamically imports the whole store graph
+    // through the mocked react facade, which under a cold transform cache or a
+    // loaded CI runner exceeds 10 s and fails the file on TIMEOUT, not logic.
+    // Raising it to the same 20 s as testTimeout keeps a genuine hang red well
+    // before the 15-minute CI limit while ignoring load, not assertions.
+    hookTimeout: 20_000,
     coverage: {
       provider: 'v8',
       // Task #21 (Wave 40): 'json-summary' lets tools/generate_health.cjs read

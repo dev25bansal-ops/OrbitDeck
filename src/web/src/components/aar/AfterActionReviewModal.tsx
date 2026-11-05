@@ -3,7 +3,6 @@ import { AARRecord } from '../../types/satellite';
 import {
   Award, CheckCircle2, RotateCcw, BarChart3, X, FileText
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 // W59 (A11Y-2): the certificate button's fallback used the synchronous `alert()`, which
 // M-4 (`utils/toast.ts`) already replaced repo-wide for exactly this reason — it freezes the
 // main thread and is inaccessible. The sibling modal in this folder imports this same
@@ -79,13 +78,22 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
   onOpenCertificate,
 }) => {
   useEffect(() => {
+    // Celebrate behind a dynamic import so canvas-confetti is not rolled into
+    // this modal's chunk (it pulls no heavy deps but lands in its own lazy chunk
+    // when only reached here). prefers-reduced-motion users get no animation:
+    // firing confetti at them would be the opposite of what they asked for.
     if (record.score >= 80) {
-      confetti({
-        particleCount: 80,
-        spread: 70,
-        origin: { y: 0.6 },
-        colors: ['#38bdf8', '#10b981', '#f59e0b', '#6366f1']
-      });
+      if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        return;
+      }
+      void import('canvas-confetti').then(({ default: confetti }) => {
+        confetti({
+          particleCount: 80,
+          spread: 70,
+          origin: { y: 0.6 },
+          colors: ['#38bdf8', '#10b981', '#f59e0b', '#6366f1'],
+        });
+      }).catch(() => undefined);
     }
   }, [record.score]);
 
@@ -289,7 +297,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
             <span className="font-bold text-slate-300 block">EVALUATOR OBSERVATIONS:</span>
             <div className="space-y-1.5 text-[11px] text-slate-300">
               {buildEvaluatorObservations(record).map((observation, idx) => (
-                <div key={idx} className="flex items-start space-x-2">
+                <div key={`obs-${record.scenarioId}-${idx}`} className="flex items-start space-x-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                   <span>{observation}</span>
                 </div>

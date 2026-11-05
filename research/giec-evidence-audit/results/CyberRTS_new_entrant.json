@@ -1,0 +1,38 @@
+{
+  "item_name": "New entrants in browser-based satellite-ops rehearsal (CyberRTS and others)",
+  "category": "competitor",
+  "why_it_matters": "The C1 gap is time-boxed; the Aug 2026 sweep predates several products that now sit directly in OrbitDeck's space.",
+  "repo_anchor": "OrbitDeckVault/30 Competitors/Global Competitor Matrix.md (no CyberRTS row exists)",
+  "verdict": "CONFIRMED",
+  "claim_status": "refuted",
+  "quoted_evidence": "cyberrts.space homepage: \"Veteran-founded and proudly U.S.-built... CyberRTS was born from firsthand experience with the limitations of traditional training and simulation ranges.\" First Orbit — \"Satellite Operations Training / Comprehensive operational training simulator for satellite commanding and mission execution. Learn telemetry analysis, orbital maneuvers, and anomaly response through hands-on scenarios. From student lessons to professional certification. 4,000+ Users / Available Now • Free to Use.\" RED ORBIT — \"8 million objects rendered in seconds. Professional multi-body physics with selective N-body calculations for critical regions. Zero installation, browser-based deployment.\" First Orbit page: \"Real-time orbital mechanics using SGP4/SDP4 propagation models, atmospheric drag, and gravitational effects\"; \"Monitor real-time telemetry from CRTS-1 and Bulldog satellites. Track health, position, velocity, and subsystem status through interactive dashboards and 3D visualization\"; SDA mode \"Track 12,000+ real satellites from NORAD data updated weekly, plus 44,000+ simulated objects\"; \"Learning Center / Coming Soon: Comprehensive educational platform with courses from basic orbital mechanics to advanced mission planning. Interactive tutorials and certification tracks.\" Also found: StarVasa (starvasa.space, \"Mission Control as a Service\"), GroundCTRL (Coding Temple Tech Residency project — \"Satellite simulators are either too complex for beginners or cost over $200,000 per seat\"), MCS26_V26_01 (GitHub, \"browser-based Mission Control System simulator for role-based spacecraft operations training\"), Quanmo (quanmo.space, AI mission control), and an IEEE paper on the SatOps Simulator.",
+  "current_figure": {
+    "cyberrts_platforms": ["First Orbit", "RED WATCH", "RED ORBIT"],
+    "cyberrts_delivery": "browser-based (RED ORBIT states \"Zero installation, browser-based deployment\")",
+    "cyberrts_3d": "yes (\"interactive dashboards and 3D visualization\"; RED ORBIT renders 8M objects)",
+    "cyberrts_anomaly_response": "yes on homepage (\"anomaly response through hands-on scenarios\")",
+    "cyberrts_users": "4,000+ (homepage claim)",
+    "cyberrts_pricing": "First Orbit free; paid tiers not published",
+    "cyberrts_certification": "marketed as \"professional certification\"; the Learning Center / certification tracks are marked \"Coming Soon\" on the First Orbit page",
+    "market_price_anchor": "GroundCTRL's pitch asserts satellite simulators \"cost over $200,000 per seat\""
+  },
+  "prior_repo_figure": "The competitor matrix lists Slingshot, Nominal, GMV, CGI, Kratos, Saber, Kayhan, OpenC3, Quindar, Reliant, Satrec, Antaris — and states \"Also verified missing (from XR audit): NASA JSC VR Lab, ESA ESEC/Galaxia, NASTAR, DiSTI, PaleBlue, S.T.A.R.S. VR, ESA Nebula VMCR\". CyberRTS, StarVasa, Quanmo, GroundCTRL and MCS26 are all absent.",
+  "delta": "MATERIAL CHANGE. CyberRTS is the closest match to OrbitDeck found in either research pass: browser-based, 3D, satellite operations training explicitly including anomaly response, hands-on scenarios, certification, 4,000+ users, and a free tier. It is veteran-founded and US-built, i.e. selling into the same defence-adjacent buyer logic as Slingshot. What it does NOT yet advertise: spacecraft-subsystem fault physics, an FDIR procedure library, or scoring rubrics — and its certification tracks are still \"Coming Soon\". StarVasa, Quanmo, GroundCTRL and MCS26 are weaker (MCaaS, AI ops, or student projects) but confirm the category is being entered from multiple directions.",
+  "diligence_safe_rewrite": "As of 2026-10-16, several browser-based satellite operations training products exist, including CyberRTS (First Orbit, RED ORBIT — browser-based 3D satellite ops training with anomaly-response scenarios and 4,000+ users, veteran-founded, US-built). None advertises spacecraft-subsystem fault physics with an FDIR procedure library and scoring rubrics, which remains the gap OrbitDeck occupies.",
+  "still_unsubstantiated": [
+    "Whether CyberRTS's paid tier exists or what it costs",
+    "Whether CyberRTS's \"anomaly response\" means subsystem faults or orbital/SSA anomalies",
+    "Whether First Orbit is genuinely 3D-interactive at the subsystem level or orbital-level only",
+    "The 4,000+ user figure — a homepage claim, not independently verified",
+    "StarVasa / Quanmo / GroundCTRL / MCS26 commercial status (the latter two are a student project and a personal GitHub repo)"
+  ],
+  "source_url": "https://www.cyberrts.space/",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "cyberrts.space/first-orbit (fetched 2026-10-16) plus DuckDuckGo results for the other entrants, same date",
+  "source_type": "product_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "HIGHEST competitive impact of this batch. The competitor matrix has no CyberRTS row at all, and the \"verified missing\" XR-audit list predates it. The matrix needs at least one new row before submission, and the C1 wording must acknowledge browser-based satellite-ops training exists while defending the subsystem-FDIR distinction.",
+  "urgency": "blocker",
+  "notes": "Watch trigger for CyberRTS: does First Orbit gain subsystem fault scenarios, an FDIR procedure library, or scored certification? Any of those closes the remaining gap. Also worth noting their own framing — \"born from firsthand experience with the limitations of traditional training and simulation ranges\" — mirrors OrbitDeck's positioning language almost exactly.",
+  "follow_up_needed": "Sign up for the free First Orbit tier and observe whether anomaly response is subsystem-level; check RED WATCH/RED ORBIT pricing; re-check at the next competitive refresh."
+}

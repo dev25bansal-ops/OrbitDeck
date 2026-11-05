@@ -1,0 +1,983 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="136" result="Passed" total="136" passed="136" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.2219642">
+  <test-suite type="TestSuite" id="1000" name="unity-srd-viewer" fullname="unity-srd-viewer" runstate="Runnable" testcasecount="136" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.221964" total="136" passed="136" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <test-suite type="Assembly" id="1164" name="OrbitDeck.SrdViewer.Tests.dll" fullname="D:/OrbitDeck/unity-srd-viewer/Library/ScriptAssemblies/OrbitDeck.SrdViewer.Tests.dll" runstate="Runnable" testcasecount="136" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.214195" total="136" passed="136" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="29884" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <test-suite type="TestSuite" id="1165" name="OrbitDeck" fullname="OrbitDeck" runstate="Runnable" testcasecount="136" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.212984" total="136" passed="136" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1166" name="SrdViewer" fullname="OrbitDeck.SrdViewer" runstate="Runnable" testcasecount="136" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.208980" total="136" passed="136" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestSuite" id="1167" name="Tests" fullname="OrbitDeck.SrdViewer.Tests" runstate="Runnable" testcasecount="136" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.207752" total="136" passed="136" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-suite type="TestFixture" id="1001" name="MiniJsonTests" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" testcasecount="25" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.046761" total="25" passed="25" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1003" name="Parse_BareTypeDigits_AreNumbers_CallerMustStripFirst" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_BareTypeDigits_AreNumbers_CallerMustStripFirst" methodname="Parse_BareTypeDigits_AreNumbers_CallerMustStripFirst" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="2027773349" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.012273" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1014" name="Parse_BooleansAndNull" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_BooleansAndNull" methodname="Parse_BooleansAndNull" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="275224791" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001750" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1016" name="Parse_EmptyObjectAndArray" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_EmptyObjectAndArray" methodname="Parse_EmptyObjectAndArray" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="606336206" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002735" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1002" name="Parse_EngineIoOpenPayload_ExtractsSidAndPingInterval" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_EngineIoOpenPayload_ExtractsSidAndPingInterval" methodname="Parse_EngineIoOpenPayload_ExtractsSidAndPingInterval" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="518012401" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000655" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1026" name="Parse_GarbageTopLevel_NeverThrows" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_GarbageTopLevel_NeverThrows" methodname="Parse_GarbageTopLevel_NeverThrows" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="681503810" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001033" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1024" name="Parse_Malformed_TruncatedArrayStringNumber_DoesNotThrow" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_Malformed_TruncatedArrayStringNumber_DoesNotThrow" methodname="Parse_Malformed_TruncatedArrayStringNumber_DoesNotThrow" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1142907160" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000400" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1023" name="Parse_Malformed_TruncatedObject_DoesNotThrow" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_Malformed_TruncatedObject_DoesNotThrow" methodname="Parse_Malformed_TruncatedObject_DoesNotThrow" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="627727712" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000239" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1025" name="Parse_Malformed_TruncatedObject_SilentlyUnderParses_DocumentedBehavior" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_Malformed_TruncatedObject_SilentlyUnderParses_DocumentedBehavior" methodname="Parse_Malformed_TruncatedObject_SilentlyUnderParses_DocumentedBehavior" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1952267821" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000156" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1015" name="Parse_NestedArrays" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_NestedArrays" methodname="Parse_NestedArrays" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="447695205" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000316" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1005" name="Parse_NestedStateObject_AllSubsystemShapes" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_NestedStateObject_AllSubsystemShapes" methodname="Parse_NestedStateObject_AllSubsystemShapes" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="517033452" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.004610" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1013" name="Parse_Numbers_IntegerFloatNegativeExponent" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_Numbers_IntegerFloatNegativeExponent" methodname="Parse_Numbers_IntegerFloatNegativeExponent" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="851992227" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000236" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1004" name="Parse_SocketIoEventFrame_MirrorStateNameAndArgs" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_SocketIoEventFrame_MirrorStateNameAndArgs" methodname="Parse_SocketIoEventFrame_MirrorStateNameAndArgs" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1451730746" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000523" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1012" name="Parse_String_BareBackslashAtEnd_DoesNotThrow" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_String_BareBackslashAtEnd_DoesNotThrow" methodname="Parse_String_BareBackslashAtEnd_DoesNotThrow" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="499204500" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000180" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1007" name="Parse_StringEscape_Backslash" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_StringEscape_Backslash" methodname="Parse_StringEscape_Backslash" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1732604227" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000099" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1009" name="Parse_StringEscape_BackspaceFormFeedCarriageReturn" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_StringEscape_BackspaceFormFeedCarriageReturn" methodname="Parse_StringEscape_BackspaceFormFeedCarriageReturn" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1184093061" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000104" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1008" name="Parse_StringEscape_NewlineTab" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_StringEscape_NewlineTab" methodname="Parse_StringEscape_NewlineTab" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="384347250" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000073" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1006" name="Parse_StringEscape_Quote" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_StringEscape_Quote" methodname="Parse_StringEscape_Quote" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="470520597" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000102" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1010" name="Parse_StringEscape_Unicode" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_StringEscape_Unicode" methodname="Parse_StringEscape_Unicode" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="887569925" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000241" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1011" name="Parse_StringEscape_UnrecognizedEscape_DropsBackslash_DocumentedBehavior" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_StringEscape_UnrecognizedEscape_DropsBackslash_DocumentedBehavior" methodname="Parse_StringEscape_UnrecognizedEscape_DropsBackslash_DocumentedBehavior" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1136965384" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000107" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1017" name="Parse_WhitespaceAtDocumentLevel_Tolerant" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_WhitespaceAtDocumentLevel_Tolerant" methodname="Parse_WhitespaceAtDocumentLevel_Tolerant" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1548223085" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000190" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1018" name="Parse_WhitespaceGap_KnownLimitation_Pinned" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Parse_WhitespaceGap_KnownLimitation_Pinned" methodname="Parse_WhitespaceGap_KnownLimitation_Pinned" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1104649372" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000225" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1020" name="Serialize_ComposesIntoEventFrameTheWaySrdConnectionDoes" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Serialize_ComposesIntoEventFrameTheWaySrdConnectionDoes" methodname="Serialize_ComposesIntoEventFrameTheWaySrdConnectionDoes" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="566613640" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000994" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1022" name="Serialize_PrimitivesAndEmptyCollections" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Serialize_PrimitivesAndEmptyCollections" methodname="Serialize_PrimitivesAndEmptyCollections" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1331244564" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000365" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1019" name="Serialize_RoundTrip_RealisticMirrorStateArg" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Serialize_RoundTrip_RealisticMirrorStateArg" methodname="Serialize_RoundTrip_RealisticMirrorStateArg" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="1693354944" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002274" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1021" name="Serialize_StringEscapes_RoundTrip" fullname="OrbitDeck.SrdViewer.Tests.MiniJsonTests.Serialize_StringEscapes_RoundTrip" methodname="Serialize_StringEscapes_RoundTrip" classname="OrbitDeck.SrdViewer.Tests.MiniJsonTests" runstate="Runnable" seed="387220879" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000239" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1027" name="OrbitDeckStateDataModelTests" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" testcasecount="17" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.010262" total="17" passed="17" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1028" name="Envelope_FromTsMissionTime_Deserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.Envelope_FromTsMissionTime_Deserialize" methodname="Envelope_FromTsMissionTime_Deserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="808228597" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.003268" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1041" name="Helpers_MissingIds_ReturnNull_RendererNoOp" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.Helpers_MissingIds_ReturnNull_RendererNoOp" methodname="Helpers_MissingIds_ReturnNull_RendererNoOp" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="130023829" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000328" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1042" name="Helpers_NullArrays_ReturnNull_NotThrow" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.Helpers_NullArrays_ReturnNull_NotThrow" methodname="Helpers_NullArrays_ReturnNull_NotThrow" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="1606596183" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000298" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1040" name="Helpers_TrackerById_ReturnsMatchingTracker" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.Helpers_TrackerById_ReturnsMatchingTracker" methodname="Helpers_TrackerById_ReturnsMatchingTracker" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="331674195" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000233" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1039" name="Helpers_WheelById_ReturnsMatchingWheel" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.Helpers_WheelById_ReturnsMatchingWheel" methodname="Helpers_WheelById_ReturnsMatchingWheel" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="2030689382" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000185" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1043" name="Helpers_WheelLookupIsByIdNotByIndex" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.Helpers_WheelLookupIsByIdNotByIndex" methodname="Helpers_WheelLookupIsByIdNotByIndex" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="494683143" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000124" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1044" name="Model_UndeclaredWireFields_AreIgnoredNotFatal" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.Model_UndeclaredWireFields_AreIgnoredNotFatal" methodname="Model_UndeclaredWireFields_AreIgnoredNotFatal" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="1367778063" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000193" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1038" name="State_Alarms_Deserialize_IncludingOptionalField" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_Alarms_Deserialize_IncludingOptionalField" methodname="State_Alarms_Deserialize_IncludingOptionalField" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="369555745" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000462" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1030" name="State_Attitude_Deserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_Attitude_Deserialize" methodname="State_Attitude_Deserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="690548392" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000245" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1034" name="State_Battery_Deserialize_CellsIgnored" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_Battery_Deserialize_CellsIgnored" methodname="State_Battery_Deserialize_CellsIgnored" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="179544260" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000205" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1029" name="State_OrbitAndScalarFields_Deserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_OrbitAndScalarFields_Deserialize" methodname="State_OrbitAndScalarFields_Deserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="909928108" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000236" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1033" name="State_Propulsion_Deserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_Propulsion_Deserialize" methodname="State_Propulsion_Deserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="862223931" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000215" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1031" name="State_ReactionWheels_AllFourDeserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_ReactionWheels_AllFourDeserialize" methodname="State_ReactionWheels_AllFourDeserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="1250659718" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000396" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1035" name="State_Rf_Deserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_Rf_Deserialize" methodname="State_Rf_Deserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="2010030736" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000201" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1037" name="State_SolarArrays_Deserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_SolarArrays_Deserialize" methodname="State_SolarArrays_Deserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="182689747" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000267" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1032" name="State_StarTrackers_BothDeserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_StarTrackers_BothDeserialize" methodname="State_StarTrackers_BothDeserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="884124652" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000295" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1036" name="State_ThermalNodes_Deserialize" fullname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests.State_ThermalNodes_Deserialize" methodname="State_ThermalNodes_Deserialize" classname="OrbitDeck.SrdViewer.Tests.OrbitDeckStateDataModelTests" runstate="Runnable" seed="1607575128" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000266" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1045" name="SrdAudioManagerTests" fullname="OrbitDeck.SrdViewer.Tests.SrdAudioManagerTests" classname="OrbitDeck.SrdViewer.Tests.SrdAudioManagerTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.005725" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1046" name="AudioManager_DefaultsAreValid" fullname="OrbitDeck.SrdViewer.Tests.SrdAudioManagerTests.AudioManager_DefaultsAreValid" methodname="AudioManager_DefaultsAreValid" classname="OrbitDeck.SrdViewer.Tests.SrdAudioManagerTests" runstate="Runnable" seed="203581677" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.004152" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1047" name="MuteToggle_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdAudioManagerTests.MuteToggle_SwitchesState" methodname="MuteToggle_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdAudioManagerTests" runstate="Runnable" seed="224034724" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000285" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1048" name="SrdCinematicDirectorTests" fullname="OrbitDeck.SrdViewer.Tests.SrdCinematicDirectorTests" classname="OrbitDeck.SrdViewer.Tests.SrdCinematicDirectorTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.008389" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1049" name="Director_InitialState_IsStandby" fullname="OrbitDeck.SrdViewer.Tests.SrdCinematicDirectorTests.Director_InitialState_IsStandby" methodname="Director_InitialState_IsStandby" classname="OrbitDeck.SrdViewer.Tests.SrdCinematicDirectorTests" runstate="Runnable" seed="332294550" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002894" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1050" name="ToggleCinematicTour_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdCinematicDirectorTests.ToggleCinematicTour_SwitchesState" methodname="ToggleCinematicTour_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdCinematicDirectorTests" runstate="Runnable" seed="1472337358" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002998" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Director] Shot 1: Whole Satellite Nadir Overview
+[SRD-Director] Cinematic Presentation Mode: ACTIVE
+[SRD-Director] Cinematic Presentation Mode: OFF
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1051" name="SrdConnectionErrorFormatTests" fullname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests" classname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002746" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1053" name="Format_CodeAndMessage_CodeWins" fullname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests.Format_CodeAndMessage_CodeWins" methodname="Format_CodeAndMessage_CodeWins" classname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests" runstate="Runnable" seed="946972606" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000510" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1052" name="Format_CodeOnly_ReturnsCode" fullname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests.Format_CodeOnly_ReturnsCode" methodname="Format_CodeOnly_ReturnsCode" classname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests" runstate="Runnable" seed="1204750177" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000165" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1055" name="Format_LegacyBareString_Kept" fullname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests.Format_LegacyBareString_Kept" methodname="Format_LegacyBareString_Kept" classname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests" runstate="Runnable" seed="1430963726" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000088" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1054" name="Format_MessageOnly_Prefixed" fullname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests.Format_MessageOnly_Prefixed" methodname="Format_MessageOnly_Prefixed" classname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests" runstate="Runnable" seed="549123755" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000086" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1056" name="Format_Nothing_MatchesPreFixDefault" fullname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests.Format_Nothing_MatchesPreFixDefault" methodname="Format_Nothing_MatchesPreFixDefault" classname="OrbitDeck.SrdViewer.Tests.SrdConnectionErrorFormatTests" runstate="Runnable" seed="1687688064" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000130" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1057" name="SrdConstellationFleetVisualizerTests" fullname="OrbitDeck.SrdViewer.Tests.SrdConstellationFleetVisualizerTests" classname="OrbitDeck.SrdViewer.Tests.SrdConstellationFleetVisualizerTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002353" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1058" name="Constellation_DefaultsAreCalibrated" fullname="OrbitDeck.SrdViewer.Tests.SrdConstellationFleetVisualizerTests.Constellation_DefaultsAreCalibrated" methodname="Constellation_DefaultsAreCalibrated" classname="OrbitDeck.SrdViewer.Tests.SrdConstellationFleetVisualizerTests" runstate="Runnable" seed="2132684803" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000676" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1059" name="ToggleConstellationView_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdConstellationFleetVisualizerTests.ToggleConstellationView_SwitchesState" methodname="ToggleConstellationView_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdConstellationFleetVisualizerTests" runstate="Runnable" seed="2022613683" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001012" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Constellation] Fleet Constellation Overview: ACTIVE
+[SRD-Constellation] Fleet Constellation Overview: OFF
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1060" name="SrdDesktopAndSceneTests" fullname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" classname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" runstate="Runnable" testcasecount="6" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.013878" total="6" passed="6" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1066" name="CommittedScene_ContainsAllKeySubsystemsAndRoots" fullname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests.CommittedScene_ContainsAllKeySubsystemsAndRoots" methodname="CommittedScene_ContainsAllKeySubsystemsAndRoots" classname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" runstate="Runnable" seed="1344244840" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.004268" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1065" name="CommittedScene_ContainsMainCameraAndDesktopControllers" fullname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests.CommittedScene_ContainsMainCameraAndDesktopControllers" methodname="CommittedScene_ContainsMainCameraAndDesktopControllers" classname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" runstate="Runnable" seed="460926370" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001589" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1062" name="DesktopCameraController_HeroView_AimsAtTheSatellite" fullname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests.DesktopCameraController_HeroView_AimsAtTheSatellite" methodname="DesktopCameraController_HeroView_AimsAtTheSatellite" classname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" runstate="Runnable" seed="1750412599" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.003377" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1061" name="DesktopCameraController_InitializesAndResetsToHeroView" fullname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests.DesktopCameraController_InitializesAndResetsToHeroView" methodname="DesktopCameraController_InitializesAndResetsToHeroView" classname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" runstate="Runnable" seed="1777025953" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001273" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1064" name="DesktopOverlay_AttachesAndFindsControllers" fullname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests.DesktopOverlay_AttachesAndFindsControllers" methodname="DesktopOverlay_AttachesAndFindsControllers" classname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" runstate="Runnable" seed="252319384" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000374" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1063" name="DisplayFallbackController_AttachesAndConfiguresDefaults" fullname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests.DisplayFallbackController_AttachesAndConfiguresDefaults" methodname="DisplayFallbackController_AttachesAndConfiguresDefaults" classname="OrbitDeck.SrdViewer.Tests.SrdDesktopAndSceneTests" runstate="Runnable" seed="1964527994" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000745" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1067" name="SrdEarthAtmosphereTests" fullname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests" classname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.005698" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1072" name="Component_AttachesCleanly" fullname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests.Component_AttachesCleanly" methodname="Component_AttachesCleanly" classname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests" runstate="Runnable" seed="836212322" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001399" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1068" name="SurfaceDirection_IsUnitVector_ForSpreadOfPoints" fullname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests.SurfaceDirection_IsUnitVector_ForSpreadOfPoints" methodname="SurfaceDirection_IsUnitVector_ForSpreadOfPoints" classname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests" runstate="Runnable" seed="631660920" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000591" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1069" name="SurfaceDirection_MatchesExpectedAxes" fullname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests.SurfaceDirection_MatchesExpectedAxes" methodname="SurfaceDirection_MatchesExpectedAxes" classname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests" runstate="Runnable" seed="483954469" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000276" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1070" name="TrackingRotation_BringsSSPToNadir" fullname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests.TrackingRotation_BringsSSPToNadir" methodname="TrackingRotation_BringsSSPToNadir" classname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests" runstate="Runnable" seed="641433577" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000946" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1071" name="TrackingRotation_HandlesPolesWithoutNaN" fullname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests.TrackingRotation_HandlesPolesWithoutNaN" methodname="TrackingRotation_HandlesPolesWithoutNaN" classname="OrbitDeck.SrdViewer.Tests.SrdEarthAtmosphereTests" runstate="Runnable" seed="34833072" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000561" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1073" name="SrdExplodedViewControllerTests" fullname="OrbitDeck.SrdViewer.Tests.SrdExplodedViewControllerTests" classname="OrbitDeck.SrdViewer.Tests.SrdExplodedViewControllerTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.003047" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1074" name="ExplodedView_InitialState_IsCollapsed" fullname="OrbitDeck.SrdViewer.Tests.SrdExplodedViewControllerTests.ExplodedView_InitialState_IsCollapsed" methodname="ExplodedView_InitialState_IsCollapsed" classname="OrbitDeck.SrdViewer.Tests.SrdExplodedViewControllerTests" runstate="Runnable" seed="1292477318" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000523" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1075" name="ToggleExplodedView_FlipsState" fullname="OrbitDeck.SrdViewer.Tests.SrdExplodedViewControllerTests.ToggleExplodedView_FlipsState" methodname="ToggleExplodedView_FlipsState" classname="OrbitDeck.SrdViewer.Tests.SrdExplodedViewControllerTests" runstate="Runnable" seed="973799212" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001004" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Exploded] Subsystem Exploded View: EXPANDED
+[SRD-Exploded] Subsystem Exploded View: COLLAPSED
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1076" name="SrdFlightGaugesTests" fullname="OrbitDeck.SrdViewer.Tests.SrdFlightGaugesTests" classname="OrbitDeck.SrdViewer.Tests.SrdFlightGaugesTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002986" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1077" name="FlightGauges_DefaultsAreCalibrated" fullname="OrbitDeck.SrdViewer.Tests.SrdFlightGaugesTests.FlightGauges_DefaultsAreCalibrated" methodname="FlightGauges_DefaultsAreCalibrated" classname="OrbitDeck.SrdViewer.Tests.SrdFlightGaugesTests" runstate="Runnable" seed="809257728" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000690" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1078" name="ToggleFlightGauges_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdFlightGaugesTests.ToggleFlightGauges_SwitchesState" methodname="ToggleFlightGauges_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdFlightGaugesTests" runstate="Runnable" seed="530863578" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000955" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Gauges] Flight Gauges Instrumentation: OFF
+[SRD-Gauges] Flight Gauges Instrumentation: ON
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1079" name="SrdFlirPaletteTests" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.005121" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1089" name="ForTemperature_BlueChannelDipsBetweenRedAndOrange_WebParity" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_BlueChannelDipsBetweenRedAndOrange_WebParity" methodname="ForTemperature_BlueChannelDipsBetweenRedAndOrange_WebParity" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="898779148" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000672" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1091" name="ForTemperature_ClampsBelowMinAndAboveMax" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ClampsBelowMinAndAboveMax" methodname="ForTemperature_ClampsBelowMinAndAboveMax" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="518392693" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000380" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-suite type="ParameterizedMethod" id="1086" name="ForTemperature_ExactStopTemperatures_MatchWebStops" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ExactStopTemperatures_MatchWebStops" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" testcasecount="6" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001441" total="6" passed="6" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1080" name="ForTemperature_ExactStopTemperatures_MatchWebStops(-20.0f,RGBA(0.000, 0.000, 0.000, 1.000))" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ExactStopTemperatures_MatchWebStops(-20.0f,RGBA(0.000, 0.000, 0.000, 1.000))" methodname="ForTemperature_ExactStopTemperatures_MatchWebStops" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="892685424" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000357" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1081" name="ForTemperature_ExactStopTemperatures_MatchWebStops(10.0f,RGBA(0.300, 0.000, 0.450, 1.000))" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ExactStopTemperatures_MatchWebStops(10.0f,RGBA(0.300, 0.000, 0.450, 1.000))" methodname="ForTemperature_ExactStopTemperatures_MatchWebStops" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="1174445170" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000063" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1082" name="ForTemperature_ExactStopTemperatures_MatchWebStops(34.0f,RGBA(0.850, 0.100, 0.100, 1.000))" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ExactStopTemperatures_MatchWebStops(34.0f,RGBA(0.850, 0.100, 0.100, 1.000))" methodname="ForTemperature_ExactStopTemperatures_MatchWebStops" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="2024092058" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000053" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1083" name="ForTemperature_ExactStopTemperatures_MatchWebStops(52.0f,RGBA(1.000, 0.450, 0.050, 1.000))" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ExactStopTemperatures_MatchWebStops(52.0f,RGBA(1.000, 0.450, 0.050, 1.000))" methodname="ForTemperature_ExactStopTemperatures_MatchWebStops" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="1734990620" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000043" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1084" name="ForTemperature_ExactStopTemperatures_MatchWebStops(76.0f,RGBA(1.000, 0.950, 0.200, 1.000))" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ExactStopTemperatures_MatchWebStops(76.0f,RGBA(1.000, 0.950, 0.200, 1.000))" methodname="ForTemperature_ExactStopTemperatures_MatchWebStops" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="56625000" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000049" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1085" name="ForTemperature_ExactStopTemperatures_MatchWebStops(100.0f,RGBA(1.000, 1.000, 1.000, 1.000))" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_ExactStopTemperatures_MatchWebStops(100.0f,RGBA(1.000, 1.000, 1.000, 1.000))" methodname="ForTemperature_ExactStopTemperatures_MatchWebStops" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="1388591049" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000045" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-case id="1088" name="ForTemperature_LumaMonotonicAcrossRamp" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_LumaMonotonicAcrossRamp" methodname="ForTemperature_LumaMonotonicAcrossRamp" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="2013375667" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000592" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1087" name="ForTemperature_MidpointsBetweenStops_LerpLinearly" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_MidpointsBetweenStops_LerpLinearly" methodname="ForTemperature_MidpointsBetweenStops_LerpLinearly" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="32887688" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000167" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1090" name="ForTemperature_NonFinite_MirrorsWebParity" fullname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests.ForTemperature_NonFinite_MirrorsWebParity" methodname="ForTemperature_NonFinite_MirrorsWebParity" classname="OrbitDeck.SrdViewer.Tests.SrdFlirPaletteTests" runstate="Runnable" seed="1069750803" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000158" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1092" name="SrdGroundTrackConesTests" fullname="OrbitDeck.SrdViewer.Tests.SrdGroundTrackConesTests" classname="OrbitDeck.SrdViewer.Tests.SrdGroundTrackConesTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.003130" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1093" name="GroundStations_ConfiguredCorrectly" fullname="OrbitDeck.SrdViewer.Tests.SrdGroundTrackConesTests.GroundStations_ConfiguredCorrectly" methodname="GroundStations_ConfiguredCorrectly" classname="OrbitDeck.SrdViewer.Tests.SrdGroundTrackConesTests" runstate="Runnable" seed="1133022010" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001442" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1094" name="ToggleGroundCones_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdGroundTrackConesTests.ToggleGroundCones_SwitchesState" methodname="ToggleGroundCones_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdGroundTrackConesTests" runstate="Runnable" seed="593010125" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001054" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-GroundCones] Ground Station Cones: OFF
+[SRD-GroundCones] Ground Station Cones: ON
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1095" name="SrdGuidanceVectorsTests" fullname="OrbitDeck.SrdViewer.Tests.SrdGuidanceVectorsTests" classname="OrbitDeck.SrdViewer.Tests.SrdGuidanceVectorsTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002776" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1096" name="GuidanceVectors_DefaultsAreCalibrated" fullname="OrbitDeck.SrdViewer.Tests.SrdGuidanceVectorsTests.GuidanceVectors_DefaultsAreCalibrated" methodname="GuidanceVectors_DefaultsAreCalibrated" classname="OrbitDeck.SrdViewer.Tests.SrdGuidanceVectorsTests" runstate="Runnable" seed="187224586" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000584" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1097" name="ToggleGuidanceVectors_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdGuidanceVectorsTests.ToggleGuidanceVectors_SwitchesState" methodname="ToggleGuidanceVectors_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdGuidanceVectorsTests" runstate="Runnable" seed="1574161160" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000944" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Guidance] 3D Guidance Vectors: OFF
+[SRD-Guidance] 3D Guidance Vectors: ON
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1098" name="SrdInspectionControllerTests" fullname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests" classname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.004361" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1100" name="BusDetailPreset_ProvidesZoomedInspectionScale" fullname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests.BusDetailPreset_ProvidesZoomedInspectionScale" methodname="BusDetailPreset_ProvidesZoomedInspectionScale" classname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests" runstate="Runnable" seed="147208533" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000413" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1101" name="DisplayVolumeCenter_IsInHolographicSweetSpot" fullname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests.DisplayVolumeCenter_IsInHolographicSweetSpot" methodname="DisplayVolumeCenter_IsInHolographicSweetSpot" classname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests" runstate="Runnable" seed="1848590911" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000255" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1099" name="InitialPreset_IsWholeSatellite_AndScaleFitsVolume" fullname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests.InitialPreset_IsWholeSatellite_AndScaleFitsVolume" methodname="InitialPreset_IsWholeSatellite_AndScaleFitsVolume" classname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests" runstate="Runnable" seed="1921905563" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000255" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1103" name="SetPreset_DirectlySetsTarget" fullname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests.SetPreset_DirectlySetsTarget" methodname="SetPreset_DirectlySetsTarget" classname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests" runstate="Runnable" seed="459461224" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000984" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Controller] View Preset: BusDetail (scale=0.16)
+[SRD-Controller] View Preset: WholeSatellite (scale=0.055)
+]]></output>
+              </test-case>
+              <test-case id="1102" name="TogglePreset_SwitchesBetweenWholeAndDetail" fullname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests.TogglePreset_SwitchesBetweenWholeAndDetail" methodname="TogglePreset_SwitchesBetweenWholeAndDetail" classname="OrbitDeck.SrdViewer.Tests.SrdInspectionControllerTests" runstate="Runnable" seed="374630380" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000940" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Controller] View Preset: BusDetail (scale=0.16)
+[SRD-Controller] View Preset: WholeSatellite (scale=0.055)
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1104" name="SrdMagneticTorquerVisualizerTests" fullname="OrbitDeck.SrdViewer.Tests.SrdMagneticTorquerVisualizerTests" classname="OrbitDeck.SrdViewer.Tests.SrdMagneticTorquerVisualizerTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002690" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1106" name="ToggleTorquers_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdMagneticTorquerVisualizerTests.ToggleTorquers_SwitchesState" methodname="ToggleTorquers_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdMagneticTorquerVisualizerTests" runstate="Runnable" seed="201060693" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001241" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Torquers] Magnetorquer Vectors: OFF
+[SRD-Torquers] Magnetorquer Vectors: ON
+]]></output>
+              </test-case>
+              <test-case id="1105" name="TorquerVisualizer_DefaultsAreCalibrated" fullname="OrbitDeck.SrdViewer.Tests.SrdMagneticTorquerVisualizerTests.TorquerVisualizer_DefaultsAreCalibrated" methodname="TorquerVisualizer_DefaultsAreCalibrated" classname="OrbitDeck.SrdViewer.Tests.SrdMagneticTorquerVisualizerTests" runstate="Runnable" seed="62865298" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000249" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1107" name="SrdProjectSettingsTests" fullname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests" classname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002300" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1109" name="SettingsAsset_ConfiguresRunWithDisabledOnNoDisplay" fullname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests.SettingsAsset_ConfiguresRunWithDisabledOnNoDisplay" methodname="SettingsAsset_ConfiguresRunWithDisabledOnNoDisplay" classname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests" runstate="Runnable" seed="667201700" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000677" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1108" name="SettingsAsset_ExistsOnDisk" fullname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests.SettingsAsset_ExistsOnDisk" methodname="SettingsAsset_ExistsOnDisk" classname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests" runstate="Runnable" seed="453054009" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000164" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1110" name="SettingsAsset_UsesCamelCaseKeys_NoLonger" fullname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests.SettingsAsset_UsesCamelCaseKeys_NoLonger" methodname="SettingsAsset_UsesCamelCaseKeys_NoLonger" classname="OrbitDeck.SrdViewer.Tests.SrdProjectSettingsTests" runstate="Runnable" seed="727913381" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000378" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1111" name="SrdPropulsionPlumeVisualizerTests" fullname="OrbitDeck.SrdViewer.Tests.SrdPropulsionPlumeVisualizerTests" classname="OrbitDeck.SrdViewer.Tests.SrdPropulsionPlumeVisualizerTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002104" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1112" name="Propulsion_DefaultsAreCalibrated" fullname="OrbitDeck.SrdViewer.Tests.SrdPropulsionPlumeVisualizerTests.Propulsion_DefaultsAreCalibrated" methodname="Propulsion_DefaultsAreCalibrated" classname="OrbitDeck.SrdViewer.Tests.SrdPropulsionPlumeVisualizerTests" runstate="Runnable" seed="1752757372" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000618" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1113" name="TriggerManualBurn_SetsFiringIntentSynchronously" fullname="OrbitDeck.SrdViewer.Tests.SrdPropulsionPlumeVisualizerTests.TriggerManualBurn_SetsFiringIntentSynchronously" methodname="TriggerManualBurn_SetsFiringIntentSynchronously" classname="OrbitDeck.SrdViewer.Tests.SrdPropulsionPlumeVisualizerTests" runstate="Runnable" seed="1822375217" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000925" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Propulsion] Fired Manual RCS Burn (0s).
+[SRD-Propulsion] Fired Manual RCS Burn (1s).
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1114" name="SrdSatelliteRendererWriteColorTests" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" testcasecount="9" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.011545" total="9" passed="9" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1121" name="ActiveOverrideWithNullFrame_FallsBackToLive" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.ActiveOverrideWithNullFrame_FallsBackToLive" methodname="ActiveOverrideWithNullFrame_FallsBackToLive" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="719958801" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001411" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1122" name="ClearExternalStateOverride_IsIdempotent" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.ClearExternalStateOverride_IsIdempotent" methodname="ClearExternalStateOverride_IsIdempotent" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="388466487" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000316" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1123" name="CurrentDisplayedState_SelectsReplayWhenOwnedElseLive" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.CurrentDisplayedState_SelectsReplayWhenOwnedElseLive" methodname="CurrentDisplayedState_SelectsReplayWhenOwnedElseLive" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="1460594978" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000518" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1120" name="ExternalStateOverride_IsExplicitlyOwnedAndClearable" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.ExternalStateOverride_IsExplicitlyOwnedAndClearable" methodname="ExternalStateOverride_IsExplicitlyOwnedAndClearable" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="1418281460" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000417" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1119" name="RepeatedApplyState_ReusesStableRendererSet" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.RepeatedApplyState_ReusesStableRendererSet" methodname="RepeatedApplyState_ReusesStableRendererSet" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="1286864100" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.004383" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1118" name="StarTracker_LockLoss_PreservesAuthoredBaseColor" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.StarTracker_LockLoss_PreservesAuthoredBaseColor" methodname="StarTracker_LockLoss_PreservesAuthoredBaseColor" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="1565365821" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000938" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1115" name="ThermalMode_TintsEveryChildRendererUnderBus" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.ThermalMode_TintsEveryChildRendererUnderBus" methodname="ThermalMode_TintsEveryChildRendererUnderBus" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="1521832624" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000562" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1117" name="WriteColor_EmissiveIntensityIsAppliedToRgb_NotPackedIntoAlpha" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.WriteColor_EmissiveIntensityIsAppliedToRgb_NotPackedIntoAlpha" methodname="WriteColor_EmissiveIntensityIsAppliedToRgb_NotPackedIntoAlpha" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="842207969" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000420" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1116" name="WriteColor_WritesGlTfastPropertyNames_NotOnlyUrpOnes" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests.WriteColor_WritesGlTfastPropertyNames_NotOnlyUrpOnes" methodname="WriteColor_WritesGlTfastPropertyNames_NotOnlyUrpOnes" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteRendererWriteColorTests" runstate="Runnable" seed="2077088217" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000560" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1124" name="SrdSatelliteWiringTests" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteWiringTests" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteWiringTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.014230" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1126" name="InstantiatingTheSatelliteAsset_YieldsTheRealModel_WithAllW104Nodes" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteWiringTests.InstantiatingTheSatelliteAsset_YieldsTheRealModel_WithAllW104Nodes" methodname="InstantiatingTheSatelliteAsset_YieldsTheRealModel_WithAllW104Nodes" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteWiringTests" runstate="Runnable" seed="781765541" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.012582" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1125" name="SatelliteRef_IsPresent_Verified_AndPointsAtARealAsset" fullname="OrbitDeck.SrdViewer.Tests.SrdSatelliteWiringTests.SatelliteRef_IsPresent_Verified_AndPointsAtARealAsset" methodname="SatelliteRef_IsPresent_Verified_AndPointsAtARealAsset" classname="OrbitDeck.SrdViewer.Tests.SrdSatelliteWiringTests" runstate="Runnable" seed="955645082" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000305" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1127" name="SrdSpaceWeatherEnvironmentTests" fullname="OrbitDeck.SrdViewer.Tests.SrdSpaceWeatherEnvironmentTests" classname="OrbitDeck.SrdViewer.Tests.SrdSpaceWeatherEnvironmentTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.003331" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1128" name="SpaceWeather_DefaultsAreValid" fullname="OrbitDeck.SrdViewer.Tests.SrdSpaceWeatherEnvironmentTests.SpaceWeather_DefaultsAreValid" methodname="SpaceWeather_DefaultsAreValid" classname="OrbitDeck.SrdViewer.Tests.SrdSpaceWeatherEnvironmentTests" runstate="Runnable" seed="1746987097" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000701" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1129" name="ToggleSpaceWeather_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdSpaceWeatherEnvironmentTests.ToggleSpaceWeather_SwitchesState" methodname="ToggleSpaceWeather_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdSpaceWeatherEnvironmentTests" runstate="Runnable" seed="2095106663" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001068" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-SpaceWeather] Space Weather & SAA: OFF
+[SRD-SpaceWeather] Space Weather & SAA: ON
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1130" name="SrdStreamHealthMonitorTests" fullname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests" classname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002498" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1134" name="Classification_BoundaryRateJustBelowLiveIsDegraded" fullname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests.Classification_BoundaryRateJustBelowLiveIsDegraded" methodname="Classification_BoundaryRateJustBelowLiveIsDegraded" classname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests" runstate="Runnable" seed="363704597" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000214" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1131" name="Classification_Healthy10HzIsLive" fullname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests.Classification_Healthy10HzIsLive" methodname="Classification_Healthy10HzIsLive" classname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests" runstate="Runnable" seed="927506548" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000134" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1132" name="Classification_LowRateIsDegraded" fullname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests.Classification_LowRateIsDegraded" methodname="Classification_LowRateIsDegraded" classname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests" runstate="Runnable" seed="1466084957" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000109" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1133" name="Classification_ZeroRateOrStaleIsDropped" fullname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests.Classification_ZeroRateOrStaleIsDropped" methodname="Classification_ZeroRateOrStaleIsDropped" classname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests" runstate="Runnable" seed="2024544889" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000128" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1135" name="Component_DefaultsAreValid" fullname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests.Component_DefaultsAreValid" methodname="Component_DefaultsAreValid" classname="OrbitDeck.SrdViewer.Tests.SrdStreamHealthMonitorTests" runstate="Runnable" seed="1890814564" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000391" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1136" name="SrdSubsystemCalloutsTests" fullname="OrbitDeck.SrdViewer.Tests.SrdSubsystemCalloutsTests" classname="OrbitDeck.SrdViewer.Tests.SrdSubsystemCalloutsTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.006325" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1137" name="Callouts_DefaultsAreValid" fullname="OrbitDeck.SrdViewer.Tests.SrdSubsystemCalloutsTests.Callouts_DefaultsAreValid" methodname="Callouts_DefaultsAreValid" classname="OrbitDeck.SrdViewer.Tests.SrdSubsystemCalloutsTests" runstate="Runnable" seed="1331559700" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000623" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1138" name="ToggleCallouts_SwitchesState" fullname="OrbitDeck.SrdViewer.Tests.SrdSubsystemCalloutsTests.ToggleCallouts_SwitchesState" methodname="ToggleCallouts_SwitchesState" classname="OrbitDeck.SrdViewer.Tests.SrdSubsystemCalloutsTests" runstate="Runnable" seed="1983207255" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001365" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Callouts] 3D Subsystem Callouts: OFF
+[SRD-Callouts] 3D Subsystem Callouts: ON
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1139" name="SrdSunIlluminationControllerTests" fullname="OrbitDeck.SrdViewer.Tests.SrdSunIlluminationControllerTests" classname="OrbitDeck.SrdViewer.Tests.SrdSunIlluminationControllerTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.003004" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1140" name="SunController_DefaultsAreCalibrated" fullname="OrbitDeck.SrdViewer.Tests.SrdSunIlluminationControllerTests.SunController_DefaultsAreCalibrated" methodname="SunController_DefaultsAreCalibrated" classname="OrbitDeck.SrdViewer.Tests.SrdSunIlluminationControllerTests" runstate="Runnable" seed="1496772898" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000572" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1141" name="ToggleLightingMode_SwitchesMode" fullname="OrbitDeck.SrdViewer.Tests.SrdSunIlluminationControllerTests.ToggleLightingMode_SwitchesMode" methodname="ToggleLightingMode_SwitchesMode" classname="OrbitDeck.SrdViewer.Tests.SrdSunIlluminationControllerTests" runstate="Runnable" seed="1577774820" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000928" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Lighting] Solar Lighting Mode: STUDIO_KEYLIGHT
+[SRD-Lighting] Solar Lighting Mode: ORBIT_TRACKING
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1142" name="SrdTelemetryReplayRecorderTests" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" testcasecount="10" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.021428" total="10" passed="10" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1150" name="CapacityResizeWhileReplayActive_KeepsCursorValidAndViewPinned" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.CapacityResizeWhileReplayActive_KeepsCursorValidAndViewPinned" methodname="CapacityResizeWhileReplayActive_KeepsCursorValidAndViewPinned" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1290121992" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.003169" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] Entered Replay Mode (5 frames available). Use [,] and [.] to scrub.
+]]></output>
+              </test-case>
+              <test-case id="1146" name="EmptyHistory_CannotEnterReplay" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.EmptyHistory_CannotEnterReplay" methodname="EmptyHistory_CannotEnterReplay" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1454694308" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001307" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] No telemetry frames recorded yet.
+]]></output>
+              </test-case>
+              <test-case id="1151" name="ExitReplay_ReleasesRendererOwnershipToLiveState" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.ExitReplay_ReleasesRendererOwnershipToLiveState" methodname="ExitReplay_ReleasesRendererOwnershipToLiveState" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="898474744" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001755" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] Entered Replay Mode (2 frames available). Use [,] and [.] to scrub.
+[SRD-Replay] Returned to Live Telemetry.
+]]></output>
+              </test-case>
+              <test-case id="1148" name="LiveFramesContinueRecordingWhileReplayCursorIsPinned" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.LiveFramesContinueRecordingWhileReplayCursorIsPinned" methodname="LiveFramesContinueRecordingWhileReplayCursorIsPinned" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1042473248" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000992" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] Entered Replay Mode (4 frames available). Use [,] and [.] to scrub.
+]]></output>
+              </test-case>
+              <test-case id="1145" name="Recorder_InitialStateIsLiveAndEmpty" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.Recorder_InitialStateIsLiveAndEmpty" methodname="Recorder_InitialStateIsLiveAndEmpty" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="601018706" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000348" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1147" name="ReplayScrub_UsesChronologicalFrameAndClampsAtEdges" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.ReplayScrub_UsesChronologicalFrameAndClampsAtEdges" methodname="ReplayScrub_UsesChronologicalFrameAndClampsAtEdges" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1155542394" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001518" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] Entered Replay Mode (3 frames available). Use [,] and [.] to scrub.
+]]></output>
+              </test-case>
+              <test-case id="1144" name="RingBuffer_ClearResetsHeadAndCount" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.RingBuffer_ClearResetsHeadAndCount" methodname="RingBuffer_ClearResetsHeadAndCount" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1647332362" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000546" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1143" name="RingBuffer_PreservesChronologicalOrderAndOverwritesOldest" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.RingBuffer_PreservesChronologicalOrderAndOverwritesOldest" methodname="RingBuffer_PreservesChronologicalOrderAndOverwritesOldest" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1338325207" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001382" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1149" name="RingOverflowWhileReplayPinned_EvictsAndClampsToNewOldest" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.RingOverflowWhileReplayPinned_EvictsAndClampsToNewOldest" methodname="RingOverflowWhileReplayPinned_EvictsAndClampsToNewOldest" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1594909279" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000926" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] Entered Replay Mode (3 frames available). Use [,] and [.] to scrub.
+]]></output>
+              </test-case>
+              <test-case id="1152" name="StopReplayAndReleaseRenderer_ReleasesOwnershipIdempotently" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests.StopReplayAndReleaseRenderer_ReleasesOwnershipIdempotently" methodname="StopReplayAndReleaseRenderer_ReleasesOwnershipIdempotently" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetryReplayRecorderTests" runstate="Runnable" seed="1943734722" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001306" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] Entered Replay Mode (1 frames available). Use [,] and [.] to scrub.
+]]></output>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1153" name="SrdTelemetrySimulatorTests" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" testcasecount="8" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.013608" total="8" passed="8" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1158" name="ClearAllFaults_ResetsFlagsAndAccumulatedPhysicsToNominal" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.ClearAllFaults_ResetsFlagsAndAccumulatedPhysicsToNominal" methodname="ClearAllFaults_ResetsFlagsAndAccumulatedPhysicsToNominal" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="2103820474" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.001108" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Sim] Cleared all injected faults and reset physical state to nominal.
+]]></output>
+              </test-case>
+              <test-case id="1156" name="DemoArbitration_FreshLiveYieldsUnlessForceDemoIsEnabled" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.DemoArbitration_FreshLiveYieldsUnlessForceDemoIsEnabled" methodname="DemoArbitration_FreshLiveYieldsUnlessForceDemoIsEnabled" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="1289099098" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000358" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1157" name="DemoFrames_AreRecordedAndCanBeReplayedInChronologicalOrder" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.DemoFrames_AreRecordedAndCanBeReplayedInChronologicalOrder" methodname="DemoFrames_AreRecordedAndCanBeReplayedInChronologicalOrder" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="1091494758" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000850" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[[SRD-Replay] Entered Replay Mode (2 frames available). Use [,] and [.] to scrub.
+]]></output>
+              </test-case>
+              <test-case id="1155" name="FaultToggles_SwitchIndependently" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.FaultToggles_SwitchIndependently" methodname="FaultToggles_SwitchIndependently" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="1784939057" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000246" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1161" name="LiveStateFresh_MissingFutureAndInvalidTimestampsAreRejected" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.LiveStateFresh_MissingFutureAndInvalidTimestampsAreRejected" methodname="LiveStateFresh_MissingFutureAndInvalidTimestampsAreRejected" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="1562960165" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000481" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1159" name="LiveStateFresh_RecentFrameWithinWindow" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.LiveStateFresh_RecentFrameWithinWindow" methodname="LiveStateFresh_RecentFrameWithinWindow" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="629436056" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000358" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1160" name="LiveStateStale_OlderThanWindowActivatesFallback" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.LiveStateStale_OlderThanWindowActivatesFallback" methodname="LiveStateStale_OlderThanWindowActivatesFallback" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="462990962" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000268" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+              <test-case id="1154" name="Simulator_InitialState_IsNominal" fullname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests.Simulator_InitialState_IsNominal" methodname="Simulator_InitialState_IsNominal" classname="OrbitDeck.SrdViewer.Tests.SrdTelemetrySimulatorTests" runstate="Runnable" seed="599924755" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000337" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+              </test-case>
+            </test-suite>
+            <test-suite type="TestFixture" id="1162" name="SrdThermalLegendTests" fullname="OrbitDeck.SrdViewer.Tests.SrdThermalLegendTests" classname="OrbitDeck.SrdViewer.Tests.SrdThermalLegendTests" runstate="Runnable" testcasecount="1" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.002203" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1163" name="ThermalLegend_DefaultsAreCalibrated" fullname="OrbitDeck.SrdViewer.Tests.SrdThermalLegendTests.ThermalLegend_DefaultsAreCalibrated" methodname="ThermalLegend_DefaultsAreCalibrated" classname="OrbitDeck.SrdViewer.Tests.SrdThermalLegendTests" runstate="Runnable" seed="331630040" result="Passed" start-time="2026-11-04 11:10:53Z" end-time="2026-11-04 11:10:53Z" duration="0.000667" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[Saving results to: C:/Users/dev25/AppData/LocalLow/DefaultCompany/unity-srd-viewer\TestResults.xml
+]]></output>
+              </test-case>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

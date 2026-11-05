@@ -1,0 +1,34 @@
+{
+  "item_name": "Slingshot Aerospace watch re-check",
+  "category": "competitor",
+  "why_it_matters": "Named \"the single most important competitive fact\"; the C1 gap closes when they pivot to FDIR/training for commercial fleets.",
+  "repo_anchor": "OrbitDeckVault/30 Competitors/Slingshot Watch.md (updated 2026-08-26)",
+  "verdict": "CONFIRMED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "slingshot.space/product-dst (fetched 2026-10-16): \"The Slingshot Digital Space Twin (DST) is an interactive 3D visualization platform that transforms orbital data into operational understanding.\" Key Features: Live Data Selection (Space-Track.org / SGSN), Dynamic Object Profiles (Seradata), Multi-Frame Visualization, Behavioral Analytics (GEO drift/maneuver rates), Integrated Intelligence Feed. Example Use Cases: \"Government & Defense — Compare Space-Track and SGSN orbital data to validate conjunction alerts, then visualize anomalous objects identified by Agatha AI\"; \"Fleet Operators — Monitor satellites in near real time, replay recent maneuvers, and visualize predicted conjunctions\"; \"Analysts & Researchers\". Agatha AI: \"AI-driven insights engine for detecting, analyzing, and explaining anomalies in space object behavior.\"",
+  "current_figure": {
+    "fdir_module_on_product_page": false,
+    "operator_training_module_on_product_page": false,
+    "pricing_published": false,
+    "product_scope": "space domain awareness / orbital visualization / SSA analytics",
+    "anomaly_scope": "space-object behaviour (conjunctions, pattern-of-life) — NOT spacecraft subsystem faults"
+  },
+  "prior_repo_figure": "\"No FDIR / spacecraft-subsystem fault-response training module confirmed anywhere on their site as of Aug 2026 fetches\"",
+  "delta": "Trigger 1 (DST feature announcement mentioning fault/anomaly-response/FDIR/training for commercial fleets): NO CHANGE — the product page contains none of those words. Triggers 2-5 not assessable from the product page alone. One weak secondary signal: a startuply.vc article describes DST as a place where \"operators can war-game scenarios, test satellite maneuvers, or train on new software\" — training-adjacent language, but it is a secondary source and not a product-page claim. The $69.2M MENTAT award and $121M+ totals are unchanged.",
+  "diligence_safe_rewrite": "As of 2026-10-16, Slingshot's Digital Space Twin product page markets space-domain awareness and orbital visualization — conjunction validation, maneuver replay and behavioural analytics — with anomaly detection at the space-object level via Agatha AI. No subsystem fault-response or operator-training module is marketed, and no pricing is published.",
+  "still_unsubstantiated": [
+    "Whether commercial operator logos appear in Slingshot case studies (trigger 2) — not assessed",
+    "Whether MENTAT scope has expanded beyond USSF toward commercial resale (trigger 4) — not assessed",
+    "Acquisition activity (trigger 5) — not assessed",
+    "The \"train on new software\" language — secondary source only (startuply.vc), not a product-page claim"
+  ],
+  "source_url": "https://www.slingshot.space/product-dst",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "DuckDuckGo search 2026-10-16 surfaced no post-Aug-2026 DST product announcement; the thedefensenews.com MENTAT article and the slingshotaerospace.net mirror both describe orbital-visualization scope only",
+  "source_type": "product_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "The C1 narrow gap still holds as of today — the watch file can be refreshed with a dated negative finding, which is itself evidence.",
+  "urgency": "blocker",
+  "notes": "This is a dated NEGATIVE finding, which is exactly what the watch file needs — \"checked 2026-10-16, trigger 1 clear\" is a stronger record than silence.",
+  "follow_up_needed": "Assess triggers 2-5 (case-study logos, pricing page, MENTAT resale scope, acquisitions) — each needs a different source (case studies page, pricing page, SAM.gov / award notices, M&A news)."
+}

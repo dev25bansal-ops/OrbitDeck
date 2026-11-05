@@ -138,44 +138,67 @@ class MccTones {
   // ── pattern engine ────────────────────────────────────────────────────────
   /** Schedule one oscillator burst at ctx.currentTime. Fire-and-forget. */
   private burst(ctx: AudioContext, p: TonePattern, freq: number, tone: AnnunciatorTone): void {
+    // AUDIT P2: hoist so the catch block can clean up the single voice this
+    // call registered — without these the catch cannot see the try-scoped
+    // consts (TS2304) and the whole web tree fails tsc.
+    let osc: OscillatorNode | null = null;
+    let env: GainNode | null = null;
+    let voice: { osc: OscillatorNode; env: GainNode } | null = null;
     try {
       const t0 = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const env = ctx.createGain();
-      osc.type = 'square'; // harsh MCC bell timbre
-      osc.frequency.value = freq;
+      const oscNode = ctx.createOscillator();
+      const envNode = ctx.createGain();
+      osc = oscNode;
+      env = envNode;
+      oscNode.type = 'square'; // harsh MCC bell timbre
+      oscNode.frequency.value = freq;
       const dur = p.beatMs / 1000;
-      env.gain.setValueAtTime(0.0001, t0);
-      env.gain.exponentialRampToValueAtTime(p.gain, t0 + 0.012);
-      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      osc.connect(env).connect(ctx.destination);
+      envNode.gain.setValueAtTime(0.0001, t0);
+      envNode.gain.exponentialRampToValueAtTime(p.gain, t0 + 0.012);
+      envNode.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      oscNode.connect(envNode).connect(ctx.destination);
       // Track the voice so a stop/mute can kill it — clearing the interval
       // does NOT un-ring an oscillator already handed to the graph.
-      const voice = { osc, env };
+      voice = { osc: oscNode, env: envNode };
+      const thisVoice = voice;
       let live = this.voices.get(tone);
       if (!live) {
         live = new Set();
         this.voices.set(tone, live);
       }
-      live.add(voice);
+      live.add(thisVoice);
       // A04 B1: self-dispose the beat's nodes once the stop is processed —
       // without this every burst leaked an oscillator+gain pair on the graph.
-      osc.onended = () => {
-        live.delete(voice);
+      oscNode.onended = () => {
+        live.delete(thisVoice);
         if (live.size === 0) this.voices.delete(tone);
-        osc.disconnect();
-        env.disconnect();
+        oscNode.disconnect();
+        envNode.disconnect();
       };
-      osc.start(t0);
-      osc.stop(t0 + dur + 0.02);
+      oscNode.start(t0);
+      oscNode.stop(t0 + dur + 0.02);
     } catch {
-      // Context closed mid-flight (tab teardown etc.): drop this beat only.
-      // The nodes may already be registered as a live voice, so they must be
-      // swept here too — a voice that never started can never fire `onended`,
-      // and would sit in the map (and on the graph) for the life of the
-      // context: an unbounded leak reachable from any throw between the
-      // registration above and osc.start().
-      this.killVoices(tone);
+      // AUDIT P2: the previous handler swept the WHOLE tone
+      // (`this.killVoices(tone)`), so one oscillator that failed midway
+      // through `burst()` silenced every other live voice of that severity —
+      // an operator mid-alarm hearing a partial pattern would get silence for
+      // the rest of the burst, and the throw would also wipe the voice SET
+      // that `onended` would later try to `live.delete()` from. The failure
+      // is scoped here to the single voice this call registered: only that
+      // node pair is disconnected and only it leaves the live set. The pattern
+      // timer keeps beating and the next burst schedules fresh nodes, so a
+      // transient context hiccup degrades to a dropped beat, not a dead bell.
+      try {
+        osc?.disconnect();
+        env?.disconnect();
+      } catch {
+        /* context torn down */
+      }
+      const liveSet = this.voices.get(tone);
+      if (liveSet && voice) {
+        liveSet.delete(voice);
+        if (liveSet.size === 0) this.voices.delete(tone);
+      }
     }
   }
 

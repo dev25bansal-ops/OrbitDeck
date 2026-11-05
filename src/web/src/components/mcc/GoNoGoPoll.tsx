@@ -4,8 +4,8 @@
  * Vertical console roster; each row shows callsign, role, and a big status
  * chip (GO green filled / NOGO red filled / STANDBY amber outline / PENDING
  * dim outline). The row currently being polled is highlighted while the
- * simulated poll runs (a 200 ms driver interval calls autoRespondNext — the
- * seeded, deterministic script lives in state/pollSequencer). Any outstanding
+ * simulated poll runs (a setTimeout chained to each console's absolute seeded
+ * deadline — the script lives in state/pollSequencer). Any outstanding
  * NOGO throws up a flashing red banner and holds the round; clicking a row
  * cycles its answer GO→NOGO→STANDBY so a human FLIGHT can override the sim.
  *
@@ -18,6 +18,8 @@ import { Play, Square } from 'lucide-react';
 import { usePollSequencer } from '../../hooks/usePollSequencer';
 import {
   pollSequencer,
+  consoleDeadlineMs,
+  seededConsoleDraws,
   isAllGo,
   isAnswered,
   type PollConsole,
@@ -30,7 +32,7 @@ import {
 import { DEFAULT_POLL_CONSOLES } from './defaultPollConsoles';
 export { DEFAULT_POLL_CONSOLES } from './defaultPollConsoles';
 
-/** Simulated-poll driver cadence (the per-console delays gate the answers). */
+/** Fallback re-check cadence while parked on a NOGO hold. */
 const DRIVER_INTERVAL_MS = 200;
 
 /** Manual-override cycle: click a row GO → NOGO → STANDBY → GO. */
@@ -85,16 +87,32 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
     ? activeConsoles.filter((c) => snap.responses[c.id] === 'NOGO').map((c) => c.callsign)
     : [];
 
-  // Simulated-poll driver: only alive while POLLING; autoRespondNext is a
-  // no-op until each console's ABSOLUTE seeded deadline arrives (A04 m4 —
-  // deadlines are anchored at startedAtMs, so the 200 ms tick here only
-  // quantises *observation*, never the round's timeline). Costs no
-  // re-renders between answers.
+  // Simulated-poll driver: only alive while POLLING. Each scheduling is a
+  // single setTimeout chained to the CURRENT console's ABSOLUTE seeded
+  // deadline (startedAtMs + cumulative draws — A04 m4), so the driver fires
+  // once per answer instead of polling 5×/s. The effect re-arms on every
+  // snapshot change, so after an answer (or a manual clear of a NOGO hold)
+  // the next deadline is recomputed from the new currentIndex; while parked
+  // on a NOGO hold the current console is no longer PENDING, so one short
+  // re-check is scheduled and the chain then waits for the next snapshot
+  // change (the manual clear) to resume. The 200 ms constant remains only
+  // as that re-check cadence and the minimum clamp. Deadlines are absolute,
+  // so the timeout only quantises *observation*, never the round's timeline
+  // and costs no re-renders between answers.
   useEffect(() => {
     if (!polling) return;
-    const id = window.setInterval(() => pollSequencer.autoRespondNext(), DRIVER_INTERVAL_MS);
-    return () => window.clearInterval(id);
-  }, [polling]);
+    const i = snap.currentIndex;
+    const target = snap.consoles[i];
+    let delay: number;
+    if (target && snap.responses[target.id] === 'PENDING') {
+      const draws = seededConsoleDraws(snap.roundId, snap.consoles.length);
+      delay = Math.max(1, consoleDeadlineMs(snap.startedAtMs, draws, i) - Date.now());
+    } else {
+      delay = DRIVER_INTERVAL_MS;
+    }
+    const id = window.setTimeout(() => pollSequencer.autoRespondNext(), delay);
+    return () => window.clearTimeout(id);
+  }, [polling, snap]);
 
   // Round-complete edge (A04 m5; NEW-GNG-1): fire the callback AT MOST ONCE
   // per round, keyed by the round's IDENTITY — roundId alone is not one. It is

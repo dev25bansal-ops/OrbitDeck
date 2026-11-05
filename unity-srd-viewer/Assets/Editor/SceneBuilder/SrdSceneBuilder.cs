@@ -49,6 +49,32 @@ namespace OrbitDeck.SrdViewer.SceneBuilder
 {
     public static class SrdSceneBuilder
     {
+        // ---- W104 satellite node-name contract (SRD-16) -----------------------
+        // The 12 node names the web pipeline, SatelliteGlbImporter, and the
+        // SrdSatelliteRenderer all bind by name. This is the scene-build
+        // self-check copy (used by VerifyScene so the checklist can assert the
+        // satellite is wired). MUST stay in lockstep with
+        //   * web: gltfPipeline.test.ts requiredContractNodes,
+        //   * unity-srd-viewer/Assets/Import/w104-manifest.json,
+        //   * SatelliteGlbImporter.REQUIRED_NODES,
+        //   * SrdSatelliteRenderer's BindNodes switch
+        // — enforced cross-language by src/web/tests/unit/w104ContractParity.test.ts.
+        public static readonly string[] SATELLITE_REQUIRED_NODE_NAMES =
+        {
+            "BUS",
+            "RADIATOR",
+            "RW_1",
+            "RW_2",
+            "RW_3",
+            "RW_4",
+            "SOLAR_ARRAY_PORT",
+            "SOLAR_ARRAY_STARBOARD",
+            "ST_1_LENS",
+            "ST_2_LENS",
+            "DISH",
+            "LED_BEACON",
+        };
+
         // ---- asset / scene paths (project-root-relative) ---------------------
         const string URP_DIR           = "Assets/URP";
         const string URP_PIPELINE_PATH = "Assets/URP/UniversalPipelineAsset.asset";

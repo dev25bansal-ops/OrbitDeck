@@ -15,9 +15,10 @@
  * cells render '—' rather than a fabricated clock. Alarms observed without a
  * usable timestamp sort to the end of the timeline, also with '—'.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { History, X } from 'lucide-react';
 import { useTwinAlarms } from '../../state/twinStoreHooks';
+import { queryFocusable, tabWrapTarget } from '../layout/modalFocusTrap';
 import {
   buildAlarmTimeline,
   filterTimeline,
@@ -64,8 +65,8 @@ const TransitionsCell: React.FC<{ entry: AlarmTimelineEntry; epochMs: number | n
         the previous event's styling before the browser settled (K3R-52). The
         id+transition pair is unique per lifecycle event and stable across
         re-renders. */}
-    {entry.events.map((ev, i) => (
-      <span key={`${entry.id}-${i}-${ev.transition}`} className="whitespace-nowrap">
+    {entry.events.map((ev) => (
+      <span key={`${entry.id}-${ev.transition}`} className="whitespace-nowrap">
         <span className="text-mcc-text tabular-nums">{formatTransitionTime(ev.atMs, epochMs)}</span>{' '}
         <span className={`font-bold ${TRANSITION_STYLE[ev.transition] ?? 'text-mcc-dim'}`}>
           {ev.transition}
@@ -76,6 +77,40 @@ const TransitionsCell: React.FC<{ entry: AlarmTimelineEntry; epochMs: number | n
 );
 
 export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose }) => {
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  // MCC a11y (WindowManagerShell:383-421 pattern): Escape closes, initial focus
+  // lands on the dialog, and Tab is trapped within it. This modal is NOT a
+  // registry modal (no <Modal> primitive), so it must wire these itself.
+  useEffect(() => {
+    const el = dialogRef.current;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    el?.focus({ preventScroll: true });
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab' || !el) return;
+      const focusables = queryFocusable(el);
+      const target = tabWrapTarget(el, focusables, document.activeElement, e.shiftKey);
+      if (target) {
+        e.preventDefault();
+        target.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, []);
   // Signature-cached alarm slice — re-renders only on raise/ack/clear, never
   // on the 10 Hz tick. The store keeps the LIVE list (active ∪ cleared);
   // this timeline reviews whatever the current run has surfaced.
@@ -95,7 +130,9 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
       role="dialog"
       aria-modal="true"
       aria-label="Alarm history review"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 focus:outline-none"
     >
       <div className="flex flex-col w-full max-w-3xl max-h-[85vh] rounded-lg border border-mcc-line bg-mcc-panel shadow-2xl">
         {/* Header */}

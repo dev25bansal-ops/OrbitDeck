@@ -24,6 +24,7 @@ import {
   assertInferenceInput,
   buildProbeRows,
   resolveLabelDomain,
+  validateWorkerProtocolRequest,
   type WorkerBatchItemResult,
   type WorkerOutputTensor,
   type WorkerProtocolRequest,
@@ -183,5 +184,13 @@ async function handleRequest(req: WorkerProtocolRequest): Promise<WorkerProtocol
 }
 
 ctx.onmessage = (ev: MessageEvent<WorkerProtocolRequest>) => {
-  void handleRequest(ev.data).then((resp) => ctx.postMessage(resp));
+  // AUDIT P2: `ev.data` is untyped at runtime. A malformed payload (null, a
+  // primitive, a message with a string id or unknown type) previously flowed
+  // into handleRequest, which read `req.type` and either threw a TypeError or
+  // replied `{type:'error', id: undefined}` — the latter silently stalling
+  // the bookkeeper on an id that was never allocated. Drop malformed messages
+  // instead of replying to an id that does not exist.
+  const request = validateWorkerProtocolRequest(ev.data);
+  if (request === null) return;
+  void handleRequest(request).then((resp) => ctx.postMessage(resp));
 };

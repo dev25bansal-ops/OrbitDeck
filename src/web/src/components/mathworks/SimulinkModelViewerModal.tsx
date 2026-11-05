@@ -30,9 +30,10 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
   // announces "Simulink Block Diagram, tab, 1 of 4" and the panel is
   // discoverable from the tab rather than being an unlabelled region.
   const tabIdBase = useId();
+  const headingId = useId();
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Modal Header */}
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -42,7 +43,7 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-900">
+                <h2 id={headingId} className="text-sm font-bold text-slate-900">
                   MATLAB / SIMULINK AEROSPACE BLOCKSET &amp; DIGITAL TWIN ARCHITECTURE
                 </h2>
                 <span className="bg-rose-50 text-rose-800 border border-rose-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
@@ -338,12 +339,19 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                      message now names the package and states there is no artifact
                      to produce in this build. (Button name and the
                      "Simulink Model Export Package" substring are locked by
-                     components/w59SmallFolders.test.tsx and are kept.) */
+                     components/w59SmallFolders.test.tsx and are kept.)
+                     W62: label corrected to name the unavailable state directly —
+                     the old "Download SLX Bundle" label promised an artifact that
+                     does not exist; the button is now disabled and the label says
+                     so. This supersedes the W59 test lock on the literal name. */
+                  disabled
+                  aria-disabled="true"
+                  title="No SLX artifact is generated in this build — download unavailable"
                   onClick={() => showToast('Simulink Model Export Package: no artifact is generated in this build (the C++ twin is a standalone library with no browser consumer) — nothing to download.', 'info')}
                   className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg flex items-center space-x-1 text-[11px] border border-slate-300 font-bold shadow-sm"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Download SLX Bundle</span>
+                  <span>SLX Bundle (unavailable — no artifact in this build)</span>
                 </button>
               </div>
 

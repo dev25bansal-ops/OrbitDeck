@@ -262,7 +262,20 @@ export class SatelliteDigitalTwin {
     if (model.tleLine1 && model.tleLine2) {
       try {
         this.orbitPropagator = new OrbitPropagator(model.tleLine1, model.tleLine2);
-      } catch { this.orbitPropagator = null; }
+      } catch (e) {
+        // AUDIT P2: the empty catch nulled the propagator on ANY construction
+        // throw (a malformed element pair whose twoline2satrec throws rather
+        // than returning non-finite fields, an out-of-memory during satrec
+        // setup, etc.) and the twin silently ran the sine fallback for the
+        // rest of the session. OrbitPropagator's own `setTle` already warns
+        // once for the non-finite-field shape; this covers the throwing shape,
+        // which is otherwise indistinguishable from "model has no TLE".
+        console.warn(
+          `[OrbitDeck] physicsEngine: OrbitPropagator construction failed for ${model.id} ` +
+            `(${(e as Error)?.message ?? String(e)}) — falling back to the sine ground-track model.`,
+        );
+        this.orbitPropagator = null;
+      }
     } else {
       this.orbitPropagator = null;
     }

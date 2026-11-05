@@ -104,7 +104,7 @@ vi.mock('@react-three/fiber', async () => {
 });
 
 import { OrbitalMotionRig } from './OrbitalMotionRig';
-import { createSceneRoot, type SceneRoot } from './r3fHostConfig';
+import { createSceneRoot, type SceneRoot } from '../../../tests/helpers/r3fHostConfig';
 import type { SatelliteState, SpacecraftModel } from '../../types/satellite';
 import {
   EARTH_GROUP_POSITION,

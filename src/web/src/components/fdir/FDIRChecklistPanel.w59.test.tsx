@@ -516,12 +516,12 @@ describe('subsystemHealth — bands are derived from real state, not assumed', (
     expect(getSubsystemHealth('adcs', state)).toBe('nominal');
   });
 
-  it('reports COMMS degraded on a lost carrier lock even with a healthy bus', () => {
+  it('reports COMMS faulted on a lost carrier lock even with a healthy bus', () => {
     const state = satelliteState({ rf: { carrierLock: false, snrDb: 12, downlinkMbps: 0 } });
-    expect(getSubsystemHealth('comms', state)).toBe('degraded');
+    expect(getSubsystemHealth('comms', state)).toBe('faulted');
   });
 
-  it('reports COMMS degraded below the 3 dB SNR margin, faulted only when the bus is also bad', () => {
+  it('reports COMMS degraded below the 3 dB SNR margin, and leaves battery status out of the RF verdict', () => {
     const weak = satelliteState({ rf: { carrierLock: true, snrDb: 1.5, downlinkMbps: 1 } });
     expect(getSubsystemHealth('comms', weak)).toBe('degraded');
 
@@ -681,26 +681,26 @@ describe('subsystemHealth — null and undefined telemetry resilience', () => {
     expect(getSubsystemHealth('propulsion', degradedState)).toBe('degraded');
   });
 
-  it('handles missing battery cells telemetry without throwing', () => {
+  it('reports missing battery cells as degraded rather than nominal', () => {
     const state = satelliteState({
       battery: { status: 'nominal', socPct: 90, voltageV: 28, currentAmps: 2, temperatureC: 18, cells: undefined as unknown as [] },
     });
     expect(() => getSubsystemHealth('eps', state)).not.toThrow();
-    expect(getSubsystemHealth('eps', state)).toBe('nominal');
+    expect(getSubsystemHealth('eps', state)).toBe('degraded');
   });
 
-  it('handles missing reactionWheels array without throwing', () => {
+  it('reports missing reactionWheels as degraded rather than nominal', () => {
     const state = satelliteState();
     delete (state as Partial<SatelliteState>).reactionWheels;
     expect(() => getSubsystemHealth('adcs', state)).not.toThrow();
-    expect(getSubsystemHealth('adcs', state)).toBe('nominal');
+    expect(getSubsystemHealth('adcs', state)).toBe('degraded');
   });
 
-  it('handles missing thermalNodes array without throwing', () => {
+  it('reports missing thermalNodes as degraded rather than nominal', () => {
     const state = satelliteState();
     delete (state as Partial<SatelliteState>).thermalNodes;
     expect(() => getSubsystemHealth('thermal', state)).not.toThrow();
-    expect(getSubsystemHealth('thermal', state)).toBe('nominal');
+    expect(getSubsystemHealth('thermal', state)).toBe('degraded');
   });
 
   it('handles missing rf telemetry without throwing', () => {

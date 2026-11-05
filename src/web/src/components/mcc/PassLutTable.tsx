@@ -1,5 +1,5 @@
 /**
- * M05b — MCC pass look-up-table strip.
+ * PassLutTable — MCC pass look-up-table strip.
  *
  * A compact console readout of upcoming ground-station passes fed from
  * utils/passLut computePasses() output. Columns: STATION | AOS (T+ MET and
@@ -12,11 +12,21 @@
  *
  * A11y: the strip exposes real table semantics — role="table" with an
  * accessible name, a header row of columnheaders, and a rowgroup of
- * role="row"/role="cell" entries. Each pass row is focusable (tabIndex=0)
- * with a focus-visible ring and activates on Enter/Space (preventDefault so
- * Space does not scroll), mirroring MissionTimeline's seek-glyph pattern.
- * Status stays non-colour-only: the NOW row carries a labelled role="img"
- * dot, other rows carry PAST/UPCOMING as sr-only text.
+ * role="row"/role="cell" entries. Status stays non-colour-only: the NOW row
+ * carries a labelled role="img" dot, other rows carry PAST/UPCOMING as
+ * sr-only text.
+ *
+ * INTERACTIVITY (decided): focusable, activating rows were removed. Each row
+ * previously dispatched 'orbitdeck:pass-lut-row-activate' on click/Enter/Space
+ * but no component in the app listened for that event — an attractive nuisance:
+ * a tab stop that announced itself yet did nothing. Rather than invent a
+ * consumer (no tab panel, replay transport, or map in scope claims pass seeks
+ * through this table), rows are now plain role="row" elements: still readable
+ * by screen readers as table rows, no longer announced as controls, no
+ * keyboard activation, no dead event broadcast. If a future pass-seek feature
+ * lands, rows should become real buttons (role="button"/native <button>) wired
+ * to that consumer rather than reviving the listener-less CustomEvent. The
+ * `onRowActivate` prop is the seam for that future.
  */
 import React, { useMemo } from 'react';
 import { GROUND_STATIONS, type GroundStation } from '../../data/groundStations';
@@ -41,15 +51,24 @@ export interface PassLutTableProps {
    */
   nowMs?: number;
 
+  /**
+   * Optional pass-seek callback. When omitted (the default, and every current
+   * caller), rows are non-interactive plain rows. A future owner that adds a
+   * real seek consumer should pass this AND render rows as buttons; passing
+   * it alone only documents the seam — rows do not dispatch CustomEvents.
+   */
+  onRowActivate?: (stationId: string, aosMs: number) => void;
+
   /** Wrapper sizing/placement classes. */
   className?: string;
 }
 
 /**
- * Name of the CustomEvent a pass row fires when activated by pointer or
- * keyboard. The panel stays presentational and prop-driven (no selection
- * callback in PassLutTableProps), so activation is broadcast on the row's
- * DOM node and the embedding panel may listen if it needs the pass.
+ * @deprecated Kept for the source-compat contract: rows no longer dispatch
+ * this event (there is no listener anywhere in the app). Retained so any
+ * external listener or test referencing the constant still resolves; new
+ * code must not dispatch or listen for it — use `onRowActivate` if a real
+ * seek consumer lands.
  */
 const LUT_ROW_ACTIVATE_EVENT = 'orbitdeck:pass-lut-row-activate';
 
@@ -58,32 +77,12 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
   const isPast = row.status === 'past';
   const nextHighlight = row.nextRank !== null && !isNow;
 
-  // A11y: the row is operable, so it is focusable and Enter/Space must both
-  // activate it — Space would otherwise scroll the strip. preventDefault is
-  // the whole point, matching MissionTimeline's seek-glyph key handler.
-  const activate = (e: React.SyntheticEvent): void => {
-    e.currentTarget.dispatchEvent(
-      new CustomEvent(LUT_ROW_ACTIVATE_EVENT, {
-        bubbles: true,
-        detail: { stationId: row.stationId, aosMs: row.aosMs },
-      }),
-    );
-  };
-  const onKeyDown = (e: React.KeyboardEvent): void => {
-    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
-    e.preventDefault();
-    activate(e);
-  };
-
   return (
     <div
       data-testid={`lut-row-${row.stationId}-${row.aosMs}`}
       data-status={row.status}
       role="row"
-      tabIndex={0}
-      onKeyDown={onKeyDown}
-      onClick={activate}
-      className={`grid items-center gap-2 px-2 py-1 font-mono text-[10px] tabular-nums border-l-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info focus-visible:ring-inset ${
+      className={`grid items-center gap-2 px-2 py-1 font-mono text-[10px] tabular-nums border-l-2 ${
         isNow
           ? 'bg-mcc-panel2 border-l-mcc-nominal text-mcc-text'
           : isPast

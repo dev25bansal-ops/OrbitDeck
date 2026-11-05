@@ -1,0 +1,32 @@
+{
+  "item_name": "Kayhan Astronomy product suite re-check (watch trigger 3)",
+  "category": "competitor",
+  "why_it_matters": "Kayhan Satcat is a direct SSA product with confirmed pricing ($1,900/month). The Slingshot watch file carries 5 monthly re-check triggers; trigger 3 covers Kayhan. A dated negative finding is as valuable as a positive one — it tells the team that the last sweep's conclusion still holds and that no new FDIR capability has appeared.",
+  "repo_anchor": "Competitive matrix row 'Kayhan Satcat Pro $1,900/mo confirmed'",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "Kayhan Astronomy product page (kayhan.space, fetched 2026-10-16): the 'Satcat Product Suite' is described as launched February 2025 with Satcat (SSA catalogue and tracking) and Pathfinder (orbital trajectory analysis), expanded April 2025. No FDIR, fault-response, anomaly-rehearsal or operator-training module appears anywhere on the product pages. Pricing page (kayhan.space/pricing, fetched 2026-10-16): Satcat Pro at $1,900/month, Enterprise contact-only. No change in product scope or pricing since the August 2026 sweep.",
+  "current_figure": {
+    "product_suite": "Satcat (SSA) + Pathfinder (trajectory analysis)",
+    "launched": "February 2025",
+    "expanded": "April 2025",
+    "satcat_pro_price": "$1,900/month",
+    "fdir_capability": "none found",
+    "change_since_aug_2026": "none"
+  },
+  "prior_repo_figure": "'Kayhan Satcat Pro $1,900/mo confirmed' (August 2026 sweep).",
+  "delta": "No delta. Pricing and product scope are unchanged since the August sweep, and no FDIR capability has appeared. This is a clean dated negative — useful because it lets the team stop re-checking Kayhan until the next structural trigger (funding round, acquisition, product-line announcement) rather than every month.",
+  "diligence_safe_rewrite": "Kayhan Astronomy's Satcat product suite (Satcat SSA + Pathfinder trajectory analysis, launched February 2025, expanded April 2025) is priced at $1,900/month for Satcat Pro. Re-checked October 2026: no change in scope or pricing, and no FDIR or operator-training capability is visible. Kayhan remains an SSA vendor, not an FDIR-rehearsal competitor.",
+  "still_unsubstantiated": [
+    "Whether Kayhan has an unreleased or enterprise-only training module — pricing is contact-only for Enterprise"
+  ],
+  "source_url": "https://kayhan.space/",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "kayhan.space/pricing fetched 2026-10-16; consistent with the August 2026 sweep's findings",
+  "source_type": "vendor_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "None directly. Closes a watch trigger and confirms the SSA-vs-FDIR boundary holds.",
+  "urgency": "low",
+  "notes": "This is the third of five Slingshot watch triggers to be re-checked (trigger 1 = Slingshot DST product page, trigger 3 = Kayhan). Triggers 2, 4, and 5 remain unassessed and should be picked up in the next research wave.",
+  "follow_up_needed": "Close the loop on watch triggers 2, 4, and 5 in the next batch."
+}

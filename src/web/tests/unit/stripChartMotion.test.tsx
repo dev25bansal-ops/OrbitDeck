@@ -24,9 +24,11 @@
  *   ✓ D-36's *observer* half: intersection is reduced across entries to ANY,
  *     not "last wins" (the loop starts on a batch whose last entry is off-
  *     screen but an earlier one is on-screen).
- *   ✓ that the loop repaints the full paper (fillRect) every frame even when
- *     nothing moved (Case B) — the "~60 Hz repaint of 1 Hz data" behaviour,
- *     now observable.
+ *   ✓ the repaint gate: one paint for an unchanged 1 Hz slice, then no
+ *     further paints until the data advances (Case B) — the old
+ *     "~60 Hz repaint of 1 Hz data" behaviour is gone by design, and the
+ *     loop still fires one rAF callback per pumped frame. Case A proves
+ *     the other half: N data changes → N paints.
  * What it does NOT license:
  *   ✗ whether the ~60 Hz full-canvas repaint is *costly* in production. That
  *     is a frame-time measurement only a real browser can give; jsdom records
@@ -254,38 +256,44 @@ describe('D-36 — StripChart pen motion (recording canvas + hand-pumped rAF)', 
     }
   });
 
-  it('Case B: a STATIC history is honestly static — repaints identical geometry', () => {
+  it('Case B: a STATIC history paints once for the first slice, then never again', () => {
     const { rerender, container } = render(<StripChart {...chartProps(advancingHistory(1))} />);
     primeCanvas(container);
-    const before = recorder.fillRectCount;
+    // The mount paint ran while the canvas reported 0px and early-returned,
+    // so the first primed frame must establish the initial trace exactly once.
     for (let i = 0; i < 6; i++) {
       rerender(<StripChart {...chartProps(STATIC_SAMPLES)} />);
-      expect(pump()).toBe(1); // the loop keeps running at frame rate…
+      expect(pump()).toBe(1); // the loop keeps firing at frame rate…
     }
-    // …yet every frame is byte-for-byte the same pen geometry (this is exactly
-    // the flat-trace effect the browser saw; here the source is known-static).
-    expect(recorder.frames.length).toBe(6);
-    for (let i = 1; i < recorder.frames.length; i++) {
-      expect(framesIdentical(recorder.frames[i]!, recorder.frames[i - 1]!)).toBe(true);
-    }
-    // D-36's "~60 Hz repaint for 1 Hz data", observable: the paper/fill rects
-    // keep being issued every frame even though nothing moved.
-    expect(recorder.fillRectCount).toBeGreaterThan(before);
-    expect(recorder.fillRectCount).toBeGreaterThanOrEqual(6 * 2);
+    // …but the repaint gate sends only one paint for an unchanged slice:
+    // the first frame records the established trace and the remaining five
+    // pumps are draw no-ops. One paint per unchanged slice is the contract.
+    expect(
+      recorder.frames.length,
+      'an unchanged 1 Hz slice must paint exactly once',
+    ).toBe(1);
+    expect(recorder.frames[0]!.length).toBeGreaterThan(1); // the pen painted…
+    expect(penTravelsForward(recorder.frames)).toBe(false); // …and did not move
+    // The forced mount paint did not issue any fillRect through the guarded
+    // canvas, and the single loop paint is the newest frame.
+    expect(recorder.fillRectCount).toBeGreaterThan(0);
   });
 
-  it('Case C (control): the SAME detector reports zero motion on a frozen slice', () => {
-    // Positive, always-green counterpart to the gated Case A failure: hand the
-    // component the identical array reference every frame and confirm the
-    // detector does NOT fire — it keys on the pen, not on pump/rerender churn.
+  it('Case C (control): a frozen slice paints once and reports zero motion', () => {
+    // Positive, always-green counterpart to Case A: hand the component the
+    // identical array reference every frame and confirm exactly one paint
+    // lands and the detector does NOT fire — the single paint holds still.
     const { rerender, container } = render(<StripChart {...chartProps(advancingHistory(1))} />);
     primeCanvas(container);
     for (let i = 0; i < 6; i++) {
       rerender(<StripChart {...chartProps(STATIC_SAMPLES)} />);
       pump();
     }
-    expect(recorder.frames.length).toBeGreaterThan(1);
-    expect(recorder.frames.every((f) => f.length > 1)).toBe(true); // pen painted…
+    expect(
+      recorder.frames.length,
+      'an unchanged 1 Hz slice must paint exactly once',
+    ).toBe(1);
+    expect(recorder.frames[0]!.length).toBeGreaterThan(1); // pen painted…
     expect(penTravelsForward(recorder.frames)).toBe(false); // …but did not travel
   });
 });

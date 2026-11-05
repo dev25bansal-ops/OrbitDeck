@@ -140,6 +140,61 @@ describe('ENH-07 host relays', () => {
     }
   });
 
+  // ─── EN-5: mirror envelope assertion ──────────────────────────────────────
+  // The follower 3D frame consumes exactly { state, alarms, missionTimeSeconds,
+  // from, ts }; any drift in the relay envelope (a renamed, dropped or extra
+  // field) blanks the follower scene silently. Pin the contract end to end:
+  // the payload the host emits is the payload the follower receives, within
+  // the server budgets (K6R-05: 256 keys / 256 KiB / 256 alarms).
+  describe('EN-5: mirror envelope stays within the follower frame contract', () => {
+    it('relays a complete envelope: state + alarms + missionTimeSeconds + from + ts', async () => {
+      const instructorToken = mintToken({ operatorId: 'EN5-INSTR', role: 'instructor', callsign: 'i' });
+      const traineeToken = mintToken({ operatorId: 'EN5-TRAINEE', role: 'trainee', callsign: 't' });
+      await createRoom('en5-envelope-room', instructorToken);
+      const host = await connect(instructorToken);
+      const follower = await connect(traineeToken);
+      try {
+        const hostJoined = nextEvent(host, 'session_state_update', 3000);
+        host.emit('join_room', { roomId: 'en5-envelope-room' });
+        await hostJoined;
+        const followerJoined = nextEvent(follower, 'session_state_update', 3000);
+        follower.emit('join_room', { roomId: 'en5-envelope-room' });
+        await followerJoined;
+
+        const state = {
+          missionTimeSeconds: 42,
+          altitudeKm: 550,
+          attitude: { pitchDeg: 1, yawDeg: 2, rollDeg: 3 },
+          battery: { busVoltageV: 28.4, stateOfChargePct: 87 },
+        };
+        const alarms = [{ id: 'AL-EN5', severity: 'warning' }];
+        const sentAt = Date.now();
+        const mirrorPromise = nextEvent<{
+          state: typeof state; alarms: typeof alarms; missionTimeSeconds: number; from: string; ts: number;
+        }>(follower, 'mirror_state', 2000);
+        host.emit('host_state', { state, alarms, missionTimeSeconds: 42 });
+        const mirror = await mirrorPromise;
+
+        // Every envelope field the follower 3D frame requires is present.
+        expect(mirror.state).toEqual(state);
+        expect(mirror.alarms).toEqual(alarms);
+        expect(mirror.missionTimeSeconds).toBe(42);
+        expect(mirror.from).toBe('EN5-INSTR');
+        expect(typeof mirror.ts).toBe('number');
+        expect(Number.isFinite(mirror.ts)).toBe(true);
+        expect(mirror.ts).toBeGreaterThanOrEqual(sentAt);
+
+        // The envelope stays inside the K6R-05 budgets end to end.
+        expect(Object.keys(mirror.state).length).toBeLessThanOrEqual(256);
+        expect(Buffer.byteLength(JSON.stringify(mirror.state), 'utf8')).toBeLessThanOrEqual(256 * 1024);
+        expect(mirror.alarms.length).toBeLessThanOrEqual(256);
+      } finally {
+        host.disconnect();
+        follower.disconnect();
+      }
+    });
+  });
+
   it('rejects host_state before joining a room (NOT_IN_ROOM)', async () => {
     const sock = await connect(mintToken({ operatorId: 'TEST-LONER', role: 'trainee', callsign: 'x' }));
     try {
@@ -766,30 +821,30 @@ describe('ENH-07 host relays', () => {
 
 
 /**
- * K6-06: `host_command` journals `parameters: payload.parameters` without a
- * locally visible journalSafeParameters() wrap. VERIFIED CORRECT, and this
- * pins the invariant that makes it correct: the host_command journal write
- * goes through journalRoomEvent (server.ts:3336), whose entry builder applies
- * `journalSafeParameters(ev.parameters)` (server.ts:577). The audit was marked
- * UNVERIFIED because the helper is invisible at the call site — it is one
- * frame up the call graph, not missing.
+ * K6-06 / D-20: `host_command` journals `parameters: payload.parameters` without
+ * a locally visible journalSafeParameters() wrap. VERIFIED CORRECT, and this
+ * pins the invariant that makes it correct: the host_command journal write goes
+ * through journalRoomEvent, whose entry builder applies
+ * `journalSafeParameters(ev.parameters)`. The audit was marked UNVERIFIED
+ * because the helper is invisible at the call site — it is one frame up the
+ * call graph, not missing.
  *
- * HostCommandSchema bounds the RELAY (scalar union, 64-char keys, 256-char
- * values) but does NOT cap the key COUNT — unlike TelecommandSchema. So a
- * 200-key payload passes validation and reaches the journal, where
- * journalSafeParameters' 64-key cap is the only thing bounding the signed
- * evidence record. That makes this the discriminating test: remove the helper
- * from journalRoomEvent and the journaled entry grows to 200 keys while the
- * relay boundary assertion (all 200 forwarded) still holds.
+ * D-20 then closed the WIRE: HostCommandSchema caps the relay payload at 64
+ * parameter keys and 16 KiB serialized bytes — the same budgets
+ * journalSafeParameters enforces on the evidence record. journalSafeParameters
+ * truncation is therefore dead on this path but INTENTIONAL: it remains the
+ * defense-in-depth net for any future write path that bypasses HostCommandSchema.
+ * The relay's job is to REJECT a pathological payload, not silently truncate
+ * it after the fact — that is what the two tests below discriminate.
  */
-describe('K6-06 host_command journal parameters are sanitised by the journalRoomEvent funnel', () => {
-  it('journals at most 64 parameter keys while the relay still forwards all of them', async () => {
-    const ROOM = 'journal-param-room';
-    const instructorToken = mintToken({ operatorId: 'K6-06-INSTR', role: 'instructor', callsign: 'i' });
+describe('K6-06/D-20 host_command parameter wire caps', () => {
+  it('rejects a 200-key parameters payload at the relay (64-key cap)', async () => {
+    const ROOM = 'wire-cap-key-room';
+    const instructorToken = mintToken({ operatorId: 'K6-06-KEY-INSTR', role: 'instructor', callsign: 'i' });
     // Trainee seat: the room was created by an instructor and the server
     // permits only ONE instructor per room (ROOM_HAS_INSTRUCTOR), so the
     // hosting socket must be a non-instructor seat.
-    const hostToken = mintToken({ operatorId: 'K6-06-HOST', role: 'trainee', callsign: 'h' });
+    const hostToken = mintToken({ operatorId: 'K6-06-KEY-HOST', role: 'trainee', callsign: 'h' });
     await createRoom(ROOM, instructorToken);
 
     const issuer = await connect(instructorToken);
@@ -805,17 +860,86 @@ describe('K6-06 host_command journal parameters are sanitised by the journalRoom
       host.emit('host_state', { state: { missionTimeSeconds: 0 }, alarms: [], missionTimeSeconds: 0 });
       await new Promise((r) => setTimeout(r, 100));
 
-      // 200 short scalar keys: valid for HostCommandSchema, over the 64-key
-      // journal cap, and far under the 16 KB total-bytes cap, so the key COUNT
-      // is unambiguously the binding bound.
+      // 200 short scalar keys: per-value valid (scalars, short) and far under
+      // the 16 KiB byte cap — the key COUNT is unambiguously the binding bound.
       const parameters: Record<string, number> = {};
       for (let i = 0; i < 200; i++) parameters[`p${i}`] = i;
+
+      const errPromise = nextEvent<{ code?: string }>(issuer, 'error', 2000);
+      issuer.emit('host_command', { kind: 'inject', faultType: 'RW_FRICTION', intensity: 1, parameters });
+      const err = await errPromise;
+      expect(err.code).toBe('VALIDATION_ERROR');
+
+      // Rejected at the authority: the host seat never sees the frame.
+      await expect(nextEvent(host, 'host_command', 500)).rejects.toThrow('timeout');
+    } finally {
+      issuer.disconnect();
+      host.disconnect();
+    }
+  });
+
+  it('forwards a 16 KiB-over-budget payload as VALIDATION_ERROR (byte cap)', async () => {
+    const ROOM = 'wire-cap-byte-room';
+    const instructorToken = mintToken({ operatorId: 'K6-06-BYTE-INSTR', role: 'instructor', callsign: 'i' });
+    const hostToken = mintToken({ operatorId: 'K6-06-BYTE-HOST', role: 'trainee', callsign: 'h' });
+    await createRoom(ROOM, instructorToken);
+
+    const issuer = await connect(instructorToken);
+    const host = await connect(hostToken);
+    try {
+      const seat = async (sock: ClientSocket, roomId: string) => {
+        const joined = nextEvent(sock, 'session_state_update', 3000);
+        sock.emit('join_room', { roomId });
+        await joined;
+      };
+      await seat(issuer, ROOM);
+      await seat(host, ROOM);
+      host.emit('host_state', { state: { missionTimeSeconds: 0 }, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
+
+      // 64 keys (AT the key cap) x 256-char values (AT the per-value cap):
+      // values alone serialise to 16384 bytes, and JSON key/quote/separator
+      // overhead pushes the whole object past 16 KiB — so the BYTE cap, not
+      // the key cap, is the binding bound.
+      const parameters: Record<string, string> = {};
+      for (let i = 0; i < 64; i++) parameters[`k${i}`] = 'x'.repeat(256);
+
+      const errPromise = nextEvent<{ code?: string }>(issuer, 'error', 2000);
+      issuer.emit('host_command', { kind: 'inject', faultType: 'RW_FRICTION', intensity: 1, parameters });
+      const err = await errPromise;
+      expect(err.code).toBe('VALIDATION_ERROR');
+    } finally {
+      issuer.disconnect();
+      host.disconnect();
+    }
+  });
+
+  it('relays and journals a 64-key payload in full — AT the cap, not over it', async () => {
+    const ROOM = 'wire-cap-boundary-room';
+    const instructorToken = mintToken({ operatorId: 'K6-06-AT-INSTR', role: 'instructor', callsign: 'i' });
+    const hostToken = mintToken({ operatorId: 'K6-06-AT-HOST', role: 'trainee', callsign: 'h' });
+    await createRoom(ROOM, instructorToken);
+
+    const issuer = await connect(instructorToken);
+    const host = await connect(hostToken);
+    try {
+      const seat = async (sock: ClientSocket, roomId: string) => {
+        const joined = nextEvent(sock, 'session_state_update', 3000);
+        sock.emit('join_room', { roomId });
+        await joined;
+      };
+      await seat(issuer, ROOM);
+      await seat(host, ROOM);
+      host.emit('host_state', { state: { missionTimeSeconds: 0 }, alarms: [], missionTimeSeconds: 0 });
+      await new Promise((r) => setTimeout(r, 100));
+
+      const parameters: Record<string, number> = {};
+      for (let i = 0; i < 64; i++) parameters[`p${i}`] = i;
 
       const relayed = nextEvent<{ kind: string; parameters?: Record<string, unknown> }>(host, 'host_command', 2000);
       issuer.emit('host_command', { kind: 'inject', faultType: 'RW_FRICTION', intensity: 1, parameters });
       const frame = await relayed;
-      // The RELAY is not the journal's job — it still forwards every key.
-      expect(Object.keys(frame.parameters ?? {}).length).toBe(200);
+      expect(Object.keys(frame.parameters ?? {}).length).toBe(64);
 
       await new Promise((r) => setTimeout(r, 150));
       const journalRes = await fetch(`${serverUrl}/api/rooms/${ROOM}/journal`, {
@@ -827,11 +951,10 @@ describe('K6-06 host_command journal parameters are sanitised by the journalRoom
       };
       const entry = [...journal.events].reverse().find((e) => e.kind === 'inject');
       expect(entry, 'the host_command intent must be journaled').toBeDefined();
-      const keys = Object.keys(entry!.parameters ?? {});
-      // Bounded by journalSafeParameters (MAX_JOURNAL_PARAM_KEYS = 64)...
-      expect(keys.length).toBeLessThanOrEqual(64);
-      // ...but SHRUNK, not discarded: small finite scalars survive verbatim.
-      expect(keys.length).toBeGreaterThan(0);
+      // journalSafeParameters passes a wire-legal payload through untouched —
+      // with the wire caps in place its truncation branch is unreachable from
+      // this relay (intentional defense-in-depth, not the active bound).
+      expect(Object.keys(entry!.parameters ?? {}).length).toBe(64);
       expect(entry!.parameters!['p0']).toBe(0);
     } finally {
       issuer.disconnect();

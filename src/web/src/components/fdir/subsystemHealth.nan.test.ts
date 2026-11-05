@@ -126,6 +126,31 @@ describe('subsystemHealth — a NaN channel must not roll into "nominal"', () =>
     expect(getSubsystemHealth('obc', s)).toBe('degraded');
   });
 
+  it('reports ADCS degraded when the wheel pool is empty', () => {
+    expect(getSubsystemHealth('adcs', state({ reactionWheels: [] }))).toBe('degraded');
+  });
+
+  it('reports EPS degraded when battery or cells are missing', () => {
+    expect(getSubsystemHealth('eps', state({ battery: undefined as unknown as SatelliteState['battery'] }))).toBe('degraded');
+    const withCells = state();
+    withCells.battery.cells = [{ status: 'nominal' } as SatelliteState['battery']['cells'][number]];
+    expect(getSubsystemHealth('eps', withCells)).toBe('nominal');
+  });
+
+  it('reports THERMAL degraded when there are no nodes', () => {
+    expect(getSubsystemHealth('thermal', state({ thermalNodes: [] }))).toBe('degraded');
+  });
+
+  it('judges COMMS from RF lock, not battery status', () => {
+    const locked = state();
+    locked.battery.status = 'critical';
+    locked.rf.carrierLock = true;
+    expect(getSubsystemHealth('comms', locked)).toBe('nominal');
+    const lost = state({ rf: rf({ snrDb: 12 }) });
+    lost.rf.carrierLock = false;
+    expect(getSubsystemHealth('comms', lost)).toBe('faulted');
+  });
+
   it('never rolls a NaN channel into nominal for ANY subsystem (sweep)', () => {
     // The load-bearing invariant: for every subsystem, a NaN-injected state must
     // not come back 'nominal'. This is the whole contract in one assertion and it
@@ -140,8 +165,8 @@ describe('subsystemHealth — a NaN channel must not roll into "nominal"', () =>
       propulsion: (s) => { s.propulsion = undefined as unknown as PropulsionState; s.globalHealth = Number.NaN; },
       payload: (s) => { s.globalHealth = Number.NaN; },
       obc: (s) => { s.globalHealth = Number.NaN; },
-      // eps reads status flags only (no numeric limit), so a NaN there is a no-op;
-      // assert it does NOT fabricate a fault either — it stays nominal from a healthy bus.
+      // eps baseline in `state()` has no cells; with the empty-pool guard it is
+      // degraded (cannot certify nominal on absent cells), not nominal.
       eps: () => {},
     };
     for (const sub of subs) {
@@ -151,7 +176,7 @@ describe('subsystemHealth — a NaN channel must not roll into "nominal"', () =>
       if (sub !== 'eps') {
         expect(band, `${sub} with a NaN channel must not certify nominal`).not.toBe('nominal');
       } else {
-        expect(band).toBe('nominal');
+        expect(band).toBe('degraded');
       }
     }
   });

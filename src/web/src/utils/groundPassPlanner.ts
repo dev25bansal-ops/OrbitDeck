@@ -95,6 +95,20 @@ export function predictPasses(
   let inPass = false;
   let passStart: Date | null = null;
   let maxEl = -90;
+  // AUDIT P2: count consecutive null propagations from SGP4. A handful of
+  // nulls near the TLE epoch edge is benign (satellite.js returns no position
+  // outside its propagation span), but a LONG unbroken run means the element
+  // set cannot propagate ANYWHERE in the window — OrbitPropagator's own
+  // constructor already warned once ("unusable element set"); this is the
+  // planner-side symptom: every scan step is being skipped and the caller gets
+  // an empty pass list that looks like "no passes" rather than "no data".
+  // Warn once per run, after the run breaks the streak, so a genuinely dead
+  // propagator is distinguishable from a station that is simply never visible.
+  let nullRun = 0;
+  let warnedForNullRun = false;
+  // Threshold: ≥ 12 consecutive nulls (2 minutes at the default 10 s step) is
+  // well past any legitimate epoch-edge gap and well below a whole empty orbit.
+  const NULL_RUN_WARN_THRESHOLD = 12;
   // W59: maxElTime is written on every max-elevation update but never read —
   // GroundPass carries maxElevationDeg, not the time of culmination. Dropped;
   // the assignments at the two update sites go with it.
@@ -102,7 +116,19 @@ export function predictPasses(
   for (let t = windowStart.getTime(); t <= windowEnd.getTime(); t += stepSeconds * 1000) {
     const date = new Date(t);
     const pos = prop.propagate(date);
-    if (!pos) continue;
+    if (!pos) {
+      nullRun += 1;
+      continue;
+    }
+    if (nullRun >= NULL_RUN_WARN_THRESHOLD && !warnedForNullRun) {
+      warnedForNullRun = true;
+      console.warn(
+        `[OrbitDeck] groundPassPlanner: ${nullRun} consecutive SGP4 propagations returned no position ` +
+          `at ${station.id} (window start ${windowStart.toISOString()}, step ${stepSeconds}s) — ` +
+          'the element set appears unable to propagate in this window; the pass list will be empty.',
+      );
+    }
+    nullRun = 0;
     const { elevationDeg } = computeElevation(pos.latitudeDeg, pos.longitudeDeg, pos.altitudeKm, station.latitude, station.longitude, station.elevationM);
     const visible = elevationDeg > station.minElevationDeg;
 

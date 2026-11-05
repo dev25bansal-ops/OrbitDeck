@@ -1,0 +1,31 @@
+{
+  "item_name": "Moirai 2.0 licence follow-up",
+  "category": "dataset",
+  "why_it_matters": "Batch 2 closed the Moirai 1.1 question (research-use-only, no licence grant) and left open whether the successor, Moirai 2.0 (arXiv:2511.11698, November 2025), changed the terms. It did not — and the 2.0 card adds a sentence that makes the position clearer still.",
+  "repo_anchor": "Moirai_licence.json follow_up_needed",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "Salesforce/moirai-2.0-R-small (11.4M params, fetched 2026-10-16), Ethical Considerations section: 'This release is for research purposes only. The proprietary version of this model is used by Salesforce for business purposes. Our research models, datasets, and code are not specifically designed or evaluated for all downstream purposes. We strongly recommend users evaluate and address potential concerns related to accuracy, safety, and fairness before deploying this model.' Citation: 'Moirai 2.0: When less is more for time series forecasting', Liu, Aksu, Liu, Liu, Yan, Pham, Savarese, Sahoo, Xiong, Li — arXiv:2511.11698, 2025. Pretraining corpus includes GIFT-Eval Pretrain/Train datasets, mixup data from the Chronos Dataset, KernelSynth synthetic data, and 'Internal Salesforce operational data.'",
+  "current_figure": {
+    "moirai_2_0_licence": "Research purposes only (Ethical Considerations section)",
+    "moirai_2_0_params": "11.4M (R-small)",
+    "successor_to": "moirai-1.1-R-large (0.3B params)",
+    "salesforce_position": "'The proprietary version of this model is used by Salesforce for business purposes'",
+    "paper": "arXiv:2511.11698 (2025)"
+  },
+  "prior_repo_figure": "'Whether Moirai 2.0 (arXiv:2511.11698, Nov 2025) carries a different weight release — the paper record does not settle the licence.'",
+  "delta": "No change in terms between 1.1 and 2.0 — both are research-purposes-only. The 2.0 card is, if anything, more explicit: it distinguishes Salesforce's own 'proprietary version' used 'for business purposes' from the released research weights, which confirms the commercial product runs on weights the public release does not grant. Combined with the licence sweep (Foundation_models_licence_sweep.json), the Moirai chapter is now closed: excluded from the commercial path at every version.",
+  "diligence_safe_rewrite": "Moirai is excluded from OrbitDeck's commercial ML path at every version: both 1.1 and 2.0 weights are released for research purposes only, and Salesforce confirms it uses a separate proprietary version for business purposes. The commercial-safe alternatives identified in the October 2026 sweep are Chronos (Apache-2.0, with a SageMaker production deployment path), MOMENT (MIT), and Lag-Llama (Apache-2.0); TimesFM 3.0 self-hosted weights are non-commercial and equally excluded.",
+  "still_unsubstantiated": [
+    "Whether Salesforce would license Moirai weights commercially on request — the card's 'proprietary version' language suggests a commercial product exists but no licensing path is advertised"
+  ],
+  "source_url": "https://huggingface.co/Salesforce/moirai-2.0-R-small",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "arxiv.org/abs/2511.11698 (Moirai 2.0 paper record, fetched 2026-10-16); consistent with the 1.1 card language captured in Moirai_licence.json",
+  "source_type": "model_card",
+  "commercial_use_blocker": "Hard blocker, persists across versions. No commercial grant; no advertised licensing path.",
+  "submission_impact": "None directly — OrbitDeck never claimed to use Moirai. The value is closure: the ML roadmap can now proceed with Chronos/MOMENT/Lag-Llama evaluation without a licence question hanging over it.",
+  "urgency": "low",
+  "notes": "Closed item. No further action unless a commercial licensing path is ever advertised.",
+  "follow_up_needed": "None."
+}

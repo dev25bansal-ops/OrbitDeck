@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useId, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { SatelliteState } from '../../types/satellite';
 import { mlAnomalyDetectorService, getTrainedChannelId, MLInferenceResult } from '../../services/mlAnomalyDetectorService';
 import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAIMER, FEDERATED_ROUND_DISCLAIMER, RoundError } from '../../services/federatedLearningService';
@@ -78,6 +78,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   ringBufferRef,
   onClose,
 }) => {
+  const headingId = useId();
   const [adcsResult, setAdcsResult] = useState<MLInferenceResult | null>(null);
   const [epsResult, setEpsResult] = useState<MLInferenceResult | null>(null);
   const [thermalResult, setThermalResult] = useState<MLInferenceResult | null>(null);
@@ -99,7 +100,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
     mlAnomalyDetectorService.setFallbackThreshold(value);
   };
   // The evaluated ONNX operating point (per-subsystem train-time thresholds).
-  const modelCatalog = mlAnomalyDetectorService.getModelCatalog();
+  // Catalog/statuses are static metadata — memoized once so the 10 Hz parent
+  // re-renders (and the 1 Hz status tick) do not re-derive the whole table.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const modelCatalog = useMemo(() => mlAnomalyDetectorService.getModelCatalog(), []);
   // ML metadata honesty (A12 follow-up): the top-level metadata block is the source of
   // truth for what the corpus/validation actually establish. The old footer claimed
   // "Verified Against NASA KDD Benchmark" — surface the metadata's own wording instead.
@@ -110,17 +114,21 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
     mlTopMeta?.validationStandard ?? 'NASA Telemanom + ESA OPSSAT-AD channels';
   // H2 (A12): metadata-derived training-sample total (sum of the four detectors'
   // trainingSamples) — replaces the stale hardcoded '19,663' header figure.
-  const totalTrainingSamples = Object.values(modelCatalog).reduce(
-    (s: number, m: any) => s + (typeof m?.trainingSamples === 'number' ? m.trainingSamples : 0), 0);
+  const totalTrainingSamples = useMemo(() =>
+    Object.values(modelCatalog).reduce(
+      (s: number, m: any) => s + (typeof m?.trainingSamples === 'number' ? m.trainingSamples : 0), 0),
+  [modelCatalog]);
   // L1 (A12): card baseline labels derived from metadata trainedChannel[0] (e.g. A-1 / E-1 / F-1)
   // instead of hardcoded strings that did not match the actual training channels.
   const baselineLabelFor = (sub: string): string => {
     const ch = getTrainedChannelId(modelCatalog, sub);
     return ch ? `NASA ${ch} Baseline` : 'NASA Telemanom Baseline';
   };
-  const onnxOperatingPoints = Object.entries(modelCatalog)
-    .map(([sub, meta]: [string, any]) => ({ sub, threshold: meta.threshold as number | undefined }))
-    .filter(p => typeof p.threshold === 'number');
+  const onnxOperatingPoints = useMemo(() =>
+    Object.entries(modelCatalog)
+      .map(([sub, meta]: [string, any]) => ({ sub, threshold: meta.threshold as number | undefined }))
+      .filter(p => typeof p.threshold === 'number'),
+  [modelCatalog]);
 
   /**
    * The evaluation dates the table below actually mixes.
@@ -138,14 +146,16 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
    * re-deriving the rule: two implementations of one honesty contract would drift,
    * and only one of them was tested.
    */
-  const evaluationDates = distinctEvaluationDates(
-    Object.fromEntries(
-      Object.entries(modelCatalog).map(([sub, meta]) => [
-        sub,
-        (meta as { evaluation?: MlEvaluationBlock })?.evaluation,
-      ]),
-    ),
-  ).map((d: string) => d.slice(0, 10));
+  const evaluationDates = useMemo(() =>
+    distinctEvaluationDates(
+      Object.fromEntries(
+        Object.entries(modelCatalog).map(([sub, meta]) => [
+          sub,
+          (meta as { evaluation?: MlEvaluationBlock })?.evaluation,
+        ]),
+      ),
+    ).map((d: string) => d.slice(0, 10)),
+  [modelCatalog]);
   /**
    * Dedupe AGAIN at DAY granularity, which is the granularity this caption shows.
    *
@@ -159,7 +169,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
    * the moment the module replaced the local implementation: the module reported a
    * longer list than the caption could justify.
    */
-  const evaluationDays = [...new Set(evaluationDates)].sort();
+  const evaluationDays = useMemo(() => [...new Set(evaluationDates)].sort(), [evaluationDates]);
   /** One day if every model agrees; null when they do not (or none is dated). */
   const sharedEvaluationDate = evaluationDays.length === 1 ? evaluationDays[0] : null;
   const isAboveThreshold = (r: MLInferenceResult | null): boolean =>
@@ -378,6 +388,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   // + models off-thread). Poll the status map briefly so the badge reflects the true
   // engine as worker sessions come live (after that, the 400 ms interval's result
   // updates re-render this component anyway).
+  // getModelStatuses() is a live, mutable read (worker flips sessions loaded
+  // asynchronously) so it is intentionally NOT useMemo-fixed to first render —
+  // the 1 Hz statusPoll tick below re-reads it via setTick. Memoizing it once
+  // would freeze the engine badge at mount and never show ONNX going live.
   const engineStatuses = mlAnomalyDetectorService.getModelStatuses();
   const onnxLoaded = engineStatuses.filter(s => s.mode === 'onnx-isolation-forest' && s.loaded).length;
   const [engineReady, setEngineReady] = useState(false);
@@ -419,16 +433,40 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
           : 'Z-Score Baseline (ONNX worker unavailable)')
     : 'Starting ONNX engines (worker)…';
 
+  // Remount key for the ErrorBoundary retry: initialising the ONNX worker
+  // involves a fetch + WASM instantiate that can fail transiently on a
+  // throttled network; bumping the key remounts the tree and re-runs the
+  // initialize effect, which is the retry contract.
+  const [attemptKey, setAttemptKey] = useState(0);
+  const retry = () => setAttemptKey((k) => k + 1);
+
   return (
-    <ErrorBoundary fallback={
-      <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center text-slate-100 font-mono text-xs">
+    <ErrorBoundary key={attemptKey} fallback={
+      <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center text-slate-100 font-mono text-xs">
         <div className="text-center p-4">
-          <div className="text-amber-300 font-bold mb-1">NASA ML Anomaly Monitor Unavailable</div>
-          <div className="text-slate-400">ONNX session initialization failed. Telemetry + 3D viewer are still active.</div>
+          <div id={headingId} className="text-amber-300 font-bold mb-1">NASA ML Anomaly Monitor Unavailable</div>
+          <div className="text-slate-400 mb-3">ONNX session initialization failed. Telemetry + 3D viewer are still active.</div>
+          <div className="flex items-center gap-2 justify-center">
+            <button
+              type="button"
+              onClick={retry}
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close NASA ML anomaly monitor (error state)"
+              className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded-lg font-bold"
+            >
+              Close
+            </button>
+          </div>
         </div>
       </div>
     }>
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -438,7 +476,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-900">
+                <h2 id={headingId} className="text-sm font-bold text-slate-900">
                   NASA FLIGHT DATA TRAINED MACHINE LEARNING ANOMALY DETECTOR
                 </h2>
                 {/* W59 (A11Y-3): this badge is a LIVE status, not decoration. It changes
@@ -898,7 +936,11 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                           {typeof ev.thresholdUsed === 'number' ? (ev.thresholdUsed * 100).toFixed(1) + '%' : '—'}
                         </td>
                         <td className="p-2.5 text-slate-600">
-                          {pt.precision != null ? `${(pt.precision * 100).toFixed(1)}% / ${(pt.recall * 100).toFixed(1)}% / ${(pt.f1 * 100).toFixed(1)}%` : '—'}
+                          {/* Guard each field individually: a record with only
+                              precision present (or a missing recall/f1) must not
+                              crash on `(undefined * 100).toFixed` — show — for
+                              the absent fields instead. */}
+                          {`${typeof pt.precision === 'number' ? `${(pt.precision * 100).toFixed(1)}%` : '—'} / ${typeof pt.recall === 'number' ? `${(pt.recall * 100).toFixed(1)}%` : '—'} / ${typeof pt.f1 === 'number' ? `${(pt.f1 * 100).toFixed(1)}%` : '—'}`}
                         </td>
                         <td className="p-2.5 text-slate-600">
                           {evt.recall != null ? `${(evt.recall * 100).toFixed(1)}%` : '—'}
@@ -943,16 +985,16 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {channels.map(([ch, m]) => (
-                        <tr key={ch} className={m.recall >= 0.5 ? 'bg-emerald-50/40' : undefined}>
+                        <tr key={ch} className={typeof m?.recall === 'number' && m.recall >= 0.5 ? 'bg-emerald-50/40' : undefined}>
                           <td className="p-2 font-bold text-slate-800">{ch}</td>
-                          <td className="p-2 text-slate-600">{(m.precision * 100).toFixed(1)}%</td>
-                          <td className="p-2 text-slate-600">{(m.recall * 100).toFixed(1)}%</td>
-                          <td className="p-2 text-slate-600">{(m.f1 * 100).toFixed(1)}%</td>
-                          <td className="p-2 text-slate-600">{m.prAuc != null ? m.prAuc.toFixed(3) : '—'}</td>
+                          <td className="p-2 text-slate-600">{typeof m?.precision === 'number' ? `${(m.precision * 100).toFixed(1)}%` : '—'}</td>
+                          <td className="p-2 text-slate-600">{typeof m?.recall === 'number' ? `${(m.recall * 100).toFixed(1)}%` : '—'}</td>
+                          <td className="p-2 text-slate-600">{typeof m?.f1 === 'number' ? `${(m.f1 * 100).toFixed(1)}%` : '—'}</td>
+                          <td className="p-2 text-slate-600">{typeof m?.prAuc === 'number' ? m.prAuc.toFixed(3) : '—'}</td>
                           <td className="p-2 text-slate-600">
-                            {m.labeledEventsDetected != null ? `${m.labeledEventsDetected}/${(m.labeledEvents ?? []).length}` : '—'}
+                            {m?.labeledEventsDetected != null ? `${m.labeledEventsDetected}/${(m.labeledEvents ?? []).length}` : '—'}
                           </td>
-                          <td className="p-2 text-slate-500">{m.numValues?.toLocaleString() ?? '—'}</td>
+                          <td className="p-2 text-slate-500">{m?.numValues?.toLocaleString() ?? '—'}</td>
                         </tr>
                       ))}
                     </tbody>

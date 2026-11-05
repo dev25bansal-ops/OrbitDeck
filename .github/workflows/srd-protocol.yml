@@ -28,6 +28,14 @@
 #     verify the Windows "Intel 64-bit" Sony Spatial Reality Display target the
 #     viewer is built for. That compile + the Sony SDK load are a MANUAL step,
 #     documented in the tools' READMEs, not here.
+#   * Unity EditMode tests (unity-srd-viewer/Tests/EditMode) - GAP, not covered.
+#     EditMode needs Unity Editor + Sony SRD SDK on Windows; no GitHub-hosted
+#     runner satisfies this. Requirement: SELF-HOSTED runner labelled
+#     `unity-srd` (Windows, Unity 2022.3 LTS + Sony SDK, licensed). Until it
+#     exists, do NOT fake a passing hosted job: add a separate workflow with
+#     `runs-on: [self-hosted, unity-srd]` and a real batchmode runTests step,
+#     skipped (not green) when the runner is unavailable. See
+#     docs/twin-srd-audit-2026-10-17.md NA-1.
 #   * The Sony Spatial Reality Display SDK / plugin — it is a Windows-only
 #     binary package with no Linux runner support and no GPU on the hosted
 #     runner. This gate is the PROTOCOL LAYER ONLY.

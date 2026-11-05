@@ -144,7 +144,21 @@ const C = {
  * imports `reseedSweepClock` from this module.
  */
 import { reseedSweepClock, type OwnedSweepClock } from './ownedSweepClock';
+import {
+  getStripPaper,
+  setStripPaper,
+  stripPaperCacheKey,
+  type StripPaperInputs,
+} from './stripPaperCache';
 export type { OwnedSweepClock } from './ownedSweepClock';
+/**
+ * Audit Med-4 / LOW-2 HIGH: the shared single-rAF scheduler — ONE rAF for
+ * every StripChart and every OverlayStripChart. Used to live in StripChart.tsx
+ * as a private helper; it is exported from there and reused here so N mounted
+ * strips cost one rAF callback per frame instead of N. Each draw() keeps its
+ * own sample-key + paper-key gate, so unchanged charts paint zero pixels.
+ */
+import { getSharedStripScheduler } from './StripChart';
 
 /**
  * One self-contained canvas overlay: the primary flight-rule strip (same
@@ -166,6 +180,7 @@ function OverlayStripChart({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const paperRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
   // W59: the latest-props mirror is now written in `useLayoutEffect`, never
   // during render. A render that never commits (StrictMode double-render, a
   // concurrent render that gets preempted) used to leave its props in the ref,
@@ -185,6 +200,13 @@ function OverlayStripChart({
   // the rAF loop's next frame. The rule itself is pure and stays pinned by
   // tests/unit/trendRecorder.test.ts.
   const sweepRef = useRef<OwnedSweepClock | null>(null);
+  // LOW-2 HIGH fix: sample-key gate mirroring StripChart's PERF gate. The
+  // shared scheduler still invokes draw() exactly once per pumped frame
+  // (D-36), but an unchanged series paints zero pixels. The key covers the
+  // primary's latest stamp + length and every secondary's identity so a new
+  // overlay or an advanced window repaints while a repeat tick does not.
+  const lastSampleRef = useRef<string | null>(null);
+  const lastPaperKeyRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     dataRef.current = { primaryDef, primarySamples, secondary, windowS };
     sweepRef.current = reseedSweepClock(sweepRef.current, primaryDef.id);
@@ -195,11 +217,45 @@ function OverlayStripChart({
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
 
-    const draw = (): void => {
+    const draw = (force = false): void => {
       const ctx = canvas.getContext('2d');
       if (!ctx) return; // headless without a 2d backend — nothing to paint
       const { primaryDef: def, primarySamples: raw, secondary: secs, windowS: winS } =
         dataRef.current;
+
+      // PERF (StripChart-pattern): skip repaint when the sample window has not
+      // advanced. D-36 still receives one draw() invocation per pumped frame
+      // via the shared scheduler, but unchanged data paints zero pixels.
+      // force:true only on mount — same split as StripChart so the loop's
+      // first frame repaints once for the motion tests, then gates.
+      const latestSample = raw.length > 0 ? raw[raw.length - 1] : null;
+      const sampleKey = [
+        latestSample ? `${raw.length}:${latestSample.tMs}` : '0:0',
+        winS,
+        def.id,
+        `${def.range.min}:${def.range.max}`,
+        secs.map((s) => `${s.def.id}:${s.samples.length}:${s.samples.length > 0 ? s.samples[s.samples.length - 1]!.tMs : 0}`).join('|'),
+      ].join('\0');
+      const dataAdvanced = force || lastSampleRef.current !== sampleKey;
+      if (!dataAdvanced) {
+        const cssW0 = canvas.clientWidth;
+        const cssH0 = canvas.clientHeight;
+        if (cssW0 < 8 || cssH0 < 8) return;
+        const cacheKey0: StripPaperInputs = {
+          cssW: cssW0,
+          cssH: cssH0,
+          rangeMax: def.range.max,
+          rangeMin: def.range.min,
+          nominal: null,
+          hasLimits: false,
+          windowS: winS,
+        };
+        const paperKey0 = stripPaperCacheKey(cacheKey0);
+        if (lastPaperKeyRef.current !== null && lastPaperKeyRef.current === paperKey0) {
+          return;
+        }
+      }
+      if (!force) lastSampleRef.current = sampleKey;
 
       const cssW = canvas.clientWidth;
       const cssH = canvas.clientHeight;
@@ -219,36 +275,63 @@ function OverlayStripChart({
       const plotW = Math.max(1, cssW - PAD_L - 2);
       const plotH = Math.max(1, cssH - plotY - PAD_B);
 
-      // ── paper ────────────────────────────────────────────────────────────
-      ctx.fillStyle = C.void;
-      ctx.fillRect(0, 0, cssW, cssH);
-
-      // ── faint grid: 5 laps of time × 4 value divisions ───────────────────
-      ctx.strokeStyle = C.line;
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = 0.6;
-      ctx.beginPath();
-      for (let i = 1; i < 5; i++) {
-        const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
-        ctx.moveTo(gx, plotY);
-        ctx.lineTo(gx, plotY + plotH);
+      // ── paper (PERF: reuse stripPaperCache — was a full repaint per rAF) ──
+      const cacheKey: StripPaperInputs = {
+        cssW,
+        cssH,
+        rangeMax: rng.max,
+        rangeMin: rng.min,
+        nominal: null,
+        hasLimits: false,
+        windowS: winS,
+      };
+      const paperKey = stripPaperCacheKey(cacheKey);
+      lastPaperKeyRef.current = paperKey;
+      const own = paperRef.current;
+      let paper = own !== null && own.key === paperKey ? own.canvas : getStripPaper(cacheKey);
+      if (paper === null) {
+        paper = document.createElement('canvas');
+        paper.width = bw;
+        paper.height = bh;
+        const pctx = paper.getContext('2d');
+        if (!pctx) return;
+        pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        pctx.fillStyle = C.void;
+        pctx.fillRect(0, 0, cssW, cssH);
+        // ── faint grid: 5 laps of time × 4 value divisions ───────────────────
+        pctx.strokeStyle = C.line;
+        pctx.lineWidth = 1;
+        pctx.globalAlpha = 0.6;
+        pctx.beginPath();
+        for (let i = 1; i < 5; i++) {
+          const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
+          pctx.moveTo(gx, plotY);
+          pctx.lineTo(gx, plotY + plotH);
+        }
+        for (let i = 1; i < 4; i++) {
+          const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
+          pctx.moveTo(plotX, gy);
+          pctx.lineTo(plotX + plotW, gy);
+        }
+        pctx.stroke();
+        pctx.globalAlpha = 1;
+        // ── axis labels (mono, tiny) — the PRIMARY's flight-rule domain ──────
+        pctx.fillStyle = C.gridText;
+        pctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        pctx.textAlign = 'right';
+        pctx.textBaseline = 'top';
+        pctx.fillText(String(rng.max), plotX - 4, plotY + 1);
+        pctx.textBaseline = 'bottom';
+        pctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
+        setStripPaper(cacheKey, paper);
       }
-      for (let i = 1; i < 4; i++) {
-        const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
-        ctx.moveTo(plotX, gy);
-        ctx.lineTo(plotX + plotW, gy);
+      paperRef.current = { key: paperKey, canvas: paper };
+      if (typeof ctx.drawImage === 'function') {
+        ctx.drawImage(paper, 0, 0, cssW, cssH);
+      } else {
+        ctx.fillStyle = C.void;
+        ctx.fillRect(0, 0, cssW, cssH);
       }
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-
-      // ── axis labels (mono, tiny) — the PRIMARY's flight-rule domain ──────
-      ctx.fillStyle = C.gridText;
-      ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'top';
-      ctx.fillText(String(rng.max), plotX - 4, plotY + 1);
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
 
       // Stable sweep clock, pinned on the PRIMARY series (MAJOR-1 model).
       const sweep = advanceSweepClock(sweepRef.current?.clock ?? null, raw);
@@ -347,23 +430,26 @@ function OverlayStripChart({
       }
     };
 
-    // MINOR-5 model: rAF loop started/stopped by the visibility gate.
-    let raf = 0;
-    let running = false;
-    const loop = (): void => {
-      draw();
-      raf = requestAnimationFrame(loop);
-    };
+    // MINOR-5 + LOW-2 HIGH: the shared single-rAF scheduler — one rAF for
+    // every StripChart and every OverlayStripChart. draw() is still invoked
+    // exactly once per pumped frame (D-36 pump()===1), but each draw keeps
+    // its own sample-key + paper-key gate above, so unchanged data paints
+    // zero pixels instead of a full paper + trace + secondary resample.
+    let registered = false;
+    const shared = getSharedStripScheduler();
+    // Stable draw identity for register/unregister — the shared scheduler
+    // keys callbacks by reference (Set), so the wrapper must be the SAME
+    // function object on both paths or unregister silently no-ops.
+    const drawCb = (): void => draw();
     const startLoop = (): void => {
-      if (running) return;
-      running = true;
-      raf = requestAnimationFrame(loop);
+      if (registered) return;
+      registered = true;
+      shared.register(drawCb);
     };
     const stopLoop = (): void => {
-      if (!running) return;
-      running = false;
-      cancelAnimationFrame(raf);
-      raf = 0;
+      if (!registered) return;
+      registered = false;
+      shared.unregister(drawCb);
     };
 
     let io: IntersectionObserver | null = null;
@@ -381,7 +467,10 @@ function OverlayStripChart({
     } else {
       startLoop(); // jsdom / ancient browsers: assume visible
     }
-    draw();
+    // Mount paint is forced: without it a STATIC history with an otherwise-primed
+    // canvas would draw zero frames — same split as StripChart (force on mount
+    // only; the loop's first non-forced frame repaints once, then gates).
+    draw(true);
 
     return () => {
       stopLoop();
@@ -453,7 +542,6 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
     const cache = new Map<string, StripSample[]>();
     for (const id of selected) cache.set(id, getSeries(id));
     return cache;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, getSeries, version]);
 
   const primarySamples = seriesCache.get(primaryId) ?? [];

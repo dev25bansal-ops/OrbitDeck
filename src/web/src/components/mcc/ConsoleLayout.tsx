@@ -379,8 +379,16 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   );
 };
 
+/**
+ * Telemetry dashboard tile — throttled to ~1 Hz via a 1-second signature slice
+ * (MapTile:322 pattern). The full dashboard re-renders at 1 Hz, not at the
+ * 10 Hz physics tick; the tile chrome therefore stays at 1 Hz like the strips.
+ */
 const TelemetryTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
-  const state = useTwinState();
+  const state = useTwinSlice(
+    (s) => s.state,
+    (st) => `t${Math.floor(st.timestamp / 1000)}`,
+  );
   const alarms = useTwinAlarms();
   return (
     <TileFrame title={panel.title ?? 'TELEMETRY DASHBOARD'}>

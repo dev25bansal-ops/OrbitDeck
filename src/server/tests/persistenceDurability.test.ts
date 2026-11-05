@@ -159,6 +159,17 @@ describe('K6R-08 saveOperatorCredentials durability', () => {
     expect(Object.keys(loaded!).sort()).toEqual(['OP-DUR-A', 'OP-DUR-B']);
   });
 
+  it('a corrupt credentials.json throws (fail closed) instead of returning null', async () => {
+    await p.saveOperatorCredentials({ 'OP-CORRUPT': CRED('X') });
+    fs.writeFileSync(path.join(dataDir, 'credentials.json'), '{ this is not json', 'utf8');
+    await expect(p.loadOperatorCredentials()).rejects.toThrow();
+  });
+
+  it('a missing credentials.json returns null (bootstrap mode)', async () => {
+    fs.rmSync(path.join(dataDir, 'credentials.json'), { force: true });
+    expect(await p.loadOperatorCredentials()).toBeNull();
+  });
+
   it('a successful save replaces the file with no staging residue', async () => {
     await p.saveOperatorCredentials({ 'OP-DUR-1': CRED('1') });
     await p.saveOperatorCredentials({ 'OP-DUR-1': CRED('1'), 'OP-DUR-2': CRED('2') });

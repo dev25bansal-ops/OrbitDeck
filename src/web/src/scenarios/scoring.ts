@@ -40,7 +40,23 @@ export interface FdirScoreInput {
   globalHealth?: number;
 }
 
-const clampScore = (v: number): number => Math.max(0, Math.min(100, v));
+/**
+ * Clamp to [0, 100]; a non-finite input clamps to 0.
+ *
+ * AUDIT P2: `Math.max(0, Math.min(100, NaN))` is NaN — the old expression
+ * silently propagated a non-finite score into the AAR record, where it
+ * compares false against every threshold (so a failed run could read
+ * "Recovered") and makes the record un-signable (buildCertificateHashInput
+ * throws on non-finite fields by design). NaN scores are a real caller hazard:
+ * `expertSeconds` arrives from campaign-authored data and every arithmetic
+ * term is caller-supplied. The honest direction is "worst score", not "a
+ * number that is simultaneously all and no score" — so non-finite maps to the
+ * clamp floor and the value still renders as a number.
+ */
+const clampScore = (v: number): number => {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(100, v));
+};
 
 /** Pure AAR score for the selected model. Deterministic, no side effects. */
 export function computeFdirScore(model: FdirScoringModel, input: FdirScoreInput): number {

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   Award, Download, X, Printer
 } from 'lucide-react';
-import { jsPDF } from 'jspdf';
+import type { jsPDF } from 'jspdf';
 import { AARRecord } from '../../types/satellite';
 import { showToast } from '../../utils/toast';
 
@@ -20,7 +20,7 @@ interface QualificationCertificateModalProps {
 // The contract is unchanged: the canonical input comes from the SAME shared
 // `@shared/aarCanonicalization` implementation the server uses, and the digest returns
 // null when WebCrypto is unavailable — it never fabricates a hash.
-import { buildCertificateHashInput, computeCertificateHash } from './certificateHash';
+import { buildCertificateHashInput, computeCertificateHash, sanitizePdfName } from './certificateHash';
 // W59 (ISS-14): the shared basis qualifier, so this certificate and the AAR debrief
 // panel cannot describe the same planning estimate differently.
 import { baselineQualifier } from './aarEvaluatorObservations';
@@ -180,10 +180,14 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   // W59: the PDF is built by ONE function and reused for both exports, so "Print" and
   // "Export PDF" cannot drift into producing two different certificates. `doc.text()` is
   // the only writer, which is what makes the printed artifact testable at all.
-  const buildCertificatePdf = (): jsPDF => {
+  // jsPDF is dynamically imported on first use: it is ~400 KB and only reached from
+  // the Export/Print handlers, so it lands in its own lazy chunk instead of riding
+  // this modal's chunk (which previously statically imported it).
+  const buildCertificatePdf = async (): Promise<jsPDF> => {
     // FEAT-4: real text-based PDF via jsPDF. Previously this downloaded an HTML blob
     // masquerading as a certificate export. All rendered values come from the record.
-    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    const { jsPDF: JsPdfConstructor } = await import('jspdf');
+    const doc = new JsPdfConstructor({ unit: 'pt', format: 'a4' });
     const centerX = doc.internal.pageSize.getWidth() / 2;
     let y = 84;
     const centeredLine = (text: string, size: number, style: 'normal' | 'bold', gap: number) => {
@@ -194,9 +198,12 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
     };
 
     centeredLine('ORBITDECK AEROSPACE TECHNOLOGIES PVT. LTD.', 10, 'bold', 14);
+    if (record.isSynthetic) {
+      centeredLine('SYNTHETIC — DEMO RUN — NOT A QUALIFICATION', 14, 'bold', 22);
+    }
     centeredLine('Certificate of FDIR Operational Competency', 20, 'bold', 28);
     centeredLine('This certifies that', 11, 'normal', 22);
-    centeredLine(operatorName, 15, 'bold', 22);
+    centeredLine(sanitizePdfName(operatorName), 15, 'bold', 22);
     centeredLine('has completed the FDIR rehearsal scenario', 11, 'normal', 22);
     centeredLine(record.scenarioTitle, 13, 'bold', 30);
 
@@ -226,6 +233,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
       `Issued: ${issueDate}`,
       `Scenario ID: ${record.scenarioId}`,
       `Result: ${record.status}`,
+      ...(record.isSynthetic ? ['SYNTHETIC — DEMO RUN — NOT A QUALIFICATION'] : []),
       `Telemetry frames: ${record.telemetryLogCount}`,
       // W59 (NAN-3): the absence note rides into the artifact too. A PDF that shows "—"
       // in the INTEGRITY cell with no explanation is the same false precision as the
@@ -245,13 +253,20 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
     return doc;
   };
 
-  const exportCertificate = () => {
+  const exportCertificate = async () => {
+    if (record.isSynthetic) {
+      showToast(
+        'Cannot export: this is a synthetic demo run, not a qualification record.',
+        'error',
+      );
+      return;
+    }
     // FEAT-5/W59: `doc.save()` is the one call here that can throw for reasons outside this
     // component (a blocked download, a popup blocker, a full disk). Unguarded, that threw out
     // of the onClick handler — an unhandled error, no artifact, and no message, so the
     // operator would retry blindly. Fail visibly instead.
     try {
-      buildCertificatePdf().save(`${certNumber}.pdf`);
+      (await buildCertificatePdf()).save(`${certNumber}.pdf`);
       showToast(`Qualification record ${certNumber} downloaded as PDF.`, 'success');
     } catch (err) {
       showToast(
@@ -269,7 +284,14 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   // printed page carries the real digest) and hand THAT to the print pipeline. When the
   // digest genuinely cannot be computed, refuse and say so: an unverifiable certificate must
   // not look like a certificate.
-  const printCertificate = () => {
+  const printCertificate = async () => {
+    if (record.isSynthetic) {
+      showToast(
+        'Cannot print: this is a synthetic demo run, not a qualification certificate.',
+        'error',
+      );
+      return;
+    }
     if (!verificationHash) {
       showToast(
         'Cannot print: the SHA-256 verification hash is unavailable in this browser context, so this certificate cannot be verified.',
@@ -277,7 +299,14 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
       );
       return;
     }
-    buildCertificatePdf().autoPrint();
+    try {
+      (await buildCertificatePdf()).autoPrint();
+    } catch (err) {
+      showToast(
+        `Certificate ${certNumber} could not be printed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    }
   };
 
   return (
@@ -347,12 +376,17 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
 
           {/* Operator Name Banner */}
           <div className="py-3 border-y border-slate-200 bg-white/70 rounded-lg">
-            <p className="text-[11px] text-slate-500">This is to officially certify that</p>
+            {record.isSynthetic && (
+              <span role="alert" style={{ display: 'inline-block', background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b', borderRadius: 6, padding: '2px 10px', fontWeight: 800, marginBottom: 8 }}>
+                SYNTHETIC — DEMO RUN — NOT A QUALIFICATION
+              </span>
+            )}
+            <p className="text-[11px] text-slate-500">This record shows that</p>
             <h2 className="text-lg font-bold text-emerald-700 font-sans tracking-wide mt-0.5">
               {operatorName}
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              has demonstrated autonomous anomaly detection, isolation, and recovery mastery on the
+              has demonstrated in this run the anomaly detection, isolation, and recovery steps recorded for the
             </p>
             <p className="text-xs font-bold text-sky-800 font-mono mt-0.5">
               Scenario: {record.scenarioTitle}

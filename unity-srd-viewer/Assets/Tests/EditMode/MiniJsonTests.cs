@@ -339,22 +339,18 @@ namespace OrbitDeck.SrdViewer.Tests
         [Test]
         public void Parse_WhitespaceGap_KnownLimitation_Pinned()
         {
-            // DOCUMENTED GAP (see lane report): whitespace before an object
-            // VALUE (after ':') or an array ELEMENT (after ',') is NOT skipped
-            // by MiniJson — the value silently degrades to 0.0. This does not
-            // affect the live viewer because the wire format is compact (Node
-            // JSON.stringify never emits these gaps). Pinned here so a future
-            // "fix" is a conscious decision; the functional tests above use
-            // compact JSON for the same reason.
+            // CLOSED (2026-11-04): the gap is fixed — ParseNumber/ParseBool now
+            // skip leading whitespace before the token, so values after ':' and
+            // elements after ',' parse correctly. Pretty-printed payloads (e.g.
+            // a host console serializing with indentation) no longer degrade to
+            // 0.0. This test pins the FIXED behaviour so it cannot regress.
             var o = AssertAs<Dictionary<string, object>>(MiniJson.Parse("{\"a\": 1}"));
-            Assert.AreEqual(0.0, (double)o["a"], Eps); // NOT 1.0 — the gap
+            Assert.AreEqual(1.0, (double)o["a"], Eps);
 
-            // The array is still 2 elements; the space before "2" degrades that
-            // element to 0.0 (element 0 is intact because it follows '[').
             var a = AssertAs<List<object>>(MiniJson.Parse("[1, 2]"));
             Assert.AreEqual(2, a.Count);
             Assert.AreEqual(1.0, (double)a[0], Eps);
-            Assert.AreEqual(0.0, (double)a[1], Eps); // NOT 2.0 — the gap
+            Assert.AreEqual(2.0, (double)a[1], Eps);
         }
 
         // ---------------- serializer + round trip ----------------

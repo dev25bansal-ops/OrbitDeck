@@ -164,8 +164,18 @@ export function useSeatOccupancy(): OccupancyResult {
           s.on('session_state_update', handler);
           detachRaw = () => s.off('session_state_update', handler);
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (attachPendingGeneration === generation) attachPendingGeneration = null;
+          // AUDIT P2: the empty catch below swallowed the rejection with no
+          // signal. A getRoomConnection() that fails leaves no raw roster; the
+          // count-only fallback keeps rendering, so the operator sees generic
+          // TRAINEE seats while the badge permanently reports no isMe — a
+          // silent degradation with no diagnostic. Name it, then continue with
+          // the documented fallback.
+          console.warn(
+            '[OrbitDeck] useSeatOccupancy: getRoomConnection() failed; seat roster will show count-derived labels without isMe until the room reconnects.',
+            err instanceof Error ? err.message : String(err),
+          );
           /* connect raced away — fallback listener (if any) keeps counts */
         });
     };

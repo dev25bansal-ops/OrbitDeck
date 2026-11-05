@@ -1,0 +1,40 @@
+{
+  "item_name": "ESA-ADB dataset licence status (commercial-use gate)",
+  "category": "dataset",
+  "why_it_matters": "ESA-ADB is one of the three public corpora underpinning OrbitDeck's anomaly-detection validation claim. The repo recorded its licence as 'unchecked'. It is now checked — and the answer is that no licence is declared at all, which is a different (and in some ways worse) result than a restrictive licence, because there is nothing to comply with and nothing to rely on.",
+  "repo_anchor": "MEMORY.md 'Validation data' and 'Citations' blocks; outline item 'New anomaly-labeled telemetry corpora'",
+  "verdict": "CONFIRMED",
+  "claim_status": "refuted",
+  "quoted_evidence": "Zenodo API record 12528696 (v1.0, published 2024-06-25) and record 15237121 (latest version, published 2025-04-17), both under concept DOI 10.5281/zenodo.12528695. The API metadata for BOTH versions contains no 'license' field — only 'access_right': 'open'. Description: 'ESA Anomaly Dataset is the first large-scale, real-life satellite telemetry dataset with curated anomaly annotations originated from three ESA missions.' Creators: De Canio (ESA), Kotowski (KP Labs), Haskamp (Airbus Germany). Contributors include Daniel Lakey (CGI Deutschland) and Jose Martínez-Heras (Solenix). Files: ESA-Mission1.zip (3.78 GB), ESA-Mission2.zip (4.10 GB), ESA-Mission3.zip (3.73 GB). The GitHub repo (kplabs-pl/ESA-ADB, last commit 2026-09-23) carries no licence statement in the README either. The benchmark paper citation is Kotowski et al., DMLR 2026 (openreview.net/forum?id=bbpRMoatVO), not arXiv only.",
+  "current_figure": {
+    "concept_doi": "10.5281/zenodo.12528695",
+    "latest_version_doi": "10.5281/zenodo.15237121",
+    "latest_version_date": "2025-04-17",
+    "v1_doi": "10.5281/zenodo.12528696 (2024-06-25)",
+    "licence_declared": "NONE — no licence field on either version; GitHub README silent",
+    "access_right": "open",
+    "v1_downloads": 31054,
+    "v1_unique_downloads": 13123,
+    "v1_views": 22622,
+    "latest_version_downloads": 11219,
+    "missions": 3 (2 benchmarked: Mission1, Mission2; Mission3 included in the dataset but not benchmarked)",
+    "consortium": "Airbus Defence and Space, KP Labs, ESA ESOC; funded by ESA contract 4000137682/22/D/SR under the A²I Roadmap",
+    "kaggle_competition": "kaggle.com/competitions/esa-adb-challenge — separate terms"
+  },
+  "prior_repo_figure": "'ESA-ADB: arXiv:2406.17826, code at github.com/kplabs-pl/ESA-ADB, site ai4gs.space-codev.org/esa-adb, benchmark study arXiv:2607.07335. Licence unchecked.'",
+  "delta": "Three corrections. (1) The licence is not merely unchecked — no licence is declared on either Zenodo version or the GitHub repo, so there is no explicit grant for commercial use; this is an open commercial-use question, not a cleared one. (2) The repo cites arXiv:2406.17826 and arXiv:2607.07335; the canonical dataset identifier is the Zenodo concept DOI 10.5281/zenodo.12528695, and the formal paper citation is now Kotowski et al., DMLR 2026. (3) The latest version is 15237121 (2025-04-17), which the repo does not record at all. On the positive side: download scale (31,054 downloads / 22,622 views on v1) is comparable to OPSSAT-AD's 12,314, which is a useful framing number.",
+  "diligence_safe_rewrite": "OrbitDeck's anomaly-detection validation uses two public real-spacecraft telemetry corpora with ground-truth anomaly labels: ESA's ESA-ADB (concept DOI 10.5281/zenodo.12528695; Kotowski et al., DMLR 2026; three ESA missions; 31,054 downloads as of October 2026) and the ESA/PSU OPSSAT-AD dataset (concept DOI 10.5281/zenodo.12588358). Both are research benchmarks; OrbitDeck's use is validation of in-house models, not redistribution. Where a commercial deployment depends on a corpus, the licence question is resolved per-corpus with the rights holder.",
+  "still_unsubstantiated": [
+    "What licence (if any) ESA/KP Labs would grant for commercial use — the record is silent, not permissive",
+    "Whether the Kaggle competition terms govern derived work — unchecked"
+  ],
+  "source_url": "https://zenodo.org/api/records/15237121",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "GitHub repo kplabs-pl/ESA-ADB fetched 2026-10-16 (README carries no licence; links the Zenodo DOI); Zenodo v1 record 12528696 fetched 2026-10-16 (also no licence field)",
+  "source_type": "dataset_record",
+  "commercial_use_blocker": "Unknown, not cleared. No licence declared = no explicit commercial grant. For validation/research use this is standard; for shipping derived products it needs a rights-holder answer.",
+  "submission_impact": "Medium. Any submission sentence that calls ESA-ADB 'open data' or 'freely usable' is not supported by the record. 'Publicly available research benchmark' is the accurate phrasing. Also fixes the citation: the repo should cite the concept DOI and the DMLR 2026 paper, not only the arXiv preprints.",
+  "urgency": "pre_submission",
+  "notes": "The absence of a licence field is common on Zenodo deposits where the uploader never selected one; it is not evidence of a restrictive intent, just of an incomplete deposit. The honest verdict is 'unspecified', and the honest action is either (a) phrase claims as research-benchmark use, or (b) email KP Labs/ESA for a commercial grant if a product path ever depends on it. Do not upgrade this to 'open' in any doc.",
+  "follow_up_needed": "Optional: contact KP Labs (kotowski@kplabs.pl is listed as a repo maintainer) for a written licence position if a commercial path emerges."
+}

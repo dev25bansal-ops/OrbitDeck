@@ -1,0 +1,34 @@
+{
+  "item_name": "Federal/defence training spend signal (NITE-STAR)",
+  "category": "market",
+  "why_it_matters": "Cited in Corrected Claims v2 as \"$981M — USSF NITE-STAR training-infrastructure IDIQ (Jul 31 2026, 15 primes incl. Rocket Lab, Boeing, Lockheed). Proof governments pay at scale for exactly this category.\" The category match needs testing.",
+  "repo_anchor": "OrbitDeckVault/10 Research/Corrected Claims v2.md §New Numbers That Strengthen the Pitch, item 1",
+  "verdict": "CONFIRMED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "SSC press release 4561435 (2026-07-31, Colorado Springs): \"National Space Test and Training Complex (NSTTC) Innovative Technology & Engineering – Space Test and Range (NITE-STAR) Capability Development Multiple Award (MA) Indefinite Delivery Indefinite Quantity (IDIQ)\", \"with a contract ceiling valued at $981 million investment over two five-year periods\", \"SSC System Delta 81 (SYD 81) awarded the NITE-STAR Capability Development MA IDIQ to 15 companies\". Purpose: \"This IDIQ establishes an acquisition vehicle for developing advanced test and training capabilities, ensuring Guardians are prepared for engagements against peer adversaries\" and \"target advancement of the sophisticated systems and technologies required to keep Guardians ahead of the complexities of a contested space domain\". Col. Craig Hackbarth, SSC SYD 81 OTTI system program director: \"This effort sets the foundation for rapidly advancing and integrating the test and training tools needed to effectively train Space Force Guardians.\" Secondary (govconfeed / weaponspecs): the vehicle buys \"aggressor satellites, jamming and cyberattack simulation ground systems, and a blended live and virtual training environment so Guardians can rehearse against realistic orbital threats\", after \"officials flagged a serious Guardian simulator shortage\".",
+  "current_figure": {
+    "value": "$981 million ceiling over two five-year periods",
+    "awardees": 15,
+    "award_date": "2026-07-31",
+    "full_name": "National Space Test and Training Complex (NSTTC) Innovative Technology & Engineering - Space Test and Range Capability Development MA IDIQ",
+    "awarding_office": "SSC System Delta 81 (SYD 81), Portfolio Acquisition Executive for Infrastructure",
+    "primes": ["Amentum Technology", "BAE Systems", "CACI", "Firefly Aerospace", "L3Harris Technologies", "Lockheed Martin Space", "Northrop Grumman", "Pacific Crest Alliance", "Parsons Government Services", "Redwire Space Missions", "Rocket Lab USA", "Sierra Space", "The Boeing Company", "Viasat", "York Space Systems"],
+    "scope": "live-virtual-constructive range: aggressor satellites, jamming and cyberattack simulation ground systems, orbital-threat rehearsal"
+  },
+  "prior_repo_figure": "\"$981M — USSF NITE-STAR training-infrastructure IDIQ (Jul 31 2026, 15 primes incl. Rocket Lab, Boeing, Lockheed). Proof governments pay at scale for exactly this category.\"",
+  "delta": "The award is CONFIRMED in full, including all 15 primes and the two-five-year-period structure. But the framing \"exactly this category\" does not hold: NITE-STAR buys orbital-warfare training infrastructure — aggressor satellites, jamming and cyberattack simulation, contested-domain readiness. That is wargaming and SSA-adjacent, the same buyer logic as Slingshot MENTAT. It is NOT subsystem fault-response (FDIR) training for fleet operators. It proves governments pay at scale for *space training infrastructure* generally; it does not prove demand for OrbitDeck's specific product.",
+  "diligence_safe_rewrite": "In July 2026 the U.S. Space Force placed 15 companies on a $981M IDIQ (NITE-STAR, two five-year periods) to build live-virtual-constructive orbital-warfare training infrastructure — aggressor satellites, jamming and cyberattack simulation. This demonstrates government willingness to fund space training infrastructure at scale, and confirms a documented simulator shortage for space Guardians; it is not evidence of demand for commercial subsystem-FDIR rehearsal.",
+  "still_unsubstantiated": [
+    "Whether any of the 15 primes are building operator-console FDIR training (the release does not break scope down by awardee)",
+    "Whether NITE-STAR task orders have been placed since July 2026"
+  ],
+  "source_url": "https://www.ssc.spaceforce.mil/Newsroom/Article-Display/Article/4561435/space-force-fosters-development-for-next-generation-test-and-training-technology",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "defensescoop.com (2026-07-31), washingtontechnology.com, militaryaerospace.com, govconfeed.com, weaponspecs.com — all fetched via search results 2026-10-16; all agree on $981M / 15 companies / July 2026",
+  "source_type": "award_notice",
+  "commercial_use_blocker": null,
+  "submission_impact": "MATERIAL. The Corrected Claims v2 entry overstates the category match. A diligent reviewer reading the SSC release sees orbital warfare, not FDIR. The claim should be narrowed before it is used in the submission.",
+  "urgency": "pre_submission",
+  "notes": "The \"Guardian simulator shortage\" quote is independently useful — it is a documented shortage of simulator capacity for space operators, which is closer to OrbitDeck's pitch than the aggressor-satellite scope. Worth citing separately and carefully.",
+  "follow_up_needed": "Check SAM.gov or SSC for any NITE-STAR task-order awards that mention operator consoles or mission-control training."
+}

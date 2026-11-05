@@ -154,6 +154,23 @@ function setSceneEnvironment(scene: THREE.Scene, envMap: THREE.Texture | null) {
 let warnedIblIdleFallback = false;
 
 /**
+ * Audit Med-3: throttled 404 warning for missing photo-Earth textures.
+ * The load error callback used to swallow every failure silently, so a
+ * missing 2K asset was invisible until the procedural fallback was noticed
+ * by eye. Warn once per URL per session so a mis-deployed texture is
+ * diagnosable without console spam on tier switches.
+ */
+const warnedPhotoTextureUrls = new Set<string>();
+function warnPhotoTextureMissing(url: string, kind: PhotoLayerKey): void {
+  if (warnedPhotoTextureUrls.has(url)) return;
+  warnedPhotoTextureUrls.add(url);
+  console.warn(
+    `[OrbitDeck] RealisticSpaceEnvironment: photo texture missing (${kind} layer) — ` +
+      `falling back to procedural Earth. URL: ${url}`,
+  );
+}
+
+/**
  * W59 — the globe's per-frame orientation as a plain quaternion 4-TUPLE, or
  * null when this frame cannot describe it.
  *
@@ -503,7 +520,7 @@ export default function RealisticSpaceEnvironment({
           setter(tex);
         },
         undefined,
-        () => { /* asset missing → keep the procedural fallback, by design */ }
+        () => warnPhotoTextureMissing(url, kind)
       );
     };
 

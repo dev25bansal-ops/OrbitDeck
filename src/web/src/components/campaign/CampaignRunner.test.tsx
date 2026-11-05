@@ -170,9 +170,12 @@ describe('W59 · the campaign runner renders the bundled campaign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close campaign runner' }));
     expect(onClose).toHaveBeenCalledTimes(1);
-    // The panel owns its visual overlay root only — the shared Modal host owns the dialog
-    // role (D-43). A second role="dialog" here would be two dialogs with the same name.
-    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    // The overlay root declares its own dialog semantics so standalone renders
+    // are a named dialog. In the registry path ModalSlot wraps the body in the
+    // shared <Modal> primitive which owns trap/restore — the two roles are
+    // nested (host outer, body inner) rather than the D-43 double-name bug
+    // (two SIBLING dialogs with the same name).
+    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     expect(container.querySelector('.fixed.inset-0.z-50')).not.toBeNull();
     void handlers;
   });

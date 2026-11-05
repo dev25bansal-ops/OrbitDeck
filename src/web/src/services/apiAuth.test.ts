@@ -91,10 +91,14 @@ describe('getApiToken — token-endpoint outage after a proactive refresh', () =
     expect(await getApiToken()).toBe('cached-token');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Each of these is inside the margin with budget left, so it re-mints; the
-    // refused refresh has nothing to fall back to yet and reports the failure.
+    // P1 residual (silent-failures audit): a refused refresh now returns the
+    // STILL-VALID cached token instead of null. The old null turned a benign
+    // token-endpoint outage into "not signed in" while the cached token was
+    // still good for minutes; the 401 path (clearApiToken) owns recovery. The
+    // budget accounting is unchanged — each refusal still counts one strike,
+    // and the cached token is served ONLY while still within its own validity.
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      expect(await getApiToken(), `refresh ${attempt + 1} reports the outage`).toBeNull();
+      expect(await getApiToken(), `refresh ${attempt + 1} returns the still-valid cached token`).toBe('cached-token');
     }
 
     // 1 initial mint + MAX_CONSECUTIVE_REFRESH_FAILURES (3) refreshes.

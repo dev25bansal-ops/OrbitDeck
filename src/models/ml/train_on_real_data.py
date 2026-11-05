@@ -707,6 +707,49 @@ def main():
         if not args.no_eval:
             info["evaluation"] = evaluate_subsystem(subsystem, bundle, info["threshold"], norms)
             ran_eval = True
+        else:
+            # K7-28 (2026-10-20): a retrain WITHOUT an evaluation pass must not
+            # DESTROY the published evaluation evidence it did not regenerate.
+            #
+            # THE DEFECT. `train_subsystem` returns a FRESH entry, and the entry
+            # was assigned wholesale (`metadata["subsystems"][subsystem] = info`),
+            # so any key the new entry lacks was simply GONE — including
+            # `evaluation`. The CI parity step runs exactly this shape
+            # (`.github/workflows/ci.yml`: `train_on_real_data.py --subsystem
+            # ADCS --no-eval`), so the ADCS entry came back with no
+            # `evaluation` block at all.
+            #
+            # WHY IT MATTERS. That block is not decoration — it is the published
+            # honesty record: the ADCS detector has event recall 0.647 but
+            # POINT-level precision 0.0249 (398 TP vs 15,579 FP), and the
+            # `mlMetadataHonesty` suite exists precisely so that the false-
+            # positive counterweight is never hidden. Dropping the block does
+            # not merely remove a number; it removes the evidence that the
+            # headline number needs a caveat.
+            #
+            # A retrain changes the MODEL, not the ground truth. The old
+            # evaluation described the previous model's behaviour against the
+            # labelled test split. Keeping it is honest (it is explicitly
+            # dated, and `computedAt` says which run produced it) — deleting it
+            # is the opposite.
+            #
+            # So: carry the previous evaluation forward, and say so in the log
+            # rather than letting the file silently carry stale-but-unmarked
+            # numbers.
+            prior = (existing or {}).get("subsystems", {}).get(subsystem, {})
+            prior_eval = prior.get("evaluation") if isinstance(prior, dict) else None
+            if prior_eval:
+                info["evaluation"] = prior_eval
+                info["evaluationCarriedOver"] = (
+                    f"evaluation block preserved from the previous run "
+                    f"(computedAt={prior_eval.get('computedAt')!r}); this run used --no-eval, "
+                    "so no fresh evaluation was computed against the retrained model"
+                )
+                print(
+                    f"  PRESERVED prior evaluation for {subsystem} "
+                    f"(computedAt={prior_eval.get('computedAt')!r}) — --no-eval did not "
+                    "recompute it against the retrained model"
+                )
 
     # K7-09: roll the per-entry stamps up to file level ONLY when this run actually
     # trained something. An --eval-only run (or a run where every subsystem was
@@ -728,6 +771,34 @@ def main():
                 metadata["metadata"]["labeledChannelsUnmappedToDetectors"] = unmapped
         except OSError:
             pass
+    else:
+        # K7-28 (2026-10-20): the UNMAPPED-CHANNELS honesty field must survive a
+        # run that did not evaluate.
+        #
+        # THE DEFECT (same class as the evaluation-block loss above). The field
+        # is written ONLY inside the `if ran_eval:` branch, and `metadata` is
+        # loaded from disk and re-written wholesale — so a `--no-eval` run
+        # (which is exactly what the CI parity step runs) produced a metadata
+        # file with NO `labeledChannelsUnmappedToDetectors` key at all.
+        #
+        # WHY IT MATTERS. This field is a HONESTY declaration: it names the
+        # labeled channels (B-1) that map to NO detector, so a reader knows
+        # they are not counted anywhere. Dropping it does not merely lose a
+        # list — it silently implies that every labeled channel IS mapped,
+        # which is the opposite of what the file is saying.
+        #
+        # The list is a property of the LABELLED CORPUS and the channel map,
+        # neither of which a retrain changes. Carrying it forward is correct;
+        # recomputing it needs the labels CSV, which may not be present on the
+        # machine running the pipeline (that is exactly the CI case).
+        prior_meta = (existing or {}).get("metadata", {}) if isinstance(existing, dict) else {}
+        prior_unmapped = prior_meta.get("labeledChannelsUnmappedToDetectors")
+        if isinstance(prior_unmapped, list):
+            metadata["metadata"]["labeledChannelsUnmappedToDetectors"] = prior_unmapped
+            print(
+                "  PRESERVED labeledChannelsUnmappedToDetectors "
+                f"({len(prior_unmapped)} channel(s)) — this run did not recompute it"
+            )
 
     with open(META_OUT, 'w') as f:
         json.dump(metadata, f, indent=2)

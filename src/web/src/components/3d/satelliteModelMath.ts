@@ -282,6 +282,129 @@ export function blinkIntensity(phase: number, peak: number, base: number): numbe
  * ------------------------------------------------------------------ */
 
 /**
+ * W84: shared three-object writers for the per-frame status logic both model
+ * paths run (attitude write, RW-2 thermal/status branch, wing power). They
+ * take plain THREE-shaped parameters (a mutable rotation triple, a material
+ * interface, a THREE.Color scratch) so satelliteModelMath stays import-free
+ * of three — the callers pass their real THREE objects structurally.
+ *
+ * DEGREE -> RADIAN, RADIANS-DELTA -> rotation ASSIGNMENT
+ */
+export interface Rotation {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface EmissiveMaterial {
+  color: { setHex(hex: number): void; copy(c: { r: number; g: number; b: number }): void };
+  emissive: { setHex(hex: number): void; copy(c: { r: number; g: number; b: number }): void };
+  emissiveIntensity: number;
+}
+
+export interface EmissiveScratch {
+  r: number;
+  g: number;
+  b: number;
+}
+
+/**
+ * Write the safe attitude rotation into `target` (x=pitch, y=yaw, z=roll).
+ * Returns the tuple written for chaining.
+ */
+export function applyAttitude(
+  target: Rotation,
+  attitude: { rollDeg: number; pitchDeg: number; yawDeg: number },
+): [number, number, number] {
+  const [pitchRad, yawRad, rollRad] = safeAttitudeRad(
+    attitude.rollDeg,
+    attitude.pitchDeg,
+    attitude.yawDeg,
+  );
+  target.x = pitchRad;
+  target.y = yawRad;
+  target.z = rollRad;
+  return [pitchRad, yawRad, rollRad];
+}
+
+/**
+ * RW-2 thermal/status branch shared by both model paths.
+ *
+ * `thermalScratch` receives the FLIR colour; the caller reuses ONE scratch
+ * across all thermal writes in the frame (K4-26). `phase` is advanced via
+ * `advancePulsePhase` and returned for the caller to store back into its
+ * ref — a bare nextPhase return keeps the helper allocation-free.
+ */
+export function applyRwThermal(
+  mat: EmissiveMaterial | null | undefined,
+  wheel: { status: string; temperatureC: number } | null | undefined,
+  isThermal: boolean,
+  scratch: EmissiveScratch,
+  phase: number,
+  deltaSeconds: number,
+  thermalFallbackC: number,
+  color: {
+    red: number;
+    redDeep: number;
+    amber: number;
+    amberDeep: number;
+    slate: number;
+    black: number;
+    half: number;
+  },
+  palette: {
+    pulseFreqHz: number;
+    pulseBase: number;
+    pulseAmp: number;
+    radianScale: number;
+  },
+  thermalInto: (target: EmissiveScratch, tempC: number) => EmissiveScratch,
+): { nextPhase: number } {
+  let nextPhase = phase;
+  if (!mat || !wheel) return { nextPhase };
+  if (isThermal) {
+    const tempC = isFiniteNumber(wheel.temperatureC) ? wheel.temperatureC : thermalFallbackC;
+    const c = thermalInto(scratch, tempC);
+    mat.color.copy(c);
+    mat.emissive.copy(c);
+    mat.emissiveIntensity = color.half;
+  } else if (wheel.status === 'critical') {
+    mat.color.setHex(color.red);
+    mat.emissive.setHex(color.redDeep);
+    nextPhase = advancePulsePhase(phase, deltaSeconds, palette.pulseFreqHz, palette.radianScale);
+    mat.emissiveIntensity = pulseIntensity(nextPhase, palette.pulseBase, palette.pulseAmp);
+  } else if (wheel.status === 'warning') {
+    mat.color.setHex(color.amber);
+    mat.emissive.setHex(color.amberDeep);
+    mat.emissiveIntensity = color.half;
+  } else {
+    mat.color.setHex(color.slate);
+    mat.emissive.setHex(color.black);
+    mat.emissiveIntensity = 0;
+  }
+  return { nextPhase };
+}
+
+/**
+ * Wing-power writer: `visual` is the plain { intensity, albedoHex,
+ * emissiveHex } record `computeWingPower` returns; this writes it onto
+ * every material in `mats`. Null/empty mat list is a no-op — the caller
+ * keeps the `!mats.length` guard explicit at the call site if it wants a
+ * distinct early-out.
+ */
+export function applyWingPower(
+  mats: ReadonlyArray<EmissiveMaterial & { color: { setHex(hex: number): void }; emissive: { setHex(hex: number): void } }>,
+  visual: { intensity: number; emissiveHex: number; albedoHex: number } | null | undefined,
+): void {
+  if (!mats.length || !visual) return;
+  for (const m of mats) {
+    m.emissiveIntensity = visual.intensity;
+    m.emissive.setHex(visual.emissiveHex);
+    m.color.setHex(visual.albedoHex);
+  }
+}
+
+/**
  * W59: the temperature of the first thermal node with the given id, or
  * `fallbackC`.
  *

@@ -39,8 +39,8 @@ const diagnosticsSince = (baseline: number): typeof loaderDiagnostics =>
   loaderDiagnostics.slice(baseline);
 
 describe('W39 scenario DSL runtime', () => {
-  it('compiles the 4 canonical scenarios from YAML with no diagnostics', () => {
-    // The module-load snapshot, not the live array: the four SHIPPED packs compiled
+  it('compiles the 10 canonical scenarios from YAML with no diagnostics', () => {
+    // The module-load snapshot, not the live array: the ten SHIPPED packs compiled
     // cleanly, regardless of what any sibling test deliberately broke.
     expect(SHIPPED_LIBRARY_DIAGNOSTICS).toEqual([]);
     // RED-ON-REVERT PROBE: with a shipped pack broken this reads a non-empty array.
@@ -50,6 +50,12 @@ describe('W39 scenario DSL runtime', () => {
       'SCN-EPS-02',
       'SCN-ADCS-03',
       'SCN-PROP-04',
+      'SCN-EPS-05',
+      'SCN-ADCS-06',
+      'SCN-PROP-07',
+      'SCN-ADCS-08',
+      'SCN-EPS-09',
+      'SCN-ADCS-10',
     ]);
   });
 

@@ -75,6 +75,10 @@ export function baselineQualifier(basis: AARRecord['seniorBaselineComparison']['
 // still invented evidence; the honest form is the lines below, each of which quotes a
 // record field.
 export function buildEvaluatorObservations(record: AARRecord): string[] {
+  const mistakes = Array.isArray(record.mistakes) ? record.mistakes : [];
+  const reaction = Number.isFinite(record.reactionTimeSeconds)
+    ? `${record.reactionTimeSeconds}s`
+    : '—';
   // (a) Identify line — scenario subsystem comes from the SCN-<SUBSYS>-NN id token;
   //     title + final status are real record fields.
   const subsystem = /^SCN-([A-Z]+)/.exec(record.scenarioId)?.[1];
@@ -83,11 +87,11 @@ export function buildEvaluatorObservations(record: AARRecord): string[] {
       ? `Anomaly contained to the ${subsystem} subsystem — scenario "${record.scenarioTitle}" ended in status ${record.status}.`
       : `Scenario "${record.scenarioTitle}" ended in status ${record.status}.`,
     // (b) Data line — actual checklist progress and reaction time from the record.
-    `Checklist execution: ${record.stepsCompleted}/${record.totalSteps} steps completed with a ${record.reactionTimeSeconds}s reaction time.`,
+    `Checklist execution: ${record.stepsCompleted}/${record.totalSteps} steps completed with a ${reaction} reaction time.`,
     // (c) Command discipline — mistakes[] is populated by the sim from real rejected
     //     telecommand counts; show it verbatim, or state zero rejections honestly.
-    record.mistakes.length > 0
-      ? `Command validation: ${record.mistakes.join(' · ')}.`
+    mistakes.length > 0
+      ? `Command validation: ${mistakes.join(' · ')}.`
       : 'Command validation: no telecommands were rejected during the procedure.',
   ];
 

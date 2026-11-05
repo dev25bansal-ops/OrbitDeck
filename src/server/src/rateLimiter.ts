@@ -22,6 +22,15 @@
  * The semantics intentionally mirror the three prior per-socket maps in
  * server.ts (join / inject / telecommand) — only the storage and pruning
  * are unified. Per-connection rate-limit semantics are preserved.
+
+ * ── Complementary files (ISS-07 audit note, 2026-11-04) ─────────────────────
+ * This file is the ENGINE (the sliding-window primitive + metrics counters).
+ * rateLimiting.ts is the REGISTRY + MIDDLEWARE layer (express-rate-limit
+ * global/auth buckets, per-route/per-socket limiter instances, and the prune
+ * sweep list). That split is intentional, not duplication: the engine is
+ * dependency-free and testable in isolation, the registry owns the policy
+ * (caps, windows, prune membership). Both must stay; the SEC-08 test pins the
+ * sweep count so a new limiter cannot silently miss pruning.
  */
 
 /**

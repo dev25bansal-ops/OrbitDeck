@@ -1,0 +1,33 @@
+{
+  "item_name": "Foundation-model licence sweep (completes outline item 12)",
+  "category": "dataset",
+  "why_it_matters": "Outline item 12 asked for the licence status of five candidate time-series foundation models and flagged 'any CC-BY-NC or otherwise commercially-restricted weight set'. Batch 2 closed Moirai. This file closes the remaining four. The result is materially better than the repo expected: three of the five are fully commercially usable, and the one that changed this year (TimesFM) changed in the wrong direction.",
+  "repo_anchor": "outline.yaml item 'Foundation-model weight licence risk'",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "Chronos (amazon/chronos-bolt-small, 47.7M params): 'This project is licensed under the Apache-2.0 License.' Card adds: 'Chronos-Bolt models are now available on Amazon SageMaker JumpStart… to learn how to deploy Chronos endpoints for production use'. MOMENT (AutonLab/MOMENT-1-large, 0.3B params): 'License: MIT License'. Lag-Llama (time-series-foundation-models/Lag-Llama, 2.45M params): LICENSE file is the full Apache License 2.0 text. TimesFM (github.com/google-research/timesfm README): 'The TimesFM source code in this repository is licensed under Apache-2.0, and model weights up to version 2.5 remain Apache-2.0. However, TimesFM 3.0 pretrained weights are distributed under the separate timesfm-non-commercial-license-v1.0 license and are restricted to non-commercial, non-production use. Commercial or production use of downloaded / self-hosted weights is not permitted.' 'Commercial & Production Use: Commercial and production use of TimesFM 3.0 is fully permitted through authorized Google Cloud services, including BigQuery ML.' Moirai 2.0 (Salesforce/moirai-2.0-R-small, 11.4M params): 'This release is for research purposes only. The proprietary version of this model is used by Salesforce for business purposes.'",
+  "current_figure": {
+    "chronos": "Apache-2.0 — fully commercially usable; SageMaker JumpStart production path exists",
+    "moment": "MIT — fully commercially usable",
+    "lag_llama": "Apache-2.0 (LICENSE file verified) — fully commercially usable",
+    "timesfm_2_5_and_earlier": "Apache-2.0 — fully commercially usable",
+    "timesfm_3_0": "timesfm-non-commercial-license-v1.0 — non-commercial/non-production for self-hosted; commercial only via Google Cloud services (BigQuery ML, Vertex AI Model Garden, Google Sheets)",
+    "moirai_1_1": "Research-use-only, no licence grant (closed batch 2)",
+    "moirai_2_0": "Research-use-only, restriction persists (closed this batch)"
+  },
+  "prior_repo_figure": "Repo flagged only Moirai as a commercial-use blocker and characterised it as CC-BY-NC. Chronos, TimesFM, MOMENT and Lag-Llama had no recorded verdict.",
+  "delta": "Three models are clearer than expected — Chronos (Apache-2.0, production path via SageMaker), MOMENT (MIT), and Lag-Llama (Apache-2.0) are all safe for a commercial product. TimesFM is the new blocker: version 3.0 (the current release) carries a custom non-commercial licence for self-hosted weights, with commercial use gated behind Google Cloud services. Anyone reaching for 'the latest TimesFM' in a Phase-2 ML feature would introduce a licence violation. Moirai 2.0 confirms the 1.1 restriction rather than lifting it.",
+  "diligence_safe_rewrite": "For synthetic fault-telemetry generation and fine-tuning, OrbitDeck's Phase-2 ML path evaluates Chronos (Apache-2.0, with a SageMaker production deployment path), MOMENT (MIT), and Lag-Llama (Apache-2.0) — all three carry permissive commercial licences verified 2026-10-16. TimesFM weights through version 2.5 are Apache-2.0, but the current TimesFM 3.0 weights are non-commercial for self-hosted use (commercial use requires Google Cloud services), and Moirai (all versions) is research-use-only with no commercial grant. These two are excluded from the commercial path.",
+  "still_unsubstantiated": [
+    "Whether OrbitDeck's in-house anomaly-detection architecture would actually benefit from any of these models versus the existing IsolationForest approach — licence clearance is not the same as technical fit"
+  ],
+  "source_url": "https://huggingface.co/amazon/chronos-bolt-small",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "MOMENT: huggingface.co/AutonLab/MOMENT-1-large (fetched 2026-10-16). Lag-Llama: github.com/time-series-foundation-models/lag-llama LICENSE file (fetched 2026-10-16). TimesFM: github.com/google-research/timesfm README (fetched 2026-10-16). Moirai 2.0: huggingface.co/Salesforce/moirai-2.0-R-small (fetched 2026-10-16).",
+  "source_type": "model_card_and_repo",
+  "commercial_use_blocker": "TimesFM 3.0 self-hosted weights (non-commercial licence); Moirai all versions (research-only). Chronos, MOMENT, Lag-Llama are clear.",
+  "submission_impact": "Low directly. The value is a clean, current licence table for the Phase-2 ML roadmap — the repo previously had one flagged blocker and four unexamined options, two of which turn out to be clean and one of which (TimesFM 3.0) is a new blocker.",
+  "urgency": "medium",
+  "notes": "Practical ordering for Phase 2: Chronos is the strongest candidate — Apache-2.0, and the SageMaker JumpStart path exists precisely for production deployment. MOMENT is the lightest integration (MIT, pip package). Lag-Llama is Apache-2.0 but the smallest (2.45M params) and forecasting-only. All three beat 'train IsolationForest in-house' only if the accuracy gain justifies the dependency — which is an empirical question, not a licence question.",
+  "follow_up_needed": "None on licensing. A technical bake-off against the in-house IsolationForest baseline is the natural next step, and would also close the 'baseline timing artifacts' open item."
+}

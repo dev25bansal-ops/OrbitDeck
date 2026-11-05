@@ -1,0 +1,151 @@
+{
+  "id": "F10",
+  "title": "Plan catalogue: tiers, limits, seat counts, retention windows, what is free under MIT, and what an account adds",
+  "facts": [
+    {
+      "statement": "There are exactly five plan ids, in this order: community, university, starter, pro, enterprise. The tuple is iterated at runtime by the pricing page and closed at compile time against the catalogue by COMMERCIAL_PLAN_IDS_AGREE.",
+      "evidence": "src/shared/commercial.ts:86",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Community: priceBasis free, priceInrYear 0, priceUsdYear 0, selfServe true, features are the three baseline features only. Limits: maxRooms 8, maxTraineesPerRoom 16, maxNamedSeats 2, orgAarVisibilityDays 30.",
+      "evidence": "src/shared/commercial.ts:366-383",
+      "confidence": "verified"
+    },
+    {
+      "statement": "University: priceBasis annual, priceInrYear 200000 (Rs 2,00,000), priceUsdYear Math.round(200000/83) = 2410, priceIsIndicative false, selfServe true, features are baseline plus apiAccess and auditExport. Limits: maxRooms 25, maxTraineesPerRoom 16, maxNamedSeats 25, orgAarVisibilityDays 365.",
+      "evidence": "src/shared/commercial.ts:385-407",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Starter: priceBasis annual, priceInrYear 600000 (Rs 6,00,000), priceUsdYear Math.round(600000/83) = 7229, selfServe true, features baseline plus apiAccess and auditExport. Limits: maxRooms 50, maxTraineesPerRoom 16, maxNamedSeats 100, orgAarVisibilityDays 1095.",
+      "evidence": "src/shared/commercial.ts:409-431",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Pro: priceBasis annual, priceInrYear 1800000 (Rs 18,00,000), priceUsdYear Math.round(1800000/83) = 21687, selfServe true, features baseline plus apiAccess and auditExport. Limits: maxRooms 100, maxTraineesPerRoom 16, maxNamedSeats null (contract term, clamped server-side to 500), orgAarVisibilityDays 2555.",
+      "evidence": "src/shared/commercial.ts:433-455",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Enterprise: priceBasis contact, priceInrYear 1000000 (rendered as a from-price), priceUsdYear 12048, priceIsIndicative true, indicativeRangeInrYear {min: 1000000, max: 2000000}, selfServe false. Limits: maxRooms 500, maxTraineesPerRoom 16, maxNamedSeats null (clamped to 500), orgAarVisibilityDays null. Features add sso and onPremise, which are contract terms not request-time checks.",
+      "evidence": "src/shared/commercial.ts:457-484",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The Enterprise band is LABELLED 'Rs 1-2 cr' in both the catalogue comment and docs/pricing.md, but the integer fields that the pricing surface actually renders are 1,000,000 to 2,000,000 rupees, i.e. Rs 10 lakh to Rs 20 lakh. One crore is 10,000,000, so the 'cr' label is inconsistent with the integers by a factor of ten. Quote the integers; do not repeat 'Rs 1-2 cr' as if the code carried it.",
+      "evidence": "src/shared/commercial.ts:464-467",
+      "confidence": "verified"
+    },
+    {
+      "statement": "USD prices are not independent figures: every one is computed in the catalogue as Math.round(priceInrYear / USD_PLANNING_RATE_INR), and USD_PLANNING_RATE_INR is 83, documented as a company planning constant rather than a market claim. docs/pricing.md's USD column ($2,410 / $7,229 / $21,687 / $12,048) matches that arithmetic.",
+      "evidence": "src/shared/commercial.ts:337",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The only price bases are 'free', 'annual' and 'contact'. There is deliberately no per-seat price basis: the billing unit is the organisation and the named seat is a metered entitlement inside it. A per-seat price line does not exist anywhere in the catalogue.",
+      "evidence": "src/shared/commercial.ts:271",
+      "confidence": "verified"
+    },
+    {
+      "statement": "No other prices exist. The only priced objects in these files are the five plans and the training SKU; Enterprise has no published list price, only a quote-only from-price and an indicative band.",
+      "evidence": "src/shared/commercial.ts:365-485",
+      "confidence": "verified"
+    },
+    {
+      "statement": "TRAINING_SKU is a services line, not a plan: skuId 'training-fdir-day', unit 'day', priceInr 539500, priceUsd 6500, onsiteTravelSurchargeUsd 3500, and available: false (it is not purchasable until a delivery team exists). It carries no software entitlement and no plan limits.",
+      "evidence": "src/shared/commercial.ts:521-539",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The repository is MIT-licensed (MIT License, OrbitDeck Aerospace Technologies), and the catalogue states plainly that the licence already grants software rights and that the company is not selling software rights.",
+      "evidence": "LICENSE:1-3",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Three capabilities are BASELINE on every tier including the trial and are not paywalled: scenarioAuthoring (POST /api/scenarios/packs), aarCertificateExport (POST /api/aar), federatedMl (POST /api/ml/federated/*). The catalogue's reason is explicit: a free tier that cannot run a drill is a demo, not a free tier.",
+      "evidence": "src/shared/commercial.ts:104-108",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A trial seat (no account) is not a plan tier; it keeps the platform defaults verbatim: maxRooms 8, maxTraineesPerRoom 16, maxNamedSeats null, orgAarVisibilityDays null. Its resolved feature list is the community plan's list, i.e. baseline only, so a trial seat does not get apiAccess or auditExport.",
+      "evidence": "src/server/src/commercial/entitlements.ts:301-322",
+      "confidence": "verified"
+    },
+    {
+      "statement": "What an account adds, per the contract: (1) a durable named identity, because an anonymous mint issues op-<randomUUID> per request and AAR records are scoped to ownerOperatorId, so trial history does not survive a reload; (2) an organisation with a shared roster, shared room history and one invoice; (3) retained institutional records and a verifiable certificate chain.",
+      "evidence": "src/shared/commercial.ts:57-72",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Mechanically, creating an account today: POST /api/commercial/account calls store.createAccount, which assigns DEFAULT_PLAN_ID 'community' unless a plan is explicitly passed (the route never passes one), and provisions the first named seat with role 'trainee'. The seat gets a stable operatorId of the form seat-<uuid> and a scrypt-hashed password; the returned token carries the accountId pointer only, never the plan.",
+      "evidence": "src/server/src/routes/commercial.ts:325-370",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Seat counts ARE enforced, at provisioning time only: provisionSeat calls checkSeatLimit against the account's current plan and throws PLAN_LIMIT_SEATS (HTTP 403) when the roster is full. A plan downgrade does not evict seats already provisioned; it stops new ones. A null limit is clamped to HARD_MAX_SEATS_PER_ACCOUNT = 500.",
+      "evidence": "src/server/src/commercial/accounts.ts:693-700",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Feature gating is enforced on exactly two endpoints: GET /api/commercial/usage requires apiAccess, and GET /api/commercial/audit requires auditExport. Both run checkAccountActive first (so a suspended account reports PLAN_INACTIVE rather than a misleading feature refusal) and then checkFeature.",
+      "evidence": "src/server/src/routes/commercial.ts:416-460",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The plan-level maxRooms ceilings (25/50/100/500) and maxTraineesPerRoom are NOT enforced by any production code path. checkRoomLimit and checkTraineeLimit exist in the resolver but their only callers are unit tests. Room creation enforces only the platform cap MAX_ROOMS_PER_OPERATOR = 8, and room admission enforces only MAX_TRAINEES = 16. In the running product a University account therefore gets the same 8 live rooms per operator and 16 trainees per room as a trial seat.",
+      "evidence": "src/server/src/server.ts:1073",
+      "confidence": "verified"
+    },
+    {
+      "statement": "orgAarVisibilityDays is a visibility window on a pooled organisation view, not a retention or durability guarantee, and it is not enforced anywhere: no server code filters AAR reads by it. No pooled org-wide AAR view exists at all: GET /api/aar returns only records where record.ownerOperatorId === claims.operatorId. So 'shared room history' and 'org-wide after-action view' are catalogue intent, not shipped behaviour.",
+      "evidence": "src/server/src/server.ts:3247",
+      "confidence": "verified"
+    },
+    {
+      "statement": "No retention duration is promised anywhere. The underlying AAR store is globally bounded at AAR_RETAINED_RECORDS = 10_000 records and a 32 MiB byte budget, oldest dropped first, applied platform-wide to every customer.",
+      "evidence": "src/server/src/persistence.ts:144",
+      "confidence": "verified"
+    },
+    {
+      "statement": "A paid plan is reached only through the billing webhook: store.applyAccountChange has exactly one caller, applyBillingEvent in billing.ts, reached from POST /api/commercial/billing/webhook (HMAC-verified, and refusing with 503 when BILLING_WEBHOOK_SECRET is unset). Event types are invoice.paid, subscription.plan_changed, subscription.suspended and subscription.cancelled. There is no self-service upgrade endpoint and no route that accepts a plan id from a customer.",
+      "evidence": "src/server/src/commercial/billing.ts:467",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The commercial routes are actually mounted in the gateway: registerCommercialRoutes is called with the account store, billing sink, token verifier and signMissionToken, exposing GET /api/commercial/plans (public), GET /api/commercial/entitlements, POST /api/commercial/account, POST /api/commercial/session, GET /api/commercial/usage, GET /api/commercial/audit and POST /api/commercial/billing/webhook.",
+      "evidence": "src/server/src/server.ts:4218-4241",
+      "confidence": "verified"
+    },
+    {
+      "statement": "docs/pricing.md section 8.4 is stale and the code now contradicts it. It claims there is no src/server/src/commercial/ directory, zero occurrences of /api/commercial in server.ts, and no importer of src/shared/commercial.ts, verified 2026-10-20. All three are false: the directory contains accounts.ts, billing.ts and entitlements.ts, the routes are registered at server.ts:4218, and routes/commercial.ts imports the shared catalogue. The code wins; a writer citing 8.4 would describe a product that no longer exists.",
+      "evidence": "docs/pricing.md:422-445",
+      "confidence": "verified"
+    },
+    {
+      "statement": "docs/pricing.md's conclusion that a trainee cannot carry a stable name is now only true of POST /api/auth/token (which still mints op-<randomUUID>). Through the commercial path a trainee CAN have a durable named seat: POST /api/commercial/account provisions its first seat with role 'trainee', and provisionSeat defaults to 'trainee'.",
+      "evidence": "src/server/src/routes/commercial.ts:344",
+      "confidence": "verified"
+    },
+    {
+      "statement": "Several docs/pricing.md line citations have drifted from the code even where the constants are unchanged: it cites MAX_ROOMS_PER_OPERATOR at server.ts:1061 (actual 1073), the op-<randomUUID> mint at server.ts:2699 (actual 2711), and the AAR owner scope at :3205 (actual 3247). MAX_TRAINEES = 16 at roomAdmission.ts:51, AAR_RETAINED_RECORDS = 10_000 at persistence.ts:144 and JWT_TOKEN_EXPIRY_SECONDS = 5400 at auth.ts:141 are all still correct.",
+      "evidence": "docs/pricing.md:300-345",
+      "confidence": "verified"
+    },
+    {
+      "statement": "The pricing surface renders the catalogue programmatically rather than holding a second copy: the web modal initialises from PLANS and derives price wording, the seat allowance and the visibility window from the plan fields, and GET /api/commercial/plans serves PLANS, TRAINING_SKU and usdPlanningRateInr. The server also asserts HARD_MAX_TRAINEES_PER_ROOM === MAX_TRAINEES at import time, so a drift between the two copies is a load failure rather than a silent policy hole.",
+      "evidence": "src/web/src/components/commercial/PricingModal.tsx:296",
+      "confidence": "verified"
+    }
+  ],
+  "guidance": "An adoption author may safely state: the catalogue has five tiers (Community free; University Rs 2,00,000/yr; Starter Rs 6,00,000/yr; Pro Rs 18,00,000/yr; Enterprise quote-only from Rs 10,00,000 with an indicative band of 1,000,000-2,000,000 rupees), that named-seat limits are 2 / 25 / 100 / contract-term(500) and org-wide visibility windows are 30 / 365 / 1095 / 2555 days, that the whole repository is MIT-licensed, and that scenario authoring, AAR certificate export and federated ML are baseline on every tier and never paywalled. An account adds a durable named identity, an organisation/roster and one invoice. But the author must NOT claim that plan room ceilings, plan trainee limits or the org-wide visibility window are enforced today - only named-seat provisioning and the two feature gates (usage/audit) are wired - and must not describe a pooled organisation-wide AAR view or any retention duration, because neither exists and the store is globally capped at 10,000 records / 32 MiB. Treat Enterprise's 'Rs 1-2 cr' wording as a labelling error: the code's integers are Rs 10-20 lakh. docs/pricing.md section 8.4 is stale and should not be cited for 'not implemented'; cite the code instead.",
+  "gaps": [
+    "No published list price exists for Enterprise beyond the quote-only from-price and the indicative band; any specific Enterprise contract figure is absent from both files.",
+    "orgAarVisibilityDays (30/365/1095/2555) is defined and rendered but not enforced by any server code, and no org-wide pooled AAR endpoint exists, so no retention or pooled-visibility behaviour can be demonstrated.",
+    "Plan-level maxRooms ceilings and maxTraineesPerRoom have no production enforcement path (only unit tests call checkRoomLimit/checkTraineeLimit); effective limits today are the platform caps of 8 rooms per operator and 16 trainees per room.",
+    "No retention duration is promised anywhere; the only durable bound is the platform-wide AAR_RETAINED_RECORDS = 10_000 / 32 MiB store, oldest dropped first.",
+    "No self-service upgrade, downgrade or cancellation endpoint exists; plan changes require an HMAC-signed billing webhook with BILLING_WEBHOOK_SECRET configured.",
+    "docs/pricing.md section 8.4 states the commercial layer is absent from the repository, which the code contradicts; the document also cites drifted server.ts line numbers for MAX_ROOMS_PER_OPERATOR, the anonymous mint and the AAR owner scope.",
+    "The Enterprise indicative band is labelled 'Rs 1-2 cr' in both files while its integer fields are 1,000,000-2,000,000 rupees (Rs 10-20 lakh); the correct display figure is unresolved in the source."
+  ]
+}

@@ -1,4 +1,16 @@
-import React, { useState } from 'react';
+/**
+ * Shared dialog-semantics rollout (bare-overlay audit).
+ *
+ * This modal is rendered by ModalSlot (registry path), which already wraps
+ * it in the shared <Modal> primitive that owns role/aria-modal, focus trap,
+ * Escape (ModalLayer) and scroll-lock for the stack. But a standalone render
+ * (tests, deep links) had ZERO dialog semantics — a screen reader saw a
+ * generic fixed overlay. The overlay root therefore declares its own
+ * role="dialog" + aria-modal="true" + aria-labelledby now, riding the host
+ * primitive's trap/scroll-lock in production. Wrapping in <Modal> yields
+ * nested dialogs (host outer, body inner), not two siblings with one name.
+ */
+import React, { useId, useState } from 'react';
 import {
   BookOpen, ShieldAlert, Users, Database,
   TrendingUp, Award, X
@@ -7,11 +19,18 @@ import {
 // W68: the imports now come from a build-time SNAPSHOT (src/data/vault-snapshot/, refreshed by
 // scripts/copy-vault-docs.mjs on prebuild) instead of 5-level `../` escapes into ../../OrbitDeckVault —
 // the web package now builds standalone (CI checkouts, Docker) without the vault as a sibling.
-import claimsRaw from '../../data/vault-snapshot/Corrected Claims v2.md?raw';
-import slingshotRaw from '../../data/vault-snapshot/Slingshot Watch.md?raw';
-import indiaRaw from '../../data/vault-snapshot/Constellation Fleet Specifications.md?raw';
-import datasetsRaw from '../../data/vault-snapshot/Data Assets.md?raw';
-import evidenceRaw from '../../data/vault-snapshot/Evidence Base.md?raw';
+// Each document loads lazily on selection (`loadVaultDoc`) rather than bundling all five
+// markdown bodies into this modal's chunk upfront — the modal shell stays small and the
+// raw text is fetched only for the doc the operator opens.
+type VaultDocIdInternal = 'claims' | 'slingshot' | 'india' | 'datasets' | 'evidence';
+const vaultDocLoaders: Record<VaultDocIdInternal, () => Promise<{ default: string }>> = {
+  claims: () => import('../../data/vault-snapshot/Corrected Claims v2.md?raw'),
+  slingshot: () => import('../../data/vault-snapshot/Slingshot Watch.md?raw'),
+  india: () => import('../../data/vault-snapshot/Constellation Fleet Specifications.md?raw'),
+  datasets: () => import('../../data/vault-snapshot/Data Assets.md?raw'),
+  evidence: () => import('../../data/vault-snapshot/Evidence Base.md?raw'),
+};
+const loadVaultDoc = async (id: VaultDocIdInternal): Promise<string> => (await vaultDocLoaders[id]()).default;
 
 interface VaultViewerModalProps {
   onClose: () => void;
@@ -44,9 +63,28 @@ type VaultDocId = typeof VAULT_DOCS[number]['id'];
 
 export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) => {
   const [activeDoc, setActiveDoc] = useState<VaultDocId>('claims');
+  const [rawDocs, setRawDocs] = useState<Partial<Record<VaultDocId, string>>>({});
+  const headingId = useId();
+
+  // Load the initially-selected document's raw source on mount; other docs load
+  // on selection via selectDoc. Never renders a stale doc's source under a new id.
+  React.useEffect(() => {
+    let cancelled = false;
+    if (rawDocs[activeDoc] === undefined) {
+      void loadVaultDoc(activeDoc as VaultDocIdInternal)
+        .then((text) => { if (!cancelled) setRawDocs((prev) => (prev[activeDoc] === undefined ? { ...prev, [activeDoc]: text } : prev)); })
+        .catch(() => undefined);
+    }
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDoc]);
+
+  const selectDoc = (id: VaultDocId) => {
+    setActiveDoc(id);
+  };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white border border-slate-300 rounded-2xl max-w-4xl w-full h-[86vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -55,7 +93,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
+              <h2 id={headingId} className="text-sm font-bold text-slate-900 flex items-center space-x-2">
                 <span>ORBITDECK KNOWLEDGE VAULT</span>
                 <span className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">Build-Time Snapshot</span>
               </h2>
@@ -87,7 +125,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
               return (
                 <button
                   key={doc.id}
-                  onClick={() => setActiveDoc(doc.id)}
+                  onClick={() => selectDoc(doc.id)}
                   // W59 (A11Y-5): the five sidebar entries were visually distinguished only by a
                   // background colour, so assistive tech saw five identical controls with no
                   // indication which document was open. `aria-current` states it, and it is what lets
@@ -138,7 +176,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                       <span className="text-[10px] bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-md border border-emerald-300">Verified & Sourced</span>
                     </div>
                     <p className="text-slate-700">
-                      In the largest published NASA review, operations error accounted for <strong>38% of 1,580 Incident Surprise Anomaly (ISA) reports</strong> across JPL Voyager/Magellan missions (Bruno, Welz, Sherif & Barnes, SOAR 1992 proceedings, published Feb 1993; NASA NTRS 19940007062).
+                      In the largest published NASA review, operations error accounted for <strong>38% of 1,580 Incident Surprise Anomaly (ISA) reports</strong> across JPL Voyager/Magellan missions (Bruno, Welz, Barnes &amp; Sherif, SOAR 1992 proceedings, published Feb 1993; NASA NTRS 19940007062).
                     </p>
                   </div>
 
@@ -201,8 +239,8 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                     { name: 'GalaxEye Space', status: 'Mission Drishti-01 launched May 3 2026 (OptoSAR hybrid imaging, heaviest private sat); Lost Contact 2026-07-07, recovery unlikely — replacements being built.', priority: 'Anchor Target #2' },
                     { name: 'Digantara', status: 'SCOT flying since Jan 2025 (commercial space-based SSA). Lower telemetry friction.', priority: 'Anchor Target #3' },
                     { name: 'Dhruva Space', status: 'Full-stack platform: P-DoT, P-30 (TRL9), and ground station network in Hyderabad.', priority: 'Customer Target' },
-                  ].map((cust, idx) => (
-                    <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between shadow-sm">
+                  ].map((cust) => (
+                    <div key={cust.name} className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between shadow-sm">
                       <div>
                         <span className="font-bold text-slate-900">{cust.name}</span>
                         <p className="text-[11px] text-slate-500 mt-0.5">{cust.status}</p>
@@ -227,7 +265,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 shadow-sm">
                     <span className="font-bold text-emerald-800 block mb-1">ESA OPSSAT-AD Benchmark</span>
                     <p className="text-slate-700 text-[11px]">
-                      Zenodo DOI 10.5281/zenodo.15108715 (CC-BY-4.0, 11,131 downloads per the 2026-08-26 record fetch). Real on-orbit telemetry with verified anomaly annotations from ESA OPS-SAT CubeSat.
+                      Zenodo DOI 10.5281/zenodo.12588358 (concept DOI; CC-BY-4.0, 12,314 downloads per the 2026-10-16 record fetch). Real on-orbit telemetry with verified anomaly annotations from ESA OPS-SAT CubeSat.
                     </p>
                   </div>
 
@@ -269,7 +307,7 @@ export const VaultViewerModal: React.FC<VaultViewerModalProps> = ({ onClose }) =
                 Source Markdown (build-time snapshot — {activeDoc} • M-11 ?raw import, refreshed at prebuild)
               </summary>
               <pre className="p-3 bg-slate-900 text-emerald-300 font-mono text-[10px] overflow-auto max-h-64 whitespace-pre-wrap break-words">
-                {activeDoc === 'claims' ? claimsRaw : activeDoc === 'slingshot' ? slingshotRaw : activeDoc === 'india' ? indiaRaw : activeDoc === 'datasets' ? datasetsRaw : evidenceRaw}
+                {rawDocs[activeDoc] ?? `Loading ${activeDoc} source…`}
               </pre>
             </details>
           </div>

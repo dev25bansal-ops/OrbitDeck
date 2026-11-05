@@ -1,0 +1,150 @@
+# W39: canonical runtime scenario source (compiled by src/web/src/scenarios/loader.ts).
+# Pack 09 of the ten-pack FDIR library.
+# EPS / battery cell #2 thermal runaway — the SIBLING of pack 05, teaching the
+# OPPOSITE order.
+# Doctrine: ISOLATE FIRST — open the SSR on the hot cell BEFORE touching the bus.
+scenario_id: SCN-EPS-09
+code: EPS-CELL-009
+title: "Battery Cell #2 Thermal Excursion: Isolate the Cell First, Then Shed"
+subsystem: eps
+difficulty: Elevated
+summary: >-
+  This pack is the deliberate OPPOSITE-ORDER sibling of SCN-EPS-05 (EPS-SHED-005).
+  Pack 05 teaches SHED-FIRST: reduce the bus demand before opening the cell's solid-
+  state relay, because a hot cell's parasitic drain scales with how much is still
+  paralleled onto the string. This pack teaches ISOLATE-FIRST: when the cell has
+  crossed the emergency conjunction — hot AND collapsing in voltage — the first move
+  is to open SSR-BAT-02 and take the cell off the string, because shedding bus loads
+  does not stop a cell that is heating ITSELF, and a cell that is still paralleled
+  keeps dragging the whole string down with it. Only once the heat source is off the
+  string do you shed the remaining non-essential loads to protect the healthy cells.
+  The two packs are a pair: read 05 and 09 together and the ordering question — shed
+  first or isolate first? — has a defensible answer on both sides of the severity
+  line, decided by whether the cell has crossed the emergency conjunction yet. This
+  pack runs the cell at the NOMINAL intensity 1.0 (pack 05 runs it 30% hotter at
+  1.3), so the warning annunciator arrives at T+22 and the emergency conjunction at
+  T+36 — the cell is over the line, which is exactly why the isolation goes first.
+historical_analog: >-
+  ISS and NEOWISE Li-ion cell internal-short incidents and GSFC Li-polymer cell
+  venting reports: the historical sequence is always the same — the failing cell is
+  taken off the string first, and the housekeeping loads are dropped after, so the
+  healthy cells never carry the faulted one's parasitic draw.
+trigger_time_s: 5
+inject:
+  target_component: "battery.cells[2]"
+  fault_type: BATTERY_CELL2_THERMAL_RUNAWAY
+  onset_time_s: 5.0
+  intensity: 1.0
+  # K2-04 closing: the battery arm now READS these four keys (physicsEngine.ts
+  # BATTERY arm). Defaults reproduce the historical ramp exactly, so declaring
+  # them explicitly documents what this pack is tuned to instead of leaving the
+  # knobs invisible.
+  parameters:
+    exothermic_heating_rate_c_per_sec: 0.8   # 0.8 °C/s at intensity 1.0
+    voltage_decay_rate_v_per_sec: 0.03       # 30 mV/s at intensity 1.0
+    terminal_temperature_c: 88.0             # ceiling the cell cooks toward
+    internal_short_resistance_ohm: 200       # 200 Ω == the historical 0.05 A/s short ramp
+recommended_telemetry_lookups: [BAT_TEMPERATURE, BAT_CELL_VOLTAGE, BUS_VOLTAGE]
+telemetry_signatures:
+  - parameter: EPS_BAT_CELL2_TEMP_C
+    nominal_envelope: [15.0, 25.0]
+    warning_threshold: 35.0
+    critical_threshold: 45.0
+    apid: 0x202
+  - parameter: EPS_BAT_CELL2_VOLTAGE_V
+    nominal_envelope: [3.8, 4.15]
+    critical_threshold: 3.20
+    apid: 0x202
+  - parameter: EPS_BUS_VOLTAGE_V
+    nominal_envelope: [27.5, 28.5]
+    critical_threshold: 24.5
+    apid: 0x201
+steps:
+  - id: step_detect_eps_cell
+    phase: detect
+    label: "1. Acknowledge the BAT Cell #2 Over-Temperature Warning"
+    description: >-
+      Acknowledge the EPS annunciator and read the Cell #2 temperature and voltage
+      strip. At the authored nominal intensity the cell passes the 35 °C warning band
+      at about T+22 and reaches the 45 °C / 3.2 V emergency conjunction at about
+      T+36. The conjunction — not the temperature alone — is what makes this the
+      isolate-first case.
+    action_required: "Acknowledge the BAT-CELL-2 over-temperature annunciator on the EPS panel."
+    consequences_if_skipped: "The cell keeps heating and pulling parasitic current for as long as it stays paralleled on the string."
+    time_limit_s: 30
+  - id: step_isolate_cell_first
+    phase: isolate
+    label: "2. Execute Command: Isolate Faulty Cell #2 via SSR Bypass"
+    description: >-
+      Open solid-state relay SSR-BAT-02 and take Cell #2 off the string NOW, before
+      shedding anything. Isolation is what actually stops the fault: the twin's
+      battery arm only runs while the cell is online, so the moment the cell goes
+      offline the exothermic ramp and the parasitic draw both stop, the cell's draw
+      collapses to 0 A, and the recovery tail quenches it toward 24.5 °C. Shedding
+      first would have left a heating cell still paralleled onto the string.
+    command_snippet: "EPS_ISOLATE_BATTERY_CELL(cellId=2)"
+    action_required: "Send the battery cell isolation command sequence."
+    consequences_if_skipped: "A hot cell left paralleled drags the string voltage down and heats its neighbours toward a pack vent."
+    time_limit_s: 45
+  - id: step_shed_loads_after
+    phase: recover
+    label: "3. Shed Non-Essential Bus Loads (Now That the Cell Is Off the String)"
+    description: >-
+      With the heat source removed, reduce the remaining bus demand so the healthy
+      cells can carry the spacecraft through the transient. In the twin this latches
+      load shedding, cools the payload node to 12 °C and drops the demanded bus
+      current from the 105 W nominal to the 75 W shed level.
+    command_snippet: "EPS_SHED_NONESSENTIAL_LOADS"
+    action_required: "Uplink the non-essential load-shed command."
+    consequences_if_skipped: "The healthy cells keep sourcing the full payload demand with no margin left for the transient."
+    time_limit_s: 40
+  - id: step_verify_eps_cell
+    phase: verify
+    label: "4. Verify Cell #2 De-Energised and String Quiescent"
+    description: >-
+      Confirm Cell #2 reads 0 A and 'offline', the string current has settled onto
+      the shed demand, and the cell temperature is falling back toward the nominal
+      band.
+    action_required: "Confirm the EPS health indicators and the cell isolation status."
+    consequences_if_skipped: "An unverified string can re-fault on the next thermal cycle."
+    time_limit_s: 40
+success_criteria:
+  - "Battery Cell #2 isolated and current drops to 0A"
+  - "Recovery completed within 200 seconds (step budgets sum to 155 s + 45 s margin)"
+  # HONESTY NOTE — why this pack ships TWO criteria, and why the ORDERING lesson
+  # is not one of them.
+  #
+  # "Battery Cell #2 isolated and current drops to 0A" grades
+  # battery.cells[2].currentDrawAmps, the one battery field the OPERATOR can move:
+  # the fault arm writes the inflated draw (measured 3.040 A on an unrecovered run
+  # at the authored intensity 1.0) and the SSR isolation writes 0 A (measured
+  # 0.000 A, cell 'offline', after the isolation). A trainee who never isolates
+  # FAILS; a trainee who isolates PASSES.
+  #
+  # The ORDERING itself — isolate before shedding, the whole point of this pack —
+  # CANNOT be graded by any shipped rule, and this comment says so rather than
+  # dressing a decorative criterion up as one. There is no rule that reads
+  # loadSheddingActive, battery.totalCurrentAmps, battery.status or the payload
+  # node temperature, and the twin's cell-2 arm stops the instant the cell goes
+  # offline whichever order you choose — so the measured end state is identical
+  # either way. The ordering is taught by the STEP SEQUENCE and the doctrine text,
+  # and it is graded only indirectly, through the isolation criterion and the tempo
+  # bar below: shedding first costs a step budget the emergency conjunction does
+  # not allow.
+  #
+  # The battery-flavoured wordings deliberately NOT shipped here:
+  #   - "Payload safely de-powered without bus surge" — its rule is hard-wired to
+  #     return `unevaluable` for every input (no payload-power field exists in
+  #     SatelliteState), so it would downgrade a flawless run to `indeterminate`.
+  #   - "Bus voltage maintained > 26.5V" — the rule reads battery.busVoltageV,
+  #     which the twin SEEDS at 28.12 V and never writes again, so the minimum bus
+  #     voltage is 28.12 V whether the operator acts or not. It cannot fail, so it
+  #     grades nothing.
+  #   - "Spacecraft body rates < 0.005°/s" — the battery arm writes no attitude
+  #     channel, so this criterion would pass on every run, including a run where
+  #     the trainee did nothing at all. A criterion that cannot fail is not a
+  #     criterion.
+  #
+  # The tempo criterion reads the mission clock (ctx.elapsedSeconds), filled from
+  # the run's own duration (twinStore.ts). It grades tempo, not fault state, and is
+  # labelled as such.

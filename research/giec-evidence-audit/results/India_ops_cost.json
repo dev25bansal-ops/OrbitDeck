@@ -1,0 +1,34 @@
+{
+  "item_name": "India operations-salary benchmark (unit-economics line)",
+  "category": "market",
+  "why_it_matters": "The submission's 'India-based ops cost advantage' argument depends on a defensible salary number. The repo currently carries FOUR mutually inconsistent ranges (₹1.2–2 cr, ₹0.6–1.5 cr, ₹2–5 cr, and a self-flagged 'overstated ~2–4×'). No one has anchored them against an external source, so the weakest of the four could end up in a deck.",
+  "repo_anchor": "Deep Research Corpus §market sizing; Corrected Claims v2 §'overstated ~2-4×' note; India onboarding market note",
+  "verdict": "CONFIRMED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "PayScale India (fetched 2026-10-16): average Satellite Operations Engineer compensation in India — base ₹611,262, total ₹709,572/year, range ₹195K–₹1.29M, with experience effect: entry-level ₹362K, 3–5 years ₹558K, 5+ years ₹728K, 10+ years ₹1.04M. Naukri (fetched 2026-10-16): satellite-operations fresher postings ₹4–9 LPA, mid-level (3–6 yrs) ₹14–22 LPA, senior (>8 yrs) ₹40 LPA+. Both are Indian-market general benchmarks, not ISRO-specific pay scales (ISRO scales are separately published and lower on base, higher on benefits).",
+  "current_figure": {
+    "payscale_total_comp_average": "₹709,572/year",
+    "payscale_base_average": "₹611,262/year",
+    "payscale_range": "₹195K – ₹1.29M total comp",
+    "naukri_entry_level": "₹4–9 lakh/year",
+    "naukri_mid_level": "₹14–22 lakh/year",
+    "naukri_senior": "₹40 lakh+/year",
+    "defensible_band_for_a_blended_team": "₹8–25 lakh/FTE/year, i.e. ~₹1.2–5 crore total ops line per year for a 15–20 FTE operations centre, excluding facilities, licensing and pass-down to ISRO"
+  },
+  "prior_repo_figure": "Four conflicting ranges in repo: '₹1.2–2 cr', '₹0.6–1.5 cr', '₹2–5 cr', and a self-flagged 'overstated ~2–4×'.",
+  "delta": "The ₹0.6–1.5 cr range is now clearly too low — it implies ₹4–10 L/FTE, which is below even the entry-level benchmark (₹3.6–9 L) once any non-entry staffing is assumed, and it does not survive a benefits-and-EMI-loaded total-comp view. The ₹2–5 cr range survives as the high end only if the team is senior-weighted (>8 yrs) or includes heavy pass-down and facilities cost. The ₹1.2–2 cr range survives as a *blended* number for a small, mostly-mid-level team. The defensible statement is a single band with the assumptions attached, not a range chosen for convenience.",
+  "diligence_safe_rewrite": "Indian satellite-operations engineer total compensation averages ₹7.1 lakh/year (PayScale, 2026), with entry-level postings at ₹4–9 lakh and senior roles at ₹40 lakh+. For a 15–20 FTE operations centre, a defensible annual people-cost line is ₹1.2–5 crore depending on seniority mix — quoted with the seniority assumption, not as a single point estimate.",
+  "still_unsubstantiated": [
+    "ISRO / IN-SPACe specific published pay scales for operators (the PayScale/Naukri figures are general Indian-market, not government-pay-scale, benchmarks)",
+    "The actual pass-down ratio (percentage of ops revenue flowing back to the spacecraft operator) — this dominates the gross-vs-net margin gap and is not derivable from salary data"
+  ],
+  "source_url": "https://www.payscale.com/research/IN/Job=Satellite_Operations_Engineer/Salary",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "naukri.com job-posting salary bands fetched 2026-10-16; ranges broadly consistent with PayScale once entry/mid/senior bands are matched",
+  "source_type": "salary_aggregator",
+  "commercial_use_blocker": null,
+  "submission_impact": "MATERIAL. Four conflicting numbers in one corpus is the kind of inconsistency a diligence reviewer flags immediately. Collapse to one band + one seniority assumption before any deck ships.",
+  "urgency": "pre_submission",
+  "notes": "The repo's own 'overstated ~2–4×' flag is roughly consistent with the gap between the ₹0.6–1.5 cr figure and the PayScale-anchored ₹1.2–2 cr blended figure — a 1.5–2× upward correction on the low end.",
+  "follow_up_needed": "Fetch ISRO / IN-SPACe published pay scales if the submission cites government employment specifically; otherwise drop government-pay language entirely and cite the general market."
+}

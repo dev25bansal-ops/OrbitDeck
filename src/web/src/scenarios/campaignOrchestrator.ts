@@ -830,7 +830,17 @@ export class CampaignOrchestrator {
     if (trimmed.startsWith('{')) {
       try {
         raw = JSON.parse(trimmed);
-      } catch {
+      } catch (jsonError) {
+        // AUDIT P2: the JSON→YAML fallback used to be silent, so a payload
+        // that LOOKED like JSON but only parsed as YAML (a hand-edited
+        // campaign file with a trailing comma, say) was accepted without any
+        // signal that the JSON reader rejected it — and if the YAML reader
+        // then produced a subtly different document (anchors, duplicate keys
+        // resolved last-wins), nothing on the path said so. Surface the
+        // fallback; the parse itself still proceeds exactly as before.
+        console.warn(
+          `[Campaign] parseYaml: payload is JSON-shaped but JSON.parse failed (${jsonError instanceof Error ? jsonError.message : String(jsonError)}) — falling back to the YAML parser`,
+        );
         raw = parseYamlPackage(trimmed); // malformed JSON may still be valid YAML
       }
     } else {
@@ -1329,5 +1339,18 @@ export class CampaignOrchestrator {
     if (this.timer) clearTimeout(this.timer);
     if (this.injectTimer) clearTimeout(this.injectTimer); // W24 FEAT-7
     this.injectTimer = null;
+    this.timer = null;
+    this.started = false;
+    this.finished = false;
+    this.pausedAt = null;
+    this.scenarioDueAt = null;
+    this.scheduledScenarioIndex = null;
+    this.injectDueAt = null;
+    this.pendingInjectScenario = null;
+    if (this.progress) {
+      this.progress.isRunning = false;
+      this.progress.scenarioStartAt = null;
+    }
+    clearCampaignFDIRTiming();
   }
 }

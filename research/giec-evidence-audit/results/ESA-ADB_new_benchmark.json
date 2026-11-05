@@ -1,0 +1,34 @@
+{
+  "item_name": "New anomaly-labeled telemetry corpora (ESA-ADB)",
+  "category": "dataset",
+  "why_it_matters": "Feeds the scenario-library moat (12 scenarios by Dec 2026, each traced to a published anomaly) and the ML validation story.",
+  "repo_anchor": "OrbitDeckVault/10 Research/Data Assets.md:22-26 (ESA-ADB listed as \"esa/anomaly-dataset, GitHub → Zenodo\")",
+  "verdict": "CONFIRMED",
+  "claim_status": "partially_supported",
+  "quoted_evidence": "GitHub kplabs-pl/ESA-ADB: \"Code of the ESA Anomaly Detection Benchmark... introduces new metrics designed for satellite telemetry according to the latest advancements in time series anomaly detection (TSAD) and simulates real operational scenarios, e.g. different mission phases and real-time monitoring.\" arXiv:2406.17826: \"The European Space Agency Benchmark for Anomaly Detection in Satellite Telemetry (ESA-ADB) aims to address this challenge and establish a new standard in the domain. It is a result of close cooperation between spacecraft operations engineers from the European Space Agency (ESA) and machine learning experts.\" arXiv:2607.07335: \"we present a systematic benchmarking study of anomaly detection for spacecraft telemetry, evaluating both supervised and unsupervised approaches on the recent comprehensive ESA-ADB dataset using state-of-the-art models from the literature.\" ai4gs.space-codev.org/esa-adb/materials/: \"The Making of the European Space Agency Benchmark for Anomaly Detection in Satellite Telemetry\" paper at the SpaceOps 2025 conference; \"European Space Agency Benchmarks for Anomaly Detection in Real-World Time Series\" workshop and poster at the ECML PKDD 2025 conference. Benchmark paper abstract (via scite.ai): \"there are no available datasets of real satellite telemetry with annotations to verify anomaly detection models. We address this gap and...\"",
+  "current_figure": {
+    "esa_adb_repo": "https://github.com/kplabs-pl/ESA-ADB",
+    "esa_adb_paper": "arXiv:2406.17826",
+    "esa_adb_benchmark_study": "arXiv:2607.07335",
+    "esa_adb_site": "ai4gs.space-codev.org/esa-adb/materials/",
+    "conference_presence": ["SpaceOps 2025 (paper)", "ECML PKDD 2025 (workshop + poster)"],
+    "relationship_to_opssat_ad": "separate benchmark, same KP Labs / ESA lineage as OPSSAT-AD"
+  },
+  "prior_repo_figure": "ESA-ADB listed once as \"esa/anomaly-dataset — ESA Anomaly Dataset (ESA-ADB), GitHub → Zenodo\" with no paper, no site, and no benchmark-study citation",
+  "delta": "The repo under-describes ESA-ADB substantially. It is a named, published benchmark with a dedicated site, a SpaceOps 2025 paper, an ECML PKDD 2025 workshop presence, and a 2026 systematic benchmarking study (arXiv:2607.07335) that evaluates supervised and unsupervised methods on it. The repo lists it as one line in a table. Also relevant: both the OPSSAT-AD and ESA-ADB papers state that no public annotated real-satellite telemetry dataset existed before their work — i.e. these two ARE the public corpus, which is a stronger framing than \"one of the few\".",
+  "diligence_safe_rewrite": "OrbitDeck's twin validation uses the two public spacecraft-telemetry benchmarks with ground-truth anomaly annotations: ESA's OPSSAT-AD (Zenodo concept DOI 10.5281/zenodo.12588358, CC-BY-4.0) and ESA's ADB benchmark (arXiv:2406.17826, code at github.com/kplabs-pl/ESA-ADB), both of whose authors state that no annotated real-satellite telemetry dataset existed before them.",
+  "still_unsubstantiated": [
+    "Whether ESA-ADB is usable commercially (its licence was not fetched)",
+    "Whether ESA-ADB's Zenodo records (the repo cites 12528696 / 15237121) are current",
+    "Whether the arXiv:2607.07335 study's reported results matter for OrbitDeck's model choice (not read)"
+  ],
+  "source_url": "https://github.com/kplabs-pl/ESA-ADB",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "arXiv:2406.17826 and arXiv:2607.07335 abstracts, and ai4gs.space-codev.org/esa-adb/materials/, all via search results 2026-10-16",
+  "source_type": "publication-journal",
+  "commercial_use_blocker": "UNVERIFIED — ESA-ADB licence not checked; must be confirmed before any commercial use or submission artifact",
+  "submission_impact": "Adds a second named benchmark to the validation story and gives the scenario-library roadmap a concrete citation set. Also creates a licence due-diligence item.",
+  "urgency": "pre_submission",
+  "notes": "arxiv 2607.07335 dates to July 2026 — it existed during the Aug sweep and was missed. Worth asking why (the sweep's HF inventory covered weights, not papers).",
+  "follow_up_needed": "Fetch the ESA-ADB licence and Zenodo records; read arXiv:2607.07335 for whether IsolationForest is benchmarked against stronger baselines (that would matter for the ML honesty story)."
+}

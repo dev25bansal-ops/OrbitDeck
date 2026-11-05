@@ -29,14 +29,18 @@ const JWK_IMPORT = (key: { kty?: string; n?: string; e?: string; alg?: string; u
   ext: true,
 });
 
-async function fetchJournalPublicKey(): Promise<string | null> {
-  const res = await fetch('/.well-known/jwks.json');
+async function fetchJournalPublicKey(signal?: AbortSignal): Promise<string | null> {
+  const res = await fetch('/.well-known/jwks.json', signal ? { signal } : undefined);
   if (!res.ok) return null;
   const data = (await res.json()) as { keys?: Array<{ kty?: string; n?: string; e?: string; alg?: string; use?: string }> };
   const jwk = data.keys?.find((key) => key.alg === 'RS256' && key.use === 'sig');
   if (!jwk?.kty || !jwk.n || !jwk.e) return null;
   return JSON.stringify(JWK_IMPORT(jwk));
 }
+
+/** Shared frozen empty arrays — stability for memo deps, no per-render `?? []` allocation. */
+const EMPTY_MIRRORS: RoomJournal['mirrors'] = [];
+const EMPTY_EVENTS: RoomJournal['events'] = [];
 
 const CHANNELS: Array<{ key: string; label: string; color: string }> = [
   { key: 'rw2CurrentAmps', label: 'RW-2 current (A)', color: '#8884d8' },
@@ -107,6 +111,53 @@ const fmtTPlusSec = (seconds: number, digits: number): string =>
 const fmtScrubSec = (seconds: number): string =>
   Number.isFinite(seconds) ? `${Math.max(0, seconds).toFixed(0)} s` : '— s';
 
+/** P2 (theater): one chart row; the append-only cache below stores these. */
+type ChartRow = { t: number; rw2CurrentAmps: number | null; globalHealth: number | null; socPct: number | null };
+const toChartRow = (m: RoomJournal['mirrors'][number]): ChartRow => ({
+  t: m.t,
+  rw2CurrentAmps: finiteOrGap(m.channels.rw2CurrentAmps ?? null),
+  globalHealth: finiteOrGap(m.channels.globalHealth ?? null),
+  socPct: finiteOrGap(m.channels.socPct ?? null),
+});
+
+/** Guard non-finite / out-of-range timestamps — `new Date(NaN).toISOString()` and `|ts| > 8.64e15` throw RangeError. */
+const MAX_DATE_MS = 8.64e15;
+const fmtEvent = (e: JournalEvent): string => {
+  const what = e.faultType ?? e.commandName ?? '';
+  let timePart = '--:--:--';
+  if (Number.isFinite(e.ts) && Math.abs(e.ts) <= MAX_DATE_MS) {
+    try {
+      timePart = new Date(e.ts).toISOString().slice(11, 19);
+    } catch {
+      timePart = '--:--:--';
+    }
+  }
+  return `${timePart} · ${e.actor} (${e.role}) ${e.kind}${what ? ` ${what}` : ''}`;
+};
+
+/**
+ * P2 (theater): the event journal extracted to React.memo, keyed on
+ * `journal.events` identity. During scrub playback `journal` is referentially
+ * stable, so the (potentially long) log no longer re-renders every frame tick.
+ */
+const EventLog = React.memo(function EventLog({ events }: { events: RoomJournal['events'] }) {
+  return (
+    <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 10, maxHeight: 180, overflowY: 'auto' }}>
+      <legend style={{ fontSize: 12, opacity: 0.8 }}>Event journal ({events.length})</legend>
+      {events.length === 0 ? (
+        <p style={{ margin: 0, fontSize: 13, opacity: 0.7 }}>No events recorded.</p>
+      ) : (
+        <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.7 }}>
+          {events.map((e, i) => (
+            // P2: index fallback when the journal entry carries no `seq`.
+            <li key={e.seq ?? i}>{fmtEvent(e)}</li>
+          ))}
+        </ol>
+      )}
+    </fieldset>
+  );
+});
+
 interface TheaterProps {
   onClose: () => void;
   /** Room id to load (defaults to the room input below). */
@@ -131,9 +182,24 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
   const [loading, setLoading] = React.useState(false);
   const [frame, setFrame] = React.useState(0);
   const [playing, setPlaying] = React.useState(false);
+  // P2 (theater): a load token + AbortController so a second LOAD (or unmount)
+  // is never clobbered by a slower first fetch resolving late, and no setState
+  // lands after unmount.
+  const loadSeqRef = React.useRef(0);
+  const abortRef = React.useRef<AbortController | null>(null);
+
+  React.useEffect(() => () => {
+    loadSeqRef.current += 1;
+    abortRef.current?.abort();
+  }, []);
 
   const load = async () => {
     if (!roomId.trim()) return;
+    const seq = (loadSeqRef.current += 1);
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const stale = () => ctrl.signal.aborted || loadSeqRef.current !== seq;
     setLoading(true);
     setError(null);
     setJournal(null);
@@ -146,8 +212,10 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
       // Seat-identity token: journal reads are membership-gated on the
       // operatorId this console joined the room with.
       const token = await getRoomScopedApiToken();
+      if (stale()) return;
       const res = await fetch(`/api/rooms/${encodeURIComponent(roomId.trim())}/journal`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: ctrl.signal,
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -159,6 +227,9 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
         );
       }
       const data = (await res.json()) as RoomJournal;
+      if (!Array.isArray(data.mirrors) || !Array.isArray(data.events)) {
+        throw new Error('Journal payload is malformed: missing mirrors or events arrays.');
+      }
       // JOURNAL-1: the old code routed on the PRESENCE of `chainHeadSig`:
       //   signed   -> verifySignedJournal(data, key ?? '')
       //   unsigned -> verifyJournalChain(data)   // no key => `return { ok: true }`
@@ -166,10 +237,12 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
       // signature silently downgraded the check to chain-only and the badge
       // read "chain verified" — the one thing verifySignedJournal exists to
       // prevent. A missing key is a KEY problem, not a signature verdict.
-      const publicKey = await fetchJournalPublicKey();
+      const publicKey = await fetchJournalPublicKey(ctrl.signal);
+      if (stale()) return;
       const verdict = publicKey
         ? await verifySignedJournal(data, publicKey)
         : await verifyJournalChain(data);
+      if (stale()) return;
       if (!publicKey) setGatewayKeyMissing(true);
       setChainOk(verdict.ok);
       setChainReasonCode(verdict.ok ? null : verdict.reason ?? null);
@@ -191,53 +264,97 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
                     : 'a sealed entry was altered, dropped, or inserted'
         );
       }
+      if (stale()) return;
       setJournal(data);
       setFrame(0);
     } catch (e) {
+      // An aborted fetch surfaces as an AbortError — expected on re-load or
+      // unmount, never an operator-facing error. Stale loads stay silent too.
+      if (stale()) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
   };
 
   // Playback: 10 frames/s over the 1 Hz samples (10× scrub speed).
+  // P2: setPlaying used to run INSIDE the setFrame updater — a side effect
+  // during state computation (double-invoked under StrictMode). The timer
+  // now only clamps/advances; a separate effect retires playback at the end.
   React.useEffect(() => {
     if (!playing || !journal || journal.mirrors.length === 0) return;
+    const last = journal.mirrors.length - 1;
     const id = window.setInterval(() => {
-      setFrame((f) => {
-        if (f >= journal.mirrors.length - 1) {
-          setPlaying(false);
-          return f;
-        }
-        return f + 1;
-      });
+      setFrame((f) => Math.min(f + 1, last));
     }, 100);
     return () => window.clearInterval(id);
   }, [playing, journal]);
+  React.useEffect(() => {
+    if (playing && journal && journal.mirrors.length > 0 && frame >= journal.mirrors.length - 1) {
+      setPlaying(false);
+    }
+  }, [playing, frame, journal]);
 
-  const mirrors = journal?.mirrors ?? [];
-  const current = mirrors[Math.min(frame, Math.max(0, mirrors.length - 1))];
+  const mirrors = journal?.mirrors ?? EMPTY_MIRRORS;
+  // P2: clamp the scrub position with Number.isFinite — a NaN/absent frame
+  // must read as frame 0, never propagate into every derived label.
+  const safeFrame = Number.isFinite(frame) ? Math.min(Math.max(0, frame), Math.max(0, mirrors.length - 1)) : 0;
+  const current = mirrors[safeFrame];
 
-  const chartData = React.useMemo(
-    () =>
-      mirrors.slice(0, frame + 1).map((m) => ({
-        t: m.t,
-        rw2CurrentAmps: finiteOrGap(m.channels.rw2CurrentAmps ?? null),
-        globalHealth: finiteOrGap(m.channels.globalHealth ?? null),
-        socPct: finiteOrGap(m.channels.socPct ?? null),
-      })),
-    [mirrors, frame]
-  );
+  // P2: append-only chart cache — a forward-only playhead appends new rows to
+  // a useRef array instead of re-slicing + re-mapping the whole prefix each
+  // tick (O(n²) over playback). A new journal or a backwards scrub rebuilds.
+  const chartCacheRef = React.useRef<{ src: RoomJournal['mirrors']; rows: ChartRow[] } | null>(null);
+  const chartData = React.useMemo(() => {
+    const want = Math.min(safeFrame + 1, mirrors.length);
+    const cache = chartCacheRef.current;
+    if (!cache || cache.src !== mirrors || want < cache.rows.length) {
+      const rows = mirrors.slice(0, want).map(toChartRow);
+      chartCacheRef.current = { src: mirrors, rows };
+      return rows;
+    }
+    for (let i = cache.rows.length; i < want; i += 1) {
+      const m = mirrors[i];
+      if (!m) break;
+      cache.rows.push(toChartRow(m));
+    }
+    return cache.rows;
+  }, [mirrors, safeFrame]);
 
+  // P2: binary-search upper-bound on the (time-ordered) event journal —
+  // count = first event with ts > playhead, then slice once.
   const eventsUpToNow = React.useMemo(() => {
-    if (!current) return [];
-    return (journal?.events ?? []).filter((e) => e.ts <= current.wallClockMs);
+    const evs = journal?.events ?? EMPTY_EVENTS;
+    if (!current) return EMPTY_EVENTS;
+    const upto = current.wallClockMs;
+    let lo = 0;
+    let hi = evs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const ev = evs[mid];
+      if (ev && ev.ts <= upto) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo === evs.length ? evs : evs.slice(0, lo);
   }, [journal, current]);
 
-  const fmtEvent = (e: JournalEvent): string => {
-    const what = e.faultType ?? e.commandName ?? '';
-    return `${new Date(e.ts).toISOString().slice(11, 19)} · ${e.actor} (${e.role}) ${e.kind}${what ? ` ${what}` : ''}`;
-  };
+  // W62 (perf): precomputed O(1) anchor lookup — previously `mirrors.find(m => m.wallClockMs >= e.ts)`
+  // ran inside every event's ReferenceLine render, i.e. O(n*m) per draw. Now a single
+  // O(n) build + binary search per event. `mirrors` is time-ordered by construction.
+  const anchorIndex = React.useMemo(() => {
+    const arr = mirrors.map((m) => m.wallClockMs);
+    return (ts: number): number | undefined => {
+      let lo = 0;
+      let hi = arr.length - 1;
+      let found: number | undefined;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (arr[mid] >= ts) { found = mid; hi = mid - 1; }
+        else lo = mid + 1;
+      }
+      return found !== undefined ? mirrors[found]?.t : mirrors[mirrors.length - 1]?.t;
+    };
+  }, [mirrors]);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
@@ -280,6 +397,12 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
           <p style={{ margin: 0, color: '#b91c1c', fontSize: 13 }} role="alert">{error}</p>
         )}
 
+        {!journal && !loading && !error && (
+          <p style={{ margin: 0, fontSize: 13, opacity: 0.7 }} role="note">
+            NO DATA — no session journal loaded. Enter a room id and LOAD JOURNAL to replay its recording.
+          </p>
+        )}
+
         {journal && chainOk === false && (
           <p style={{ margin: 0, color: '#b91c1c', fontSize: 13, fontWeight: 600 }} role="alert">
             {/* W59 (THEATER-3): the consequence sentence is chosen from the reason, so a
@@ -303,6 +426,12 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
               {chainOk === true && !gatewayKeyMissing && <span style={{ color: '#15803d', fontWeight: 600 }}>✓ chain verified</span>}
             </div>
 
+            {journal.events.length === 0 && mirrors.length === 0 && (
+              <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }} role="note">
+                NO DATA — this recording contains no events and no mirror samples.
+              </p>
+            )}
+
             {mirrors.length === 0 ? (
               <p style={{ margin: 0, fontSize: 13, opacity: 0.75 }}>
                 No mirror samples recorded — the room had no HOST PHYSICS session (events below are still the
@@ -317,13 +446,17 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
                     {playing ? '⏸ Pause' : '▶ Play'}
                   </button>
                   <input
-                    type="range" min={0} max={Math.max(0, mirrors.length - 1)} value={frame}
-                    onChange={(e) => { setFrame(Number(e.target.value)); setPlaying(false); }}
+                    type="range" min={0} max={Math.max(0, mirrors.length - 1)} value={safeFrame}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setFrame(Number.isFinite(v) ? Math.min(Math.max(0, Math.floor(v)), Math.max(0, mirrors.length - 1)) : 0);
+                      setPlaying(false);
+                    }}
                     style={{ flex: 1 }}
                     aria-label="Scrub mission timeline"
                   />
                   <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
-                    T+{current ? fmtScrubSec(current.t) : '— s'} ({frame + 1}/{mirrors.length})
+                    T+{current ? fmtScrubSec(current.t) : '— s'} ({safeFrame + 1}/{mirrors.length})
                   </span>
                 </div>
 
@@ -336,18 +469,17 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
                       <YAxis tick={{ fontSize: 11 }} width={44} />
                       <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
-                      {eventsUpToNow.map((e) => {
+                      {eventsUpToNow.map((e, i) => {
                         // Clamp markers to the sampled window: events before the
                         // first sample (e.g. the session-start event, which always
                         // precedes hosting) anchor at the first sample's t; events
                         // after the last sample anchor at the last. Without this,
                         // ReferenceLine x={undefined} silently drops the marker.
-                        const nextSample = mirrors.find((m) => m.wallClockMs >= e.ts);
-                        const anchorT = nextSample?.t ?? mirrors[mirrors.length - 1]?.t;
+                        const anchorT = anchorIndex(e.ts);
                         if (typeof anchorT !== 'number') return null;
                         return (
                           <ReferenceLine
-                            key={e.seq}
+                            key={e.seq ?? i}
                             x={anchorT}
                             stroke={e.kind === 'inject' ? '#dc2626' : e.kind === 'clear' ? '#16a34a' : e.kind === 'session' ? '#0ea5e9' : '#7c3aed'}
                             strokeDasharray="4 4"
@@ -365,18 +497,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
             )}
 
             {/* ── Event log ───────────────────────────────────────────── */}
-            <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 10, maxHeight: 180, overflowY: 'auto' }}>
-              <legend style={{ fontSize: 12, opacity: 0.8 }}>Event journal ({journal.events.length})</legend>
-              {journal.events.length === 0 ? (
-                <p style={{ margin: 0, fontSize: 13, opacity: 0.7 }}>No events recorded.</p>
-              ) : (
-                <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.7 }}>
-                  {journal.events.map((e) => (
-                    <li key={e.seq}>{fmtEvent(e)}</li>
-                  ))}
-                </ol>
-              )}
-            </fieldset>
+            <EventLog events={journal.events} />
           </>
         )}
         </div>

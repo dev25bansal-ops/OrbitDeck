@@ -3,6 +3,8 @@
     "rootNamespace": "OrbitDeck.SrdViewer.Tests",
     "references": [
         "OrbitDeck.SrdViewer",
+        "OrbitDeck.SrdViewer.Editor",
+        "OrbitDeck.GlbImport",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

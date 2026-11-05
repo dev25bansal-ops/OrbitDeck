@@ -6,6 +6,7 @@ import { ModalLayer } from './components/layout/ModalLayer';
 import type { ModalCtx } from './components/layout/modalRegistry';
 import { audioManager } from './utils/audioManager';
 import { useSatelliteState } from './hooks/useSatelliteState';
+import { twinStore } from './state/twinStore';
 import {
   refreshTelemetrySnapshot,
   refreshDatasetPresence,
@@ -18,11 +19,24 @@ import { downloadTelemetryCsv } from './services/telemetryExport';
 
 // M10: MCC-mode shells lazy-loaded so the classic entry chunk keeps its
 // 700 KB budget (ConsoleLayout/VideoWall pull the strip charts + sequencer).
+// This is the ONLY lazy boundary needed for the ML path: modalRegistry.tsx
+// already lazy-loads MLAnomalyMonitorModal via React.lazy (see
+// MLAnomalyMonitorModal = React.lazy(() => import('../ml/MLAnomalyMonitorModal'))),
+// and inside that chunk the ONNX runtime (onnxruntime-web) is dynamically
+// imported only inside services/mlInference.worker.ts (getOrt lazy-imports on
+// first inference), so the 27 MB WASM never reaches the eager entry — it is
+// worker-fetched on ML modal open + first inference, not on app load.
 const MccWorkspace = React.lazy(() =>
   import('./components/mcc/MccWorkspace').then((m) => ({ default: m.MccWorkspace }))
 );
 const VideoWall = React.lazy(() =>
   import('./components/mcc/VideoWall').then((m) => ({ default: m.VideoWall }))
+);
+// Adoption programme — the guide for universities and small-sat teams. Lazy for
+// the same reason as every other view: its markdown bodies are build-time `?raw`
+// imports that must not sit on the entry's critical path.
+const AdoptionWorkspace = React.lazy(() =>
+  import('./components/adoption/AdoptionWorkspace').then((m) => ({ default: m.AdoptionWorkspace }))
 );
 
 // T3D-6/T3D-7 fix: the deprecated vanilla three.js viewer (Satellite3DViewer.tsx)
@@ -72,10 +86,10 @@ export function App() {
   // users who want the map first). Default remains the 3D twin.
   // M10: `?view=mcc` opens the mission-control console workspace,
   // `?view=wall` the video wall; `&console=EPS` picks the desk.
-  const [viewMode, setViewMode] = useState<'3d' | 'groundtrack' | 'mcc' | 'wall'>(() => {
+  const [viewMode, setViewMode] = useState<'3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt'>(() => {
     try {
       const v = new URLSearchParams(window.location.search).get('view');
-      if (v === 'groundtrack' || v === 'mcc' || v === 'wall') return v;
+      if (v === 'groundtrack' || v === 'mcc' || v === 'wall' || v === 'adopt') return v;
       return '3d';
     } catch {
       return '3d';
@@ -164,6 +178,21 @@ export function App() {
     return () => clearInterval(id);
   }, []);
 
+  // Scope item 9: twinStore.dispose() teardown — the worker transport (and
+  // its Physics Worker thread) is released when the shell unmounts / the tab
+  // is torn down, so the store's ref-counted ticker count and the worker
+  // never leak. dispose() is idempotent, so StrictMode double-mount and
+  // HMR remounts are safe — the singleton is only dead until the next
+  // `getTwinTransport()` call, which rebuilds it.
+  useEffect(() => {
+    const onBeforeUnload = () => twinStore.dispose();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      twinStore.dispose();
+    };
+  }, []);
+
   const toggleAudio = () => {
     // L-8 fix: drive the audio manager directly; the subscription installed above
     // updates isAudioMuted so the header icon re-renders in sync with the dashboard.
@@ -247,6 +276,18 @@ export function App() {
             <VideoWall className="flex-1 min-h-0" />
           </React.Suspense>
         </RouteErrorBoundary>
+      ) : viewMode === 'adopt' ? (
+        <RouteErrorBoundary routeName="/adopt">
+          <React.Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
+                Loading adoption guide…
+              </div>
+            }
+          >
+            <AdoptionWorkspace />
+          </React.Suspense>
+        </RouteErrorBoundary>
       ) : (
         <RouteErrorBoundary routeName="/console">
           <WorkspaceGrid
@@ -264,7 +305,7 @@ export function App() {
           />
         </RouteErrorBoundary>
       )}
-      {viewMode !== 'wall' && (
+      {viewMode !== 'wall' && viewMode !== 'adopt' && (
       <RouteErrorBoundary routeName="/replay">
         <TelemetryReplayBar
           history={telemetryHistory} isLive={isLive} playbackIndex={playbackIndex}

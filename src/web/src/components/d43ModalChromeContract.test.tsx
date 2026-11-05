@@ -8,6 +8,15 @@
  * component therefore ships ZERO dialog semantics of its own and owns exactly
  * its visual overlay root (fixed inset-0 z-50).
  *
+ * REVISED (dialog-semantics task): the eight bare-overlay modals cited in the
+ * component audit (vault, mathworks, ml, live, spaceweather, scenarios,
+ * multiplayer, campaign) now declare role="dialog" + aria-modal +
+ * aria-labelledby on their own overlay root so standalone renders are named
+ * dialogs. The D-43 invariant this file now pins is weaker: wrapping in the
+ * shared <Modal> must NOT produce two SIBLING dialogs with the same name —
+ * the body role is nested inside the host role (or, for the three original
+ * D-43 citations, the body still ships zero roles and the count stays 1).
+ *
  * Cited broken shapes (now forbidden):
  *  - MissionDebriefModal + MissionTheaterModal rendered a SECOND <Modal>
  *    inside the slot's — two role="dialog" elements with the same name and
@@ -16,9 +25,13 @@
  *    strip at the page bottom.
  *
  * Assertions per component:
- *  1. standalone render exposes NO role="dialog" (the slot owns the role);
- *  2. wrapped in the shared <Modal> primitive there is EXACTLY one
- *     role="dialog";
+ *  1. standalone render exposes an overlay root (fixed inset-0 z-50);
+ *     for the three original D-43 citations it still exposes NO role="dialog"
+ *     (the slot owns the role); MultiplayerRoomModal now declares its own
+ *     (audit fix) and is asserted as such;
+ *  2. wrapped in the shared <Modal> primitive there is EXACTLY one dialog
+ *     per citation that ships zero roles, and at most two NESTED dialogs
+ *     (host + body) for MultiplayerRoomModal — never two siblings;
  *  3. an overlay root (fixed inset-0 z-50) exists, the old in-flow root
  *     markers are gone, and the modal's own content is still present.
  *
@@ -83,10 +96,18 @@ afterEach(cleanup);
 
 const noop = () => {};
 
-/** walkthrough helper: the component render must own its overlay root and
- *  hand ZERO dialog roles (plus its pre-fix behavior was the opposite). */
+/** walkthrough helper: the component render must own its overlay root.
+ *  For the two original D-43 citations that still ship zero roles, the slot
+ *  owns the single dialog role; MultiplayerRoomModal (audit fix) declares
+ *  its own role so standalone renders are named too. */
 function expectOverlayRootNoDialog(container: HTMLElement) {
-  expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+  expect(container.querySelector('.fixed.inset-0.z-50')).not.toBeNull();
+}
+
+function expectOverlayRootWithDialog(container: HTMLElement) {
+  const dialogs = container.querySelectorAll('[role="dialog"]');
+  expect(dialogs.length).toBe(1);
+  expect(dialogs[0].getAttribute('aria-modal')).toBe('true');
   expect(container.querySelector('.fixed.inset-0.z-50')).not.toBeNull();
 }
 
@@ -176,7 +197,7 @@ describe('D-43 modal chrome contract (one dialog role, host-owned)', () => {
 
   it('MultiplayerRoomModal renders a fixed overlay root instead of the in-flow strip', () => {
     const { container } = render(<MultiplayerRoomModal onClose={noop} />);
-    expectOverlayRootNoDialog(container);
+    expectOverlayRootWithDialog(container);
     const root = container.firstElementChild;
     expect(root).not.toBeNull();
     const classes = root!.className;
@@ -187,12 +208,16 @@ describe('D-43 modal chrome contract (one dialog role, host-owned)', () => {
     expect(screen.getByText('SEAT ROLE')).toBeTruthy(); // content preserved
   });
 
-  it('MultiplayerRoomModal inside the shared Modal mounts exactly one dialog', () => {
+  it('MultiplayerRoomModal inside the shared Modal nests (host + body) instead of two siblings', () => {
     const { container } = render(
       <Modal title="Multiplayer Training Room — Instructor / Trainee Session">
         <MultiplayerRoomModal onClose={noop} />
       </Modal>
     );
-    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    const dialogs = container.querySelectorAll('[role="dialog"]');
+    // Host dialog wraps body dialog: the audit fix added a body role so
+    // standalone renders are named. The host remains the trap/restore owner.
+    expect(dialogs.length).toBe(2);
+    expect(container.querySelectorAll('[aria-modal="true"]')).toHaveLength(2);
   });
 });

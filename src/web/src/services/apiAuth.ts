@@ -132,6 +132,15 @@ async function mintToken(): Promise<{ token: string | null; expiryAtMs: number |
  * Return the cached session token, minting one on first use and transparently
  * re-minting when < 5 minutes remain (ENH-06). Returns null when minting fails
  * (e.g. server offline). Concurrent callers share one in-flight mint.
+ *
+ * Money-path semantics (P1 residual): on a failed REFRESH the cached token is
+ * returned while it is still within its own validity window (now < expiry).
+ * The RELIABILITY.md plateau already keeps serving the token while the budget
+ * remains and once the budget is spent, but a refresh that fails while 4
+ * minutes remain returned null — turning "token is fine for 4 more minutes"
+ * into "not signed in" and breaking that surface until the 401 path fired.
+ * The cached token is served only while it is STILL VALID; an expired cached
+ * token is never served as a substitute for a failed refresh.
  */
 export async function getApiToken(): Promise<string | null> {
   // W59: one clock reading, shared by both comparisons. A NaN reading made BOTH
@@ -167,8 +176,33 @@ export async function getApiToken(): Promise<string | null> {
   // already forces the mint), so removing it changes only the spent-budget case:
   // once the cap is reached the last good token is served as-is, expired or not,
   // and recovery belongs to the 401 path via clearApiToken().
+  //
+  // P1 refinement (return cachedToken on mint failure while valid): while the
+  // budget remains AND the token is still within its OWN validity, a failed
+  // refresh must not be reported as "not signed in" — serve the cached token.
+  // The `cachedToken` returned here is the still-valid one; the failed-refresh
+  // null is returned only once the token itself has expired (now >= expiry).
+  const stillValid =
+    cachedToken !== null &&
+    cachedExpiryAtMs !== null &&
+    now < cachedExpiryAtMs;
   if (cachedToken && (!expiringSoon || !refreshBudgetLeft)) {
     return cachedToken;
+  }
+  if (cachedToken && refreshBudgetLeft && stillValid && expiringSoon) {
+    // Inside the refresh margin with budget left but the token still valid:
+    // attempt a proactive refresh; if THAT mint fails, fall back to the
+    // still-valid cached token rather than reporting the session unauthenticated.
+    const refreshed = await mintUncached();
+    if (refreshed) return refreshed;
+    // Re-check validity after the mint (the clock may have advanced past the
+    // expiry during the failed refresh). Serve the cached token only while it
+    // is still valid; never serve an expired token as a mint-failure fallback.
+    const after = nowMs();
+    if (after !== null && cachedToken !== null && cachedExpiryAtMs !== null && after < cachedExpiryAtMs) {
+      return cachedToken;
+    }
+    return refreshed; // null — token is expired, a genuine unauthenticated degrade
   }
   return mintUncached();
 }
@@ -183,7 +217,40 @@ export async function getApiToken(): Promise<string | null> {
  * result instead of resurrecting it. Duplicating the latch here would have been
  * a silent behavioural fork.
  */
+/**
+ * NaN-clock coalesce (P2 residual).
+ *
+ * A NaN clock must never become a per-call mint storm. When nowMs() is null
+ * the caller cannot reason about expiry at all, so the mint result is
+ * coalesced for a short window (10 s): a clock-reading of NaN is transient
+ * (a stubbed harness, a momentarily unestablished wall clock), and a gateway
+ * behind a 10-per-10-minute token budget must not absorber one request per
+ * call while it lasts. On coalesce hit the minted token is returned WITHOUT
+ * caching (the clock is unusable — the no-cache path is the documented
+ * degrade) and WITHOUT touching consecutiveRefreshFailures.
+ */
+const NAN_CLOCK_COALESCE_MS = 10_000;
+let nanClockCoalesce: { token: string | null; atMs: number } | null = null;
+
 function mintUncached(): Promise<string | null> {
+  // NaN-clock coalesce: return the coalesced result if we minted within the
+  // window. The WINDOW uses the RAW clock value (Date.now() itself): when the
+  // clock is NaN the arithmetic `NaN - atMs < 10000` is false, so this branch
+  // is skipped and the caller mints — the documented no-cache path. When the
+  // clock is finite again the coalesce window applies normally, so a transient
+  // NaN does not become a per-call mint storm.
+  const rawNow = Date.now();
+  if (
+    Number.isFinite(rawNow) &&
+    nanClockCoalesce !== null &&
+    rawNow - nanClockCoalesce.atMs < NAN_CLOCK_COALESCE_MS
+  ) {
+    return Promise.resolve(nanClockCoalesce.token);
+  }
+  // Was the clock usable when this mint started? If not, the settle handler
+  // records the coalesce entry (keyed on the raw clock stamp) so a burst of
+  // NaN-clock callers inside the window shares this one mint.
+  const clockWasUnusable = !Number.isFinite(rawNow);
   // A mint started before a clearApiToken() is poisoned: its token belongs to a
   // session the caller has already abandoned. Do not await or share it.
   if (inflightMint && inflightGeneration !== mintGeneration) inflightMint = null;
@@ -250,6 +317,16 @@ function mintUncached(): Promise<string | null> {
             consecutiveRefreshFailures += 1;
           }
         }
+        // NaN-clock coalesce stamp: only when the clock was unusable at mint
+        // start. Recorded on the raw clock stamp so the next NaN-clock caller's
+        // mintUncached() coalesce check sees a finite window that has not yet
+        // elapsed ONLY if the clock recovers; while the clock stays NaN the
+        // settle stamp is still written (harmless — the check fails closed on
+        // NaN) and a finite-clock successor coalesces instead of minting per call.
+        if (clockWasUnusable) {
+          const stamp = Date.now();
+          nanClockCoalesce = { token: r.token, atMs: stamp };
+        }
         return r.token;
       },
       () => {
@@ -273,6 +350,10 @@ export function clearApiToken(): void {
   // another full refresh margin.
   mintGeneration += 1;
   inflightMint = null;
+  // Clear the NaN-clock coalesce too: a 401 means the credential is rejected,
+  // and a coalesced result minted under the abandoned session must not be
+  // replayed to the next caller.
+  nanClockCoalesce = null;
 }
 
 /** ENH-06: milliseconds until the cached token expires; null when no token is held. */

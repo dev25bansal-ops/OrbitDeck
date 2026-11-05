@@ -41,6 +41,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'url';
+import { log } from './logger.js';
 // ENH-10: single canonicalization shared with the client — kills the
 // hand-mirrored buildCertificateHashInput drift class permanently.
 import { buildCertificateHashInput } from '../../shared/aarCanonicalization.js';
@@ -730,13 +731,21 @@ function credentialsPath(): string {
   return path.join(getDataDir(), 'credentials.json');
 }
 export async function loadOperatorCredentials(): Promise<Record<string, OperatorCredential> | null> {
+  let raw: string;
   try {
-    const raw = await fs.promises.readFile(credentialsPath(), 'utf8');
+    raw = await fs.promises.readFile(credentialsPath(), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    log.error({ err: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined }, '[Persistence] failed to read operator credentials');
+    throw err;
+  }
+  try {
     const parsed = JSON.parse(raw) as Record<string, OperatorCredential> | null;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     return parsed;
-  } catch {
-    return null; // no registry yet — shared-secret bootstrap stays authoritative
+  } catch (err) {
+    log.error({ err: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined }, '[Persistence] operator credentials are corrupt');
+    throw err;
   }
 }
 /**
@@ -772,6 +781,8 @@ export async function saveOperatorCredentials(registry: Record<string, OperatorC
     await fs.promises.rename(tmp, target);
     // Belt-and-braces for filesystems that do not preserve the mode across
     // rename. A no-op failure here is not fatal (Windows has no POSIX mode).
-    await fs.promises.chmod(target, 0o600).catch(() => { /* see above */ });
+    await fs.promises.chmod(target, 0o600).catch((err: unknown) => {
+      log.warn({ err: err instanceof Error ? err.message : String(err) }, '[Persistence] chmod failed after rename');
+    });
   });
 }

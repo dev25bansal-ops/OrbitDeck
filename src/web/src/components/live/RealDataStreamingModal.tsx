@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useId, useRef, useState, useEffect } from 'react';
 import { liveTelemetryService, LiveStreamData, FleetTle, EsaAdbCatalog, probeDatasetPresence, DatasetPresence } from '../../services/liveTelemetryService';
 import {
   Database, CheckCircle2,
@@ -202,9 +202,71 @@ function appendUniqueDiagnostic(existing: string[], message: string): string[] {
   return existing.includes(message) ? existing : [...existing, message];
 }
 
+// Bail-out helpers (poll guard — provenance copy untouched)
+const sameEsaFrame = (a: EsaFrame | null | undefined, b: EsaFrame | null | undefined) =>
+  a === b || (!!a && !!b && a.channel === b.channel && a.timestamp === b.timestamp && a.value === b.value && a.isAnomaly === b.isAnomaly);
+const sameAdbFrame = (a: { channel: string; timestamp: string; value: number } | null | undefined, b: { channel: string; timestamp: string; value: number } | null | undefined) =>
+  a === b || (!!a && !!b && a.channel === b.channel && a.timestamp === b.timestamp && a.value === b.value);
+
+interface EsaFrameCardProps { feed: EsaFrame | null; ingest: EsaIngestState; frameCount: number; presence: DatasetPresence | null; isLoading: boolean; syncTs: string; channelLabel: string; channelStateLabel: string; liveFrame: EsaFrame | null; datasetRows?: string; }
+
+const EsaFrameCard = React.memo(function EsaFrameCard({ feed, ingest, frameCount, presence, isLoading, syncTs, channelLabel, channelStateLabel, liveFrame, datasetRows }: EsaFrameCardProps) {
+  void isLoading;
+  return (
+    <div className="space-y-2">
+      <span className="font-bold text-slate-900 block text-xs">Live ESA OPS-SAT Telemetry De-commutator Stream (Zenodo DOI: 10.5281/zenodo.12588358)</span>
+      <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 font-mono text-[10px] text-emerald-400 space-y-1 overflow-x-auto shadow-inner">
+        <div>[ESA-INGEST-STREAM] Sync Timestamp: {syncTs}</div>
+        <div>[ESA-INGEST-STREAM] Spacecraft: ESA OPS-SAT (3U CubeSat In-Orbit Anomaly Lab)</div>
+        <div>[ESA-INGEST-STREAM] Transducer: Channel {channelLabel} | Engineering Value: {liveFrame ? liveFrame.value.toFixed(6) : '—'}</div>
+        <div>[ESA-INGEST-STREAM] Anomaly Label: {liveFrame ? (liveFrame.isAnomaly ? 'ANOMALOUS (1)' : 'Nominal (0)') : '—'}</div>
+        {datasetRows && <div>[ESA-INGEST-STREAM] Dataset: {datasetRows}</div>}
+        <div>[ESA-INGEST-STREAM] Status: {ESA_INGEST_STATUS[ingest]}{feed ? ` · frames:${frameCount}` : ''}{presence?.probed && !presence.opssat ? ' · dataset absent' : ''}</div>
+      </div>
+    </div>
+  );
+});
+
+interface AdbCardProps { catalog: EsaAdbCatalog; frame: { channel: string; timestamp: string; value: number } | null; }
+
+const AdbCard = React.memo(function AdbCard({ catalog, frame }: AdbCardProps) {
+  return (
+    <div className="space-y-2">
+      <span className="font-bold text-slate-900 block text-xs">ESA Anomaly Dataset — Mission 1 Telemetry Stream (Zenodo DOI: 10.5281/zenodo.12528696)</span>
+      <div className="grid grid-cols-4 gap-2.5">
+        <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center"><div className="text-[9px] text-slate-500 font-bold">MISSION CHANNELS</div><div className="text-sm font-extrabold text-sky-700">{catalog.totalChannels}</div></div>
+        <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center"><div className="text-[9px] text-slate-500 font-bold">TOTAL SAMPLES</div><div className="text-sm font-extrabold text-indigo-700">{catalog.totalRows.toLocaleString()}</div></div>
+        <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center"><div className="text-[9px] text-slate-500 font-bold">LIVE CHANNEL</div><div className="text-sm font-extrabold text-emerald-700">{frame?.channel || '—'}</div></div>
+        <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center"><div className="text-[9px] text-slate-500 font-bold">ENGINEERING VALUE</div><div className="text-sm font-extrabold text-amber-700">{frame ? frame.value.toPrecision(6) : '—'}</div></div>
+      </div>
+      <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 font-mono text-[9px] text-emerald-400 space-y-0.5">
+        <div>[ESA-ADB-STREAM] Mission 1 (2004) · License: {catalog.license}</div>
+        <div>[ESA-ADB-STREAM] Channel {frame?.channel || '—'} @ {frame?.timestamp || '—'} → value {frame ? frame.value : '—'}</div>
+        <div className="text-slate-500">Anomalous intervals: labels.csv · Channels stored: datasets/raw/esa_adb/csv/channels/</div>
+      </div>
+    </div>
+  );
+});
+
+interface StreamCardsProps { liveStreams: LiveStreamData | null; fleetTles: FleetTle[] | null; }
+
+const StreamCards = React.memo(function StreamCards({ liveStreams, fleetTles }: StreamCardsProps) {
+  return (
+    <div className="grid grid-cols-5 gap-2.5">
+      <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.kp ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}><Activity className={`w-4 h-4 mx-auto ${liveStreams?.kp ? 'text-emerald-600' : 'text-slate-400'}`} /><div className="text-[9px] text-slate-500 font-bold mt-1">GEOMAG Kp</div><div className="text-sm font-extrabold text-sky-800">{liveStreams?.kp?.latest?.kp?.toFixed(2) ?? '—'}</div><div className="text-[8px] text-slate-400">NOAA SWPC</div></div>
+      <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.xray ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}><SunMedium className={`w-4 h-4 mx-auto ${liveStreams?.xray ? 'text-emerald-600' : 'text-slate-400'}`} /><div className="text-[9px] text-slate-500 font-bold mt-1">SOLAR X-RAY</div><div className="text-sm font-extrabold text-amber-700">{liveStreams?.xray?.latest?.fluxClass ?? '—'}</div><div className="text-[8px] text-slate-400">GOES-18 1-8Å</div></div>
+      <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.solarWind ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}><Wind className={`w-4 h-4 mx-auto ${liveStreams?.solarWind ? 'text-emerald-600' : 'text-slate-400'}`} /><div className="text-[9px] text-slate-500 font-bold mt-1">SOLAR WIND</div><div className="text-sm font-extrabold text-emerald-700">{liveStreams?.solarWind?.latest?.speed?.toFixed(0) ?? '—'} <span className="text-[9px]">km/s</span></div><div className="text-[8px] text-slate-400">NASA WIND RTSW</div></div>
+      <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.f107 ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}><Radio className={`w-4 h-4 mx-auto ${liveStreams?.f107 ? 'text-emerald-600' : 'text-slate-400'}`} /><div className="text-[9px] text-slate-500 font-bold mt-1">F10.7 FLUX</div><div className="text-sm font-extrabold text-indigo-700">{liveStreams?.f107?.latest?.flux?.toFixed(0) ?? '—'} <span className="text-[9px]">sfu</span></div><div className="text-[8px] text-slate-400">NOAA SWPC</div></div>
+      <div className={`p-2.5 rounded-lg border text-center ${fleetTles ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}><Satellite className={`w-4 h-4 mx-auto ${fleetTles ? 'text-emerald-600' : 'text-slate-400'}`} /><div className="text-[9px] text-slate-500 font-bold mt-1">FLEET TLEs</div><div className="text-sm font-extrabold text-slate-800">{fleetTles?.length ?? '—'}</div><div className="text-[8px] text-slate-400">CelesTrak GP</div></div>
+    </div>
+  );
+});
+
+
 export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   onClose,
 }) => {
+  const headingId = useId();
   const [esaFeed, setEsaFeed] = useState<EsaFrame | null>(null);
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null);
   const [telemanomSummary, setTelemanomSummary] = useState<TelemanomSummary | null>(null);
@@ -225,6 +287,9 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const [feedDiagnostics, setFeedDiagnostics] = useState<string[]>([]);
   // ENH-09: boot-time dataset presence probe (cached session-wide).
   const [presence, setPresence] = useState<DatasetPresence | null>(null);
+  const presenceProbeDone = presence !== null;
+  const lastOpssatRef = useRef<EsaFrame | null>(null);
+  const lastAdbRef = useRef<{ channel: string; timestamp: string; value: number } | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -334,9 +399,9 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
         liveTelemetryService.getNextEsaTelemetryFrame()
           .then(frame => {
             if (mounted) {
+              if (sameEsaFrame(frame, lastOpssatRef.current)) return;
+              lastOpssatRef.current = frame;
               setEsaFeed(frame);
-              // K4-16: NODATA/ERROR sentinels are not frames. Counting them made
-              // "Frames received" climb forever on a dead feed.
               if (esaIngestState(frame) === 'frame-received') setEsaFrameCount(c => c + 1);
             }
           })
@@ -360,7 +425,10 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
         if (!mounted) return;
         liveTelemetryService.getNextEsaAdbFrame()
           .then(frame => {
-            if (mounted && frame) setEsaAdbFrame(frame);
+            if (mounted && frame && !sameAdbFrame(frame, lastAdbRef.current)) {
+              lastAdbRef.current = frame;
+              setEsaAdbFrame(frame);
+            }
           })
           .catch(cause => {
             recordFault('ESA-ADB frame poll')(cause);
@@ -395,7 +463,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const liveHeader = liveHeaderBadge(liveStreams, streamError, streamPollSettled, esaCacheStale);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -405,7 +473,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-900">
+                <h2 id={headingId} className="text-sm font-bold text-slate-900">
                   REAL-TIME TELEMETRY FEEDS & PUBLIC ON-ORBIT DATA ASSETS
                 </h2>
                 <span
@@ -543,38 +611,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
           </div>
 
           {/* All 5 Agency Live Streams Grid */}
-          <div className="grid grid-cols-5 gap-2.5">
-            <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.kp ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}>
-              <Activity className={`w-4 h-4 mx-auto ${liveStreams?.kp ? 'text-emerald-600' : 'text-slate-400'}`} />
-              <div className="text-[9px] text-slate-500 font-bold mt-1">GEOMAG Kp</div>
-              <div className="text-sm font-extrabold text-sky-800">{liveStreams?.kp?.latest?.kp?.toFixed(2) ?? '—'}</div>
-              <div className="text-[8px] text-slate-400">NOAA SWPC</div>
-            </div>
-            <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.xray ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}>
-              <SunMedium className={`w-4 h-4 mx-auto ${liveStreams?.xray ? 'text-emerald-600' : 'text-slate-400'}`} />
-              <div className="text-[9px] text-slate-500 font-bold mt-1">SOLAR X-RAY</div>
-              <div className="text-sm font-extrabold text-amber-700">{liveStreams?.xray?.latest?.fluxClass ?? '—'}</div>
-              <div className="text-[8px] text-slate-400">GOES-18 1-8Å</div>
-            </div>
-            <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.solarWind ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}>
-              <Wind className={`w-4 h-4 mx-auto ${liveStreams?.solarWind ? 'text-emerald-600' : 'text-slate-400'}`} />
-              <div className="text-[9px] text-slate-500 font-bold mt-1">SOLAR WIND</div>
-              <div className="text-sm font-extrabold text-emerald-700">{liveStreams?.solarWind?.latest?.speed?.toFixed(0) ?? '—'} <span className="text-[9px]">km/s</span></div>
-              <div className="text-[8px] text-slate-400">NASA WIND RTSW</div>
-            </div>
-            <div className={`p-2.5 rounded-lg border text-center ${liveStreams?.f107 ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}>
-              <Radio className={`w-4 h-4 mx-auto ${liveStreams?.f107 ? 'text-emerald-600' : 'text-slate-400'}`} />
-              <div className="text-[9px] text-slate-500 font-bold mt-1">F10.7 FLUX</div>
-              <div className="text-sm font-extrabold text-indigo-700">{liveStreams?.f107?.latest?.flux?.toFixed(0) ?? '—'} <span className="text-[9px]">sfu</span></div>
-              <div className="text-[8px] text-slate-400">NOAA SWPC</div>
-            </div>
-            <div className={`p-2.5 rounded-lg border text-center ${fleetTles ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-100 border-slate-200'}`}>
-              <Satellite className={`w-4 h-4 mx-auto ${fleetTles ? 'text-emerald-600' : 'text-slate-400'}`} />
-              <div className="text-[9px] text-slate-500 font-bold mt-1">FLEET TLEs</div>
-              <div className="text-sm font-extrabold text-slate-800">{fleetTles?.length ?? '—'}</div>
-              <div className="text-[8px] text-slate-400">CelesTrak GP</div>
-            </div>
-          </div>
+          <StreamCards liveStreams={liveStreams} fleetTles={fleetTles} />
 
           {/* Fleet TLE Registry */}
           {fleetTles && fleetTles.length > 0 && (
@@ -596,59 +633,10 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
           )}
 
           {/* ESA-ADB Mission 1 Live Stream */}
-          {esaAdbCatalog && (
-            <div className="space-y-2">
-              <span className="font-bold text-slate-900 block text-xs">
-                ESA Anomaly Dataset — Mission 1 Telemetry Stream (Zenodo DOI: 10.5281/zenodo.12528696)
-              </span>
-              <div className="grid grid-cols-4 gap-2.5">
-                <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center">
-                  <div className="text-[9px] text-slate-500 font-bold">MISSION CHANNELS</div>
-                  <div className="text-sm font-extrabold text-sky-700">{esaAdbCatalog.totalChannels}</div>
-                </div>
-                <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center">
-                  <div className="text-[9px] text-slate-500 font-bold">TOTAL SAMPLES</div>
-                  <div className="text-sm font-extrabold text-indigo-700">{esaAdbCatalog.totalRows.toLocaleString()}</div>
-                </div>
-                <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center">
-                  <div className="text-[9px] text-slate-500 font-bold">LIVE CHANNEL</div>
-                  <div className="text-sm font-extrabold text-emerald-700">{esaAdbFrame?.channel || '—'}</div>
-                </div>
-                <div className="p-2.5 bg-white rounded-lg border border-slate-200 text-center">
-                  <div className="text-[9px] text-slate-500 font-bold">ENGINEERING VALUE</div>
-                  <div className="text-sm font-extrabold text-amber-700">
-                    {esaAdbFrame ? esaAdbFrame.value.toPrecision(6) : '—'}
-                  </div>
-                </div>
-              </div>
-              <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 font-mono text-[9px] text-emerald-400 space-y-0.5">
-                <div>[ESA-ADB-STREAM] Mission 1 (2004) · License: {esaAdbCatalog.license}</div>
-                <div>[ESA-ADB-STREAM] Channel {esaAdbFrame?.channel || '—'} @ {esaAdbFrame?.timestamp || '—'} → value {esaAdbFrame ? esaAdbFrame.value : '—'}</div>
-                <div className="text-slate-500">Anomalous intervals: labels.csv · Channels stored: datasets/raw/esa_adb/csv/channels/</div>
-              </div>
-            </div>
-          )}
+          {esaAdbCatalog && <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} />}
 
           {/* Live ESA OPS-SAT Frame Inspector */}
-          <div className="space-y-2">
-            <span className="font-bold text-slate-900 block text-xs">
-              Live ESA OPS-SAT Telemetry De-commutator Stream (Zenodo DOI: 10.5281/zenodo.15108715)
-            </span>
-            <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 font-mono text-[10px] text-emerald-400 space-y-1 overflow-x-auto shadow-inner">
-              <div>[ESA-INGEST-STREAM] Sync Timestamp: {esaSyncTimestamp(esaFeed)}</div>
-              <div>[ESA-INGEST-STREAM] Spacecraft: ESA OPS-SAT (3U CubeSat In-Orbit Anomaly Lab)</div>
-              <div>[ESA-INGEST-STREAM] Transducer: Channel {esaChannelLabel} | Engineering Value: {liveFrame ? liveFrame.value.toFixed(6) : '—'}</div>
-              <div>[ESA-INGEST-STREAM] Anomaly Label: {liveFrame ? (liveFrame.isAnomaly ? 'ANOMALOUS (1)' : 'Nominal (0)') : '—'}</div>
-              {datasetSummary?.opssat && (
-                <div>[ESA-INGEST-STREAM] Dataset: {datasetSummary.opssat.totalRows?.toLocaleString() ?? '?'} total rows | License: {datasetSummary.opssat.license || 'CC-BY-4.0'}</div>
-              )}
-              {/* K4-16: was the unconditional "Frame Verified · Backend Stream Active ·
-                  Calibrated Physical Units". Gated on the sentinel channel, because a NODATA or
-                  ERROR tick still fills `esaFeed` and would have made a null-check a louder lie.
-                  Worded about the last request only — the feed exposes no continuity signal. */}
-              <div>[ESA-INGEST-STREAM] Status: {ESA_INGEST_STATUS[esaIngest]}</div>
-            </div>
-          </div>
+          <EsaFrameCard feed={esaFeed} ingest={esaIngest} frameCount={esaFrameCount} presence={presence} isLoading={isLoading} syncTs={esaSyncTimestamp(esaFeed)} channelLabel={esaChannelLabel} channelStateLabel={esaChannelStateLabel} liveFrame={liveFrame} datasetRows={datasetSummary?.opssat ? `${datasetSummary.opssat.totalRows?.toLocaleString() ?? '?'} total rows | License: ${datasetSummary.opssat.license || '—'}` : undefined} />
 
           {/* Verified Public Datasets Table */}
           <div className="space-y-2">
@@ -674,7 +662,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                     <td className="p-3 text-emerald-700 font-bold">
                       {datasetSummary?.opssat?.totalRows?.toLocaleString() ?? (presence?.probed ? 'Not installed' : 'Unavailable')} segments
                     </td>
-                    <td className="p-3 text-slate-500 font-mono">10.5281/zenodo.15108715</td>
+                    <td className="p-3 text-slate-500 font-mono">{datasetSummary?.opssat?.doi || '—'}</td>
                     <td className="p-3">
                       <span className={`flex items-center space-x-1 font-bold ${datasetSummary?.opssat ? 'text-emerald-600' : 'text-slate-400'}`}>
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -688,7 +676,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                     <td className="p-3 text-emerald-700 font-bold">
                       {telemanomSummary?.totalAnomalySequences ?? (presence?.probed ? 'Not installed' : 'Unavailable')} labeled sequences
                     </td>
-                    <td className="p-3 text-slate-500 font-mono">Hundman et al. (KDD 2018)</td>
+                    <td className="p-3 text-slate-500 font-mono">—</td>
                     <td className="p-3">
                       <span className={`flex items-center space-x-1 font-bold ${telemanomSummary ? 'text-emerald-600' : 'text-slate-400'}`}>
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -700,7 +688,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                     <td className="p-3 font-bold text-sky-700">NOAA Space Weather</td>
                     <td className="p-3 text-slate-800">NOAA Space Weather Prediction Center</td>
                     <td className="p-3 text-emerald-700 font-bold">Live real-time 1-min cadence</td>
-                    <td className="p-3 text-slate-500 font-mono">swpc.noaa.gov / GOES-18</td>
+                    <td className="p-3 text-slate-500 font-mono">—</td>
                     <td className="p-3">
                       <span className={`flex items-center space-x-1 font-bold ${liveStreams ? 'text-emerald-600' : 'text-slate-400'}`}>
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -719,10 +707,10 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
               <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm space-y-2">
                 <span className="font-bold text-sky-800 block text-xs">ESA OPS-SAT Detail</span>
                 <div className="text-[10px] text-slate-600 space-y-1">
-                  <div>Source: <strong className="text-slate-900">{datasetSummary.opssat?.source || 'ESA OPS-SAT On-Orbit Telemetry'}</strong></div>
+                  <div>Source: <strong className="text-slate-900">{datasetSummary.opssat?.source || 'Unavailable'}</strong></div>
                   <div>Total segments: <strong className="text-slate-900">{datasetSummary.opssat?.totalRows?.toLocaleString() ?? 'Unavailable'}</strong></div>
-                  <div>License: <strong className="text-emerald-700">{datasetSummary.opssat?.license || 'CC-BY-4.0'}</strong></div>
-                  <div>DOI: <strong className="text-slate-500 font-mono">{datasetSummary.opssat?.doi || '10.5281/zenodo.15108715'}</strong></div>
+                  <div>License: <strong className="text-emerald-700">{datasetSummary.opssat?.license || '—'}</strong></div>
+                  <div>DOI: <strong className="text-slate-500 font-mono">{datasetSummary.opssat?.doi || '—'}</strong></div>
                 </div>
               </div>
               {telemanomSummary && (
@@ -732,7 +720,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                     <div>Spacecraft: <strong className="text-slate-900">{telemanomSummary.spacecrafts?.length ? telemanomSummary.spacecrafts.join(', ') : '— (none reported)'}</strong></div>
                     <div>Channels: <strong className="text-slate-900">{telemanomSummary.totalChannels}</strong></div>
                     <div>Anomaly sequences: <strong className="text-rose-700">{telemanomSummary.totalAnomalySequences}</strong></div>
-                    <div>License: <strong className="text-emerald-700">Apache-2.0 (Caltech/JPL)</strong></div>
+                    <div>License: <strong className="text-emerald-700">—</strong></div>
                   </div>
                 </div>
               )}

@@ -95,7 +95,7 @@ beforeEach(() => {
   });
   feed.probeDatasetPresence.mockResolvedValue(HEALTHY_PRESENCE);
   feed.getCorpusMetadata.mockResolvedValue({
-    esa: { available: true, totalRows: 18500000, source: 'ESA OPS-SAT', doi: '10.5281/zenodo.15108715', license: 'CC-BY-4.0' },
+    esa: { available: true, totalRows: 18500000, source: 'ESA OPS-SAT', doi: '10.5281/zenodo.12588358', license: 'CC-BY-4.0' },
     nasa: { totalChannels: 4, totalAnomalySequences: 2, spacecrafts: ['SMAP'], channels: ['SMAP_chan_1'] },
   });
   feed.fetchEsaAdbCatalog.mockResolvedValue({ totalChannels: 76, totalRows: 1000, license: 'CC-BY-4.0', channels: [{ channel: 'ch1' }] });
@@ -371,7 +371,7 @@ describe('W59 — a MEASURED ZERO is telemetry, not an absence (10 Hz honesty)',
   // "no data", and — because the presence dot at line 483 keys off a different
   // expression — indistinguishable from "backend not installed".
   const ZERO_SUMMARY = {
-    esa: { available: true, totalRows: 18500000, source: 'ESA OPS-SAT', doi: '10.5281/zenodo.15108715', license: 'CC-BY-4.0' },
+    esa: { available: true, totalRows: 18500000, source: 'ESA OPS-SAT', doi: '10.5281/zenodo.12588358', license: 'CC-BY-4.0' },
     nasa: { totalChannels: 0, totalAnomalySequences: 0, spacecrafts: [], channels: [] },
   };
 

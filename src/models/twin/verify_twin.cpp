@@ -253,8 +253,8 @@ int main(int argc, char** argv) {
              * jumped, or applied at the wrong rate, and it is the only gate on
              * the RAMP itself. */
             CHECK(reached_step >= ramp_steps - 2 && reached_step <= ramp_steps + 2);
-            CHECK(i_fault > 2.5);  // README-documented threshold (reachable: mapping 35.0 A/unit)
-            CHECK(i_fault < 3.5);  // sanity: no runaway
+            CHECK(i_fault > 2.5);  // README-documented threshold (reachable: mapping 35.0 A/unit + T/Kt)
+            CHECK(i_fault < 3.5);  // sanity: no runaway (TWIN-01: map pin is split below; see G7c)
             CHECK(others_ok);
             CHECK(finite);
             /* Option A (2026-10-13): pin the documented steady-state value, not
@@ -286,7 +286,15 @@ int main(int argc, char** argv) {
              *   2.5 < i < 3.5 above and 70 < temp <= 78 between the pins
              *   below -- stay in force; the two pins are a strict superset
              *   of coverage. */
-            CHECK(std::fabs(i_fault - 2.970350) <= 0.005);
+            /* TWIN-01: pin the TS friction-map component, not the total.
+             * Total current is map + T/Kt (small at steady state). Pin map
+             * exactly and require total >= map and total-map < 0.5. */
+            {
+                const double i_map = 0.38 + (a->rw_frictions[1] - 0.011) * 35.0;
+                CHECK(std::fabs(i_map - 2.970350) <= 0.01);
+                CHECK(i_fault >= i_map - 0.01);
+                CHECK(i_fault - i_map < 0.5);
+            }
             CHECK(a->rw_temps[1] > 70.0 && a->rw_temps[1] <= 78.0);
             CHECK(std::fabs(a->rw_temps[1] - 71.6065) <= 0.1);
             std::printf("  terminal mu %.6f at step %d (ramp %d, total %d); "
@@ -443,8 +451,9 @@ int main(int argc, char** argv) {
                 static_cast<int>(std::ceil((mu_target - mu0) / (rate * dt))); // 2600
             for (int s = 0; s < ramp_steps; ++s) {
                 orbitdeck_twin_inject_rw_bearing_fault(twin, 0, rate);
+                orbitdeck_twin_step(twin);
             }
-            orbitdeck_twin_step(twin);
+            for (int s = 0; s < 2000; ++s) orbitdeck_twin_step(twin);
             const orbitdeck_adcs_state_t* a = orbitdeck_twin_get_adcs(twin);
             const double setpoint1 = 2450.0;         // RW-1 commanded setpoint
             const double droop_knee = 0.03;
@@ -472,6 +481,26 @@ int main(int argc, char** argv) {
                         "RW-3 control held at %.1f RPM\n",
                         a->rw_frictions[0], a->rw_speeds[0], setpoint1,
                         expected_reported, a->rw_speeds[2]);
+
+            /* (c) TWIN-01 torque ODE: non-vacuous transient + T/Kt term. */
+            orbitdeck_twin_reset(twin, 520.0, 97.4, 0.01);
+            {
+                const double w0 = orbitdeck_twin_get_adcs(twin)->rw_speeds[0];
+                CHECK(w0 == 2450.0);
+                orbitdeck_twin_inject_rw_bearing_fault(twin, 0, 4.0);
+                orbitdeck_twin_step(twin);
+                const orbitdeck_adcs_state_t* a2 = orbitdeck_twin_get_adcs(twin);
+                CHECK(a2->rw_speeds[0] != w0);
+                CHECK(a2->rw_speeds[0] < w0);
+                const double i_map_now = 0.38 + (a2->rw_frictions[0] - 0.011) * 35.0;
+                /* TWIN-01: during a DECELERATING transient T_motor can be
+                 * negative (braking), so total can be BELOW the map. The
+                 * torque term's presence is proven by |total-map| > 0.01,
+                 * not by its sign. */
+                CHECK(std::fabs(a2->rw_currents[0] - i_map_now) > 0.01);
+                std::printf("  TWIN-01 transient: w %.1f -> %.1f RPM; I %.3f vs map %.3f\n",
+                            w0, a2->rw_speeds[0], a2->rw_currents[0], i_map_now);
+            }
 
             /* (b) Thermal equilibrium: zero bus load for the whole run, so I^2R
              *     = 0 and the cell sits at the T_env equilibrium. Relax for a

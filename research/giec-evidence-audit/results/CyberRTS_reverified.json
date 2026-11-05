@@ -1,0 +1,37 @@
+{
+  "item_name": "CyberRTS re-verification with working URL",
+  "category": "competitor",
+  "why_it_matters": "Batch 2 identified CyberRTS as the closest competitor to OrbitDeck found in either pass, but the working domain was not recorded — the batch-2 fetch reached the company through a source that has since proven unreliable, and www.cyberrts.com fails to fetch. This file re-verifies the finding against the live site so the evidence is citable and durable.",
+  "repo_anchor": "Competitive matrix (absent row); outline item 'New entrants in browser-based satellite-ops rehearsal'",
+  "verdict": "CONFIRMED",
+  "claim_status": "supported",
+  "quoted_evidence": "www.cyberrts.space (fetched 2026-10-16; www.cyberrts.com fails to fetch): 'Coordinate. Execute. Deliver. Manufacturing Virtual Space Systems, Operational Tools, and Mission-Critical Infrastructure.' 'CyberRTS was born from firsthand experience with the limitations of traditional training and simulation ranges. Veteran-founded and proudly U.S.-built.' 'Our guiding principle is simple: Preparedness Through Operational Training. We develop tools that enable organizations, from classrooms to command centers, to train, operate, and adapt in lifelike environments before live missions ever begin.' 'Our platforms empower individuals and organizations to train on critical aerospace infrastructure, analyze real-world trajectory data, and simulate large-scale orbital environments. From education to operations to decision-making, CyberRTS accelerates mission success across the entire lifecycle, both on the ground and in orbit.' First Orbit — 'Satellite Operations Training': 'Comprehensive operational training simulator for satellite commanding and mission execution. Learn telemetry analysis, orbital maneuvers, and anomaly response through hands-on scenarios. From student lessons to professional certification.' Tagged 'Education Training Operations · 4,000+ Users · Available Now • Free to Use.' RED WATCH — 'Trajectory Analysis in 30 Seconds': 'Ingest 10+ trajectory formats or generate data on-demand with integrated Compute Engine partners like Aloha Autonomy. Get instant 3D visualization, automatic threat classification, and satellite conjunction screening in seconds.' Tagged 'Universal Formats · Threat Detection · Compute Engine.' RED ORBIT — 'Predictive Space Analysis': '8 million objects rendered in seconds. Professional multi-body physics with selective N-body calculations for critical regions. Zero installation, browser-based deployment.' Tagged '8M Objects · N-Body Physics · Browser-Based.'",
+  "current_figure": {
+    "working_url": "https://www.cyberrts.space/",
+    "broken_url": "https://www.cyberrts.com/ (fetch fails)",
+    "founding": "Veteran-founded, U.S.-built",
+    "positioning": "'Preparedness Through Operational Training' — 'from classrooms to command centers'",
+    "first_orbit": "Browser-delivered satellite ops training simulator; telemetry analysis, orbital maneuvers, anomaly response; 4,000+ users; free",
+    "red_watch": "Trajectory analysis / conjunction screening; integrates Aloha Autonomy compute engine",
+    "red_orbit": "Browser-based predictive orbital analysis; 8M objects; N-body physics",
+    "revenue_model": "First Orbit is free-to-use; no paid tiers visible on the site",
+    "site_maturity": "Homepage stat counters render as placeholder '0+ 0+ 0%' — early-stage or incomplete site build"
+  },
+  "prior_repo_figure": "Batch-2 finding: CyberRTS is 'the closest match to OrbitDeck found in either research pass' and is absent from the competitor matrix.",
+  "delta": "The finding holds in full against the live site. First Orbit's own description — 'comprehensive operational training simulator for satellite commanding and mission execution… anomaly response through hands-on scenarios… from student lessons to professional certification' — is structurally OrbitDeck's product description, delivered in a browser, at zero price, to 4,000+ users. RED ORBIT adds the same browser-based delivery model OrbitDeck uses. Two things temper the threat: First Orbit is free (no demonstrated revenue), and the site itself looks early-stage (placeholder counters, single-page marketing). But 'free' can also be a deliberate land-grab, and 4,000+ users on a free training tool is real adoption.",
+  "diligence_safe_rewrite": "CyberRTS (veteran-founded, U.S.-built) offers First Orbit, a browser-based 'comprehensive operational training simulator for satellite commanding and mission execution' covering 'telemetry analysis, orbital maneuvers, and anomaly response through hands-on scenarios', free to use with 4,000+ users and professional certification, plus RED WATCH and RED ORBIT (browser-based trajectory analysis and 8-million-object orbital prediction). OrbitDeck's differentiation from CyberRTS is depth of subsystem-level fault rehearsal with FDIR procedure execution, instructor/trainee session control, and after-action review — capabilities First Orbit does not advertise — rather than the browser-based delivery model or the training category itself.",
+  "still_unsubstantiated": [
+    "Whether CyberRTS is a funded company with a revenue roadmap or a side project — no pricing, no funding announcement, no team page found",
+    "Whether First Orbit's 'anomaly response' covers subsystem faults (the OrbitDeck category) or is limited to operational/telemetry anomalies",
+    "What the 4,000+ user count represents (registrations, active users, students vs professionals)"
+  ],
+  "source_url": "https://www.cyberrts.space/",
+  "fetch_date": "2026-10-16",
+  "secondary_confirmation": "www.cyberrts.com attempted 2026-10-16 (fetch failed); two web searches for 'CyberRTS First Orbit' and the product phrase returned no third-party coverage — the company appears to have minimal press footprint",
+  "source_type": "vendor_page",
+  "commercial_use_blocker": null,
+  "submission_impact": "MATERIAL. The C1 gap statement must be rewritten to acknowledge CyberRTS and then differentiate on depth (FDIR procedure execution, fault injection, instructor-led sessions, AAR), not on category. A reviewer who searches 'browser satellite training simulator' will find First Orbit; the submission should show it already did.",
+  "urgency": "pre_submission",
+  "notes": "Record the .space domain, not the .com. The batch-2 JSON should be read alongside this one; this file supersedes it for citation purposes.",
+  "follow_up_needed": "Check First Orbit's actual product page (cyberrts.space/first-orbit) for whether fault injection and procedure rehearsal exist; that is the make-or-break differentiation question."
+}
