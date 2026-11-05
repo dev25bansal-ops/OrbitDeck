@@ -1,0 +1,85 @@
+# OrbitDeck — Hugging Face upload exclusions (defense in depth)
+#
+# WHY THIS FILE EXISTS
+# `huggingface_hub.HfApi.upload_folder()` explicitly does NOT honor .gitignore
+# (verified in huggingface_hub 1.18.0 hf_api.py: "the .gitignore file is not
+# taken into account"). So a naive `hf upload <folder>` of the repo root would
+# upload the local RSA signing key, the dev .env, node_modules, and all 36 GB
+# under datasets/ — including the ESA-ADB corpus, which carries NO licence and
+# therefore may not be redistributed.
+#
+# .hfignore is NOT read automatically by huggingface_hub either. It is the
+# human-readable contract for what the push scripts in tools/ exclude; keep it
+# and hf_push_public.sh in sync.
+
+# --- Secrets & key material: never upload -------------------------------
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.local
+**/keys/
+**/*.pem
+**/*.pem.new
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/.git-credentials
+**/.netrc
+
+# --- Datasets: 36 GB, incl. ESA-ADB with NO licence declared -------------
+datasets/
+
+# --- Confidential business material (see HF_PUSH_AUDIT_2026-11-05.md) ----
+# Strategy vault: pricing, unit economics, ARR roadmap, LOI targets,
+# competitor playbook. Also compiled into the web bundle via vault-snapshot/.
+OrbitDeckVault/
+src/web/src/data/vault-snapshot/
+# Internal security audit docs with exploit reproductions / pre-fix vulns.
+docs/audits/
+research/
+ISSUES_AND_REQUIRED_FIXES.md
+ISSUES_CATALOG_v4_2026-09-17.md
+GRAND_FLEET.md
+FLEET_OPS.md
+SESSION_HANDOFF.md
+OrbitDeck_Concept_Note.pdf
+docs/pricing.md
+
+# --- Dependencies and build output --------------------------------------
+node_modules/
+**/node_modules/
+outputs/
+build-test/
+tmp-*/
+tmp-x.txt
+tmp-findings.txt
+unity-srd-viewer/Library/
+unity-srd-viewer/Builds/
+unity-srd-viewer/Logs/
+unity-srd-viewer/obj/
+unity-srd-viewer/TestResults*.xml
+
+# --- Agent / session / audit scratch ------------------------------------
+.mimosa/
+.claude/
+.research/
+.audit-120/
+.adoption-drafts/
+.zcode
+.linkfiles.txt
+.spec.tmp.md
+.tmp_prov_check.py
+
+# --- Transient logs ------------------------------------------------------
+*.log
+*.tlog
+b06_*.log
+vitest-*.log
+debug.log
+_archive/
+
+# --- Our own audit scratch ----------------------------------------------
+.push-sweep/

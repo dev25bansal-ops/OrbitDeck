@@ -6,7 +6,12 @@ Display connected) and **Station B** (the friend, had the GitHub clone).
 remaining lane.** The lane descriptions below are kept unchanged as the
 reference for what each lane was and how it is verified; the current state of
 each lane is in the Status section right after this. The Unity SRD viewer
-(`unity-srd-viewer/`) is committed at `1b3d855c`.
+(`unity-srd-viewer/`) is committed at `1b3d855c` with later scene work
+through `584ddf9f`; the working tree additionally holds an UNCOMMITTED
+WIP overlay (107 untracked files under `unity-srd-viewer/`, verified
+2026-11-04 via `git status --porcelain -- unity-srd-viewer/`; zero tracked
+files modified). It is not DONE until that WIP is committed — do not claim
+it as committed.
 
 **Architecture (locked):** the Unity viewer is a *display client only*. The web
 console remains the single source of truth (physics engine, server, ML). Unity
@@ -15,7 +20,13 @@ renders the live twin streamed over socket.io `mirror_state` and imports the
 
 ---
 
-## Status (2026-10-14)
+## Status (2026-10-14) — historical
+
+> Historical record, kept for provenance. It is superseded by the
+> 2026-10-17 Status section in
+> [`docs/twin-srd-audit-2026-10-17.md`](docs/twin-srd-audit-2026-10-17.md),
+> which is the current gate state: all gates green, with the 3 MB free-RAM
+> player build (open gate G6) and the Unity CI runner decision still open.
 
 **Done (verified):**
 - **Lane B-3 (C++ twin fidelity): DONE.** All 5 roadmap items merged to master
@@ -30,20 +41,16 @@ renders the live twin streamed over socket.io `mirror_state` and imports the
   master (engine cache TTL, server freshness pass-through, store per-feed
   stale/ageMs, HUD badge); the `*.lane4.test.ts`/`.test.tsx` files pass 22/22.
 
-**In progress:**
-- **Unity gate (Lane A-1):** runtime C# compiles with 0 errors; 4 of 5
-  assemblies build; the 5th (the GLB importer,
-  `Assets/Editor/GlbImport/SatelliteGlbImporter.cs`) is being fixed by an
-  active agent. Sony plugin is downloaded at
-  `D:/srd-install/downloads/srdisplay-unity-plugin_v2.6.0.02120.unitypackage`
-  and a separate agent is pre-verifying it imports cleanly.
-- **CI baseline:** master has been red for many pushes; the failures are
-  pre-existing (TrendRecorder.test.tsx tsc errors, perf.spec.ts software-GL on
-  the CI runner, 3 server tests, the compiled-twin workflow's missing-golden
-  config, Docker boot). Being fixed by a separate agent.
-- **Remaining C++ sub-items:** as listed above under Lane B-3 — in progress.
-- **LOD1 detailing (Lane B-2):** in progress (the optional detailing pass;
-  STATION_B_TODO.md records the LOD1 asset at 178 KiB against the 300 KiB
+**In progress (2026-10-14, superseded):**
+- **Unity gate (Lane A-1):** runtime C# compiles with 0 errors, all 5
+  assemblies build; see the audit for the current EditMode/smoke results.
+- **CI baseline (2026-10-14, historical):** master was red for many pushes;
+  those failures are fixed — master's web+server suites are green; current
+  counts are in `docs/continuous-build/health.json`.
+- **Remaining C++ sub-items:** TWIN-01/02 (non-vacuous torque ODE, nonlinear
+  thermal) — still open; see the audit.
+- **LOD1 detailing (Lane B-2):** see the audit for the current asset state
+  (STATION_B_TODO.md records the LOD1 asset at 178 KiB against the 300 KiB
   budget — verify against current code).
 
 ---

@@ -102,12 +102,16 @@ software, and every run is measured and reviewed.
   human operator can execute it in tempo.
 - C++ digital-twin library (`src/models/twin`) with an `extern "C"` API and a
   verification harness run through CMake/CTest (reference-only: the
-  JS physics engine is the primary runtime; JS↔C++ numerical parity is NOT
-  established. The harness carries two separate determinism gates — one
-  proving the compiled engine reproduces itself, one comparing it against a
-  golden vector from the TypeScript engine, which is currently RED because
-  the two differ in step cadence, noise model and live-feed coupling.
-  ARCH-02).
+  JS physics engine is the primary runtime; JS↔C++ numerical parity is
+  DESCOPED pending owner reconcile — see `docs/twin-srd-audit-2026-10-17.md`
+  G6/ISS-05. The only green build is
+  `cmake -S src/models/twin -B build -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF`;
+  with the default ON the G6 gate is RED by design and the CMake default is
+  deliberately not flipped until the reconcile is green. The harness carries
+  two separate determinism gates — one proving the compiled engine
+  reproduces itself, one comparing it against a golden vector from the
+  TypeScript engine, which is currently RED because the two differ in step
+  cadence, noise model and live-feed coupling. ARCH-02).
 - MCC console mode (2026-09-18 fleet): dark flight-console theme (Tailwind v4
   `@theme` tokens), MET/TET mission clock with T− countdown and HOLD
   (`src/web/src/state/missionClock.ts`), master-alarm 3-light annunciator with
@@ -153,7 +157,29 @@ software, and every run is measured and reviewed.
   bundle-budget and preload-set gates, asset budgets, a dataset-absent ML
   parity check, an ONNX deployed-vs-parity digest check, a docker-smoke job
   (builds both image targets and probes `/api/health`), and Playwright E2E.
+  There is no Unity EditMode gate in CI: the Unity tests run locally only
+  (the `srd-protocol` harness is Node-only).
 - Docker Compose deployment (nginx-served web + Node server, optional Redis).
+
+## Commercial
+
+OrbitDeck is sold per organisation, per year; the named seat is the metered
+entitlement inside the organisation (a roster limit, not a per-seat price —
+see [`docs/pricing.md`](docs/pricing.md), transcribed from
+`src/shared/commercial.ts`). Enterprise is quote-only, rendered "from
+₹10,00,000/yr" with a published band of ₹1–2 cr, and is not self-serve.
+Support: open a GitHub issue on this repository (or contact OrbitDeck
+Aerospace Technologies Pvt. Ltd., Tamil Nadu, India).
+
+First run (5 steps):
+
+1. **mint-token** — `POST /api/auth/token` (trainee tokens mint anonymously;
+   instructor/observer issuance requires `TOKEN_REGISTRATION_SECRET`).
+2. **create-room** — mint a room via the instructor room console (Room button).
+3. **claim-seat** — join the room as a trainee seat (Socket.IO, JWT handshake).
+4. **run-scenario** — the instructor injects faults; work the FDIR checklist.
+5. **export-AAR** — file the after-action record (`POST /api/aar`) and export
+   the PDF certificate.
 
 ## Architecture
 
@@ -256,7 +282,7 @@ RS256 keypair is set (fail-closed).
 | Web unit (vitest) | `cd src/web && npx vitest run` (or `npm run test:json` to refresh the evidence) | counts: `docs/continuous-build/health.json` `web` fields — generated, never restated |
 | Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` (or `npm run test:json`) | counts: `health.json` `server` fields |
 | Browser E2E (Playwright) | `cd src/web && npx playwright test` | specs/tests: `health.json` `e2e` fields; chromium — the CI `web-e2e` job (1 worker, 1 retry) |
-| C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build` (in `src/models/twin`) | C++ gates pass; the TS↔C++ parity gate (G6) is RED until a golden vector is captured — parity is NOT established |
+| C++ twin harness | `cmake -S . -B build -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF && cmake --build build && ctest --test-dir build -LE parity` (in `src/models/twin`) | C++ gates pass; the TS↔C++ parity gate (G6) is DESCOPED pending owner reconcile (audit G6/ISS-05) — the OFF build is the only green build; parity is NOT established |
 
 Server tests must run with `--no-file-parallelism` because parallel workers collide
 on port 4000. The CI workflow runs both typechecks (app + tests project), oxlint,

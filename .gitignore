@@ -96,3 +96,23 @@ tmp-lod1/
 tmp-renderer-fix/
 .tmp-reproroot.mjs
 .tmp-shcomment.sh
+
+# --- W69 push hygiene: local-only state that must never be published -------
+# Tool hook-state snapshot cache (5000 files / 52 MB). No secrets found in it,
+# but it snapshots third-party source (Unity packages) and is pure noise.
+.mimosa/
+# Out-of-source CMake/MSVC build tree for the compiled twin.
+build-test/
+# Agent orchestration / audit scratch.
+.research/
+.audit-120/
+.push-sweep/
+.zcode
+.linkfiles.txt
+.spec.tmp.md
+.tmp_prov_check.py
+tmp-x.txt
+tmp-findings.txt
+
+# W69: agent probe scratch
+tmp-umbra/
