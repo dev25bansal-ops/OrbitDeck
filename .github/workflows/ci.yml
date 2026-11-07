@@ -156,15 +156,20 @@ jobs:
       # Task #21 (Wave 40): test:json runs the same suite and writes the
       # vitest JSON reporter artifact (outputs/health/web-vitest.json) the
       # health-report job turns into docs/continuous-build/health.json.
+      # --maxWorkers=4: the default fan-out on a 16-thread runner OOMs the
+      # forks pool ("Failed to start forks worker", 2026-11-07 run
+      # 42405380914); the suite is green at 4 workers (322 files / 5523
+      # passed, measured 2026-11-07).
       - name: Unit tests (vitest run, + JSON reporter)
-        run: npm run test:json
+        run: npm run test:json -- --maxWorkers=4
 
       # D-14: coverage thresholds live in vite.config.ts (lines 68 / branches 58,
       # set just below the 2026-09-21 measurement of 68.37 / 58.98 — the
       # aspirational 70/60 this comment used to cite never passed). Run them for
       # real; keep the numbers honest by failing when measured coverage drops.
+      # --maxWorkers=4: same fork-pool OOM as the unit-test step above.
       - name: Coverage thresholds (vitest --coverage)
-        run: npm run test:coverage
+        run: npm run test:coverage -- --maxWorkers=4
 
       # Wave 40: ship the coverage json-summary (vite.config.ts reports now
       # include json-summary) as part of the health evidence bundle.
@@ -735,6 +740,11 @@ jobs:
         # ONE shell line, where an inline `#` is a shell comment — that once
         # silently ate -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF. Comments belong
         # HERE (above `run:`); the body is commands only.
+        # shell: bash — inside the ubuntu container the default shell is dash,
+        # which rejects `set -o pipefail` ("Illegal option -o pipefail",
+        # 2026-11-07 run 42405380914). extract_steps.cjs reads `run:` only,
+        # so this key does not change the graded bodies.
+        shell: bash
         run: |
           set -euo pipefail
           if [ "$BITS" = 32 ]; then
@@ -758,6 +768,8 @@ jobs:
         # evidence, which is the same class as a threshold no job runs. Also
         # RED when the pinned FP environment moved (math, contract) or the libc
         # is not the glibc these rows were measured against.
+        # shell: bash — dash inside the container rejects `set -o pipefail`.
+        shell: bash
         run: |
           set -euo pipefail
           key="$(./build/verify_twin --fp-env | tail -1)"
@@ -857,6 +869,8 @@ jobs:
         # FAIL-with-0-failed-assertions — a body that only ever sees the honest
         # state has not been tested. The green path is the last row, and it is
         # green because the mismatch is REPORTED, not because parity holds.
+        # shell: bash — dash inside the container rejects `set -o pipefail`.
+        shell: bash
         run: |
           set -euo pipefail
           GOLDEN=parity_golden.txt
