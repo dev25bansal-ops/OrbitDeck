@@ -30,6 +30,23 @@ export type Block =
   | { kind: 'table'; header: string[]; rows: string[][] };
 
 /**
+ * Block-opening predicates, shared by the branch that CONSUMES a line and the
+ * paragraph branch's stop list. They must stay the same object: a stop list
+ * rejecting a BROADER set than the branches consume leaves a line that no branch
+ * advances past, and the outer `while (i < lines.length)` spins forever pushing
+ * empty paragraphs. A bare fence-prefix test did exactly that — it rejected
+ * ```` and ```c++, neither of which the fence branch accepts. Measured
+ * 2026-11-07; pinned by the termination contract in adoptionProgramme.test.tsx.
+ *
+ * None carries /g, so .test() and .match() never mutate lastIndex and sharing
+ * them is safe. (The inline scanner's hazard is the opposite case: a GLOBAL
+ * regex shared across recursion — see markdown.tsx.)
+ */
+const FENCE_LINE = /^\s*```\s*([\w-]*)\s*$/;
+const FENCE_END = /^\s*```\s*$/;
+const HEADING_LINE = /^(#{1,4})\s+(.*)$/;
+
+/**
  * Split a markdown document into blocks. Deliberately line-based and forgiving:
  * an unrecognised line is treated as paragraph text rather than dropped, so a
  * malformed section still renders something readable instead of going blank.
@@ -50,12 +67,12 @@ export function parseMarkdown(src: string): Block[] {
     }
 
     // Fenced code block.
-    const fence = line.match(/^\s*```\s*([\w-]*)\s*$/);
+    const fence = line.match(FENCE_LINE);
     if (fence) {
       const lang = fence[1] || '';
       const body: string[] = [];
       i += 1;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+      while (i < lines.length && !FENCE_END.test(lines[i])) {
         body.push(lines[i]);
         i += 1;
       }
@@ -64,7 +81,7 @@ export function parseMarkdown(src: string): Block[] {
       continue;
     }
 
-    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    const heading = line.match(HEADING_LINE);
     if (heading) {
       blocks.push({ kind: 'heading', level: heading[1].length as 1 | 2 | 3 | 4, text: heading[2].trim() });
       i += 1;
@@ -125,12 +142,14 @@ export function parseMarkdown(src: string): Block[] {
     }
 
     // Paragraph: consume until a blank line or a line that starts another block.
+    // Every predicate here is the SAME one its consuming branch above uses, so
+    // any line this loop stops on is a line some branch will advance past.
     const para: string[] = [];
     while (
       i < lines.length &&
       !isBlank(lines[i]) &&
-      !/^(#{1,4})\s+/.test(lines[i]) &&
-      !/^\s*```/.test(lines[i]) &&
+      !HEADING_LINE.test(lines[i]) &&
+      !FENCE_LINE.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+[.)]\s+/.test(lines[i])

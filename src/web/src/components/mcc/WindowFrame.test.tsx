@@ -209,6 +209,22 @@ describe('frame renders the store record as chrome', () => {
     expect(container.innerHTML).toBe('');
   });
 
+  it('minimize then restore on the SAME mounted instance does not change the hook count', () => {
+    // Rules of Hooks. The frame declares pointer-drag refs, a flush callback and
+    // two effects BELOW the minimized check, so that check may not return early
+    // above them. When it did, the first restore threw
+    // "Rendered fewer hooks than expected. This may be caused by an accidental
+    // early return statement." — and a fresh mount with `minimized: true`, the
+    // only shape the suite had before, could never see it, because a mount
+    // picks its own hook count. A rerender on one instance is the whole test.
+    const view = render(<WindowFrame win={mkWin()} viewport={VP} active />);
+    expect(() => {
+      view.rerender(<WindowFrame win={mkWin({ minimized: true })} viewport={VP} active={false} />);
+      view.rerender(<WindowFrame win={mkWin()} viewport={VP} active />);
+    }).not.toThrow();
+    expect(view.container.querySelector('section')).not.toBeNull();
+  });
+
   it('a known panel body mounts inside the frame body', () => {
     mount();
     expect(screen.getByTestId('stub-panel-body').getAttribute('data-stub-panel')).toBe(

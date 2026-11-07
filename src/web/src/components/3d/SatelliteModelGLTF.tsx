@@ -436,7 +436,7 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
     // 5. RW-2 Bearing Anomaly Thermal Shader & Status
     {
       const { nextPhase } = applyRwThermal(
-        rw2Mat,
+        prepared.rw2Mat,
         rw2,
         isThermal,
         thermalScratchRef.current,

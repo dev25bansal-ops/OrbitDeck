@@ -12,13 +12,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveRepoRoot, REPO_ROOT } from '../src/routes/telemetry.js';
 
-// datasets/ is gitignored (never on a CI checkout). Tests that assert the
-// resolved root CONTAINS datasets/ are dataset-dependent and must skip
-// gracefully when the checkout omits them — matching telemetryRoutes.test.ts
-// (describe.skipIf(!HAS_OPSSAT)). The repo-root resolution itself (the
-// actual smoke contract: no ReferenceError, absolute path, correct depth)
-// is always asserted.
-const HAS_DATASETS = fs.existsSync(path.join(resolveRepoRoot(), 'datasets'));
+// Gate on datasets/raw, not datasets/: the directory exists on a bare checkout
+// (datasets/LICENSE_NOTE.md and provenance.yaml are tracked) while the corpus
+// does not, so a datasets/ check never skips and asserts a path that only the
+// local 36 GB download provides. Computed at module load with the env still set,
+// then re-asserted against env-less resolveRepoRoot() — the real contract is that
+// the fallback infers the same root.
+const HAS_DATASETS = fs.existsSync(path.join(resolveRepoRoot(), 'datasets', 'raw'));
 
 describe('Server boot smoke test — repo root and __dirname resolution', () => {
   let savedEnvRoot: string | undefined;

@@ -382,6 +382,109 @@ describe('isAnswered export + seeded-draws memo (A04 n5/n2)', () => {
   });
 });
 
+describe('autoRespondCatchUp — one call covers a jumped clock', () => {
+  // Why this exists: a single autoRespondNext answers AT MOST one console, so
+  // a driver that only fires once per commit leaves the board frozen on
+  // PENDING when the wall clock jumps past two or more deadlines
+  // (background-tab throttle, a long main-thread stall, laptop sleep). The
+  // GoNoGoPoll driver used to be exactly such a chained setTimeout.
+  //
+  // roundId is NOT assumed to be 1 here (this suite shares one module
+  // singleton with the describes around it); every draw table is taken from
+  // the round the store actually opened.
+  beforeEach(() => {
+    pollSequencer.resetPoll();
+  });
+  afterEach(() => {
+    pollSequencer.resetPoll();
+  });
+
+  /** Open a round over `roster` at E and return its own seeded draw table. */
+  const openRound = (roster: PollConsole[]): ReturnType<typeof seededConsoleDraws> => {
+    pollSequencer.startPoll(roster, 'X', E);
+    const s = pollSequencer.getSnapshot();
+    expect(s.phase).toBe('POLLING');
+    return seededConsoleDraws(s.roundId, roster.length);
+  };
+
+  it('one call answers every console already past its deadline, publishing once', () => {
+    const ROSTER_2 = ROSTER.slice(0, 2); // round 1 pins both slots as GO
+    const notify = vi.fn();
+    const unsub = pollSequencer.subscribe(notify);
+    try {
+      const draws = openRound(ROSTER_2);
+      const afterStart = notify.mock.calls.length;
+
+      pollSequencer.autoRespondCatchUp(consoleDeadlineMs(E, draws, 1));
+
+      const s = pollSequencer.getSnapshot();
+      expect(s.responses.flight).toBe(draws[0]!.answer);
+      expect(s.responses.gnc).toBe(draws[1]!.answer);
+      expect(s.phase).toBe('COMPLETE');
+      // ONE transition, not one per answered console: catch-up is a batch.
+      expect(notify.mock.calls.length).toBe(afterStart + 1);
+    } finally {
+      unsub();
+    }
+  });
+
+  it('stops at a scripted NOGO hold instead of running past it', () => {
+    const draws = openRound(ROSTER);
+    expect(draws[2]!.answer).toBe('NOGO'); // the round is pinned on a hold
+    pollSequencer.autoRespondCatchUp(E + 10_000_000);
+    const s = pollSequencer.getSnapshot();
+    expect(s.responses.flight).toBe(draws[0]!.answer);
+    expect(s.responses.gnc).toBe(draws[1]!.answer);
+    expect(s.responses.eps).toBe('NOGO'); // the scripted hold, still held
+    expect(s.phase).toBe('POLLING');
+    expect(s.currentIndex).toBe(2);
+    // Idempotent: the hold makes the next pass a no-op, so no extra publish.
+    const v = s.version;
+    pollSequencer.autoRespondCatchUp(E + 20_000_000);
+    expect(pollSequencer.getSnapshot().version).toBe(v);
+  });
+
+  it('agrees with stepping autoRespondNext — catch-up changes no answer', () => {
+    // Four clocks that bracket the script: nothing due, exactly one slot due,
+    // the last slot due, and far past the end (where a NOGO hold is the only
+    // thing that should still be outstanding).
+    const clocks: Array<[string, (d: ReturnType<typeof seededConsoleDraws>) => number]> = [
+      ['before any deadline', () => E - 1],
+      ['exactly at slot 0', (d) => consoleDeadlineMs(E, d, 0)],
+      ['exactly at the last slot', (d) => consoleDeadlineMs(E, d, ROSTER.length - 1)],
+      ['far past the round', () => E + 10_000_000],
+    ];
+    for (const [name, pick] of clocks) {
+      const draws = openRound(ROSTER);
+      const at = pick(draws);
+      pollSequencer.autoRespondCatchUp(at);
+      const jumped = pollSequencer.getSnapshot();
+
+      pollSequencer.resetPoll();
+      expect(draws).toEqual(openRound(ROSTER)); // same seed → same script
+      for (let i = 0; i < ROSTER.length; i += 1) pollSequencer.autoRespondNext(at);
+      const stepped = pollSequencer.getSnapshot();
+
+      expect(stepped.responses, name).toEqual(jumped.responses);
+      expect(stepped.phase, name).toBe(jumped.phase);
+      expect(stepped.currentIndex, name).toBe(jumped.currentIndex);
+      expect(stepped.lastEventAtMs, name).toBe(jumped.lastEventAtMs);
+      pollSequencer.resetPoll();
+    }
+  });
+
+  it('is a no-op outside a POLLING round (IDLE and ABORTED)', () => {
+    const before = pollSequencer.getSnapshot();
+    pollSequencer.autoRespondCatchUp(E + 99_999_999); // IDLE
+    expect(pollSequencer.getSnapshot()).toBe(before);
+    openRound(ROSTER);
+    pollSequencer.abortPoll();
+    const aborted = pollSequencer.getSnapshot();
+    pollSequencer.autoRespondCatchUp(E + 99_999_999);
+    expect(pollSequencer.getSnapshot()).toBe(aborted);
+  });
+});
+
 describe('pollSequencer store (singleton)', () => {
   const subs: Array<() => void> = [];
   const sub = (l: (s: PollSnapshot) => void): (() => void) => {

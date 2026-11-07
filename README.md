@@ -282,17 +282,11 @@ RS256 keypair is set (fail-closed).
 | Web unit (vitest) | `cd src/web && npx vitest run` (or `npm run test:json` to refresh the evidence) | counts: `docs/continuous-build/health.json` `web` fields — generated, never restated |
 | Server unit/integration (vitest) | `cd src/server && npx vitest run --no-file-parallelism` (or `npm run test:json`) | counts: `health.json` `server` fields |
 | Browser E2E (Playwright) | `cd src/web && npx playwright test` | specs/tests: `health.json` `e2e` fields; chromium — the CI `web-e2e` job (1 worker, 1 retry) |
-| C++ twin harness | `cmake -S . -B build -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF && cmake --build build && ctest --test-dir build -LE parity` (in `src/models/twin`) | C++ gates pass; the TS↔C++ parity gate (G6) is DESCOPED pending owner reconcile (audit G6/ISS-05) — the OFF build is the only green build; parity is NOT established |
+| C++ twin harness | `cmake -S . -B build && cmake --build build && ctest --test-dir build -LE parity` (in `src/models/twin`) | G1–G5 + G7 pass (55 assertions, measured 2026-11-06, GCC 15.2.0). `-LE parity` deselects G6; `ctest` without it runs G6 and **fails by value mismatch** — parity is ENFORCED, not descoped, and not established. Do not add `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF`: it does not make the build green (measured — the OFF build with the committed golden still reports 55 passed, 1 failed), because that define only disarms the *missing-golden* branch |
 
 Server tests must run with `--no-file-parallelism` because parallel workers collide
 on port 4000. The CI workflow runs both typechecks (app + tests project), oxlint,
-both unit suites, web-only coverage thresholds (lines 68 / branches 58 — enforced since
-Wave 34 in the web job; current measured coverage: `health.json`). The server suite has
-no coverage gate at all: measured 2026-10-01 there is no `coverage` key in
-`src/server/package.json` or `src/server/vitest.config.ts`, and the CI coverage step runs
-in the web job only. Setting server floors is an owner decision, not a number the fleet
-invents — see `COMPREHENSIVE_ANALYSIS_2026-09-17.md` P0 row for the unscored half of that
-item., both builds, a campaign-parity
+both unit suites, both coverage gates, both builds, a campaign-parity
 check (authoritative: `tests/unit/campaignYamlParity.test.ts` compiles the
 canonical YAML and 3-way-normalization-compares it against both JSON copies,
 with a byte-compare between the two JSON files as the backup gate), a
@@ -306,6 +300,22 @@ static-import closure), an ML parity job
 that verifies the training script exits cleanly when datasets are absent, an
 ONNX deployed-vs-parity digest check, and a docker-smoke job that builds both
 image targets and probes `/api/health`.
+
+**Coverage floors, and who enforces them.** Web: `lines 68 / branches 58`
+(`src/web/vite.config.ts:167`, set just below the 2026-09-21 measurement of
+68.37 / 58.98). Server: `lines 80 / branches 72 / functions 73 / statements 78`
+(`src/server/vitest.config.ts`). Both are now executed by CI — the server job runs
+`npm run test:coverage` like the web job does. It did not until 2026-11-06: the
+floors had been in the config since the modularization plan, but the job ran
+`test:json`, which has no `--coverage` flag, so nothing evaluated them. Measured
+the day the step was wired in: `lines 83.10 / statements 81.15 / functions 80.85 /
+branches 73.28` (the branch margin is 1.28 points, so a new untested branch fails
+CI — the intended behaviour). The earlier text here claimed the server suite had
+no coverage configuration at all, which had been true when it was written and was
+false by the time it was last restated. Web numbers land in `health.json`; the
+server summary is staged as an artifact but `tools/generate_health.cjs` still
+reads only the web file, so server coverage is deliberately not restated in this
+README either.
 
 ## Scenario and ML evidence
 
@@ -336,8 +346,12 @@ Code dependencies are MIT/Apache-2.0/BSD/ISC licensed — see
   [github.com/khundman/telemanom](https://github.com/khundman/telemanom), Apache-2.0;
   Hundman et al., "Detecting Spacecraft Anomalies Using LSTMs and Nonparametric
   Dynamic Thresholding", KDD 2018.
-- **ESA-ADB** — anomaly-detection benchmark, Zenodo records 12528696 / 15237121,
-  CC BY 3.0 IGO.
+- **ESA-ADB** — anomaly-detection benchmark, Zenodo records 12528696 / 15237121.
+  **No licence is declared** on either Zenodo version or in the upstream README,
+  so it is described as a *publicly available research benchmark* and never as
+  open data. The "CC BY 3.0 IGO" wording used here earlier was wrong; see
+  `datasets/LICENSE_NOTE.md` §ESA-ADB. It is not redistributed in any published
+  dataset bundle.
 
 See `datasets/LICENSE_NOTE.md` for the full triage. The repository application code
 itself is released under the MIT License — see [`LICENSE`](LICENSE) at the

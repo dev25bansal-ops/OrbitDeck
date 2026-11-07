@@ -407,6 +407,99 @@ describe('W59 contract — both satellite model paths share one maths module', (
   const GLTF = gltfSrc;
   const MATH = mathSrc;
 
+  /** Names a file binds by `import { … } from './satelliteModelMath'`. */
+  const sharedImports = (src: string): string[] => {
+    const names: string[] = [];
+    for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/satelliteModelMath'/g)) {
+      for (const spec of (m[1] ?? '').split(',')) {
+        // `applyWingPower as applyWingPowerVisual` binds the ALIAS; the shared
+        // symbol is the left-hand name, and that is the one the call site below
+        // has to match, so take the left side and drop `type ` markers.
+        const bound = spec
+          .trim()
+          .replace(/^type\s+/, '')
+          .split(/\s+as\s+/)[0]
+          ?.trim();
+        if (bound) names.push(bound);
+      }
+    }
+    return names;
+  };
+
+  /**
+   * The body of `export function wrapper(...)` in the maths module, up to the
+   * next top-level export. Non-empty only when the module really declares it.
+   */
+  const mathHelperBody = (wrapper: string): string => {
+    const start = MATH.indexOf(`export function ${wrapper}(`);
+    if (start < 0) return '';
+    const rest = MATH.slice(start);
+    const next = rest.indexOf('\nexport ', 'export function '.length);
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  // One entry per arithmetic concern the W59 split exists to share. `via` is
+  // the helper the component may call INSTEAD of the primitive; the invariant
+  // is the primitive, not the call-site spelling — so a further extraction
+  // (the `applyRwThermal` move, and `applyAttitude` before it) must not be
+  // mistaken for the two model paths re-rolling their own maths. That
+  // mis-read is exactly what this block used to assert: it looked for a
+  // literal `safeAttitudeRad(` in each component and went red the moment the
+  // call moved behind a shared wrapper, while the sharing it claims to guard
+  // was fully intact.
+  const concerns: ReadonlyArray<{ readonly primitive: string; readonly via: readonly string[] }> = [
+    { primitive: 'safeAttitudeRad', via: ['applyAttitude'] },
+    { primitive: 'wheelSpinRadDelta', via: [] },
+    { primitive: 'wrapAngle', via: [] },
+    { primitive: 'advancePulsePhase', via: [] },
+    { primitive: 'thermalNodeTempOrNull', via: [] },
+  ];
+
+  /**
+   * Prove one concern is shared, not re-implemented: the component must import
+   * the primitive or a declared wrapper of it from ./satelliteModelMath, must
+   * call that entry point, and a wrapper must still funnel through the
+   * primitive. Passing on an import alone, or on a wrapper that has quietly
+   * stopped delegating, is how "shared maths" becomes a rename.
+   */
+  const checkConcern = (
+    name: string,
+    src: string,
+    imported: readonly string[],
+    { primitive, via }: { primitive: string; via: readonly string[] },
+  ): void => {
+    const entryPoints = [primitive, ...via].filter((n) => imported.includes(n));
+    expect(
+      entryPoints.length,
+      `${name} must take ${primitive} from the shared module, directly or via ${
+        via.length ? via.join('/') : 'a wrapper'
+      } — bound names: ${imported.join(', ') || '(none)'}`,
+    ).toBeGreaterThan(0);
+
+    // …and the entry point it took must actually be CALLED, not merely
+    // imported: an unused import proves nothing about the frame loop.
+    for (const entry of entryPoints) {
+      if (!new RegExp(`\\b${entry}\\(`).test(src)) continue;
+      if (entry === primitive) return; // direct call: nothing to delegate to
+      // Helper call: the helper must live in the shared module AND funnel
+      // through the primitive, or "shared maths" is only a rename.
+      const body = mathHelperBody(entry);
+      expect(
+        body,
+        `${name} calls ${entry}() but ./satelliteModelMath does not export it`,
+      ).not.toBe('');
+      expect(
+        new RegExp(`\\b${primitive}\\(`).test(body),
+        `${entry}() no longer applies ${primitive} — ${name} would need its own copy`,
+      ).toBe(true);
+      return;
+    }
+    expect(
+      false,
+      `${name} imports ${entryPoints.join('/')} from ./satelliteModelMath but never calls it`,
+    ).toBe(true);
+  };
+
   it('each file imports from ./satelliteModelMath (the anchor exists in both)', () => {
     // POSITIVE anchor check first — this is what makes the negative
     // assertions below meaningful rather than vacuous.
@@ -417,12 +510,24 @@ describe('W59 contract — both satellite model paths share one maths module', (
       expect(src, `${name} must import the shared maths module`).toContain(
         "from './satelliteModelMath'",
       );
-      expect(src, `${name} must use safeAttitudeRad`).toContain('safeAttitudeRad(');
-      expect(src, `${name} must use wheelSpinRadDelta`).toContain('wheelSpinRadDelta(');
-      expect(src, `${name} must use wrapAngle`).toContain('wrapAngle(');
-      expect(src, `${name} must use advancePulsePhase`).toContain('advancePulsePhase(');
-      expect(src, `${name} must use thermalNodeTempOrNull`).toContain('thermalNodeTempOrNull(');
+      const imported = sharedImports(src);
+      expect(imported.length, `${name} binds nothing from ./satelliteModelMath`).toBeGreaterThan(0);
+      for (const concern of concerns) checkConcern(name, src, imported, concern);
     }
+  });
+
+  it('the shared-import scan itself works (anti-vacuity)', () => {
+    // Without this, a regex that stopped matching would make every concern
+    // above pass on an EMPTY import list — the same vacuity the length<500
+    // guard above exists to catch for the raw reads.
+    expect(
+      sharedImports("import {\n  wrapAngle,\n  applyWingPower as visual,\n  type Rotation,\n} from './satelliteModelMath';"),
+    ).toEqual(['wrapAngle', 'applyWingPower', 'Rotation']);
+    expect(sharedImports("import { wrapAngle } from './other';")).toEqual([]);
+    // A real wrapper resolves, a made-up one does not.
+    expect(mathHelperBody('applyAttitude')).toContain('safeAttitudeRad(');
+    expect(mathHelperBody('applyRwThermal')).not.toContain('safeAttitudeRad(');
+    expect(mathHelperBody('notARealHelper')).toBe('');
   });
 
   it('NEITHER file hand-rolls the attitude rotation any more', () => {

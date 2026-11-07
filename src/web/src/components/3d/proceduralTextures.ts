@@ -32,6 +32,7 @@ export {
   getEarthRoughnessMap,
   applyEarthGradeSync,
   getEarthTexture,
+  getEarthSpecularRoughness,
   getEarthNightLights,
   getEarthClouds,
 } from './proceduralTextures.earth';
@@ -441,6 +442,107 @@ export function getMLINormalMap(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
+  tex.needsUpdate = true;
+  textureCache.set(cacheKey, tex);
+  return tex;
+}
+
+/**
+ * Tangent-space normal map for the anti-reflective coating on the solar cover
+ * glass. AR-coated glass is optically near-flat, so the relief is deliberately
+ * low-amplitude: a faint micro-etch that breaks up the mirror highlight, plus
+ * the interconnect busbar seams. Consumed by the `normalMaps` quality tier,
+ * which is switched off entirely on software rasterisers.
+ */
+export function getAntireflectiveSolarGlassNormalMap(): THREE.CanvasTexture {
+  const cacheKey = 'solar_glass_ar_normal_v1';
+  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  const cell = 128;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      // Low-amplitude micro-etch: two out-of-phase sines read as a fine weave.
+      const etchX = Math.sin(x * 0.55) * Math.cos(y * 0.41) * 0.045;
+      const etchY = Math.cos(x * 0.47) * Math.sin(y * 0.53) * 0.045;
+      // Busbar seams at the cell edges tilt the normal outward, hard.
+      const u = ((x % cell) / cell) * 2 - 1;
+      const v = ((y % cell) / cell) * 2 - 1;
+      const seam = 0.5;
+      const nx = etchX + (Math.abs(u) > 0.94 ? -Math.sign(u) * seam : 0);
+      const ny = etchY + (Math.abs(v) > 0.94 ? -Math.sign(v) * seam : 0);
+      const len = Math.hypot(nx, ny, 1) || 1;
+      d[i] = ((nx / len) * 0.5 + 0.5) * 255;
+      d[i + 1] = ((ny / len) * 0.5 + 0.5) * 255;
+      d[i + 2] = ((1 / len) * 0.5 + 0.5) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.needsUpdate = true;
+  textureCache.set(cacheKey, tex);
+  return tex;
+}
+
+/**
+ * Brushed-aluminium anisotropic normal map: micro-grooves running along one
+ * axis, so the highlight smears perpendicular to the grain instead of forming
+ * a round specular lobe. Used on reaction-wheel housings and antenna booms,
+ * where machined metal reads as brushed rather than cast.
+ */
+export function getAnisotropicNormalMap(): THREE.CanvasTexture {
+  const cacheKey = 'brushed_alu_aniso_normal_v1';
+  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+
+  // Deterministic per-row grain offset: grooves are continuous along X and
+  // vary slowly along Y, which is what makes the reflection anisotropic.
+  let rng = mulberry32(0x5eed17);
+  for (let y = 0; y < size; y++) {
+    const phase = rng() * Math.PI * 2;
+    const rough = 0.1 + rng() * 0.16;
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      // Steep slope across the groove (Y), flat along it (X).
+      const ny = -Math.cos(x * 0.9 + phase) * rough;
+      const nx = Math.sin(y * 0.06 + phase) * 0.012;
+      const len = Math.hypot(nx, ny, 1) || 1;
+      d[i] = ((nx / len) * 0.5 + 0.5) * 255;
+      d[i + 1] = ((ny / len) * 0.5 + 0.5) * 255;
+      d[i + 2] = ((1 / len) * 0.5 + 0.5) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 2);
   tex.needsUpdate = true;
   textureCache.set(cacheKey, tex);
   return tex;

@@ -21,6 +21,7 @@ import { voiceIO, PushToTalkSession, type VoiceMatch } from '../../services/voic
 import { getRoomRole, isRoomConnected } from '../../services/socketService';
 import { consoleAccess } from '../mcc/commandConsoleLogic';
 import { showToast } from '../../utils/toast';
+import { isTypingTarget } from '../../utils/typingTarget';
 
 const CONFIRM_TIMEOUT_MS = 15_000;
 
@@ -199,8 +200,9 @@ export const VoiceIOButton: React.FC = () => {
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      // Shift+V opens a hot mic, so it must not fire while the operator is
+      // typing or choosing: the pre-fix copy of this guard omitted SELECT.
+      if (isTypingTarget(e.target)) return;
       if (e.code === 'KeyV' && e.shiftKey) {
         e.preventDefault();
         startSession();

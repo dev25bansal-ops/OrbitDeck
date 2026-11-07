@@ -2,19 +2,19 @@
   "schema": 3,
   "generatedBy": "tools/generate_health.cjs — NEVER edit by hand; regenerate with `node tools/generate_health.cjs` after the gate runs that refresh outputs/health/",
   "policy": "Docs may LINK to this file, not quote it. tools/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6). e2e.lastLocalRun mirrors playwright's own test-results/.last-run.json and is advisory: it records whatever the most recent local e2e run measured, probe runs included.",
-  "ts": "2026-11-04T09:12:37.039Z",
-  "gitCommit": "2e2f9c74912a75f0218784ffb865d59ea072aac7",
+  "ts": "2026-11-07T19:06:55.942Z",
+  "gitCommit": "5f8b6adbd794b3b3182305e5275dbdcf92443990",
   "web": {
-    "testFilesCollected": 316,
-    "tests": 5450,
-    "passed": 5397,
-    "failed": 52,
+    "testFilesCollected": 322,
+    "tests": 5524,
+    "passed": 5523,
+    "failed": 0,
     "pending": 1,
-    "success": false,
-    "testFilesTracked": 299,
+    "success": true,
+    "testFilesTracked": 319,
     "coverage": {
-      "linesPct": 88.33,
-      "branchesPct": 78.76,
+      "linesPct": 88.21,
+      "branchesPct": 77.56,
       "source": "src/web/coverage/coverage-summary.json"
     },
     "artifacts": {
@@ -22,32 +22,28 @@
       "entryChunkBytes": 308863,
       "entryChunkKB": 301.6,
       "indexChunkCount": 2,
-      "threeVendorBytes": 1108912,
+      "threeVendorBytes": 1116378,
       "reactVendorBytes": 194326,
       "ortWasmBytes": 27797172
     }
   },
   "server": {
-    "testFilesCollected": 78,
-    "tests": 857,
+    "testFilesCollected": 79,
+    "tests": 870,
     "passed": 855,
-    "failed": 2,
-    "pending": 0,
-    "success": false,
-    "testFilesTracked": 72
+    "failed": 0,
+    "pending": 15,
+    "success": true,
+    "testFilesTracked": 78
   },
   "e2e": {
     "specFiles": 16,
     "testDeclarations": 43,
-    "lastLocalRun": {
-      "status": "PASS",
-      "failedTests": 0,
-      "at": "2026-10-10T14:52:41.354Z"
-    }
+    "lastLocalRun": null
   },
   "repo": {
-    "trackedFiles": 1007,
-    "serverTsLines": 4487
+    "trackedFiles": 1299,
+    "serverTsLines": 3852
   },
   "assets": {
     "largestGlb": {
@@ -59,5 +55,5 @@
       "bytes": 730199
     }
   },
-  "status": "FAIL"
+  "status": "PASS"
 }

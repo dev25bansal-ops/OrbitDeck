@@ -167,6 +167,56 @@ describe('D-40 focusin wiring (windowed shell)', () => {
 
     expect(windowManager.getSnapshot().focusedId).toBe(front);
   });
+
+  it('K3-61: a focused <select> keeps Ctrl+Alt+W, so choosing an option cannot close a window', () => {
+    const { back } = mountWithTwoWindows();
+    const holder = document.querySelector(`[data-window-id="${back}"]`) as HTMLElement;
+    expect(holder).not.toBeNull();
+
+    // A real dropdown in the window — the widget the operator is working in.
+    const select = document.createElement('select');
+    select.innerHTML = '<option>a</option><option>b</option>';
+    holder.appendChild(select);
+    act(() => {
+      select.focus();
+    });
+    // Precondition: focus landed on the BACK window, so the unfixed guard would
+    // have picked it as the action target and closed it.
+    expect(windowManager.getSnapshot().focusedId).toBe(back);
+
+    // Bubbles: a real keystroke starts at the select and reaches the window
+    // listener with `event.target` still the select.
+    fireEvent.keyDown(select, { key: 'w', ctrlKey: true, altKey: true, bubbles: true });
+    expect(windowManager.getSnapshot().windows.map((w) => w.id)).toContain(back);
+
+    // Same rule for the other bindings that stole the key: minimize and tile.
+    fireEvent.keyDown(select, { key: 'm', ctrlKey: true, altKey: true, bubbles: true });
+    expect(
+      windowManager.getSnapshot().windows.find((w) => w.id === back)?.minimized,
+      'Ctrl+Alt+M minimized a window while the operator was in a <select>',
+    ).toBe(false);
+    const rectsBefore = windowManager
+      .getSnapshot()
+      .windows.map((w) => `${w.id}:${w.rect.x},${w.rect.y},${w.rect.w},${w.rect.h}`);
+    fireEvent.keyDown(select, { key: 'g', ctrlKey: true, altKey: true, bubbles: true });
+    expect(
+      windowManager
+        .getSnapshot()
+        .windows.map((w) => `${w.id}:${w.rect.x},${w.rect.y},${w.rect.w},${w.rect.h}`),
+      'Ctrl+Alt+G re-tiled the desk while the operator was in a <select>',
+    ).toEqual(rectsBefore);
+
+    // Control case, and the proof this test can fail: the SAME event shape,
+    // bubbling from a non-typing element in the same window, still closes it.
+    // Without that, a broken propagation path would make the <select> assertions
+    // above pass for the wrong reason.
+    const btn = document.querySelector(`[data-window-id="${back}"] button`) as HTMLElement;
+    act(() => {
+      btn.focus();
+    });
+    fireEvent.keyDown(btn, { key: 'w', ctrlKey: true, altKey: true, bubbles: true });
+    expect(windowManager.getSnapshot().windows.map((w) => w.id)).not.toContain(back);
+  });
 });
 
 describe('Wave 54 flyout focus chrome (MCC audit)', () => {

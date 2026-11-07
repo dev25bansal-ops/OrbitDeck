@@ -3,6 +3,7 @@ import {
   Play, Pause, Download, GitBranch
 } from 'lucide-react';
 import type { TelemetrySnapshot } from '../../types/replay';
+import { isTypingTarget } from '../../utils/typingTarget';
 
 // The replay-frame type moved to types/replay.ts (architecture pass): state/
 // and hooks/ must not import a TYPE from a component file. Re-exported here
@@ -113,10 +114,8 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     if (e.repeat) return;
     // Skip while an operator is focused on a form field — typing must not
     // drive playback (command console, scrub slider, text areas).
-    const el = (document.activeElement ?? e.target) as HTMLElement | null;
-    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) {
-      return;
-    }
+    const el = (document.activeElement ?? e.target) as EventTarget | null;
+    if (isTypingTarget(el)) return;
 
     if (e.key === ' ') {
       if (history.length === 0) return;

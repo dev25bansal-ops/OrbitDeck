@@ -44,6 +44,7 @@ import { nextFlyoutFocus } from './flyoutFocus';
 // useSatelliteState was the only startTicker caller — see twinStoreHooks).
 import { useTwinTicker } from '../../state/twinStoreHooks';
 import { WindowFrame } from './WindowFrame';
+import { isTypingTarget } from '../../utils/typingTarget';
 import {
   cycleTileIndex,
   keymapFor,
@@ -462,19 +463,16 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   }, []);
 
   // ── W5: global keyboard window-management ────────────────────────────────
-  // keymapFor (pure) resolves Ctrl+Alt bindings; typing inside inputs and
-  // contentEditable is excluded HERE (shell-side) so editors keep their keys.
+  // keymapFor (pure) resolves Ctrl+Alt bindings; typing surfaces are excluded
+  // HERE (shell-side) so editors keep their keys — see `isTypingTarget` for why
+  // the rule is shared rather than re-typed per handler (K3-61: an earlier copy
+  // of this guard omitted <select>, so Ctrl+Alt+W/M closed or minimized a window
+  // while the operator was choosing an option).
   // The action target is resolved by keyboardTargetId: stored focus first,
   // then the DOM ancestor, then z-order — never by z alone.
   useEffect(() => {
     const onKeydown = (e: KeyboardEvent): void => {
-      const t = e.target as HTMLElement | null;
-      if (
-        t !== null &&
-        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
-      ) {
-        return;
-      }
+      if (isTypingTarget(e.target)) return;
       const binding = keymapFor(e);
       if (binding === null) return; // plain keys / app shortcuts untouched
       const target = keyboardTargetId(

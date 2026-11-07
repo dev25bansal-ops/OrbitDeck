@@ -23,39 +23,45 @@
  *
  * ── ANTI-DIVERGENCE CONVENTION (NEW-TCLK-1, lead U3 2026-10-02) ─────────────
  * A new surface that RENDERS a mission-elapsed clock must not write its own
- * arithmetic: import `CLOCK_2H` / `CLOCK_3H` or pin a `MissionClockFormat`
- * (that is what alarmLogic, commandConsoleLogic, groundWallMath and
- * teletypeLog all do). The check is one grep — every `T+` template below that is
- * not in this census is the divergence the K3-21 pass was supposed to prevent:
+ * arithmetic: import `CLOCK_2H` / `CLOCK_3H` for an HH:MM layout, import
+ * `formatTPlusSeconds` for a seconds stamp, or pin a `MissionClockFormat`
+ * (that is what alarmLogic, commandConsoleLogic, groundWallMath and teletypeLog
+ * all do).
  *
- *   grep -rn 'T+\${' src --include=*.ts --include=*.tsx | grep -v missionClockFormat
+ * THE CENSUS IS A GATE, NOT A COMMENT: `tests/unit/missionClockCensus.test.ts`
+ * re-runs the scan on every web test run and fails when an uncensused file
+ * sprouts a mission-clock stamp, when a censused file grows a site, when a
+ * censured file's stated rationale is deleted, or when a count is restated here.
+ * It exists because the hand-typed census that used to live in this comment was
+ * wrong in every re-measurement it recorded — line numbers pointing at prose, a
+ * named file containing no stamp at all, and a "non-test" claim its own grep
+ * could not have produced, having no test-file exclusion. Do not put a number in
+ * this comment: the test is the only place that may state one, and it states it
+ * by measuring.
  *
- * Re-measured 2026-10-11 (the earlier census in this comment had drifted in both
- * count and line numbers, and named two files — timelineMath's tick/clock pair
- * and launchSequence — that no longer hold a `T+${` template at all). Eleven
- * non-test sites across eight files:
- *   1. components/campaign/CampaignRunner.tsx:64       inject log line
- *   2. components/debrief/MissionDebriefModal.tsx:89   fork-window prose (seconds)
- *   3. components/debrief/MissionDebriefModal.tsx:395  chart tick (seconds)
- *   4. components/debrief/MissionDebriefModal.tsx:400  chart tooltip (seconds)
- *   5. components/scenarios/ScenarioAuthoringModal.tsx:502  flight-test alarm line
- *   6. components/theater/MissionTheaterModal.tsx:306  chart tick (seconds)
- *   7. components/theater/MissionTheaterModal.tsx:308  chart tooltip (seconds)
- *   8. services/telemetryExport.ts:44                  CSV `T+MM:SS` column
- *   9. sim/packFlightTest.ts:334                       flight-test report line
- *  10. sim/physicsEngine.ts:744                        health readout (seconds)
- *  11. state/missionClock.ts:205                       the hero `T+HHH:MM:SS` clock
+ * The gate also widened the pattern. The comment scanned for `T+${` — the
+ * template-literal form — while a `.tsx` surface can stamp with a literal `T+`
+ * followed by a JSX expression brace, which the old grep could not see. The
+ * widening paid for itself immediately: it exposed a raw, unguarded JSX stamp of
+ * exactly the kind the convention forbids, since repointed at
+ * `formatTPlusSeconds` so its census entry expired.
+ *
+ * The two largest offenders were the debrief and theater chart tick/tooltip
+ * stamps: byte-identical private `fmtTPlusSec` copies in both files, each
+ * carrying a comment asserting the same clamp/placeholder policy. NEW-TCLK-2
+ * folded them into `formatTPlusSeconds` below, which is precisely what this
+ * convention asks for and what it had failed to enforce for itself.
  *
  * The HH:MM surfaces that ARE in contract scope are the four consumers that
  * import from this module — alarmLogic (CLOCK_2H), commandConsoleLogic (CLOCK_3H),
  * groundWallMath and teletypeLog — plus `formatTickLabel`/`formatMetClock`
  * (timelineMath.ts:588/803) and `formatMissionStamp` (voiceLoopLogic.ts:141),
- * which keep their own wrappers. Items 2–4, 6–7 and 10 render SECONDS (`T+<n> s`),
+ * which keep their own wrappers. The remaining `T+<n>` surfaces render SECONDS,
  * not an HH:MM layout, so they are out of contract scope.
  *
- * DECISION on the hours-free case (#3, #4, #6): this module does NOT grow a
- * `hoursWidth: 0`. The CSV export deliberately owns a shorter stamp, for two
- * reasons that are output, not taste:
+ * DECISION on the hours-free case: this module does NOT grow a
+ * `hoursWidth: 0`. The CSV export (`services/telemetryExport.ts`) deliberately
+ * owns a shorter stamp, for two reasons that are output, not taste:
  *   - its minutes field is TOTAL minutes (`3725 s → "T+62:05"`); the arithmetic
  *     here computes `Math.floor((s % 3600) / 60)`, which can never exceed 59, so
  *     an hoursWidth-0 preset would render `T+02:05` and silently corrupt rows.
@@ -63,9 +69,9 @@
  *     placeholder, and both behaviours are pinned as an export ARTIFACT
  *     (tests/unit/telemetryCsv.test.ts:18-22) where a width change is a data
  *     regression, not a cosmetic one.
- * The same reasoning covers #3/#4 (pre-launch total minutes). #5 is the one that
- * SHOULD be repointed at CLOCK_3H; it is left alone here because
- * state/missionClock.ts belongs to another lead's file set.
+ * The one census entry that SHOULD be repointed at CLOCK_3H is the hero clock in
+ * `state/missionClock.ts`; it is left alone here because that file belongs to
+ * another lead's file set.
  */
 
 /** How a non-finite input should be rendered. */
@@ -111,6 +117,24 @@ export const CLOCK_2H: MissionClockFormat = { hoursWidth: 2, signed: false, nonF
  * dashes this preset renders.
  */
 export const CLOCK_3H: MissionClockFormat = { hoursWidth: 3, signed: false, nonFinite: 'invalid' };
+
+/**
+ * NEW-TCLK-2 — the `T+<n>` seconds stamp (chart ticks, tooltips).
+ *
+ * Byte-identical to the two private `fmtTPlusSec` copies it replaces in
+ * `MissionDebriefModal.tsx` and `MissionTheaterModal.tsx`, both of which carried
+ * a comment asserting the same policy: an unsigned clamp (a fork frame cannot be
+ * before T+0) and a visibly-invalid placeholder instead of `T+NaN` / `T+-5`.
+ * Two identical bodies in two files is the divergence this module's convention
+ * exists to prevent, so the shared one is here and the copies are gone.
+ *
+ * `digits` stays a parameter rather than a second preset: the tick prints whole
+ * seconds and the tooltip one decimal, and that difference is the two
+ * formatters' historical contract (pinned by the chart-integrity tests).
+ */
+export function formatTPlusSeconds(seconds: number, digits: number): string {
+  return Number.isFinite(seconds) ? `T+${Math.max(0, seconds).toFixed(digits)}` : 'T+—';
+}
 
 /**
  * Format a mission-elapsed value in seconds as a `T+HH:MM:SS` stamp.

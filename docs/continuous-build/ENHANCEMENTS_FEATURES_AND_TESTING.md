@@ -161,13 +161,40 @@ The catalog's most valuable finding is a *shape*, not a bug: **a gate that
 cannot fail is not a gate**. Instances found so far:
 
 1. The CI ctest step (`-LE parity` excluded the only registered test) —
-   **Fixed** (ISS-35, ISS-52: a second `--determinism-only` entry now exists).
-2. The `health.json --check` freshness gate, which compared a
+   **Fixed, but only after being falsely reported fixed.** ISS-35/ISS-52
+   recorded this as closed by a `--determinism-only` ctest entry; that entry did
+   not exist in `src/models/twin/CMakeLists.txt`, so the step ran
+   "No tests were found" and exited 0 — the exact failure mode the entry was
+   supposed to remove. The flag exists now, and the CMakeLists registers three
+   tests. Measured on this tree (GCC 15.2.0, 32-bit winlibs, Release):
+   `ctest -LE parity` → 2 of 2 pass (both execute assertions), `ctest` → 3 tests
+   with `verify_twin_parity` failing, and `ctest -R verify_twin_determinism`
+   → the G1–G5+G7 run, **55 assertions passed, 0 failed**. Every earlier "49
+   assertions" figure in these documents was stale by six.
+2. The CI parity step's `::notice::` branch, which has always been taken and
+   whose text instructed maintainers to remove `-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF`
+   — i.e. a notice that told them to make every future run red. **Fixed**: the
+   step is now a five-branch gate (golden holds exactly one value line, the TS
+   vector file matches it, the harness reports MISMATCH with the golden it read,
+   the two parsers agree, exit non-zero) and each branch was proven to fail on a
+   staged attack rather than assumed to.
+3. Line-number citations into `verify_twin.cpp` from README, CI comments and the
+   golden files — a class of gate this audit had not considered. A `file.cpp:634`
+   pointer has no marker the reader can check, so it silently lands on the wrong
+   code as the file grows (one was stale by 61 lines). **Fixed** by an anchored
+   convention (`file.cpp:638-680#fgets`) plus `twinCitationDrift.test.ts`, which
+   resolves every citation against the source and fails on the drift.
+4. The README's `CHECK`-count paragraph, wrong in three consecutive rewrites
+   because a count of invocation sites was presented as a count of executed
+   assertions. **Fixed**: `tsCppParity.test.ts` now scans the harness per gate and
+   re-derives the arithmetic rows in that table, so the paragraph cannot outlive
+   the code it describes.
+5. The `health.json --check` freshness gate, which compared a
    `e2e.lastLocalRun` field that can never match on a clean checkout —
    **Fixed** (prefix-ignored).
-3. `mlMetadataHonesty` — the suite was green while the file it polices had
+6. `mlMetadataHonesty` — the suite was green while the file it polices had
    silently lost the ADCS `evaluation` block — **Fixed** (K7-28, this wave).
-4. The `train_on_real_data.py --no-eval` path, which destroyed published
+7. The `train_on_real_data.py --no-eval` path, which destroyed published
    evaluation evidence on every CI parity run — **Fixed** (K7-28, this wave).
 
 **Enhancement**: a standing audit that asks of every automated check — "if the
@@ -504,7 +531,7 @@ extraction and the test are the same change.
 | Boundary | Gate | Command |
 |---|---|---|
 | TypeScript ↔ C++ twin | G6 parity (red by value mismatch, honestly) | `ctest -LE parity` (green) / `ctest` (red on G6) |
-| C++ determinism | G1–G5, G7 | `ctest -R verify_twin_determinism` → 49 assertions, 0 failed |
+| C++ determinism | G1–G5, G7 | `ctest -R verify_twin_determinism` → 55 assertions passed, 0 failed (measured 2026-11-06; the "49" here was stale by six — `tsCppParity.test.ts` re-derives the count from a scan of `verify_twin.cpp`) |
 | Web ↔ gateway field parity | `dataModelFieldParity.test.ts` | `npx vitest run tests/unit/dataModelFieldParity.test.ts` |
 | W104 node contract | `w104ContractParity.test.ts` | `npx vitest run tests/unit/w104ContractParity.test.ts` |
 | Mission-token → seat rights | `roomAdmission.test.ts` + `gateCodes.test.ts` | `npx vitest run tests/roomAdmission.test.ts tests/gateCodes.test.ts` |

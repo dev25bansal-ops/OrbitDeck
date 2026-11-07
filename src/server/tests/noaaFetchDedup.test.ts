@@ -27,11 +27,14 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Anchored to THIS file's location, not process.cwd(): vitest's cwd is not
 // guaranteed to be the package root, and a wrong-cwd read would fail with a
 // confusing ENOENT instead of a clear assertion.
-const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+// `new URL(...).pathname` is percent-encoded, so a repo under a path containing
+// spaces resolves to a nonexistent `...%20...`; fileURLToPath decodes it.
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_TS = path.resolve(HERE, '../src/server.ts');
 const LIVE_STREAMS = path.resolve(HERE, '../src/streams/liveStreams.ts');
 

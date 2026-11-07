@@ -9,6 +9,7 @@ import { reportCampaignFDIRTiming } from '../../scenarios/campaignOrchestrator';
 // silently dropped, hex values are refused, and a value containing '='
 // keeps its remainder instead of losing the pair.
 import { parseCommandSnippet } from '../mcc/commandConsoleLogic';
+import { formatTPlusSeconds } from '../mcc/missionClockFormat';
 import {
   CheckCircle, Circle, AlertTriangle, Clock, ArrowRight,
   ShieldCheck, RotateCcw, Zap
@@ -399,8 +400,11 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
                   </div>
 
                   {step.completedAt !== undefined && (
+                    // formatTPlusSeconds never emits a unit — the trailing "s" is
+                    // layout, exactly as in MissionTheaterModal's scrub readout, so
+                    // it stays in JSX rather than being folded into the formatter.
                     <span className="text-[10px] font-mono text-mcc-nominal font-bold shrink-0">
-                      T+{step.completedAt}s
+                      {formatTPlusSeconds(step.completedAt, 0)}s
                     </span>
                   )}
                 </div>

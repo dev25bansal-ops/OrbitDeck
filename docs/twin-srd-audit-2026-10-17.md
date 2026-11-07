@@ -2,6 +2,34 @@
 **Date**: 2026-10-17 · **Scope**: `unity-srd-viewer/`, the web twin display (`src/web/src/components/3d/`, `src/web/src/sim/`), the server mirror path (`src/server/src/server.ts:3933`), the C++ fallback twin (`src/models/twin/`)
 **Method**: every finding below was verified with a deterministic signal — a gate run, a byte-level GLB/scene inspection, or a compiler — not inferred from reading. Status column reflects state **after** this session's execution pass.
 
+> ## Addendum 2026-11-06 — two rows in §0 are withdrawn; the rest is left as recorded
+>
+> This is a dated session report, so the measurements in it stay exactly as they were
+> taken. Two claims *about* those measurements did not survive later evidence, and
+> anything citing this file needs to know which two:
+>
+> 1. **Row "Cross-toolchain C++ determinism" — WITHDRAWN.** "Byte-identical to the
+>    MinGW-w64/GCC 16.2 measurement" was read as evidence that the twin's hash is
+>    build-independent. It is not. Re-measuring on a 32-bit toolchain produced three
+>    different values from the same source — shared/static link topology moves it,
+>    and x87-vs-SSE2 math moves it again — so two agreeing 64-bit compilers proved
+>    only that they share a 64-bit IEEE-754 ABI. `src/models/twin/README.md`'s FP-ENV
+>    section carries the measured values and the flags that produce each; the
+>    C++-value comment in `parity_golden.txt` no longer quotes one of them as *the*
+>    hash. The row's determinism claim (same build, same input, same bytes) still
+>    holds — it is the *portability* inference that was wrong.
+> 2. **Toolchain bullet "No CMake and no g++/clang on this box" — OBSOLETE, and it
+>    was load-bearing.** Several follow-on documents treated the missing toolchain as
+>    the reason G6 could not be closed; the harness builds and runs here (CMake +
+>    GCC 15.2.0, `C:\c compiler\mingw32`), G6 executes, and it fails by *value*. The
+>    parity gap is a modelling divergence, never a missing compiler. See
+>    `COLLABORATION.md` Lane 3, which said the opposite until this date.
+> 3. Two figures in §0 are stale in the ordinary way and should not be quoted as
+>    current: the TS golden is `d9fc6b24cd4adac0`, not the `369edbd5274d6fe2` this
+>    session measured, and the determinism gates execute 55 assertions, not the 49
+>    written here. `tsCppParity.test.ts` now re-derives that count from a scan of
+>    `verify_twin.cpp` on every test run, which is why it is no longer safe to type.
+
 ---
 
 ## 0. Verified baseline (all run this session, 2026-10-17)

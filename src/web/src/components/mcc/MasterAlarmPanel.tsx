@@ -42,6 +42,7 @@ import { buildAnnouncement, type AlarmAnnouncement } from './alarmAnnounce';
 import { SeverityChip } from '../ui/SeverityChip';
 import { getRoomRole, isRoomConnected } from '../../services/socketService';
 import { consoleAccess } from './commandConsoleLogic';
+import { isTypingTarget } from '../../utils/typingTarget';
 
 export interface MasterAlarmPanelProps {
   /** Optional wrapper classes (sizing/placement is the integrator's call). */
@@ -334,21 +335,12 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key.toLowerCase() !== 'a' || !event.ctrlKey || !event.altKey) return;
-      const target = event.target as HTMLElement | null;
       // Any element that legitimately consumes a keystroke excludes the shortcut.
       // The pre-fix guard listed INPUT and TEXTAREA but not SELECT, so while focus
       // sat in a <select> the Ctrl+Alt+A still silenced the whole board — an
       // acknowledgement the operator could not see happen and could not undo.
-      // windowUiMath.keymapFor makes the same omission (K3-61); this is the
-      // panel-local copy of the rule.
-      if (
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT' ||
-        target?.isContentEditable
-      ) {
-        return;
-      }
+      // `isTypingTarget` carries that rule for every global handler now (K3-61).
+      if (isTypingTarget(event.target)) return;
       event.preventDefault();
       ackAll();
     };

@@ -12,8 +12,8 @@
  * The same metadata records point-level `precision = 0.0249` for ADCS — 398
  * true positives against 15,579 FALSE POSITIVES. The honest way to say that:
  * of the 15,977 points the detector flags, 97.5% are false alarms, and it fires
- * on 15,977 of the 104,193 healthy samples (≈15.3%, roughly one healthy sample
- * in 6.5). A detector with that false-alarm load is not a 65%-accurate
+ * on 15,579 of the 104,193 healthy samples (14.95%, roughly one healthy sample
+ * in 6.7). A detector with that false-alarm load is not a 65%-accurate
  * instrument; quoting recall without precision inverts its meaning. POWER_EPS is
  * the same story at a milder level (event precision 0.1165 against 1,193
  * predicted events). (Corrected 2026-10-11: this paragraph previously said
@@ -21,8 +21,12 @@
  * rate — it was an un-measured restatement. The figures above are computed from
  * the shipped metadata's own truePositives/falsePositives/totalPoints/
  * anomalousPoints.) (Corrected 2026-10-12: "roughly one healthy sample in
- * seven" implied ≈14.3%, but 15,977 / 104,193 = 15.33% — the right reading is
- * 1 in 6.5; and POWER_EPS's event precision is 0.1165, not 0.117.)
+ * seven" implied ≈14.3%, and the 2026-10-12 fix then divided the WRONG
+ * numerator: 15,977 is every point the detector flags (398 TP + 15,579 FP), and
+ * those 398 sit inside the 11,270 ANOMALOUS samples, so they are not healthy
+ * samples at all. Over healthy data the fire rate is 15,579 / 104,193 = 14.95%
+ * — one healthy sample in 6.7. (Corrected again 2026-11-06; the POWER_EPS half
+ * of that note stands: event precision is 0.1165, not 0.117.)
  *
  * Nothing here changes a model's behaviour. It changes what may be SAID about one:
  * a single headline number can no longer be quoted without the counterweight that
@@ -31,7 +35,14 @@
  * ── 2. NO FRESHNESS GATE ────────────────────────────────────────────────────
  * `evaluation.computedAt` exists per model but nothing compared it to anything.
  * The metadata is a static committed JSON file, so it only gets more stale, and
- * `retrainedOn: "2026-09-05"` is a free-text field that no code reads. A stale
+ * `retrainedOn` was free text that nothing aged. (Corrected 2026-11-06: the
+ * sentence here used to be stronger and is now false — "no code reads it". The
+ * trainer WRITES it per subsystem and at file level (`train_on_real_data.py:701`,
+ * `:759-762`), its format is pinned by
+ * `mlTrainedModelsMetadata.json.integrity.test.ts:89`, and the modal cites it at
+ * `MLAnomalyMonitorModal.tsx:743` only to REFUSE it as per-model evidence — each
+ * row uses that model's own `evaluation.computedAt` instead (K4-17). Being
+ * written and format-checked is still not being compared to a clock.) A stale
  * evaluation presented next to a live inference badge reads as current.
  *
  * There is a concrete inconsistency the gate now catches: the four models were
@@ -57,8 +68,9 @@
  * running server and cannot drift from the artifact it describes.
  *
  * The metadata JSON itself lives at src/web/src/data/mlTrainedModelsMetadata.json
- * and is NOT edited here: it is a generated training artifact and the consumer
- * (mlAnomalyDetectorService.ts:1) imports it directly.
+ * and is NOT edited here: it is a generated training artifact and its readers
+ * (`mlAnomalyDetectorService.ts:1`, `MLAnomalyMonitorModal.tsx:8` and the
+ * server's `routes/telemetry.ts:362`) import it directly.
  *
  * ── CONSUMER STATUS (W60, 2026-10-07; updated 2026-10-11) ──
  *
@@ -249,7 +261,9 @@ const MS_PER_DAY = 86_400_000;
  * exists and is the newest available, so the honest verdict is `current` with
  * `ageDays` clamped to 0 and a message that NAMES the anomaly instead of
  * hiding it. The `MlFreshness` enum is deliberately unchanged — inventing a
- * fourth value would break the tests and the web component that consume it,
+ * fourth value would break the tests that consume it (corrected 2026-11-06: the
+ * "and the web component" half of that sentence was wrong — `MLAnomalyMonitorModal`
+ * imports `distinctEvaluationDates` and the block type only, never this enum),
  * and "present, not stale, timestamp inconsistent with the reference time"
  * is fully expressible with `current` plus an explicit message. No branch of
  * this function may emit a negative `ageDays`; the clamp lives in the single

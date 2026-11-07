@@ -23,14 +23,16 @@
  *    event.metaKey || event.altKey` disqualifies the event entirely.
  *  2. **Never claim a typing surface.** If focus is in an input, textarea,
  *    select or contenteditable, EVERY shortcut is suppressed — otherwise `2`
- *    typed into the TCC command console would yank the camera. This is the same
- *    guard `WindowManagerShell` uses (and the K3-61 finding recorded in the MCC
- *    audit about `<select>` being omitted).
+ *    typed into the TCC command console would yank the camera. The rule is the
+ *    shared `isTypingTarget` (`utils/typingTarget.ts`) — it exists because two
+ *    callers re-typed the guard and dropped `<select>` from their list (K3-61).
  *  3. **Distinct, memorable letters.** T thermal, W wireframe, F frame,
  *    C cinematic. Shift is allowed for these (it avoids browser conflicts) but
  *    not required, so both `t` and `T` work — an operator should not have to
  *    think about capslock.
  */
+
+import { isTypingTarget } from '../../utils/typingTarget';
 
 /** Everything the viewer can do from the keyboard. */
 export type ViewerKeyAction =
@@ -40,24 +42,16 @@ export type ViewerKeyAction =
   | { type: 'toggle-frame' }
   | { type: 'toggle-cinematic' };
 
-/** Element tags whose keystrokes must never trigger a viewer shortcut. */
-const TYPING_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
-
 /**
- * True when the event came from a surface where the user is typing.
+ * The typing-surface guard, re-exported so this module keeps the name its
+ * callers and tests already use.
  *
- * Checks `event.target` for the three typing tags plus `isContentEditable`.
- * A `select` is included because arrow keys and digits move through its
- * options — claiming `2` there would fight the native widget.
+ * The definition lives in `utils/typingTarget.ts`: five global key handlers
+ * need the same rule, it was re-typed at each one, and two of those copies had
+ * quietly dropped `SELECT` from the tag list (K3-61). Re-exporting keeps the
+ * rule single without making this module touch the DOM — it stays pure.
  */
-export function isTypingTarget(target: EventTarget | null): boolean {
-  if (target === null || typeof target !== 'object') return false;
-  const el = target as { tagName?: unknown; isContentEditable?: unknown };
-  if (typeof el.tagName === 'string' && TYPING_TAGS.has(el.tagName.toUpperCase())) {
-    return true;
-  }
-  return el.isContentEditable === true;
-}
+export { isTypingTarget };
 
 /** The shape of the fields this module reads off a KeyboardEvent. */
 export interface ViewerKeyEvent {

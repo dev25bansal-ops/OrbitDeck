@@ -49,7 +49,7 @@ const page = (channel: string, offset: number, totalRows: number, rows = 1) =>
     status: 200,
     json: async () => ({
       source: 'ESA Anomaly Dataset',
-      license: 'CC-BY-3.0 IGO',
+      license: 'none declared — publicly available research benchmark',
       channel,
       pagination: { offset, limit: 1, returned: rows, totalRows },
       headers: ['time', 'value'],

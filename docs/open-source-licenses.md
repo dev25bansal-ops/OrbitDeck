@@ -66,7 +66,7 @@ redistributed in the product.
 |---|---|---|
 | OPSSAT-AD | CC BY 4.0 | OPSSAT-AD telemetry dataset, ESA OPS-SAT anomaly-detection benchmark, Zenodo, DOI [10.5281/zenodo.15108715](https://doi.org/10.5281/zenodo.15108715). Contains data from the OPSSAT-AD dataset (CC BY 4.0). |
 | NASA Telemanom (SMAP/MSL benchmark data and code) | Apache-2.0 (code) | Hundman, K., Constantinou, V., Laporte, M., Colwell, I., Söderström, T. (2018). "Detecting Spacecraft Anomalies Using LSTMs and Nonparametric Dynamic Thresholding." Proceedings of the 24th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining. Code: https://github.com/khundman/telemanom (NASA/JPL, Apache-2.0). |
-| ESA-ADB | CC BY 3.0 IGO | ESA Anomaly Detection Benchmark, Zenodo records [12528696](https://zenodo.org/records/12528696) / [15237121](https://zenodo.org/records/15237121) (Airbus / KP Labs / ESA A2I). Contains data from ESA-ADB (CC BY 3.0 IGO). |
+| ESA-ADB | **NO LICENCE DECLARED** | ESA Anomaly Detection Benchmark, Zenodo records [12528696](https://zenodo.org/records/12528696) / [15237121](https://zenodo.org/records/15237121) (Airbus / KP Labs / ESA A2I). Neither Zenodo version declares a licence and the upstream README declares none, so it must be cited as a "publicly available research benchmark" — never as open data, never as CC BY 3.0 IGO (that claim was wrong and was removed 2026-11-06; see `datasets/LICENSE_NOTE.md:14-15`). Not redistributed. |
 
 Space-weather context (Kp index, GOES X-ray flux, solar wind, F10.7) is fetched
 at runtime from the public NOAA Space Weather Prediction Center feeds

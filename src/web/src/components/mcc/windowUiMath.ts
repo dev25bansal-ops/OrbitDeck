@@ -252,10 +252,12 @@ export interface WmKeyBinding {
  * TARGET exclusion is shell-side, NOT here: this fn only parses the
  * modifier/key combination, so every caller must skip WM shortcuts while
  * focus is inside an editable element — `input, textarea, select,
- * [contenteditable]` (a shared `closest()` test is preferred over a growing
- * tagName list). K3-61: the list shipped in WindowManagerShell.tsx named only
+ * [contenteditable]` — by calling the shared `isTypingTarget` from
+ * `utils/typingTarget.ts`, never a re-typed tagName list. K3-61 was exactly
+ * that failure: the guard shipped in WindowManagerShell.tsx named only
  * INPUT/TEXTAREA/contentEditable, so a focused <select> still swallowed
- * Ctrl+Alt+W/M/G/C/R. See MasterAlarmPanel.tsx for the corrected 4-tag guard.
+ * Ctrl+Alt+W/M/G/C/R. Pinned by typingTarget.test.ts and the shell's
+ * select-focused case in WindowManagerShell.focus.test.tsx.
  */
 export function keymapFor(e: WmKeyInput): WmKeyBinding | null {
   if (!e.ctrlKey || !e.altKey) return null;

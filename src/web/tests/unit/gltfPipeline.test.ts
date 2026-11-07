@@ -504,10 +504,19 @@ describe('K4-26 GLB thermal pass must not allocate a THREE.Color per node per fr
     // The allocating helper must not be invoked anywhere in the component.
     // The required paren keeps getThermalColorInto( out of this match.
     expect(code.match(/\bgetThermalColor\s*\(/g) ?? []).toHaveLength(0);
-    // Exactly six write sites, every one fed by the same per-component ref.
-    expect(code.match(/getThermalColorInto\(thermalScratchRef\.current,/g) ?? []).toHaveLength(6);
+    // Six thermal writes, all fed by the one per-component scratch. The RW-2
+    // fault write reaches the scratch through the shared applyRwThermal helper
+    // (which calls thermalInto(scratch, tempC)), so it appears as a forwarded
+    // closure rather than a literal `thermalScratchRef.current` argument —
+    // counting only the direct form under-reported it and failed on refactor.
+    const directScratchWrites = code.match(/getThermalColorInto\(thermalScratchRef\.current,/g) ?? [];
+    const forwardedScratchWrites = code.match(/getThermalColorInto\(target as THREE\.Color,/g) ?? [];
+    expect(directScratchWrites.length + forwardedScratchWrites.length).toBe(6);
     // One scratch for the whole component - not one per site.
     expect(code.match(/useRef<THREE\.Color>\(new THREE\.Color\(\)\)/g) ?? []).toHaveLength(1);
+    // Strictly stronger than counting sites: the shared scratch is the ONLY
+    // THREE.Color allocation in the component, so no new write can allocate.
+    expect(code.match(/new THREE\.Color\(\)/g) ?? []).toHaveLength(1);
   });
 
   it('one shared scratch stays correct: each colour is copied before the next call', () => {

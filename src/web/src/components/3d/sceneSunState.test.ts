@@ -86,8 +86,24 @@ describe('sceneSunState — singleton identity (the D-32 anti-fork property)', (
     const dir2 = mod2.sceneSunState.dir;
     // The `dir` reference itself is stable across reads, so a consumer that
     // captured it keeps seeing the environment's per-frame writes.
-    expect(mod1.sceneSunState.dir).toBe(dir1);
-    expect(mod2.sceneSunState.dir).toBe(dir2);
+    //
+    // This used to be `expect(x.dir).toBe(dirCapturedFromX)` twice — a literal
+    // tautology. The falsifiable claim is that a write through one handle is
+    // seen through the OTHER handle's captured Vector3, which is what a
+    // per-frame writer and a render-loop reader actually rely on.
+    expect(dir1).toBe(dir2);
+    const seed = dir1.clone();
+    dir1.set(-dir1.y, dir1.x, -dir1.z).normalize();
+    try {
+      expect(dir2.equals(seed), 'dir2 did not see the write made through mod1').toBe(false);
+      // The statically-imported handle sees the same mutated value — the three
+      // handles are one object, not three copies that happen to start equal.
+      expect(sceneSunState.dir.distanceTo(seed)).toBeGreaterThan(1.0);
+      // …and the reference was never swapped out from under the capture.
+      expect(mod2.sceneSunState.dir).toBe(dir2);
+    } finally {
+      dir1.copy(seed); // leave the seed as found for the tests below
+    }
   });
 
   it('a writer\'s mutation is visible to a reader holding the captured object', () => {

@@ -498,6 +498,7 @@ describe('ModalSlot — chrome contract and error isolation', () => {
     };
     const def: typeof MODAL_DEFS[number] = {
       id: 'vault',
+      storeId: 'vault',
       title: 'Exploding modal',
       routeName: '/modal:boom',
       escapeOrder: 99,

@@ -411,7 +411,17 @@ export async function getTrainedModelCatalogSamples(): Promise<ModelCatalogSampl
 }
 
 
-// ESA-ADB Mission 1 — converted CSV channels (from ESA Zenodo pickles, CC-BY-3.0 IGO)
+// ESA-ADB Mission 1 — converted CSV channels (from ESA Zenodo pickles).
+//
+// I14 / datasets/LICENSE_NOTE.md:14-15: neither Zenodo record (12528696 /
+// 15237121) declares a licence, and neither does the upstream README. The
+// The Creative-Commons attribution licence this file used to serve on four
+// ESA-ADB endpoints is WRONG, and it was not confined to a doc — RealDataStreamingModal renders
+// `catalog.license` straight to the operator UI, so the product was asserting a
+// licence grant it does not have. `datasets/provenance.yaml:29` already carried
+// the accurate wording; this constant is the runtime copy of it. Never describe
+// ESA-ADB as open data.
+const ESA_ADB_LICENSE = 'none declared — publicly available research benchmark (NOT open data; see datasets/LICENSE_NOTE.md)';
 const ESA_ADB_CSV_DIR = path.join(DATASETS_DIR, 'esa_adb', 'csv');
 
 interface EsaAdbManifestEntry {
@@ -899,7 +909,7 @@ app.get('/api/telemetry/datasets', async (_req, res) => {
       channels: esaChannelZips.length,
       telecommandLogs: esaTelecommandZips.length,
       doi: '10.5281/zenodo.12528696',
-      license: 'CC-BY-3.0 IGO',
+      license: ESA_ADB_LICENSE,
     },
   });
 });
@@ -927,7 +937,7 @@ app.get('/api/telemetry/esaadb/catalog', async (_req, res) => {
   if (!manifest) return res.status(503).json({ error: 'ESA-ADB CSV conversion not complete. Run models/ml/convert_esaadb.py' });
   res.json({
     source: 'ESA Anomaly Dataset — Mission 1 (Zenodo DOI: 10.5281/zenodo.12528696)',
-    license: 'CC-BY-3.0 IGO',
+    license: ESA_ADB_LICENSE,
     totalChannels: manifest.converted.length,
     totalRows: manifest.converted.reduce((s, c) => s + c.rows, 0),
     channels: manifest.converted,
@@ -952,7 +962,7 @@ app.get('/api/telemetry/esaadb/:channel', async (req, res) => {
   const rows = await parseEsaAdbChunk(raw, headers);
   res.json({
     source: 'ESA Anomaly Dataset — Mission 1 (DOI: 10.5281/zenodo.12528696)',
-    license: 'CC-BY-3.0 IGO',
+    license: ESA_ADB_LICENSE,
     channel,
     pagination: { offset, limit, returned: rows.length, totalRows: Math.max(0, index.lineCount - 1) },
     headers,
@@ -965,7 +975,7 @@ app.get('/api/telemetry/esaadb-labels', async (_req, res) => {
   if (!data) return res.status(503).json({ error: 'labels.csv not found or unreadable' });
   res.json({
     source: 'ESA ADB Mission 1 Anomaly Labels',
-    license: 'CC-BY-3.0 IGO',
+    license: ESA_ADB_LICENSE,
     totalLabels: data.rows.length,
     rows: data.rows,
   });

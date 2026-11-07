@@ -104,28 +104,50 @@ asset was originally 552 KB before detailing passes).
 4. Gating: `src/web` full vitest (the glTF pipeline tests), the CI asset-budget
    gate, and the W104 node contract.
 
-### Lane 3 — C++ twin parity + fidelity  *(DONE — all 5 fidelity items merged to master and
-verified with a real compiler (clang 22.1.5); `verify_twin` 40/40, G6
-red-by-design. Open sub-items, in progress: non-vacuous wheel torque ODE,
-`I = T/Kt` motor current, full nonlinear thermal model, honest G6
-re-baseline. Originally needed a C++ toolchain: MSVC or g++ + CMake; Station
-A has none)*
-`src/models/twin/` is the compiled fallback twin. Two things are stuck on a
-missing toolchain:
+### Lane 3 — C++ twin parity + fidelity  *(FIDELITY: DONE — all five items landed and pinned.
+PARITY: OPEN, and it is a modelling decision, not a toolchain problem)*
 
-1. **Re-measure the G6 parity hash.** The documented C++ hash
-   `24a84f74c1490bb3` was measured 2026-10-04, *before* the W64 model changes —
-   it is almost certainly stale now. Build `verify_twin`, capture the real
-   hash, update `parity_golden.txt`'s C++ comment + the README. (G6 itself
-   stays red-by-design — the recovery-tail + noise-band divergences are a
-   deliberate owner decision; you are re-baselining the *measurement*, not
-   closing the gate.)
-2. **Fidelity roadmap** (README lists them "not implemented"): J2 nodal
-   precession, RK4 integration (currently Euler), eclipse entry/exit, ADCS
-   torque ODE (`T = J·dω/dt + μ·ω`), thermal ODE. Each is a self-contained
-   change to `orbitdeck_twin_model.cpp` with a `verify_twin` assertion.
-   Keep the TS engine the authority — you're bringing the C++ fallback up to
-   it, not the other way around.
+`src/models/twin/` is the compiled fallback twin. The status below was measured on
+this tree (2026-11-06, CMake + GCC 15.2.0 32-bit at `C:\c compiler\mingw32`), not
+inherited from the note this replaces — which said "Station A has none" and listed
+two things "stuck on a missing toolchain". The harness builds and runs here;
+`src/models/twin/README.md` carries the exact repro commands.
+
+1. **Re-measure the G6 parity hash — DONE, and the honest answer is that there is
+   no single hash to quote.** The `24a84f74c1490bb3` named here was pre-J2 and was
+   superseded by `8834ee2acbb4375e`; re-measuring again then showed the value is a
+   function of the **floating-point environment**, not only of the model — a
+   32-bit shared/static link difference and an x87-vs-SSE2 difference each move
+   it, so the earlier "two compilers agree, therefore the build is portable"
+   reading was wrong (it was 64-bit ABI agreement, which is not model agreement).
+   The README's parity table now lists each measured value with its exact flags
+   and withdraws the cross-toolchain claim. `parity_golden.txt` holds the
+   **TypeScript** vector, so `verify_twin <golden>` exits non-zero by value
+   mismatch — that is the enforced state, and CI has a drift gate that fails if
+   anyone makes it green by editing the file.
+2. **Fidelity roadmap — all five items landed**, each with a `verify_twin`
+   assertion: J2 nodal precession, RK4 integration of the battery-SoC ODE,
+   geometric eclipse, the ADCS wheel model, and the full nonlinear cell thermal
+   ODE. Two notes on items this list used to claim:
+   - the "ADCS torque ODE (`T = J·dω/dt + μ·ω`)" was **removed, not implemented**:
+     it computed `dω/dt = (μ·ω − μ·ω)/J = 0` structurally, so an injected friction
+     fault moved the wheel speed by exactly zero — a gate that could not see its
+     own subject. A degrading bearing now drags reported speed below setpoint
+     through the web twin's droop law, pinned by G7.
+   - `I = T/Kt` motor current is **not a port target**. The authoritative web
+     model derives fault current from an empirical friction map
+     (`I = 0.38 + (μ − 0.011)·35`), and has no torque constant, so there is no
+     law here to copy; inventing one would move the C++ away from the engine it
+     is supposed to match.
+3. **Still open: the G6 verdict itself.** Two divergences are pinned (the spare
+   wheel's recovery semantics and the fault-injection noise band) and both are
+   deliberate owner decisions about which engine is right. Closing G6 means
+   reconciling the models or formally descoping in writing. Do not hand-tune a
+   hash and do not point the golden at a C++ value — either makes the gate agree
+   with itself, which is not parity.
+
+Keep the TS engine the authority — this lane brings the C++ fallback up to it, not
+the other way around.
 
 ### Lane 4 — Web: the space-weather staleness defect  *(DONE — all four defects closed on
 master; `*.lane4.test.ts`/`.test.tsx` pass 22/22. Originally the biggest open

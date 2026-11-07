@@ -72,18 +72,20 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * turns into a per-pack load-time rejection.
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
- * re-measured 2026-10-14 (LANE-4 added the live-feed freshness block ahead of
- * these arms, so every cited line below moved; the citation test
- * `faultRouting.test.ts > cites the current physicsEngine read line` is what
- * proves these numbers are current). The twin DOES take a params argument: :542
+ * re-measured 2026-11-06 (the previous pass on 2026-10-14 was already stale by
+ * then, and this one found every read site a uniform +13 lines further down -
+ * an insertion above `injectFault` shifts every citation below it together; the
+ * citation test `faultRouting.test.ts > cites the current physicsEngine read
+ * line` is what proves these numbers are current). The twin DOES take a params
+ * argument: :555
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
- * and :546-552 stores a copy on the active fault, which the arms read as
+ * and :562 stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
  * 4 of the 17 keys below are read today, each at the line cited:
- *   friction_rate_per_sec          -> physicsEngine.ts:1167
- *   tracked_stars_drop_to          -> physicsEngine.ts:1265
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1285
- *   terminal_pressure_bar          -> physicsEngine.ts:1286
+ *   friction_rate_per_sec          -> physicsEngine.ts:1180
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1278
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1298
+ *   terminal_pressure_bar          -> physicsEngine.ts:1299
  * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
  * twin, and no arm reads them, so a pack that configures one looks configured and is
  * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
@@ -91,7 +93,7 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * no params key at all): internal_short_resistance_ohm,
  * exothermic_heating_rate_c_per_sec, terminal_temperature_c,
  * voltage_decay_rate_v_per_sec. STAR_TRACKER: corrupted_pattern_matching,
- * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:1044`
+ * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:1181`
  * hardcodes `Math.min(0.085, 0.011 + ...)` - the same numbers the shipped pack
  * declares for friction_coeff_initial/friction_coeff_terminal - so that pack agrees
  * with the twin by coincidence of value, not by being read. This is NEW-FRICT-1 from
@@ -107,6 +109,9 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * citations are re-measured against the current file, and
  * src/scenarios/faultRouting.test.ts is what makes a stale one fail rather than
  * quietly rot — that is the whole reason this block scrapes source text at all.
+ * The prose line numbers (`injectFault`, the `Math.min` trap) are NOT covered by
+ * that test: only the four `key -> physicsEngine.ts:NNN` lines are checked, so
+ * re-measure those two mentions by hand whenever this block is touched.
  *
  * If src/shared/faultNames.ts is ever given the same table, this one must be deleted in
  * favour of the shared export rather than kept in sync by hand.

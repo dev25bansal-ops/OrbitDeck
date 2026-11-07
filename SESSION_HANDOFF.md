@@ -7,6 +7,15 @@ red-on-revert log).
 
 ## 2026-10-08 full-gate verification (all green) + E2E race fix
 
+> **HISTORY, not current state — re-measured 2026-11-06.** The table below is the 2026-10-08 snapshot and is
+> kept as a record. Today's measurement supersedes every number in it: web **322 files / 5,511 assertions,
+> 5,496 passed / 0 failed** (the run still exits 1 on this box — a worker fork dies; see
+> `docs/COMPREHENSIVE_ANALYSIS_2026-11-06.md` §2.6), server **78 files / 864 tests, 849 passed / 15 skipped**,
+> `npm run lint` **31 warnings / 0 errors / exit 0** — and at the start of 2026-11-06 that same command exited
+> **1** on 6 `react-hooks/rules-of-hooks` errors in `WindowFrame.tsx`, which is a live crash, not a lint nit
+> (§2.1). "0 warnings, 0 errors" below was true on 2026-10-08 and stopped being true without anyone re-running
+> it. Do not cite this table as evidence of today's state.
+
 Every gate re-run with the corrected invocation (`npm run <script>` / direct
 `npx <tool>` — never `npx run <script>`, per the lesson below). Logs: `.t10_*.log`.
 
@@ -471,23 +480,58 @@ repro + red-on-revert required). All writers finished before the full gates ran.
 - **sim** networkFor() unknown phase returned undefined (runtime fall-through) -> default: return [].
 - **shared** commandVocabulary stale "8 commands" comment -> 9 (EPS_ENABLE_EMERGENCY_SHEDDING).
 
-### Confirmed by reviewers, NOT yet fixed (owner decision — see below):
-- console TelemetryDashboard.tsx:387 RW-2 TEMP tile trips on hardcoded >35 (battery tier), not
-  the wheel tier (THRESHOLDS.rw2Temp.critC = 45); unpinned.  [the exact class just fixed on cell#2]
-- services apiAuth.ts getApiToken: expired-token + endpoint-down -> mint-per-call storm (the
-  plateau's !expired clause collapses, so every call mints; the file's own comments warn about it).
-- server: RedisSessionStore.walPending dead Set (never populated); WAL ltrim is doc-only (optional
-  method, no enforcement); phantom test citation (server.ts points at a web-only test file);
-  instructor role bypasses the FLIGHT_COMMANDS gate.
-- models mlMetadataHonesty.ts:64 "16-32 days old" false (POWER_EPS 15d, THERMAL future-dated);
-  :30 THERMAL date stale; :14 "16 of 17 healthy" matches no real ratio.
-- 3d: "10 Hz render loop" wrong in 6 places (render is ~60Hz display; 10Hz is telemetry);
-  OrbitalMotionRig inclinationDeg not finite-gated in the ECI path; sceneSunState.live not reset on
-  unmount; sceneSunState.test.ts:80 is a tautology.
-- mcc: GoNoGoPoll "ALL GO" renders for a round containing a STANDBY (pinned known-defect, still
-  shipped); missionClockFormat "measured census (six)" stale (grep=11); defaultPollConsoles.test:72
-  tautology; TrendRecorder legend version-dep not revert-proofed; K3-61 shell keydown omits <select>.
-- sim: "physicsGolden ... hashes pin that" phantom ref x4 (no such test exists).
+### Previously "NOT yet fixed" — re-verified item by item on 2026-11-06: every one is closed
+Each entry below was re-checked against the current tree (not against this file's
+own notes) by resolving the named code. All twelve are FIXED, or were never true.
+The list is kept because "the reviewer said it was open" is exactly the kind of
+claim that rots into a false defect backlog; the line numbers are the proof, and
+`docs/` cites them where a gate owns the behaviour.
+
+- console TelemetryDashboard RW-2 TEMP tile — FIXED. `TelemetryDashboard.tsx:397`
+  compares against `FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC` (45, single-sourced
+  from `src/shared/fodThresholds.ts:28`); the hardcoded 35 and the duplicated caption
+  are both gone, and the tier is pinned by `fodThresholdPhysicsContract`.
+- services apiAuth.ts getApiToken mint-per-call storm — FIXED. `apiAuth.ts:189` reads
+  `if (cachedToken && (!expiringSoon || !refreshBudgetLeft))`: the `&& !expired` clause
+  that collapsed the plateau was deleted, so an expired token against a down endpoint
+  returns the cached value at the cap instead of falling through to `mintUncached()`.
+- server `RedisSessionStore.walPending` dead Set — FIXED, and the claim's location was
+  wrong: the class is `src/server/src/rooms/sessionStore.ts`, not `server.ts`, and the
+  Set no longer exists there (`sessionStore.ts:262` records its removal as dead code).
+  Phantom test citation and the instructor bypass were also closed: `server.ts:917`
+  runs the `FLIGHT_COMMANDS` vocabulary check three lines BEFORE the instructor
+  short-circuit at :924, so the role is no longer exempt.
+- models mlMetadataHonesty "16-32 days old" / "16 of 17 healthy" — FIXED this session
+  (task #3): the claims are generated from the metadata files instead of typed.
+- 3d "10 Hz render loop" — FIXED: the phrase is gone from `src/` (0 hits). Render runs
+  at display rate via R3F `useFrame`; 10 Hz is the telemetry tick
+  (`physics.worker.ts:70` `TICK_MS = 100`). `OrbitalMotionRig.tsx:183` now gates
+  `inclinationDeg` with `Number.isFinite` in the ECI path, `RealisticSpaceEnvironment.tsx:737`
+  resets `sceneSunState.live` in the unmount cleanup, and `sceneSunState.test.ts:80`'s
+  tautology is now a comment explaining why the cross-handle assertions at :98/:101
+  replaced it.
+- mcc GoNoGoPoll "ALL GO" over a STANDBY round — FIXED: `GoNoGoPoll.tsx:158` requires
+  every response to be literally `'GO'`; a STANDBY round renders `COMPLETE` (:161),
+  while round *progression* still accepts STANDBY as answered (`pollSequencer.ts:179-184`),
+  which is the documented intent.
+- mcc `missionClockFormat` census — FIXED TWICE, which is the finding. The "measured
+  census (six)" this line complained about was replaced by a re-measurement claiming
+  "eleven non-test sites across eight files"; that number was also wrong (measured:
+  8 template lines in 7 non-test files, with four of its own line numbers pointing at
+  prose and one named file holding no stamp). The census is now a gate —
+  `src/web/tests/unit/missionClockCensus.test.ts` — which additionally scans the JSX
+  `T+{…}` form the comment's grep could never see, and found an unguarded
+  `T+{step.completedAt}s` at `FDIRChecklistPanel.tsx:403` that has been censused as a
+  known-raw site rather than left invisible. Numbers no longer live in that comment.
+- mcc defaultPollConsoles.test:72 tautology — FIXED (`defaultPollConsoles.test.ts:73-81`:
+  two import handles + element identity, which fails if the export becomes a rebuilding
+  getter). TrendRecorder legend dep — FIXED with a recorded revert proof
+  (`TrendRecorderPanel.test.tsx:132-133`, mechanism present at `TrendRecorder.tsx:594`).
+  K3-61 shell keydown `<select>` guard — FIXED this session (task #2).
+- sim `physicsGolden` phantom refs — NOT A BUG as described. `src/web/tests/unit/physicsGolden.test.ts`
+  exists, and the `sim/` citations that name it now say explicitly what it does NOT pin
+  (`groundStationSeed.ts:21`: a station-coordinate edit would not be caught). The string
+  this line quoted ("hashes pin that") is gone from the repo.
 
 ### Full quiet-tree gates (all writers done; scratch on C: to spare the 97%-full C:):
 - web vitest: 278 files / 5,077 passed, 1 skipped, 0 failed

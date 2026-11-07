@@ -21,7 +21,11 @@ jobs:
   server:
     name: Server — typecheck, tests, build, dist-parity
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 15 -> 20: this job now also runs `test:coverage`, and v8 instrumentation on
+    # the server suite with --no-file-parallelism roughly doubles the test phase
+    # (~3 min measured locally, 2026-11-06). A cap the new step can graze is a
+    # flake generator, and a red "timeout" tells the next reader nothing.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: src/server
@@ -50,11 +54,30 @@ jobs:
       - name: Unit tests (vitest run --no-file-parallelism, + JSON reporter)
         run: npm run test:json
 
+      # The server thresholds in src/server/vitest.config.ts (lines 80 /
+      # branches 72 / functions 73 / statements 78) existed for weeks before
+      # anything evaluated them: the job ran `test:json`, which has no
+      # --coverage flag, so the floors were documentation. A threshold no job
+      # runs is not a gate. Wired here after measuring on this tree (2026-11-06,
+      # GCC-free, vitest 4.1.11): lines 83.10 / statements 81.15 / functions
+      # 80.85 / branches 73.28 — all four pass. The branches margin is 1.28
+      # points, so expect this step to go red on a modest untested branch; that
+      # is the gate working, and the fix is a test, not a lower number.
+      - name: Coverage thresholds (vitest --coverage)
+        run: npm run test:coverage
+
+      - name: Stage server coverage summary for the health report
+        run: cp -f coverage/coverage-summary.json ../../outputs/health/server-coverage-summary.json
+        # Same evidence the web job already ships; `if-no-files-found: warn` on
+        # the artifact step below means a missing file is visible, not fatal.
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: health-server
-          path: outputs/health/server-vitest.json
+          path: |
+            outputs/health/server-vitest.json
+            outputs/health/server-coverage-summary.json
           if-no-files-found: warn
 
       # dist/ is gitignored and package.json only builds via prestart — CI must
@@ -120,7 +143,13 @@ jobs:
         run: npx tsc --noEmit -p tsconfig.tests.json
 
       # D-16: lint was advisory-only (oxlint appeared in no CI step). Warnings
-      # stay advisory (96 pre-existing); ERRORS fail the gate.
+      # stay advisory; ERRORS fail the gate, because oxlint exits non-zero on
+      # them and `npm run lint` runs that exit straight into the job. Do not
+      # restate the warning count here — a number in a comment is a claim no
+      # step evaluates. The 2026-11-06 red was 6 react-hooks/rules-of-hooks
+      # errors in WindowFrame.tsx: its `win.minimized` early return sat above
+      # six hook declarations, so restoring a minimized window threw
+      # "Rendered fewer hooks than expected" in the live app, not just in lint.
       - name: Lint (oxlint)
         run: npm run lint
 
@@ -130,9 +159,10 @@ jobs:
       - name: Unit tests (vitest run, + JSON reporter)
         run: npm run test:json
 
-      # D-14: coverage thresholds exist in vite.config.ts (lines 70 /
-      # branches 60) but were never evaluated. Run them for real; keep the
-      # numbers honest by failing when measured coverage drops below them.
+      # D-14: coverage thresholds live in vite.config.ts (lines 68 / branches 58,
+      # set just below the 2026-09-21 measurement of 68.37 / 58.98 — the
+      # aspirational 70/60 this comment used to cite never passed). Run them for
+      # real; keep the numbers honest by failing when measured coverage drops.
       - name: Coverage thresholds (vitest --coverage)
         run: npm run test:coverage
 
@@ -618,30 +648,69 @@ jobs:
           echo "MLF-1 path anchoring OK: ran from repo root, skipped cleanly, exit 0"
 
   # ---------------------------------------------------------------------------
-  # (d) W59/ISS-05: compiled-twin verification harness.
+  # (d) W59/ISS-05 + W60: compiled-twin verification under the FP-environment
+  # stamp (owner ruling 2026-11-06: register a MEASURED value per floating-point
+  # environment — explicitly NOT a descope of G6).
   #
   # This job was authored in wave 56 as `_w56_t2_ci_snippet.yml` and deliberately
   # NOT applied, because `.github/**` was owned by a different agent that wave.
   # That ownership no longer applies. Leaving the harness unbuilt was the actual
   # problem: G1-G5 (nominal physics, fault ramp, ground-track bounds, C++
-  # self-determinism, facade contracts) are all provable today, and none of them
-  # ran in CI at all — so the C++ library could regress silently.
+  # self-determinism, facade contracts) and G7 are all provable today, and none
+  # of them ran in CI at all — so the C++ library could regress silently.
   #
-  # HONESTY: G6 (TypeScript/C++ bit-identity parity) is NOT enforced here. Its
-  # golden vector still does not exist, so `verify_twin` exits non-zero by
-  # design. Enforcing it would make every run red and train the team to ignore
-  # the job. A permanently-red gate is not a gate.
+  # HONESTY ABOUT G6. G6 (TypeScript/C++ bit-identity) is NOT green here and is
+  # not made green by any flag in this job. It runs, in a registered FP
+  # environment, and fails by VALUE MISMATCH. What this job enforces instead is
+  # the contract around that known-red gate, so that "we know parity is unproven"
+  # stays a measured statement rather than becoming a build convenience:
+  #   * the leg builds the bitness its matrix value claims, under the pinned FP
+  #     environment (math=sse2, contract=off, libc=glibc) that its golden rows
+  #     were measured in;
+  #   * the golden parses as an artifact on every platform (--check-golden), so
+  #     an empty or malformed row set is a build-independent failure;
+  #   * the golden holds EXACTLY ONE value line and it equals the generated
+  #     TypeScript vector, never a C++ value;
+  #   * G6 EVALUATES. The verdict is a tri-state (verify_twin.cpp:1130-1174#kEnvDrift):
+  #     MATCH, FAIL (build drift or parity mismatch), or NOT-EVALUATED, and a
+  #     NOT-EVALUATED is treated here as a failure — never as silence.
   #
-  # W59 did produce the TS half of the comparison
-  # (`src/web/tests/unit/tsCppParity.test.ts` → `parity_golden_ts.txt`), so the
-  # claim is now FALSIFIABLE even though it is not yet satisfied. The final step
-  # below re-checks that state against the repo on every run, so nobody can
-  # quietly start claiming parity.
+  # Measured in THIS job's own container (ubuntu:24.04, GCC 13.3.0, CMake
+  # 3.28.3, Release/-O2, CMake's default parity-enforced configure) on
+  # 2026-11-06, both legs built by the commands below:
+  #   width=64 -> env-2:...,contract=off,libc=glibc,libm=a15eef43  measures 00fff8b8c443fbd3
+  #   width=32 -> same key except width=32                         measures 00fff8b8c443fbd3
+  # Both keys ARE registered in parity_golden.txt, so both legs reach the
+  # parity comparison and fail by VALUE MISMATCH against the TS vector
+  # `d9fc6b24cd4adac0` — 55 assertions pass, 1 fails, exit 1. That is the
+  # honest state, and reporting it is this job's job.
+  #
+  # WHY THE CONTAINER IMAGE IS PINNED BY DIGEST. The golden rows are keyed on
+  # `libm`, a fingerprint of the C library's transcendental results, so a
+  # base-image refresh that moves glibc moves the key and every leg starts
+  # printing NOT-EVALUATED. Under the strict flag that is a red run — correct
+  # ("a gate that skips is a gate no job runs") but not something anyone
+  # decided. Pinning the image to the one those rows were measured in makes the
+  # refresh a deliberate measure-and-register step instead of a silent one.
+  #
+  # The web suite pins the same file invariants from the TypeScript side
+  # (src/web/tests/unit/tsCppParity.test.ts), so a drift is caught in whichever
+  # job runs first.
   # ---------------------------------------------------------------------------
   verify-compiled-twin:
-    name: verify compiled twin (G1-G5; G6 parity descoped)
+    name: verify compiled twin (G1-G5, G7 + G6 contract, ${{ matrix.bits }}-bit)
     runs-on: ubuntu-latest
+    container:
+      # ubuntu:24.04 as pulled and measured on 2026-11-06.
+      image: ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        bits: [64, 32]
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      BITS: ${{ matrix.bits }}
     defaults:
       run:
         working-directory: src/models/twin
@@ -649,58 +718,358 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install toolchain
+        # Root inside the container, so no sudo. g++-multilib is what makes the
+        # 32-bit leg real; without it -m32 fails at link time and the leg would
+        # have to be dropped rather than silently skipped.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake g++
+          apt-get update
+          apt-get install -y --no-install-recommends cmake g++ g++-multilib make
 
-      - name: Configure
-        # The DOCUMENTED descope switch from CMakeLists.txt:66-70. It formally
-        # drops the parity claim for THIS BUILD; it is not a way to make a
-        # broken harness green.
-        # NOTE: the YAML folded scalar (`run: >`) joins continuation lines into
-        # ONE shell line. Inline `#` in that line is a shell comment, so it
-        # silently ate -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF (the flag never
-        # reached cmake, G6 hit the non-descoped missing-golden branch, exit 1).
-        # Comments belong HERE (above `run:`) — the `run:` body is args only.
-        run: >
-          cmake -S . -B build
-          -DCMAKE_BUILD_TYPE=Release
-          -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF
+      - name: Configure (CMake default — parity ENFORCED, no descope flag)
+        # There is no -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF anywhere in this
+        # job. That define only changes the golden-ABSENT branch
+        # (verify_twin.cpp:1094-1113#ORBITDECK_DESCOPE_TS_CPP_PARITY), and the
+        # golden is committed, so leaving parity enforced costs this job nothing
+        # and keeps the claim live.
+        # NOTE: a YAML folded scalar (`run: >`) joins continuation lines into
+        # ONE shell line, where an inline `#` is a shell comment — that once
+        # silently ate -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF. Comments belong
+        # HERE (above `run:`); the body is commands only.
+        run: |
+          set -euo pipefail
+          if [ "$BITS" = 32 ]; then
+            # -m32 must reach CONFIGURE, not just the compile line: the FP
+            # environment key is taken from CMAKE_SIZEOF_VOID_P, which CMake
+            # only evaluates while configuring.
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_CXX_FLAGS=-m32 \
+              -DCMAKE_SHARED_LINKER_FLAGS=-m32 \
+              -DCMAKE_EXE_LINKER_FLAGS=-m32
+          else
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          fi
 
       - name: Build harness
         run: cmake --build build --config Release -j2
 
-      - name: Run gates G1-G5
-        # No golden path argument: with ORBITDECK_DESCOPE_TS_CPP_PARITY defined
-        # the harness reports the descope instead of failing. Passing the path
-        # would re-arm G6 (verify_twin.cpp:347).
-        run: ./build/verify_twin
+      - name: Assert this leg is the bitness its name claims
+        # RED when a -m32 leg quietly built 64-bit. The point is the matrix
+        # itself: two legs that produce one binary are two greens and zero
+        # evidence, which is the same class as a threshold no job runs. Also
+        # RED when the pinned FP environment moved (math, contract) or the libc
+        # is not the glibc these rows were measured against.
+        run: |
+          set -euo pipefail
+          key="$(./build/verify_twin --fp-env | tail -1)"
+          echo "FP-ENV registration key for this leg: $key"
+          expected="env-2:width=$BITS,math=sse2,eval=0,contract=off,libc=glibc,libm="
+          case "$key" in
+            "$expected"*)
+              echo "OK: width=$BITS, SSE2 math, FMA contraction off, glibc." ;;
+            *)
+              echo "::error::this leg keys as '$key', not under '$expected'."
+              echo "The gate would still run, report a verdict for the WRONG"
+              echo "environment, and go green. Fix the build, not the message."
+              exit 1 ;;
+          esac
+
+      - name: Run gates G1-G5 and G7 (determinism only)
+        run: ./build/verify_twin --determinism-only
+        # `--determinism-only` runs every gate except the G6 comparison, in any
+        # build configuration. This flag did not exist when the step was written
+        # — the docs cited it anyway (ENHANCEMENTS_FEATURES_AND_TESTING.md:163
+        # claimed the fix had landed), and before it was implemented the bare
+        # `./build/verify_twin` went green here only because the descope define
+        # made an absent golden a pass. That coupled the gate's exit code to a
+        # CMake option instead of to the physics. Now the determinism gates are
+        # independent of the parity decision: passing the golden — the G6
+        # contract gate below and the `verify_twin_parity` /
+        # `verify_twin_parity_strict` ctest entries — is the only way to execute
+        # the comparison, and this step is the one that must stay green no
+        # matter what parity says.
 
       - name: ctest (parity label excluded)
-        # `-LE parity` skips the known-red cross-language gate while keeping the
-        # determinism gates — the exact invocation CMakeLists.txt:60 documents.
         run: ctest --test-dir build --output-on-failure -LE parity
+        # This step used to verify NOTHING. There was exactly one registered
+        # test (`verify_twin`, LABELS "determinism;parity"), so `-LE parity`
+        # deselected it, ctest reported "No tests were found" and exited 0 —
+        # a gate that cannot fail. ISS-35/ISS-52 recorded it as fixed by a
+        # `--determinism-only` entry that did not exist in CMakeLists.txt.
+        # CMakeLists.txt now registers SEVEN entries, and the two labelled
+        # `parity` are exactly the ones this filter deselects:
+        #   verify_twin_determinism       (--determinism-only, LABEL determinism)
+        #   verify_twin_fp_env_key        (--fp-env, PASS_REGULAR_EXPRESSION on
+        #                                  the env-2 key SHAPE — a silently
+        #                                  changed key used to be discoverable
+        #                                  only after someone committed a
+        #                                  measurement against it)
+        #   verify_twin_golden_artifact   (--check-golden <golden>)
+        #   verify_twin_rejects_flags_as_paths            (WILL_FAIL TRUE)
+        #   verify_twin_rejects_registered_env_without_golden (WILL_FAIL TRUE)
+        #   verify_twin_parity            (<golden>, LABEL parity — red by design)
+        #   verify_twin_parity_strict     (<golden> --require-registered-env,
+        #                                  LABEL parity — red by design)
+        # So `-LE parity` selects FIVE tests that each have their own way to
+        # fail, and the two deselected entries are the comparisons this job
+        # runs by name below. Measured 2026-11-06 in this container: five
+        # Passed, `ctest -L parity` shows the two parity entries
+        # ***Failed as expected.
 
-      - name: Assert the parity claim is not overstated
-        # A cheap, self-enforcing honesty check. If someone later "fixes" this by
-        # fabricating a golden vector, or by quietly dropping the job, this is
-        # where the document-level claim is re-checked against repo state.
-        # verify_twin.cpp:411-415 explicitly forbids fabricating the vector.
-        working-directory: .
+      - name: Golden artifact gate (platform independent)
+        # --check-golden runs no engine and hashes nothing, so this is the only
+        # G6-side assertion that is green or red on EVERY machine: exactly one
+        # value line, no malformed row, at least one registered environment,
+        # unique ids, all of them under the current `env-2:` scheme. Without it
+        # "the golden carries no env rows" is a state that only shows up on
+        # whichever platform someone happened to test, and every leg would read
+        # NOT-EVALUATED — which the step below correctly fails, but for a reason
+        # that looks like a toolchain change instead of an empty file.
+        run: ./build/verify_twin --check-golden parity_golden.txt
+
+      - name: G6 contract gate (evaluate, classify, never silently skip)
+        # Replaces the step that printed "::notice::parity_golden.txt now exists
+        # — G6 can be ENFORCED … Remove -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF".
+        # That branch has always been taken (the golden IS committed), so every
+        # run advised maintainers to make every run red. A notice that instructs
+        # you to break CI is worse than no notice: it looks like control.
+        #
+        # VERDICT TABLE — what this step does with each G6 outcome:
+        #   missing input file / 0 value lines / 2+ value lines ...... RED
+        #   golden != generated TypeScript vector .................... RED  (hand-tune trap)
+        #   harness and awk disagree about the value line ............ RED  (parser drift)
+        #   no `G6 RESULT:` line printed ............................. RED  (gate did not run)
+        #   NOT-EVALUATED ............................................ RED  (strict: a skip is not a pass)
+        #   FAIL by build drift ...................................... RED  (hash moved, row not re-measured)
+        #   MATCH .................................................... RED  (owner decision + docs first)
+        #   FAIL by parity mismatch, exit 1, 1 assertion failed ...... GREEN, and stated as the known-red gate
+        #
+        # EVIDENCE, not assertion: every RED row above was produced by running
+        # THIS body against a staged copy of the tree, in the image pinned
+        # below, on 2026-11-07 (g++ 13.3.0, CMake 3.28.3). Both honest legs
+        # stayed green; 21 attack shapes went red at the step named, 0
+        # mismatches. Reproduce with src/models/twin/ci/step_battery.sh: it
+        # grades the bodies extracted from THIS file by ci/extract_steps.cjs,
+        # not a hand copy, and it fails outright if a mutation silently no-ops
+        # (the first run of it reported three false MISMATCHes because
+        # parity_golden.txt is CRLF and `^hash$` cannot see the \r).
+        # Seven shapes need a shimmed harness, because no data file can
+        # manufacture a MATCH, a missing verdict, FAIL-with-exit-0 or
+        # FAIL-with-0-failed-assertions — a body that only ever sees the honest
+        # state has not been tested. The green path is the last row, and it is
+        # green because the mismatch is REPORTED, not because parity holds.
         run: |
-          if [ -f src/models/twin/parity_golden.txt ]; then
-            echo "::notice::parity_golden.txt now exists — G6 can be ENFORCED."
-            echo "::notice::Remove -DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF from this job"
-            echo "::notice::and drop the -LE parity filter to make parity blocking."
-          else
-            echo "parity_golden.txt absent: TS/C++ bit-identity is UNPROVEN (expected)."
-            echo "No document may claim the twins are numerically identical."
+          set -euo pipefail
+          GOLDEN=parity_golden.txt
+          TSV=parity_golden_ts.txt
+          BIN=./build/verify_twin
+
+          for f in "$GOLDEN" "$TSV"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f is missing — the G6 contract gate needs both."
+              echo "It deliberately has no fallback branch: absence must fail here,"
+              echo "because the old step's `if [ -f ... ] else ... fi` turned every"
+              echo "missing-file state into a green run with a reassuring message."
+              exit 1
+            fi
+          done
+          if [ ! -x "$BIN" ]; then
+            echo "::error::$BIN is missing or not executable, so no gate can be evaluated at all."
+            echo "Every step above would still have passed on its own output; this"
+            echo "step is the one that has to run the engine."
+            exit 1
           fi
-          if [ -f src/models/twin/parity_golden_ts.txt ]; then
-            echo "TS half of the vector is present — the claim is falsifiable."
-            grep '^tsHash' src/models/twin/parity_golden_ts.txt || true
-            echo "Compare against the C++ hash printed by ./build/verify_twin."
+
+          # Mirrors the C++ value rule in verify_twin.cpp:444-478#fgets: blank
+          # lines and lines starting with '#' are skipped, a value line is
+          # trimmed and must be 1..16 hex digits with NO trailing data
+          # (`deadbeef prose` is malformed, not a hash), and a second value line
+          # is malformed too. The `# env:` rows are comments on purpose — they
+          # carry the measured C++ values without touching this rule.
+          value_lines() {
+            awk '{
+              line = $0
+              gsub(/\r/, "", line)
+              gsub(/^[ \t]+|[ \t]+$/, "", line)
+              if (line == "") next
+              if (substr(line, 1, 1) == "#") next
+              if (line ~ /^[0-9a-fA-F]{1,16}$/) print tolower(line)
+            }' "$1"
+          }
+          # The harness prints %016llx; the files may hold a shorter token.
+          norm() {
+            local v
+            v="$(printf '%s' "$1" | sed -E 's/^0+//')"
+            [ -n "$v" ] || v=0
+            printf '%s' "$v"
+          }
+
+          golden_count="$(value_lines "$GOLDEN" | wc -l | tr -d '[:space:]')"
+          ts_count="$(value_lines "$TSV" | wc -l | tr -d '[:space:]')"
+          if [ "$golden_count" = 0 ] || [ "$ts_count" = 0 ]; then
+            echo "::error::neither file may lose its value line: $GOLDEN parsed to $golden_count, $TSV to $ts_count."
+            echo "A golden that parses to NO value line is an ABSENT golden to"
+            echo "verify_twin, and in a build configured with"
+            echo "-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF absent means exit 0. So"
+            echo "turning a value line into a comment, or regenerating $TSV as"
+            echo "prose-only output, silences the parity question instead of"
+            echo "answering it. Regenerate the TS vector with the web test; do not"
+            echo "hand-write either file."
+            exit 1
           fi
+          if [ "$golden_count" != 1 ] || [ "$ts_count" != 1 ]; then
+            echo "::error::$GOLDEN holds $golden_count value line(s) and $TSV holds $ts_count; each must hold exactly 1."
+            echo "A multi-hash golden is not 'last one wins'. verify_twin.cpp:1084-1091#blockers"
+            echo "pushes a blocker naming the count, and in a descope build that"
+            echo "blocker lands on the branch that exits 0: appending a second hash"
+            echo "line disarms the gate without touching the engine."
+            echo "Appending a second `# env:` ROW is different and intended — rows"
+            echo "are how a newly measured FP environment is registered. A second"
+            echo "value LINE is not."
+            exit 1
+          fi
+
+          golden_v="$(value_lines "$GOLDEN")"
+          ts_v="$(value_lines "$TSV")"
+          if [ "$(norm "$golden_v")" != "$(norm "$ts_v")" ]; then
+            echo "::error::$GOLDEN value is $golden_v but the generated TypeScript vector is $ts_v."
+            echo "The golden's one value line carries the TypeScript hash, never a"
+            echo "C++ one. Hand-tuning it to a measured C++ value makes G6 report"
+            echo "MATCH in exactly the environment that value was registered for,"
+            echo "so the suite goes green while the cross-language claim is still"
+            echo "false. Measured C++ values belong in `# env:` rows, keyed to the"
+            echo "build that produced them."
+            exit 1
+          fi
+          echo "golden value == TS vector ($golden_v) — the hand-tune trap is not in force."
+
+          # Execute the comparison in the mode CI must run it: --require-registered-env
+          # turns the third state (NOT-EVALUATED) into a failure instead of a silence.
+          # The descope define only changes the golden-ABSENT branch
+          # (verify_twin.cpp:1094-1113#ORBITDECK_DESCOPE_TS_CPP_PARITY); passing the
+          # golden re-arms G6 in any build, so exit 1 here is the honest state.
+          set +e
+          g6_out="$("$BIN" "$GOLDEN" --require-registered-env 2>&1)"
+          g6_rc=$?
+          set -e
+          printf '%s\n' "$g6_out"
+
+          # Anchored patterns, not `.*`: a reworded harness message must fail the
+          # parse below rather than yield an empty variable that quietly skips a
+          # check. The state machine being parsed is verify_twin.cpp:1130-1174#kEnvDrift.
+          g6_line="$(printf '%s\n' "$g6_out" \
+            | grep -E '^  G6 RESULT: (MATCH|FAIL|NOT-EVALUATED)\b' \
+            | tail -1 || true)"
+          if [ -z "$g6_line" ]; then
+            echo "::error::$BIN $GOLDEN --require-registered-env exited $g6_rc without printing a G6 verdict."
+            echo "No verdict means nothing reached the reader — the gate may have"
+            echo "crashed, been built out, or never compared anything. Any of those"
+            echo "is a gate that cannot fail, which is the bug this step replaces."
+            exit 1
+          fi
+          state="$(printf '%s' "$g6_line" | sed -E 's/^  G6 RESULT: ([A-Z][A-Z-]*).*/\1/')"
+
+          cpp_v="$(printf '%s\n' "$g6_out" | sed -nE 's/^  c\+\+ measured : ([0-9a-f]{16})$/\1/p' | tail -1)"
+          ts_printed="$(printf '%s\n' "$g6_out" | sed -nE 's/^  ts value line: ([0-9a-f]{16})$/\1/p' | tail -1)"
+          key_printed="$(printf '%s\n' "$g6_out" | sed -nE 's/^    id +: (env-.*)$/\1/p' | tail -1)"
+          rows_printed="$(printf '%s\n' "$g6_out" | sed -nE 's/^  env rows +: ([0-9]+) registered$/\1/p' | tail -1)"
+          if [ -z "$cpp_v" ] || [ -z "$ts_printed" ] || [ -z "$key_printed" ] || [ -z "$rows_printed" ]; then
+            echo "::error::verdict '$state' printed without its evidence (measured='$cpp_v' ts='$ts_printed' key='$key_printed' rows='$rows_printed')."
+            echo "The hash and the environment it is valid in print together, in"
+            echo "that order, on purpose: a hash that travels alone is the exact"
+            echo "defect that let one 64-bit value get quoted as *the* C++ hash."
+            exit 1
+          fi
+          if [ "$(norm "$ts_printed")" != "$(norm "$golden_v")" ]; then
+            echo "::error::the harness read $ts_printed from $GOLDEN but this step's awk read $golden_v."
+            echo "Two parsers of one file that disagree is a drift hole: whichever"
+            echo "one is wrong, a future edit can satisfy one and disarm the other."
+            echo "The C++ rule is verify_twin.cpp:444-478#fgets — fix the parser,"
+            echo "not the data file."
+            exit 1
+          fi
+          key_fpenv="$("$BIN" --fp-env | tail -1)"
+          if [ "$key_printed" != "$key_fpenv" ]; then
+            echo "::error::the gate looked up '$key_printed' but --fp-env prints '$key_fpenv' for this same binary."
+            echo "Registration and evaluation have to key identically, or a row is"
+            echo "registered against an environment no run will ever match — which"
+            echo "reads as NOT-EVALUATED forever and hides behind the strict flag."
+            exit 1
+          fi
+          if [ "$rows_printed" = 0 ]; then
+            echo "::error::a verdict reached on a golden with 0 registered environments; --check-golden should have failed first."
+            echo "The rows are the only thing that separates NOT-EVALUATED from a"
+            echo "real mismatch, so deleting them is disarm-by-deletion."
+            exit 1
+          fi
+
+          case "$state" in
+            MATCH)
+              echo "::error::G6 reports MATCH for $key_printed, and nothing in this repo has proven bit-identity."
+              echo "Neither cause may be closed by editing data:"
+              echo "  1. parity genuinely landed. Then this verdict table, README.md,"
+              echo "     the golden header and verify_twin's PARITY note all change"
+              echo "     in one owner decision, and the argument has to be at step"
+              echo "     level — not one hash on one scenario."
+              echo "  2. the environment moved so the C++ engine now hashes to the"
+              echo "     TS vector by accident, or an `# env:` row was registered"
+              echo "     with the TS value in it. Diff the row's cpp= against $cpp_v."
+              exit 1 ;;
+            NOT-EVALUATED)
+              echo "::error::G6 NOT-EVALUATED: no golden row is registered for $key_printed."
+              echo "This job runs --require-registered-env precisely because a gate"
+              echo "that skips on an unregistered platform is a gate no job runs."
+              echo "If the pinned container image moved, re-measure deliberately and"
+              echo "commit exactly one row:"
+              echo "  # env: id=$key_printed cpp=$cpp_v"
+              echo "Do not register a row from a run that is being graded: the gate"
+              echo "would then be checked against its own answer."
+              exit 1 ;;
+            FAIL)
+              if printf '%s' "$g6_line" | grep -q 'build drift'; then
+                echo "::error::G6 build drift for $key_printed: this binary measures $cpp_v, its registered row says something else."
+                echo "FP flags, optimisation, inlining, the dllexport boundary or"
+                echo "libm moved the hash and nobody re-registered it. That is the"
+                echo "same event as a golden edited to match, so it has to be"
+                echo "explained on purpose, not absorbed by updating the row to"
+                echo "whatever the newest build happens to print."
+                exit 1
+              fi
+              if ! printf '%s' "$g6_line" | grep -q 'reproducibility PROVEN'; then
+                echo "::error::unclassified FAIL from the gate: $g6_line"
+                echo "The state machine has four outcomes. A FAIL that is neither"
+                echo "drift nor parity mismatch is a fifth, and this step must not"
+                echo "decide by guesswork which one a red run meant."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::unrecognised G6 state '$state' (verdict line: $g6_line)"
+              echo "Add it to the verdict table above with an explicit job outcome;"
+              echo "defaulting an unknown verdict to green is how the table lies."
+              exit 1 ;;
+          esac
+
+          # Only the parity-mismatch FAIL reaches here, and it stays red for the
+          # reason it is supposed to.
+          if [ "$g6_rc" -eq 0 ]; then
+            echo "::error::the gate printed FAIL but $BIN exited 0 — a failed assertion returning success is the vacuity bug itself."
+            exit 1
+          fi
+          failed="$(printf '%s\n' "$g6_out" | sed -nE 's/^verify_twin summary: [0-9]+ assertions passed, ([0-9]+) failed$/\1/p' | tail -1)"
+          if [ "$failed" != 1 ]; then
+            echo "::error::expected the parity assertion alone to fail; the harness reported '$failed' failed assertion(s)."
+            echo "More than one means a physics gate broke and the parity message"
+            echo "is covering for it. Zero means FAIL was printed by prose, not by"
+            echo "an assertion — the shape every gate in this harness is built to"
+            echo "refuse. The determinism step above already pins G1-G5 and G7."
+            exit 1
+          fi
+
+          echo "FP-ENV as measured by the harness (the conditions $cpp_v is valid under):"
+          printf '%s\n' "$g6_out" | awk '/^FP-ENV/{p=1} p{print} /^$/{if(p)exit}'
+          echo "G6 EVALUATED on $key_printed ($rows_printed registered environments): reproducibility PROVEN, parity NOT proven."
+          echo "Parity remains UNPROVEN: c++ $cpp_v vs TypeScript $golden_v, exit $g6_rc, 1 assertion failed — as designed, and reported instead of skipped."
+          echo "No document may claim the twins are numerically identical."
 
   # ---------------------------------------------------------------------------
   # (e) Archival scenario packs + dataset provenance + SRD harness

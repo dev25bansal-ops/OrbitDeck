@@ -342,6 +342,28 @@ class PollSequencerStore {
     this.apply(autoRespondNext(this.state, nowMs));
   };
 
+  /**
+   * Advance every scripted slot whose ABSOLUTE deadline has already arrived,
+   * then publish once. A single `autoRespondNext` step answers at most one
+   * console, so a clock that jumped forward past several deadlines (background
+   * tab throttle, a long main-thread stall, laptop sleep) would otherwise need
+   * one React commit per remaining answer to re-arm the driver — leaving the
+   * board stuck on PENDING while the round's own timeline has moved on.
+   * Deadlines are absolute, so catching up changes no answer and no timestamp.
+   * The loop is bounded by the roster: each pass either answers a console or
+   * the reducer returns the same state, which also stops it at a NOGO hold and
+   * at COMPLETE.
+   */
+  autoRespondCatchUp = (nowMs: number = Date.now()): void => {
+    let next = this.state;
+    for (let guard = 0; guard <= next.consoles.length; guard += 1) {
+      const step = autoRespondNext(next, nowMs);
+      if (step === next) break;
+      next = step;
+    }
+    this.apply(next);
+  };
+
   abortPoll = (): void => {
     this.apply(abortPoll(this.state));
   };

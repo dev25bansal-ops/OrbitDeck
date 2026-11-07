@@ -93,9 +93,13 @@ try {
   const hasPublicFile = fs.existsSync(publicKeyPath);
   // FRESH-CLONE-1: the half-pair check must not fire under the test runner.
   //
-  // `jwt_public.pem` is COMMITTED and `jwt_private.pem` is gitignored
-  // (keys/.gitignore), so every fresh clone, CI checkout and git worktree has
-  // public-without-private. This check runs at module load, before any listener
+  // HISTORY, not current state: this failure mode came from `jwt_public.pem`
+  // being COMMITTED while `jwt_private.pem` was gitignored, so every fresh
+  // clone, CI checkout and git worktree had public-without-private. That is
+  // fixed — keys/.gitignore now ignores jwt_private.pem, jwt_public.pem AND
+  // jwks.json, and `git ls-files` tracks no .pem at all (verified 2026-11-06).
+  // Do not restate the old half-pair layout here; the .gitignore is the source.
+  // The check runs at module load, before any listener
   // or signal handler, and `process.exit(1)` during import killed EVERY suite
   // that imports server.ts (`Error: process.exit unexpectedly called with "1"`,
   // 23 tests skipped in jwt.test.ts alone). The suites set NODE_ENV=test and

@@ -116,8 +116,16 @@ describe('groundTrackLatitudeDeg — degenerate input', () => {
     expect(groundTrackLatitudeDeg(0, Number.POSITIVE_INFINITY, PERIOD)).toBeNaN();
   });
 
-  it('zero or non-finite period propagates NaN (pinned)', () => {
-    expect(groundTrackLatitudeDeg(0, 28.5, 0)).toBeNaN();
+  it('zero period throws rather than returning NaN', () => {
+    // Was pinned as NaN until FEAT-18 split it out: a zero is FINITE, so it
+    // passes every consumer's non-finite filter and would produce a ±Infinity
+    // phase and a NaN latitude that reads as a real measurement. groundTrackPolyline
+    // already refuses to call with periodMin <= 0, so this guards a precondition
+    // that production has held all along.
+    expect(() => groundTrackLatitudeDeg(0, 28.5, 0)).toThrow(TypeError);
+  });
+
+  it('non-finite period or time propagates NaN (pinned)', () => {
     expect(groundTrackLatitudeDeg(0, 28.5, Number.NaN)).toBeNaN();
     expect(groundTrackLatitudeDeg(Number.NaN, 28.5, PERIOD)).toBeNaN();
   });

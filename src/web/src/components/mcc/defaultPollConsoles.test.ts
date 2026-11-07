@@ -66,10 +66,19 @@ describe('DEFAULT_POLL_CONSOLES', () => {
     expect(ids).toContain('ttc');
   });
 
-  it('is a module-level constant with a stable identity across reads', () => {
+  it('is a module-level constant with a stable identity across reads', async () => {
     // Consumers memoise against it (and React's deps compare by identity), so a
     // fresh array per import would re-run poll effects for no reason.
-    expect(DEFAULT_POLL_CONSOLES).toBe(DEFAULT_POLL_CONSOLES);
+    //
+    // `expect(X).toBe(X)` was the assertion here and it is a tautology: it is
+    // true even if the export becomes a getter that rebuilds on every access.
+    // Two import handles plus an element-level identity check is the same claim
+    // made falsifiable — a rebuilt array would still deep-equal, but not be.
+    const mod1 = await import('./defaultPollConsoles');
+    const mod2 = await import('./defaultPollConsoles');
+    expect(mod1.DEFAULT_POLL_CONSOLES).toBe(DEFAULT_POLL_CONSOLES);
+    expect(mod2.DEFAULT_POLL_CONSOLES).toBe(mod1.DEFAULT_POLL_CONSOLES);
+    expect(mod2.DEFAULT_POLL_CONSOLES[0]).toBe(DEFAULT_POLL_CONSOLES[0]);
     expect(DEFAULT_POLL_CONSOLES).toHaveLength(6);
   });
 });

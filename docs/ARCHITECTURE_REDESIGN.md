@@ -47,7 +47,7 @@ Rules established this pass:
 | Channel plot defs (`consolePositions`) vs extractors (`ConsoleLayout`) vs a *replica* (`trendRecorder`) | → `data/channelCatalog.ts` (definition + extraction side by side); `consolePositions` re-exports; recorder + layout consume the one map; `isTelemetered()` encodes the honest NO-DATA contract |
 | `StripRange/StripLimits/StripSample` in `stripMath` needed by `data/` | → `types/channels.ts` (leaf), re-exported |
 | Console roster tuple/guard needed by `App` | → `types/console.ts`, re-exported |
-| Ground stations: 86-line inline array in the engine duplicating the registry (+ a second hardcoded pass-duration map) | → `sim/groundStationSeed.ts` merges registry metadata + dynamics seed; engine derives; values byte-identical (physicsGolden/packFlightTest prove it) |
+| Ground stations: 86-line inline array in the engine duplicating the registry (+ a second hardcoded pass-duration map) | → `sim/groundStationSeed.ts` merges registry metadata + dynamics seed; engine derives; values byte-identical. Pinned by `data/geoDataIntegrity.test.ts`, NOT by `physicsGolden`/`packFlightTest` — the earlier text in this cell credited those two, and `groundStationSeed.ts:21` says the opposite in its own header (physicsGolden pins run invariants and "would NOT catch a station-coordinate edit"), while `packFlightTest.ts` contains no station reference at all |
 | Look-angle law-of-cosines written 3×; `EARTH_RADIUS_KM` 5× | → `utils/orbitalGeometry.ts` (verbatim port); planner delegates; cross-check test fences the remaining passLut copy to 1e-9 |
 
 ### 3.3 Modal architecture (the flagship)

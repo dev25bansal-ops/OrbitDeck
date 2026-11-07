@@ -27,6 +27,7 @@ import { twinStore } from '../../state/twinStore';
 import { runCounterfactualAsync, type BranchResult, type BranchEvent } from '../../sim/branchSimulator';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
+import { formatTPlusSeconds } from '../mcc/missionClockFormat';
 import { showToast } from '../../utils/toast';
 
 const HORIZON_OPTIONS_S = [60, 120, 300];
@@ -89,27 +90,18 @@ const fmtFig = (v: number, digits: number): string =>
   Number.isFinite(v) ? v.toFixed(digits) : '—';
 
 /**
- * MISSION-COMP audit (check c): a fork-window stamp is mission-ELAPSED seconds. The mission
- * clock is unsigned and starts at T+0, so a malformed preselect (a negative "fork before
- * launch" or a NaN) must clamp to T+0 / print a placeholder instead of the malformed
- * `T+-5 s` / `T+NaN s` the raw `toFixed` produces. This is the seconds-stamp case the
- * missionClockFormat census lists OUT of HH:MM scope (its `Math.floor`/`padStart` arithmetic
- * cannot render an hours field), so it clamps per the house unsigned-clock convention
- * rather than importing the HH:MM formatter.
+ * MISSION-COMP audit (check c), NEW-TCLK-2: every mission-ELAPSED seconds stamp on
+ * this surface — the fork-window prose, the `<strong>` fork readout, the verdict
+ * line, the XAxis tick and the tooltip — goes through `formatTPlusSeconds`. The
+ * mission clock is unsigned and starts at T+0, so a malformed preselect (a negative
+ * "fork before launch" or a NaN) clamps to `T+0` / prints `T+—` instead of the
+ * malformed `T+-5 s` / `T+NaN s` the raw `toFixed` produces. This used to be two
+ * private formatters here (`fmtForkSec`, unstamped, always interpolated after a
+ * literal `T+`, and `fmtTPlusSec`, stamped) whose second copy lived verbatim in
+ * MissionTheaterModal — same policy, same body, two files. The stamped one is the
+ * shared export; `digits` stays explicit because the tick prints whole seconds and
+ * the tooltip one decimal.
  */
-const fmtForkSec = (seconds: number): string =>
-  Number.isFinite(seconds) ? Math.max(0, seconds).toFixed(0) : '—';
-
-/**
- * MISSION-COMP audit (check c): the chart's mission-time labels (XAxis ticks + tooltip)
- * format the sampled `t`, which is the fork instant plus elapsed seconds — unsigned and
- * finite in a well-formed run. A non-finite `t` (a NaN fork frame state) must not print
- * `T+NaN`. Same clamp/placeholder policy as `fmtForkSec`, but already stamped, and
- * `digits`-parametrised because the tick prints whole seconds and the tooltip one decimal
- * (matching the two formatters' historical contracts).
- */
-const fmtTPlusSec = (seconds: number, digits: number): string =>
-  Number.isFinite(seconds) ? `T+${Math.max(0, seconds).toFixed(digits)}` : 'T+—';
 
 /**
  * K4-29: PURE initial-fork computation. The out-of-window notice is RETURNED
@@ -130,7 +122,7 @@ const planInitialFork = (
     if (history.length > 0 && initialForkTimeSec < history[0].timeSec) {
       return {
         idx: 0,
-        outOfWindowMsg: `Fork frame T+${fmtForkSec(initialForkTimeSec)} s has scrolled out of the retained history window — starting from the oldest retained frame (T+${fmtForkSec(history[0].timeSec)} s).`,
+        outOfWindowMsg: `Fork frame ${formatTPlusSeconds(initialForkTimeSec, 0)} s has scrolled out of the retained history window — starting from the oldest retained frame (${formatTPlusSeconds(history[0].timeSec, 0)} s).`,
       };
     }
     // `timeSec >= initialForkTimeSec` also matches frame 0 whenever the
@@ -340,7 +332,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
                 onChange={(e) => setForkIdx(Number(e.target.value))}
                 style={{ marginLeft: 8, verticalAlign: 'middle' }}
               />
-              <strong style={{ marginLeft: 8 }}>T+{fork ? fmtForkSec(fork.timeSec) : '—'}</strong>
+              <strong style={{ marginLeft: 8 }}>{fork ? formatTPlusSeconds(fork.timeSec, 0) : 'T+—'}</strong>
             </label>
             <label style={{ fontSize: 13 }}>
               Horizon:
@@ -444,19 +436,19 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
         {result && (
           <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
             <legend style={{ fontSize: 12, opacity: 0.8 }}>
-              3 · Verdict — fork at T+{fmtForkSec(result.fromMissionTimeSeconds)} s, horizon {result.horizonSeconds} s
+              3 · Verdict — fork at {formatTPlusSeconds(result.fromMissionTimeSeconds, 0)} s, horizon {result.horizonSeconds} s
             </legend>
             <p style={{ margin: '4px 0 10px', fontSize: 14, fontWeight: 600 }}>{result.summary.verdict}</p>
             <div style={{ height: 260 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                  <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
+                  <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => formatTPlusSeconds(Number(v), 0)} />
                   <YAxis yAxisId="a" tick={{ fontSize: 11 }} width={44} label={{ value: 'A', position: 'insideLeft', fontSize: 11 }} />
                   <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 11 }} width={56} label={{ value: '°/s', position: 'insideRight', fontSize: 11 }} />
                   <Tooltip
                     contentStyle={{ fontSize: 12 }}
-                    labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`}
+                    labelFormatter={(v) => `${formatTPlusSeconds(Number(v), 1)} s`}
                     formatter={(v, n) => [typeof v === 'number' ? v.toFixed(3) : String(v), String(n)]}
                   />
                   <Legend wrapperStyle={{ fontSize: 12 }} />

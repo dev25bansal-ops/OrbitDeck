@@ -181,3 +181,77 @@ describe('ML: freshness gate refuses to present stale metadata as current', () =
     expect(report.allPresentableAsCurrent).toBe(false);
   });
 });
+
+describe('ML: the honesty layer describes the artifact it polices', () => {
+  /**
+   * The module header quotes four ADCS numbers as prose. Two of the three
+   * corrections to that paragraph were made by hand, and the last one
+   * (2026-10-12) introduced a NEW error while fixing the old one: it divided
+   * 15,977 — every flagged point, TP+FP — by the healthy-sample count, when the
+   * 398 true positives are not healthy samples at all. Recomputing the sentence
+   * from the shipped JSON is what stops a "correction" from being the next bug.
+   *
+   * This is deliberately a TEXT match: a rewording must re-derive the numbers,
+   * which is exactly the friction that was missing before.
+   */
+  const HONESTY_SRC = readFileSync(
+    join(REPO_ROOT, 'src', 'models', 'ml', 'mlMetadataHonesty.ts'),
+    'utf8',
+  ).replace(/\r\n/g, '\n'); // the prose wraps mid-sentence; CRLF would break the match
+
+  const adcs = subsystems.ADCS?.evaluation?.pointLevel as unknown as
+    | Record<'truePositives' | 'falsePositives' | 'totalPoints' | 'anomalousPoints', number>
+    | undefined;
+
+  it('the ADCS prose figures equal the shipped point-level counts', () => {
+    expect(adcs, 'ADCS pointLevel block vanished').toBeTruthy();
+    const flagged = adcs!.truePositives + adcs!.falsePositives;   // 398 + 15,579
+    const healthy = adcs!.totalPoints - adcs!.anomalousPoints;    // 115,463 - 11,270
+    const fireRate = (adcs!.falsePositives / healthy) * 100;      // 14.95 %
+
+    // Anti-vacuity: the derived quantities are the ones the prose claims, and
+    // the numerator the OLD note used is a DIFFERENT number (this is the trap).
+    expect(flagged).toBe(15977);
+    expect(healthy).toBe(104193);
+    expect(flagged).not.toBe(adcs!.falsePositives);
+
+    expect(HONESTY_SRC).toContain(
+      `of the ${flagged.toLocaleString('en-US')} points the detector flags, ` +
+        `${((adcs!.falsePositives / flagged) * 100).toFixed(1)}% are false alarms`,
+    );
+    expect(HONESTY_SRC).toContain(
+      `on ${adcs!.falsePositives.toLocaleString('en-US')} of the ` +
+        `${healthy.toLocaleString('en-US')} healthy samples (${fireRate.toFixed(2)}%`,
+    );
+    expect(HONESTY_SRC).toContain(
+      `one healthy sample\n * in ${(100 / fireRate).toFixed(1)})`,
+    );
+  });
+
+  it('header consumer claims match the real import list', () => {
+    // Both claims in the header were wrong once: "no code reads retrainedOn"
+    // (the modal reads it) and "the web component that consumes MlFreshness"
+    // (nothing in src/web imports the enum). The enum claim is re-checked here
+    // against the actual import list rather than against a remembered sentence.
+    const modal = readFileSync(
+      join(REPO_ROOT, 'src', 'web', 'src', 'components', 'ml', 'MLAnomalyMonitorModal.tsx'),
+      'utf8',
+    );
+    const imported = /from '\.\.\/\.\.\/\.\.\/\.\.\/models\/ml\/mlMetadataHonesty';/.test(modal)
+      ? modal.slice(0, modal.indexOf("from '../../../../models/ml/mlMetadataHonesty';"))
+      : '';
+    expect(imported).toContain('distinctEvaluationDates');
+    expect(imported).not.toContain('MlFreshness');
+    expect(imported).not.toContain('assessMetadataFreshness');
+    // The header keeps the old false claim quoted in its own correction note
+    // (repo convention), so the check is the positive one: it must name the
+    // three places that actually touch `retrainedOn`.
+    expect(HONESTY_SRC).toContain('train_on_real_data.py:701');
+    expect(HONESTY_SRC).toContain('MLAnomalyMonitorModal.tsx:743');
+    expect(HONESTY_SRC).toContain('mlTrainedModelsMetadata.json.integrity.test.ts:89');
+    // …and describes the modal's use correctly: line 743 REJECTS retrainedOn as
+    // per-model evidence (K4-17), so claiming the modal "reads" it would be a
+    // new overclaim in the file whose job is to prevent overclaims.
+    expect(HONESTY_SRC).toContain('only to REFUSE it as per-model evidence');
+  });
+});

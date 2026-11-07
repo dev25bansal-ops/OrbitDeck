@@ -239,8 +239,11 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
     };
   }, [splitOpen]);
 
-  if (win.minimized) return null; // kept alive in the taskbar by the shell
-
+  // The minimized window renders nothing (the shell keeps it alive in the
+  // taskbar), but that guard lives at the JSX return below — not here. Hooks
+  // are declared further down this body, so an early return at this point made
+  // the hook count depend on `win.minimized`: minimize-then-restore on the same
+  // mounted instance threw "Rendered fewer hooks than expected".
   const def = PANEL_REGISTRY[win.panel];
   const minSize = def?.minSize ?? FALLBACK_MIN;
   // W59 REVERT: an earlier pass renamed this to a lowercase `panelComponent` and
@@ -439,6 +442,10 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
     if (!active) windowManager.focusWindow(win.id);
     windowManager.resizeWindow(win.id, resizeRect(win.rect, edge, delta.dx, delta.dy, minSize));
   };
+
+  // Every hook above now runs on every render path; this is the last statement
+  // that can skip the render. A minimized window shows no chrome.
+  if (win.minimized) return null;
 
   return (
     <section

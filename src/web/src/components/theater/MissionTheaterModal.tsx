@@ -23,6 +23,7 @@ import {
 } from 'recharts';
 import { getRoomScopedApiToken, getJoinedRoomId } from '../../services/socketService';
 import { verifyJournalChain, verifySignedJournal, type RoomJournal, type JournalEvent } from '@shared/missionJournal';
+import { formatTPlusSeconds } from '../mcc/missionClockFormat';
 
 const JWK_IMPORT = (key: { kty?: string; n?: string; e?: string; alg?: string; use?: string }): JsonWebKey => ({
   ...key,
@@ -95,18 +96,17 @@ const finiteOrGap = (v: number | null | undefined): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
 
 /**
- * MISSION-COMP audit (check c): the scrub/tick/tooltip mission-time labels format a sampled
- * `t`, which is unsigned and finite in a well-formed recording. A non-finite or negative `t`
- * must not print the malformed `T+NaN` / `T+-5` a raw `Number(v).toFixed` produces. Same
- * clamp/placeholder policy as the debrief modal's stamp helpers; `digits` because the tick
- * prints whole seconds and the tooltip one decimal.
+ * MISSION-COMP audit (check c), NEW-TCLK-2: the scrub/tick/tooltip mission-time
+ * labels go through `formatTPlusSeconds` (see its doc-comment in
+ * ../mcc/missionClockFormat). The body here was byte-identical to the debrief
+ * modal's copy — same unsigned clamp, same non-finite placeholder, same `digits`
+ * parameter — which is the duplication this module's convention was written to
+ * prevent, living in the two files the convention's own census named.
  */
-const fmtTPlusSec = (seconds: number, digits: number): string =>
-  Number.isFinite(seconds) ? `T+${Math.max(0, seconds).toFixed(digits)}` : 'T+—';
 
 /**
  * MISSION-COMP audit (check c): the scrub readout's `T+<n> s` stamp. Same unsigned clamp /
- * non-finite placeholder as `fmtTPlusSec`, but already carries the trailing " s".
+ * non-finite placeholder as `formatTPlusSeconds`, but already carries the trailing " s".
  */
 const fmtScrubSec = (seconds: number): string =>
   Number.isFinite(seconds) ? `${Math.max(0, seconds).toFixed(0)} s` : '— s';
@@ -465,9 +465,9 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                      <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
+                      <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => formatTPlusSeconds(Number(v), 0)} />
                       <YAxis tick={{ fontSize: 11 }} width={44} />
-                      <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`} />
+                      <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `${formatTPlusSeconds(Number(v), 1)} s`} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
                       {eventsUpToNow.map((e, i) => {
                         // Clamp markers to the sampled window: events before the

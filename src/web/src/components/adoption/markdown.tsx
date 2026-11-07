@@ -22,16 +22,23 @@ const SAFE_HREF = /^(https?:\/\/|#|\/(?!\/))/;
  * Each alternative is anchored at the scan position by the global exec loop,
  * so the whole inline string is visited in one left-to-right pass (O(n)),
  * never rescanned per construct.
+ *
+ * The regex is constructed PER CALL, inside renderInline, and must stay there.
+ * This function recurses for bold and italic; a module-level /g regex has its
+ * lastIndex reset to 0 by the inner call, so the outer exec loop re-matches the
+ * SAME token forever and `nodes` grows until V8 dies. Measured 2026-11-07: a
+ * 4074 MB heap death, all 31 adoption pages frozen (every one contains bold),
+ * and the web suite stuck at 321/322 with one dead worker. A synchronous loop
+ * cannot be interrupted by testTimeout, so the only fast gate is the source
+ * contract in adoptionProgramme.test.tsx.
  */
-const INLINE_TOKEN = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|_([^_]+)_|\[([^\]]+)\]\(([^)\s]+)\)/g;
-
 function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
+  const token = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|_([^_]+)_|\[([^\]]+)\]\(([^)\s]+)\)/g;
   const nodes: React.ReactNode[] = [];
   let n = 0;
   let last = 0;
-  INLINE_TOKEN.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = INLINE_TOKEN.exec(text)) !== null) {
+  while ((m = token.exec(text)) !== null) {
     if (m.index > last) nodes.push(text.slice(last, m.index));
     const key = `${keyPrefix}-${n++}`;
     if (m[1] !== undefined) {
@@ -63,12 +70,11 @@ function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
         nodes.push(<span key={key}>{label}</span>);
       }
     }
-    last = INLINE_TOKEN.lastIndex;
+    last = token.lastIndex;
     // Guard against zero-width matches stalling the scan.
-    if (m[0].length === 0) INLINE_TOKEN.lastIndex++;
+    if (m[0].length === 0) token.lastIndex++;
   }
   if (last < text.length) nodes.push(text.slice(last));
-  INLINE_TOKEN.lastIndex = 0;
   return nodes;
 }
 
