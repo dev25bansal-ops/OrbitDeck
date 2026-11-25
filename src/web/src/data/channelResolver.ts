@@ -1,0 +1,66 @@
+import {
+  CHANNEL_CATALOG,
+  CHANNEL_EXTRACTORS,
+  getChannel as getBundledChannel,
+} from './channelCatalog';
+import { getRegisteredExtractor, type SpacecraftProfile } from './spacecraftProfile';
+
+/**
+ * The SINGLE channel-resolution point (spec D3, `docs/g1-spacecraft-profile-spec.md`).
+ *
+ * Every consumer that resolves a channel def or its extractor — ConsoleLayout,
+ * panelSampling, the trend recorder — must come through this module. The
+ * catalog header (`channelCatalog.ts:1-19`) records why: this repo has shipped
+ * the "two surfaces drift silently" defect repeatedly, and a profile loader
+ * with two independent resolution paths would reintroduce it.
+ *
+ * With no profile loaded, resolution returns the compiled catalog, so the
+ * default behaviour is byte-identical to the pre-profile build (spec D3: no
+ * feature flag — absence of a profile IS the default). A profile, once
+ * activated by the boot loader, replaces the def list and the extractor map
+ * together, never one without the other.
+ */
+
+let activeProfile: SpacecraftProfile | null = null;
+
+/**
+ * Activate a compiled profile. Called once at boot by the profile loader after
+ * `compileSpacecraftProfile` returns a non-null profile; the loader must call
+ * `setActiveProfile(null)` (and surface a visible diagnostic) when the fetch
+ * fails, so a broken profile degrades to the bundled catalog rather than to an
+ * empty console.
+ */
+export function setActiveProfile(profile: SpacecraftProfile | null): void {
+  activeProfile = profile;
+}
+
+/** The profile currently driving resolution, or null for the bundled catalog. */
+export function getActiveProfile(): SpacecraftProfile | null {
+  return activeProfile;
+}
+
+/** Channel defs in display order: the active profile's, else the bundled list. */
+export function getChannelCatalog(): readonly (typeof CHANNEL_CATALOG)[number][] {
+  return activeProfile ? activeProfile.channels : CHANNEL_CATALOG;
+}
+
+/** Look up a definition by id. Undefined for unknown ids (prototype-safe). */
+export function getChannel(id: string): (typeof CHANNEL_CATALOG)[number] | undefined {
+  return activeProfile ? activeProfile.getChannel(id) : getBundledChannel(id);
+}
+
+/**
+ * The extractor for a channel id, as the shipped function object itself — never
+ * a wrapper (the equivalence gate pins that identity). Undefined means the
+ * channel is honestly untelemetered and must render NO DATA.
+ */
+export function getExtractor(id: string): (typeof CHANNEL_EXTRACTORS)[string] | undefined {
+  return activeProfile ? activeProfile.getExtractor(id) : getRegisteredExtractor(id);
+}
+
+/** True when this channel is telemetered under the active resolution. */
+export function isChannelTelemetered(id: string): boolean {
+  return activeProfile
+    ? activeProfile.isTelemetered(id)
+    : Object.prototype.hasOwnProperty.call(CHANNEL_EXTRACTORS, id);
+}

@@ -43,7 +43,7 @@ import { parse } from 'yaml';
 import {
   compileSpacecraftProfile,
   type SpacecraftProfile,
-} from '../src/data/spacecraftProfile';
+} from '../../src/data/spacecraftProfile';
 
 /**
  * A profile as a customer would ship it. Two channels on purpose:
@@ -159,7 +159,12 @@ describe('G1 spacecraft profile — an unknown extractor name is rejected, not d
     expect(finding, `expected a profile/unknown-extractor problem, got: ${JSON.stringify(result.problems)}`).toBeDefined();
     // The message must NAME the offender; "invalid profile" is not actionable.
     expect(finding!.message).toContain('gnc-rlo');
-    expect(finding!.channelId).toBe('dd-obc-temp');
+    // SPIKE DEFECT CORRECTION (dispatcher-approved 2026-11-25): the typo above
+    // corrupts the extractor on `dd-roll`, so the finding names `dd-roll`.
+    // The spike asserted `dd-obc-temp` — the other, deliberately dark channel —
+    // which no correct implementation can satisfy. Spec D2b: the error names
+    // the offending channel and the unknown name.
+    expect(finding!.channelId).toBe('dd-roll');
   });
 
   it('rejects an EMPTY extractor string as a typo, not as absent', () => {

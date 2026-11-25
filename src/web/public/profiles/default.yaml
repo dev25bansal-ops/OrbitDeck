@@ -1,0 +1,243 @@
+# OrbitDeck default spacecraft profile — the bundled channel catalog as data.
+#
+# This file is the PROOF that a profile is equivalent to the compiled
+# CHANNEL_CATALOG (src/web/src/data/channelCatalog.ts): the equivalence test
+# src/web/src/data/spacecraftProfile.equivalence.test.ts compiles it and
+# asserts the telemetered set equals Object.keys(CHANNEL_EXTRACTORS) and that
+# every def matches the bundled one field for field. Editing a number here
+# without editing the catalog (or vice versa) fails that test.
+schemaVersion: 1
+id: orbitdeck-default
+name: OrbitDeck Reference Spacecraft
+channels:
+  - id: gnc-roll
+    title: ROLL ANGLE
+    unit: deg
+    range: { min: -30, max: 30 }
+    limits: { warnLow: -15, warnHigh: 15, redlineLow: -25, redlineHigh: 25 }
+    nominalValue: 0
+    extractor: gnc-roll
+  - id: gnc-pitch
+    title: PITCH ANGLE
+    unit: deg
+    range: { min: -30, max: 30 }
+    limits: { warnLow: -15, warnHigh: 15, redlineLow: -25, redlineHigh: 25 }
+    nominalValue: 0
+    extractor: gnc-pitch
+  - id: gnc-yaw
+    title: YAW ANGLE
+    unit: deg
+    range: { min: -180, max: 180 }
+    nominalValue: 0
+    extractor: gnc-yaw
+  - id: gnc-rate-x
+    title: BODY RATE X
+    unit: deg/s
+    range: { min: -2, max: 2 }
+    limits: { warnLow: -1, warnHigh: 1, redlineLow: -1.6, redlineHigh: 1.6 }
+    nominalValue: 0
+    extractor: gnc-rate-x
+  - id: gnc-rw1-speed
+    title: RW-1 WHEEL SPEED
+    unit: rpm
+    range: { min: 0, max: 6000 }
+    limits: { warnHigh: 4500, redlineHigh: 5500 }
+    extractor: gnc-rw1-speed
+  - id: gnc-rw2-speed
+    title: RW-2 WHEEL SPEED
+    unit: rpm
+    range: { min: 0, max: 6000 }
+    limits: { warnHigh: 4500, redlineHigh: 5500 }
+    extractor: gnc-rw2-speed
+  - id: gnc-rw3-speed
+    title: RW-3 WHEEL SPEED
+    unit: rpm
+    range: { min: 0, max: 6000 }
+    limits: { warnHigh: 4500, redlineHigh: 5500 }
+    extractor: gnc-rw3-speed
+  - id: gnc-rw4-speed
+    title: RW-4 WHEEL SPEED
+    unit: rpm
+    range: { min: 0, max: 6000 }
+    limits: { warnHigh: 4500, redlineHigh: 5500 }
+    extractor: gnc-rw4-speed
+  - id: gnc-rw2-current
+    title: RW-2 MOTOR CURRENT
+    unit: A
+    range: { min: 0, max: 5 }
+    limits: { warnHigh: 3.5, redlineHigh: 4.5 }
+    nominalValue: 1.2
+    extractor: gnc-rw2-current
+  - id: gnc-st1-lock
+    title: ST-1 LOCK
+    unit: ""
+    range: { min: 0, max: 1 }
+    limits: { redlineLow: 0.5 }
+    nominalValue: 1
+    extractor: gnc-st1-lock
+  - id: eps-bus-v
+    title: BUS VOLTAGE
+    unit: V
+    range: { min: 20, max: 34 }
+    limits: { warnLow: 26, warnHigh: 30, redlineLow: 24, redlineHigh: 32 }
+    nominalValue: 28
+    extractor: eps-bus-v
+  - id: eps-soc
+    title: BATTERY SoC
+    unit: "%"
+    range: { min: 0, max: 100 }
+    limits: { warnLow: 25, redlineLow: 12 }
+    nominalValue: 75
+    extractor: eps-soc
+  - id: eps-load-i
+    title: TOTAL LOAD CURRENT
+    unit: A
+    range: { min: 0, max: 20 }
+    limits: { warnHigh: 14, redlineHigh: 18 }
+    extractor: eps-load-i
+  - id: eps-net-p
+    title: NET POWER
+    unit: W
+    range: { min: -150, max: 400 }
+    nominalValue: 60
+    extractor: eps-net-p
+  - id: eps-sa-cur-p
+    title: SA-PORT CURRENT
+    unit: A
+    range: { min: 0, max: 12 }
+    nominalValue: 6
+    extractor: eps-sa-cur-p
+  - id: eps-sa-cur-s
+    title: SA-STARBOARD CURRENT
+    unit: A
+    range: { min: 0, max: 12 }
+    nominalValue: 6
+    extractor: eps-sa-cur-s
+  - id: eps-batt-t
+    title: BATT CELL-1 TEMP
+    unit: "°C"
+    range: { min: -10, max: 45 }
+    limits: { warnLow: 5, warnHigh: 35, redlineLow: -5, redlineHigh: 40 }
+    nominalValue: 22
+    extractor: eps-batt-t
+  - id: eps-batt-t2
+    title: BATT CELL-2 TEMP
+    unit: "°C"
+    range: { min: -10, max: 45 }
+    limits: { warnLow: 5, warnHigh: 35, redlineLow: -5, redlineHigh: 40 }
+    nominalValue: 22
+    extractor: eps-batt-t2
+  - id: ttc-rx
+    title: RX SIGNAL
+    unit: dBm
+    range: { min: -120, max: -60 }
+    limits: { warnLow: -108, redlineLow: -112 }
+    nominalValue: -85
+    extractor: ttc-rx
+  - id: ttc-snr
+    title: DOWNLINK SNR
+    unit: dB
+    range: { min: 0, max: 30 }
+    limits: { warnLow: 6, redlineLow: 3 }
+    nominalValue: 14
+    extractor: ttc-snr
+  - id: ttc-dl-rate
+    title: DOWNLINK RATE
+    unit: kbps
+    range: { min: 0, max: 512 }
+    nominalValue: 256
+    extractor: ttc-dl-rate
+  - id: ttc-lock
+    title: CARRIER LOCK
+    unit: ""
+    range: { min: 0, max: 1 }
+    limits: { redlineLow: 0.5 }
+    nominalValue: 1
+    extractor: ttc-lock
+  - id: ttc-doppler
+    title: DOPPLER SHIFT
+    unit: Hz
+    range: { min: -12000, max: 12000 }
+    nominalValue: 0
+    extractor: ttc-doppler
+  - id: comms-tx
+    title: TX POWER
+    unit: dBm
+    range: { min: 20, max: 44 }
+    limits: { warnHigh: 40, redlineHigh: 43 }
+    nominalValue: 33
+    extractor: comms-tx
+  - id: comms-ul-rate
+    title: UPLINK RATE
+    unit: kbps
+    range: { min: 0, max: 64 }
+    nominalValue: 32
+    extractor: comms-ul-rate
+  - id: comms-ber
+    title: BIT ERROR RATE
+    unit: ""
+    range: { min: 0, max: 0.001 }
+    limits: { warnHigh: 0.0001, redlineHigh: 0.0005 }
+    nominalValue: 0
+    extractor: comms-ber
+  - id: comms-freq
+    title: DOWNLINK FREQ
+    unit: MHz
+    range: { min: 2200, max: 2300 }
+    nominalValue: 2250
+    extractor: comms-freq
+  - id: flt-alt
+    title: ALTITUDE
+    unit: km
+    range: { min: 400, max: 700 }
+    nominalValue: 550
+    extractor: flt-alt
+  - id: flt-vel
+    title: ORBITAL VELOCITY
+    unit: km/s
+    range: { min: 7, max: 8.5 }
+    nominalValue: 7.6
+    extractor: flt-vel
+  - id: flt-health
+    title: GLOBAL HEALTH
+    unit: "%"
+    range: { min: 0, max: 100 }
+    limits: { warnLow: 70, redlineLow: 40 }
+    nominalValue: 95
+    extractor: flt-health
+  - id: flt-kp
+    title: K-INDEX
+    unit: Kp
+    range: { min: 0, max: 9 }
+    limits: { warnHigh: 5, redlineHigh: 7 }
+    extractor: flt-kp
+  - id: sci-bay-temp
+    title: PAYLOAD BAY TEMP
+    unit: "°C"
+    range: { min: -20, max: 50 }
+    limits: { warnLow: -5, warnHigh: 35, redlineLow: -15, redlineHigh: 45 }
+    nominalValue: 20
+    extractor: sci-bay-temp
+  - id: sci-cam-current
+    title: CAMERA HARNESS CURRENT
+    unit: A
+    range: { min: 0, max: 4 }
+    nominalValue: 1.5
+  - id: sci-data-rate
+    title: PAYLOAD DATA RATE
+    unit: Mbps
+    range: { min: 0, max: 150 }
+    nominalValue: 100
+  - id: sci-nadir-error
+    title: POINTING ERROR (NADIR)
+    unit: arcsec
+    range: { min: 0, max: 60 }
+    limits: { warnHigh: 30, redlineHigh: 45 }
+    nominalValue: 12
+faults:
+  # Absent `enabled` means all four supported faults (today's behaviour).
+  enabled:
+    - RW2_BEARING_DEGRADATION
+    - BATTERY_CELL2_THERMAL_RUNAWAY
+    - STAR_TRACKER_LOCK_LOSS
+    - PROPULSION_OVERPRESSURE

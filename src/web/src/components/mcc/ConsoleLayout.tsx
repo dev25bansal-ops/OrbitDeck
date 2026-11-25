@@ -26,7 +26,7 @@
 import React, { useMemo, useState } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import type { TelemetrySnapshot } from '../../types/replay';
-import { CHANNEL_EXTRACTORS } from '../../data/channelCatalog';
+import { getChannel, getExtractor } from '../../data/channelResolver';
 import { twinStore } from '../../state/twinStore';
 import {
   useTwinAlarms,
@@ -37,7 +37,6 @@ import {
 import { MasterAlarmPanel } from './MasterAlarmPanel';
 import { StackedStripPanel, type StripChannel } from './StackedStripPanel';
 import {
-  getChannel,
   getConsolePosition,
   type ChannelDef,
   type ConsolePositionId,
@@ -64,9 +63,11 @@ const SpaceWeatherHUDModal = React.lazy(() =>
 );
 
 // ── channel id → SatelliteState extraction ──────────────────────────────────
-// Canonical map lives in data/channelCatalog.ts (shared with the trend
-// recorder). Absent ids are NOT telemetered on the twin: their strips render
-// NO DATA.
+// Resolution goes through data/channelResolver.ts — the single resolution
+// point shared with the windowed panels and the trend recorder. The active
+// map is profile-driven when a spacecraft profile is loaded, else the bundled
+// channelCatalog map. Absent ids are NOT telemetered on the twin: their strips
+// render NO DATA.
 
 /** 1 Hz presentation history as a signature-cached slice. useTwinReplay is
  *  NOT usable here: its signature is length-based, so once the store caps
@@ -81,7 +82,7 @@ function useTwinHistory(): TelemetrySnapshot[] {
 
 /** History frames → sweep-chart samples for one channel ([] = no data). */
 function samplesForChannel(def: ChannelDef, history: TelemetrySnapshot[]): { tMs: number; value: number }[] {
-  const extract = CHANNEL_EXTRACTORS[def.id];
+  const extract = getExtractor(def.id);
   if (!extract) return [];
   const out: { tMs: number; value: number }[] = [];
   for (const frame of history) {
