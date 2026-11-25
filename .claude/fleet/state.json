@@ -94,9 +94,17 @@
       "SENSOR_RAIL_DROPOUT"
     ]
   },
+  "wave_10": {
+    "mission": "G2 impl 1: enforce faults.enabled gate + fault-model registry skeleton",
+    "status": "committed",
+    "committed_as": "71b31a38 on spike/g2-fault-contribution",
+    "dispatcher_verification": "tsc exit 0; 53/53 focused; full web suite 5,562 passed / 1 skipped / 0 failed (baseline 5,521); build exit 0. The spike's contract suite passes UNEDITED.",
+    "artefacts": "faultRouting.ts gate (96 lines), MultiplayerRoomModal + twinStore inject path (51 lines), faultModels.ts registry, faultModelsEffect.test.ts (D2 five obligations), g2FaultGate.test.tsx.",
+    "findings": "Only one shipped profile (default.yaml) and it enables all four faults — no data fix needed. Gate refusal is a named diagnostic.",
+    "next_g2": "COMMS_LINK_LOSS (observability shipped: ttc-snr/comms-* off rf.carrierLock physicsEngine.ts:1132-1136), then POWER_RAIL_FAILURE, then SENSOR_RAIL_DROPOUT."
+  },
   "next_missions": [
-    "G2 IMPLEMENTATION wave 1: wire the faults.enabled gate + registry skeleton (the unenforced-G1 bug is the top item)",
-    "G2 implementation wave 2: COMMS_LINK_LOSS",
+    "G2 impl 2: COMMS_LINK_LOSS as the first contributed fault (the registry + its effect suite are the template)",
     "docs-truth: channelExtractorContract.test.ts:17-20 stale cite; health.json stale (2026-11-04)",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
