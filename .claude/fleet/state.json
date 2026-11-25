@@ -28,5 +28,5 @@
     "G1 design spike: spacecraft-profile format + failing load-from-JSON test (spec, not implementation)",
     "backlog from AGENT_FLEET.md: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
-  "notes": "Wave-3 agent writes under src/models/twin/** (shared/ dir appeared = TS-equation mirror). Startup docs are dispatcher-authored, uncommitted, on feat/twin-01 to avoid spawning a second worktree; they will move to a docs branch before commit if wave 3's diff must stay pure."
+  "notes": "Wave-3 agent writes under src/models/twin/** (shared/ dir appeared = TS-equation mirror). Startup docs committed as f3965277. REGISTRY LOADED at ~20:49: the 18 named agent types now resolve — future waves dispatch by real role name (twin-division-lead etc.), not general-purpose stand-ins."
 }
