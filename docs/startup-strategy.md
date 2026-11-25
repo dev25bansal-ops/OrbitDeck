@@ -101,7 +101,7 @@ already knows how to do.
 | # | Gap | Blocks | Constraint location | Shape of the fix |
 |---|---|---|---|---|
 | G1 | **No per-spacecraft configuration.** The channel catalog and the scenario library are source files compiled into the bundle; adding a customer's channels or faults is a code change and a rebuild. | Every builder, immediately. A team cannot adopt "their own spacecraft" without editing TypeScript. | `connect-your-telemetry.md` Honest limits; `src/web/src/data/channelCatalog.ts` | **Highest-value work.** A runtime-loaded spacecraft profile: a JSON/YAML file declaring channel defs, fault set, and limits, loaded at boot (or from the commercial account), so a customer configures their bus without a forked build. This is the single change that most converts OrbitDeck from "our demo satellite" to "your satellite". |
-| G2 | **Four supported faults** (`RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`); 13 of 17 `inject.parameters` keys are inert. | A builder whose FMECA is dominated by other failure modes (comms, sensor, power-rail, deployables) finds their lines unmapped. | `team-adoption-roadmap.md` Honest limits; `src/web/src/scenarios/faultRouting.ts:115-148` | A **fault-model contribution path**: a documented, tested way to add a fault model (not just a scenario) — parameters that the engine actually reads, plus a contract test. Start with the two or three fault families the first pilots ask for. |
+| G2 | **Four supported faults** (`RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`); 13 of 17 `inject.parameters` keys are inert. | A builder whose FMECA is dominated by other failure modes (comms, sensor, power-rail, deployables) finds their lines unmapped. | `team-adoption-roadmap.md` Honest limits; `src/web/src/scenarios/faultRouting.ts:115-148` | A **fault-model contribution path**: a documented, tested way to add a fault model — parameters the engine actually reads, plus a contract test. Start with the two or three fault families the first pilots ask for. **Scoped 2026-11-26**: design spike on `spike/g2-fault-contribution` — spec `docs/g2-fault-contribution-spec.md`, failing contract `src/web/tests/unit/g2FaultContribution.test.ts`. Audit **verified 4-of-17** (not 13 wrong — see spec §1.2) and found one thing this row did not know: G1 shipped `faults.enabled` as *parsed but unenforced* (`channelResolver.ts:83-85` has no consumer), so the first G2 wave must wire that gate before adding faults (spec §2, D1-enforcement). First families ordered comms → power-rail → sensor-rail, deployables deferred with reason (spec §5). |
 | G3 | **No telemetry ingest.** CCSDS support is a synthetic frame generator + inspector, not a parser; the channel catalog reads the simulator's own state only. | A builder with flight software already producing telemetry cannot replay their own data. | `connect-your-telemetry.md`, `ccsds-integration.md` Honest limits | A **replay lane**: import a recorded telemetry log (a documented CSV/CCSDS shape) and drive the console strips from it offline. This turns OrbitDeck into an anomaly-review tool for data a team already has — a second, cheaper use case that needs no twin fidelity. |
 | G4 | **Named-seat durability is instructor/observer-only; trainee seats are anonymous `op-<uuid>`.** | The thing being sold (a durable team rehearsal record) is not yet a capability of the build for trainees. | `docs/pricing.md` §8.1/§8.3; `src/server/src/server.ts:2638-2731` | **CLOSED 2026-11-25 (`bd654b1f`).** Root cause was one layer below this table: the commercial layer already minted account-scoped tokens carrying the seat's provisioned `operatorId`, but `registerCommercialRoutes` was never mounted in `server.ts` — every `/api/commercial/*` route 404'd on the live gateway. The fix mounts the group (+48 lines at `server.ts:3637`, raw-body webhook parser pre-mounted at `:300`); a named trainee seat now signs in via `/api/commercial/session` with a stable `seat-*` identity and its AAR follows it across re-mints. The anonymous trial path is unchanged. |
 | G5 | **In-memory journals and a globally-capped AAR store** (10,000 records / 32 MiB). | A builder's review board needs records to persist; a restart clears journals. | `docs/pricing.md` §8.2; `src/server/src/persistence.ts:144` | A durable store behind the existing `POST /api/aar` + journal API (Postgres/S3), gated by plan. Pricing must still never promise a retention duration (§8.2) until the store ships. |
@@ -214,10 +214,16 @@ Ordered, each scoped to a division the fleet already has:
    one-pager derived from this document + the existing Adopt sections, with
    the §4 gap table as the "what we do not cover" page. No new claims beyond
    what §2/§4 cite.
-3. **Design spike (platform, after G4):** G1 per-spacecraft profile format.
-   Output is a spec + a failing test that loads a customer channel def from
-   JSON, not an implementation, until the format is agreed.
-4. **Pilot instrument (QA/platform):** the three pilot metrics from §6,
+3. ~~**Design spike (platform, after G4):** G1 per-spacecraft profile format.~~
+   **DONE** — `docs/g1-spacecraft-profile-spec.md`, and shipped through
+   boot-time profile loading (G1 complete).
+4. ~~**Design spike (platform, next):** G2 fault-model contribution path.~~
+   **DONE** 2026-11-26, `spike/g2-fault-contribution` —
+   `docs/g2-fault-contribution-spec.md` + a failing contract
+   (`src/web/tests/unit/g2FaultContribution.test.ts`). Its first
+   implementation step is **not** a new fault: it is wiring the
+   `faults.enabled` gate G1 shipped unenforced (spec §6 step 1).
+5. **Pilot instrument (QA/platform):** the three pilot metrics from §6,
    captured from existing run data (no new telemetry needed if the AAR store
    already records durations — verify first).
 
