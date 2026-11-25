@@ -29,9 +29,16 @@ function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let n = 0;
   let last = 0;
-  INLINE_TOKEN.lastIndex = 0;
+  // K4-26 class bug (wave 2): the module-level INLINE_TOKEN is NOT
+  // reentrancy-safe — renderInline recurses for bold/italic, the inner call
+  // resets lastIndex, and the outer exec loop then rescans from 0 forever
+  // (unbounded node growth → 4 GB OOM, which hung the Adoption view for any
+  // body containing a bold/italic token and killed the adoption test file
+  // before a single test ran). Each invocation gets its OWN matcher over the
+  // same source so recursion cannot clobber the outer scan state.
+  const token = new RegExp(INLINE_TOKEN.source, 'g');
   let m: RegExpExecArray | null;
-  while ((m = INLINE_TOKEN.exec(text)) !== null) {
+  while ((m = token.exec(text)) !== null) {
     if (m.index > last) nodes.push(text.slice(last, m.index));
     const key = `${keyPrefix}-${n++}`;
     if (m[1] !== undefined) {
@@ -63,12 +70,11 @@ function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
         nodes.push(<span key={key}>{label}</span>);
       }
     }
-    last = INLINE_TOKEN.lastIndex;
+    last = token.lastIndex;
     // Guard against zero-width matches stalling the scan.
-    if (m[0].length === 0) INLINE_TOKEN.lastIndex++;
+    if (m[0].length === 0) token.lastIndex++;
   }
   if (last < text.length) nodes.push(text.slice(last));
-  INLINE_TOKEN.lastIndex = 0;
   return nodes;
 }
 

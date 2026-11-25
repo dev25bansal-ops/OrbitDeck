@@ -30,6 +30,7 @@ import { textureCache, isOffThreadCanvasAvailable } from './proceduralTextures.e
 /* ==================================================================== */
 export {
   getEarthRoughnessMap,
+  getEarthSpecularRoughness,
   applyEarthGradeSync,
   getEarthTexture,
   getEarthNightLights,
@@ -1003,6 +1004,177 @@ export function getSolarCellAntiReflective(width = 512, height = 512): THREE.Can
   tex.colorSpace = THREE.NoColorSpace; // tangent-space vector data — never sRGB
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  textureCache.set(cacheKey, tex);
+  return tex;
+}
+
+// Solar cell SiNx anti-reflective coating normal. colorSpace=NoColorSpace. Cache: solar_arc_normal_v1.
+/**
+ * Tangent-space NORMAL map for solar-cell anti-reflective coating (ARC).
+ *
+ * Solar cells are coated with a thin SiNx anti-reflective layer that creates
+ * a real specular sheen when sunlight glances off. A pure flat normal map
+ * would just be (0.5, 0.5, 1.0) everywhere and add nothing. We perturb the
+ * normal slightly with two scales of variation:
+ *   - Cell-grid micro-relief: the silicon wafer texture itself
+ *   - High-frequency coating noise: the SiNx thin-film interference
+ *
+ * colorSpace = NoColorSpace: normal maps are tangent-space vectors and must
+ * NOT be sRGB-decoded (decoding would destroy the +X / +Y / +Z encoding).
+ *
+ * Guarded: when software WebGL is detected we still build it (the consumer
+ * can decide whether to apply it), but it is safe to construct because we
+ * never touch WebGL here.
+ */
+export function getAntireflectiveSolarGlassNormalMap(): THREE.CanvasTexture {
+  const cacheKey = 'solar_arc_normal_v1';
+  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
+
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+
+  // Cell layout: must match getSolarCellTexture (4 cols x 8 rows)
+  const cellCols = 4;
+  const cellRows = 8;
+  const cellW = w / cellCols;
+  const cellH = h / cellRows;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+
+      // Coarse cell-edge relief: the chamfered silicon corners create a tiny
+      // bump where the cell meets its neighbour. Use distance to nearest cell
+      // border as the gradient source.
+      const lx = x % cellW;
+      const ly = y % cellH;
+      const dx = Math.min(lx, cellW - lx) / cellW; // 0 at edge, 0.5 at centre
+      const dy = Math.min(ly, cellH - ly) / cellH;
+      // Convex cell: surface slopes toward the centre, edges drop off
+      const edgeX = (dx - 0.5) * 2; // [-1..1]
+      const edgeY = (dy - 0.5) * 2;
+      let nx = -edgeX * 0.18;
+      let ny = -edgeY * 0.18;
+
+      // High-frequency ARC thin-film noise (SiNx coating is not perfectly smooth)
+      const n1 = Math.sin(x * 0.43 + y * 0.21) * 0.06;
+      const n2 = Math.cos(x * 0.97 - y * 0.61) * 0.04;
+      const n3 = Math.sin((x + y) * 0.13) * 0.03;
+      nx += n1 + n2;
+      ny += n3 - n1 * 0.5;
+
+      // Normalise to unit vector with z dominant
+      const len = Math.hypot(nx, ny, 1) || 1;
+      nx /= len; ny /= len; const nz = 1 / len;
+
+      // Pack to 0..255 with the standard (-1..1 -> 0..1 -> 0..255) encoding
+      d[i] = (nx * 0.5 + 0.5) * 255;
+      d[i + 1] = (ny * 0.5 + 0.5) * 255;
+      d[i + 2] = (nz * 0.5 + 0.5) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace; // tangent-space vector data
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  textureCache.set(cacheKey, tex);
+  return tex;
+}
+
+// Anisotropic tangent-space normal map for machined/brushed aluminium. colorSpace=NoColorSpace. Cache: anisotropic_normal_v1.
+/**
+ * Anisotropic tangent-space NORMAL map for machined / brushed metal.
+ *
+ * Real machined surfaces (anodised aluminium satellite chassis, milled
+ * brackets, brushed-steel RF waveguides) do NOT scatter light uniformly:
+ * their tooling marks form micro-grooves that catch grazing-angle light
+ * along one axis only, producing the long horizontal highlight you see
+ * on a turned barrel or a milled extrusion.
+ *
+ * Encoding:
+ *   nx, ny  = the cross-section slope of each micro-groove
+ *             (we use a horizontal groove, so ny is the dominant term)
+ *   nz      = nearly 1 (the surface mostly faces the camera)
+ *   packed  = (n * 0.5 + 0.5) * 255  per channel
+ *
+ * colorSpace = NoColorSpace: tangent-space vector data must NOT be sRGB-decoded.
+ *
+ * Guarded by the project rule: do not feed this to a software-rasterizer
+ * path; consumers should check getGpuCapabilities() first. Construction
+ * itself is pure Canvas2D so it is always safe.
+ */
+export function getAnisotropicNormalMap(): THREE.CanvasTexture {
+  const cacheKey = 'anisotropic_normal_v1';
+  if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!;
+
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+
+  // Groove period in pixels — controls how tight the brush marks look.
+  // Real machined aluminium has ~10-50um marks; at our scale ~8px reads
+  // as a fine satin finish without aliasing.
+  const period = 8;
+
+  // Per-pixel build:
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+
+      // Horizontal grooves: the surface normal tilts along Y, not X.
+      // sin() of the position along the groove period gives a smooth
+      // wavy cross-section. Multiplying by a tight amplitude (0.45)
+      // keeps nz dominant so the surface still reads as "mostly flat".
+      const phase = (x / period) * Math.PI * 2;
+      const slopeY = Math.sin(phase) * 0.45;
+
+      // Add a tiny X component so consecutive grooves are not perfectly
+      // parallel — real brushed metal wobbles by a few degrees.
+      const slopeX = Math.cos(phase * 0.5 + y * 0.013) * 0.04;
+
+      // High-frequency chatter from the cutting tool tip.
+      const chatter = (Math.sin(x * 1.7 + y * 0.31) * 0.5 +
+                       Math.cos(x * 0.83 - y * 1.21) * 0.5) * 0.03;
+      const nx = slopeX + chatter;
+      const ny = slopeY;
+
+      // Normalise so nz can carry the rest. We need a unit vector.
+      const len = Math.hypot(nx, ny, 1) || 1;
+      const ux = nx / len;
+      const uy = ny / len;
+      const uz = 1 / len;
+
+      d[i] = (ux * 0.5 + 0.5) * 255;
+      d[i + 1] = (uy * 0.5 + 0.5) * 255;
+      d[i + 2] = (uz * 0.5 + 0.5) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace; // tangent-space vector data
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   textureCache.set(cacheKey, tex);
   return tex;

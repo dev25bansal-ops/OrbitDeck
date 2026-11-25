@@ -90,29 +90,53 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
   // Simulated-poll driver: only alive while POLLING. Each scheduling is a
   // single setTimeout chained to the CURRENT console's ABSOLUTE seeded
   // deadline (startedAtMs + cumulative draws — A04 m4), so the driver fires
-  // once per answer instead of polling 5×/s. The effect re-arms on every
-  // snapshot change, so after an answer (or a manual clear of a NOGO hold)
-  // the next deadline is recomputed from the new currentIndex; while parked
-  // on a NOGO hold the current console is no longer PENDING, so one short
-  // re-check is scheduled and the chain then waits for the next snapshot
-  // change (the manual clear) to resume. The 200 ms constant remains only
-  // as that re-check cadence and the minimum clamp. Deadlines are absolute,
-  // so the timeout only quantises *observation*, never the round's timeline
-  // and costs no re-renders between answers.
+  // once per answer instead of polling 5×/s. The chain is SELF-PERPETUATING:
+  // when a timer fires it drives one autoRespondNext, re-reads the store, and
+  // — while the round is still POLLING — computes the next target from that
+  // fresh snapshot and arms the next timeout itself. It therefore keeps pace
+  // with the seeded timeline even when React effect flushes are deferred
+  // (e.g. one bulk fake-timer advance in tests). The effect below only arms
+  // the FIRST timer of a POLLING round and clears the outstanding one on
+  // cleanup; it deliberately does not re-arm on every snapshot change — the
+  // chain owns that, sharing the timer id with the effect through a ref.
+  // While parked on a NOGO hold the current console is no longer PENDING, so
+  // each step schedules a short re-check at DRIVER_INTERVAL_MS and the chain
+  // keeps re-checking until a human clears the hold. Deadlines are absolute,
+  // so a wake only quantises *observation*, never the round's timeline, and
+  // a no-op autoRespondNext publishes nothing (no spurious re-renders).
+  const driverTimer = useRef<number | null>(null);
   useEffect(() => {
     if (!polling) return;
-    const i = snap.currentIndex;
-    const target = snap.consoles[i];
-    let delay: number;
-    if (target && snap.responses[target.id] === 'PENDING') {
-      const draws = seededConsoleDraws(snap.roundId, snap.consoles.length);
-      delay = Math.max(1, consoleDeadlineMs(snap.startedAtMs, draws, i) - Date.now());
-    } else {
-      delay = DRIVER_INTERVAL_MS;
-    }
-    const id = window.setTimeout(() => pollSequencer.autoRespondNext(), delay);
-    return () => window.clearTimeout(id);
-  }, [polling, snap]);
+
+    const arm = (): void => {
+      const s = pollSequencer.getSnapshot();
+      if (s.phase !== 'POLLING') {
+        driverTimer.current = null;
+        return;
+      }
+      const i = s.currentIndex;
+      const target = s.consoles[i];
+      let delay: number;
+      if (target && s.responses[target.id] === 'PENDING') {
+        const draws = seededConsoleDraws(s.roundId, s.consoles.length);
+        delay = Math.max(1, consoleDeadlineMs(s.startedAtMs, draws, i) - Date.now());
+      } else {
+        delay = DRIVER_INTERVAL_MS;
+      }
+      driverTimer.current = window.setTimeout(() => {
+        pollSequencer.autoRespondNext();
+        arm(); // self-chain from the post-answer snapshot
+      }, delay);
+    };
+
+    arm();
+    return () => {
+      if (driverTimer.current !== null) {
+        window.clearTimeout(driverTimer.current);
+        driverTimer.current = null;
+      }
+    };
+  }, [polling]);
 
   // Round-complete edge (A04 m5; NEW-GNG-1): fire the callback AT MOST ONCE
   // per round, keyed by the round's IDENTITY — roundId alone is not one. It is

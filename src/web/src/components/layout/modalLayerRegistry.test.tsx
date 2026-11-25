@@ -501,6 +501,10 @@ describe('ModalSlot — chrome contract and error isolation', () => {
       title: 'Exploding modal',
       routeName: '/modal:boom',
       escapeOrder: 99,
+      // ModalDef.storeId is load-bearing (modalRegistry.tsx: `if (def.storeId
+      // !== null) closeModalId(def.storeId)` on teardown); every shipped def
+      // supplies it, so the synthetic def must too.
+      storeId: 'vault',
       render: () => <Boom />,
     };
     // React logs the caught error; silence just this one so the run stays readable.

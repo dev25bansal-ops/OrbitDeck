@@ -133,10 +133,18 @@ describe('Markdown renderer', () => {
     // renderer module stays component-only for fast refresh, so the component
     // IS the public surface a test may use.
     const { container } = render(<Markdown source={'[ok](https://example.com) [bad](javascript:alert(1))'} />);
+    // CONTRACT (markdown.tsx renderInline): an unsafe href renders its label as
+    // plain text, NEVER as a dead <a> — so exactly one anchor exists and the
+    // refused URL appears nowhere in the DOM. This assertion used to read
+    // `links[1].getAttribute('href')` and crash once the renderer stopped
+    // emitting a dead anchor; the security property is the same, stated in the
+    // shape the contract actually pins.
     const links = container.querySelectorAll('a');
+    expect(links).toHaveLength(1);
     expect(links[0].getAttribute('href')).toBe('https://example.com');
     expect(links[0].getAttribute('rel')).toBe('noreferrer noopener');
-    expect(links[1].getAttribute('href')).toBeNull();
+    expect(container.textContent).toContain('bad');
+    expect(container.innerHTML).not.toContain('javascript:');
   });
 });
 

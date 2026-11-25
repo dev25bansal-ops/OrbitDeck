@@ -504,8 +504,19 @@ describe('K4-26 GLB thermal pass must not allocate a THREE.Color per node per fr
     // The allocating helper must not be invoked anywhere in the component.
     // The required paren keeps getThermalColorInto( out of this match.
     expect(code.match(/\bgetThermalColor\s*\(/g) ?? []).toHaveLength(0);
-    // Exactly six write sites, every one fed by the same per-component ref.
-    expect(code.match(/getThermalColorInto\(thermalScratchRef\.current,/g) ?? []).toHaveLength(6);
+    // FIVE direct write sites in the frame loop, every one fed by the same
+    // per-component ref. This count was six before commit ee81463a extracted
+    // the RW-2 thermal branch into satelliteModelMath's `applyRwThermal`;
+    // the sixth write now happens inside that helper, through the
+    // `thermalInto` callback the component builds around getThermalColorInto.
+    // The K4-26 invariant is unchanged: SIX frame-loop thermal writes, all
+    // fed by the SAME scratch, no per-frame allocation.
+    expect(code.match(/getThermalColorInto\(thermalScratchRef\.current,/g) ?? []).toHaveLength(5);
+    // The extraction is exactly one helper call…
+    expect(code.match(/applyRwThermal\(/g) ?? []).toHaveLength(1);
+    // …and it receives the SAME scratch as an argument: five direct uses plus
+    // this one argument is the sixth of the six frame-loop writes.
+    expect(code.match(/thermalScratchRef\.current,/g) ?? []).toHaveLength(6);
     // One scratch for the whole component - not one per site.
     expect(code.match(/useRef<THREE\.Color>\(new THREE\.Color\(\)\)/g) ?? []).toHaveLength(1);
   });

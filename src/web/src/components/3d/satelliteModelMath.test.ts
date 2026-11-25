@@ -21,7 +21,8 @@
  *     only correct because they are the exact inverse of the attitude rotation
  *     BOTH model paths apply. Two hand-written copies of that rotation can
  *     diverge silently, so the last describe block asserts both `.tsx` files
- *     route through the one shared `safeAttitudeRad`.
+ *     route through the one shared `applyAttitude` → `safeAttitudeRad`
+ *     conversion chain.
  */
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
@@ -407,7 +408,7 @@ describe('W59 contract — both satellite model paths share one maths module', (
   const GLTF = gltfSrc;
   const MATH = mathSrc;
 
-  it('each file imports from ./satelliteModelMath (the anchor exists in both)', () => {
+  it('each file imports from ./satelliteModelMath and routes attitude through applyAttitude', () => {
     // POSITIVE anchor check first — this is what makes the negative
     // assertions below meaningful rather than vacuous.
     for (const [name, src] of [
@@ -417,12 +418,28 @@ describe('W59 contract — both satellite model paths share one maths module', (
       expect(src, `${name} must import the shared maths module`).toContain(
         "from './satelliteModelMath'",
       );
-      expect(src, `${name} must use safeAttitudeRad`).toContain('safeAttitudeRad(');
+      // W59 (post-ee81463a shape): both frame loops now call `applyAttitude`,
+      // the helper that wraps `safeAttitudeRad`. The .tsx files must carry
+      // the call site; the lower-level conversion lives one module deeper.
+      expect(src, `${name} must apply the shared attitude conversion`).toContain('applyAttitude(');
       expect(src, `${name} must use wheelSpinRadDelta`).toContain('wheelSpinRadDelta(');
       expect(src, `${name} must use wrapAngle`).toContain('wrapAngle(');
       expect(src, `${name} must use advancePulsePhase`).toContain('advancePulsePhase(');
       expect(src, `${name} must use thermalNodeTempOrNull`).toContain('thermalNodeTempOrNull(');
     }
+  });
+
+  it('the applyAttitude helper itself delegates to safeAttitudeRad (the chain is not hollowed out)', () => {
+    // ANTI-VACUITY: a bare `expect(MATH).toContain('safeAttitudeRad(')` would
+    // match the function's own DEFINITION and pass even if applyAttitude
+    // stopped calling it. Slice applyAttitude's body out and require the call
+    // to live there.
+    const decl = 'export function applyAttitude(';
+    const start = MATH.indexOf(decl);
+    expect(start, 'applyAttitude is not exported from satelliteModelMath.ts').toBeGreaterThan(-1);
+    const nextExport = MATH.indexOf('\nexport ', start + decl.length);
+    const body = MATH.slice(start, nextExport === -1 ? undefined : nextExport);
+    expect(body, 'applyAttitude must call safeAttitudeRad').toContain('safeAttitudeRad(');
   });
 
   it('NEITHER file hand-rolls the attitude rotation any more', () => {

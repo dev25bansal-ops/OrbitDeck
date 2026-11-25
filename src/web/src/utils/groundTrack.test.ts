@@ -106,18 +106,29 @@ describe('groundTrackLatitudeDeg — shape and bounds', () => {
 });
 
 describe('groundTrackLatitudeDeg — degenerate input', () => {
-  // W59: these all yield NaN today. They are PINNED, not "fixed" — the W59
-  // callers (mccTrack) now filter non-finite samples downstream, and changing
-  // the model here would silently move every ground-track polyline in the app.
-  // If one of these is ever made to return a finite number, that is a
-  // deliberate model change that needs its own golden refresh.
+  // W59: the NON-FINITE cases all yield NaN today. They are PINNED, not
+  // "fixed" — the W59 callers (mccTrack) now filter non-finite samples
+  // downstream, and changing the model here would silently move every
+  // ground-track polyline in the app. If one of these is ever made to return a
+  // finite number, that is a deliberate model change that needs its own golden
+  // refresh. (The EXACT-ZERO period is the deliberate AUDIT P2 exception —
+  // see the next test.)
   it('non-finite inclination propagates NaN (pinned, filtered downstream)', () => {
     expect(groundTrackLatitudeDeg(0, Number.NaN, PERIOD)).toBeNaN();
     expect(groundTrackLatitudeDeg(0, Number.POSITIVE_INFINITY, PERIOD)).toBeNaN();
   });
 
-  it('zero or non-finite period propagates NaN (pinned)', () => {
-    expect(groundTrackLatitudeDeg(0, 28.5, 0)).toBeNaN();
+  it('an EXACT-ZERO period fails fast with TypeError (AUDIT P2 guard)', () => {
+    // AUDIT P2 (ee81463a) deliberately changed this contract: zero is FINITE,
+    // so it sailed past every caller's finiteness guard (physicsEngine's
+    // normalizeOrbitalPeriodMin replaces only non-finite/below-floor values;
+    // groundTrackPolyline returns '' unless Number.isFinite(periodMin) &&
+    // periodMin > 0) and produced a ±Infinity phase. A zero orbital period can
+    // never describe an Earth-orbiting spacecraft, so the model throws a
+    // TypeError naming the field instead of propagating NaN. NON-FINITE
+    // inputs still propagate — the function stays total for the filters.
+    expect(() => groundTrackLatitudeDeg(0, 28.5, 0)).toThrow(TypeError);
+    expect(() => groundTrackLatitudeDeg(0, 28.5, 0)).toThrow(/non-zero period/);
     expect(groundTrackLatitudeDeg(0, 28.5, Number.NaN)).toBeNaN();
     expect(groundTrackLatitudeDeg(Number.NaN, 28.5, PERIOD)).toBeNaN();
   });
