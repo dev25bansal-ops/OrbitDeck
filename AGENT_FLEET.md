@@ -115,6 +115,20 @@ budget 300 KiB + W104 parity) are stated in each agent's definition.
 Mission state lives in `GRAND_FLEET.md` (source of truth) — update it in the
 same wave that changes reality.
 
+## Product direction (owner decision, 2026-11-25)
+
+OrbitDeck is being repositioned as a startup selling to **satellite builders**
+(academic labs, smallsat startups, mission integrators) adopting it for their
+own spacecraft — not only operator FDIR training. Strategy spine:
+`docs/startup-strategy.md`; customer one-pager: `docs/builder-one-pager.md`.
+The load-bearing assumption is **G1: a customer configures their own bus
+without a source change**; until G1 closes, the builder "adopt" story is
+vendor-assisted only. Gap order: G4 (named trainee seats) → G1 (runtime
+spacecraft profile) → G2 (fault-model path) → G3 (telemetry replay) → G5
+(durable AAR store). Fleet rules that follow: no new pricing SKU until the
+first pilot is sold; no retention/price claims beyond `docs/pricing.md`; do
+not start G3/G5 before a real pilot produces the §6 pilot metrics.
+
 ## Tick procedure (the 5-minute loop)
 
 Each `/loop` tick runs this, cheaply:

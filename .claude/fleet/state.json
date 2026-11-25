@@ -1,16 +1,32 @@
 {
-  "wave": 2,
-  "mission": "Repair the red web gates: 2 tsc errors + 16 web test failures (6 files)",
-  "status": "committed",
-  "committed_as": "d4d99799 on fix/web-gates",
-  "dispatcher_verification": {
-    "tsc": "exit 0 (verified twice by dispatcher)",
-    "vitest": "319/319 files, 5479 passed / 1 skipped / 0 failed, exit 0 (dispatcher counter-run)",
-    "build": "exit 0 (dispatcher run)",
-    "server": "untouched; wave-1 verified green (tsc clean, 78 files / 862 tests 0 fail)"
+  "wave": 3,
+  "mission": "TWIN-01: non-vacuous wheel-torque ODE + I = T/Kt motor current in the C++ twin, with verify_twin assertions proven to fail pre-change",
+  "lead": "twin-division-lead (stand-in via general-purpose; registry not loaded this session)",
+  "status": "running",
+  "started_at": "2026-11-25T20:40:00+05:30",
+  "report_path": ".claude/fleet/reports/wave-3-twin-01.md",
+  "branch": "feat/twin-01",
+  "previous_wave": {
+    "wave": 2,
+    "status": "committed",
+    "committed_as": "d4d99799 on fix/web-gates",
+    "dispatcher_verification": "tsc exit 0; vitest 319/319 files, 5479 passed / 1 skipped / 0 failed; build exit 0 (all run by dispatcher)",
+    "lesson": "Commit decision must not depend on the lead's report; verify the frozen diff directly. Timebox leads: a verification lane over ~45 min means run gates yourself."
   },
-  "agent_report": "never delivered — lead ran 2h over 4 spawns (3 workers + od-reviewer-wave2, 26+ min without findings); fix set frozen at 19:27 and verified independently instead",
-  "lesson": "Commit decision must not depend on the lead's report; verify the frozen diff directly. Timebox leads: a verification lane over ~45 min means run gates yourself.",
-  "next_mission": "TWIN-01 (non-vacuous wheel-torque ODE + I=T/Kt, verify_twin assertions)",
-  "notes": "Wave-2 agents may still be live; their edits, if any, land AFTER this commit and must be reviewed as a separate diff. Probe/temp scripts (.tmp-adoption-probe, tmp-json-*) deleted by the lead before freeze."
+  "product_pivot": {
+    "decided_at": "2026-11-25T20:45:00+05:30",
+    "owner_request": "position OrbitDeck as a startup whose customers are teams/academies/companies building their own satellites",
+    "artefacts": ["docs/startup-strategy.md", "docs/builder-one-pager.md"],
+    "load_bearing_assumption": "G1 per-spacecraft configuration (a customer configures their own bus without a source change). If G1 is not closed, the builder 'adopt' story collapses.",
+    "gap_priority_order": ["G4 organisation-scoped named trainee seats (correctness, unblocks sale)", "G1 runtime spacecraft profile", "G2 fault-model contribution path", "G3 telemetry replay lane", "G5 durable AAR store"],
+    "existing_assets": "In-product teams adoption guide (?view=adopt, 16 team sections + generated limits register), shipped commercial layer (accounts/named seats/entitlements/billing webhook), verifiable AAR certificate chain, ADV-01 counterfactual, YAML DSL with publish-time flight test, embeddable C++ twin.",
+    "do_not": ["no new pricing SKU until the first pilot is sold", "no retention-duration promise", "no per-spacecraft price", "training SKU stays available:false", "do not start G3/G5 before a real pilot produces the three pilot metrics"]
+  },
+  "next_missions_after_wave3": [
+    "G4: organisation-scoped named trainee seats (platform, small, unblocks the builder sale)",
+    "docs-truth pass: builder one-pager claims cross-checked against cited files",
+    "G1 design spike: spacecraft-profile format + failing load-from-JSON test (spec, not implementation)",
+    "backlog from AGENT_FLEET.md: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
+  ],
+  "notes": "Wave-3 agent writes under src/models/twin/** (shared/ dir appeared = TS-equation mirror). Startup docs are dispatcher-authored, uncommitted, on feat/twin-01 to avoid spawning a second worktree; they will move to a docs branch before commit if wave 3's diff must stay pure."
 }
