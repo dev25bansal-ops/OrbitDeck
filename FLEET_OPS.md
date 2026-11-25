@@ -56,14 +56,21 @@ Two channels, with a strict division of labour:
   transport is reliable; structured payloads are not. So signal over the bus,
   read state from the ledger.
 
-Members do not spawn members. Delegation is exactly one level deep — a worker
-has no `Agent` tool — so the topology is a star with the orchestrator at the
-centre, never a hierarchy. A member that needs help reports the blocker and the
-orchestrator dispatches.
+**Hierarchy (2026-11-25 owner decision, supersedes the original star rule).**
+The fleet is now a four-level hierarchy defined in `AGENT_FLEET.md`:
+principal → `fleet-commander` (runs one wave) → division lead → worker →
+shared read-only helpers (`od-scout`, `od-reviewer`). Leads have the `Agent`
+tool and spawn their own workers; workers may borrow the two read-only
+helpers, nothing else. The machine allows 64 concurrent subagents at depth 20,
+but the measured **≤10 concurrent members** limit above still binds: at most
+3 division leads live at once, at most 3 workers under each lead.
 
 ## Per-run procedure
 
-1. `git status` must be clean. If not, stop — a prior run died mid-wave.
+1. `git status` must show no modified or staged tracked files. Untracked
+   files owned by the user (`docs/audits/`, `docs/pricing.md`) do not block a
+   run; any other uncommitted work means a prior run died mid-wave — stop and
+   report instead of layering on it.
 2. Read `GRAND_FLEET.md`, take the next undispatched mission IDs.
 3. Declare disjoint file ownership per member, then dispatch one wave.
 4. Run all five gates sequentially.

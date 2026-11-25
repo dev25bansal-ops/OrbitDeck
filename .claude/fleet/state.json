@@ -1,0 +1,10 @@
+{
+  "wave": 1,
+  "mission": "Baseline gates: record current web/server gate results vs FLEET_OPS.md checkpoint 1f056e7 and docs/continuous-build/health.json",
+  "lead": "platform-division-lead (stand-in via general-purpose, registry not yet loaded)",
+  "status": "running",
+  "started_at": "2026-11-25T17:40:00+05:30",
+  "report_path": ".claude/fleet/reports/wave-1-baseline.md",
+  "next_mission": 1,
+  "notes": "Bootstrap files fleet-owned and uncommitted: .claude/agents/*, AGENT_FLEET.md, FLEET_OPS.md edit, .claude/fleet/*. Named agent types require session restart to resolve."
+}
