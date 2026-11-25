@@ -1,18 +1,16 @@
 {
   "wave": 2,
-  "mission": "Repair the red web gates: 2 tsc errors + 16 web test failures (6 files) -> gates a/c/e green, b/d stay green",
-  "lead": "platform-division-lead (stand-in via general-purpose; registry not loaded this session)",
-  "status": "running",
-  "started_at": "2026-11-25T18:05:00+05:30",
-  "report_path": ".claude/fleet/reports/wave-2-web-gates.md",
-  "branch": "fix/web-gates",
-  "previous_wave": {
-    "wave": 1,
-    "status": "completed",
-    "verified_by_dispatcher": "tsc -b re-run: identical 2 errors (SatelliteModelGLTF.tsx:439 rw2Mat, modalLayerRegistry.test.tsx:499 storeId)",
-    "key_facts": "Gates: web tsc FAIL(2), server tsc PASS, web vitest FAIL 312P/6F files, 5448P/16F/1S tests, server vitest PASS 78 files/862 tests, web build FAIL(same tsc). Nested spawn (scout) worked at depth 2. 1 worker OOM (V8 4GB) did not change counts; risk R1.",
-    "report": ".claude/fleet/reports/wave-1-baseline.md"
+  "mission": "Repair the red web gates: 2 tsc errors + 16 web test failures (6 files)",
+  "status": "committed",
+  "committed_as": "d4d99799 on fix/web-gates",
+  "dispatcher_verification": {
+    "tsc": "exit 0 (verified twice by dispatcher)",
+    "vitest": "319/319 files, 5479 passed / 1 skipped / 0 failed, exit 0 (dispatcher counter-run)",
+    "build": "exit 0 (dispatcher run)",
+    "server": "untouched; wave-1 verified green (tsc clean, 78 files / 862 tests 0 fail)"
   },
-  "next_mission": "TWIN-01 after wave 2 (or in parallel only if disjoint: twin lane does not touch src/web/src/components)",
-  "notes": "sync_onnx/GLB artifacts, e2e Playwright, Unity/C++ gates out of scope. parity_golden_ts.txt EOL-only churn: leave it. Branch base: chore/agent-fleet (bootstrap), master itself is red."
+  "agent_report": "never delivered — lead ran 2h over 4 spawns (3 workers + od-reviewer-wave2, 26+ min without findings); fix set frozen at 19:27 and verified independently instead",
+  "lesson": "Commit decision must not depend on the lead's report; verify the frozen diff directly. Timebox leads: a verification lane over ~45 min means run gates yourself.",
+  "next_mission": "TWIN-01 (non-vacuous wheel-torque ODE + I=T/Kt, verify_twin assertions)",
+  "notes": "Wave-2 agents may still be live; their edits, if any, land AFTER this commit and must be reviewed as a separate diff. Probe/temp scripts (.tmp-adoption-probe, tmp-json-*) deleted by the lead before freeze."
 }
