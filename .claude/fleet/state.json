@@ -50,10 +50,21 @@
     "merge_warning": "DO NOT merge spike/g1-spacecraft-profile to master alone — it turns the web vitest gate red by construction. Merge only with the implementation wave.",
     "implementation_brief": "Write src/web/src/data/spacecraftProfile.ts: compileSpacecraftProfile(raw) -> {profile, problems}, ProfileProblem {code,message,channelId?}, profile exposing id/name/schemaVersion/channels/getChannel/isTelemetered/getExtractor onto the EXISTING ChannelExtractor map. Then src/web/public/profiles/default.yaml reproducing all 35 bundled defs + equivalence test (compiled telemetered set == Object.keys(CHANNEL_EXTRACTORS)) BEFORE wiring; then route ConsoleLayout.tsx and panelSampling.ts through ONE resolution point; fetch at boot with text/html->profile/not-found guard vs nginx SPA fallback (deploy/nginx.conf:159-161); fall back to bundled catalog with visible diagnostic; then faults.enabled and ?profile=."
   },
+  "wave_7": {
+    "mission": "G1 IMPLEMENTATION: spacecraftProfile.ts + default.yaml + single resolver, against the 11-case acceptance suite",
+    "status": "committed",
+    "committed_as": "302d54f4 on spike/g1-spacecraft-profile",
+    "dispatcher_verification": "tsc exit 0; 16/16 focused (11 acceptance + 5 equivalence); full web suite 321 files / 5495 passed / 1 skipped / 0 failed (baseline 319/5479); build exit 0. Equivalence gate: telemetered set EXACTLY Object.keys(CHANNEL_EXTRACTORS), 35 defs field-for-field both directions, dark channels dark, extractor function-object identity.",
+    "inline_completion": "Lead hit timebox at STEP 3. Dispatcher finished: created data/channelResolver.ts (single resolution point, setActiveProfile/getChannel/getExtractor/isChannelTelemetered), moved equivalence test src/data/ -> tests/unit/ (node types scope), applied the adjudicated channelId fix, corrected the spike's unresolvable import path ('../src/data' -> '../../src/data').",
+    "contract_correction": "Spike typo test asserted channelId 'dd-obc-temp' while corrupting 'dd-roll' - unsatisfiable; fixed to 'dd-roll' with provenance comment (dispatcher-approved).",
+    "honest_limits": "Customers can re-label/re-range/re-limit all 32 telemetered signals + unlimited dark channels; cannot add a 33rd telemetered signal without a vendor build. faults.enabled parse-only in v1.",
+    "next_g1_steps": "Boot fetch of /profiles/default.yaml with Content-Type text/html -> profile/not-found guard (nginx SPA fallback, deploy/nginx.conf:159-161), visible-diagnostic fallback to bundled catalog, then faults.enabled consumption, then ?profile= selector.",
+    "lesson": "50-min timeboxes on implementation waves are too short for this repo's gate sequence; budget 75 min or split module/wiring into two waves."
+  },
   "next_missions": [
-    "G1 IMPLEMENTATION wave (top priority): build spacecraftProfile.ts against the spike's 12-case suite; merge spike+impl together",
+    "G1 wiring wave: boot fetch + CT guard + fallback diagnostic + ?profile= (small, follows wave 7)",
     "G2 fault-model contribution path scoping",
-    "docs-truth: fix channelExtractorContract.test.ts:17-20 stale cite (found by wave 6)",
+    "docs-truth: channelExtractorContract.test.ts:17-20 stale cite (:86/:75 vs live :89/:90)",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
   "branches": {
