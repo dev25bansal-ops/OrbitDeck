@@ -32,9 +32,28 @@
     "committed_as": "c14032fc on feat/g4-named-trainee-seats",
     "note": "Agent ran 20 min with zero edits written (lead had 'all evidence pinned' but never applied). Stopped both; dispatcher made the five edits directly with grep-verified citations. Lesson: docs waves need an edit-first brief (one file per turn) or the dispatcher should do them inline."
   },
+  "wave_6": {
+    "mission": "G1 spacecraft-profile design spike: spec + deliberately failing contract test, no production code",
+    "status": "committed",
+    "committed_as": "22572062 on spike/g1-spacecraft-profile",
+    "dispatcher_verification": "Test fails exactly as claimed (vite import-analysis module-not-found at g1SpacecraftProfile.test.ts:46, exit 1, no tests). Scope: only 3 new files (spec 406 lines, test 225 lines, report).",
+    "key_decisions": [
+      "YAML profiles under src/web/public/profiles/ served by nginx (yaml pkg already a dependency; server serves zero statics)",
+      "Named-extractor registry, not an expression language; unknown name = hard error, absent name = legal NO DATA",
+      "No feature flag: no profile -> compiled CHANNEL_CATALOG (nothing to misconfigure)",
+      "Stated limit: customers cannot add a 33rd telemetered signal without a vendor build"
+    ],
+    "spike_findings": [
+      "isTelemetered() has NO production call site — honesty rule enforced implicitly by extractor === undefined checks",
+      "channelExtractorContract.test.ts:17-20 cites stale consumer-guard lines (:86/:75 vs live :89/:90)"
+    ],
+    "merge_warning": "DO NOT merge spike/g1-spacecraft-profile to master alone — it turns the web vitest gate red by construction. Merge only with the implementation wave.",
+    "implementation_brief": "Write src/web/src/data/spacecraftProfile.ts: compileSpacecraftProfile(raw) -> {profile, problems}, ProfileProblem {code,message,channelId?}, profile exposing id/name/schemaVersion/channels/getChannel/isTelemetered/getExtractor onto the EXISTING ChannelExtractor map. Then src/web/public/profiles/default.yaml reproducing all 35 bundled defs + equivalence test (compiled telemetered set == Object.keys(CHANNEL_EXTRACTORS)) BEFORE wiring; then route ConsoleLayout.tsx and panelSampling.ts through ONE resolution point; fetch at boot with text/html->profile/not-found guard vs nginx SPA fallback (deploy/nginx.conf:159-161); fall back to bundled catalog with visible diagnostic; then faults.enabled and ?profile=."
+  },
   "next_missions": [
-    "G1 design spike: spacecraft-profile format + failing load-from-JSON test (spec, not implementation) — now the top gap",
+    "G1 IMPLEMENTATION wave (top priority): build spacecraftProfile.ts against the spike's 12-case suite; merge spike+impl together",
     "G2 fault-model contribution path scoping",
+    "docs-truth: fix channelExtractorContract.test.ts:17-20 stale cite (found by wave 6)",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
   "branches": {
