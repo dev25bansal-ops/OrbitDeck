@@ -22,6 +22,16 @@
     "existing_assets": "In-product teams adoption guide (?view=adopt, 16 team sections + generated limits register), shipped commercial layer (accounts/named seats/entitlements/billing webhook), verifiable AAR certificate chain, ADV-01 counterfactual, YAML DSL with publish-time flight test, embeddable C++ twin.",
     "do_not": ["no new pricing SKU until the first pilot is sold", "no retention-duration promise", "no per-spacecraft price", "training SKU stays available:false", "do not start G3/G5 before a real pilot produces the three pilot metrics"]
   },
+  "parallel_wave": {
+    "wave": 4,
+    "mission": "G4: organisation-scoped named TRAINEE seats (durable identity through the commercial session path; anonymous trial path unchanged)",
+    "lead": "platform-division-lead (NATIVE agent type — registry loaded)",
+    "status": "running",
+    "started_at": "2026-11-25T20:54:00+05:30",
+    "report_path": ".claude/fleet/reports/wave-4-g4-named-seats.md",
+    "branch": "feat/g4-named-trainee-seats",
+    "file_set": "src/server/** (incl. lead-owned server.ts, commercial/*), NOT src/models/twin/**"
+  },
   "next_missions_after_wave3": [
     "G4: organisation-scoped named trainee seats (platform, small, unblocks the builder sale)",
     "docs-truth pass: builder one-pager claims cross-checked against cited files",
