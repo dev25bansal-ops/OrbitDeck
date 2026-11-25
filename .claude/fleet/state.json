@@ -61,10 +61,25 @@
     "next_g1_steps": "Boot fetch of /profiles/default.yaml with Content-Type text/html -> profile/not-found guard (nginx SPA fallback, deploy/nginx.conf:159-161), visible-diagnostic fallback to bundled catalog, then faults.enabled consumption, then ?profile= selector.",
     "lesson": "50-min timeboxes on implementation waves are too short for this repo's gate sequence; budget 75 min or split module/wiring into two waves."
   },
+  "wave_8": {
+    "mission": "G1 WIRING: boot fetch + nginx SPA-fallback guard + traversal-safe ?profile= + faults accessor",
+    "status": "committed",
+    "committed_as": "d35ee11e on spike/g1-spacecraft-profile",
+    "dispatcher_verification": "tsc exit 0; 42/42 focused; full web suite 322 files / 5521 passed / 1 skipped / 0 failed (baseline 5495); build exit 0.",
+    "artefacts": "data/profileLoader.ts (fetch, guards, fallback chain, never throws, 5s timeout), main.tsx top-level await, getActiveFaultSelection accessor, 27 wiring tests (fetch mocked).",
+    "not_verified": "No real-browser/nginx exercise; main.tsx unpinned by test."
+  },
+  "g1_complete": {
+    "status": "COMMITTED, awaiting owner merge",
+    "branch": "spike/g1-spacecraft-profile",
+    "commits": ["22572062 spec+contract test", "302d54f4 module+resolver+data", "d35ee11e wiring"],
+    "owner_action": "merge spike/g1-spacecraft-profile to master as ONE unit (the spike alone reds the web suite; the three commits together are green)",
+    "customer_capability": "A builder ships public/profiles/<name>.yaml (or picks ?profile=<name>) to re-label/re-range/re-limit all 32 telemetered signals and add unlimited dark channels; no TypeScript edits. A 33rd TELEMETERED signal still needs a vendor build (spec honest limit)."
+  },
   "next_missions": [
-    "G1 wiring wave: boot fetch + CT guard + fallback diagnostic + ?profile= (small, follows wave 7)",
-    "G2 fault-model contribution path scoping",
-    "docs-truth: channelExtractorContract.test.ts:17-20 stale cite (:86/:75 vs live :89/:90)",
+    "G2 fault-model contribution path scoping (next gap in the strategy order)",
+    "docs-truth: channelExtractorContract.test.ts:17-20 stale cite (:86/:75 vs live :89/:90); health.json stale (2026-11-04) — regenerate or annotate",
+    "Game-day verification: real browser + real nginx run of ?profile= (closes wave 8's 'not verified')",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
   "branches": {
