@@ -67,7 +67,7 @@
     "committed_as": "d35ee11e on spike/g1-spacecraft-profile",
     "dispatcher_verification": "tsc exit 0; 42/42 focused; full web suite 322 files / 5521 passed / 1 skipped / 0 failed (baseline 5495); build exit 0.",
     "artefacts": "data/profileLoader.ts (fetch, guards, fallback chain, never throws, 5s timeout), main.tsx top-level await, getActiveFaultSelection accessor, 27 wiring tests (fetch mocked).",
-    "not_verified": "No real-browser/nginx exercise; main.tsx unpinned by test."
+    "not_verified": "CLOSED 2026-11-26 game-day: real Vite server answered a missing ?profile= with index.html+text/html (exactly the nginx fallback shape); the loader classified it not-found, emitted the [spacecraftProfile] diagnostic, fell back to default.yaml, app booted. main.tsx still unpinned by a unit test."
   },
   "g1_complete": {
     "status": "COMMITTED, awaiting owner merge",
