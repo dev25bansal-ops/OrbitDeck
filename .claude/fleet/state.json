@@ -26,9 +26,14 @@
     "gap_priority_order": ["G4 DONE (bd654b1f)", "G1 runtime spacecraft profile (the load-bearing builder assumption)", "G2 fault-model contribution path", "G3 telemetry replay lane", "G5 durable AAR store"],
     "do_not": ["no new pricing SKU until the first pilot is sold", "no retention-duration promise", "no per-spacecraft price", "training SKU stays available:false", "do not start G3/G5 before a real pilot produces the three pilot metrics"]
   },
+  "wave_5": {
+    "mission": "docs-truth pass on the claims G4 falsified",
+    "status": "committed",
+    "committed_as": "c14032fc on feat/g4-named-trainee-seats",
+    "note": "Agent ran 20 min with zero edits written (lead had 'all evidence pinned' but never applied). Stopped both; dispatcher made the five edits directly with grep-verified citations. Lesson: docs waves need an edit-first brief (one file per turn) or the dispatcher should do them inline."
+  },
   "next_missions": [
     "G1 design spike: spacecraft-profile format + failing load-from-JSON test (spec, not implementation) — now the top gap",
-    "docs-truth pass: G4 carry-forward items + builder one-pager claim check",
     "G2 fault-model contribution path scoping",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
