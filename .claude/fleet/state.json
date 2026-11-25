@@ -1,42 +1,40 @@
 {
   "wave": 3,
-  "mission": "TWIN-01: non-vacuous wheel-torque ODE + I = T/Kt motor current in the C++ twin, with verify_twin assertions proven to fail pre-change",
-  "lead": "twin-division-lead (stand-in via general-purpose; registry not loaded this session)",
-  "status": "running",
-  "started_at": "2026-11-25T20:40:00+05:30",
+  "mission": "TWIN-01: quantitative TWIN-01 pins with pre-change non-vacuity evidence (the ODE fix itself had already shipped in ee81463a; the brief's premise was stale)",
+  "status": "committed",
+  "committed_as": "0090a508 on feat/twin-01",
+  "dispatcher_verification": "MSVC rebuild via tmp-unity/msvc-build.bat; verify_twin 60 passed / 1 failed (G6 red-by-design value mismatch); TWIN-01 transient line matched the report digit-for-digit; commit made via temp index so wave 4's working tree was untouched.",
   "report_path": ".claude/fleet/reports/wave-3-twin-01.md",
-  "branch": "feat/twin-01",
-  "previous_wave": {
-    "wave": 2,
-    "status": "committed",
-    "committed_as": "d4d99799 on fix/web-gates",
-    "dispatcher_verification": "tsc exit 0; vitest 319/319 files, 5479 passed / 1 skipped / 0 failed; build exit 0 (all run by dispatcher)",
-    "lesson": "Commit decision must not depend on the lead's report; verify the frozen diff directly. Timebox leads: a verification lane over ~45 min means run gates yourself."
-  },
+  "key_findings": [
+    "Model fix shipped 2026-11-06 in ee81463a; two of three existing G7(c) assertions were vacuous against the nearest pre-change snapshot",
+    "Five new quantitative pins added; each proven to fail on 2e2f9c74 and/or 362b04e6 by compiling the unchanged harness against historical model blobs",
+    "New C++ hash 00fff8b8c443fbd3 (pre-TWIN-01 8834ee2acbb4375e and vacuous-era 24a84f74c1490bb3 both re-measured, confirming the README rows' provenance)",
+    "Assertion count 57 -> 62"
+  ],
+  "carry_forward": "docs-truth lane: any external doc quoting the old steady-state current 2.97035 A now refers to the map component only (total is 3.1710 A); README updated, other docs not checked.",
   "product_pivot": {
     "decided_at": "2026-11-25T20:45:00+05:30",
     "owner_request": "position OrbitDeck as a startup whose customers are teams/academies/companies building their own satellites",
     "artefacts": ["docs/startup-strategy.md", "docs/builder-one-pager.md"],
     "load_bearing_assumption": "G1 per-spacecraft configuration (a customer configures their own bus without a source change). If G1 is not closed, the builder 'adopt' story collapses.",
     "gap_priority_order": ["G4 organisation-scoped named trainee seats (correctness, unblocks sale)", "G1 runtime spacecraft profile", "G2 fault-model contribution path", "G3 telemetry replay lane", "G5 durable AAR store"],
-    "existing_assets": "In-product teams adoption guide (?view=adopt, 16 team sections + generated limits register), shipped commercial layer (accounts/named seats/entitlements/billing webhook), verifiable AAR certificate chain, ADV-01 counterfactual, YAML DSL with publish-time flight test, embeddable C++ twin.",
     "do_not": ["no new pricing SKU until the first pilot is sold", "no retention-duration promise", "no per-spacecraft price", "training SKU stays available:false", "do not start G3/G5 before a real pilot produces the three pilot metrics"]
   },
   "parallel_wave": {
     "wave": 4,
     "mission": "G4: organisation-scoped named TRAINEE seats (durable identity through the commercial session path; anonymous trial path unchanged)",
-    "lead": "platform-division-lead (NATIVE agent type — registry loaded)",
+    "lead": "platform-division-lead (NATIVE agent type)",
     "status": "running",
     "started_at": "2026-11-25T20:54:00+05:30",
     "report_path": ".claude/fleet/reports/wave-4-g4-named-seats.md",
     "branch": "feat/g4-named-trainee-seats",
     "file_set": "src/server/** (incl. lead-owned server.ts, commercial/*), NOT src/models/twin/**"
   },
-  "next_missions_after_wave3": [
-    "G4: organisation-scoped named trainee seats (platform, small, unblocks the builder sale)",
-    "docs-truth pass: builder one-pager claims cross-checked against cited files",
-    "G1 design spike: spacecraft-profile format + failing load-from-JSON test (spec, not implementation)",
+  "next_missions": [
+    "G1 design spike: spacecraft-profile format + failing load-from-JSON test (spec, not implementation) — the load-bearing builder assumption",
+    "docs-truth pass: builder one-pager + carry-forward current-quote check",
+    "G2 fault-model contribution path scoping",
     "backlog from AGENT_FLEET.md: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
-  "notes": "Wave-3 agent writes under src/models/twin/** (shared/ dir appeared = TS-equation mirror). Startup docs committed as f3965277. REGISTRY LOADED at ~20:49: the 18 named agent types now resolve — future waves dispatch by real role name (twin-division-lead etc.), not general-purpose stand-ins."
+  "notes": "REGISTRY LOADED ~20:49: named agent types resolve. Shared-checkout caveat: parallel waves write one worktree; commits must stage explicit paths or use a temp index (proven on 0090a508)."
 }
