@@ -76,10 +76,28 @@
     "owner_action": "merge spike/g1-spacecraft-profile to master as ONE unit (the spike alone reds the web suite; the three commits together are green)",
     "customer_capability": "A builder ships public/profiles/<name>.yaml (or picks ?profile=<name>) to re-label/re-range/re-limit all 32 telemetered signals and add unlimited dark channels; no TypeScript edits. A 33rd TELEMETERED signal still needs a vendor build (spec honest limit)."
   },
+  "wave_9": {
+    "mission": "G2 fault-contribution design spike: spec + failing contract test, no engine change",
+    "status": "committed",
+    "committed_as": "78ee0669 on spike/g2-fault-contribution",
+    "dispatcher_verification": "Failing test verified: module-not-found at g2FaultContribution.test.ts:59, exit 1. Zero-call-site claim verified by grep (getActiveFaultSelection has no consumer outside channelResolver.ts). Inert count 13/17 confirmed by the wave against physicsEngine.ts:1180/:1278/:1298/:1299 directly.",
+    "key_findings": [
+      "G1 faults.enabled is PARSED BUT UNENFORCED — a profile can exclude a fault and nothing consults it at inject time. G2's first implementation step is this bug fix, not a new fault.",
+      "A contributed fault cannot fake physics: no alarm without a fodThresholds guard, no health claim without a healthPenaltyForFault case (default silently returns 0), no unclearable fault.",
+      "Deployables deferred: zero matches for deployable|hinge|release mechanism in sim/types/shared — needs three waves of state first."
+    ],
+    "implementation_order": [
+      "Wire the faults.enabled gate (resolveScenarioFault + instructor inject path consult getActiveFaultSelection; refusal is a named diagnostic)",
+      "Registry skeleton with the four existing faults migrated; decide the battery zero-parameter exemption",
+      "COMMS_LINK_LOSS (observability already shipped: ttc-snr/comms-* off rf.carrierLock physicsEngine.ts:1132-1136)",
+      "POWER_RAIL_FAILURE",
+      "SENSOR_RAIL_DROPOUT"
+    ]
+  },
   "next_missions": [
-    "G2 fault-model contribution path scoping (next gap in the strategy order)",
-    "docs-truth: channelExtractorContract.test.ts:17-20 stale cite (:86/:75 vs live :89/:90); health.json stale (2026-11-04) — regenerate or annotate",
-    "Game-day verification: real browser + real nginx run of ?profile= (closes wave 8's 'not verified')",
+    "G2 IMPLEMENTATION wave 1: wire the faults.enabled gate + registry skeleton (the unenforced-G1 bug is the top item)",
+    "G2 implementation wave 2: COMMS_LINK_LOSS",
+    "docs-truth: channelExtractorContract.test.ts:17-20 stale cite; health.json stale (2026-11-04)",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
   "branches": {
