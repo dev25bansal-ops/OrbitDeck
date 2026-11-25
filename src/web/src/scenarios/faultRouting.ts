@@ -1,4 +1,5 @@
 import { FDIRScenario, InjectParams } from '../types/satellite';
+import { getActiveFaultSelection } from '../data/channelResolver';
 // ENH-10: the fault vocabulary single-sources from src/shared — the server's
 // InjectAnomalySchema zod enum and the physicsEngine's supported set import the
 // same constants, so a drift between sides is now a compile error.
@@ -248,9 +249,76 @@ export function compileInjectBlock(raw: unknown): CompiledInject {
   };
 }
 
+/**
+ * G2 D1-enforcement: why a fault the ACTIVE PROFILE excludes was refused.
+ *
+ * A profile's `faults.enabled` list is a promise the runtime must keep: a
+ * spacecraft that does not admit a fault must not be injectable with it. Before
+ * this diagnostic existed, `getActiveFaultSelection()` (`channelResolver.ts`) had
+ * zero consumers, so an excluded fault resolved exactly as it did with no
+ * profile at all — the profile format was parsed, validated, and inert.
+ *
+ * Stability contract: `code` is a stable machine token (what a caller branches
+ * on); `message` is human text an operator can read. Both NAME the fault the
+ * profile excluded — a refusal must never be confused with "unknown fault"
+ * (`declaredFaultType`) or with the safe fallback substitution.
+ */
+export interface FaultNotSelectedProblem {
+  readonly code: 'fault/not-selected';
+  readonly message: string;
+  /** The normalized fault the runtime was asked to inject. */
+  readonly fault: SupportedFaultType;
+  /** The profile's admitted fault set, in profile order. */
+  readonly enabled: readonly SupportedFaultType[];
+}
+
+/**
+ * True when the ACTIVE profile excludes `fault`. Null selection (no profile
+ * loaded) is today's full fault set (`channelResolver.ts:75-85`), so it never
+ * refuses — the gate is a no-op under bundled resolution, which is what makes it
+ * a bug fix rather than a behaviour change for the default build.
+ */
+function isFaultExcludedByActiveProfile(fault: SupportedFaultType): boolean {
+  const selection = getActiveFaultSelection();
+  return selection !== null && !selection.enabled.includes(fault);
+}
+
+/** Build the named diagnostic for an excluded fault (stable shape, fresh copy). */
+function notSelectedProblem(
+  fault: SupportedFaultType,
+  selection: NonNullable<ReturnType<typeof getActiveFaultSelection>>,
+): FaultNotSelectedProblem {
+  return {
+    code: 'fault/not-selected',
+    message: `Fault ${fault} is not enabled by the active spacecraft profile (enabled: ${selection.enabled.join(', ')}). Refusing to inject it.`,
+    fault,
+    enabled: [...selection.enabled],
+  };
+}
+
+/**
+ * G2 D1-enforcement: the shared refusal check for BOTH fault-entry points —
+ * `resolveScenarioFault` below and the instructor inject path
+ * (`MultiplayerRoomModal.injectRemote`). Returns null when the injection may
+ * proceed (no profile, or the fault is admitted); returns the named problem when
+ * the active profile excludes it. Callers REPORT the problem; they must never
+ * silently drop the injection or swap in `DEFAULT_FALLBACK_FAULT`, because a
+ * substitution is indistinguishable from a data bug on the operator's screen.
+ */
+export function faultSelectionProblem(
+  faultType: unknown,
+): FaultNotSelectedProblem | null {
+  const fault = normalizeFaultType(faultType);
+  if (!fault) return null; // unknown faults are not the profile gate's business
+  const selection = getActiveFaultSelection();
+  if (selection === null || selection.enabled.includes(fault)) return null;
+  return notSelectedProblem(fault, selection);
+}
+
 /** Result of the scenario → fault decision consumed by useSatelliteState. */
 export interface ScenarioFaultResolution {
-  /** Always safe to pass straight to twin.injectFault(). */
+  /** Fault to pass to twin.injectFault() when the injection is allowed, or the
+   *  fault that WAS refused when `problem` is set. Never used to inject then. */
   fault: SupportedFaultType;
   /** Finite numeric and boolean parameters from the authored inject block (fresh copy). */
   injectParams: InjectParams;
@@ -260,6 +328,9 @@ export interface ScenarioFaultResolution {
   usedAuthoredFault: boolean;
   /** Present only when a declared fault_type existed but was NOT honored (drives the warning toast). */
   declaredFaultType?: string;
+  /** Present only when the active profile EXCLUDES the resolved fault: the
+   *  injection must not happen, and the caller reports this diagnostic. */
+  problem?: FaultNotSelectedProblem;
 }
 
 /**
@@ -267,12 +338,29 @@ export interface ScenarioFaultResolution {
  *   1. authored scenario with a supported faultType → that fault (+ its injectParams intensity);
  *   2. known library id → its hardcoded mapping (preserved fallback);
  *   3. anything else (unsupported declaration included) → safe default fallback.
+ *
+ * G2 D1-enforcement (`docs/g2-fault-contribution-spec.md` §2): when an active
+ * profile's `faults.enabled` excludes the resolved fault, the resolution carries
+ * `problem: fault/not-selected` and the caller MUST NOT inject. The resolution
+ * still answers WHICH fault was refused (not the fallback) so the diagnostic can
+ * name it; refusing is the whole point — a scenario whose fault the customer's
+ * spacecraft does not admit is not a runnable exercise.
  */
 export function resolveScenarioFault(
   sc: Pick<FDIRScenario, 'id' | 'faultType' | 'injectParams'>
 ): ScenarioFaultResolution {
   const authored = normalizeFaultType(sc.faultType);
   if (authored) {
+    const problem = faultSelectionProblem(authored);
+    if (problem) {
+      return {
+        fault: authored,
+        injectParams: normalizeInjectParams(sc.injectParams, authored),
+        intensity: resolveInjectIntensity(sc.injectParams),
+        usedAuthoredFault: true,
+        problem,
+      };
+    }
     return {
       fault: authored,
       injectParams: normalizeInjectParams(sc.injectParams, authored),
@@ -285,11 +373,17 @@ export function resolveScenarioFault(
   // K2-04: the library/fallback fault still gates the parameter copy. Declaring an
   // unsupported fault type is not a licence to pass arbitrary keys through.
   const fault = LIBRARY_SCENARIO_FAULTS[sc.id] ?? DEFAULT_FALLBACK_FAULT;
+  // The gate applies to the fault that WOULD be injected, whichever branch chose
+  // it. A library pack whose hardcoded fault the profile excludes is refused the
+  // same way an authored declaration is — the profile governs the spacecraft,
+  // not the shape of the scenario document.
+  const problem = faultSelectionProblem(fault);
   return {
     fault,
     injectParams: normalizeInjectParams(sc.injectParams, fault),
     intensity: 1.0,
     usedAuthoredFault: false,
     ...(declared ? { declaredFaultType: declared } : {}),
+    ...(problem ? { problem } : {}),
   };
 }

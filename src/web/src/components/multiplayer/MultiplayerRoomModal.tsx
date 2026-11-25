@@ -67,6 +67,8 @@ import {
 import { twinStore } from '../../state/twinStore';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
+import { getActiveFaultSelection } from '../../data/channelResolver';
+import { faultSelectionProblem } from '../../scenarios/faultRouting';
 import type { RoomSessionView } from '@shared/roomEvents';
 import { showToast } from '../../utils/toast';
 
@@ -185,6 +187,28 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   // fixed for the gateway-link case. The controls are inert for the roles the
   // server refuses.
   const canInject = role === 'instructor';
+
+  // G2 D1-enforcement: the picker offers only the faults the ACTIVE PROFILE
+  // admits. Null selection (bundled catalog / no profile) => the full set, so
+  // the default build's picker is unchanged. `injectRemote` re-checks the same
+  // gate, so a stale post-activation selection is refused rather than emitted —
+  // the picker is the discoverability half, the handler is the enforcement half.
+  const activeFaultSelection = getActiveFaultSelection();
+  const selectableFaults: readonly string[] = activeFaultSelection
+    ? SUPPORTED_FAULT_TYPES.filter((f) => activeFaultSelection.enabled.includes(f))
+    : SUPPORTED_FAULT_TYPES;
+
+  // Keep the selection valid against the profile the same way `selectedCommand`
+  // is reconciled against the role: a fault chosen before a profile activation
+  // must not stay selected when the picker no longer lists it.
+  useEffect(() => {
+    if (canInject && !selectableFaults.includes(selectedFault)) {
+      setSelectedFault(selectableFaults[0] ?? '');
+    }
+    // selectableFaults is derived from a module-level singleton read at render;
+    // the reconciler must run when the profile-driven list or the role changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canInject, selectedFault, activeFaultSelection]);
 
   // The picker's selected value must always name a command this seat may send —
   // on a role change it can no longer (e.g. trainee→observer drops to empty;
@@ -344,6 +368,16 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
     // INSTRUCTOR_REQUIRED, so nothing is emitted. canInject === (role ===
     // 'instructor'), so after the early return only the instructor arm remains.
     if (!canInject) return;
+    // G2 D1-enforcement: the ACTIVE PROFILE decides which faults this spacecraft
+    // admits. Refuse BEFORE the emit so no gateway event is sent and no success is
+    // announced — a phantom "Uplinked inject" for a fault the trainee's spacecraft
+    // does not have is the same class of lie sendToGateway exists to prevent. No
+    // profile active => null selection => full fault set => no-op (today's behaviour).
+    const refusal = faultSelectionProblem(faultType);
+    if (refusal) {
+      setGatewayError(refusal.message);
+      return;
+    }
     if (sendToGateway(`Inject ${faultType}`, () => sendInjectAnomaly(roomId, faultType, intensity))) {
       showToast(`Uplinked inject ${faultType} (RBAC path).`, 'info');
     }
@@ -570,7 +604,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
                 className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white disabled:opacity-50"
               >
                 {canInject ? (
-                  SUPPORTED_FAULT_TYPES.map((f) => (
+                  selectableFaults.map((f) => (
                     <option key={f} value={f}>{f}</option>
                   ))
                 ) : (

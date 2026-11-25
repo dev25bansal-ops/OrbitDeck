@@ -789,7 +789,19 @@ class TwinStore {
     // fault-alarm ids would otherwise suppress the restarted run entirely).
     voiceIO.resetSpokenAlarms();
     const resolved = resolveScenarioFault(sc);
-    if (resolved.declaredFaultType) {
+    // G2 D1-enforcement (docs/g2-fault-contribution-spec.md §2): the ACTIVE
+    // PROFILE's faults.enabled decides which faults this spacecraft admits.
+    // When it excludes the scenario's fault, the run still STARTS (the operator
+    // selected it and its checklist is scored) but NO fault is injected, and the
+    // refusal is NAMED on screen. Silently substituting DEFAULT_FALLBACK_FAULT
+    // would train a fault the operator never chose; silently dropping it would
+    // look like a broken pack. The refusal is deliberately NOT journaled as an
+    // 'inject': MissionEvent.kind is a closed mutation union ('inject'|'clear'|
+    // 'command') and this run performed no mutation — recording a phantom one is
+    // the defect class that union exists to prevent.
+    if (resolved.problem) {
+      showToast(`${resolved.problem.message} No fault injected for this run.`, 'warning');
+    } else if (resolved.declaredFaultType) {
       showToast(
         `Scenario fault type '${resolved.declaredFaultType}' is not supported — injecting ${resolved.fault} instead.`,
         'warning'
@@ -800,6 +812,7 @@ class TwinStore {
     const inject = (): void => {
       if (runId !== this.scenarioRunId) return;
       this.scenarioFaultTimer = null;
+      if (resolved.problem) return;
       this.injectFault(resolved.fault, resolved.intensity, resolved.injectParams);
     };
     if (onsetMs === 0) {
