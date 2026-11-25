@@ -103,8 +103,9 @@ budget 300 KiB + W104 parity) are stated in each agent's definition.
 
 | # | Mission | Lead | State |
 |---|---|---|---|
-| 1 | TWIN-01: non-vacuous wheel-torque ODE + `I = T/Kt` motor current, with verify_twin assertions | twin | open |
-| 2 | Re-run and record the three gate baselines (web, server, Unity EditMode 54/54 claim) | platform + unity | verify current counts vs `docs/continuous-build/health.json` |
+| 0 | Repair red web gates: 2 tsc errors + 16 test failures (6 files, satellite-model/GoNoGo cluster) — gates a/c/e red on master | platform | **wave 2 running** (branch `fix/web-gates`) |
+| 1 | TWIN-01: non-vacuous wheel-torque ODE + `I = T/Kt` motor current, with verify_twin assertions | twin | open — parallel-safe only if it stays out of `src/web/src/components` |
+| 2 | ~~Re-run and record the three gate baselines~~ | platform + unity | **DONE for web/server (wave 1, 2026-11-25)**: server 2 gates green; web a/c/e red; Unity EditMode still unverified |
 | 3 | DOC-01: remaining prose docs that contradict shipped state | assets | partial |
 | 4 | Priority #2 server modularization — extract auth handlers first, backward compatible | platform | started (dedup phase) |
 | 5 | Priority #4 synthetic telemetry fallback (no 503 without datasets) | platform | not started |
