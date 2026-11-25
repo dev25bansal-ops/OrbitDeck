@@ -6,5 +6,5 @@
   "started_at": "2026-11-25T17:40:00+05:30",
   "report_path": ".claude/fleet/reports/wave-1-baseline.md",
   "next_mission": 1,
-  "notes": "Bootstrap files fleet-owned and uncommitted: .claude/agents/*, AGENT_FLEET.md, FLEET_OPS.md edit, .claude/fleet/*. Named agent types require session restart to resolve."
+  "notes": "Bootstrap committed as 8d75dddd on branch chore/agent-fleet (not master; merge is the owner's call). Named agent types require session restart to resolve; until then dispatch general-purpose agents told to read .claude/agents/<role>.md."
 }
