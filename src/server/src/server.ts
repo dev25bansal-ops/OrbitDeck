@@ -56,6 +56,9 @@ import { startStreamPolling, getStreamData, getStreamHealth } from './streams/li
 import { parseKpLatest, parseXrayLatest } from './streams/spaceWeatherParser.js';
 import { registerTelemetryRoutes } from './routes/telemetry.js';
 import { registerMetricsRoute } from './routes/metrics.js';
+import { registerCommercialRoutes, type CommercialRouteDeps } from './routes/commercial.js';
+import { commercialAccounts } from './commercial/accounts.js';
+import { createBillingEventSink } from './commercial/billing.js';
 import {
   RedisSessionStore, InMemorySessionStore, serializeSession, deserializeSession,
   watchRedisClient, getRedisHealth, closePgPool, type IoRedisModule, type SocketIoRedisAdapterModule,
@@ -287,6 +290,14 @@ app.use(
 // validation ever ran — a valid 20-64kb pack could never be uploaded. The
 // wider limit is scoped to that one route; everything else stays at 16kb.
 app.use('/api/scenarios/packs', express.json({ limit: '96kb' }));
+// G4: the billing webhook's HMAC covers the RAW bytes the provider sent, so
+// its parser must run BEFORE the global JSON parser consumes the stream.
+// Mounting it here keeps the capture adjacent to the parser it precedes; the
+// route group itself is registered later with the other extracted routes.
+// Without this mount, `routes/commercial.ts`'s own `express.raw()` would see
+// `req._body` already set, skip, and verify the HMAC over zero bytes — the
+// defect its own suite documents as "DOCUMENTS A BUG".
+app.use('/api/commercial/billing/webhook', express.raw({ type: 'application/json', limit: '64kb' }));
 app.use(express.json({ limit: '16kb' })); // I4: tightened from 64kb
 
 // W46: HTTP request counter by status class, fed by the res 'finish' hook in
@@ -3607,6 +3618,43 @@ registerMetricsRoute(
   verifyAuthHeader,
   PRUNED_RATE_LIMITERS,
 );
+
+// ─── W59/ISS-08 step 3: the commercial surface ──────────────────────────────
+// G4 (named trainee seats): `routes/commercial.ts` has owned this route group
+// since the modularization pass, but nothing ever MOUNTED it — the registrar
+// was reachable only from its own unit-test harness, so `/api/commercial/*`
+// answered 404 on the live gateway. That is what made a named trainee seat
+// impossible in the shipped build: `store.provisionSeat` could create one, and
+// `POST /api/commercial/session` could mint its account-scoped token, but no
+// client could reach either. Registering here (after the body parsers, before
+// the JSON 404 catch-all) is the whole wiring; every dependency below is the
+// production implementation, never a stub.
+//
+// The webhook's raw-body capture is mounted EARLIER, before the global
+// `express.json()` — see the note at that mount. A parser here would be too
+// late: body-parser flags `req._body`, so the route's own `express.raw()`
+// would skip and the HMAC would be computed over zero bytes.
+registerCommercialRoutes(app, {
+  store: commercialAccounts,
+  billingSink: createBillingEventSink(),
+  verifyAuthHeader: (authHeader) => {
+    const claims = verifyAuthHeader(authHeader);
+    if (!claims) return null;
+    return claims.accountId
+      ? { operatorId: claims.operatorId, accountId: claims.accountId }
+      : { operatorId: claims.operatorId };
+  },
+  signToken: signMissionToken,
+  billingSecret: process.env.BILLING_WEBHOOK_SECRET || '',
+  // The usage report asks how many named seats the ACCOUNT holds. The store
+  // owns that roster, so it answers directly rather than trusting the
+  // entitlement view's snapshot.
+  countAccountSeats: (accountId) => commercialAccounts.countSeats(accountId),
+  // `countAccountRooms` is deliberately omitted: RoomSession has a `createdBy`
+  // OPERATOR and no account dimension, so there is no honest per-account room
+  // count today. Omitting it makes the usage report say "unavailable" rather
+  // than report a wrong zero. Revisit when rooms become organisation-owned.
+} satisfies CommercialRouteDeps);
 
 const PORT = Number(process.env.PORT || 4000);
 // A-06: `isTest` is now defined at the top of the file (W45 hoist, above the
