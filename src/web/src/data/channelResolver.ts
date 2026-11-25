@@ -3,7 +3,11 @@ import {
   CHANNEL_EXTRACTORS,
   getChannel as getBundledChannel,
 } from './channelCatalog';
-import { getRegisteredExtractor, type SpacecraftProfile } from './spacecraftProfile';
+import {
+  getRegisteredExtractor,
+  type ProfileFaultSelection,
+  type SpacecraftProfile,
+} from './spacecraftProfile';
 
 /**
  * The SINGLE channel-resolution point (spec D3, `docs/g1-spacecraft-profile-spec.md`).
@@ -63,4 +67,19 @@ export function isChannelTelemetered(id: string): boolean {
   return activeProfile
     ? activeProfile.isTelemetered(id)
     : Object.prototype.hasOwnProperty.call(CHANNEL_EXTRACTORS, id);
+}
+
+/**
+ * The active profile's fault selection, or null under the bundled catalog.
+ *
+ * G1 v1 PARSES AND EXPOSES this block only (spec D3): the four faults' physics
+ * stays in `sim/physicsEngine.ts`, and no consumer reads this yet. It is a
+ * read-only view for the scenario layer to adopt in a later wave — a profile
+ * selects which faults a spacecraft admits and their default intensities, it
+ * does not define behaviour. Null means "no profile", which is today's full
+ * fault set, not "all faults disabled"; consumers must treat the two the same
+ * way they treat `getActiveProfile() === null`.
+ */
+export function getActiveFaultSelection(): ProfileFaultSelection | null {
+  return activeProfile ? activeProfile.faults : null;
 }
