@@ -103,15 +103,17 @@ already knows how to do.
 | G1 | **No per-spacecraft configuration.** The channel catalog and the scenario library are source files compiled into the bundle; adding a customer's channels or faults is a code change and a rebuild. | Every builder, immediately. A team cannot adopt "their own spacecraft" without editing TypeScript. | `connect-your-telemetry.md` Honest limits; `src/web/src/data/channelCatalog.ts` | **Highest-value work.** A runtime-loaded spacecraft profile: a JSON/YAML file declaring channel defs, fault set, and limits, loaded at boot (or from the commercial account), so a customer configures their bus without a forked build. This is the single change that most converts OrbitDeck from "our demo satellite" to "your satellite". |
 | G2 | **Four supported faults** (`RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`); 13 of 17 `inject.parameters` keys are inert. | A builder whose FMECA is dominated by other failure modes (comms, sensor, power-rail, deployables) finds their lines unmapped. | `team-adoption-roadmap.md` Honest limits; `src/web/src/scenarios/faultRouting.ts:115-148` | A **fault-model contribution path**: a documented, tested way to add a fault model (not just a scenario) — parameters that the engine actually reads, plus a contract test. Start with the two or three fault families the first pilots ask for. |
 | G3 | **No telemetry ingest.** CCSDS support is a synthetic frame generator + inspector, not a parser; the channel catalog reads the simulator's own state only. | A builder with flight software already producing telemetry cannot replay their own data. | `connect-your-telemetry.md`, `ccsds-integration.md` Honest limits | A **replay lane**: import a recorded telemetry log (a documented CSV/CCSDS shape) and drive the console strips from it offline. This turns OrbitDeck into an anomaly-review tool for data a team already has — a second, cheaper use case that needs no twin fidelity. |
-| G4 | **Named-seat durability is instructor/observer-only; trainee seats are anonymous `op-<uuid>`.** | The thing being sold (a durable team rehearsal record) is not yet a capability of the build for trainees. | `docs/pricing.md` §8.1/§8.3; `src/server/src/server.ts:2638-2731` | Extend the organisation-scoped named-seat path to trainee seats (§8.1 already names the mechanism). This is a correctness gap in the commercial layer, not new product. |
+| G4 | **Named-seat durability is instructor/observer-only; trainee seats are anonymous `op-<uuid>`.** | The thing being sold (a durable team rehearsal record) is not yet a capability of the build for trainees. | `docs/pricing.md` §8.1/§8.3; `src/server/src/server.ts:2638-2731` | **CLOSED 2026-11-25 (`bd654b1f`).** Root cause was one layer below this table: the commercial layer already minted account-scoped tokens carrying the seat's provisioned `operatorId`, but `registerCommercialRoutes` was never mounted in `server.ts` — every `/api/commercial/*` route 404'd on the live gateway. The fix mounts the group (+48 lines at `server.ts:3637`, raw-body webhook parser pre-mounted at `:300`); a named trainee seat now signs in via `/api/commercial/session` with a stable `seat-*` identity and its AAR follows it across re-mints. The anonymous trial path is unchanged. |
 | G5 | **In-memory journals and a globally-capped AAR store** (10,000 records / 32 MiB). | A builder's review board needs records to persist; a restart clears journals. | `docs/pricing.md` §8.2; `src/server/src/persistence.ts:144` | A durable store behind the existing `POST /api/aar` + journal API (Postgres/S3), gated by plan. Pricing must still never promise a retention duration (§8.2) until the store ships. |
 | G6 | **JS↔C++ parity red by design** (three fields per step). | Only matters for a builder embedding the C++ twin in a rig (G1's harder cousin). Not a blocker for the rehearsal product. | `digital-twin-library.md`; TWIN-03 | Leave red-by-design; the honest limits text already handles it. Do not "fix" by tolerance edit. |
 
-**Engineering sequencing (recommended):** G4 → G1 → G2 → G3 → G5. G4 is a
-correctness fix on the commercial layer and unblocks the *sale*. G1 is the
-biggest conversion lever (customer's own spacecraft without a fork). G2/G3
-widen the addressable builder. G5 is a procurement requirement that arrives
-with the first paid pilot, not before.
+**Engineering sequencing (recommended):** ~~G4~~ → G1 → G2 → G3 → G5. G4
+(~~a correctness fix on the commercial layer~~) is **done** (`bd654b1f`,
+2026-11-25) — the commercial routes are now mounted, so a named trainee seat
+can sign in. G1 is the biggest conversion lever (customer's own spacecraft
+without a fork) and is now the top open gap. G2/G3 widen the addressable
+builder. G5 is a procurement requirement that arrives with the first paid
+pilot, not before.
 
 ## 5. Packaging and pricing changes
 
@@ -205,8 +207,9 @@ investing in G3/G5.
 
 Ordered, each scoped to a division the fleet already has:
 
-1. **Correctness first (platform division, wave):** close G4 — organisation-
-   scoped named trainee seats. Small, deterministic, unblocks the sale.
+1. ~~**Correctness first (platform division, wave):** close G4~~ — **DONE**
+   2026-11-25, `bd654b1f` (the commercial routes had never been mounted; a
+   named trainee seat now signs in through `/api/commercial/session`).
 2. **Strategy artefact (assets/docs division):** a two-page builder
    one-pager derived from this document + the existing Adopt sections, with
    the §4 gap table as the "what we do not cover" page. No new claims beyond

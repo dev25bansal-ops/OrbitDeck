@@ -113,13 +113,13 @@
       "confidence": "verified"
     },
     {
-      "statement": "The commercial routes are actually mounted in the gateway: registerCommercialRoutes is called with the account store, billing sink, token verifier and signMissionToken, exposing GET /api/commercial/plans (public), GET /api/commercial/entitlements, POST /api/commercial/account, POST /api/commercial/session, GET /api/commercial/usage, GET /api/commercial/audit and POST /api/commercial/billing/webhook.",
-      "evidence": "src/server/src/server.ts:4218-4241",
+      "statement": "The commercial routes are actually mounted in the gateway (since 2026-11-25, commit bd654b1f; before that nothing called the registrar and every /api/commercial/* route 404'd): registerCommercialRoutes is called with the account store, billing sink, token verifier and signMissionToken, exposing GET /api/commercial/plans (public), GET /api/commercial/entitlements, POST /api/commercial/account, POST /api/commercial/session, GET /api/commercial/usage, GET /api/commercial/audit and POST /api/commercial/billing/webhook.",
+      "evidence": "src/server/src/server.ts:3637",
       "confidence": "verified"
     },
     {
-      "statement": "docs/pricing.md section 8.4 is stale and the code now contradicts it. It claims there is no src/server/src/commercial/ directory, zero occurrences of /api/commercial in server.ts, and no importer of src/shared/commercial.ts, verified 2026-10-20. All three are false: the directory contains accounts.ts, billing.ts and entitlements.ts, the routes are registered at server.ts:4218, and routes/commercial.ts imports the shared catalogue. The code wins; a writer citing 8.4 would describe a product that no longer exists.",
-      "evidence": "docs/pricing.md:422-445",
+      "statement": "The earlier revision of docs/pricing.md section 8.4 was wrong in a way this file had also failed to catch: it cited 'server.ts:4287' for the commercial-route registration, a line that never existed (the file was 3,851 lines and nothing called registerCommercialRoutes). The routes were genuinely absent from the live gateway until commit bd654b1f (2026-11-25) mounted them at server.ts:3637 with the billing webhook's raw-body parser pre-mounted at :300. docs/pricing.md 8.4 and 8.4-enforcement now cite the real lines. This entry replaces a prior 'verified' claim at :4218-4241 that pointed at a line that never existed.",
+      "evidence": "docs/pricing.md:331-348",
       "confidence": "verified"
     },
     {
