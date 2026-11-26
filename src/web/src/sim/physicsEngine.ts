@@ -614,6 +614,7 @@ export class SatelliteDigitalTwin {
       case 'PROPULSION_OVERPRESSURE': return 20; // warning tier only; no critical branch
       case 'COMMS_LINK_LOSS': return 30; // transponder dead -> carrier-lock critical tier
       case 'POWER_RAIL_FAILURE': return 35; // bus undervoltage emergency tier
+      case 'SENSOR_RAIL_DROPOUT': return 30; // sensor rail dead -> thermistor reads OPEN/rail-low
       default: return 0;
     }
   }
@@ -645,6 +646,7 @@ export class SatelliteDigitalTwin {
       case 'STAR_TRACKER_LOCK_LOSS': return 'st_recovery';
       case 'COMMS_LINK_LOSS': return 'comms_recovery';
       case 'POWER_RAIL_FAILURE': return 'bus_recovery';
+      case 'SENSOR_RAIL_DROPOUT': return 'sensor_recovery';
       default: return null;
     }
   }
@@ -794,6 +796,25 @@ export class SatelliteDigitalTwin {
         this.state.battery.busVoltageV = SatelliteDigitalTwin.approach(this.state.battery.busVoltageV, 28.12, dtSeconds, RECOVERY_TAIL_TAU_SEC);
         if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
           this.state.battery.busVoltageV = 28.12;
+          return true;
+        }
+        return false;
+      });
+    }
+
+    if (faultType === 'SENSOR_RAIL_DROPOUT') {
+      // G2: the arm is the only writer of cell-1 temperature while active (the
+      // thermal-relaxation block below does not touch battery cells), so a clear
+      // must restore the thermistor reading or it would freeze at the faulted
+      // floor forever — the WEB-B2 defect class the other tails exist to prevent.
+      const cell1 = this.state.battery.cells.find(c => c.id === 1);
+      if (!cell1) return;
+      let elapsed = 0;
+      this.recoveryTails.set('sensor_recovery', (dtSeconds) => {
+        elapsed += dtSeconds;
+        cell1.temperatureC = SatelliteDigitalTwin.approach(cell1.temperatureC, 21.4, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          cell1.temperatureC = 21.4;
           return true;
         }
         return false;
@@ -967,6 +988,14 @@ export class SatelliteDigitalTwin {
         // the recovery tail; the command itself just clears the fault.
         this.clearFault('POWER_RAIL_FAILURE');
         return { success: true, message: 'CMD ACK: Failed 28V rail segment reconnected. Bus regulation restoring.' };
+      }
+
+      case 'EPS_CYCLE_SENSOR_RAIL': {
+        // G2: recovery for SENSOR_RAIL_DROPOUT. Re-energising the sensor rail
+        // clears the fault; the thermistor reading returns to nominal via the
+        // recovery tail rather than snapping, so the operator sees it recover.
+        this.clearFault('SENSOR_RAIL_DROPOUT');
+        return { success: true, message: 'CMD ACK: Sensor supply rail power-cycled. Sensor readings restoring.' };
       }
 
       case 'SET_ATTITUDE_MODE': {
@@ -1430,6 +1459,48 @@ export class SatelliteDigitalTwin {
       if (this.state.battery.busVoltageV < 24) {
         healthPenalty += 35;
         this.triggerAlarmIfNotExists('eps_bus_undervoltage', 'eps', 'Power Distribution Unit', 'critical', '28V Bus Undervoltage - Rail Segment Failed', 'Uplink EPS_RESTORE_BUS_SEGMENT to reconnect the failed rail.');
+      }
+    }
+
+    // FAULT 7 (G2): Sensor Rail Dropout — a SENSOR's own supply rail collapses.
+    // The faulted sensor is the BATTERY CELL-1 THERMOMETER: it loses its
+    // excitation rail and its reading falls to an open-circuit floor, while the
+    // main 28 V bus, the arrays, the pack and every other channel stay healthy.
+    // That distinction is the whole point of this fault versus POWER_RAIL_FAILURE:
+    // there the BUS channel moves, here ONE sensor channel dies.
+    //
+    // The witness is eps-batt-t (BATT CELL-1 TEMP), which extracts
+    // battery.cells[id=1].temperatureC — on-board state computed everywhere in
+    // update() with NO RF/pass term in its path, so the healthy-vs-faulted delta
+    // is identical inside and outside a ground pass (wave-11's SNR arm failed
+    // exactly here: SNR is 0 both states outside a pass). Deterministic on
+    // missionTime; no RNG.
+    //
+    // The default ramp (1.2 °C/s) is sized so the reading reaches its -5 °C
+    // redline in ~22 s of MAINTAINED dropout, which is what makes the alarm
+    // reachable inside the shared 25 s registry drive. A real thermistor loses
+    // excitation in well under a second; 1.2 °C/s is the decay of the reading a
+    // failed sensor reports as its filter settles, not a physical cooling rate,
+    // and the parameter lets a pack slow it for a longer detect drill.
+    if (this.activeFaults.has('SENSOR_RAIL_DROPOUT')) {
+      const fault = this.activeFaults.get('SENSOR_RAIL_DROPOUT')!;
+      const elapsedSec = this.state.missionTimeSeconds - (fault.startMissionTime ?? 0);
+      const dropRate = typeof fault.params.sensor_temp_drop_c_per_sec === 'number' ? fault.params.sensor_temp_drop_c_per_sec : 1.2;
+      const floorC = typeof fault.params.sensor_temp_floor_c === 'number' ? fault.params.sensor_temp_floor_c : -18.0;
+      const cell1 = this.state.battery.cells.find(c => c.id === 1);
+      if (cell1) {
+        const nominalC = 21.4;
+        cell1.temperatureC = Math.max(floorC, parseFloat((nominalC - elapsedSec * dropRate * fault.intensity).toFixed(2)));
+
+        // -5 °C is the eps-batt-t channel's OWN published redlineLow
+        // (data/channelCatalog.ts:45), the same rule the operator's strip
+        // already enforces — not an invented tier. The cells themselves are
+        // fine; this is the instrument reporting a dead rail, so the alarm text
+        // names the RAIL, not a thermal event on the battery.
+        if (cell1.temperatureC < -5) {
+          healthPenalty += 30;
+          this.triggerAlarmIfNotExists('eps_sensor_rail_dropout', 'eps', 'Battery Cell #1 Thermistor', 'critical', 'Cell-1 Thermistor Rail Dead - Reading At Open-Circuit Floor', 'Uplink EPS_CYCLE_SENSOR_RAIL to re-energise the sensor rail.');
+        }
       }
     }
     // — a 78 °C RW-2 bearing fault left the FLIR "reaction-wheel bay" node

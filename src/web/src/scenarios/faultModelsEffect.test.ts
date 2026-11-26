@@ -46,6 +46,11 @@ const MISSION_START_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
  * i.e. ~23.3 s — so 25 s of ticks. The battery arm needs > 35 °C, reached at
  * ~16.5 s. A shorter drive left both faults real but not yet alarming, which is
  * a property of the arm's ramp, not a defect in the registry.
+ *
+ * G2 SENSOR_RAIL_DROPOUT fits inside this window: at its default 1.2 °C/s ramp
+ * the reading falls from 21.4 °C past its -5 °C redline in ~22 s, so the shared
+ * drive covers its alarm too. Its own suite (sensorRailDropout.test.ts) adds the
+ * property this one cannot — that the effect is identical OUTSIDE a ground pass.
  */
 const FAULT_TICKS = 250; // 25 s at dt = 0.1
 const RECOVERY_TICKS = 22; // 22 s at dt = 1 — past the 10 s recovery-tail duration
@@ -71,6 +76,7 @@ const EFFECT_EPSILON: Readonly<Record<string, number>> = {
   PROPULSION_OVERPRESSURE: 0.01, // flt-health, %
   COMMS_LINK_LOSS: 0.5, // comms-tx, dBm (PA ramps 30 dBm toward the floor)
   POWER_RAIL_FAILURE: 0.5, // eps-bus-v, V (bus ramps 28.12 V toward the floor)
+  SENSOR_RAIL_DROPOUT: 0.5, // eps-batt-t, °C (thermistor falls 21.4 °C toward the floor)
 };
 
 /** Channels whose value is a discrete flag, where `>= epsilon` is the honest bound. */

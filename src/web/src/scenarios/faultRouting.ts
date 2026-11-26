@@ -73,24 +73,22 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * turns into a per-pack load-time rejection.
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
- * re-measured 2026-11-25 (wave-2 re-pin after the ee81463a handoff commit moved
- * line numbers; the four reads and the injectFault signature were each verified
- * still present before the citations were updated — the citation test
- * `faultRouting.test.ts > cites the current physicsEngine read line` is what
- * proves these numbers are current). The twin DOES take a params argument: :555
+ * re-measured 2026-11-26 (wave 13, after the G2 SENSOR_RAIL_DROPOUT arm landed).
+ * The twin DOES take a params argument: physicsEngine.ts:555
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
  * and :562 stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
- * 8 of the 21 keys below are read today, each at the line cited (re-measured
- * 2026-11-26 after the G2 COMMS_LINK_LOSS and POWER_RAIL_FAILURE arms landed):
- *   friction_rate_per_sec          -> physicsEngine.ts:1236
- *   tracked_stars_drop_to          -> physicsEngine.ts:1334
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1354
- *   terminal_pressure_bar          -> physicsEngine.ts:1355
- *   drop_rate_db_per_sec           -> physicsEngine.ts:1382
- *   link_down_to_db                -> physicsEngine.ts:1383
- *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1421
- *   bus_voltage_floor_v            -> physicsEngine.ts:1422
+ * 10 of the 23 keys below are read today, each at the line cited:
+ *   friction_rate_per_sec          -> physicsEngine.ts:1265
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1363
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1383
+ *   terminal_pressure_bar          -> physicsEngine.ts:1384
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1411
+ *   link_down_to_db                -> physicsEngine.ts:1412
+ *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1450
+ *   bus_voltage_floor_v            -> physicsEngine.ts:1451
+ *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1488
+ *   sensor_temp_floor_c            -> physicsEngine.ts:1489
  * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
  * twin, and no arm reads them, so a pack that configures one looks configured and is
  * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
@@ -104,10 +102,12 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * with the twin by coincidence of value, not by being read. This is NEW-FRICT-1 from
  * this side (the authored 0.085 terminal friction is inert); it is not a licence to
  * delete the key. Making the twin consume the other 13 is owned by another folder,
- * and shrinking this table to the 4 live keys is NOT a doc fix - it also gates the
+ * and shrinking this table to the then-4 live keys is NOT a doc fix - it also gates the
  * server-side validator and every shipped pack, so a reduction is a product decision.
+ * (The "4" is the count when this argument was written, kept as-is deliberately: it is
+ * the size of the reduction that was proposed, not a claim about today's 10 live keys.)
  * Behaviour is pinned by tests/unit/faultRouting.test.ts; this partition and these
- * four citations are pinned by src/scenarios/faultRouting.test.ts.
+ * ten citations are pinned by src/scenarios/faultRouting.test.ts.
  *
  * The cited lines above MOVED on 2026-10-05: physicsEngine.ts gained the RW-2 FOD
  * debounce re-arm (DEFECT-1), which added ~20 lines above the RW-2 arm. The
@@ -155,6 +155,13 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
   POWER_RAIL_FAILURE: [
     'rail_drop_rate_v_per_sec',
     'bus_voltage_floor_v',
+  ],
+  // G2: both keys read by the engine arm (physicsEngine.ts FAULT 7). The fault
+  // is a SENSOR supply-rail collapse, not a main-bus fault: only the sensor's
+  // own reading moves, the bus and pack stay regulated.
+  SENSOR_RAIL_DROPOUT: [
+    'sensor_temp_drop_c_per_sec',
+    'sensor_temp_floor_c',
   ],
 };
 

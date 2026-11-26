@@ -21,8 +21,8 @@ import type { SupportedFaultType } from '@shared/faultNames';
  *   `Record<SupportedFaultType, FaultModel>`, so widening `SUPPORTED_FAULT_TYPES`
  *   without registering the new fault is a COMPILE error, not a review miss.
  * - `consumedParameters` — the keys the ENGINE ARM reads, not the allow-list in
- *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 19 keys of which 6 are
- *   live as of G2's COMMS_LINK_LOSS). `defaultValue` is the literal fallback
+ *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 23 keys of which 10 are
+ *   live as of G2's SENSOR_RAIL_DROPOUT). `defaultValue` is the literal fallback
  *   baked into the arm, so the
  *   registry states the same number the engine falls back to; `unit` labels the
  *   physical quantity for the contributor docs.
@@ -72,10 +72,10 @@ export interface FaultModel {
 }
 
 /**
- * The four shipped fault models. Every consumed key below is a real
- * `fault.params.<key>` access in `physicsEngine.ts`, and the same four
+ * The seven shipped fault models. Every consumed key below is a real
+ * `fault.params.<key>` access in `physicsEngine.ts`, and the same ten
  * citations are measured there and pinned by
- * `src/scenarios/faultRouting.test.ts` ("is exactly four live keys, pinned by
+ * `src/scenarios/faultRouting.test.ts` ("is exactly ten live keys, pinned by
  * name" + "cites the current physicsEngine read line for every active key").
  * If an arm moves, that suite goes red first; this registry is then re-measured
  * in the same pass rather than trusted.
@@ -172,5 +172,30 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
     // wave-11 pass-independence lesson). The alarm fires at the channel's own
     // published redline (24 V), not an invented tier.
     observableChannelId: 'eps-bus-v',
+  },
+
+  SENSOR_RAIL_DROPOUT: {
+    type: 'SENSOR_RAIL_DROPOUT',
+    consumedParameters: [
+      // physicsEngine.ts FAULT 7 — dropRate = fault.params.sensor_temp_drop_c_per_sec ?? 1.2
+      { key: 'sensor_temp_drop_c_per_sec', unit: '°C/s', defaultValue: 1.2 },
+      // physicsEngine.ts FAULT 7 — floorC = fault.params.sensor_temp_floor_c ?? -18.0
+      { key: 'sensor_temp_floor_c', unit: '°C', defaultValue: -18.0 },
+    ],
+    alarms: ['eps_sensor_rail_dropout'],
+    recoveryCommands: ['EPS_CYCLE_SENSOR_RAIL'],
+    // The faulted sensor is the BATTERY CELL-1 THERMOMETER, which sits on its own
+    // sensor supply rail; the main 28 V bus, the arrays and the pack all stay
+    // healthy, so this is a SENSOR failure, not a POWER_RAIL_FAILURE — only one
+    // channel moves, not eps-bus-v.
+    //
+    // PASS-INDEPENDENCE, structurally: eps-batt-t extracts
+    // `battery.cells[id=1].temperatureC` (channelCatalog.ts:153) — on-board state
+    // computed every tick in update() with no RF/pass term anywhere in its path.
+    // A ground pass changes the link model (ttc-*, comms-tx), never a battery
+    // thermistor, so the delta is identical inside and outside a pass. That is
+    // the property wave 11's SNR first attempt lacked: SNR is 0 both healthy and
+    // faulted outside a pass, so it could not distinguish a dead box there.
+    observableChannelId: 'eps-batt-t',
   },
 };

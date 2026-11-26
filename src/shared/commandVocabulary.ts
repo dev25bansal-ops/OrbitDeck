@@ -69,6 +69,11 @@ export const FLIGHT_COMMANDS = [
   // TRAINEE_ALLOWED_COMMANDS) by the EPS_ENABLE_EMERGENCY_SHEDDING precedent:
   // restoring a failed bus segment is a significant EPS action.
   'EPS_RESTORE_BUS_SEGMENT',
+  // G2 third contributed fault's recovery command. Instructor-only (absent from
+  // TRAINEE_ALLOWED_COMMANDS) — same EPS precedent as EPS_RESTORE_BUS_SEGMENT:
+  // re-energising a sensor rail is a significant electrical action. Named for
+  // the SENSOR rail, not the bus, so the procedure distinguishes the two faults.
+  'EPS_CYCLE_SENSOR_RAIL',
 ] as const;
 
 export type FlightCommand = (typeof FLIGHT_COMMANDS)[number];
@@ -121,6 +126,7 @@ export const VOICE_COMMAND_PHRASES: Record<FlightCommand, readonly string[]> = {
   ADCS_SWITCH_SECONDARY_STAR_TRACKER: ['switch to secondary star tracker', 'switch star tracker two', 'designate secondary star tracker', 'A D C S switch secondary star tracker'],
   COMMS_REACQUIRE_SIGNAL: ['reacquire signal', 're acquire signal', 'reacquire carrier', 'comms reacquire signal'],
   EPS_RESTORE_BUS_SEGMENT: ['restore bus segment', 'restore the bus', 'E P S restore bus segment'],
+  EPS_CYCLE_SENSOR_RAIL: ['cycle sensor rail', 'cycle the sensor rail', 'E P S cycle sensor rail'],
   // S7 (W56): the voice phrase for the command promoted above. Without this the
   // push-to-talk grammar would have had NO way to reach a command the room picker
   // and console now offer — the exact half-wired state this promotion exists to

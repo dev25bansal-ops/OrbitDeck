@@ -30,6 +30,7 @@ export const SUPPORTED_FAULT_TYPES = [
   'PROPULSION_OVERPRESSURE',
   'COMMS_LINK_LOSS',
   'POWER_RAIL_FAILURE',
+  'SENSOR_RAIL_DROPOUT',
 ] as const;
 
 export type SupportedFaultType = (typeof SUPPORTED_FAULT_TYPES)[number];
@@ -90,6 +91,14 @@ const FAULT_TYPE_ALIASES: Record<string, SupportedFaultType> = {
   POWER_RAIL_FAILURE: 'POWER_RAIL_FAILURE',
   RAIL_FAILURE: 'POWER_RAIL_FAILURE',
   BUS_UNDERVOLTAGE: 'POWER_RAIL_FAILURE',
+  // G2 third contributed fault: a SENSOR's supply rail, not the main bus — the
+  // sensor goes dark while the rest of the bus stays healthy. Kept distinct from
+  // POWER_RAIL_FAILURE above precisely because the two read differently to the
+  // operator (one bus channel moves vs one sensor channel dies). Aliases are the
+  // names a customer FMECA row actually uses for this mode.
+  SENSOR_RAIL_DROPOUT: 'SENSOR_RAIL_DROPOUT',
+  SENSOR_POWER_LOSS: 'SENSOR_RAIL_DROPOUT',
+  THERMISTOR_RAIL_LOSS: 'SENSOR_RAIL_DROPOUT',
 };
 
 export function normalizeFaultType(raw: unknown): SupportedFaultType | null {

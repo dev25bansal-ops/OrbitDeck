@@ -53,6 +53,7 @@ describe('K2-04: the declared table covers exactly the supported fault vocabular
       'POWER_RAIL_FAILURE',
       'PROPULSION_OVERPRESSURE',
       'RW2_BEARING_DEGRADATION',
+      'SENSOR_RAIL_DROPOUT',
       'STAR_TRACKER_LOCK_LOSS',
     ]);
   });

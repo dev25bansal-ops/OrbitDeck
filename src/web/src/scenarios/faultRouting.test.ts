@@ -82,10 +82,10 @@ const readKeys = (): string[] =>
 
 describe('NEW-FROUTE-1: the measured partition, stated in code', () => {
   it('walks every whitelisted key (guards a silently empty table)', () => {
-    expect(allKeys).toHaveLength(21);
+    expect(allKeys).toHaveLength(23);
   });
 
-  it('is exactly eight live keys, pinned by name', () => {
+  it('is exactly ten live keys, pinned by name', () => {
     expect(readKeys().sort()).toEqual([
       'bus_voltage_floor_v',
       'drop_rate_db_per_sec',
@@ -93,6 +93,8 @@ describe('NEW-FROUTE-1: the measured partition, stated in code', () => {
       'link_down_to_db',
       'pressure_ramp_rate_bar_per_sec',
       'rail_drop_rate_v_per_sec',
+      'sensor_temp_drop_c_per_sec',
+      'sensor_temp_floor_c',
       'terminal_pressure_bar',
       'tracked_stars_drop_to',
     ]);

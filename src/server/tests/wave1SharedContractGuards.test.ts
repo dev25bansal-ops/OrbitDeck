@@ -195,7 +195,8 @@ describe('shared vocabulary algebra (was type-enforced but never asserted)', () 
     // COMMS_LINK_LOSS recovery command). The union assertion above is the real
     // contract; this count is the accidental-change tripwire.
     // G2: 13 -> 14 as EPS_RESTORE_BUS_SEGMENT joined FLIGHT_COMMANDS.
-    expect(ACCEPTED_SCENARIO_COMMANDS).toHaveLength(14);
+    // G2: 14 -> 15 as EPS_CYCLE_SENSOR_RAIL joined FLIGHT_COMMANDS.
+    expect(ACCEPTED_SCENARIO_COMMANDS).toHaveLength(15);
   });
 
   it('FLIGHT_COMMANDS and ENGINE_ONLY_COMMANDS are disjoint', () => {

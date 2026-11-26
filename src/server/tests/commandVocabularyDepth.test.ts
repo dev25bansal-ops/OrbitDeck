@@ -28,7 +28,10 @@ describe('D23: FLIGHT_COMMANDS', () => {
     // G2 second contributed fault: was 10. EPS_RESTORE_BUS_SEGMENT is the
     // recovery command for POWER_RAIL_FAILURE (instructor-only). Count pin kept;
     // only the deliberate addition moved it.
-    expect(FLIGHT_COMMANDS.length).toBe(11);
+    // G2 third contributed fault: was 11. EPS_CYCLE_SENSOR_RAIL is the recovery
+    // command for SENSOR_RAIL_DROPOUT (instructor-only). Count pin kept; only
+    // the deliberate addition moved it.
+    expect(FLIGHT_COMMANDS.length).toBe(12);
   });
 
   it('includes the S7-promoted emergency load shedding command', () => {

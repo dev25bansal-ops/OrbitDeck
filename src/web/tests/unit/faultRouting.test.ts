@@ -22,6 +22,7 @@ describe('SUPPORTED_FAULT_TYPES matches the twin (C2/FEAT-2)', () => {
       'PROPULSION_OVERPRESSURE',
       'COMMS_LINK_LOSS',
       'POWER_RAIL_FAILURE',
+      'SENSOR_RAIL_DROPOUT',
     ]);
   });
 });

@@ -124,6 +124,15 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<string, readonly string
     'terminal_pressure_bar',
     'burst_threshold_bar',
   ],
+  // K2-04 mirror drift: the three contributed faults were missing here long
+  // after they shipped in faultRouting.ts, and because a fault absent from this
+  // table gets an EMPTY allow-list (`?? []` below), a pack using one would have
+  // had every parameter rejected — failing CI's archival gate on exactly the
+  // packs the product accepts. Latent until someone archives such a drill;
+  // no shipped pack uses these faults yet.
+  COMMS_LINK_LOSS: ['drop_rate_db_per_sec', 'link_down_to_db'],
+  POWER_RAIL_FAILURE: ['rail_drop_rate_v_per_sec', 'bus_voltage_floor_v'],
+  SENSOR_RAIL_DROPOUT: ['sensor_temp_drop_c_per_sec', 'sensor_temp_floor_c'],
 };
 
 /** `intensity` is an inject-block field, not a per-fault arm parameter. */
