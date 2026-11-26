@@ -119,6 +119,17 @@
     "result": "325 files passed, 5,566 tests passed / 1 skipped / 0 failed, 446s, no worker crashes",
     "note": "Proves the low-RAM procedure end to end. The serial run sees MORE files than the parallel one (325 vs 319) because parallel fork crashes silently DROPPED files from the run — a crashed run under-reports coverage as well as results. Serial is the authoritative verification on this box."
   },
+  "health_regenerated": {
+    "committed_as": "2446afe7",
+    "verified_at": "2026-11-26T05:02:00+05:30",
+    "web": "325 files / 5,567 tests / 5,566 passed / 0 failed (serial authoritative)",
+    "server": "79 files / 865 tests / 865 passed / 0 failed",
+    "harness_traps": [
+      "web test:json runs vitest in PARALLEL; at 3.7 GB RAM its forks crash and the run under-reports (322/5,340 vs the true 325/5,567). Serial is authoritative here.",
+      "server run once hit OS-level 'fork: Resource temporarily unavailable' mid-run: 4 tests unexecuted while reporting 0 failed. Re-run after settling closed it exactly (865/865).",
+      "A crashed parallel run silently DROPS files AND tests from the report — a green crashed run is weaker than it looks."
+    ]
+  },
   "next_missions": [
     "G2 future faults: POWER_RAIL_FAILURE then SENSOR_RAIL_DROPOUT (same template as COMMS_LINK_LOSS)",
     "docs-truth: health.json stale (2026-11-04) — regenerate or annotate",
