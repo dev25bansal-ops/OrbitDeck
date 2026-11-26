@@ -9,7 +9,7 @@ Sections contributing: 30.
 
 ## After-action review for a real anomaly your team had
 
-**Most real anomalies will not map onto six faults.** This is the central limitation of reconstructing real events, and no amount of scenario-authoring skill avoids it. Marking an anomaly out of scope is the honest outcome, and it is a legitimate finding to report upward: "our two worst events from last year cannot be rehearsed in this platform".
+**Most real anomalies will not map onto seven faults.** This is the central limitation of reconstructing real events, and no amount of scenario-authoring skill avoids it. Marking an anomaly out of scope is the honest outcome, and it is a legitimate finding to report upward: "our two worst events from last year cannot be rehearsed in this platform".
 
 **The model is not your spacecraft, so the physics diverges.** Even a well-mapped fault runs against the modelled bus, not yours. Thresholds and timings that matched the real event in scenario design may diverge in execution.
 
@@ -48,7 +48,7 @@ Sections contributing: 30.
 Read these before you quote OrbitDeck to anyone.
 
 - **It never replaces flatsat or MCS testing.** All 32 channel extractors read the simulator's own `SatelliteState`; no external telemetry ingest exists. CCSDS support is a synthetic frame generator and inspector — 28-octet TM space packets with CRC-16-CCITT — not a parser: no transfer frames, no ingest, no telecommand encoding (src/web/src/components/ccsds/ccsdsFrameRules.ts).
-- **The fault vocabulary is six.** A gyro bias, payload latch-up or deployment switch cannot be injected without editing the physics engine. Eight of the 21 fault parameters are live; the rest are accepted and inert. Plan FMECA coverage around that.
+- **The fault vocabulary is seven.** A gyro bias, payload latch-up or deployment switch cannot be injected without editing the physics engine. Ten of the 23 fault parameters are live; the rest are accepted and inert. Plan FMECA coverage around that.
 - **No per-spacecraft channel set ships in the box — you declare one as a profile.** The bundled default is one registry, and your spacecraft's missing fields read NO DATA. Since G1 you write a spacecraft profile (YAML under `public/profiles/`, selected with `?profile=<name>`) that re-labels, re-ranges and re-limits the 32 shipped signals and adds unlimited dark channels without a rebuild; a genuinely new telemetered signal is still a vendor build. `public/profiles/example-cubesat.yaml` is a worked example (docs/g1-spacecraft-profile-spec.md).
 - **Numbers are not flight dynamics.** The JS engine is the primary runtime; the C++ twin in src/models/twin is reference-only, and JS-to-C++ parity is not established — gate G6 is red by design, differing in three fields per step (rw_current[1], rw_speed[1], battery_soc_pct) even though fault physics is bit-identical.
 - **Records are not durable by default.** Trial seats are anonymous and history vanishes on reload. The journal archive is a bounded in-memory store (64 rooms) cleared by a gateway restart. AAR rows persist on the `orbitdeck-data` volume, but the store is globally capped at 10,000 records / 32 MB.
@@ -84,7 +84,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **Nothing in this guide is a commitment from the maintainers.** It describes the platform as it is at the version you are reading, and the repository moves.
 
-**The six-fault limit is the single most common thing teams want changed**, and it is a shared-package change with test implications in both web and server. Expect it to take longer than a first contribution suggests. G2's `COMMS_LINK_LOSS` is the worked precedent: one engine arm, one recovery command, one registry entry, both sides of the vocabulary.
+**The seven-fault limit is the single most common thing teams want changed**, and it is a shared-package change with test implications in both web and server. Expect it to take longer than a first contribution suggests. G2's `COMMS_LINK_LOSS` is the worked precedent: one engine arm, one recovery command, one registry entry, both sides of the vocabulary.
 
 **The gates are strict on purpose and some of them will reject a change that looks correct.** The loader's allow-list, the digest gate on the vault snapshot, and the adoption registry/content parity check all exist because the failure mode they prevent — a silently wrong artifact — is worse than the error they produce.
 
@@ -102,7 +102,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 ## Six ready lab exercises from the bundled scenario library
 
-**Only six faults exist, and some labs reuse a scenario deliberately.** Labs 1 and 5 use the same scenario file with a different pre-injection; that is honest reuse, not padding. If you need seven *distinct* faults you will be authoring.
+**Only seven faults exist, and some labs reuse a scenario deliberately.** Labs 1 and 5 use the same scenario file with a different pre-injection; that is honest reuse, not padding. If you need eight *distinct* faults you will be authoring.
 
 **The "correct answer" is the scenario's checklist, not ground truth about your spacecraft.** The library scenarios encode a defensible procedure against the modelled bus. A student who does something else and can justify it is not necessarily wrong — a lecturer should grade the reasoning the AAR exposes, not just the score.
 
@@ -112,7 +112,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 ## Fitting OrbitDeck into a space systems engineering curriculum
 
-**The platform models six faults, not a curriculum's worth.** The supported vocabulary is exactly `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, `COMMS_LINK_LOSS` and `POWER_RAIL_FAILURE`, plus a set of accepted aliases documented in `src/shared/faultNames.ts`. A module that needs a different failure mode — a gyro drift, a software watchdog reset — has to either extend the engine or teach that topic another way.
+**The platform models seven faults, not a curriculum's worth.** The supported vocabulary is exactly `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, `COMMS_LINK_LOSS`, `POWER_RAIL_FAILURE` and `SENSOR_RAIL_DROPOUT`, plus a set of accepted aliases documented in `src/shared/faultNames.ts`. A module that needs a different failure mode — a gyro drift, a software watchdog reset — has to either extend the engine or teach that topic another way.
 
 **The scenario library is small, and the twelve-week plan reuses it deliberately.** Weeks 3, 5 and 7 reuse `ADCS-RW-001` with different constraints rather than pretending ten drills are twelve. A lecturer who wants twelve distinct faults will be authoring.
 
@@ -176,9 +176,9 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **There is no `procedure` key.** The only step container is `steps`; the authoring modal rejects the legacy `fdir_checklist` shape with "Legacy DSL — migrate to steps" (`src/web/src/components/scenarios/ScenarioAuthoringModal.tsx:141-143`).
 
-**Thirteen of the nineteen allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts:119-152` lists 19 keys, but only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec` and `link_down_to_db` are read by the physics engine (`src/web/src/sim/physicsEngine.ts:1211`, `:1309`, `:1329-1330`, `:1357-1358`); the battery fault reads none. `inject.target_component` is schema-declared and never read.
+**Thirteen of the twenty-three allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts`:121-163 lists 23 keys, but only ten are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v`, `sensor_temp_drop_c_per_sec` and `sensor_temp_floor_c`; the battery fault reads none. `inject.target_component` is schema-declared and never read.
 
-**Only six faults exist**, so much of an FMECA will not map directly; see [fault taxonomy mapping](fault-taxonomy-mapping).
+**Only seven faults exist**, so much of an FMECA will not map directly; see [fault taxonomy mapping](fault-taxonomy-mapping).
 
 **A custom `scenario_id` cannot be selected in a multiplayer room** until it is added to `LIBRARY_SCENARIO_FAULTS` in source (`src/server/src/server.ts:1293`, map at `src/shared/faultNames.ts:50-61`). The room's `scenarioId` is optional, so run without one and choose the pack on the console.
 
@@ -192,7 +192,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **CSV exports are session telemetry, not flight data.** They are useful for analysis and for a research appendix; they are not a substitute for your own MCS archive and should not be treated as one.
 
-**A rehearsed procedure is not a flight procedure.** The model is not your spacecraft, the six-fault vocabulary is not your FMEA, and a procedure that works against the model may not work on the vehicle. Change control exists for exactly this reason.
+**A rehearsed procedure is not a flight procedure.** The model is not your spacecraft, the seven-fault vocabulary is not your FMEA, and a procedure that works against the model may not work on the vehicle. Change control exists for exactly this reason.
 
 **The counterfactual is a model answer, not a prediction.** Using a branch result to justify a real operational change would be overreach; the right use is to inform a discussion.
 
@@ -216,7 +216,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **Ten scenarios is not a full LEOP.** A real early-orbit campaign has many more decision points than ten. The shipped campaign is a representative sequence, not a complete one.
 
-**The six-fault vocabulary constrains campaign design.** You cannot place a fault the engine does not model. A campaign that wants a gyro problem or a software reset in phase two is out of luck until the engine grows; a comms fade, however, is now representable as `COMMS_LINK_LOSS` (recovered by `COMMS_REACQUIRE_SIGNAL`, observable on the TX POWER strip).
+**The seven-fault vocabulary constrains campaign design.** You cannot place a fault the engine does not model. A campaign that wants a gyro problem or a software reset in phase two is out of luck until the engine grows; a comms fade, however, is now representable as `COMMS_LINK_LOSS` (recovered by `COMMS_REACQUIRE_SIGNAL`, observable on the TX POWER strip).
 
 **The baselines are recorded, not live.** Comparing against them is meaningful only if the scenario files are unchanged. Editing a campaign scenario invalidates the comparison.
 
@@ -319,7 +319,7 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 ## A 90-day adoption plan for a mission team
 
 - **Not flight control.** Rehearsal only; not a command authority, and it does not fly anyone's spacecraft ([what-orbitdeck-is-not](what-orbitdeck-is-not.md)).
-- **Six faults, narrowly tunable.** Of the 21 allow-listed `inject.parameters` keys, eight are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, the comms arm's `drop_rate_db_per_sec` and `link_down_to_db`, and the power-rail arm's `rail_drop_rate_v_per_sec` and `bus_voltage_floor_v`; the other 13 are inert, and `inject.target_component` is never read (`src/web/src/scenarios/faultRouting.ts`:121-152).
+- **Seven faults, narrowly tunable.** Of the 23 allow-listed `inject.parameters` keys, ten are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, the comms arm's `drop_rate_db_per_sec` and `link_down_to_db`, and the power-rail arm's `rail_drop_rate_v_per_sec` and `bus_voltage_floor_v`; the other 13 are inert, and `inject.target_component` is never read (`src/web/src/scenarios/faultRouting.ts`:121-152).
 - **No ingest.** CCSDS support is a synthetic frame generator and inspector, not a parser or telecommand encoder.
 - **Journals are in-memory.** Hash-chained and membership-gated, but the archive is bounded and a gateway restart clears it (`README.md`:50-59).
 - **Determinism is split.** The JS engine is primary; the C++ twin is reference-only, and JS↔C++ parity is not established — gate G6 is red by design, differing in exactly three fields per step (`README.md`:103-114).
@@ -335,7 +335,7 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 
 - **AAR records do not leave the browser by themselves.** The shipped web client contains no production `POST /api/aar` call — only a comment reference (`src/web/src/scenarios/campaignOrchestrator.ts:247`); the route and JSONL store exist server-side (`src/server/src/persistence.ts`). Certificates are client-rendered PDFs that state they are not an external accreditation (`src/web/src/components/aar/QualificationCertificateModal.tsx:336-344`), and the senior baseline is a self-reported planning estimate (`basis: planning_estimate`), not a measured standard. See [assessment and grading](assessment-grading).
 
-- **Only 8 of the 21 allow-listed inject parameters are read by the physics engine** — `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v` (`src/web/src/scenarios/faultRouting.ts`:121-152). The other 13 are accepted and inert, and `inject.target_component` is never read. A parameter sweep over, say, `internal_short_resistance_ohm` measures nothing.
+- **Only 8 of the 23 allow-listed inject parameters are read by the physics engine** — `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v` (`src/web/src/scenarios/faultRouting.ts`:121-152). The other 13 are accepted and inert, and `inject.target_component` is never read. A parameter sweep over, say, `internal_short_resistance_ohm` measures nothing.
 
 - **The physics model is self-consistent, not flight-validated.** Gates G1–G7 check nominal behaviour, a hand-derived friction-ramp pin, ground track, self-determinism, facade contracts and two model pins (`src/models/twin/README.md:70-93`). None compares the model against measured flight telemetry, and the shipped ML detectors were trained on NASA Telemanom and ESA OPS-SAT corpora with hardcoded paths, not your data (`src/models/ml/train_on_real_data.py:75-91`; see [ML on your telemetry](ml-on-your-telemetry)).
 
@@ -359,7 +359,7 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 
 **OrbitDeck is a rehearsal and training platform, not a mission control system.** It does not connect to your spacecraft, it does not command anything, and no telemetry you see comes from orbit unless you explicitly load a recorded dataset. Every number in the console is produced by a model.
 
-**The model is a generic small-satellite bus, not yours.** It models reaction wheels, a battery, solar arrays, a star tracker, thermal nodes and a propulsion tank with the dynamics in `src/web/src/sim/physicsEngine.ts`. If your spacecraft has a failure mode the engine does not model, you cannot rehearse it here until the engine is extended — see [fault taxonomy mapping](fault-taxonomy-mapping) for exactly which six faults exist today.
+**The model is a generic small-satellite bus, not yours.** It models reaction wheels, a battery, solar arrays, a star tracker, thermal nodes and a propulsion tank with the dynamics in `src/web/src/sim/physicsEngine.ts`. If your spacecraft has a failure mode the engine does not model, you cannot rehearse it here until the engine is extended — see [fault taxonomy mapping](fault-taxonomy-mapping) for exactly which seven faults exist today.
 
 **The scenario library is small on purpose.** Four drills and one campaign is enough to evaluate and to teach with, and it is not a catalogue. Teams should expect to author.
 

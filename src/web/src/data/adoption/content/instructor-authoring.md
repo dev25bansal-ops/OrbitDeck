@@ -31,9 +31,9 @@ OrbitDeck is a browser-based satellite FDIR rehearsal and training platform. It 
 
 **There is no `procedure` key.** The only step container is `steps`; the authoring modal rejects the legacy `fdir_checklist` shape with "Legacy DSL — migrate to steps" (`src/web/src/components/scenarios/ScenarioAuthoringModal.tsx:141-143`).
 
-**Thirteen of the nineteen allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts:119-152` lists 19 keys, but only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec` and `link_down_to_db` are read by the physics engine (`src/web/src/sim/physicsEngine.ts:1211`, `:1309`, `:1329-1330`, `:1357-1358`); the battery fault reads none. `inject.target_component` is schema-declared and never read.
+**Thirteen of the twenty-three allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts`:121-163 lists 23 keys, but only ten are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v`, `sensor_temp_drop_c_per_sec` and `sensor_temp_floor_c`; the battery fault reads none. `inject.target_component` is schema-declared and never read.
 
-**Only six faults exist**, so much of an FMECA will not map directly; see [fault taxonomy mapping](fault-taxonomy-mapping).
+**Only seven faults exist**, so much of an FMECA will not map directly; see [fault taxonomy mapping](fault-taxonomy-mapping).
 
 **A custom `scenario_id` cannot be selected in a multiplayer room** until it is added to `LIBRARY_SCENARIO_FAULTS` in source (`src/server/src/server.ts:1293`, map at `src/shared/faultNames.ts:50-61`). The room's `scenarioId` is optional, so run without one and choose the pack on the console.
 

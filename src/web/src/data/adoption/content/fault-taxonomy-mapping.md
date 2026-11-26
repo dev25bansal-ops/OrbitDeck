@@ -14,7 +14,7 @@ The taxonomy is small. That is a limitation, and it is also the reason the platf
 
 ## The vocabulary
 
-There are exactly **six** supported faults:
+There are exactly **seven** supported faults:
 
 - `RW2_BEARING_DEGRADATION` — reaction-wheel friction ramp and stalling.
 - `BATTERY_CELL2_THERMAL_RUNAWAY` — an exothermic battery cell failure.
@@ -22,8 +22,9 @@ There are exactly **six** supported faults:
 - `PROPULSION_OVERPRESSURE` — a propulsion tank pressure ramp toward burst.
 - `COMMS_LINK_LOSS` — an S-band transponder power-amplifier failure; TX power collapses and the downlink drops during a pass. Recovery command `COMMS_REACQUIRE_SIGNAL`, observable on the TX POWER strip (`comms-tx`).
 - `POWER_RAIL_FAILURE` — a power-rail collapse that drags the regulated bus below its redline. Alarm at 24 V on `eps-bus-v`; recovery command `EPS_RESTORE_BUS_SEGMENT`.
+- `SENSOR_RAIL_DROPOUT` — ONE sensor's own supply rail dies, not the bus. The battery cell-1 thermistor reading falls to an open-circuit floor while the 28 V bus, arrays and pack stay healthy. Alarm at −5 °C, that channel's own published redline, on `eps-batt-t`; recovery command `EPS_CYCLE_SENSOR_RAIL`. Use this when you want an instrument to lie while the vehicle is fine.
 
-An alias table accepts common synonyms and maps them onto those six — among others `FRICTION_RAMP`, `BAT_CELL2_THERMAL_RUNAWAY`, `EXOTHERMIC_THERMAL_RUNAWAY`, `SEU_RADIATION_BIT_FLIP`, `STAR_TRACKER_BLIND`, `PROP_TANK_LEAK`, `THERMAL_OVERPRESSURE_RAMP`, `CARRIER_LOCK_LOSS`, `TRANSPONDER_FAILURE`, `RAIL_FAILURE` and `BUS_UNDERVOLTAGE`. An **unrecognised** fault name **excludes the whole pack** with a "not a supported fault" error; it does not degrade gracefully.
+An alias table accepts common synonyms and maps them onto those seven — among others `FRICTION_RAMP`, `BAT_CELL2_THERMAL_RUNAWAY`, `EXOTHERMIC_THERMAL_RUNAWAY`, `SEU_RADIATION_BIT_FLIP`, `STAR_TRACKER_BLIND`, `PROP_TANK_LEAK`, `THERMAL_OVERPRESSURE_RAMP`, `CARRIER_LOCK_LOSS`, `TRANSPONDER_FAILURE`, `RAIL_FAILURE`, `BUS_UNDERVOLTAGE`, `SENSOR_POWER_LOSS` and `THERMISTOR_RAIL_LOSS`. An **unrecognised** fault name **excludes the whole pack** with a "not a supported fault" error; it does not degrade gracefully.
 
 ## Step by step
 
@@ -33,7 +34,7 @@ An alias table accepts common synonyms and maps them onto those six — among ot
 
 3. **For each aliasable row, check the assumption.** A `PROP_TANK_LEAK` aliased onto `PROPULSION_OVERPRESSURE` gives you a pressure problem, not a propellant-loss problem. The rehearsal teaches pressure response, which may or may not be the thing you wanted.
 
-4. **For each representable row, check which parameters actually do anything.** The router allow-lists twenty-one parameter keys, and only eight are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec` and `bus_voltage_floor_v`. The remaining thirteen clear validation and are inert. A pack that sets `thermal_coupling_c_per_amp` looks tuned and is not; do not build a training exercise around a parameter that does nothing.
+4. **For each representable row, check which parameters actually do anything.** The router allow-lists twenty-one parameter keys, and only ten are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec` and `bus_voltage_floor_v`. The remaining thirteen clear validation and are inert. A pack that sets `thermal_coupling_c_per_amp` looks tuned and is not; do not build a training exercise around a parameter that does nothing.
 
 5. **Accept the out-of-scope rows as engine work.** If a failure mode matters enough to rehearse, it matters enough to implement. See [contributing](contribute-and-support) for how a new fault joins the vocabulary.
 
