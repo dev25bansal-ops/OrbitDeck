@@ -149,10 +149,11 @@
     "gates": "tsc -b 0; InstructorControlPanel 20/20; full serial suite in progress at time of writing."
   },
   "next_missions": [
-    "G2 example faults: SENSOR_RAIL_DROPOUT (template repeat) — wave 13 in flight",
-    "TWIN-01 pins (0090a508) unlanded on this branch — wave 13 in flight",
+    "OWNER: merge the branches — see branches map; spike branches merge WITH their implementations. 9 commits sit on spike/g2-fault-contribution unpushed.",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5",
-    "OWNER: merge the branches (see branches map); spike branches merge WITH their implementations"
+    "docs/health: regenerate health.json with the SERIAL command (see FLEET_OPS.md 'test:json is the trap') — it currently claims 5,567 web tests against a true 5,599",
+    "G2 example faults: none outstanding — SENSOR_RAIL_DROPOUT was the last template repeat (d09de70c)",
+    "TWIN-01 pins: LANDED 24aa9720; the follow-on is the owner's about merging feat/twin-01 vs this branch"
   ],
   "wave_13": {
     "mission": "Two-lane parallel wave: (A) land the TWIN-01 pin work, (B) SENSOR_RAIL_DROPOUT as the seventh contributed fault",
