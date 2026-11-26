@@ -7,7 +7,7 @@ A rehearsal is only assessable if it produces a record you can compare across st
 ## What you need
 
 - Named account seats. This is the load-bearing requirement and it is explained under Honest limits.
-- A scenario with `success_criteria` and timed steps — all four library scenarios have them.
+- A scenario with `success_criteria` and timed steps — all ten library scenarios have them.
 - A policy for what you do with the AAR after the run: export it, screenshot it, or rely on the server record.
 
 ## What the AAR record contains
