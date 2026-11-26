@@ -191,7 +191,10 @@ describe('shared vocabulary algebra (was type-enforced but never asserted)', () 
   it('ACCEPTED_SCENARIO_COMMANDS is exactly FLIGHT_COMMANDS ∪ ENGINE_ONLY_COMMANDS', () => {
     const union = [...new Set([...FLIGHT_COMMANDS, ...ENGINE_ONLY_COMMANDS])].sort();
     expect([...ACCEPTED_SCENARIO_COMMANDS].sort()).toEqual(union);
-    expect(ACCEPTED_SCENARIO_COMMANDS).toHaveLength(12);
+    // G2: 12 -> 13 as COMMS_REACQUIRE_SIGNAL joined FLIGHT_COMMANDS (the
+    // COMMS_LINK_LOSS recovery command). The union assertion above is the real
+    // contract; this count is the accidental-change tripwire.
+    expect(ACCEPTED_SCENARIO_COMMANDS).toHaveLength(13);
   });
 
   it('FLIGHT_COMMANDS and ENGINE_ONLY_COMMANDS are disjoint', () => {

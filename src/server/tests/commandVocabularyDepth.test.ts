@@ -19,7 +19,13 @@ describe('D23: FLIGHT_COMMANDS', () => {
     // reachable only by hand-typing an RPC. The count pin is kept (it still catches
     // an accidental addition or removal); only the expected value moved, because the
     // promotion is the deliberate act and the pin was never the thing under test.
-    expect(FLIGHT_COMMANDS.length).toBe(9);
+    // G2 (2026-11-26): was 9. COMMS_REACQUIRE_SIGNAL was added as the recovery
+    // command for the first contributed fault, COMMS_LINK_LOSS — the operator's
+    // own procedure for bringing the TT&C link back, so it must be a real
+    // flight command with a voice phrase and an engine case. The count pin is
+    // kept (it still catches an accidental addition or removal); only the
+    // expected value moved, because the addition is the deliberate act.
+    expect(FLIGHT_COMMANDS.length).toBe(10);
   });
 
   it('includes the S7-promoted emergency load shedding command', () => {
