@@ -148,9 +148,22 @@
     "doc_drift_fixed": "channelResolver.ts's header said 'no consumer reads this yet', false since faultRouting.ts and MultiplayerRoomModal began reading it. Rewritten with the three consumers. FIRST attempt cited wrong lines (327-345 / 190-200); verified with grep and corrected to :332 / :197 — the same defect class I fixed in a6f0d021, caught by checking rather than trusting my own arithmetic.",
     "gates": "tsc -b 0; InstructorControlPanel 20/20; full serial suite in progress at time of writing."
   },
+  "wave_15": {
+    "mission": "ADV-02: retired-room archive evicted the debrief evidence it exists to protect",
+    "status": "LANDED as 37e3243c",
+    "agent_note": "Dispatched to platform-division-lead, which DIED on an API timeout ('Request timed out, server_error') after ~20 min with ZERO writes and only a partial thought in its report. Verified the tree was clean, then did the work inline — a single-file fix did not justify re-dispatching a 20-min agent.",
+    "root_cause": "deleteSession retired journals/receipts 'for the debrief window', then evicted by INSERTION ORDER when the cap (64) was exceeded: `journalArchive.delete(journalArchive.keys().next().value)`. Retire a room, retire 64 more before the debrief, and the protected evidence is gone. server.ts:618-626 admitted it verbatim.",
+    "why_not_the_backlog_fix": "The repo's own Priority #5 proposed 64 -> 256. That moves the cliff rather than removing it — 256 retirements destroy the journal just as completely. The cap was never the defect; FIFO was.",
+    "fix": "Age-first eviction. Hard ceiling 512 always holds (a churn storm cannot leak); below it, only entries older than a 30-minute retention window may be dropped, oldest-first. Soft caps kept as the threshold at which pruning starts looking. Round-receipt archive takes the identical policy — receipts and journals retire together, so a shorter window would strand a debrief with a journal but no receipt. Timestamps live in PARALLEL MAPS (same pattern as archivedJournalReaders) so the metrics snapshot object at :3684 keeps its shape.",
+    "precision_from_reading_the_read_path": "Reads go through `liveSession?.journal ?? journalArchive.get(roomId)` (:2646), so eviction only bites when nobody holds the entry — the real defect is a RACE between teardown and debrief, not permanent destruction. 30 min is sized against the debrief window. I sent this correction to the lead mid-flight; it died before acting on it.",
+    "non_vacuity": "PROVEN: restored the old FIFO evictor temporarily and 2 of 4 tests went red, the headline one reporting exactly right — 'a journal retired seconds ago was evicted: expected false to be true'. Restored the fix, 4/4 green.",
+    "one_assertion_was_mine_to_fix": "My first 'expired entries dropped' test asserted size <= CAP and got 66. The CODE was right and my assertion was wrong: the cap is the threshold at which pruning STARTS looking for expired entries, not a target to shrink to. Corrected the assertion to state the real guarantee (expired entry gone, young ones untouched, still under the hard ceiling) rather than weakening it.",
+    "gates": "server tsc --noEmit 0; full server suite 80 files / 869 passed / 0 failed (baseline 79/865 — the 4 new tests).",
+    "health_json_now_stale_again": "server count moved 865 -> 869, so docs/continuous-build/health.json (regenerated earlier this session at 865/79f) is behind by 4 tests and 1 file. Needs the serial server test:json + generator run."
+  },
   "next_missions": [
     "OWNER: merge the branches — 70 commits unpushed on spike/g2-fault-contribution. NOTE feat/twin-01 is likely REDUNDANT now: its work is landed here as 24aa9720.",
-    "IN FLIGHT wave 15: journal/round-receipt archive evicts the WRONG entry. server.ts:627/:633 cap at 64, eviction FIFO by insertion order, and the code's own comment (:618-626) admits 'under heavy room churn a fresh journal can outlive its debrief window'. The failure is the EVIDENCE being destroyed by ordinary churn, not the cap — a bigger cap only moves the cliff, so the fix is probably age-based eviction with a hard memory ceiling.",
+    "DONE wave 15 (37e3243c): journal/round-receipt archive no longer evicts a young entry. Age-first with a 512 hard ceiling; proven non-vacuous by restoring the old FIFO and watching the test name the bug.",
     "REAL, not urgent: LOD1 detailing (Blender weld+decimate, W104 names, 300 KiB budget). Confirmed absent from all code and docs — only the agent definitions mention it.",
     "REAL: server modularization P#2 (routes/telemetry.ts is step 1 of N and documents the seam pattern to follow).",
     "STALE — DO NOT WORK THESE (verified 2026-11-26):",
