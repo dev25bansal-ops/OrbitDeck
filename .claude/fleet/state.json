@@ -113,10 +113,15 @@
     "drift_caught": "The profile compiler rejected COMMS_LINK_LOSS because faultNames' alias table omitted it while SUPPORTED_FAULT_TYPES included it — the repo's own 'two copies drift' detector fired and named its defect in the error message.",
     "g2_status": "G2 COMPLETE: registry + gate enforcement (wave 10) + one worked contributed fault (wave 11). POWER_RAIL_FAILURE and SENSOR_RAIL_DROPOUT remain as future examples, following the same template."
   },
+  "serial_verification": {
+    "verified_at": "2026-11-26T08:14:00+05:30",
+    "command": "cd src/web && npx vitest run --no-file-parallelism",
+    "result": "325 files passed, 5,566 tests passed / 1 skipped / 0 failed, 446s, no worker crashes",
+    "note": "Proves the low-RAM procedure end to end. The serial run sees MORE files than the parallel one (325 vs 319) because parallel fork crashes silently DROPPED files from the run — a crashed run under-reports coverage as well as results. Serial is the authoritative verification on this box."
+  },
   "next_missions": [
     "G2 future faults: POWER_RAIL_FAILURE then SENSOR_RAIL_DROPOUT (same template as COMMS_LINK_LOSS)",
-    "docs-truth: channelExtractorContract.test.ts:17-20 stale cite; health.json stale (2026-11-04)",
-    "Full-suite runs on this box need --no-file-parallelism (low RAM); note in FLEET_OPS",
+    "docs-truth: health.json stale (2026-11-04) — regenerate or annotate",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
   "branches": {
