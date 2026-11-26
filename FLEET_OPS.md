@@ -46,6 +46,26 @@ failures: the crashed files pass serially. Run full-suite verification with
 `npx vitest run --no-file-parallelism` on this machine, or re-run any crashed
 files serially before calling a red run real.
 
+**`npm run test:json` is the trap inside the caveat above (2026-11-26).** The
+server lane's script already passes `--no-file-parallelism`; the web lane's does
+NOT, so regenerating `docs/continuous-build/health.json` locally with
+`npm run test:json` under-reports — a crashed fork drops whole FILES from the
+artifact, not just failing tests. Observed: health.json claimed 5,567 web tests
+while a serial run of the same tree reported 5,599. To regenerate health
+evidence on this box, run the serial form by hand and then the generator:
+
+```
+cd src/web && npx vitest run --no-file-parallelism \
+  --reporter=default --reporter=json \
+  --outputFile.json=../../outputs/health/web-vitest.json
+node tools/generate_health.cjs
+```
+
+Deliberately NOT fixed by adding the flag to the web `package.json`: CI's `web`
+job has a 15-minute budget and the serial suite alone costs ~11 minutes here,
+so forcing serial in CI risks turning the health job into a timeout on a slower
+runner. The asymmetry is documented instead of blindly levelled.
+
 Baseline at checkpoint `1f056e7`: web 87 files / 1460 tests, server 29 files /
 347 tests, both `tsc` clean, `build` exit 0. Counts measured as of 2026-09-21
 (`git ls-files`): web 100 test files / 1,730 tests, server 31 test files / 371
