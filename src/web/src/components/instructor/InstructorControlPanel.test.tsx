@@ -146,6 +146,63 @@ describe('InstructorControlPanel · ordinary deck behaviour (first coverage)', (
     ).toEqual([]);
   });
 
+  /**
+   * THE DISCOVERABILITY HALF. With a profile active the deck must offer only the
+   * faults that profile admits; with none active (the default build) it must keep
+   * offering all seven. The pair matters: filtering on a null selection would
+   * strip six buttons from every stock build, which is why the null case is
+   * asserted right after the filtered one rather than assumed.
+   */
+  it('offers only profile-admitted faults when a profile is active', async () => {
+    const { setActiveProfile } = await import('../../data/channelResolver');
+    const { compileSpacecraftProfile } = await import('../../data/spacecraftProfile');
+    // A profile that admits exactly one fault. `channels` must be non-empty
+    // (spacecraftProfile.ts:264 rejects an empty array), so this declares one
+    // real channel; the ASSERTION below is what proves the profile loaded, not a
+    // silent null — if compilation failed the deck would show all seven and the
+    // expectation would fail rather than quietly pass.
+    const compiled = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'test-one-fault',
+      name: 'One Fault',
+      channels: [{
+        id: 'eps-batt-t', title: 'BATT CELL-1 TEMP', unit: '°C', nominalValue: 22,
+        range: { min: -10, max: 45 },
+      }],
+      faults: { enabled: ['SENSOR_RAIL_DROPOUT'] },
+    });
+    if (compiled.profile === null) {
+      throw new Error(
+        `test fixture profile failed to compile: ${compiled.problems.map((p) => p.code).join(', ')}`,
+      );
+    }
+    setActiveProfile(compiled.profile);
+    try {
+      const onInjectManualFault = vi.fn();
+      const active = scenario();
+      render(
+        <InstructorControlPanel
+          scenarios={[active]}
+          activeScenario={active}
+          onSelectScenario={vi.fn()}
+          onInjectManualFault={onInjectManualFault}
+          onClearAllFaults={vi.fn()}
+        />,
+      );
+      const injectable = new Set<string>();
+      for (const button of Array.from(document.querySelectorAll('button'))) {
+        onInjectManualFault.mockClear();
+        fireEvent.click(button);
+        for (const call of onInjectManualFault.mock.calls) {
+          if (typeof call[0] === 'string') injectable.add(call[0]);
+        }
+      }
+      expect([...injectable].sort()).toEqual(['SENSOR_RAIL_DROPOUT']);
+    } finally {
+      setActiveProfile(null);
+    }
+  });
+
   it('injects the named twin fault at the slider severity', () => {
     const { button, onInjectManualFault } = renderDeck();
     fireEvent.change(screen.getByLabelText('Severity:'), { target: { value: '1.5' } });

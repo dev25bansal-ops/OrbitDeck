@@ -7,6 +7,7 @@ import {
   Zap, Antenna, Thermometer,
 } from 'lucide-react';
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
+import { getActiveFaultSelection } from '../../data/channelResolver';
 
 /**
  * NEW-FOD-ICP: the EPS button advertised `Triggers battery short >55°C`. 55 was the
@@ -78,6 +79,18 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
   onOpenAuthoringStudio,
 }) => {
   const [intensity, setIntensity] = useState(1.0);
+
+  // G2 discoverability half (same split as MultiplayerRoomModal:190-200, whose
+  // comment names it): the deck offers only the faults the ACTIVE PROFILE admits.
+  // Null selection — the bundled catalog, i.e. the default build — means the FULL
+  // set and must keep showing every button; `null` is "no profile", never "all
+  // disabled" (channelResolver.ts:72-86). The handler is still the enforcement
+  // half: faultSelectionProblem refuses an out-of-profile fault with a named
+  // diagnostic, so this filter decides what is ADVERTISED, not what is allowed.
+  const activeFaultSelection = getActiveFaultSelection();
+  const admitsFault = (fault: string): boolean =>
+    activeFaultSelection === null ||
+    (activeFaultSelection.enabled as readonly string[]).includes(fault);
 
   return (
     <div
@@ -189,6 +202,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
+            {admitsFault('RW2_BEARING_DEGRADATION') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('RW2_BEARING_DEGRADATION', intensity)}
@@ -202,7 +216,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 Ramps bearing friction to {rw2FrictionCeiling} (saturates ~{rw2FrictionSaturationSec}s)
               </p>
             </button>
+          )}
 
+            {admitsFault('BATTERY_CELL2_THERMAL_RUNAWAY') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('BATTERY_CELL2_THERMAL_RUNAWAY', intensity)}
@@ -216,7 +232,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 Triggers battery short &gt;{EPS_CELL.emergencyTempC}°C
               </p>
             </button>
+          )}
 
+            {admitsFault('STAR_TRACKER_LOCK_LOSS') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('STAR_TRACKER_LOCK_LOSS', intensity)}
@@ -230,6 +248,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 Corrupts star pattern FPGA
               </p>
             </button>
+          )}
 
             {/* G2: the grid used to stop at three faults while the engine grew to
                 seven, so PROPULSION / COMMS / POWER-RAIL / SENSOR-RAIL could not be
@@ -237,6 +256,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 arm and a real recovery command — the FEAT-1 rule that removed the
                 payload-overcurrent button still applies: no control that changes no
                 physics. Pinned by a test that walks SUPPORTED_FAULT_TYPES. */}
+            {admitsFault('PROPULSION_OVERPRESSURE') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('PROPULSION_OVERPRESSURE', intensity)}
@@ -250,7 +270,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 Ramps tank pressure toward burst; vents via PROPULSION_PURGE_VALVE
               </p>
             </button>
+          )}
 
+            {admitsFault('COMMS_LINK_LOSS') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('COMMS_LINK_LOSS', intensity)}
@@ -264,7 +286,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 TX power collapses; downlink drops during a pass (watch TX POWER)
               </p>
             </button>
+          )}
 
+            {admitsFault('POWER_RAIL_FAILURE') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('POWER_RAIL_FAILURE', intensity)}
@@ -278,7 +302,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 Drags the regulated bus below its 24 V redline
               </p>
             </button>
+          )}
 
+            {admitsFault('SENSOR_RAIL_DROPOUT') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('SENSOR_RAIL_DROPOUT', intensity)}
@@ -292,6 +318,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 Cell-1 thermistor reads open-circuit while the bus stays nominal
               </p>
             </button>
+          )}
 
             {/* FEAT-1: Payload Overcurrent injection removed. The sim has no branch for
                 'PAYLOAD_OVERCURRENT' (healthPenaltyForFault → 0), so the button previously

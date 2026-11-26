@@ -72,13 +72,19 @@ export function isChannelTelemetered(id: string): boolean {
 /**
  * The active profile's fault selection, or null under the bundled catalog.
  *
- * G1 v1 PARSES AND EXPOSES this block only (spec D3): the four faults' physics
- * stays in `sim/physicsEngine.ts`, and no consumer reads this yet. It is a
- * read-only view for the scenario layer to adopt in a later wave — a profile
- * selects which faults a spacecraft admits and their default intensities, it
- * does not define behaviour. Null means "no profile", which is today's full
- * fault set, not "all faults disabled"; consumers must treat the two the same
- * way they treat `getActiveProfile() === null`.
+ * G1 v1 PARSES AND EXPOSES this block only (spec D3): the faults' physics
+ * stays in `sim/physicsEngine.ts`, and a profile selects which faults a
+ * spacecraft admits and their default intensities — it does not define
+ * behaviour. Null means "no profile", which is today's full fault set, not
+ * "all faults disabled"; consumers must treat the two the same way they treat
+ * `getActiveProfile() === null`.
+ *
+ * CONSUMERS (the earlier "no consumer reads this yet" is no longer true): the
+ * enforcement half is `scenarios/faultRouting.ts` (`faultSelectionProblem`,
+ * :332, which refuses an excluded fault with a named diagnostic); the
+ * discoverability halves that filter a picker to the admitted set are
+ * `components/multiplayer/MultiplayerRoomModal.tsx` (:197) and
+ * `components/instructor/InstructorControlPanel.tsx`.
  */
 export function getActiveFaultSelection(): ProfileFaultSelection | null {
   return activeProfile ? activeProfile.faults : null;
