@@ -3,7 +3,8 @@ import { FDIRScenario } from '../../types/satellite';
 // FEAT-1: `Zap` (Payload Overcurrent) removed — that fault type has no physicsEngine
 // handler (healthPenaltyForFault returns 0), so the button only faked a critical alarm.
 import {
-  Sliders, Activity, Flame, Radio, ShieldCheck, ChevronRight, PlusCircle
+  Sliders, Activity, Flame, Radio, ShieldCheck, ChevronRight, PlusCircle,
+  Zap, Antenna, Thermometer,
 } from 'lucide-react';
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
 
@@ -227,6 +228,68 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
               </div>
               <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
                 Corrupts star pattern FPGA
+              </p>
+            </button>
+
+            {/* G2: the grid used to stop at three faults while the engine grew to
+                seven, so PROPULSION / COMMS / POWER-RAIL / SENSOR-RAIL could not be
+                injected by hand at all. Each button below is backed by a real engine
+                arm and a real recovery command — the FEAT-1 rule that removed the
+                payload-overcurrent button still applies: no control that changes no
+                physics. Pinned by a test that walks SUPPORTED_FAULT_TYPES. */}
+            <button
+              type="button"
+              onClick={() => onInjectManualFault('PROPULSION_OVERPRESSURE', intensity)}
+              className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
+            >
+              <div className="flex items-center space-x-1.5 text-rose-700 font-bold">
+                <Flame className="w-3.5 h-3.5 text-rose-600" />
+                <span>PROP: Tank Overpressure</span>
+              </div>
+              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+                Ramps tank pressure toward burst; vents via PROPULSION_PURGE_VALVE
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onInjectManualFault('COMMS_LINK_LOSS', intensity)}
+              className="p-2.5 bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl text-left transition group shadow-sm"
+            >
+              <div className="flex items-center space-x-1.5 text-amber-800 font-bold">
+                <Antenna className="w-3.5 h-3.5 text-amber-600" />
+                <span>TTC: Transponder Power Loss</span>
+              </div>
+              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+                TX power collapses; downlink drops during a pass (watch TX POWER)
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onInjectManualFault('POWER_RAIL_FAILURE', intensity)}
+              className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
+            >
+              <div className="flex items-center space-x-1.5 text-rose-700 font-bold">
+                <Zap className="w-3.5 h-3.5 text-rose-600" />
+                <span>EPS: Bus Rail Collapse</span>
+              </div>
+              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+                Drags the regulated bus below its 24 V redline
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onInjectManualFault('SENSOR_RAIL_DROPOUT', intensity)}
+              className="p-2.5 bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl text-left transition group shadow-sm"
+            >
+              <div className="flex items-center space-x-1.5 text-amber-800 font-bold">
+                <Thermometer className="w-3.5 h-3.5 text-amber-600" />
+                <span>EPS: Sensor Rail Dead</span>
+              </div>
+              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+                Cell-1 thermistor reads open-circuit while the bus stays nominal
               </p>
             </button>
 

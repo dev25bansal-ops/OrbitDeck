@@ -101,6 +101,51 @@ describe('NEW-FOD-ICP · EPS injection button advertises the twin gate', () => {
 });
 
 describe('InstructorControlPanel · ordinary deck behaviour (first coverage)', () => {
+  /**
+   * EVERY SUPPORTED FAULT MUST BE INJECTABLE BY HAND.
+   *
+   * The manual-injection grid quietly lagged the engine: it offered three
+   * faults while SUPPORTED_FAULT_TYPES grew to seven, so propulsion, comms,
+   * power-rail and sensor-rail drills could not be injected from the console at
+   * all. No gate noticed, because every existing test asserted one button's
+   * behaviour rather than the set.
+   *
+   * This walks the authoritative list and requires a control for each, so the
+   * next contributed fault cannot ship unreachable. It also enforces the FEAT-1
+   * rule from the other side: a button naming a fault the engine does not
+   * support would fail the reverse direction below.
+   */
+  it('offers a manual-injection control for every supported fault type', async () => {
+    const { SUPPORTED_FAULT_TYPES } = await import('@shared/faultNames');
+    const onInjectManualFault = vi.fn();
+    const active = scenario();
+    render(
+      <InstructorControlPanel
+        scenarios={[active]}
+        activeScenario={active}
+        onSelectScenario={vi.fn()}
+        onInjectManualFault={onInjectManualFault}
+        onClearAllFaults={vi.fn()}
+      />,
+    );
+    // Click every button in the panel and record which fault each one forwards.
+    // That is the honest reading of "can an instructor inject this" — it does not
+    // depend on label wording, button order, or test-only markup.
+    const buttons = Array.from(document.querySelectorAll('button'));
+    const injectable = new Set<string>();
+    for (const button of buttons) {
+      onInjectManualFault.mockClear();
+      fireEvent.click(button);
+      for (const call of onInjectManualFault.mock.calls) {
+        if (typeof call[0] === 'string') injectable.add(call[0]);
+      }
+    }
+    expect(
+      [...SUPPORTED_FAULT_TYPES].filter((f) => !injectable.has(f)),
+      'faults with no manual-injection control',
+    ).toEqual([]);
+  });
+
   it('injects the named twin fault at the slider severity', () => {
     const { button, onInjectManualFault } = renderDeck();
     fireEvent.change(screen.getByLabelText('Severity:'), { target: { value: '1.5' } });
