@@ -154,7 +154,7 @@ export function TeletypeWindow({ className = '', position = 'FLIGHT' }: Teletype
     <section
       data-testid="tty-window"
       aria-label="Teletype hardcopy log"
-      className={`mcc-panel bg-mcc-panel border border-mcc-line rounded-md flex flex-col min-h-0 overflow-hidden ${className}`}
+      className={`mcc-panel bg-mcc-panel border border-mcc-line flex flex-col min-h-0 overflow-hidden ${className}`}
     >
       <header className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-mcc-line shrink-0">
         <span className="mcc-label text-[10px] font-bold tracking-[0.18em] text-mcc-text">

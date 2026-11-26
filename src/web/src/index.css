@@ -8,25 +8,39 @@
    surface ramp moved up to a visible dark navy with clearly distinct elevation
    tones. Flight-rule semantics (nominal/caution/critical/info) are unchanged. */
 @theme {
-  /* ── surfaces: navy console void → elevated panel hierarchy ── */
-  --color-mcc-void: #0b1220;
-  --color-mcc-panel: #13233c;
-  --color-mcc-panel2: #1c3152;
-  --color-mcc-line: #2e4568;
-  /* ── text: near-white hierarchy on dim slate-blue ── */
-  --color-mcc-text: #eaf2fc;
-  --color-mcc-dim: #9fb1c8;
-  /* ── flight-rule semantics: nominal/caution/critical + comms cyan ── */
-  --color-mcc-nominal: #2ee06e;
-  --color-mcc-caution: #fbbf24;
-  --color-mcc-critical: #f25757;
-  --color-mcc-info: #38d9f5;
-  /* ── accent: NASA-console blue for selection/focus identity ── */
-  --color-mcc-accent: #4f94f8;
-  /* ── crew: "seated by YOU" identity cyan (architecture pass: replaces the
-     raw cyan-400/cyan-500/cyan-300 palette leaks in MccWorkspace's seat
-     badges — the second untokenized source of truth) ── */
-  --color-mcc-crew: #22d3ee;
+  /* ── surfaces: four elevations that read as distinct planes ──
+     Redesign: the previous ramp had three values within 17 luminance points,
+     so panels, tiles and insets all read as the same plane and nothing on
+     screen could signal "this is the thing you act on". The ramp below is
+     spaced so the shell, the work surface and the recessed instrument face
+     are visibly different at a glance. */
+  --color-mcc-void: #070c15;      /* app shell / behind everything */
+  --color-mcc-panel: #0f1a2b;     /* work surface: tiles, cards */
+  --color-mcc-panel2: #16253c;    /* raised: selected tab, headers, hover */
+  --color-mcc-line: #24344c;      /* hairlines: 1px structure, never decoration */
+  --color-mcc-line-strong: #35496a;
+  /* ── text: three levels, used consistently ── */
+  --color-mcc-text: #e8eef7;
+  --color-mcc-dim: #93a5bd;       /* secondary labels and units */
+  /* Tertiary/disabled. Measured, not eyeballed: the previous #5d6f88 scored
+     3.82:1 on --void and 3.00:1 on --panel2 — below WCAG AA (4.5:1) on the
+     surface where the "not telemetered" labels actually sit. #8296ae clears
+     AA on every surface (5.08:1 worst case on panel2) and still reads as a
+     distinct third tier below --color-mcc-dim (#93a5bd, 6.13:1). */
+  --color-mcc-faint: #8296ae;     /* tertiary / disabled / placeholders */
+  /* ── semantics: the ONLY saturated colour in the console ── */
+  --color-mcc-nominal: #35d97b;
+  --color-mcc-caution: #f2b53d;
+  --color-mcc-critical: #ff5a5a;
+  --color-mcc-info: #4aa8f0;
+  --color-mcc-accent: #4aa8f0;
+  --color-mcc-crew: #37d3e8;
+  /* ── type scale (used as text-[Npx] throughout; named here for intent) ──
+     9  micro-label / unit
+     10 secondary label
+     12 body / control
+     16 panel title
+     28+ primary instrument readout                                              */
 }
 
 @layer base {
@@ -59,25 +73,37 @@
   background: rgba(159, 177, 200, 1);
 }
 
-/* MCC console primitives */
+/* MCC console primitives.
+   Redesign: square corners everywhere. Rounded panels at every elevation read
+   as the generic SaaS card kit; a console is machined, not packaged. One
+   radius (0) plus hairlines carries the whole hierarchy, so elevation —
+   not border-radius — separates planes. */
 .mcc-panel {
   background-color: var(--color-mcc-panel);
   border: 1px solid var(--color-mcc-line);
-  border-radius: 0.5rem;
-  box-shadow:
-    inset 0 1px 0 0 rgb(148 178 255 / 0.05),
-    0 1px 3px 0 rgb(0 0 0 / 0.55),
-    0 0 0 1px rgb(0 0 0 / 0.15);
+  border-radius: 0;
 }
-.mcc-inset {
+/* The work surface a console sits on: slightly recessed, no shadow. */
+.mcc-surface {
   background-color: var(--color-mcc-void);
+  border-radius: 0;
+}
+/* Recessed instrument face: a readout sits IN the panel, not on it. */
+.mcc-inset {
+  background-color: color-mix(in srgb, var(--color-mcc-void) 78%, black);
   border: 1px solid var(--color-mcc-line);
-  box-shadow: inset 0 2px 4px 0 rgb(0 0 0 / 0.35);
+  border-radius: 0;
+}
+/* A panel's own header bar — one style for every tile, so tiles are
+   distinguishable by content, not by twelve different header treatments. */
+.mcc-tile-head {
+  background-color: var(--color-mcc-panel2);
+  border-bottom: 1px solid var(--color-mcc-line);
 }
 .mcc-label {
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-size: 10px;
+  letter-spacing: 0.08em;
+  font-size: 9px;
   line-height: 1.4;
   color: var(--color-mcc-dim);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
@@ -96,6 +122,45 @@
 }
 .mcc-hscroll::-webkit-scrollbar {
   display: none;
+}
+
+/* ── Redesign: console tab rail ───────────────────────────────────────────
+   Tabs are a rail with an underline, not a row of pills. Pills at the same
+   weight as the tool buttons made the seat selector and the modal launchers
+   indistinguishable; an underline reads as navigation position. */
+.mcc-tab {
+  position: relative;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--color-mcc-dim);
+  transition: color 120ms ease, border-color 120ms ease;
+}
+.mcc-tab:hover { color: var(--color-mcc-text); }
+.mcc-tab[aria-selected='true'] {
+  color: var(--color-mcc-text);
+  border-bottom-color: var(--color-mcc-accent);
+}
+/* Full-height hit target without extra padding in the rail. */
+.mcc-tab::after {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
+}
+
+/* The single tool-menu trigger: quiet until opened. */
+.mcc-tool-trigger {
+  background: transparent;
+  border: 1px solid var(--color-mcc-line);
+  color: var(--color-mcc-dim);
+  border-radius: 0;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.mcc-tool-trigger:hover,
+.mcc-tool-trigger[aria-expanded='true'] {
+  color: var(--color-mcc-text);
+  border-color: var(--color-mcc-line-strong);
+  background: var(--color-mcc-panel);
 }
 
 @keyframes pulse-glow {

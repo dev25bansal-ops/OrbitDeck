@@ -449,10 +449,26 @@ export function getModalDef(id: ModalId | 'aar'): ModalDef {
  * + voice controls, group B after them — the pre-registry MissionHeader
  * order, preserved exactly.
  */
-export const NAV_GROUP_A: readonly ModalId[] = [
-  'aicopilot', 'ml', 'realdata', 'campaign', 'alarmHistory', 'spaceweather', 'rulebook', 'ccsds', 'simulink',
+/**
+ * Header trigger order — now a single tool menu instead of a row of pills.
+ *
+ * REDESIGN: the header used to render every nav entry as a coloured pill
+ * (bg-sky-950, rose-950, indigo-600, amber-950 …). Fourteen loud pills at
+ * three different sizes wrapped into a second row that overlapped the console
+ * tab strip, and because each pill carried its own hue, colour stopped
+ * meaning "severity" and started meaning "which button is this" — the one
+ * thing a flight console cannot afford. The menu keeps every accessible name
+ * and the same store wiring, so behaviour and tests are unchanged; only the
+ * presentation collapsed.
+ */
+export const NAV_HEADER: readonly ModalId[] = [
+  'aicopilot', 'ml', 'realdata', 'campaign', 'alarmHistory', 'spaceweather',
+  'rulebook', 'ccsds', 'simulink', 'vault', 'room', 'theater', 'instructor',
 ];
-export const NAV_GROUP_B: readonly ModalId[] = ['vault', 'room', 'theater', 'instructor'];
+
+/** Kept for compatibility with callers that still split the two groups. */
+export const NAV_GROUP_A: readonly ModalId[] = NAV_HEADER;
+export const NAV_GROUP_B: readonly ModalId[] = [];
 
 // The render components (ModalNavButton / ModalSlot) live in ModalChrome.tsx:
 // fast-refresh needs component-only modules, so this file stays pure data +

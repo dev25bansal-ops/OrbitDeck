@@ -189,7 +189,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           }}
           aria-label={!isLive && isPlaying ? 'Pause replay' : 'Play historical telemetry'}
           aria-pressed={!isLive && isPlaying}
-          className={`p-1.5 rounded-lg transition border shadow-sm disabled:opacity-40 disabled:cursor-not-allowed ${
+          className={`p-1.5 transition border shadow-sm disabled:opacity-40 disabled:cursor-not-allowed ${
             !isLive && isPlaying
               ? 'bg-mcc-caution text-black border-mcc-caution'
               : 'bg-mcc-panel2 text-mcc-info border-mcc-line hover:bg-mcc-line'
@@ -207,7 +207,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             if (history.length > 0) onSeek(maxIndex);
           }}
           aria-pressed={isLive}
-          className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition flex items-center space-x-1.5 shadow-sm ${
+          className={`px-3 py-1 text-[11px] font-bold border transition flex items-center space-x-1.5 shadow-sm ${
             isLive
               ? 'bg-mcc-nominal/15 text-emerald-300 border-mcc-nominal/50 ring-2 ring-mcc-nominal/20'
               : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:bg-mcc-line'
@@ -219,7 +219,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
         {/* Speed Selector */}
         {!isLive && (
-          <div role="group" aria-label="Replay speed" className="flex items-center bg-mcc-panel2 rounded-lg border border-mcc-line p-0.5 text-[10px]">
+          <div role="group" aria-label="Replay speed" className="flex items-center bg-mcc-panel2 border border-mcc-line p-0.5 text-[10px]">
             {([1, 2, 5] as const).map(s => (
               <button
                 key={s}
@@ -227,7 +227,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
                 aria-label={`Replay at ${s}x speed`}
                 aria-pressed={playbackSpeed === s}
                 onClick={() => setPlaybackSpeed(s)}
-                className={`px-2 py-0.5 rounded-md font-bold ${playbackSpeed === s ? 'bg-mcc-accent text-white shadow-sm' : 'text-mcc-dim'}`}
+                className={`px-2 py-0.5 font-bold ${playbackSpeed === s ? 'bg-mcc-accent text-white shadow-sm' : 'text-mcc-dim'}`}
               >
                 {s}x
               </button>
@@ -269,7 +269,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
                playhead sits. */
             aria-label="Telemetry replay position"
             aria-valuetext={`${isLive ? 'LIVE' : 'REPLAY'} frame ${playheadIndex} of ${maxIndex}`}
-            className="w-full h-2 bg-mcc-line rounded-lg appearance-none cursor-pointer accent-mcc-info hover:accent-mcc-accent"
+            className="w-full h-2 bg-mcc-line appearance-none cursor-pointer accent-mcc-info hover:accent-mcc-accent"
           />
 
           {/* Bookmark Event Markers */}
@@ -321,7 +321,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
         {onForkCounterfactual && (
           <button
             onClick={onForkCounterfactual}
-            className="px-3 py-1 bg-mcc-info/15 hover:bg-mcc-info/25 text-cyan-300 rounded-lg border border-mcc-info/50 flex items-center space-x-1.5 transition font-bold shadow-sm"
+            className="px-3 py-1 bg-mcc-info/15 hover:bg-mcc-info/25 text-cyan-300 border border-mcc-info/50 flex items-center space-x-1.5 transition font-bold shadow-sm"
             title="Fork a deterministic counterfactual from the current frame (ADV-01)"
           >
             <GitBranch className="w-3.5 h-3.5 text-mcc-info" />
@@ -330,7 +330,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
         )}
         <button
           onClick={onExportCsv}
-          className="px-3 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line flex items-center space-x-1.5 transition font-bold shadow-sm"
+          className="px-3 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text border border-mcc-line flex items-center space-x-1.5 transition font-bold shadow-sm"
           title="Export CSV Flight Telemetry"
         >
           <Download className="w-3.5 h-3.5 text-mcc-info" />

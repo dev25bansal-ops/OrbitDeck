@@ -168,7 +168,10 @@ describe('MissionHeader — registry nav buttons', () => {
     // These render from the modal registry, so a registry edit that adds a modal
     // without nav metadata would otherwise surface as an unlabelled icon button.
     const { container } = renderHeader();
-    const named = Array.from(container.querySelectorAll('button[aria-label]')).map((b) =>
+    // Redesign: tools live behind one menu, so open it before reading the rows.
+    // The accessible names are the contract (unchanged); only the container is.
+    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    const named = Array.from(container.querySelectorAll('[aria-label]')).map((b) =>
       b.getAttribute('aria-label'),
     );
     for (const expected of [
@@ -192,13 +195,15 @@ describe('MissionHeader — registry nav buttons', () => {
 
   it('a nav button opens its modal through the store', () => {
     renderHeader();
-    fireEvent.click(screen.getByRole('button', { name: 'Open flight operations rulebook' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open flight operations rulebook' }));
     expect(useModalStore.getState().open.rulebook).toBe(true);
   });
 
   it('the instructor toggle reports aria-pressed and flips the store flag', () => {
     const { container } = renderHeader();
-    const toggle = container.querySelector('button[aria-label="Open instructor injection panel"]')!;
+    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    const toggle = container.querySelector('[aria-label="Open instructor injection panel"]')!;
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(toggle);
     expect(useModalStore.getState().open.instructor).toBe(true);

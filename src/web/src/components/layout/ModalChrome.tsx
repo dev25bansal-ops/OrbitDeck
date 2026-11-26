@@ -9,15 +9,117 @@
  * chrome = how that truth paints.
  */
 import React, { Suspense } from 'react';
+import { Menu, X } from 'lucide-react';
 import { openModalId, useModalStore, type ModalId } from '../../state/modalStore';
 import { Modal } from './Modal';
 import { RouteErrorBoundary } from '../ErrorBoundary/RouteErrorBoundary';
 import type { ModalCtx, ModalDef } from './modalRegistry';
-import { closeModalDef } from './modalRegistry';
+import { closeModalDef, getModalDef, NAV_HEADER } from './modalRegistry';
+
+/** Neutral chrome for a menu row: no per-tool hue. Colour in this console is
+ *  reserved for flight severity, so a tool's identity is its icon + label. */
+const MENU_ROW =
+  'w-full flex items-center gap-2.5 px-3 py-2 min-h-[34px] text-left text-[12px] ' +
+  'text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel2 transition-colors ' +
+  'focus-visible:outline-none focus-visible:bg-mcc-panel2 focus-visible:text-mcc-text';
 
 /**
- * Header trigger button — reads its metadata from the registry. Toggle
- * variants (instructor) subscribe to their open flag for aria-pressed.
+ * Header tool menu — one quiet trigger, then every tool as a menu row.
+ *
+ * Behaviour is identical to the old pill row (same aria-label per item, same
+ * store call); only the presentation changed. Closes on Escape, outside click,
+ * or selection. The toggle item (instructor) reports aria-pressed.
+ */
+export const HeaderToolMenu: React.FC = () => {
+  const [open, setOpen] = React.useState(false);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative shrink-0" ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Open tools menu"
+        title="Tools — co-pilot, ML, ingest, space weather, rulebook, packets"
+        className="mcc-tool-trigger flex items-center gap-1.5 px-2.5 h-8 text-[12px] font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+      >
+        {open ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
+        <span className="hidden sm:inline">Tools</span>
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Tools"
+          className="absolute right-0 top-[calc(100%+6px)] z-50 w-64 bg-mcc-panel border border-mcc-line-strong py-1 shadow-xl shadow-black/60"
+        >
+          {NAV_HEADER.map((id) => (
+            <ToolMenuRow key={id} def={getModalDef(id)} onDone={() => setOpen(false)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ToolMenuRow: React.FC<{ def: ModalDef; onDone: () => void }> = ({ def, onDone }) => {
+  const nav = def.nav!;
+  const Icon = nav.icon;
+  const toggle = nav.toggle === true;
+  const isOpen = useModalStore((s) => (toggle ? s.open[def.id as ModalId] === true : false));
+  const onClick = () => {
+    if (toggle) {
+      useModalStore.getState().toggleModal(def.id as ModalId);
+    } else {
+      openModalId(def.id as ModalId);
+      onDone();
+    }
+  };
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      aria-label={nav.ariaLabel}
+      aria-pressed={toggle ? isOpen : undefined}
+      title={nav.title}
+      className={MENU_ROW}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden />
+      <span className="truncate">{nav.label}</span>
+      {toggle && isOpen && (
+        <span className="ml-auto text-[9px] uppercase tracking-wider text-mcc-caution">on</span>
+      )}
+    </button>
+  );
+};
+
+/**
+ * Single nav button — retained for any caller that still renders one trigger
+ * in place (the menu above covers the header). Neutral styling now; the
+ * per-tool `nav.className` in the registry is no longer used for painting.
  */
 export const ModalNavButton: React.FC<{ def: ModalDef }> = ({ def }) =>
   def.nav?.toggle ? <ToggleNavButton def={def} /> : <OpenNavButton def={def} />;

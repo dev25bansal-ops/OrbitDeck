@@ -43,7 +43,7 @@ export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ hi
   // panel surface, same header labels — the Suspense fallback must be
   // visually identical to the chunk it stands in for).
   return (
-    <div className="bg-mcc-panel p-3 rounded-xl border border-mcc-line shadow-sm">
+    <div className="bg-mcc-panel p-3 border border-mcc-line shadow-sm">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-mono font-bold text-mcc-text flex items-center space-x-1.5">
           <Activity className="w-3.5 h-3.5 text-mcc-info" />

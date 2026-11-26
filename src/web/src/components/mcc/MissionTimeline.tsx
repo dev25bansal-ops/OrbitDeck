@@ -536,7 +536,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
       data-testid="mission-timeline"
       data-compact={compact ? 'true' : undefined}
       aria-label="Mission timeline"
-      className={`relative flex flex-col gap-1 p-2 rounded-lg mcc-panel font-mono overflow-hidden ${className}`}
+      className={`relative flex flex-col gap-1 p-2 mcc-panel font-mono overflow-hidden ${className}`}
     >
       {seekFlash && (
         <span

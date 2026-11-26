@@ -66,7 +66,7 @@ const Lamp: React.FC<LampProps> = ({ label, state, litClass, textClass, testId }
       data-testid={testId}
       data-lamp-state={state}
       role="img"
-      className="flex flex-col items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-mcc-line bg-mcc-void select-none"
+      className="flex flex-col items-center justify-center gap-1 px-2 py-1.5 border border-mcc-line bg-mcc-void select-none"
       aria-label={`${label} lamp ${state.toLowerCase()}`}
     >
       <span
@@ -362,7 +362,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
     <section
       data-testid="master-alarm-panel"
       aria-label="Master alarm and annunciator panel"
-      className={`flex flex-col gap-2 p-2 rounded-lg border border-mcc-line bg-mcc-panel font-mono ${className}`}
+      className={`flex flex-col gap-2 p-2 border border-mcc-line bg-mcc-panel font-mono ${className}`}
     >
       {/* G01: visually-hidden live region — raises spoken assertively (alert),
           the return-to-nominal spoken politely (status). */}

@@ -644,7 +644,7 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
     expect(solar.getAttribute('data-channels')).toBe('eps-sa-cur-p,eps-net-p');
     expect(solar.getAttribute('data-points')).toBe('2,2');
     expect(screen.getByTestId('strip-nodata-eps-soc').textContent).toContain(
-      'NO DATA / CHANNEL NOT TELEMETERED',
+      'not telemetered',
     );
     expect(screen.getByTestId('strip-nodata-eps-batt-t')).not.toBeNull();
     expect(screen.getByTestId('strip-nodata-eps-sa-cur-s')).not.toBeNull();

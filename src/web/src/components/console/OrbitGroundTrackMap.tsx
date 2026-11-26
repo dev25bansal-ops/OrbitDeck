@@ -115,7 +115,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   );
 
   return (
-    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line rounded-xl overflow-hidden font-mono text-xs shadow-lg">
+    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden font-mono text-xs shadow-lg">
       {/* Header */}
       <div className="bg-mcc-panel2 p-3 border-b border-mcc-line flex items-center justify-between">
         <div className="flex items-center space-x-2">
@@ -139,7 +139,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
           viewBox="0 0 100 60"
           role="img"
           aria-label={groundTrackAriaLabel}
-          className="w-full h-full border border-mcc-line rounded-lg bg-mcc-void shadow-inner"
+          className="w-full h-full border border-mcc-line bg-mcc-void shadow-inner"
         >
           {/* Latitude & Longitude Grid Lines */}
           {[10, 20, 30, 40, 50].map(y => (
@@ -270,7 +270,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
         </svg>
 
         {/* Floating Sub-Satellite Coordinates Badge */}
-        <div className="absolute bottom-4 left-4 bg-mcc-panel/95 backdrop-blur-md px-3.5 py-1.5 rounded-lg border border-mcc-line text-[10px] space-y-0.5 shadow-md">
+        <div className="absolute bottom-4 left-4 bg-mcc-panel/95 backdrop-blur-md px-3.5 py-1.5 border border-mcc-line text-[10px] space-y-0.5 shadow-md">
           <div className="text-mcc-dim">
             LAT: <span className="text-mcc-text font-bold">
               {Number.isFinite(state.latitudeDeg)
@@ -292,7 +292,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
 
         {/* Active Ground Station Pass Telemetry */}
         {state.activeGroundStation && (
-          <div className="absolute top-4 right-4 bg-mcc-panel/95 backdrop-blur-md px-3.5 py-2 rounded-lg border border-mcc-line text-[10px] shadow-md max-w-[220px]">
+          <div className="absolute top-4 right-4 bg-mcc-panel/95 backdrop-blur-md px-3.5 py-2 border border-mcc-line text-[10px] shadow-md max-w-[220px]">
             <div className="flex items-center space-x-1.5 text-mcc-info font-bold mb-0.5">
               <Radio className="w-3.5 h-3.5 text-mcc-info animate-pulse" />
               <span className="truncate">{state.activeGroundStation.name}</span>
@@ -320,7 +320,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
           {(state.groundStations ?? []).map(gs => (
             <div
               key={gs.id}
-              className={`p-2 rounded-lg border shadow-sm ${
+              className={`p-2 border shadow-sm ${
                 gs.isInPass
                   ? 'bg-mcc-info/15 border-mcc-info/50 text-cyan-300 font-bold'
                   : 'bg-mcc-panel border-mcc-line text-mcc-text'

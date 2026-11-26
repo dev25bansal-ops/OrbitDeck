@@ -57,7 +57,7 @@ vi.mock('./StripChart', () => ({
 
 /* ── fixtures ───────────────────────────────────────────────────────────── */
 
-const BASE_CLASS = 'bg-mcc-void border border-mcc-line rounded-md p-2 flex flex-col gap-2';
+const BASE_CLASS = 'bg-mcc-void border border-mcc-line p-2 flex flex-col gap-2';
 
 /** The panel's empty-bank row text (StackedStripPanel.tsx:59). */
 const EMPTY_STATE = 'NO CHANNELS DOCKED';

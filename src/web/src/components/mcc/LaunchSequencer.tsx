@@ -367,7 +367,7 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
       <section
         data-testid="launch-sequencer-compact"
         aria-label="Launch sequencer (compact)"
-        className={`flex flex-col gap-2 p-2 rounded-lg mcc-panel font-mono ${className}`}
+        className={`flex flex-col gap-2 p-2 mcc-panel font-mono ${className}`}
       >
         {hero}
         <ul data-testid="compact-milestones" className="space-y-1 overflow-hidden">
@@ -392,7 +392,7 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
     <section
       data-testid="launch-sequencer"
       aria-label="Launch and LEOP sequencer"
-      className={`flex flex-col gap-2 p-2 rounded-lg mcc-panel font-mono ${className}`}
+      className={`flex flex-col gap-2 p-2 mcc-panel font-mono ${className}`}
     >
       {hero}
 

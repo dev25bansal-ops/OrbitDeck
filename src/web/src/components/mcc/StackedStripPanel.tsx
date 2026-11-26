@@ -60,7 +60,7 @@ export function StackedStripPanel({
   return (
     <section
       className={[
-        'bg-mcc-void border border-mcc-line rounded-md p-2 flex flex-col gap-2',
+        'bg-mcc-void border border-mcc-line p-2 flex flex-col gap-2',
         className ?? '',
       ]
         .filter(Boolean)

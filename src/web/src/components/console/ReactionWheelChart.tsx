@@ -41,7 +41,7 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
   // #1c3152); the recharts API, series colors, names and layout are
   // otherwise untouched.
   return (
-    <div className="bg-mcc-panel p-3 rounded-xl border border-mcc-line shadow-sm">
+    <div className="bg-mcc-panel p-3 border border-mcc-line shadow-sm">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-mono font-bold text-mcc-text flex items-center space-x-1.5">
           <Activity className="w-3.5 h-3.5 text-mcc-info" />

@@ -224,7 +224,7 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       tabIndex={-1}
       data-testid="video-wall"
       aria-label="Mission control video wall"
-      className={`bg-mcc-void border border-mcc-line rounded-lg p-2 grid grid-cols-4 grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
+      className={`bg-mcc-void border border-mcc-line p-2 grid grid-cols-4 grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
     >
       <h1 className="sr-only">Mission Control Video Wall</h1>
       <div className="col-span-4 min-h-0">

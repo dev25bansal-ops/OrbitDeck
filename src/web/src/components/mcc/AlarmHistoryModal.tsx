@@ -36,7 +36,7 @@ export interface AlarmHistoryModalProps {
 const FILTERS: readonly AlarmHistoryFilter[] = ['ALL', 'ACTIVE', 'CLEARED'];
 
 const filterButtonClass = (selected: boolean): string =>
-  `px-2.5 py-1 rounded border text-[10px] font-mono font-bold tracking-widest transition-colors ${
+  `px-2.5 py-1 border text-[10px] font-mono font-bold tracking-widest transition-colors ${
     selected
       ? 'border-mcc-info bg-mcc-info/15 text-mcc-info'
       : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:bg-mcc-line hover:text-mcc-text'
@@ -134,7 +134,7 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
       tabIndex={-1}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 focus:outline-none"
     >
-      <div className="flex flex-col w-full max-w-3xl max-h-[85vh] rounded-lg border border-mcc-line bg-mcc-panel shadow-2xl">
+      <div className="flex flex-col w-full max-w-3xl max-h-[85vh] border border-mcc-line bg-mcc-panel shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-2 px-4 py-3 border-b border-mcc-line">
           <History className="w-4 h-4 text-mcc-info" aria-hidden="true" />
@@ -149,7 +149,7 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
             onClick={onClose}
             aria-label="Close alarm history"
             data-testid="alarm-history-close"
-            className="p-1 rounded border border-mcc-line bg-mcc-panel2 hover:bg-mcc-line text-mcc-text transition-colors"
+            className="p-1 border border-mcc-line bg-mcc-panel2 hover:bg-mcc-line text-mcc-text transition-colors"
           >
             <X className="w-4 h-4" />
           </button>

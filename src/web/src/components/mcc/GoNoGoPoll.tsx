@@ -202,7 +202,7 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
     <section
       data-testid="gonogo-poll"
       aria-label="Go/No-Go status poll"
-      className={`flex flex-col gap-2 p-2 rounded-lg border border-mcc-line bg-mcc-panel font-mono ${className}`}
+      className={`flex flex-col gap-2 p-2 border border-mcc-line bg-mcc-panel font-mono ${className}`}
     >
       {/* Header: title + round progress + phase tag */}
       <header className="flex items-center justify-between gap-2">

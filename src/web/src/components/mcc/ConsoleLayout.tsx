@@ -141,8 +141,8 @@ const TileFrame: React.FC<{ title: string; children: React.ReactNode; className?
     className={`mcc-panel flex flex-col min-h-0 overflow-hidden ${className}`}
     aria-label={title}
   >
-    <header className="mcc-label flex items-baseline justify-between gap-2 px-2.5 py-1.5 border-b border-mcc-line shrink-0">
-      <span className="text-[10px] font-bold tracking-[0.18em]">{title}</span>
+    <header className="mcc-tile-head mcc-label flex items-baseline justify-between gap-2 px-2.5 py-1.5 shrink-0">
+      <span className="text-[9px] font-semibold tracking-[0.14em] text-mcc-dim">{title}</span>
     </header>
     <div className="flex-1 min-h-0 p-2">{children}</div>
   </section>
@@ -156,21 +156,20 @@ const TileFallback: React.FC<{ title: string }> = ({ title }) => (
   </div>
 );
 
-/** Honest empty strip: the channel is docked but nothing is telemetered. */
+/** Honest empty strip: the channel is docked but nothing is telemetered.
+ *  Redesign: this is a NEGATIVE space, so it whispers — a faint dashed frame
+ *  and a dim micro-label. It previously used the same 10px bold caution-yellow
+ *  as a live alarm, which made "nothing here" the loudest thing on a quiet
+ *  console. It must still be unmistakable (never a fake trace), just not shout. */
 const NoDataStrip: React.FC<{ def: ChannelDef }> = ({ def }) => (
-  <div className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2">
-    <div className="flex items-baseline justify-between gap-2 mb-1">
-      <span className="text-[10px] font-mono font-bold tracking-wider text-mcc-text truncate uppercase">
-        {def.title}
-      </span>
-      <span className="text-[9px] font-mono text-mcc-dim">{def.unit}</span>
-    </div>
-    <div
-      data-testid={`strip-nodata-${def.id}`}
-      className="h-24 flex items-center justify-center border border-dashed border-mcc-line rounded-sm bg-mcc-void"
-    >
-      <span className="text-[10px] font-mono tracking-widest text-mcc-caution">
-        NO DATA / CHANNEL NOT TELEMETERED
+  <div
+    data-testid={`strip-nodata-${def.id}`}
+    className="px-2 py-1.5 border-b border-mcc-line/60 last:border-b-0"
+  >
+    <div className="flex items-baseline justify-between gap-2">
+      <span className="text-[10px] font-mono text-mcc-dim truncate">{def.title}</span>
+      <span className="text-[9px] font-mono text-mcc-faint shrink-0">
+        {def.unit ? `${def.unit} · ` : ''}not telemetered
       </span>
     </div>
   </div>
@@ -234,7 +233,7 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
          and the two sibling landmarks never became distinct. */}
       {dead.length > 0 && (
         <section
-          className="bg-mcc-void border border-mcc-line rounded-md p-2 flex flex-col gap-2"
+          className="bg-mcc-void border border-mcc-line p-2 flex flex-col gap-2"
           aria-label={`${title} engineering strips — ${dead.length} channel${dead.length === 1 ? '' : 's'} not telemetered`}
         >
           {live.length === 0 && (
@@ -261,7 +260,7 @@ const BigClockTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   const clock = useMissionClock();
   return (
     <TileFrame title={panel.title ?? 'MISSION CLOCK'}>
-      <div className="mcc-inset rounded-md px-4 py-3 flex flex-col items-center gap-1">
+      <div className="mcc-inset px-4 py-3 flex flex-col items-center gap-1">
         <span className="mcc-label text-[9px]">{clock.phase}</span>
         <span
           data-testid="big-clock-primary"
@@ -285,7 +284,7 @@ const SpaceWxTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   const [open, setOpen] = useState(false);
   return (
     <TileFrame title={panel.title ?? 'SPACE WEATHER'}>
-      <div className="mcc-inset rounded-md px-3 py-4 flex flex-col items-center gap-2">
+      <div className="mcc-inset px-3 py-4 flex flex-col items-center gap-2">
         <span className="text-[10px] font-mono text-mcc-dim tracking-widest">
           HELIOPHYSICAL ENVIRONMENT MONITOR
         </span>
@@ -437,7 +436,10 @@ const IdentityColumn: React.FC<{ callsign: string; title: string; blurb: string 
 }) => {
   const clock = useMissionClock();
   return (
-    <aside className="col-span-12 xl:col-span-3 flex flex-col gap-3 min-h-0">
+    // self-start: the tiles column next to this one is taller than the
+    // viewport, and a stretched aside painted ~700 px of empty panel below
+    // the last card. The identity cards take their natural height instead.
+    <aside className="col-span-12 xl:col-span-3 flex flex-col gap-3 min-h-0 self-start">
       <div className="mcc-panel p-3">
         <div className="mcc-label text-[9px]">CONSOLE POSITION</div>
         <div
@@ -451,9 +453,13 @@ const IdentityColumn: React.FC<{ callsign: string; title: string; blurb: string 
       </div>
       <div className="mcc-panel p-3 flex flex-col gap-2">
         <div className="mcc-label text-[9px]">MISSION CLOCK</div>
+        {/* The one thing on a quiet console that should carry weight: the
+            primary readout at display size, tabular, no decoration. Its colour
+            is NOT decorative — caution while counting down and info after
+            liftoff is a flight-state signal several tests pin. */}
         <div
           data-testid="identity-clock-primary"
-          className={`mcc-readout text-2xl font-bold tabular-nums tracking-wider ${
+          className={`mcc-readout text-[28px] leading-none font-bold tabular-nums tracking-tight ${
             clock.tMinusDisplay !== null ? 'text-mcc-caution' : 'text-mcc-info'
           }`}
         >
@@ -461,13 +467,13 @@ const IdentityColumn: React.FC<{ callsign: string; title: string; blurb: string 
         </div>
         <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] font-mono">
           <dt className="mcc-label">TET</dt>
-          <dd className="mcc-readout text-right tabular-nums">{clock.tetDisplay}</dd>
+          <dd className="mcc-readout text-right tabular-nums text-mcc-dim">{clock.tetDisplay}</dd>
           <dt className="mcc-label">MET</dt>
-          <dd className="mcc-readout text-right tabular-nums">{clock.metDisplay}</dd>
+          <dd className="mcc-readout text-right tabular-nums text-mcc-dim">{clock.metDisplay}</dd>
           <dt className="mcc-label">PHASE</dt>
           <dd className="mcc-readout text-right text-mcc-nominal">{clock.phase}</dd>
           <dt className="mcc-label">STATUS</dt>
-          <dd className={`mcc-readout text-right ${clock.running ? 'text-mcc-nominal' : 'text-mcc-dim'}`}>
+          <dd className={`mcc-readout text-right ${clock.running ? 'text-mcc-nominal' : 'text-mcc-faint'}`}>
             {clock.running ? 'RUN' : 'STOP'}
           </dd>
         </dl>
@@ -516,7 +522,7 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
       aria-label={`${pos.callsign} console`}
       // Short viewports must not clip the tile stack (the strip bank is the
       // tallest column) — the console section scrolls internally instead.
-      className={`bg-mcc-void border border-mcc-line rounded-lg p-3 font-mono overflow-y-auto ${className}`}
+      className={`bg-mcc-void border border-mcc-line p-3 font-mono overflow-y-auto ${className}`}
     >
       <div className="grid grid-cols-12 gap-3">
         <IdentityColumn callsign={pos.callsign} title={pos.title} blurb={pos.blurb} />

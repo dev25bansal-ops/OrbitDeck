@@ -309,23 +309,23 @@ function CinematicRig({
 const AttitudeCompass: React.FC = React.memo(function AttitudeCompass() {
   const a = useTwinAttitude();
   return (
-    <div className="flex items-center space-x-2 bg-slate-900/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-slate-700 text-[11px] font-mono text-slate-200 shadow-md pointer-events-auto flex-shrink-0">
+    <div className="flex items-center space-x-2 bg-mcc-void/88 backdrop-blur-md px-3 py-1.5  border border-mcc-line text-[11px] font-mono text-mcc-text shadow-md pointer-events-auto flex-shrink-0">
       <div className="flex items-center space-x-1">
-        <span className="text-slate-400">R:</span>
-        <strong className="text-sky-400">{a.rollDeg.toFixed(2)}°</strong>
+        <span className="text-mcc-dim">R:</span>
+        <strong className="text-mcc-info">{a.rollDeg.toFixed(2)}°</strong>
       </div>
       <span className="text-slate-600">•</span>
       <div className="flex items-center space-x-1">
-        <span className="text-slate-400">P:</span>
-        <strong className="text-sky-400">{a.pitchDeg.toFixed(2)}°</strong>
+        <span className="text-mcc-dim">P:</span>
+        <strong className="text-mcc-info">{a.pitchDeg.toFixed(2)}°</strong>
       </div>
       <span className="text-slate-600">•</span>
       <div className="flex items-center space-x-1">
-        <span className="text-slate-400">Y:</span>
-        <strong className="text-sky-400">{a.yawDeg.toFixed(2)}°</strong>
+        <span className="text-mcc-dim">Y:</span>
+        <strong className="text-mcc-info">{a.yawDeg.toFixed(2)}°</strong>
       </div>
       <span className="text-slate-600 hidden md:inline">•</span>
-      <div className="hidden md:flex items-center space-x-1 text-emerald-400">
+      <div className="hidden md:flex items-center space-x-1 text-mcc-nominal">
         <Crosshair className="w-3 h-3" />
         <span>{a.mode}</span>
       </div>
@@ -351,7 +351,7 @@ const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React
       ? 'bg-mcc-critical text-white border-mcc-critical animate-pulse'
       : status === 'warning'
       ? 'bg-mcc-caution text-black border-mcc-caution'
-      : 'bg-slate-900/80 text-sky-300 border-slate-700 hover:bg-slate-800';
+      : 'bg-slate-900/80 text-mcc-info border-mcc-line hover:bg-mcc-panel2';
   const dotClass = (status: string | null): string =>
     status === 'critical' || status === 'emergency' ? 'bg-mcc-critical'
       : status === 'warning' ? 'bg-mcc-caution'
@@ -366,7 +366,7 @@ const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React
       <button
         onClick={() => onSelectComponent('RW-2')}
         aria-label={`RW-2 hotspot, ${statusText(rw2.status)}: ${rw2.currentDrawAmps === null || rw2.temperatureC === null ? 'no data' : `${rw2.currentDrawAmps.toFixed(2)} amps ${rw2.temperatureC.toFixed(1)} degrees`}`}
-        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(rw2.status)}`}
+        className={`px-2.5 py-1  text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(rw2.status)}`}
       >
         <Zap className="w-3 h-3" />
         <span>
@@ -379,7 +379,7 @@ const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React
       <button
         onClick={() => onSelectComponent('RW-1')}
         aria-label={`RW-1 hotspot, ${statusText(pins.rw1Status)}: ${pins.rw1Rpm === null ? 'no data' : `${pins.rw1Rpm.toFixed(0)} rpm`}`}
-        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(pins.rw1Status)}`}
+        className={`px-2.5 py-1  text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(pins.rw1Status)}`}
       >
         <Zap className="w-3 h-3" />
         <span>{pins.rw1Rpm === null ? 'RW-1: NO DATA' : `RW-1: ${pins.rw1Rpm.toFixed(0)} RPM`}</span>
@@ -388,9 +388,9 @@ const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React
       <button
         onClick={() => onSelectComponent('BatteryModule')}
         aria-label={`Battery hotspot, ${statusText(pins.batStatus)}: ${pins.batTempC === null ? 'no data' : `${pins.batTempC.toFixed(1)} degrees`} ${pins.socPct.toFixed(0)} percent`}
-        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(pins.batStatus)}`}
+        className={`px-2.5 py-1  text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(pins.batStatus)}`}
       >
-        <span className={`w-2 h-2 rounded-full ${dotClass(pins.batStatus)}`} />
+        <span className={`w-2 h-2  ${dotClass(pins.batStatus)}`} />
         <span>
           {pins.batTempC === null
             ? `BAT: NO DATA (${pins.socPct.toFixed(0)}%)`
@@ -411,16 +411,16 @@ const RwStatusBar: React.FC<{ onSelectComponent: (id: string) => void }> = React
         <button
           key={rw.id}
           onClick={() => onSelectComponent(`RW-${rw.id}`)}
-          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border backdrop-blur-md shadow transition flex items-center space-x-1.5 ${
+          className={`px-2.5 py-1.5  text-[11px] font-mono font-bold border backdrop-blur-md shadow transition flex items-center space-x-1.5 ${
             rw.status === 'critical'
               ? 'bg-rose-50 border-rose-400 text-rose-700 animate-pulse'
               : rw.status === 'warning'
               ? 'bg-amber-50 border-amber-400 text-amber-800'
               : rw.isActive
               ? 'bg-white/95 border-slate-200 text-slate-800 hover:border-sky-500'
-              : // AUDIT FIX (WCAG 1.4.3): standby text-slate-400 on
+              : // AUDIT FIX (WCAG 1.4.3): standby text-mcc-dim on
                 // bg-slate-100/80 measured ~2.8:1 — fails AA for 11px text.
-                'bg-slate-100/80 border-slate-300 text-slate-600'
+                'bg-slate-100/80 border-mcc-line text-slate-600'
           }`}
         >
           <Zap className="w-3 h-3" />
@@ -443,8 +443,8 @@ const BusIntegrityBadge: React.FC = React.memo(function BusIntegrityBadge() {
   const warnLow = limits?.warnLow ?? 70;
   const redlineLow = limits?.redlineLow ?? 40;
   return (
-    <div className="px-3 py-1.5 bg-white/95 backdrop-blur-md rounded-lg border border-slate-200 text-xs font-mono flex items-center space-x-2 shadow-md">
-      <span className="text-slate-500 font-semibold">BUS INTEGRITY:</span>
+    <div className="px-3 py-1.5 bg-white/95 backdrop-blur-md  border border-slate-200 text-xs font-mono flex items-center space-x-2 shadow-md">
+      <span className="text-mcc-faint font-semibold">BUS INTEGRITY:</span>
       <span className={`font-black ${
         h.globalHealth > warnLow ? 'text-emerald-600' : h.globalHealth > redlineLow ? 'text-amber-600' : 'text-rose-600'
       }`}>
@@ -477,24 +477,24 @@ const ViewerUnavailable: React.FC<{ onRetry?: () => void; error?: string | null 
 }) => {
   const causeKnown = onRetry !== undefined;
   return (
-    <div role="alert" className="relative w-full h-full bg-slate-900 flex items-center justify-center text-slate-200 font-mono text-xs border border-slate-300 rounded-xl">
+    <div role="alert" className="relative w-full h-full bg-slate-900 flex items-center justify-center text-mcc-text font-mono text-xs border border-mcc-line ">
       <div className="text-center p-4">
-        <div className="text-amber-300 font-bold mb-1">3D Digital Twin Unavailable</div>
-        <div className="text-slate-400">
+        <div className="text-mcc-caution font-bold mb-1">3D Digital Twin Unavailable</div>
+        <div className="text-mcc-dim">
           {causeKnown
             ? 'WebGL context lost or shader compile failed.'
             : 'The 3D view stopped on an error — cause unknown.'}{' '}
           Telemetry + 2D views are still active.
         </div>
         {error && (
-          <pre className="mt-2 max-w-md overflow-auto rounded border border-slate-700 bg-slate-950/70 p-2 text-left text-[11px] text-amber-200">
+          <pre className="mt-2 max-w-md overflow-auto rounded border border-mcc-line bg-slate-950/70 p-2 text-left text-[11px] text-amber-200">
             {error}
           </pre>
         )}
         {onRetry && (
           <button
             onClick={onRetry}
-            className="mt-3 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold transition cursor-pointer"
+            className="mt-3 px-3 py-1.5  bg-sky-600 hover:bg-mcc-accent text-white font-bold transition cursor-pointer"
           >
             Restore 3D View
           </button>
@@ -1090,14 +1090,14 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   return (
     <ErrorBoundary fallback={<ViewerUnavailable />}>
       <ViewerErrorBoundary>
-      <div className="relative w-full h-full bg-slate-950 overflow-hidden border border-slate-300 rounded-xl shadow-lg flex flex-col select-none">
+      <div className="relative w-full h-full bg-slate-950 overflow-hidden border border-mcc-line  shadow-lg flex flex-col select-none">
         {/* Top Viewport Header Bar (Title on Left, Attitude Compass on Right) */}
         <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none gap-2">
           {/* Spacecraft Metadata Badge */}
-          <div className="flex items-center space-x-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200 shadow-md text-xs font-mono text-slate-700 pointer-events-auto min-w-0">
-            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
+          <div className="flex items-center space-x-2 bg-white/95 backdrop-blur-md px-3 py-1.5  border border-slate-200 shadow-md text-xs font-mono text-mcc-text pointer-events-auto min-w-0">
+            <div className="w-2.5 h-2.5  bg-emerald-500 animate-pulse flex-shrink-0" />
             <span className="font-extrabold text-slate-900 truncate max-w-[130px] sm:max-w-[200px]">{busModel.name.toUpperCase()}</span>
-            <span className="text-slate-300">|</span>
+            <span className="text-mcc-text">|</span>
             <span className="text-sky-700 font-bold flex-shrink-0">{busModel.category}</span>
           </div>
 
@@ -1108,7 +1108,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
         {/* Viewport Navigation Bar (Row 2: Camera Presets on Left, Frame & Speed on Right) */}
         <div className="absolute top-12 left-3 right-3 z-10 flex items-center justify-between pointer-events-none gap-2">
           {/* Camera Presets Segmented Group */}
-          <div className="flex items-center bg-white/95 backdrop-blur-md rounded-lg border border-slate-200 shadow text-xs pointer-events-auto" role="group" aria-label="Camera presets">
+          <div className="flex items-center bg-white/95 backdrop-blur-md  border border-slate-200 shadow text-xs pointer-events-auto" role="group" aria-label="Camera presets">
             <button
               onClick={() => { setCameraPreset('default'); if (shadingMode === 'wireframe') setShadingMode('standard'); }}
               aria-pressed={activePreset === 'default' && shadingMode !== 'wireframe'}
@@ -1116,7 +1116,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               className={`px-2 py-1 rounded-l-lg flex items-center space-x-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'default' && shadingMode !== 'wireframe'
                   ? 'bg-sky-600 text-white font-bold'
-                  : 'text-slate-700 hover:text-sky-600'
+                  : 'text-mcc-text hover:text-sky-600'
               }`}
               title="Camera: Free Orbit Preset"
             >
@@ -1130,7 +1130,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               className={`px-2 py-1 flex items-center space-x-1 border-l border-slate-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'nadir' && shadingMode !== 'wireframe'
                   ? 'bg-sky-600 text-white font-bold'
-                  : 'text-slate-700 hover:text-sky-600'
+                  : 'text-mcc-text hover:text-sky-600'
               }`}
               title="Camera: Nadir Earth-Facing Payload"
             >
@@ -1144,7 +1144,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               className={`px-2 py-1 flex items-center space-x-1 border-l border-slate-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'solar' && shadingMode !== 'wireframe'
                   ? 'bg-sky-600 text-white font-bold'
-                  : 'text-slate-700 hover:text-sky-600'
+                  : 'text-mcc-text hover:text-sky-600'
               }`}
               title="Camera: Solar Array Wings"
             >
@@ -1158,7 +1158,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               className={`px-2 py-1 rounded-r-lg flex items-center space-x-1 border-l border-slate-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'adcs' && shadingMode !== 'wireframe'
                   ? 'bg-sky-600 text-white font-bold'
-                  : 'text-slate-700 hover:text-sky-600'
+                  : 'text-mcc-text hover:text-sky-600'
               }`}
               title="Camera: ADCS Reaction Wheel Bay"
             >
@@ -1173,10 +1173,10 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               onClick={() => { setCinematicActive(false); setFrameMode(frameMode === 'lvlh' ? 'eci' : 'lvlh'); }}
               aria-pressed={frameMode === 'eci'}
               aria-label={frameMode === 'lvlh' ? 'Frame LVLH active. Switch to ECI orbital view' : 'Frame ECI active. Switch back to LVLH attitude frame'}
-              className={`px-2 py-1 rounded-lg border text-xs shadow transition font-bold flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+              className={`px-2 py-1  border text-xs shadow transition font-bold flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 frameMode === 'eci'
                   ? 'bg-amber-600 text-white border-amber-600'
-                  : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-white'
+                  : 'bg-white/95 text-mcc-text border-slate-200 hover:bg-white'
               }`}
               title={
                 frameMode === 'lvlh'
@@ -1192,7 +1192,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             <select
               value={timeCompression}
               onChange={(e) => setTimeCompression(Number(e.target.value))}
-              className="px-1.5 py-1 rounded-lg border text-xs shadow bg-white/95 text-slate-700 border-slate-200 font-medium"
+              className="px-1.5 py-1  border text-xs shadow bg-white/95 text-mcc-text border-slate-200 font-medium"
               title="Orbit simulation speed (compression factor)"
               aria-label="Orbit simulation speed"
             >
@@ -1208,10 +1208,10 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               <button
                 onClick={() => setFollowSatellite(!followSatellite)}
                 aria-pressed={followSatellite}
-                className={`px-2 py-1 rounded-lg border text-xs shadow transition font-bold flex items-center space-x-1 ${
+                className={`px-2 py-1  border text-xs shadow transition font-bold flex items-center space-x-1 ${
                   followSatellite
                     ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-white'
+                    : 'bg-white/95 text-mcc-text border-slate-200 hover:bg-white'
                 }`}
                 title="Follow the satellite with the camera target (ECI only)"
               >
@@ -1222,7 +1222,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
         </div>
 
         {/* Viewport Display Mode Toggles (Vertical Dock on Right Edge) */}
-        <div className="absolute right-3 top-24 z-10 flex flex-col space-y-1.5 bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200 shadow-md pointer-events-auto">
+        <div className="absolute right-3 top-24 z-10 flex flex-col space-y-1.5 bg-white/95 backdrop-blur-md p-1  border border-slate-200 shadow-md pointer-events-auto">
           {/* AUDIT FIX (WCAG 4.1.2): icon-only toggles had no accessible
               name and no pressed state — screen readers announced four
               anonymous buttons. Each now carries aria-label + aria-pressed. */}
@@ -1231,8 +1231,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             onClick={() => setShowVectors(!showVectors)}
             aria-label="Toggle orbital guidance vectors"
             aria-pressed={showVectors}
-            className={`p-1.5 rounded-lg border text-xs shadow transition ${
-              showVectors ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
+            className={`p-1.5  border text-xs shadow transition ${
+              showVectors ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-mcc-text border-slate-200 hover:bg-slate-100'
             }`}
             title="Toggle Orbital Guidance Vectors (Sun / Nadir / Velocity)"
           >
@@ -1244,8 +1244,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             onClick={() => setShowHotspots(!showHotspots)}
             aria-label="Toggle telemetry hotspot pins"
             aria-pressed={showHotspots}
-            className={`p-1.5 rounded-lg border text-xs shadow transition ${
-              showHotspots ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
+            className={`p-1.5  border text-xs shadow transition ${
+              showHotspots ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-mcc-text border-slate-200 hover:bg-slate-100'
             }`}
             title="Toggle 3D Live Component Telemetry Hotspot Pins"
           >
@@ -1257,8 +1257,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             onClick={() => setShadingMode(shadingMode === 'thermal' ? 'standard' : 'thermal')}
             aria-label="Toggle thermal infrared shading"
             aria-pressed={shadingMode === 'thermal'}
-            className={`p-1.5 rounded-lg border text-xs shadow transition ${
-              shadingMode === 'thermal' ? 'bg-rose-600 text-white border-rose-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
+            className={`p-1.5  border text-xs shadow transition ${
+              shadingMode === 'thermal' ? 'bg-rose-600 text-white border-rose-600 font-bold' : 'bg-white/90 text-mcc-text border-slate-200 hover:bg-slate-100'
             }`}
             title="Toggle Thermal Infrared (FLIR) Heatmap Shading Mode"
           >
@@ -1270,8 +1270,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             onClick={() => setShadingMode(shadingMode === 'wireframe' ? 'standard' : 'wireframe')}
             aria-label="Toggle CAD wireframe shading"
             aria-pressed={shadingMode === 'wireframe'}
-            className={`p-1.5 rounded-lg border text-xs shadow transition ${
-              shadingMode === 'wireframe' ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-slate-100'
+            className={`p-1.5  border text-xs shadow transition ${
+              shadingMode === 'wireframe' ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-white/90 text-mcc-text border-slate-200 hover:bg-slate-100'
             }`}
             title="Toggle Structural CAD Wireframe Mode"
           >
@@ -1296,7 +1296,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               );
             }}
             disabled={xrSupported !== true}
-            className={`p-1.5 text-white rounded-lg text-xs font-mono font-bold flex items-center justify-center shadow transition ${
+            className={`p-1.5 text-white  text-xs font-mono font-bold flex items-center justify-center shadow transition ${
               xrSupported !== true
                 ? 'bg-slate-600 opacity-40 cursor-not-allowed'
                 : 'bg-indigo-600 hover:bg-indigo-700 active:scale-95'
@@ -1320,7 +1320,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
           <button
             onClick={handleEnterVr}
             disabled={xrVrSupported !== true}
-            className={`p-1.5 text-white rounded-lg text-xs font-mono font-bold flex items-center justify-center shadow transition ${
+            className={`p-1.5 text-white  text-xs font-mono font-bold flex items-center justify-center shadow transition ${
               xrVrSupported !== true
                 ? 'bg-slate-600 opacity-40 cursor-not-allowed'
                 : xrVrActive
@@ -1347,10 +1347,10 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             onClick={() => (cinematicActive ? setCinematicActive(false) : startCinematic())}
             aria-label="Toggle orbital cinematography"
             aria-pressed={cinematicActive}
-            className={`p-1.5 rounded-lg border text-xs shadow transition ${
+            className={`p-1.5  border text-xs shadow transition ${
               cinematicActive
                 ? 'bg-amber-600 text-white border-amber-600 font-bold animate-pulse'
-                : 'bg-white/90 text-slate-700 border-slate-200 hover:bg-white hover:text-amber-600'
+                : 'bg-white/90 text-mcc-text border-slate-200 hover:bg-white hover:text-amber-600'
             }`}
             title="20-second orbital cinematography dolly (wing close-up → nadir Earth reveal → ECI pull-back, with a sun lens flare)"
           >
@@ -1366,7 +1366,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             <details> keeps the visual footprint to one line until expanded.
             Reading VIEWER_SHORTCUTS keeps this from drifting from the grammar
             viewerKeymap.test.ts pins. */}
-        <div className="absolute top-24 left-3 z-10 pointer-events-auto bg-white/80 backdrop-blur-md rounded-lg border border-slate-200 shadow">
+        <div className="absolute top-24 left-3 z-10 pointer-events-auto bg-white/80 backdrop-blur-md  border border-slate-200 shadow">
           <details className="text-slate-800">
             <summary className="px-2 py-1 text-[11px] font-mono font-bold cursor-pointer select-none">
               Camera keys
@@ -1440,13 +1440,13 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               the chip means, not just its colour. */}
           <div className="flex items-center space-x-2 pointer-events-auto" role="status">
             {shadingMode === 'thermal' && (
-              <span className="px-2.5 py-1 bg-rose-950/90 text-rose-300 border border-rose-700 rounded-lg text-[11px] font-mono font-bold flex items-center space-x-1 shadow">
-                <Thermometer className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+              <span className="px-2.5 py-1 bg-rose-950/90 text-mcc-critical border border-rose-700  text-[11px] font-mono font-bold flex items-center space-x-1 shadow">
+                <Thermometer className="w-3.5 h-3.5 text-mcc-critical" aria-hidden="true" />
                 <span>THERMAL IR FLIR</span>
               </span>
             )}
             {orbitStatic.inEclipse && (
-              <span className="px-2.5 py-1 bg-slate-900/90 text-amber-400 border border-slate-700 rounded-lg text-[11px] font-mono font-bold flex items-center space-x-1 shadow">
+              <span className="px-2.5 py-1 bg-mcc-void/92 text-mcc-caution border border-mcc-line  text-[11px] font-mono font-bold flex items-center space-x-1 shadow">
                 <Sun className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
                 <span>ECLIPSE UMBRA</span>
               </span>

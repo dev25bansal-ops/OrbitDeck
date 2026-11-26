@@ -610,7 +610,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
 
   return (
     <section
-      className={`mcc-panel bg-mcc-panel border border-mcc-line rounded-md flex flex-col min-h-0 overflow-hidden ${className}`}
+      className={`mcc-panel bg-mcc-panel border border-mcc-line flex flex-col min-h-0 overflow-hidden ${className}`}
       aria-label="Trend recorder"
     >
       {/* header: title + REC indicator */}

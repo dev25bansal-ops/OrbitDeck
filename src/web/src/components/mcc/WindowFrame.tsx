@@ -447,7 +447,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       data-active={active ? '1' : '0'}
       role="group"
       aria-label={win.title}
-      className={`absolute flex flex-col rounded-md border bg-mcc-panel ${
+      className={`absolute flex flex-col border bg-mcc-panel ${
         active
           ? 'border-mcc-info/70 shadow-[0_12px_40px_rgba(0,0,0,0.65)]'
           : 'border-mcc-line shadow-[0_4px_16px_rgba(0,0,0,0.45)]'
@@ -470,7 +470,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         <div
           aria-hidden
           data-testid="wm-snap-preview"
-          className="pointer-events-none absolute z-50 rounded-md border-2 border-mcc-info/70 bg-mcc-info/10"
+          className="pointer-events-none absolute z-50 border-2 border-mcc-info/70 bg-mcc-info/10"
           style={{
             // Frame-root-local coords: overlay is authored in viewport space.
             left: snapPreview.x - win.rect.x,

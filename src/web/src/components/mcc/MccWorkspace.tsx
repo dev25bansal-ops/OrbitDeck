@@ -167,13 +167,13 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
           crew overflow chip, the console status label and the WM-mode toggle
           are siblings in the same bar (non-tab children inside a tablist
           break the AT contract). */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1 shrink-0 border-b border-mcc-line">
         <div
           ref={tablistRef}
           role="tablist"
           aria-label="Console position"
           onKeyDown={onTablistKeyDown}
-          className="flex items-center gap-1 min-w-0 overflow-x-auto"
+          className="flex items-center min-w-0 overflow-x-auto mcc-hscroll"
         >
         {CONSOLE_POSITIONS.map((p) => {
           const selected = p.id === position;
@@ -205,14 +205,8 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
               onClick={() => onPosition(p.id)}
               title={`${p.blurb} — ${seatTip}`}
               data-testid={`console-tab-${p.id}`}
-              className={`px-3 py-1.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded-lg border text-[12px] leading-tight font-mono flex items-center gap-1.5 transition-colors duration-200 cursor-pointer shrink-0 ${
-                selected
-                  ? // Token-derived glow (architecture pass): the old literal
-                    // rgba(79,148,248,0.35) duplicated --color-mcc-accent and
-                    // desynced on any retheme. Tailwind composes the shadow
-                    // COLOR from the token via the second utility.
-                    'bg-mcc-accent/90 text-white border-mcc-accent font-bold shadow-[0_0_14px] shadow-mcc-accent/35'
-                  : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2 hover:border-mcc-dim/50'
+              className={`mcc-tab px-3 py-2 min-h-[34px] text-[12px] leading-tight font-mono flex items-center gap-2 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
+                selected ? 'font-semibold' : ''
               }`}
             >
               <span
@@ -220,14 +214,12 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
                 data-testid={`seat-dot-${p.id}`}
                 className={dotClass}
               />
-              <span className="font-extrabold tracking-wider">{p.callsign}</span>
-              <span className={selected ? 'text-mcc-text' : 'text-mcc-dim'}>{p.title}</span>
+              <span className="tracking-[0.1em] text-[11px]">{p.callsign}</span>
+              <span className="text-[11px] opacity-70">{p.title}</span>
               {occ?.isMe && (
                 <span
                   data-testid={`seat-you-${p.id}`}
-                  className={`text-[12px] leading-tight font-bold px-1 rounded ${
-                    selected ? 'bg-white/25 text-white' : 'bg-mcc-crew/20 text-mcc-crew'
-                  }`}
+                  className="text-[9px] leading-tight font-bold px-1 py-px bg-mcc-crew/20 text-mcc-crew tracking-wider"
                 >
                   YOU
                 </span>
@@ -243,7 +235,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             title={`Standing by (no console): ${overflow.map(occupantLabel).join(', ')}`}
             // A02 NIT: the bare "+n" glyph needs a spoken name.
             aria-label={`${overflowCount} crew standing by without a console`}
-            className="px-1.5 py-0.5 rounded-md border border-mcc-line bg-mcc-panel2 text-[12px] leading-tight font-mono text-mcc-dim shrink-0"
+            className="px-1.5 py-0.5 border border-mcc-line bg-mcc-panel2 text-[12px] leading-tight font-mono text-mcc-dim shrink-0"
           >
             +{overflowCount}
           </span>
@@ -258,7 +250,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
           aria-label={wmMode ? 'Switch to docked console layout' : 'Switch to floating window layout'}
           data-testid="wm-mode-toggle"
           title="Toggle between the fixed console grid and draggable, snappable MCC windows — layout saved per console position; mode is global"
-          className={`px-3 py-1.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded-lg border text-[12px] leading-tight font-mono tracking-wider transition-colors duration-200 cursor-pointer shrink-0 ${
+          className={`px-3 py-1.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent border text-[12px] leading-tight font-mono tracking-wider transition-colors duration-200 cursor-pointer shrink-0 ${
             wmMode
               ? 'bg-mcc-info text-black border-mcc-info font-bold'
               : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2 hover:border-mcc-dim/50'
@@ -308,11 +300,15 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             </section>
 
             <aside
-              className="col-span-12 xl:col-span-4 min-h-0 flex flex-col gap-3 overflow-y-auto pr-0.5"
+              className="col-span-12 xl:col-span-4 min-h-0 flex flex-col gap-3"
               aria-label="Flight director rail"
             >
-              <LaunchSequencer className="shrink-0" />
-              <GoNoGoPoll label="FLIGHT READINESS" className="shrink-0" />
+              {/* The rail is height-constrained (one viewport column), so its
+                  two tall panels SHARE the height and scroll internally —
+                  previously both were shrink-0, the stack grew to ~830 px in a
+                  620 px column, and the voice loop fell below the fold. */}
+              <LaunchSequencer className="flex-1 min-h-0 overflow-y-auto" />
+              <GoNoGoPoll label="FLIGHT READINESS" className="flex-1 min-h-0 overflow-y-auto" />
               {/* A02 MAJOR-2: a rejected lazy import escapes the Suspense
                   fallback to the route boundary — isolate it so the rail
                   degrades to the honest OFFLINE tile instead. */}
@@ -330,7 +326,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
               behind the replay bar — the strip now takes its natural height
               and the console grid above absorbs the squeeze via its own
               internal scroll. */}
-          <MissionTimeline className="shrink-0" trackSamples={trackSamples} />
+          <MissionTimeline className="shrink-0 max-h-[32vh] overflow-hidden" trackSamples={trackSamples} />
         </div>
       )}
     </main>

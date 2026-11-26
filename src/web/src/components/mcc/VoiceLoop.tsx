@@ -375,7 +375,7 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
     <section
       data-testid="voice-loop"
       aria-label="Air-to-ground voice loop and intercom"
-      className={`flex flex-col gap-2 p-2 rounded-lg border border-mcc-line bg-mcc-panel font-mono ${className}`}
+      className={`flex flex-col gap-2 p-2 border border-mcc-line bg-mcc-panel font-mono ${className}`}
     >
       <h1 className="sr-only">Voice Loop</h1>
       {/* Header: title + TX LED */}
