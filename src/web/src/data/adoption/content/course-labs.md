@@ -2,11 +2,11 @@
 
 ## Why this matters to you
 
-You do not need to author anything for your first semester. Four drill scenarios and one ten-scenario campaign ship with the platform, and they cover the four subsystems a first operations course cares about. What follows is six exercises built only from what is in the box, each with an objective, the exact scenario to load, and what a correct after-action review should show.
+You do not need to author anything for your first semester. Ten drill scenarios and one ten-scenario campaign ship with the platform, and they cover the four subsystems a first operations course cares about. What follows is six exercises built only from what is in the box, each with an objective, the exact scenario to load, and what a correct after-action review should show.
 
 ## What you need
 
-- The four library scenarios in `src/web/src/scenarios/library/`: `01_ADCS-RW-001.yaml`, `02_EPS-BAT-002.yaml`, `03_ADCS-ST-003.yaml`, `04_PROP-VALVE-004.yaml`, plus `06_ADCS-RW-006.yaml` and the rest of the numbered set.
+- The ten library scenarios in `src/web/src/scenarios/library/`: `01_ADCS-RW-001.yaml` through `10_ADCS-FOD-010.yaml` (the first four — `01_ADCS-RW-001`, `02_EPS-BAT-002`, `03_ADCS-ST-003`, `04_PROP-VALVE-004` — are the ones these exercises load).
 - A console per student or pair, and the instructor panel for injection.
 - A way to record the AAR — export or screenshot — so the exercise can be assessed.
 

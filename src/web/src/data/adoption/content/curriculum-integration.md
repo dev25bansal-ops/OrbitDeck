@@ -10,7 +10,7 @@ This section is a twelve-week plan a lecturer can lift into a syllabus. Each wee
 
 - The built web app on the lab machines, or one server the cohort reaches over the network. If your lab has no server and no GPU, [a classroom with no server](workstation-classroom) is the deployment path, and it works on software rasterisation.
 - An account seat per student if you intend to grade across weeks. The anonymous trial seat is not durable across a reload — see [assessment and grading](assessment-grading) — so grading a twelve-week module requires named seats.
-- The four bundled scenarios in `src/web/src/scenarios/library/` and the PSLV-C59 campaign at `src/campaigns/pslv-c59.yaml`.
+- The ten bundled scenarios in `src/web/src/scenarios/library/` and the PSLV-C59 campaign at `src/campaigns/pslv-c59.yaml`.
 
 ## The twelve weeks
 
@@ -45,7 +45,7 @@ This section is a twelve-week plan a lecturer can lift into a syllabus. Each wee
 
 **The platform models five faults, not a curriculum's worth.** The supported vocabulary is exactly `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE` and `COMMS_LINK_LOSS`, plus a set of accepted aliases documented in `src/shared/faultNames.ts`. A module that needs a different failure mode — a gyro drift, a software watchdog reset — has to either extend the engine or teach that topic another way.
 
-**The scenario library is small, and the twelve-week plan reuses it deliberately.** Weeks 3, 5 and 7 reuse `ADCS-RW-001` with different constraints rather than pretending four drills are twelve. A lecturer who wants twelve distinct faults will be authoring.
+**The scenario library is small, and the twelve-week plan reuses it deliberately.** Weeks 3, 5 and 7 reuse `ADCS-RW-001` with different constraints rather than pretending ten drills are twelve. A lecturer who wants twelve distinct faults will be authoring.
 
 **Nothing here substitutes for a real operations course's content.** OrbitDeck provides the rehearsal surface; the subsystem lectures, the maths and the standards are yours. The platform assumes the student is being taught the underlying engineering elsewhere.
 
