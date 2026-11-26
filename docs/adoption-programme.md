@@ -73,18 +73,25 @@ behind nginx (the server does not serve static files; see `docker-compose.yml`).
 }
 ```
 
-3. Compile and verify:
+3. Compile and verify (from `src/web`; these scripts are not yet wired as npm
+   aliases, so call them directly — verified 2026-11-26):
 
 ```bash
-npm --prefix src/web run adoption:build
+node scripts/build-adoption.mjs
 ```
 
 ```bash
-npm --prefix src/web run adoption:check
+node scripts/build-limits-register.mjs
 ```
 
-4. Rebuild the app (`npm --prefix src/web run build`). `prebuild` runs the
-   generator automatically, so a stale registry cannot ship.
+```bash
+node scripts/build-adoption.mjs --check
+```
+
+4. Rebuild the app (`npm --prefix src/web run build`). `prebuild` runs
+   `scripts/copy-vault-docs.mjs`, NOT the adoption generator, so run the two
+   scripts above yourself before building — a stale registry is only caught by
+   the `--check` form.
 
 ### Fields
 

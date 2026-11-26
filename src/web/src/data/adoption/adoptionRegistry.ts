@@ -219,16 +219,16 @@ export const ADOPTION_SECTIONS: readonly AdoptionSection[] = [
     audience: "teams",
     group: "teams",
     summary: "Week by week from standing it up to reviewing rehearsal evidence, with a deliverable and a go/no-go check per phase.",
-    evidence: ["src/web/src/scenarios/library/01_ADCS-RW-001.yaml", "src/web/src/data/channelCatalog.ts"],
+    evidence: ["src/web/src/scenarios/library/01_ADCS-RW-001.yaml", "src/web/src/data/channelCatalog.ts", "docs/g1-spacecraft-profile-spec.md", "src/web/public/profiles/example-cubesat.yaml"],
     order: 40,
   },
   {
     slug: "connect-your-telemetry",
-    title: "Mapping your spacecraft telemetry onto the channel catalog",
+    title: "Mapping your spacecraft telemetry onto a runtime profile",
     audience: "teams",
     group: "teams",
-    summary: "The ChannelDef and extractor contract, and the honesty rule that an unmapped channel renders NO DATA.",
-    evidence: ["src/web/src/data/channelCatalog.ts", "src/web/src/types/channels.ts"],
+    summary: "Declare your channel set in YAML under public/profiles/: re-label, re-range and re-limit the shipped signals, add dark channels, and keep the NO DATA honesty rule.",
+    evidence: ["src/web/src/data/spacecraftProfile.ts", "src/web/public/profiles/example-cubesat.yaml", "src/web/public/profiles/default.yaml", "docs/g1-spacecraft-profile-spec.md", "src/web/src/types/channels.ts"],
     order: 41,
   },
   {
@@ -349,6 +349,11 @@ export const ADOPTION_SECTIONS: readonly AdoptionSection[] = [
     order: 60,
   },
 ];
+
+/** Look up a section by slug. Undefined for unknown slugs. */
+export function getAdoptionSection(slug: string): AdoptionSection | undefined {
+  return ADOPTION_SECTIONS.find((s) => s.slug === slug);
+}
 
 /** Sections in reading order for one audience (shared pages included). */
 export function adoptionPathFor(audience: 'universities' | 'teams'): AdoptionSection[] {
