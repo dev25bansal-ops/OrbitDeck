@@ -140,7 +140,7 @@
   },
   "wave_14": {
     "mission": "Instructor deck made profile-aware (the discoverability half), following wave 13's finding that the panel was hardcoded to three faults",
-    "status": "committed pending final gate",
+    "status": "LANDED as 5d4acf51. Final full serial suite: 327 files / 5,598 passed + 1 skipped / 0 failed, exit 0. tsc -b 0.",
     "what": "src/web/src/components/instructor/InstructorControlPanel.tsx now derives `admitsFault()` from getActiveFaultSelection() and gates each of the seven buttons on it. NULL selection (bundled catalog / no profile / the default build) admits everything, so the stock build keeps all seven — that is asserted, not assumed.",
     "precedent_followed": "Not a new design. MultiplayerRoomModal.tsx:197 already filters to `activeFaultSelection.enabled` and names the split: 'the picker is the discoverability half, the handler is the enforcement half.' The enforcement half is faultSelectionProblem (faultRouting.ts:332), which refuses an out-of-profile fault with a named diagnostic — so this change decides what is ADVERTISED, never what is ALLOWED.",
     "tests": "Two directions, both real: (1) existing 'offers a manual-injection control for every supported fault type' still passes, proving null-profile keeps all seven; (2) new 'offers only profile-admitted faults when a profile is active' compiles a one-fault profile, activates it, clicks every button, and requires the injectable set to be exactly ['SENSOR_RAIL_DROPOUT'].",
