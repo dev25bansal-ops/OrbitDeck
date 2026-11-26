@@ -130,10 +130,19 @@
       "A crashed parallel run silently DROPS files AND tests from the report — a green crashed run is weaker than it looks."
     ]
   },
+  "wave_12": {
+    "mission": "Builder-facing adoption guide truthful after G1/G2 + worked example profile",
+    "status": "committed",
+    "committed_as": "f7f79e38 on spike/g2-fault-contribution",
+    "dispatcher_verification": "tsc 0; 57/57 profile suites; limits register 30/30 sections; drift gate OK; build exit 0 with both profiles in dist/; audited all 112 added lines against shipped behaviour.",
+    "deliverables": "15 adoption sections + manifest corrected (five faults, six-of-19 live params, profile path with honest limits kept), G1 spec status header un-stale, public/profiles/example-cubesat.yaml + pinning test.",
+    "flagged_not_fixed": "'four drill scenarios' in six sections while the library holds ten (pre-existing library-count drift, out of wave scope) — queued."
+  },
   "next_missions": [
-    "G2 future faults: POWER_RAIL_FAILURE then SENSOR_RAIL_DROPOUT (same template as COMMS_LINK_LOSS)",
-    "docs-truth: health.json stale (2026-11-04) — regenerate or annotate",
-    "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
+    "docs-truth: 'four drill scenarios' -> ten in why-adopt/course-labs/curriculum-integration (flagged by wave 12)",
+    "G2 example faults: POWER_RAIL_FAILURE, SENSOR_RAIL_DROPOUT (template repeats)",
+    "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5",
+    "OWNER: merge the branches (see branches map); spike branches merge WITH their implementations"
   ],
   "branches": {
     "chore/agent-fleet": "fleet bootstrap + ledger",
