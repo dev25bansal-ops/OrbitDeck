@@ -33,7 +33,7 @@ An alias table accepts common synonyms and maps them onto those six — among ot
 
 3. **For each aliasable row, check the assumption.** A `PROP_TANK_LEAK` aliased onto `PROPULSION_OVERPRESSURE` gives you a pressure problem, not a propellant-loss problem. The rehearsal teaches pressure response, which may or may not be the thing you wanted.
 
-4. **For each representable row, check which parameters actually do anything.** The router allow-lists nineteen parameter keys, and only six are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec` and `link_down_to_db`. The remaining thirteen clear validation and are inert. A pack that sets `thermal_coupling_c_per_amp` looks tuned and is not; do not build a training exercise around a parameter that does nothing.
+4. **For each representable row, check which parameters actually do anything.** The router allow-lists twenty-one parameter keys, and only eight are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec` and `bus_voltage_floor_v`. The remaining thirteen clear validation and are inert. A pack that sets `thermal_coupling_c_per_amp` looks tuned and is not; do not build a training exercise around a parameter that does nothing.
 
 5. **Accept the out-of-scope rows as engine work.** If a failure mode matters enough to rehearse, it matters enough to implement. See [contributing](contribute-and-support) for how a new fault joins the vocabulary.
 
