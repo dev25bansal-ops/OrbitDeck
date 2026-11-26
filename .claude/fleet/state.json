@@ -138,6 +138,16 @@
     "deliverables": "15 adoption sections + manifest corrected (five faults, six-of-19 live params, profile path with honest limits kept), G1 spec status header un-stale, public/profiles/example-cubesat.yaml + pinning test.",
     "flagged_not_fixed": "'four drill scenarios' in six sections while the library holds ten (pre-existing library-count drift, out of wave scope) — queued."
   },
+  "wave_14": {
+    "mission": "Instructor deck made profile-aware (the discoverability half), following wave 13's finding that the panel was hardcoded to three faults",
+    "status": "committed pending final gate",
+    "what": "src/web/src/components/instructor/InstructorControlPanel.tsx now derives `admitsFault()` from getActiveFaultSelection() and gates each of the seven buttons on it. NULL selection (bundled catalog / no profile / the default build) admits everything, so the stock build keeps all seven — that is asserted, not assumed.",
+    "precedent_followed": "Not a new design. MultiplayerRoomModal.tsx:197 already filters to `activeFaultSelection.enabled` and names the split: 'the picker is the discoverability half, the handler is the enforcement half.' The enforcement half is faultSelectionProblem (faultRouting.ts:332), which refuses an out-of-profile fault with a named diagnostic — so this change decides what is ADVERTISED, never what is ALLOWED.",
+    "tests": "Two directions, both real: (1) existing 'offers a manual-injection control for every supported fault type' still passes, proving null-profile keeps all seven; (2) new 'offers only profile-admitted faults when a profile is active' compiles a one-fault profile, activates it, clicks every button, and requires the injectable set to be exactly ['SENSOR_RAIL_DROPOUT'].",
+    "test_fixture_gotchas_hit": "compileSpacecraftProfile rejects an empty `channels` array (profile/no-channels) and a channel without a finite range (profile/bad-range). Both surfaced because the test THROWS on a null compile rather than proceeding — a silent null would have meant 'no profile', all seven buttons, and a test that passed for the wrong reason. That guard is the point.",
+    "doc_drift_fixed": "channelResolver.ts's header said 'no consumer reads this yet', false since faultRouting.ts and MultiplayerRoomModal began reading it. Rewritten with the three consumers. FIRST attempt cited wrong lines (327-345 / 190-200); verified with grep and corrected to :332 / :197 — the same defect class I fixed in a6f0d021, caught by checking rather than trusting my own arithmetic.",
+    "gates": "tsc -b 0; InstructorControlPanel 20/20; full serial suite in progress at time of writing."
+  },
   "next_missions": [
     "G2 example faults: SENSOR_RAIL_DROPOUT (template repeat) — wave 13 in flight",
     "TWIN-01 pins (0090a508) unlanded on this branch — wave 13 in flight",
