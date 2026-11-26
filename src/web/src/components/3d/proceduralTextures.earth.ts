@@ -21,6 +21,7 @@
 
 import * as THREE from 'three';
 import { requestEarthAlbedoGrade } from './proceduralTexturesWorker';
+import { COASTLINE_GROUPS } from '../../data/mccCoastlines';
 
 /**
  * mulberry32 + EARTH_NOISE_SEED: byte-identical copies of the pair in
@@ -320,219 +321,49 @@ export function getEarthTexture(): THREE.CanvasTexture {
   ctx.fillStyle = oceanGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Helper: latitude/longitude → equirectangular pixel coords on 1024x512
+  // COASTLINE-BASED LANDMASSES.
+  //
+  // This block used to draw fourteen hand-placed ELLIPSES ("North America",
+  // "Eurasia", …) as stand-ins for continents. Raised to any resolution that
+  // still reads as painted blobs, because a continent approximated by an
+  // ellipse is a blob no texel count can rescue — the shape, not the sampling,
+  // was the tell.
+  //
+  // The repo already owns real simplified coastlines: COASTLINE_GROUPS
+  // (data/mccCoastlines.ts) is a frozen [lon, lat] polyline registry the MCC
+  // ground-track map draws. Using it here means the 3D globe and the 2D map
+  // show the SAME geography — they can no longer disagree about where Africa
+  // is — and it removes 200 lines of duplicate shape data.
+  //
+  // Fill rule: the registry's closed outlines repeat their first vertex, so a
+  // single path fill works. Land colour is chosen per latitude band because
+  // the registry carries no biome data; polar groups get ice, the rest a
+  // temperate/arid blend, which is honest at this fidelity.
   const ll = (lon: number, lat: number): [number, number] => [
-    (lon + 180) * (1024 / 360),
-    (90 - lat) * (512 / 180),
+    (lon + 180) * (width / 360),
+    (90 - lat) * (height / 180),
   ];
-  const deg2px = (d: number): number => d * (1024 / 360);
-
   ctx.lineWidth = 1.0;
-
-  // ---- 1. North America (lat 45, lon -100, ~70°×40°) — realistic forest olive/tan
-  {
-    const [cx, cy] = ll(-100, 45);
-    ctx.fillStyle = '#2c4029';
-    ctx.beginPath(); ctx.ellipse(cx, cy, deg2px(70), deg2px(40), -0.2, 0, Math.PI * 2); ctx.fill();
-    // Arid Great Basin / US Southwest
-    ctx.fillStyle = '#9e8055';
-    ctx.beginPath(); ctx.ellipse(cx - 15, cy + 18, deg2px(22), deg2px(16), -0.2, 0, Math.PI * 2); ctx.fill();
-  }
-
-  // ---- 2. South America (lat -15, lon -60, ~35°×50°)
-  {
-    const [cx, cy] = ll(-60, -15);
-    ctx.fillStyle = '#1c361e';
-    ctx.beginPath(); ctx.ellipse(cx, cy, deg2px(35), deg2px(50), 0.2, 0, Math.PI * 2); ctx.fill();
-    // Amazon basin (rich rainforest green)
-    ctx.fillStyle = '#234426';
-    ctx.beginPath(); ctx.ellipse(cx - 10, cy - 15, deg2px(20), deg2px(18), 0, 0, Math.PI * 2); ctx.fill();
-    // Patagonian arid steppe (south tip)
-    ctx.fillStyle = '#6b543c';
-    ctx.beginPath(); ctx.ellipse(cx + 5, cy + 55, deg2px(18), deg2px(15), 0.2, 0, Math.PI * 2); ctx.fill();
-  }
-
-  // ---- 3. Eurasia (lat 50, lon 80, ~140°×35°)
-  {
-    const [cx, cy] = ll(80, 50);
-    const rx = deg2px(140), ry = deg2px(35);
-    // Base European/Russian taiga and temperate forest
-    ctx.fillStyle = '#293e27';
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0.05, 0, Math.PI * 2); ctx.fill();
-    // Gobi & Taklamakan deserts
-    ctx.fillStyle = '#a68558';
-    const [gx, gy] = ll(105, 42);
-    ctx.beginPath(); ctx.ellipse(gx, gy, deg2px(20), deg2px(10), 0.1, 0, Math.PI * 2); ctx.fill();
-    // Arabian peninsula (lat ~22, lon ~48) — sandy desert in southern Eurasia
-    ctx.fillStyle = '#b89462';
-    const [ax, ay] = ll(48, 22);
-    ctx.beginPath(); ctx.ellipse(ax, ay, deg2px(18), deg2px(15), 0, 0, Math.PI * 2); ctx.fill();
-    // Boreal/tundra band along the Arctic edge of Eurasia
-    ctx.fillStyle = '#44563a';
-    ctx.beginPath(); ctx.ellipse(cx, cy - deg2px(28), rx * 0.95, deg2px(8), 0.05, 0, Math.PI * 2); ctx.fill();
-  }
-
-  // ---- 4. Africa (lat 0, lon 20, ~38°×55°)
-  {
-    const [cx, cy] = ll(20, 0);
-    const rx = deg2px(38), ry = deg2px(55);
-    // Sub-Saharan savanna
-    ctx.fillStyle = '#4d5735';
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0.1, 0, Math.PI * 2); ctx.fill();
-    // Sahara desert (lat ~22, lon ~15) — authentic ochre/sand
-    ctx.fillStyle = '#b5925f';
-    const [sx, sy] = ll(15, 22);
-    ctx.beginPath(); ctx.ellipse(sx, sy, deg2px(32), deg2px(15), -0.1, 0, Math.PI * 2); ctx.fill();
-    // Sahel transition band
-    ctx.fillStyle = '#7a7d4d';
-    const [shx, shy] = ll(15, 13);
-    ctx.beginPath(); ctx.ellipse(shx, shy, deg2px(30), deg2px(5), 0, 0, Math.PI * 2); ctx.fill();
-    // Congo basin rainforest
-    ctx.fillStyle = '#1c3821';
-    const [ccx, ccy] = ll(20, -2);
-    ctx.beginPath(); ctx.ellipse(ccx, ccy, deg2px(18), deg2px(10), 0, 0, Math.PI * 2); ctx.fill();
-    // Kalahari / Namib arid south
-    ctx.fillStyle = '#8c6b45';
-    const [kx, ky] = ll(20, -22);
-    ctx.beginPath(); ctx.ellipse(kx, ky, deg2px(20), deg2px(8), 0.1, 0, Math.PI * 2); ctx.fill();
-  }
-
-  // ---- 5. India (lat 20, lon 78, ~15°×18°) — triangular peninsula, NOT ellipse
-  {
-    const [cx, cy] = ll(78, 20);
-    const w = deg2px(15), h = deg2px(18);
-    ctx.fillStyle = '#2d4429';
+  ctx.lineJoin = 'round';
+  for (const group of COASTLINE_GROUPS) {
+    if (group.path.length < 3) continue;
     ctx.beginPath();
-    ctx.moveTo(cx - w * 0.7, cy - h * 0.55); // NW
-    ctx.lineTo(cx + w * 0.9,  cy - h * 0.4);  // NE
-    ctx.lineTo(cx + w * 0.2,  cy + h * 0.7);  // southern tip
-    ctx.closePath();
-    ctx.fill();
-    // Thar desert & Deccan arid plateau
-    ctx.fillStyle = '#9e8055';
-    ctx.beginPath();
-    ctx.ellipse(cx - w * 0.3, cy - h * 0.2, deg2px(5), deg2px(6), 0.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // ---- 6. Australia (lat -25, lon 135, ~35°×22°)
-  {
-    const [cx, cy] = ll(135, -25);
-    const rx = deg2px(35), ry = deg2px(22);
-    // Base coastal savanna
-    ctx.fillStyle = '#425232';
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, -0.1, 0, Math.PI * 2); ctx.fill();
-    // Australian outback (rich red/ochre earth)
-    ctx.fillStyle = '#944f2d';
-    ctx.beginPath(); ctx.ellipse(cx - 5, cy + 2, deg2px(22), deg2px(12), -0.1, 0, Math.PI * 2); ctx.fill();
-  }
-
-  // ---- 7. Japan (lat 36, lon 138, 3 small islands along a curved arc)
-  {
-    ctx.fillStyle = '#15803d';
-    ctx.strokeStyle = '#166534';
-    const arc: Array<[number, number]> = [
-      ll(130, 33),
-      ll(138, 36),
-      ll(142, 39),
-    ];
-    arc.forEach(([jx, jy]) => {
-      ctx.beginPath();
-      ctx.ellipse(jx, jy, deg2px(4), deg2px(5), 0.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+    let minLat = 90;
+    let maxLat = -90;
+    group.path.forEach(([lon, lat], i) => {
+      const [x, y] = ll(lon, lat);
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
     });
-  }
-
-  // ---- 8. New Zealand (lat -42, lon 172, two islands)
-  {
-    ctx.fillStyle = '#15803d';
-    ctx.strokeStyle = '#166534';
-    const [nzx, nzy] = ll(172, -41);
-    ctx.beginPath();
-    ctx.ellipse(nzx - deg2px(3), nzy, deg2px(4), deg2px(7), 0.3, 0, Math.PI * 2);
-    ctx.fill(); ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(nzx + deg2px(3), nzy + deg2px(6), deg2px(3), deg2px(5), 0.4, 0, Math.PI * 2);
-    ctx.fill(); ctx.stroke();
-  }
-
-  // ---- 9. Greenland (lat 72, lon -42, ~20°×15°)
-  {
-    const [cx, cy] = ll(-42, 72);
-    ctx.fillStyle = '#84cc16';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, deg2px(20), deg2px(15), 0, 0, Math.PI * 2);
+    ctx.closePath();
+    // Latitude-derived land colour: polar groups read as ice, everything else
+    // as a vegetated/arid mix. Not biome data — a latitude proxy, stated as one.
+    const polar = maxLat > 66 || minLat < -60;
+    ctx.fillStyle = polar ? '#dbe7ef' : '#25402a';
     ctx.fill();
-    ctx.strokeStyle = '#166534';
-    ctx.stroke();
-    // Permanent ice cap (large white overlay)
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, deg2px(15), deg2px(11), 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // ---- 10. Antarctica (lat -82, lon 0, full bottom band ~50px tall)
-  {
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, 462, width, 50);
-    // Slightly darker rocky outcrops along the Antarctic coast
-    ctx.fillStyle = '#78350f';
-    for (let lon = -180; lon <= 180; lon += 30) {
-      const [rx2, ry2] = ll(lon, -75);
-      ctx.beginPath();
-      ctx.ellipse(rx2, ry2, deg2px(8), deg2px(4), 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // ---- 11. Madagascar (lat -19, lon 47, ~6°×14°)
-  {
-    const [cx, cy] = ll(47, -19);
-    ctx.fillStyle = '#16a34a';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, deg2px(6), deg2px(14), 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#166534';
-    ctx.stroke();
-  }
-
-  // ---- 12. Iceland (lat 65, lon -19, ~5°×4°)
-  {
-    const [cx, cy] = ll(-19, 65);
-    ctx.fillStyle = '#84cc16';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, deg2px(5), deg2px(4), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#166534';
-    ctx.stroke();
-    // Ice cap overlay
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, deg2px(3), deg2px(2.5), 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // ---- 13. Borneo (lat 1, lon 114, ~9°×6°)
-  {
-    const [cx, cy] = ll(114, 1);
-    ctx.fillStyle = '#15803d';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, deg2px(9), deg2px(6), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#166534';
-    ctx.stroke();
-  }
-
-  // ---- 14. New Guinea (lat -4, lon 138, ~14°×6°)
-  {
-    const [cx, cy] = ll(138, -4);
-    ctx.fillStyle = '#15803d';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, deg2px(14), deg2px(6), -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#166534';
+    ctx.strokeStyle = polar ? '#b9cddb' : '#1b3320';
     ctx.stroke();
   }
 
