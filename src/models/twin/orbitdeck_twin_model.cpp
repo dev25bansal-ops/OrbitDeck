@@ -101,7 +101,7 @@ SatelliteTwinEngine::SatelliteTwinEngine(double alt_km, double /*inc_deg*/, doub
 // cell balance by commit 868f1921. This fix adds the TS-authority thermal
 // NODE relaxation (§4b) that the audit's "TS thermal nodes" parity ask
 // requires: the C++ cell balance alone cannot reproduce the TS thermalNodes
-// array, so §4b ports physicsEngine.ts:1308-1326 one-to-one (exponential
+// array, so §4b ports physicsEngine.ts:1440-1456 one-to-one (exponential
 // relax τ=20 s toward hardware targets, node temp rounded to 3 decimals —
 // bit-identical to TS `parseFloat(x.toFixed(3))`) so a future parity vector
 // sampled over thermalNodes can be compared. PARITY STATUS: vectors not yet
@@ -173,7 +173,7 @@ void SatelliteTwinEngine::Step() {
     }
 
     // 2. ADCS Reaction Wheel Mechanics (TWIN-01: non-vacuous torque ODE)
-    //    TS authority (physicsEngine.ts:1381-1383, verified 2026-11-04):
+    //    TS authority (physicsEngine.ts:1239-1241, verified 2026-11-26):
     //    speed = setpoint - max(0, mu-0.03)*12000 (seeded +/-20 RPM noise
     //    deliberately omitted, deterministic twin). Current map is the TS
     //    empirical I = 0.38+(mu-0.011)*35, NOT I=T/Kt (no Kt in TS). The
@@ -268,7 +268,7 @@ void SatelliteTwinEngine::Step() {
     }
 
     // 4b. TS-authority thermal node relaxation (TWIN-02 parity port).
-    //     Direct port of physicsEngine.ts:1308-1326 (§3b thermal node
+    //     Direct port of physicsEngine.ts:1440-1456 (§3b thermal node
     //     coupling): each thermalNodes entry relaxes exponentially toward the
     //     hardware it names, tau = 20 s, rendered value rounded to 3 decimals
     //     (TS: parseFloat(x.toFixed(3))). The C++ twin has no propulsion,

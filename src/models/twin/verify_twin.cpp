@@ -12,9 +12,12 @@
  *                 state field (orbit/ADCS/EPS).
  *   G2 fault    : RW-2 friction ramped 0.011 -> 0.085 at the documented rate
  *                 (0.0015/s => 4934 steps @ dt = 0.01 s), then held ->
- *                 i_fault pinned to the hand-derived steady state
- *                 0.38 + (0.085010 - 0.011) * 35 = 2.970350 A (enforced
- *                 2.5 < i < 3.5 plus a +-0.005 A pin), RW-2 temp pinned to
+ *                 the TS friction-map component is pinned to the
+ *                 hand-derived steady state 0.38 + (0.085010 - 0.011) * 35 =
+ *                 2.970350 A (enforced 2.5 < i < 3.5 plus a +-0.01 A pin on
+ *                 the MAP); the total adds the TWIN-01 T_motor/Kt term and is
+ *                 measured 3.1710 A (required: total >= map - 0.01 and
+ *                 total - map < 0.5). RW-2 temp pinned to
  *                 23.5 + 0.074010 * 650 = 71.6065 C (enforced 70 < t <= 78
  *                 plus a +-0.1 C pin). Other wheels stay < 0.5 A.
  *   G3 ground   : ground-track latitude stays within +/-90 deg for a full
@@ -32,12 +35,20 @@
  *                 hard-fails in a default build, or prints FORMALLY DESCOPED
  *                 in a descope build (-DORBITDECK_REQUIRE_TS_CPP_PARITY=OFF).
  *                 See the PARITY note printed at the end of this harness.
- *   G7 wheel-thermal : two model-behavior pins added with the Item A/C rework:
+ *   G7 wheel-thermal : model-behavior pins added with the Item A/C rework and
+ *                 strengthened by TWIN-01 (2026-11-25):
  *                 (a) wheel bearing-fault DROOP — an injected friction change
  *                 drags a spinning wheel's reported speed below its commanded
  *                 setpoint by a hand-derived, pinned amount (the web twin's
  *                 `setpoint - max(0, mu - 0.03) * 12000` droop), not zero and
- *                 not an integrated drift; (b) cell thermal EQUILIBRIUM — at
+ *                 not an integrated drift;
+ *                 (c) TWIN-01 torque ODE + motor current — five quantitative
+ *                 pins on a one-step transient (exact Euler step of
+ *                 dw/dt = (w_tgt - w)/tau, formula consistency, anti-snap,
+ *                 exact T_motor/Kt current term, long-run convergence); each
+ *                 proven to fail on both pre-TWIN-01 models (vacuous ODE and
+ *                 instant-droop) in .claude/fleet/reports/wave-3-twin-01.md;
+ *                 (b) cell thermal EQUILIBRIUM — at
  *                 zero load the full nonlinear heat balance
  *                 (m·Cp·dT/dt = I²R − hA(T⁴ − T_env⁴)) settles the cell at the
  *                 21.6 C nominal (T_env).
@@ -205,8 +216,8 @@ int main(int argc, char** argv) {
      * forcing mu directly to 0.085; once terminal mu is reached we stop
      * injecting and hold, then measure the steady-state fault current. */
     std::printf("[G2] fault run: RW-2 friction ramp 0.011 -> 0.085 "
-               "(gate: 2.5 < i_fault < 3.5, pinned 2.970350 +/- 0.005 A; "
-               "temp 70 < t <= 78, pinned 71.6065 +/- 0.1 C)\n");
+               "(gate: 2.5 < i_total < 3.5, map pinned 2.970350 +/- 0.01 A, "
+               "total = map + T/Kt; temp 70 < t <= 78, pinned 71.6065 +/- 0.1 C)\n");
     {
         orbitdeck_twin_engine_t* twin = orbitdeck_twin_init(520.0, 97.4, 0.01);
         CHECK(twin != nullptr);
@@ -298,8 +309,8 @@ int main(int argc, char** argv) {
             CHECK(a->rw_temps[1] > 70.0 && a->rw_temps[1] <= 78.0);
             CHECK(std::fabs(a->rw_temps[1] - 71.6065) <= 0.1);
             std::printf("  terminal mu %.6f at step %d (ramp %d, total %d); "
-                        "measured i_fault %.4f A (pinned 2.970350 +/- 0.005; "
-                        "gate > 2.5, ramp-rate gate +-%d steps); "
+                        "measured i_total %.4f A, i_map pinned 2.970350 +/- 0.01 "
+                        "(total = map + T/Kt; gate > 2.5, ramp-rate gate +-%d steps); "
                         "RW-2 temp %.2f C (pinned 71.6065 +/- 0.1)\n",
                         a->rw_frictions[1], reached_step, ramp_steps, total_steps,
                         i_fault, ramp_steps, a->rw_temps[1]);
@@ -418,7 +429,7 @@ int main(int argc, char** argv) {
      *   (a) WHEEL DROOP (Item A): the web twin holds a spinning wheel at its
      *       commanded setpoint and lets a degrading bearing drag the reported
      *       speed below it via  setpoint - max(0, mu - 0.03) * 12000
-     *       (physicsEngine.ts:1172). The old "torque ODE" was vacuous (its
+     *       (physicsEngine.ts:1241). The old "torque ODE" was vacuous (its
      *       numerator was structurally zero, so an injected friction change
      *       moved the speed by EXACTLY 0). This pin drives RW-1's mu past the
      *       0.03 knee at the documented 0.0015/s ramp rate and asserts the
@@ -482,7 +493,41 @@ int main(int argc, char** argv) {
                         a->rw_frictions[0], a->rw_speeds[0], setpoint1,
                         expected_reported, a->rw_speeds[2]);
 
-            /* (c) TWIN-01 torque ODE: non-vacuous transient + T/Kt term. */
+            /* (c) TWIN-01 torque ODE: non-vacuous transient + T/Kt term.
+             *
+             * Strengthened 2026-11-25 (wave 3): the pre-existing checks above
+             * only prove "a torque term exists" (presence, |total-map| > 0.01)
+             * and would PASS on the droop-only predecessor that computed the
+             * speed instantaneously. The five pins below state the exact
+             * dynamics and fail on BOTH historical pre-TWIN-01 states:
+             *
+             *   state B (`362b04e6`, the audit's "structurally zero" ODE):
+             *     domega/dt = (mu*w - mu*w)/J = 0, current = friction map only.
+             *   state A (`2e2f9c74`, droop-only predecessor of the fix):
+             *     speed snaps instantly to setpoint-droop, current = map only.
+             *
+             * Model law under test (orbitdeck_twin_model.cpp Step §2):
+             *   w_tgt  = setpoint - max(0, mu - 0.03) * 12000        [RPM]
+             *   T_motor = J*(w_tgt - w)/tau + mu*0.001*w             [N*m]
+             *   dw/dt  = (T_motor - drag)/J = (w_tgt - w)/tau        [rad/s^2]
+             *   I      = 0.38 + (mu-0.011)*35 + T_motor/Kt            [A]
+             * (TS authority: droop law physicsEngine.ts:1241; regulator
+             *  approach() with tau = 3.0 physicsEngine.ts:654,834; friction
+             *  current map physicsEngine.ts:1239.)
+             *
+             * Scenario: reset; inject rate 4.0/s once -> mu = 0.011+4.0*0.01
+             * = 0.051; one Step at dt = 0.01. Hand derivation:
+             *   droop   = (0.051 - 0.03)*12000        = 252 RPM
+             *   w_tgt   = 2450 - 252                  = 2198 RPM
+             *   w_next  = 2450 + (2198-2450)*(0.01/3) = 2449.16 RPM
+             *   w0_rad  = 2450*pi/30                  = 256.5634 rad/s
+             *   drag    = 0.051*0.001*256.5634        = 0.0130847 N*m
+             *   J*dw/tau= 0.002*(-26.3894)/3          = -0.0175929 N*m
+             *   T_motor = -0.0045082 N*m  (braking; negative)
+             *   I_torque= T_motor/0.05                = -0.0901637 A
+             *   I_map   = 0.38 + (0.051-0.011)*35     = 1.780 A
+             *   I_total = 1.780 - 0.0901637           = 1.6898363 A
+             */
             orbitdeck_twin_reset(twin, 520.0, 97.4, 0.01);
             {
                 const double w0 = orbitdeck_twin_get_adcs(twin)->rw_speeds[0];
@@ -498,8 +543,59 @@ int main(int argc, char** argv) {
                  * torque term's presence is proven by |total-map| > 0.01,
                  * not by its sign. */
                 CHECK(std::fabs(a2->rw_currents[0] - i_map_now) > 0.01);
-                std::printf("  TWIN-01 transient: w %.1f -> %.1f RPM; I %.3f vs map %.3f\n",
-                            w0, a2->rw_speeds[0], a2->rw_currents[0], i_map_now);
+
+                /* --- new quantitative pins (wave 3) ----------------------- */
+                const double pi_v = std::acos(-1.0);
+                const double rad_s_per_rpm = 2.0 * pi_v / 60.0;
+                const double dt_v = 0.01;          // engine dt for this scenario
+                const double tau_v = 3.0;          // RW_REGULATOR_TAU_S
+                const double j_v = 0.002;          // RW_INERTIA_J
+                const double kt_v = 0.05;          // RW_TORQUE_CONSTANT_KT
+                const double mu_now = a2->rw_frictions[0];               // 0.051
+                const double droop_now = (mu_now > 0.03)
+                    ? (mu_now - 0.03) * 12000.0 : 0.0;                   // 252 RPM
+                const double w_tgt = 2450.0 - droop_now;                 // 2198 RPM
+                const double w_next = a2->rw_speeds[0];
+                /* (i) hand-derived literal: one Euler step of dw/dt=(w_tgt-w)/tau.
+                 * Fails state A (2198 vs 2449.16, |diff| 251 RPM) and state B
+                 * (2450 vs 2449.16, |diff| 0.84 RPM). */
+                CHECK(std::fabs(w_next - 2449.16) <= 0.01);
+                /* (ii) formula-consistent regulator step — pins the ODE law
+                 * itself, not just one number. Fails A (251 RPM) and B (0.84 RPM). */
+                const double w_next_expect = w0 + (w_tgt - w0) * (dt_v / tau_v);
+                CHECK(std::fabs(w_next - w_next_expect) <= 1e-5);
+                /* (iii) the transient must NOT be an instant snap to w_tgt:
+                 * the wheel is still approaching. Fails state A (w == w_tgt). */
+                CHECK(std::fabs(w_next - w_tgt) >= 0.5);
+                /* (iv) exact T_motor/Kt current term, sign included.
+                 * I_torque_expected = (J*(w_tgt-w0)/tau + mu*0.001*w_rad)/Kt
+                 * = -0.090163 A. Fails A and B (torque term absent: 0). */
+                const double w0_rad = w0 * rad_s_per_rpm;
+                const double w_tgt_rad = w_tgt * rad_s_per_rpm;
+                const double drag_now = mu_now * 0.001 * w0_rad;
+                const double t_motor_now = j_v * (w_tgt_rad - w0_rad) / tau_v
+                                           + drag_now;
+                const double i_torque_expect = t_motor_now / kt_v;
+                CHECK(std::fabs((a2->rw_currents[0] - i_map_now) - i_torque_expect)
+                      <= 1e-4);
+                /* Capture the transient values NOW: get_adcs() returns a pointer
+                 * into engine state, so it aliases later steps (the 5000-step
+                 * loop below would otherwise make this diagnostic print the
+                 * settled current, not the transient one). */
+                const double i_total_transient = a2->rw_currents[0];
+                const double i_torque_transient = i_total_transient - i_map_now;
+                /* (v) long-run convergence through the ODE: hold mu (no further
+                 * injection) and step 5000x (50 s = 16.7 tau); the integrated
+                 * speed must have settled onto the TS droop target. Fails
+                 * state B (stays 2450, 252 RPM away). */
+                for (int s = 0; s < 5000; ++s) orbitdeck_twin_step(twin);
+                const orbitdeck_adcs_state_t* a3 = orbitdeck_twin_get_adcs(twin);
+                CHECK(std::fabs(a3->rw_speeds[0] - w_tgt) <= 0.01);
+                std::printf("  TWIN-01 transient: w %.1f -> %.4f RPM (pinned "
+                            "2449.16, w_tgt %.1f); I %.4f vs map %.4f, "
+                            "I_torque %.5f (pinned -0.090164); settled %.3f RPM\n",
+                            w0, w_next, w_tgt, i_total_transient, i_map_now,
+                            i_torque_transient, a3->rw_speeds[0]);
             }
 
             /* (b) Thermal equilibrium: zero bus load for the whole run, so I^2R

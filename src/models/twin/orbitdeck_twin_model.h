@@ -174,7 +174,7 @@ private:
     double rw_speed_setpoints[4] = {2450.0, 1800.0, 2100.0, 0.0};
 
     /* Thermal-node array (TWIN-02): mirror of TS thermalNodes
-     * (physicsEngine.ts:511-522 seeds, 1308-1326 coupling). Node order
+     * (physicsEngine.ts:524-534 seeds, 1440-1456 coupling). Node order
      * matches TS id order: OBC, BAT, PAYLOAD, RW_BOX, TX_S_BAND, PROPULSION.
      * Used by Step() §4b; kept POD for future parity sampling. */
     struct ThermalNode { double temperature_c; };
@@ -203,7 +203,7 @@ private:
      * ADCS wheel bearing-fault droop (Item A). The web twin holds a spinning
      * wheel at its setpoint and lets a degrading bearing drag the reported
      * speed below it:  speed = setpoint - max(0, mu - R_W_DROOP_KNEE)
-     * * R_W_DROOP_RPM_PER_FRIC  (src/web/src/sim/physicsEngine.ts:1172, with
+     * * R_W_DROOP_RPM_PER_FRIC  (src/web/src/sim/physicsEngine.ts:1241, with
      * the seeded noise term deliberately omitted — see Step, section 2). Both
      * constants are used by Step(), so (unlike the removed J2) each one is a
      * claim the code backs.
@@ -212,7 +212,7 @@ private:
     static constexpr double R_W_DROOP_RPM_PER_FRIC = 12000.0; /* RPM lost per unit mu above the knee */
     /*
      * Wheel torque ODE (TWIN-01): T = J*dw/dt + c*mu*w (drag torque), so
-     * dw/dt = (T_motor - drag)/J. TS authority (physicsEngine.ts:1381-1383)
+     * dw/dt = (T_motor - drag)/J. TS authority (physicsEngine.ts:1239-1241
      * still reports speed as setpoint-minus-droop and derives current from
      * the empirical friction map I = 0.38+(mu-0.011)*35, NOT from I=T/Kt
      * (no Kt exists in TS to port). The ODE is an AUXILIARY bounded
@@ -250,7 +250,7 @@ private:
     static constexpr double CELL_RAD_AREA_A      = 0.01;         /* m^2, effective heat-exchange area/cell */
     static constexpr double CELL_INTERNAL_R_OHM  = 0.002;        /* ohm, cell ohmic (I^2 R) resistance */
     static constexpr double CELL_ENV_TEMP_K      = 21.6 + 273.15;/* K, TCS-held interior = 21.6 C nominal */
-    /* Thermal-node relaxation tau (physicsEngine.ts:1309, 20 s). Used by §4b. */
+    /* Thermal-node relaxation tau (physicsEngine.ts:1441, 20 s). Used by §4b. */
     static constexpr double NODE_THERMAL_TAU_S   = 20.0;
 };
 
