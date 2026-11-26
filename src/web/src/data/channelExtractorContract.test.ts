@@ -13,8 +13,9 @@
  *    id, empty cell array, …) — callers must treat null as 'no sample',
  *    never as 0."
  *
- * That is a load-bearing sentence, because every consumer (`ConsoleLayout.tsx:86`,
- * `panelSampling.ts:75`) filters on exactly it:
+ * That is a load-bearing sentence, because every consumer
+ * (`ConsoleLayout.tsx:85`, `panelSampling.ts:85` — both via the single
+ * resolution point `data/channelResolver.ts` since G1) filters on exactly it:
  *
  *   const v = extract(frame.state);
  *   if (v !== null && Number.isFinite(v)) out.push({ tMs, value: v });
