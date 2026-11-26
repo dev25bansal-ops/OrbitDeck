@@ -81,11 +81,14 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
  * and :562 stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
- * 4 of the 17 keys below are read today, each at the line cited:
- *   friction_rate_per_sec          -> physicsEngine.ts:1180
- *   tracked_stars_drop_to          -> physicsEngine.ts:1278
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1298
- *   terminal_pressure_bar          -> physicsEngine.ts:1299
+ * 6 of the 19 keys below are read today, each at the line cited (re-measured
+ * 2026-11-26 after the G2 COMMS_LINK_LOSS arm landed):
+ *   friction_rate_per_sec          -> physicsEngine.ts:1211
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1309
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1329
+ *   terminal_pressure_bar          -> physicsEngine.ts:1330
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1357
+ *   link_down_to_db                -> physicsEngine.ts:1358
  * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
  * twin, and no arm reads them, so a pack that configures one looks configured and is
  * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
@@ -93,7 +96,7 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * no params key at all): internal_short_resistance_ohm,
  * exothermic_heating_rate_c_per_sec, terminal_temperature_c,
  * voltage_decay_rate_v_per_sec. STAR_TRACKER: corrupted_pattern_matching,
- * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:1181`
+ * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:1212`
  * hardcodes `Math.min(0.085, 0.011 + ...)` - the same numbers the shipped pack
  * declares for friction_coeff_initial/friction_coeff_terminal - so that pack agrees
  * with the twin by coincidence of value, not by being read. This is NEW-FRICT-1 from
@@ -138,6 +141,13 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
     'pressure_ramp_rate_bar_per_sec',
     'terminal_pressure_bar',
     'burst_threshold_bar',
+  ],
+  // G2: both keys are read by the engine arm (physicsEngine.ts FAULT 5) — the
+  // terminal SNR floor and the ramp rate. No inert keys: the G2 effect suite
+  // machine-checks every declared key against a real fault.params access.
+  COMMS_LINK_LOSS: [
+    'drop_rate_db_per_sec',
+    'link_down_to_db',
   ],
 };
 

@@ -83,6 +83,7 @@ const EFFECT_EPSILON: Readonly<Record<string, number>> = {
   BATTERY_CELL2_THERMAL_RUNAWAY: 0.1, // cell temperature, °C
   STAR_TRACKER_LOCK_LOSS: 1, // tracked-star count, integer
   PROPULSION_OVERPRESSURE: 0.01, // bar
+  COMMS_LINK_LOSS: 0.5, // comms-tx, dBm (PA ramps 30 dBm toward the floor)
 };
 
 const engineLines = engineSrc.split(/\r?\n/);

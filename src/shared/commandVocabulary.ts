@@ -59,6 +59,12 @@ export const FLIGHT_COMMANDS = [
   // NOT added to TRAINEE_ALLOWED_COMMANDS: shedding is a major EPS action, and the
   // server RBAC gate (server.ts:1148) keeps it instructor-only.
   'EPS_ENABLE_EMERGENCY_SHEDDING',
+  // G2: the first CONTRIBUTED fault's recovery command. COMMS_LINK_LOSS (a
+  // TT&C carrier-lock loss) is recovered by commanding the transmitter to
+  // re-acquire. A separate command — not EPS_* or ADCS_* — so the operator's
+  // procedure names the subsystem they are actually working, and the G2
+  // registry's recoveryCommands entry is honest about which arm it reaches.
+  'COMMS_REACQUIRE_SIGNAL',
 ] as const;
 
 export type FlightCommand = (typeof FLIGHT_COMMANDS)[number];
@@ -86,6 +92,10 @@ export const ACCEPTED_SCENARIO_COMMANDS = [
 export const TRAINEE_ALLOWED_COMMANDS: readonly FlightCommand[] = [
   'TELEMETRY_QUERY_ADCS_SUBSYSTEM',
   'ADCS_SWITCH_SECONDARY_STAR_TRACKER',
+  // G2: re-acquire is the trainee's own recovery action for a TT&C carrier
+  // loss — the procedure being rehearsed IS the operator bringing the link
+  // back, so gating it instructor-only would make the fault unrehearsable.
+  'COMMS_REACQUIRE_SIGNAL',
 ];
 
 /**
@@ -105,6 +115,7 @@ export const VOICE_COMMAND_PHRASES: Record<FlightCommand, readonly string[]> = {
   ADCS_RESET_STAR_TRACKER: ['reset star tracker', 'A D C S reset star tracker'],
   TELEMETRY_QUERY_ADCS_SUBSYSTEM: ['telemetry query', 'query telemetry', 'telemetry query A D C S'],
   ADCS_SWITCH_SECONDARY_STAR_TRACKER: ['switch to secondary star tracker', 'switch star tracker two', 'designate secondary star tracker', 'A D C S switch secondary star tracker'],
+  COMMS_REACQUIRE_SIGNAL: ['reacquire signal', 're acquire signal', 'reacquire carrier', 'comms reacquire signal'],
   // S7 (W56): the voice phrase for the command promoted above. Without this the
   // push-to-talk grammar would have had NO way to reach a command the room picker
   // and console now offer — the exact half-wired state this promotion exists to

@@ -44,13 +44,16 @@ describe('TRAINEE_ALLOWED_COMMANDS — the single-sourced RBAC whitelist', () =>
     }
   });
 
-  it('is exactly the two commands the server gate permits', () => {
+  it('is exactly the three commands the server gate permits', () => {
     // Pinned against the server semantics (server.ts telecommand_uplink):
-    // a query command + the star-tracker recovery command. Any change here
-    // changes the SERVER's RBAC surface — update server.ts in the same
-    // commit (it imports this list) and re-run the server socket tests.
+    // a query command + two recovery commands. Any change here changes the
+    // SERVER's RBAC surface — server.ts imports this list, so it follows
+    // automatically; re-run the server socket tests in the same commit.
+    // G2 added COMMS_REACQUIRE_SIGNAL: the trainee's own recovery action for
+    // COMMS_LINK_LOSS (the procedure IS the operator bringing the link back).
     expect([...TRAINEE_ALLOWED_COMMANDS].sort()).toEqual([
       'ADCS_SWITCH_SECONDARY_STAR_TRACKER',
+      'COMMS_REACQUIRE_SIGNAL',
       'TELEMETRY_QUERY_ADCS_SUBSYSTEM',
     ]);
   });

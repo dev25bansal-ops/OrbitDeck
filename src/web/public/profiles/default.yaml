@@ -235,9 +235,10 @@ channels:
     limits: { warnHigh: 30, redlineHigh: 45 }
     nominalValue: 12
 faults:
-  # Absent `enabled` means all four supported faults (today's behaviour).
+  # Absent `enabled` means all supported faults (today's behaviour).
   enabled:
     - RW2_BEARING_DEGRADATION
     - BATTERY_CELL2_THERMAL_RUNAWAY
     - STAR_TRACKER_LOCK_LOSS
     - PROPULSION_OVERPRESSURE
+    - COMMS_LINK_LOSS

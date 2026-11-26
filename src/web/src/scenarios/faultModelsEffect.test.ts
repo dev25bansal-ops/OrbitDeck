@@ -69,6 +69,7 @@ const EFFECT_EPSILON: Readonly<Record<string, number>> = {
   BATTERY_CELL2_THERMAL_RUNAWAY: 0.1, // eps-batt-t2, °C (seed 21.8 °C)
   STAR_TRACKER_LOCK_LOSS: 1, // gnc-st1-lock, 0/1 flag — discrete (see above)
   PROPULSION_OVERPRESSURE: 0.01, // flt-health, %
+  COMMS_LINK_LOSS: 0.5, // comms-tx, dBm (PA ramps 30 dBm toward the floor)
 };
 
 /** Channels whose value is a discrete flag, where `>= epsilon` is the honest bound. */

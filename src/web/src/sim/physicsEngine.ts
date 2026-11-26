@@ -612,6 +612,7 @@ export class SatelliteDigitalTwin {
       case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 65; // 45 (critical) + 20 (warning)
       case 'STAR_TRACKER_LOCK_LOSS': return 25;
       case 'PROPULSION_OVERPRESSURE': return 20; // warning tier only; no critical branch
+      case 'COMMS_LINK_LOSS': return 30; // transponder dead -> carrier-lock critical tier
       default: return 0;
     }
   }
@@ -641,6 +642,7 @@ export class SatelliteDigitalTwin {
       case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 'cell2_recovery';
       case 'PROPULSION_OVERPRESSURE': return 'prop_recovery';
       case 'STAR_TRACKER_LOCK_LOSS': return 'st_recovery';
+      case 'COMMS_LINK_LOSS': return 'comms_recovery';
       default: return null;
     }
   }
@@ -753,6 +755,27 @@ export class SatelliteDigitalTwin {
           st1.locked = true;
           st1.validRate = true;
           st1.status = 'nominal';
+          return true;
+        }
+        return false;
+      });
+    }
+
+    if (faultType === 'COMMS_LINK_LOSS') {
+      // G2: the arm is the only writer of txPowerDbm while active; once cleared,
+      // nothing else writes it, so the tail restores the transponder's nominal
+      // output and the downlink fields deterministically. TX power is the
+      // observable the effect suite watches, so it MUST return to nominal.
+      let elapsed = 0;
+      this.recoveryTails.set('comms_recovery', (dtSeconds) => {
+        elapsed += dtSeconds;
+        this.state.rf.txPowerDbm = SatelliteDigitalTwin.approach(this.state.rf.txPowerDbm, 30, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        this.state.rf.bitErrorRate = SatelliteDigitalTwin.approach(this.state.rf.bitErrorRate, 1e-7, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        this.state.rf.downlinkDataRateKbps = SatelliteDigitalTwin.approach(this.state.rf.downlinkDataRateKbps, 256, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          this.state.rf.txPowerDbm = 30;
+          this.state.rf.bitErrorRate = 1e-7;
+          this.state.rf.downlinkDataRateKbps = 256;
           return true;
         }
         return false;
@@ -911,6 +934,14 @@ export class SatelliteDigitalTwin {
           return { success: true, message: 'CMD ACK: Primary ADCS navigation switched to Star Tracker #2. Fault cleared.' };
         }
         break;
+      }
+
+      case 'COMMS_REACQUIRE_SIGNAL': {
+        // G2: the trainee's own recovery action for COMMS_LINK_LOSS. Clearing
+        // the fault re-hands the RF fields to the pass model on the next tick;
+        // the recovery tail restores BER/data-rate deterministically.
+        this.clearFault('COMMS_LINK_LOSS');
+        return { success: true, message: 'CMD ACK: S-band transponder re-acquisition commanded. Carrier lock restoring.' };
       }
 
       case 'SET_ATTITUDE_MODE': {
@@ -1312,7 +1343,45 @@ export class SatelliteDigitalTwin {
       }
     }
 
-    // ── 3b. Thermal node coupling (AUDIT FIX: the nodes were static seeds ──
+    // FAULT 5 (G2): TT&C Carrier Link Loss — the S-band transponder's power
+    // amplifier fails. The on-board witness is TX POWER (comms-tx): the
+    // transponder's own transmitter telemetry, generated on the spacecraft and
+    // therefore visible regardless of pass geometry — unlike SNR, which is 0
+    // both healthy and faulted outside a pass and so cannot distinguish a dead
+    // transponder there. The downlink SNR/rate collapse is applied on top, and
+    // only meaningfully differs during a pass (a dead PA in a pass is a real
+    // loss of link; outside one there was no link to lose).
+    if (this.activeFaults.has('COMMS_LINK_LOSS')) {
+      const fault = this.activeFaults.get('COMMS_LINK_LOSS')!;
+      const elapsedSec = this.state.missionTimeSeconds - (fault.startMissionTime ?? 0);
+      const dropRate = typeof fault.params.drop_rate_db_per_sec === 'number' ? fault.params.drop_rate_db_per_sec : 1.5;
+      const floorDb = typeof fault.params.link_down_to_db === 'number' ? fault.params.link_down_to_db : 0;
+
+      // TX power ramps from the nominal 30 dBm toward the declared floor. This
+      // is the pass-independent observable the FDIR detect step reads.
+      const txNominal = 30;
+      const txTarget = Math.max(floorDb, txNominal - elapsedSec * dropRate * fault.intensity);
+      this.state.rf.txPowerDbm = Math.max(0, parseFloat(txTarget.toFixed(1)));
+
+      // Downlink effects, gated to when there is a link to lose: inside a pass
+      // the SNR collapses to the floor and carrier lock drops; outside one the
+      // pass model already reads noise floor and the fault changes nothing here.
+      const inPass = this.state.activeGroundStation?.isInPass === true;
+      if (inPass) {
+        this.state.rf.snrDb = Math.max(0, Math.min(this.state.rf.snrDb, parseFloat(txTarget.toFixed(1))));
+        this.state.rf.carrierLock = this.state.rf.snrDb >= 3;
+        if (!this.state.rf.carrierLock) {
+          this.state.rf.rxSignalDbm = -120;
+          this.state.rf.bitErrorRate = 1e-1;
+          this.state.rf.downlinkDataRateKbps = 0;
+        }
+      }
+
+      if (this.state.rf.txPowerDbm < 20) {
+        healthPenalty += 30;
+        this.triggerAlarmIfNotExists('comms_link_critical', 'comms', 'S-Band Transponder', 'critical', 'TT&C Transponder PA Failure - TX Power Collapsed', 'Uplink COMMS_REACQUIRE_SIGNAL to re-acquire the carrier.');
+      }
+    }
     // — a 78 °C RW-2 bearing fault left the FLIR "reaction-wheel bay" node
     // at its 23.5 °C commissioning value, so the thermal view could never
     // show a fault heating its hardware). Each node relaxes toward the

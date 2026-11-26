@@ -136,4 +136,23 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
     // real effect, not a claim that pressure is plotted somewhere it is not.
     observableChannelId: 'flt-health',
   },
+
+  COMMS_LINK_LOSS: {
+    type: 'COMMS_LINK_LOSS',
+    consumedParameters: [
+      // physicsEngine.ts FAULT 5 — dropRate = fault.params.drop_rate_db_per_sec ?? 1.5
+      { key: 'drop_rate_db_per_sec', unit: 'dB/s', defaultValue: 1.5 },
+      // physicsEngine.ts FAULT 5 — floorDb = fault.params.link_down_to_db ?? 0
+      { key: 'link_down_to_db', unit: 'dB', defaultValue: 0 },
+    ],
+    alarms: ['comms_link_critical'],
+    recoveryCommands: ['COMMS_REACQUIRE_SIGNAL'],
+    // The arm's pass-independent witness is the transponder's OWN transmitter
+    // telemetry: TX power (comms-tx) ramps 30 dBm -> floor as the PA fails, and
+    // it is generated on the spacecraft so it reads the same inside or outside
+    // a pass. SNR (ttc-snr) collapses too, but only during a pass — outside one
+    // it is 0 healthy AND faulted, so it cannot distinguish a dead transponder
+    // there. The registry names the channel that always moves.
+    observableChannelId: 'comms-tx',
+  },
 };

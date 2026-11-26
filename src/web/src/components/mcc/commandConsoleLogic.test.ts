@@ -448,9 +448,11 @@ describe('consoleAccess — allowedCommands matrix (B06)', () => {
     });
   }
 
-  it('the trainee set is exactly the two commands the server gate permits', () => {
+  it('the trainee set is exactly the three commands the server gate permits', () => {
+    // G2: COMMS_REACQUIRE_SIGNAL joined the trainee whitelist so a TT&C link
+    // loss is recoverable by the operator rehearsing it.
     expect([...TRAINEE_ALLOWED_COMMANDS].sort()).toEqual(
-      ['ADCS_SWITCH_SECONDARY_STAR_TRACKER', 'TELEMETRY_QUERY_ADCS_SUBSYSTEM'].sort(),
+      ['ADCS_SWITCH_SECONDARY_STAR_TRACKER', 'COMMS_REACQUIRE_SIGNAL', 'TELEMETRY_QUERY_ADCS_SUBSYSTEM'].sort(),
     );
   });
 

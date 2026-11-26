@@ -28,6 +28,7 @@ export const SUPPORTED_FAULT_TYPES = [
   'BATTERY_CELL2_THERMAL_RUNAWAY',
   'STAR_TRACKER_LOCK_LOSS',
   'PROPULSION_OVERPRESSURE',
+  'COMMS_LINK_LOSS',
 ] as const;
 
 export type SupportedFaultType = (typeof SUPPORTED_FAULT_TYPES)[number];
@@ -77,6 +78,13 @@ const FAULT_TYPE_ALIASES: Record<string, SupportedFaultType> = {
   EXOTHERMIC_THERMAL_RUNAWAY: 'BATTERY_CELL2_THERMAL_RUNAWAY',
   SEU_RADIATION_BIT_FLIP: 'STAR_TRACKER_LOCK_LOSS',
   THERMAL_OVERPRESSURE_RAMP: 'PROPULSION_OVERPRESSURE',
+  // G2: contributed fault. Carrier/transponder loss aliases map onto the one
+  // engine arm; the alias table is keyed by the exact string normalizeFaultType
+  // upper-cases, so a missing entry here would reject a profile the fault type
+  // list itself accepts (the divergence the G2 gate suite caught).
+  COMMS_LINK_LOSS: 'COMMS_LINK_LOSS',
+  CARRIER_LOCK_LOSS: 'COMMS_LINK_LOSS',
+  TRANSPONDER_FAILURE: 'COMMS_LINK_LOSS',
 };
 
 export function normalizeFaultType(raw: unknown): SupportedFaultType | null {

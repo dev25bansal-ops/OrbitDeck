@@ -20,6 +20,7 @@ describe('SUPPORTED_FAULT_TYPES matches the twin (C2/FEAT-2)', () => {
       'BATTERY_CELL2_THERMAL_RUNAWAY',
       'STAR_TRACKER_LOCK_LOSS',
       'PROPULSION_OVERPRESSURE',
+      'COMMS_LINK_LOSS',
     ]);
   });
 });
