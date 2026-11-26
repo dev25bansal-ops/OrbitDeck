@@ -84,6 +84,7 @@ const EFFECT_EPSILON: Readonly<Record<string, number>> = {
   STAR_TRACKER_LOCK_LOSS: 1, // tracked-star count, integer
   PROPULSION_OVERPRESSURE: 0.01, // bar
   COMMS_LINK_LOSS: 0.5, // comms-tx, dBm (PA ramps 30 dBm toward the floor)
+  POWER_RAIL_FAILURE: 0.5, // eps-bus-v, V (bus ramps 28.12 V toward the floor)
 };
 
 const engineLines = engineSrc.split(/\r?\n/);

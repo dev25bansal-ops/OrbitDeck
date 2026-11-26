@@ -29,6 +29,7 @@ export const SUPPORTED_FAULT_TYPES = [
   'STAR_TRACKER_LOCK_LOSS',
   'PROPULSION_OVERPRESSURE',
   'COMMS_LINK_LOSS',
+  'POWER_RAIL_FAILURE',
 ] as const;
 
 export type SupportedFaultType = (typeof SUPPORTED_FAULT_TYPES)[number];
@@ -85,6 +86,10 @@ const FAULT_TYPE_ALIASES: Record<string, SupportedFaultType> = {
   COMMS_LINK_LOSS: 'COMMS_LINK_LOSS',
   CARRIER_LOCK_LOSS: 'COMMS_LINK_LOSS',
   TRANSPONDER_FAILURE: 'COMMS_LINK_LOSS',
+  // G2 second contributed fault: bus/rail electrical failures.
+  POWER_RAIL_FAILURE: 'POWER_RAIL_FAILURE',
+  RAIL_FAILURE: 'POWER_RAIL_FAILURE',
+  BUS_UNDERVOLTAGE: 'POWER_RAIL_FAILURE',
 };
 
 export function normalizeFaultType(raw: unknown): SupportedFaultType | null {

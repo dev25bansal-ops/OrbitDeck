@@ -613,6 +613,7 @@ export class SatelliteDigitalTwin {
       case 'STAR_TRACKER_LOCK_LOSS': return 25;
       case 'PROPULSION_OVERPRESSURE': return 20; // warning tier only; no critical branch
       case 'COMMS_LINK_LOSS': return 30; // transponder dead -> carrier-lock critical tier
+      case 'POWER_RAIL_FAILURE': return 35; // bus undervoltage emergency tier
       default: return 0;
     }
   }
@@ -643,6 +644,7 @@ export class SatelliteDigitalTwin {
       case 'PROPULSION_OVERPRESSURE': return 'prop_recovery';
       case 'STAR_TRACKER_LOCK_LOSS': return 'st_recovery';
       case 'COMMS_LINK_LOSS': return 'comms_recovery';
+      case 'POWER_RAIL_FAILURE': return 'bus_recovery';
       default: return null;
     }
   }
@@ -776,6 +778,22 @@ export class SatelliteDigitalTwin {
           this.state.rf.txPowerDbm = 30;
           this.state.rf.bitErrorRate = 1e-7;
           this.state.rf.downlinkDataRateKbps = 256;
+          return true;
+        }
+        return false;
+      });
+    }
+
+    if (faultType === 'POWER_RAIL_FAILURE') {
+      // G2: the arm is the only writer of busVoltageV while active, so the tail
+      // must restore regulation or the bus would stay at the faulted floor after
+      // a clear. eps-bus-v is the observable the effect suite watches.
+      let elapsed = 0;
+      this.recoveryTails.set('bus_recovery', (dtSeconds) => {
+        elapsed += dtSeconds;
+        this.state.battery.busVoltageV = SatelliteDigitalTwin.approach(this.state.battery.busVoltageV, 28.12, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
+          this.state.battery.busVoltageV = 28.12;
           return true;
         }
         return false;
@@ -942,6 +960,13 @@ export class SatelliteDigitalTwin {
         // the recovery tail restores BER/data-rate deterministically.
         this.clearFault('COMMS_LINK_LOSS');
         return { success: true, message: 'CMD ACK: S-band transponder re-acquisition commanded. Carrier lock restoring.' };
+      }
+
+      case 'EPS_RESTORE_BUS_SEGMENT': {
+        // G2: recovery for POWER_RAIL_FAILURE. The bus returns to regulation via
+        // the recovery tail; the command itself just clears the fault.
+        this.clearFault('POWER_RAIL_FAILURE');
+        return { success: true, message: 'CMD ACK: Failed 28V rail segment reconnected. Bus regulation restoring.' };
       }
 
       case 'SET_ATTITUDE_MODE': {
@@ -1380,6 +1405,31 @@ export class SatelliteDigitalTwin {
       if (this.state.rf.txPowerDbm < 20) {
         healthPenalty += 30;
         this.triggerAlarmIfNotExists('comms_link_critical', 'comms', 'S-Band Transponder', 'critical', 'TT&C Transponder PA Failure - TX Power Collapsed', 'Uplink COMMS_REACQUIRE_SIGNAL to re-acquire the carrier.');
+      }
+    }
+
+    // FAULT 6 (G2): Power Rail Failure — a regulated bus segment loses regulation.
+    // The witness is the BUS VOLTAGE channel (eps-bus-v), which is on-board
+    // telemetry: it reads the same inside or outside a ground pass, so the fault
+    // is visible whenever it happens (the wave-11 lesson). The arm drives the bus
+    // down from the regulated 28 V toward the declared floor; below the rulebook
+    // redline (24 V, the same number the eps-bus-v strip already polices) it is a
+    // bus undervoltage emergency. Deterministic on missionTime; no RNG.
+    if (this.activeFaults.has('POWER_RAIL_FAILURE')) {
+      const fault = this.activeFaults.get('POWER_RAIL_FAILURE')!;
+      const elapsedSec = this.state.missionTimeSeconds - (fault.startMissionTime ?? 0);
+      const dropRate = typeof fault.params.rail_drop_rate_v_per_sec === 'number' ? fault.params.rail_drop_rate_v_per_sec : 2.0;
+      const floorV = typeof fault.params.bus_voltage_floor_v === 'number' ? fault.params.bus_voltage_floor_v : 22.0;
+      const nominalBusV = 28.12;
+      this.state.battery.busVoltageV = Math.max(floorV, parseFloat((nominalBusV - elapsedSec * dropRate * fault.intensity).toFixed(2)));
+
+      // 24 V is the eps-bus-v channel's published redlineLow
+      // (data/channelCatalog.ts), not an invented tier: the rulebook exposes no
+      // bus-undervoltage threshold object, so the alarm fires exactly where the
+      // operator's own strip turns red.
+      if (this.state.battery.busVoltageV < 24) {
+        healthPenalty += 35;
+        this.triggerAlarmIfNotExists('eps_bus_undervoltage', 'eps', 'Power Distribution Unit', 'critical', '28V Bus Undervoltage - Rail Segment Failed', 'Uplink EPS_RESTORE_BUS_SEGMENT to reconnect the failed rail.');
       }
     }
     // — a 78 °C RW-2 bearing fault left the FLIR "reaction-wheel bay" node

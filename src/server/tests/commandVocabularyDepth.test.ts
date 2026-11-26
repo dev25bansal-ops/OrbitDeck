@@ -25,7 +25,10 @@ describe('D23: FLIGHT_COMMANDS', () => {
     // flight command with a voice phrase and an engine case. The count pin is
     // kept (it still catches an accidental addition or removal); only the
     // expected value moved, because the addition is the deliberate act.
-    expect(FLIGHT_COMMANDS.length).toBe(10);
+    // G2 second contributed fault: was 10. EPS_RESTORE_BUS_SEGMENT is the
+    // recovery command for POWER_RAIL_FAILURE (instructor-only). Count pin kept;
+    // only the deliberate addition moved it.
+    expect(FLIGHT_COMMANDS.length).toBe(11);
   });
 
   it('includes the S7-promoted emergency load shedding command', () => {

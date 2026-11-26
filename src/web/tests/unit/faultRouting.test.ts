@@ -21,6 +21,7 @@ describe('SUPPORTED_FAULT_TYPES matches the twin (C2/FEAT-2)', () => {
       'STAR_TRACKER_LOCK_LOSS',
       'PROPULSION_OVERPRESSURE',
       'COMMS_LINK_LOSS',
+      'POWER_RAIL_FAILURE',
     ]);
   });
 });

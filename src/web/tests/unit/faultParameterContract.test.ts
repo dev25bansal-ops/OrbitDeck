@@ -50,6 +50,7 @@ describe('K2-04: the declared table covers exactly the supported fault vocabular
     expect(Object.keys(SUPPORTED_FAULT_PARAMETERS).sort()).toEqual([
       'BATTERY_CELL2_THERMAL_RUNAWAY',
       'COMMS_LINK_LOSS',
+      'POWER_RAIL_FAILURE',
       'PROPULSION_OVERPRESSURE',
       'RW2_BEARING_DEGRADATION',
       'STAR_TRACKER_LOCK_LOSS',

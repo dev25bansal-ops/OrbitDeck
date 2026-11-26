@@ -65,6 +65,10 @@ export const FLIGHT_COMMANDS = [
   // procedure names the subsystem they are actually working, and the G2
   // registry's recoveryCommands entry is honest about which arm it reaches.
   'COMMS_REACQUIRE_SIGNAL',
+  // G2 second contributed fault's recovery command. Instructor-only (absent from
+  // TRAINEE_ALLOWED_COMMANDS) by the EPS_ENABLE_EMERGENCY_SHEDDING precedent:
+  // restoring a failed bus segment is a significant EPS action.
+  'EPS_RESTORE_BUS_SEGMENT',
 ] as const;
 
 export type FlightCommand = (typeof FLIGHT_COMMANDS)[number];
@@ -116,6 +120,7 @@ export const VOICE_COMMAND_PHRASES: Record<FlightCommand, readonly string[]> = {
   TELEMETRY_QUERY_ADCS_SUBSYSTEM: ['telemetry query', 'query telemetry', 'telemetry query A D C S'],
   ADCS_SWITCH_SECONDARY_STAR_TRACKER: ['switch to secondary star tracker', 'switch star tracker two', 'designate secondary star tracker', 'A D C S switch secondary star tracker'],
   COMMS_REACQUIRE_SIGNAL: ['reacquire signal', 're acquire signal', 'reacquire carrier', 'comms reacquire signal'],
+  EPS_RESTORE_BUS_SEGMENT: ['restore bus segment', 'restore the bus', 'E P S restore bus segment'],
   // S7 (W56): the voice phrase for the command promoted above. Without this the
   // push-to-talk grammar would have had NO way to reach a command the room picker
   // and console now offer — the exact half-wired state this promotion exists to

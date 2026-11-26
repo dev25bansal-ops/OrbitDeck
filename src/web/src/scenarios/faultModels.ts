@@ -156,4 +156,21 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
     // there. The registry names the channel that always moves.
     observableChannelId: 'comms-tx',
   },
+
+  POWER_RAIL_FAILURE: {
+    type: 'POWER_RAIL_FAILURE',
+    consumedParameters: [
+      // physicsEngine.ts FAULT 6 — dropRate = fault.params.rail_drop_rate_v_per_sec ?? 2.0
+      { key: 'rail_drop_rate_v_per_sec', unit: 'V/s', defaultValue: 2.0 },
+      // physicsEngine.ts FAULT 6 — floorV = fault.params.bus_voltage_floor_v ?? 22.0
+      { key: 'bus_voltage_floor_v', unit: 'V', defaultValue: 22.0 },
+    ],
+    alarms: ['eps_bus_undervoltage'],
+    recoveryCommands: ['EPS_RESTORE_BUS_SEGMENT'],
+    // The arm writes the regulated bus voltage; eps-bus-v is that value and is
+    // on-board telemetry, so the fault is visible in or out of a pass (the
+    // wave-11 pass-independence lesson). The alarm fires at the channel's own
+    // published redline (24 V), not an invented tier.
+    observableChannelId: 'eps-bus-v',
+  },
 };
