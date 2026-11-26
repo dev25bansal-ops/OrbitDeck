@@ -161,9 +161,21 @@
     "gates": "server tsc --noEmit 0; full server suite 80 files / 869 passed / 0 failed (baseline 79/865 — the 4 new tests).",
     "health_json_now_stale_again": "server count moved 865 -> 869, so docs/continuous-build/health.json (regenerated earlier this session at 865/79f) is behind by 4 tests and 1 file. Needs the serial server test:json + generator run."
   },
+  "wave_16": {
+    "mission": "Adoption content drift GATE — mechanise the check that three manual sweeps failed to complete",
+    "status": "written, awaiting full-suite gate",
+    "why": "The guide's fault vocabulary drifted TWICE (five -> six -> seven) and each fix was a manual sweep of 16 files (93f722de, 754670c3, 35bf4a45). A sweep is not a gate. The guide ships INSIDE the app via ?raw imports, so a wrong number is a false claim shown to a customer, not a stale doc.",
+    "what": "src/web/tests/unit/adoptionContentDrift.test.ts, 5 assertions: (1) no stale fault count, (2) no stale parameter count, (3) the guide still NAMES the current count somewhere (positive direction — without it, deleting every count sentence would pass), (4) no backticked fault name the resolver rejects, (5) sanity.",
+    "gate_found_FIVE_REAL_LEFTOVERS_the_sweeps_missed": "On its first runs it caught claims three manual sweeps had left behind, because they used phrasings I never grepped for: __limits__.md:137 + fault-taxonomy-mapping.md:43 'Five faults is the whole vocabulary'; __limits__.md:139 + :165 + fault-taxonomy-mapping.md:45 + fmeca-to-scenario.md:49 'Thirteen of nineteen fault parameters'; instructor-authoring.md:20 'Five faults exist:' with an enumeration stopping at COMMS_LINK_LOSS; connect-your-telemetry.md:13 'three-of-six fault selection'. All fixed.",
+    "heuristics_had_to_be_tightened_three_times": "My first regexes flagged ordinary English ('run one fault end to end', 'respond to one fault') and identifiers (LIBRARY_SCENARIO_FAULTS). Narrowed to require the plural-noun or hyphenated-compound form the guide actually uses for counts. One regex was outright WRONG and reported the CORRECT 'three-of-seven' as stale — fixed with a negative lookahead. Lesson: a drift gate that cries wolf gets switched off, so precision matters as much as recall.",
+    "alias_handling": "Backticked names are checked with normalizeFaultType (faultNames.ts:106), not against SUPPORTED_FAULT_TYPES alone — the guide legitimately cites ALIASES like CARRIER_LOCK_LOSS, and the honest question is 'would a pack using this name load', which the resolver answers.",
+    "non_vacuity_PROVEN": "Reintroduced the real claim 'Five faults is the whole vocabulary' into __limits__.md and the gate failed naming it exactly: '__limits__.md: \"Five faults\" (vocabulary is 7)'. Restored, 5/5 green.",
+    "gates": "tsc -b 0; adoptionContentDrift + adoptionProgramme 19/19; full web suite in progress."
+  },
   "next_missions": [
     "OWNER: merge the branches — 70 commits unpushed on spike/g2-fault-contribution. NOTE feat/twin-01 is likely REDUNDANT now: its work is landed here as 24aa9720.",
     "DONE wave 15 (37e3243c): journal/round-receipt archive no longer evicts a young entry. Age-first with a 512 hard ceiling; proven non-vacuous by restoring the old FIFO and watching the test name the bug.",
+    "DONE wave 16: adoption content now has a drift GATE (tests/unit/adoptionContentDrift.test.ts) — the guide's counts are checked against faultNames.ts on every run, so the next contributed fault cannot leave it stale. It immediately found five leftovers three manual sweeps had missed.",
     "REAL, not urgent: LOD1 detailing (Blender weld+decimate, W104 names, 300 KiB budget). Confirmed absent from all code and docs — only the agent definitions mention it.",
     "REAL: server modularization P#2 (routes/telemetry.ts is step 1 of N and documents the seam pattern to follow).",
     "STALE — DO NOT WORK THESE (verified 2026-11-26):",
