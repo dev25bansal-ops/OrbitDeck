@@ -21,8 +21,9 @@ import type { SupportedFaultType } from '@shared/faultNames';
  *   `Record<SupportedFaultType, FaultModel>`, so widening `SUPPORTED_FAULT_TYPES`
  *   without registering the new fault is a COMPILE error, not a review miss.
  * - `consumedParameters` — the keys the ENGINE ARM reads, not the allow-list in
- *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 17 keys of which 4 are
- *   live). `defaultValue` is the literal fallback baked into the arm, so the
+ *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 19 keys of which 6 are
+ *   live as of G2's COMMS_LINK_LOSS). `defaultValue` is the literal fallback
+ *   baked into the arm, so the
  *   registry states the same number the engine falls back to; `unit` labels the
  *   physical quantity for the contributor docs.
  * - `alarms` — the alarm ids the arm raises through `triggerAlarmIfNotExists`,
