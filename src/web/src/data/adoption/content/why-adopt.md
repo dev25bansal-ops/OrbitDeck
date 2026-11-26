@@ -30,7 +30,7 @@ For a university the value is that a lab session becomes reproducible: every stu
 
 **OrbitDeck is a rehearsal and training platform, not a mission control system.** It does not connect to your spacecraft, it does not command anything, and no telemetry you see comes from orbit unless you explicitly load a recorded dataset. Every number in the console is produced by a model.
 
-**The model is a generic small-satellite bus, not yours.** It models reaction wheels, a battery, solar arrays, a star tracker, thermal nodes and a propulsion tank with the dynamics in `src/web/src/sim/physicsEngine.ts`. If your spacecraft has a failure mode the engine does not model, you cannot rehearse it here until the engine is extended — see [fault taxonomy mapping](fault-taxonomy-mapping) for exactly which five faults exist today.
+**The model is a generic small-satellite bus, not yours.** It models reaction wheels, a battery, solar arrays, a star tracker, thermal nodes and a propulsion tank with the dynamics in `src/web/src/sim/physicsEngine.ts`. If your spacecraft has a failure mode the engine does not model, you cannot rehearse it here until the engine is extended — see [fault taxonomy mapping](fault-taxonomy-mapping) for exactly which six faults exist today.
 
 **The scenario library is small on purpose.** Four drills and one campaign is enough to evaluate and to teach with, and it is not a catalogue. Teams should expect to author.
 

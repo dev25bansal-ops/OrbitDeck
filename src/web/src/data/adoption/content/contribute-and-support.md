@@ -46,7 +46,7 @@ This section is how to contribute without tripping those gates, and where to ask
 
 **Nothing in this guide is a commitment from the maintainers.** It describes the platform as it is at the version you are reading, and the repository moves.
 
-**The five-fault limit is the single most common thing teams want changed**, and it is a shared-package change with test implications in both web and server. Expect it to take longer than a first contribution suggests. G2's `COMMS_LINK_LOSS` is the worked precedent: one engine arm, one recovery command, one registry entry, both sides of the vocabulary.
+**The six-fault limit is the single most common thing teams want changed**, and it is a shared-package change with test implications in both web and server. Expect it to take longer than a first contribution suggests. G2's `COMMS_LINK_LOSS` is the worked precedent: one engine arm, one recovery command, one registry entry, both sides of the vocabulary.
 
 **The gates are strict on purpose and some of them will reject a change that looks correct.** The loader's allow-list, the digest gate on the vault snapshot, and the adoption registry/content parity check all exist because the failure mode they prevent — a silently wrong artifact — is worse than the error they produce.
 

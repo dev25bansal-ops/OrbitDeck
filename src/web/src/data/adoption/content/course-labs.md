@@ -34,7 +34,7 @@ You do not need to author anything for your first semester. Ten drill scenarios 
 
 ## Honest limits
 
-**Only five faults exist, and some labs reuse a scenario deliberately.** Labs 1 and 5 use the same scenario file with a different pre-injection; that is honest reuse, not padding. If you need six *distinct* faults you will be authoring.
+**Only six faults exist, and some labs reuse a scenario deliberately.** Labs 1 and 5 use the same scenario file with a different pre-injection; that is honest reuse, not padding. If you need seven *distinct* faults you will be authoring.
 
 **The "correct answer" is the scenario's checklist, not ground truth about your spacecraft.** The library scenarios encode a defensible procedure against the modelled bus. A student who does something else and can justify it is not necessarily wrong — a lecturer should grade the reasoning the AAR exposes, not just the score.
 

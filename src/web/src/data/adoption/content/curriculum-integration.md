@@ -43,7 +43,7 @@ This section is a twelve-week plan a lecturer can lift into a syllabus. Each wee
 
 ## Honest limits
 
-**The platform models five faults, not a curriculum's worth.** The supported vocabulary is exactly `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE` and `COMMS_LINK_LOSS`, plus a set of accepted aliases documented in `src/shared/faultNames.ts`. A module that needs a different failure mode — a gyro drift, a software watchdog reset — has to either extend the engine or teach that topic another way.
+**The platform models six faults, not a curriculum's worth.** The supported vocabulary is exactly `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, `COMMS_LINK_LOSS` and `POWER_RAIL_FAILURE`, plus a set of accepted aliases documented in `src/shared/faultNames.ts`. A module that needs a different failure mode — a gyro drift, a software watchdog reset — has to either extend the engine or teach that topic another way.
 
 **The scenario library is small, and the twelve-week plan reuses it deliberately.** Weeks 3, 5 and 7 reuse `ADCS-RW-001` with different constraints rather than pretending ten drills are twelve. A lecturer who wants twelve distinct faults will be authoring.
 

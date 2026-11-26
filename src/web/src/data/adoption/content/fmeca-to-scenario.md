@@ -15,7 +15,7 @@ An FMECA is a risk artefact; a scenario is a rehearsal artefact. They share a sp
 
 | FMECA column | Scenario field | Notes |
 |---|---|---|
-| Failure mode | `inject.fault_type` | must resolve to one of the five supported faults or an alias |
+| Failure mode | `inject.fault_type` | must resolve to one of the six supported faults or an alias |
 | Severity / rate | `inject.intensity`, `inject.parameters` | only six parameter keys do anything |
 | Effect | `steps` and `success_criteria` | what a correct response looks like |
 | Detection | `telemetry_signatures` | the parameters and thresholds an operator should watch |

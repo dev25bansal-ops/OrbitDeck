@@ -11,7 +11,7 @@
 
 ## Step by step
 
-1. **Triage the FMECA against the fault vocabulary.** OrbitDeck injects five faults: `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE` and `COMMS_LINK_LOSS`, plus accepted aliases such as `FRICTION_RAMP` and `PROP_TANK_LEAK` (src/shared/faultNames.ts). An unknown fault name excludes the pack. Put every FMECA row into one of two columns: expressible today, or needs an engine branch you must write.
+1. **Triage the FMECA against the fault vocabulary.** OrbitDeck injects six faults: `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, `COMMS_LINK_LOSS` and `POWER_RAIL_FAILURE`, plus accepted aliases such as `FRICTION_RAMP` and `PROP_TANK_LEAK` (src/shared/faultNames.ts). An unknown fault name excludes the pack. Put every FMECA row into one of two columns: expressible today, or needs an engine branch you must write.
 
 2. **Map each expressible row to a subsystem and to telemetry you expect to move.** `subsystem` must be one of `adcs`, `eps`, `propulsion`, `thermal`, `comms` (lowercased before comparison; src/shared/scenarioSchema.ts). The channel catalog in src/web/src/data/channelCatalog.ts declares 35 channels and 32 live extractors — a channel without an extractor is deliberately untelemetered and renders a NO DATA stub, never a fabricated trace.
 
@@ -58,7 +58,7 @@
 Read these before you quote OrbitDeck to anyone.
 
 - **It never replaces flatsat or MCS testing.** All 32 channel extractors read the simulator's own `SatelliteState`; no external telemetry ingest exists. CCSDS support is a synthetic frame generator and inspector — 28-octet TM space packets with CRC-16-CCITT — not a parser: no transfer frames, no ingest, no telecommand encoding (src/web/src/components/ccsds/ccsdsFrameRules.ts).
-- **The fault vocabulary is five.** A gyro bias, payload latch-up or deployment switch cannot be injected without editing the physics engine. Six of the 19 fault parameters are live; the rest are accepted and inert. Plan FMECA coverage around that.
+- **The fault vocabulary is six.** A gyro bias, payload latch-up or deployment switch cannot be injected without editing the physics engine. Six of the 19 fault parameters are live; the rest are accepted and inert. Plan FMECA coverage around that.
 - **No per-spacecraft channel set ships in the box — you declare one as a profile.** The bundled default is one registry, and your spacecraft's missing fields read NO DATA. Since G1 you write a spacecraft profile (YAML under `public/profiles/`, selected with `?profile=<name>`) that re-labels, re-ranges and re-limits the 32 shipped signals and adds unlimited dark channels without a rebuild; a genuinely new telemetered signal is still a vendor build. `public/profiles/example-cubesat.yaml` is a worked example (docs/g1-spacecraft-profile-spec.md).
 - **Numbers are not flight dynamics.** The JS engine is the primary runtime; the C++ twin in src/models/twin is reference-only, and JS-to-C++ parity is not established — gate G6 is red by design, differing in three fields per step (rw_current[1], rw_speed[1], battery_soc_pct) even though fault physics is bit-identical.
 - **Records are not durable by default.** Trial seats are anonymous and history vanishes on reload. The journal archive is a bounded in-memory store (64 rooms) cleared by a gateway restart. AAR rows persist on the `orbitdeck-data` volume, but the store is globally capped at 10,000 records / 32 MB.

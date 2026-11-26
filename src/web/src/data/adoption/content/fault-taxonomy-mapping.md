@@ -14,21 +14,22 @@ The taxonomy is small. That is a limitation, and it is also the reason the platf
 
 ## The vocabulary
 
-There are exactly **five** supported faults:
+There are exactly **six** supported faults:
 
 - `RW2_BEARING_DEGRADATION` — reaction-wheel friction ramp and stalling.
 - `BATTERY_CELL2_THERMAL_RUNAWAY` — an exothermic battery cell failure.
 - `STAR_TRACKER_LOCK_LOSS` — loss of star-tracker lock.
 - `PROPULSION_OVERPRESSURE` — a propulsion tank pressure ramp toward burst.
 - `COMMS_LINK_LOSS` — an S-band transponder power-amplifier failure; TX power collapses and the downlink drops during a pass. Recovery command `COMMS_REACQUIRE_SIGNAL`, observable on the TX POWER strip (`comms-tx`).
+- `POWER_RAIL_FAILURE` — a power-rail collapse that drags the regulated bus below its redline. Alarm at 24 V on `eps-bus-v`; recovery command `EPS_RESTORE_BUS_SEGMENT`.
 
-An alias table accepts common synonyms and maps them onto those five — among others `FRICTION_RAMP`, `BAT_CELL2_THERMAL_RUNAWAY`, `EXOTHERMIC_THERMAL_RUNAWAY`, `SEU_RADIATION_BIT_FLIP`, `STAR_TRACKER_BLIND`, `PROP_TANK_LEAK`, `THERMAL_OVERPRESSURE_RAMP`, `CARRIER_LOCK_LOSS` and `TRANSPONDER_FAILURE`. An **unrecognised** fault name **excludes the whole pack** with a "not a supported fault" error; it does not degrade gracefully.
+An alias table accepts common synonyms and maps them onto those six — among others `FRICTION_RAMP`, `BAT_CELL2_THERMAL_RUNAWAY`, `EXOTHERMIC_THERMAL_RUNAWAY`, `SEU_RADIATION_BIT_FLIP`, `STAR_TRACKER_BLIND`, `PROP_TANK_LEAK`, `THERMAL_OVERPRESSURE_RAMP`, `CARRIER_LOCK_LOSS`, `TRANSPONDER_FAILURE`, `RAIL_FAILURE` and `BUS_UNDERVOLTAGE`. An **unrecognised** fault name **excludes the whole pack** with a "not a supported fault" error; it does not degrade gracefully.
 
 ## Step by step
 
 1. **Write your failure modes in a column.** Every row of your FMECA that has an operational consequence, not just the catastrophic ones.
 
-2. **Mark each row representable, aliasable, or out of scope.** Representable means the fault exists by name. Aliasable means your name maps onto one of the five through the alias table and the *modelling assumption* is close enough. Out of scope means the engine does not model it.
+2. **Mark each row representable, aliasable, or out of scope.** Representable means the fault exists by name. Aliasable means your name maps onto one of the six through the alias table and the *modelling assumption* is close enough. Out of scope means the engine does not model it.
 
 3. **For each aliasable row, check the assumption.** A `PROP_TANK_LEAK` aliased onto `PROPULSION_OVERPRESSURE` gives you a pressure problem, not a propellant-loss problem. The rehearsal teaches pressure response, which may or may not be the thing you wanted.
 
