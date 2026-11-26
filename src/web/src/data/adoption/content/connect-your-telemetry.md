@@ -10,7 +10,7 @@ Since G1 you do **not** edit that source file to get your own channel set. You w
 
 - `docs/g1-spacecraft-profile-spec.md` — the profile format, normative, with the reasons each rule exists.
 - `public/profiles/default.yaml` — the bundled catalog re-serialised as a profile; the working reference for every field.
-- `public/profiles/example-cubesat.yaml` — a worked, valid 3U CubeSat profile to copy: three re-labelled shipped channels, three dark declarations, and a three-of-six fault selection.
+- `public/profiles/example-cubesat.yaml` — a worked, valid 3U CubeSat profile to copy: three re-labelled shipped channels, three dark declarations, and a three-of-seven fault selection.
 - `src/web/src/types/channels.ts` — the `ChannelDef` and `ChannelExtractor` types the profile compiles onto.
 - A build of the app, so you can see the profile's channels render.
 

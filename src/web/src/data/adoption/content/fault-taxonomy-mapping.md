@@ -40,9 +40,9 @@ An alias table accepts common synonyms and maps them onto those seven — among 
 
 ## Honest limits
 
-**Five faults is the whole vocabulary.** A realistic small-satellite FMECA has dozens of failure modes. Most of yours will not map, and the ones that do map through an alias will map with a changed modelling assumption. Plan for that before you promise a rehearsal programme.
+**Seven faults is the whole vocabulary.** A realistic small-satellite FMECA has dozens of failure modes. Most of yours will not map, and the ones that do map through an alias will map with a changed modelling assumption. Plan for that before you promise a rehearsal programme.
 
-**Thirteen of nineteen fault parameters are accepted but inert.** This is the trap that costs teams the most time: a well-tuned-looking YAML file that behaves exactly like the default because the engine only reads six keys.
+**Thirteen of twenty-three fault parameters are accepted but inert.** This is the trap that costs teams the most time: a well-tuned-looking YAML file that behaves exactly like the default because the engine only reads ten keys.
 
 **`inject.target_component` is schema-declared but never read.** It is documentation metadata; setting it changes nothing.
 

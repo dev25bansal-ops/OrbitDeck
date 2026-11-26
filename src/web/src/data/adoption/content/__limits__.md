@@ -134,9 +134,9 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 ## Mapping your FDIR to the supported fault taxonomy
 
-**Five faults is the whole vocabulary.** A realistic small-satellite FMECA has dozens of failure modes. Most of yours will not map, and the ones that do map through an alias will map with a changed modelling assumption. Plan for that before you promise a rehearsal programme.
+**Seven faults is the whole vocabulary.** A realistic small-satellite FMECA has dozens of failure modes. Most of yours will not map, and the ones that do map through an alias will map with a changed modelling assumption. Plan for that before you promise a rehearsal programme.
 
-**Thirteen of nineteen fault parameters are accepted but inert.** This is the trap that costs teams the most time: a well-tuned-looking YAML file that behaves exactly like the default because the engine only reads six keys.
+**Thirteen of twenty-three fault parameters are accepted but inert.** This is the trap that costs teams the most time: a well-tuned-looking YAML file that behaves exactly like the default because the engine only reads ten keys.
 
 **`inject.target_component` is schema-declared but never read.** It is documentation metadata; setting it changes nothing.
 
@@ -162,7 +162,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **There is no `procedure` key, and this trips people who learned the DSL from prose rather than the schema.** Use `steps`.
 
-**Thirteen of nineteen fault parameters are inert.** The loader accepts them; the engine ignores them. Only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec` and `link_down_to_db` change behaviour.
+**Thirteen of twenty-three fault parameters are inert.** The loader accepts them; the engine ignores them. Only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v`, `sensor_temp_drop_c_per_sec` and `sensor_temp_floor_c` change behaviour.
 
 **A pack that fails validation is excluded, not degraded.** The loader records a path-qualified diagnostic and leaves the scenario out of the library. Nothing is silently half-loaded. Server-published packs return HTTP 422 with the full error array, while the in-app editor shows only the first error.
 
