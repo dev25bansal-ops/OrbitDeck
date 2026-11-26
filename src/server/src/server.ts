@@ -625,13 +625,90 @@ function countRoomsForOperator(operatorId: string): number {
 // documented in-memory-v1 limitation). The per-room reader set retires with
 // it so the debrief audience stays membership-bound after teardown.
 const JOURNAL_ARCHIVE_CAP = 64;
+/**
+ * ADV-02 fix: how long a retired journal must stay retrievable regardless of
+ * churn. The FIFO eviction this replaced dropped the OLDEST entry whenever the
+ * cap was exceeded, so 64 further retirements destroyed a journal that had not
+ * been debriefed yet — the archive existed to protect exactly that evidence.
+ *
+ * A bigger cap only moves the cliff, so retention is now by AGE first: an
+ * entry younger than this window is never evicted. The cap still applies as a
+ * hard memory ceiling and evicts oldest-first only among entries that have
+ * outlived the window; `JOURNAL_ARCHIVE_HARD_CAP` is the absolute bound that
+ * holds even if every entry is young (a churn storm still cannot leak).
+ */
+const JOURNAL_ARCHIVE_RETENTION_MS = 30 * 60 * 1000;
+const JOURNAL_ARCHIVE_HARD_CAP = 512;
+const journalArchivedAt = new Map<string, number>();
 const journalArchive = new Map<string, RoomJournal>();
 const archivedJournalReaders = new Map<string, Set<string>>();
 
 // ADV-05: retired-room receipts follow the journal archive pattern — the
 // signed round result must survive room teardown for the debrief window.
 const ROUND_RECEIPT_ARCHIVE_CAP = 64;
+/** Same ADV-05 fix, same reasoning as the journal archive above. Receipts and
+ *  journals retire together in deleteSession, so a retention window shorter
+ *  than the journal's would strand a debrief with a journal but no receipt. */
+const ROUND_RECEIPT_ARCHIVE_RETENTION_MS = JOURNAL_ARCHIVE_RETENTION_MS;
+const ROUND_RECEIPT_ARCHIVE_HARD_CAP = JOURNAL_ARCHIVE_HARD_CAP;
+const roundReceiptArchivedAt = new Map<string, number>();
 const roundReceiptArchive = new Map<string, RoundReceipt>();
+
+/**
+ * ADV-02 eviction. Two rules, in this order:
+ *  1. HARD CEILING — never exceed the hard cap, whatever the ages. A churn
+ *     storm must not leak memory, so this is checked first and evicts
+ *     oldest-first among ALL entries.
+ *  2. AGE FLOOR — below the hard cap, only entries that have outlived the
+ *     retention window may be dropped. This is the actual fix: a journal
+ *     retired seconds ago survives 63 further retirements, which the old FIFO
+ *     did not do.
+ * The soft `_CAP` constants remain the size at which age-based pruning starts
+ * looking for expired entries, so normal operation keeps the archive small
+ * without ever dropping something young.
+ */
+function evictJournalArchive(): void {
+  const now = Date.now();
+  if (journalArchive.size > JOURNAL_ARCHIVE_HARD_CAP) {
+    while (journalArchive.size > JOURNAL_ARCHIVE_HARD_CAP) {
+      const oldest = journalArchive.keys().next().value;
+      if (oldest === undefined) break;
+      journalArchive.delete(oldest);
+      archivedJournalReaders.delete(oldest);
+      journalArchivedAt.delete(oldest);
+    }
+    return;
+  }
+  if (journalArchive.size <= JOURNAL_ARCHIVE_CAP) return;
+  for (const [id, at] of journalArchivedAt) {
+    if (journalArchive.size <= JOURNAL_ARCHIVE_CAP) break;
+    if (now - at < JOURNAL_ARCHIVE_RETENTION_MS) continue; // still in its debrief window
+    journalArchive.delete(id);
+    archivedJournalReaders.delete(id);
+    journalArchivedAt.delete(id);
+  }
+}
+
+/** ADV-05 eviction — identical policy to the journal archive. */
+function evictRoundReceiptArchive(): void {
+  const now = Date.now();
+  if (roundReceiptArchive.size > ROUND_RECEIPT_ARCHIVE_HARD_CAP) {
+    while (roundReceiptArchive.size > ROUND_RECEIPT_ARCHIVE_HARD_CAP) {
+      const oldest = roundReceiptArchive.keys().next().value;
+      if (oldest === undefined) break;
+      roundReceiptArchive.delete(oldest);
+      roundReceiptArchivedAt.delete(oldest);
+    }
+    return;
+  }
+  if (roundReceiptArchive.size <= ROUND_RECEIPT_ARCHIVE_CAP) return;
+  for (const [id, at] of roundReceiptArchivedAt) {
+    if (roundReceiptArchive.size <= ROUND_RECEIPT_ARCHIVE_CAP) break;
+    if (now - at < ROUND_RECEIPT_ARCHIVE_RETENTION_MS) continue;
+    roundReceiptArchive.delete(id);
+    roundReceiptArchivedAt.delete(id);
+  }
+}
 
 function deleteSession(roomId: string): void {
   const session = activeSessions.get(roomId);
@@ -643,12 +720,8 @@ function deleteSession(roomId: string): void {
     if (session.journal && (session.journal.events.length > 0 || session.journal.mirrors.length > 0)) {
       journalArchive.set(roomId, session.journal);
       archivedJournalReaders.set(roomId, session.journalReaders);
-      while (journalArchive.size > JOURNAL_ARCHIVE_CAP) {
-        const oldest = journalArchive.keys().next().value;
-        if (oldest === undefined) break;
-        journalArchive.delete(oldest);
-        archivedJournalReaders.delete(oldest);
-      }
+      journalArchivedAt.set(roomId, Date.now());
+      evictJournalArchive();
     }
     // ADV-05: round state must die WITH the room incarnation — an open round
     // cannot contaminate a re-created room with the same id, and the closed
@@ -657,11 +730,8 @@ function deleteSession(roomId: string): void {
     const receipt = closedRoundReceipts.get(roomId);
     if (receipt) {
       roundReceiptArchive.set(roomId, receipt);
-      while (roundReceiptArchive.size > ROUND_RECEIPT_ARCHIVE_CAP) {
-        const oldest = roundReceiptArchive.keys().next().value;
-        if (oldest === undefined) break;
-        roundReceiptArchive.delete(oldest);
-      }
+      roundReceiptArchivedAt.set(roomId, Date.now());
+      evictRoundReceiptArchive();
     }
     openRounds.delete(roomId);
     closedRoundReceipts.delete(roomId);
@@ -3736,7 +3806,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 /**
  * W59/ISS-04: restore sessions from the last-good checkpoint at boot.
