@@ -876,8 +876,8 @@ export default function RealisticSpaceEnvironment({
       const umbra = isInEarthUmbra(sunDir, earthCenterTuple, umbraCos);
 
       if (sunRef.current) sunRef.current.intensity = umbra ? 0.05 : 3.4;
-      if (fillRef.current) fillRef.current.intensity = umbra ? 0.1 : 0.12;
-      if (ambientRef.current) ambientRef.current.intensity = umbra ? 0.05 : 0.14;
+      if (fillRef.current) fillRef.current.intensity = umbra ? 0.16 : 0.42;
+      if (ambientRef.current) ambientRef.current.intensity = umbra ? 0.09 : 0.26;
       if (glareRef.current) glareRef.current.visible = !umbra;
       // City lights: always on — the day side simply overwhelms them with
       // sunlight; the night side shows them (that is how the real Earth

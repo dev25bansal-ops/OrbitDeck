@@ -92,7 +92,13 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
               : 'border-l-transparent text-mcc-text/80'
       }`}
       style={{
-        gridTemplateColumns: showMet ? '5.5ch 9ch 9ch 5ch 5ch 3ch' : '5.5ch 9ch 5ch 5ch 3ch',
+        // minmax(0,1fr) for the station column: a fixed 5.5ch could not
+        // shrink, so on a narrow wall tile the row overflowed its cell and
+        // the station code was clipped. The time columns stay fixed because
+        // they are fixed-width by nature.
+        gridTemplateColumns: showMet
+          ? 'minmax(0,1fr) 9ch 9ch 5ch 5ch 3ch'
+          : 'minmax(0,1fr) 9ch 5ch 5ch 3ch',
       }}
     >
       <span role="cell" className="font-bold tracking-wide">
@@ -165,7 +171,13 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
         role="row"
         className="grid items-center gap-2 px-2 py-1 border-b border-mcc-line mcc-label"
         style={{
-          gridTemplateColumns: showMet ? '5.5ch 9ch 9ch 5ch 5ch 3ch' : '5.5ch 9ch 5ch 5ch 3ch',
+          // minmax(0,1fr) for the station column: a fixed 5.5ch could not
+        // shrink, so on a narrow wall tile the row overflowed its cell and
+        // the station code was clipped. The time columns stay fixed because
+        // they are fixed-width by nature.
+        gridTemplateColumns: showMet
+          ? 'minmax(0,1fr) 9ch 9ch 5ch 5ch 3ch'
+          : 'minmax(0,1fr) 9ch 5ch 5ch 3ch',
         }}
       >
         <span role="columnheader">Station</span>

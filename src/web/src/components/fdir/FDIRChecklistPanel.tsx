@@ -293,7 +293,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
   }, [satelliteState, currentStepIndex, currentStep, currentBand, isScenarioRunning]);
 
   return (
-    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line rounded-xl overflow-hidden shadow-lg">
+    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden shadow-lg">
       {/* Header with Scenario Code & Timer */}
       <div className="bg-mcc-panel2 p-3.5 border-b border-mcc-line flex items-center justify-between">
         <div>
@@ -311,7 +311,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
         </div>
 
         <div className="flex items-center space-x-2">
-          <div className="flex items-center space-x-1.5 bg-mcc-void px-2.5 py-1 rounded-lg border border-mcc-line font-mono text-xs text-mcc-info font-bold shadow-sm">
+          <div className="flex items-center space-x-1.5 bg-mcc-void px-2.5 py-1 border border-mcc-line font-mono text-xs text-mcc-info font-bold shadow-sm">
             <Clock className="w-3.5 h-3.5" />
             <span>{Math.floor(elapsedScenarioSeconds / 60)}:{(elapsedScenarioSeconds % 60).toString().padStart(2, '0')}</span>
           </div>
@@ -326,7 +326,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
             // makes the name programmatic. Same remedy as the MUTE control in
             // TelemetryDashboard, which cites the same reason.
             aria-label="Reset Scenario"
-            className="p-1.5 bg-mcc-panel hover:bg-mcc-line text-mcc-dim rounded-lg border border-mcc-line transition shadow-sm"
+            className="p-1.5 bg-mcc-panel hover:bg-mcc-line text-mcc-dim border border-mcc-line transition shadow-sm"
             title="Reset Scenario"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -363,7 +363,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
             return (
               <div
                 key={step.id}
-                className={`p-3.5 rounded-xl border transition shadow-sm ${
+                className={`p-3.5 border transition shadow-sm ${
                   isDone
                     ? 'bg-mcc-nominal/10 border-mcc-nominal/40 text-mcc-dim'
                     : isCurrent
@@ -408,7 +408,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
                 {/* Current Active Step Actions */}
                 {isCurrent && (
                   <div className="mt-3 pt-2.5 border-t border-mcc-line flex flex-col space-y-2">
-                    <div className="text-[11px] font-mono text-amber-300 bg-mcc-caution/10 p-2 rounded-lg border border-mcc-caution/50 flex items-center space-x-1.5">
+                    <div className="text-[11px] font-mono text-amber-300 bg-mcc-caution/10 p-2 border border-mcc-caution/50 flex items-center space-x-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-mcc-caution" />
                       <span>{step.consequencesIfSkipped}</span>
                     </div>
@@ -419,7 +419,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
                       </span>
                       <button
                         onClick={() => handleStepComplete(idx)}
-                        className="px-3.5 py-1.5 bg-mcc-accent hover:bg-sky-700 text-white font-mono text-xs font-bold rounded-lg shadow-md flex items-center space-x-1.5 transition active:scale-95"
+                        className="px-3.5 py-1.5 bg-mcc-accent hover:bg-sky-700 text-white font-mono text-xs font-bold shadow-md flex items-center space-x-1.5 transition active:scale-95"
                       >
                         <span>{step.commandSnippet ? 'Uplink Recovery CMD' : 'Confirm & Proceed'}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -434,7 +434,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
 
         {/* Command Feedback Banner */}
         {executionMessage && (
-          <div className={`p-3 rounded-lg font-mono text-xs flex items-center space-x-2 shadow-sm border ${
+          <div className={`p-3 font-mono text-xs flex items-center space-x-2 shadow-sm border ${
             executionMessage.success
               ? 'bg-mcc-nominal/15 border-mcc-nominal/50 text-emerald-300'
               : 'bg-mcc-critical/15 border-mcc-critical/50 text-rose-300'

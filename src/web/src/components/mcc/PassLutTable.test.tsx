@@ -104,14 +104,14 @@ describe('PassLutTable — panel shell and header', () => {
   it('omits the AOS T+ column (5 tracks) when metEpochMs is not supplied', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
     expect(headerLabels()).toEqual(['Station', 'AOS UTC', 'Dur', 'Max El', '']);
-    expect(gridOf(wrapper().firstElementChild as Element)).toBe('5.5ch 9ch 5ch 5ch 3ch');
+    expect(gridOf(wrapper().firstElementChild as Element)).toBe('minmax(0,1fr) 9ch 5ch 5ch 3ch');
     expect(cellsOf(rowAt(testIdOf(P_NOW)))).toEqual(['SG02', '12:09:00Z', '05:00', '72.5°', '']);
   });
 
   it('adds the AOS T+ column (6 tracks) when metEpochMs is supplied', () => {
     render(<PassLutTable passes={ALL_PASSES} metEpochMs={T0} />);
     expect(headerLabels()).toEqual(['Station', 'AOS T+', 'AOS UTC', 'Dur', 'Max El', '']);
-    expect(gridOf(wrapper().firstElementChild as Element)).toBe('5.5ch 9ch 9ch 5ch 5ch 3ch');
+    expect(gridOf(wrapper().firstElementChild as Element)).toBe('minmax(0,1fr) 9ch 9ch 5ch 5ch 3ch');
     expect(cellsOf(rowAt(testIdOf(P_NOW)))).toEqual([
       'SG02',
       'T+00:09:00',

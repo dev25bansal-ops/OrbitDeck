@@ -16,12 +16,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import { MasterAlarmPanel } from './MasterAlarmPanel';
-import { GROUND_STATIONS } from '../../data/groundStations';
 // M10 integration: the concurrent-build window is closed — both sibling
 // modules shipped (798f558), so the wall docks them directly with LIVE data.
 import { GroundTrackWall } from './GroundTrackWall';
 import { LaunchSequencer } from './LaunchSequencer';
 import { PassLutTable } from './PassLutTable';
+import { GROUND_STATIONS } from '../../data/groundStations';
+import { SubsystemStrip } from './SubsystemStrip';
 import { computePasses } from '../../utils/passLut';
 import { deriveTrackSamples } from '../../utils/mccTrack';
 import { useTwinSlice } from '../../state/twinStoreHooks';
@@ -41,7 +42,7 @@ export interface VideoWallProps {
  *  `PassLutTable`. Wrapping it in `React.memo` is what stops the focus ring
  *  from re-rendering a map the operator never interacts with, twice a cycle,
  *  forever. The wrapper divs carry the ring class and are NOT memoized, so
- *  the ring still moves. `ClockHero` and `StationList` keep their own state
+ *  the ring still moves. `ClockHero` keeps its own state
  *  sources and are memoized below for the same reason. */
 const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function WallGroundTrack({ className = '' }) {
   // M11 MINOR-3 fix: signature-cached slice throttled to ~1 Hz (one render
@@ -89,7 +90,11 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
           className="h-full"
         />
       </div>
-      <PassLutTable passes={passes} />
+      {/* Cap the table so the map keeps a usable floor at wall distance;
+          uncapped it crushed the map to a sliver on short rows. */}
+      <div className="shrink-0 max-h-[38%] overflow-y-auto">
+        <PassLutTable passes={passes} />
+      </div>
     </div>
   );
 });
@@ -128,66 +133,13 @@ const ClockHero: React.FC = React.memo(function ClockHero() {
   );
 });
 
-const StationList: React.FC<{ focusIdx: number }> = React.memo(function StationList({ focusIdx }: { focusIdx: number }) {
-  // CORRECTNESS (F5): this used to be `const rows = useMemo(() =>
-  // GROUND_STATIONS.map((s) => s.id), [])`. GROUND_STATIONS is a module
-  // CONSTANT, so the memo could never invalidate — it recomputed nothing and
-  // guarded nothing — and `rows` was read only for `.length`. It was dead
-  // indirection over a constant. Read the roster directly: one fewer hook, and
-  // the station count is now visibly the roster's own count.
-  const stationCount = GROUND_STATIONS.length;
-  // An empty roster has nothing to rotate: a bare modulo would be NaN.
-  const focusRow = stationCount > 0 ? focusIdx % stationCount : -1;
-  return (
-    <section
-      className="mcc-panel p-2 flex flex-col min-h-0 h-full"
-      aria-label="Ground station network rotation"
-    >
-      <header className="mcc-label flex items-baseline justify-between px-1 pb-1 text-[12px] leading-tight">
-        <span className="tracking-[0.2em]">GROUND NETWORK · ISTRAC / DSN</span>
-        <span className="tabular-nums">{stationCount} SITES</span>
-      </header>
-      <ul className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1">
-        {GROUND_STATIONS.map((s, i) => {
-          const focused = i === focusRow;
-          return (
-            <li
-              key={s.id}
-              data-station={s.id}
-              data-focused={focused ? '1' : '0'}
-              className={`flex items-center gap-2 px-2 py-1 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent rounded border text-[12px] leading-tight font-mono transition-colors ${
-                focused
-                  ? 'border-mcc-accent bg-mcc-accent/10 text-mcc-text'
-                  : 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${focused ? 'bg-mcc-info animate-pulse' : 'bg-mcc-line'}`}
-                aria-hidden
-              />
-              <span className="w-12 shrink-0 font-bold tracking-wider text-mcc-text">{s.shortCode}</span>
-              <span className="flex-1 truncate uppercase">{s.name}</span>
-              <span className="shrink-0 tabular-nums">
-                {s.latDeg.toFixed(1)}° {s.lonDeg >= 0 ? 'E' : 'W'} {Math.abs(s.lonDeg).toFixed(1)}°
-              </span>
-              <span className="shrink-0 uppercase">{s.agency}</span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-});
-
 // ── wall ─────────────────────────────────────────────────────────────────────
 
 const FOCUS_CYCLE_MS = 8000;
-const STATION_ROTATE_MS = 2500;
 const TILE_COUNT = 4; // ground wall · alarms · sequencer · stations
 
 export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
   const [tileFocus, setTileFocus] = useState(0);
-  const [stationFocus, setStationFocus] = useState(0);
 
   // Pause-safe rotation: one effect, both timers cleared on unmount.
   useEffect(() => {
@@ -195,13 +147,8 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       () => setTileFocus((i) => (i + 1) % TILE_COUNT),
       FOCUS_CYCLE_MS,
     );
-    const stationTimer = window.setInterval(() => {
-      const sites = GROUND_STATIONS.length;
-      setStationFocus((i) => (sites > 0 ? (i + 1) % sites : 0));
-    }, STATION_ROTATE_MS);
     return () => {
       window.clearInterval(tileTimer);
-      window.clearInterval(stationTimer);
     };
   }, []);
 
@@ -239,8 +186,14 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       <div className={`col-span-1 min-h-0 ${ring(2)}`}>
         <MemoLaunchSequencer compact className="h-full overflow-hidden" />
       </div>
+      {/* UNIFICATION: the fourth tile used to repeat the ground station roster,
+          which the ground-track tile beside it already carries (and which the
+          header strip also names). A wall's fourth quadrant is worth far more
+          showing whether the SUBSYSTEMS are healthy — state no other wall tile
+          answers. Grouping comes from data/subsystems.ts, so this tile and the
+          MCC strip bank cannot disagree about what "EPS" means. */}
       <div className={`col-span-1 min-h-0 ${ring(3)}`}>
-        <StationList focusIdx={stationFocus} />
+        <SubsystemStrip className="h-full" />
       </div>
     </main>
   );

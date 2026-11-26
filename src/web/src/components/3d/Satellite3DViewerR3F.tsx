@@ -613,8 +613,24 @@ const CanvasStage: React.FC<{
         aria-label="3D satellite digital twin viewport"
         camera={{ position: [3.8, 2.4, 4.2], fov: 48 }}
         gl={{ antialias: true, powerPreference: 'high-performance', alpha: false, stencil: false }}
+        // RENDERER TONE MAPPING. Without this, three.js uses NoToneMapping,
+        // which clips every value above 1.0. In an orbital scene the dynamic
+        // range is extreme — a sunlit MLI blanket and specular glint on a solar
+        // panel sit next to deep shadow — so clipping collapsed that range and
+        // every lit surface read as flat plastic. That is what made the twin
+        // look like a placeholder rather than a spacecraft photograph.
+        //
+        // ACES Filmic is the industry-standard curve for this: it rolls
+        // highlights off instead of clipping them, which is what gives sunlit
+        // metal its characteristic sheen and keeps the Earth's day side from
+        // blowing out to white. Exposure is a separate dial from light
+        // intensity on purpose — brightness is the art direction, not the
+        // physics, so it lives in the renderer rather than in the sun's
+        // intensity (which the eclipse logic drives).
         dpr={quality?.dpr ?? [1, 1.5]}
         onCreated={({ gl }) => {
+          gl.toneMapping = THREE.ACESFilmicToneMapping;
+          gl.toneMappingExposure = 1.45;
           // GPU drivers recycle the context (tab sleep, driver update, VRAM
           // pressure). Without a listener R3F keeps rendering into a dead
           // context — a frozen black canvas the ErrorBoundary never sees.

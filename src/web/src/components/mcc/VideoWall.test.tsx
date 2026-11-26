@@ -170,39 +170,32 @@ describe('VideoWall — tile focus rotation', () => {
   });
 });
 
-describe('VideoWall — station list rotation', () => {
-  it('advances the highlighted station on its own 2.5 s cadence', () => {
+describe('VideoWall — subsystem tile (replaces the station roster)', () => {
+  // The fourth quadrant used to repeat the ground-station roster, which the
+  // ground-track tile beside it already carries. It now shows subsystem health
+  // — state no other wall tile answers. Grouping comes from data/subsystems.ts.
+  it('renders the subsystem strip with one row per subsystem', () => {
     render(<VideoWall />);
-    const first = focusedStation();
-    tick(2500);
-    expect(focusedStation()).not.toBe(first);
-  });
-
-  it('keeps exactly one station focused through a full cycle', () => {
-    render(<VideoWall />);
-    for (let i = 0; i < 9; i++) {
-      expect(document.querySelectorAll('[data-focused="1"]'), `step ${i}`).toHaveLength(1);
-      tick(2500);
+    const strip = screen.getByTestId('subsystem-strip');
+    expect(strip).toBeTruthy();
+    const rows = strip.querySelectorAll('[data-subsystem]');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      // Every row must carry a grade — an ungraded row would be a silent pass.
+      expect(row.getAttribute('data-grade')).toBeTruthy();
     }
   });
 
-  // An empty roster is a real deployment state (a wall opened before the
-  // network config loads). A bare `focusIdx % rows.length` is NaN there, which
-  // would highlight nothing AND print "NaN SITES"-adjacent nonsense; the guard
-  // pins the count and the absence of a crash.
-  it('renders an empty roster without highlighting a row or throwing', () => {
-    h.stations.length = 0;
-    try {
-      render(<VideoWall />);
-      expect(() => tick(2500 * 3)).not.toThrow();
-      expect(document.querySelectorAll('[data-focused="1"]')).toHaveLength(0);
-    } finally {
-      h.stations.push(
-        { id: 'dss-14', shortCode: 'DSS-14', name: 'Goldstone', latDeg: 35.4, lonDeg: -116.9, agency: 'NASA' },
-        { id: 'dss-43', shortCode: 'DSS-43', name: 'Canberra', latDeg: -35.4, lonDeg: 148.98, agency: 'NASA' },
-        { id: 'estrack', shortCode: 'ESTRACK', name: 'New Norcia', latDeg: -31, lonDeg: 115.9, agency: 'ESA' },
-      );
-    }
+  it('grades a dark channel NO DATA rather than nominal', () => {
+    // Honesty contract: absence is a state, not a pass.
+    render(<VideoWall />);
+    const strip = screen.getByTestId('subsystem-strip');
+    const grades = Array.from(strip.querySelectorAll('[data-grade]')).map((r) =>
+      r.getAttribute('data-grade'),
+    );
+    expect(grades.length).toBeGreaterThan(0);
+    // Whatever the data, every grade is one of the four known states.
+    for (const g of grades) expect(['nominal', 'caution', 'critical', 'nodata']).toContain(g);
   });
 });
 

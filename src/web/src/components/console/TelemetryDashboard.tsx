@@ -273,9 +273,12 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
           </span>
 
           {alarms.length === 0 ? (
-            <span className="text-xs font-mono text-mcc-nominal font-bold flex items-center space-x-1">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>ALL SUBSYSTEMS NOMINAL (GREEN)</span>
+            <span className="text-xs font-mono text-mcc-nominal font-bold flex items-center space-x-1 min-w-0">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              {/* min-w-0 + truncate: without them this could not shrink, so at
+                  narrow widths it spilled out of the annunciator bar and read
+                  over the tabs below. */}
+              <span className="truncate">ALL SUBSYSTEMS NOMINAL (GREEN)</span>
             </span>
           ) : (
             alarms.slice(0, 2).map(alarm => (

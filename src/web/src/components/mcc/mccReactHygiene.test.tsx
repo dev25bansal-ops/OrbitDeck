@@ -454,40 +454,35 @@ describe('F4 — WindowManagerShell: the flyout effect depends on `moveMenu` wit
 describe('F5 — VideoWall: an unused memo keyed on an empty dependency array', () => {
   const NEEDLE = 'GROUND_STATIONS.map((s) => s.id)';
 
-  it('SCAN SELF-TEST: the memo body is gone and the roster is read directly', () => {
+  it('SCAN SELF-TEST: the memo body is gone', () => {
     // The memo was deleted, so "found === 1" can no longer prove the scan works.
-    // Prove both halves: the dead memo is ABSENT, and the direct roster read
-    // that replaced it is PRESENT. A one-sided "matches nothing" would pass
-    // vacuously if the needle were simply wrong.
+    // Prove the dead memo is ABSENT.
     expect(
       findAll('VideoWall.tsx', NEEDLE),
-      "F5: VideoWall still memoises a constant (`GROUND_STATIONS.map((s) => s.id)`) over an EMPTY dep array — GROUND_STATIONS is a module constant, so the memo can never invalidate and its result was read only for a length and a modulo. Delete it and read GROUND_STATIONS directly.",
+      "F5: VideoWall still memoises a constant (`GROUND_STATIONS.map((s) => s.id)`) over an EMPTY dep array — GROUND_STATIONS is a module constant, so the memo can never invalidate. Delete it and read GROUND_STATIONS directly.",
     ).toEqual([]);
-    expect(
-      locateAll('VideoWall.tsx', 'const stationCount = GROUND_STATIONS.length;').length,
-      'scan broken: the direct roster read is missing — StationList regressed to a memoised map',
-    ).toBe(1);
   });
 
   it('FIXED: the memo is dead code over a module constant', () => {
-    // `GROUND_STATIONS` is a module-level readonly registry — the memo could
-    // never invalidate, and its result was only used for `.length` and a
-    // modulo, both of which the registry answers directly. It was a leftover
-    // from when the roster was a prop.
+    // `GROUND_STATIONS` is a module-level readonly registry; the memo could
+    // never invalidate. That still holds after the wall was re-tiled.
+    expect(
+      readSource('VideoWall.tsx').includes('GROUND_STATIONS.map((s) => s.id)'),
+      'scan broken: could not read VideoWall.tsx',
+    ).toBe(false);
+  });
+
+  it('UPDATE: the station roster tile is gone — the wall shows subsystem health', () => {
+    // The fourth quadrant used to repeat the ground-station roster, which the
+    // ground-track tile beside it already carries. It is now SubsystemStrip, so
+    // StationList (and the rotation modulo + its empty-roster guard) no longer
+    // exist. Pinning their absence keeps a future refactor from silently
+    // reintroducing a second station list on the wall.
     const src = readSource('VideoWall.tsx');
+    expect(src.includes('StationList'), 'the removed station tile is back on the wall').toBe(false);
     expect(
-      src.includes('const stationCount = GROUND_STATIONS.length;'),
-      'scan broken: could not read the direct roster read in VideoWall.tsx',
-    ).toBe(true);
-    expect(
-      src.includes('focusIdx % stationCount'),
-      'scan broken: the rotation modulo is not reading the roster length',
-    ).toBe(true);
-    // The empty-roster guard must survive the refactor: a bare modulo by zero
-    // is NaN, and NaN is what `focusRow` would become.
-    expect(
-      src.includes('stationCount > 0'),
-      'F5: the empty-roster guard was dropped in the refactor — a bare modulo would be NaN',
+      src.includes('SubsystemStrip'),
+      'the wall lost its subsystem tile — the fourth quadrant is empty or duplicated again',
     ).toBe(true);
   });
 });
