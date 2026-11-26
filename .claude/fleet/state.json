@@ -139,11 +139,30 @@
     "flagged_not_fixed": "'four drill scenarios' in six sections while the library holds ten (pre-existing library-count drift, out of wave scope) — queued."
   },
   "next_missions": [
-    "docs-truth: 'four drill scenarios' -> ten in why-adopt/course-labs/curriculum-integration (flagged by wave 12)",
-    "G2 example faults: POWER_RAIL_FAILURE, SENSOR_RAIL_DROPOUT (template repeats)",
+    "G2 example faults: SENSOR_RAIL_DROPOUT (template repeat) — wave 13 in flight",
+    "TWIN-01 pins (0090a508) unlanded on this branch — wave 13 in flight",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5",
     "OWNER: merge the branches (see branches map); spike branches merge WITH their implementations"
   ],
+  "wave_13": {
+    "mission": "Two-lane parallel wave: (A) land the TWIN-01 pin work, (B) SENSOR_RAIL_DROPOUT as the seventh contributed fault",
+    "status": "in flight",
+    "dispatcher_prework_committed": "bc288aab + 93f722de. bc288aab: assessment-grading 'four library scenarios' -> ten (verified all ten carry success_criteria); team-adoption-roadmap scoring.ts citation 42-57 -> 7-24/:26 (old range was clampScore). 93f722de: 'five faults' -> six across 14 adoption content files after POWER_RAIL_FAILURE landed; verified SUPPORTED_FAULT_TYPES=6, both recovery commands exist in FLIGHT_COMMANDS, eps-bus-v redlineLow really is 24. Left alone: manifest 'five plan tiers', __limits__ 'five rooms' (unrelated counts).",
+    "lane_A_twin": {
+      "lead": "twin-division-lead",
+      "finding": "The uncommitted src/models/twin/ tree changes are EXACTLY commit 0090a508 (feat/twin-01), not an ancestor of this branch. Verified via git merge-base --is-ancestor -> false, diffstats identical (README 40 / cpp 6 / h 8 / verify_twin 120).",
+      "finding_2": "src/models/twin/shared/ is an empty untracked dir (find -type f returns nothing).",
+      "brief": "Do not write new pins. Prove the tree state builds and lands; verify/correct the diff's physicsEngine.ts line citations (:1315-1330, :524-533, :1183-1185); confirm the 5 pins are real and fail on pre-TWIN-01 states. G6 red by design is NOT a block."
+    },
+    "lane_B_fault": {
+      "lead": "platform-division-lead",
+      "baseline_verified_by_dispatcher": "SUPPORTED_FAULT_TYPES = 6 (faultNames.ts:26-33); FAULT_MODELS = 6; default.yaml faults.enabled = all 6. SENSOR_RAIL_DROPOUT is declared NOWHERE (grep of faultNames/registry/engine all empty) — genuinely new.",
+      "brief": "Repeat 5fe9e2d1's six-point template. Pass-independence is the hard constraint (wave 11 lesson: SNR is 0 both healthy and faulted outside a pass). Update count-pins to true new values; never delete an assertion.",
+      "MUST_DO_ON_LANDING": "93f722de just made the adoption content say 'six faults'. If this lane adds SENSOR_RAIL_DROPOUT the vocabulary becomes SEVEN and 93f722de is stale again. Re-run the same sweep (grep 'five-fault|six-fault|fault vocabulary is|supported faults') across src/web/src/data/adoption/content/*.md and bump six -> seven IN THE SAME COMMIT as the fault landing. Do not land the fault without it.",
+      "mid_flight_correction_sent": "Told the lead that the count-pin suites are lower-bound/structural (faultNamesDepth.ts:16 toBeGreaterThanOrEqual(4); commandVocabulary.ts:20 toBeGreaterThan(0)) so it must NOT bump them, and warned that faultRouting.test.ts scrapes physicsEngine.ts as text so naming a parameter inside an engine comment flips its read/unread classification and reds the test without any behaviour change."
+    },
+    "uncommitted_at_wave_start": "src/models/twin/{README.md,orbitdeck_twin_model.cpp,.h,parity_golden_ts.txt,verify_twin.cpp} = wave 3's work, unlanded here. docs/audits/ is the owner's untracked dir — never touch."
+  },
   "branches": {
     "chore/agent-fleet": "fleet bootstrap + ledger",
     "fix/web-gates": "d4d99799 wave 2",
