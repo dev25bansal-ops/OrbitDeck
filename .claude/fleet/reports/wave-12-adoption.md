@@ -59,6 +59,7 @@ Scope: `src/web/src/data/adoption/content/**` markdown, `public/profiles/example
 | focused | `npx vitest run --no-file-parallelism tests/unit/spacecraftProfileWiring.test.ts tests/unit/g1SpacecraftProfile.test.ts tests/unit/spacecraftProfileEquivalence.test.ts tests/unit/exampleCubesatProfile.test.ts src/components/adoption/` | **0** | 5 files, **71 passed / 71** |
 | G2 interplay | `npx vitest run --no-file-parallelism tests/unit/g2FaultGate.test.tsx` | **0** | 1 file, **13 passed / 13** |
 | build | `npm run build` | **0** | tsc -b + vite build, `✓ built in 4.01s`; `dist/profiles/example-cubesat.yaml` 5,998 B, `default.yaml` 6,723 B |
+| full web (serial) | `npx vitest run --no-file-parallelism` | **0** | **326 files, 5,581 passed, 1 skipped (5,582), 0 failed**, 1167.7 s |
 
 `w104ContractParity` is outside this wave's file set and was not run; no GLB, LOD1, ONNX or Blender file was touched.
 
