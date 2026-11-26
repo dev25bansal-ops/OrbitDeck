@@ -103,9 +103,20 @@
     "findings": "Only one shipped profile (default.yaml) and it enables all four faults — no data fix needed. Gate refusal is a named diagnostic.",
     "next_g2": "COMMS_LINK_LOSS (observability shipped: ttc-snr/comms-* off rf.carrierLock physicsEngine.ts:1132-1136), then POWER_RAIL_FAILURE, then SENSOR_RAIL_DROPOUT."
   },
+  "wave_11": {
+    "mission": "G2 impl 2: COMMS_LINK_LOSS as the first fully contributed fault (engine arm, type, aliases, registry, routing, profile, recovery command, tests)",
+    "status": "committed",
+    "committed_as": "d601c778 on spike/g2-fault-contribution",
+    "dispatcher_verification": "tsc exit 0; G2 suites 57/57; four pin suites 176/176; full suite 5,189 passed / 1 skipped with 0 assertion failures; build exit 0.",
+    "env_caveat": "The 8 'failed' FILES in the full run were vitest worker forks crashing at 3.7 GB free RAM (UNKNOWN read / 'Worker exited unexpectedly') — all 8 pass serially (163/163). Low-RAM box; use --no-file-parallelism for full runs here.",
+    "physics_lesson": "First arm was vacuous: outside a ground-station pass, SNR is 0 both healthy and faulted, so an SNR-only fault is invisible exactly when no pass is active. Fixed physically: the arm collapses the transponder's OWN TX power (comms-tx, pass-independent on-board telemetry) and applies the SNR/lock/rate collapse on top, gated to in-pass. The effect suite's epsilon check caught the zero delta — the non-vacuity machinery working.",
+    "drift_caught": "The profile compiler rejected COMMS_LINK_LOSS because faultNames' alias table omitted it while SUPPORTED_FAULT_TYPES included it — the repo's own 'two copies drift' detector fired and named its defect in the error message.",
+    "g2_status": "G2 COMPLETE: registry + gate enforcement (wave 10) + one worked contributed fault (wave 11). POWER_RAIL_FAILURE and SENSOR_RAIL_DROPOUT remain as future examples, following the same template."
+  },
   "next_missions": [
-    "G2 impl 2: COMMS_LINK_LOSS as the first contributed fault (the registry + its effect suite are the template)",
+    "G2 future faults: POWER_RAIL_FAILURE then SENSOR_RAIL_DROPOUT (same template as COMMS_LINK_LOSS)",
     "docs-truth: channelExtractorContract.test.ts:17-20 stale cite; health.json stale (2026-11-04)",
+    "Full-suite runs on this box need --no-file-parallelism (low RAM); note in FLEET_OPS",
     "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5"
   ],
   "branches": {
