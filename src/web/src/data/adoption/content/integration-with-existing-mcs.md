@@ -36,7 +36,7 @@ OrbitDeck does not replace your mission control system and is not designed to. Y
 
 **CSV exports are session telemetry, not flight data.** They are useful for analysis and for a research appendix; they are not a substitute for your own MCS archive and should not be treated as one.
 
-**A rehearsed procedure is not a flight procedure.** The model is not your spacecraft, the four-fault vocabulary is not your FMEA, and a procedure that works against the model may not work on the vehicle. Change control exists for exactly this reason.
+**A rehearsed procedure is not a flight procedure.** The model is not your spacecraft, the five-fault vocabulary is not your FMEA, and a procedure that works against the model may not work on the vehicle. Change control exists for exactly this reason.
 
 **The counterfactual is a model answer, not a prediction.** Using a branch result to justify a real operational change would be overreach; the right use is to inform a discussion.
 

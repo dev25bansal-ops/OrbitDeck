@@ -17,9 +17,9 @@ OrbitDeck is a browser-based satellite FDIR rehearsal and training platform. It 
 
 2. Supply exactly the 11 required top-level keys: `scenario_id`, `code`, `title`, `subsystem`, `difficulty`, `summary`, `historical_analog`, `trigger_time_s`, `inject`, `steps`, `success_criteria` (`src/shared/scenarioSchema.ts:38-50`). Extra keys are allowed. `scenario_id` must match `/^SCN-[A-Z0-9]+-[0-9]{2,}$/` (`:69`). `difficulty` is case-sensitive: `Standard`, `Elevated`, `Critical` (`:56`). `subsystem` is lowercased and must be `adcs`, `eps`, `propulsion`, `thermal` or `comms` (`:209-211`).
 
-3. Write `inject` against the real fault vocabulary. Four faults exist: `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, plus aliases such as `FRICTION_RAMP` and `PROP_TANK_LEAK` (`src/shared/faultNames.ts:26-74`). An unknown name excludes the pack (`src/shared/scenarioSchema.ts:226-237`). `intensity` is bounded to [0.1, 2] (`:120-121`).
+3. Write `inject` against the real fault vocabulary. Five faults exist: `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, `COMMS_LINK_LOSS`, plus aliases such as `FRICTION_RAMP`, `PROP_TANK_LEAK` and `CARRIER_LOCK_LOSS` (`src/shared/faultNames.ts:26-88`). An unknown name excludes the pack (`src/shared/scenarioSchema.ts:226-237`). `intensity` is bounded to [0.1, 2] (`:120-121`).
 
-4. Write `steps`. Each requires `id`, `phase`, `label`, `description`, `action_required`, `consequences_if_skipped`, `time_limit_s` (`src/shared/scenarioSchema.ts:58-66`); `phase` is `detect`, `isolate`, `recover` or `verify`, ids must be unique and `time_limit_s` positive. An optional `command_snippet` must resolve in `ACCEPTED_SCENARIO_COMMANDS` — the 9 flight commands plus 3 engine-only commands (`src/shared/commandVocabulary.ts:38-75`, checked at `src/shared/scenarioSchema.ts:132-148`).
+4. Write `steps`. Each requires `id`, `phase`, `label`, `description`, `action_required`, `consequences_if_skipped`, `time_limit_s` (`src/shared/scenarioSchema.ts:58-66`); `phase` is `detect`, `isolate`, `recover` or `verify`, ids must be unique and `time_limit_s` positive. An optional `command_snippet` must resolve in `ACCEPTED_SCENARIO_COMMANDS` — the 10 flight commands (including G2's `COMMS_REACQUIRE_SIGNAL`) plus 3 engine-only commands (`src/shared/commandVocabulary.ts:38-81`, checked at `src/shared/scenarioSchema.ts:132-148`).
 
 5. Declare `telemetry_signatures`, knowing what it does not do. It is optional; each entry needs a non-empty `parameter` with optional `nominal_envelope`, `warning_threshold`, `critical_threshold` and `apid`, and a malformed entry excludes the pack (`src/web/src/scenarios/loader.ts:382-426`). It compiles onto the scenario faithfully (`:538-564`), but the thresholds that actually raise alarms are fixed engine constants — RW-2 current above 0.55 A warns and 0.85 A is critical, tank pressure above 21 bar warns (`src/shared/fodThresholds.ts:25-53`, re-exported at `src/web/src/sim/physicsEngine.ts:26-46`). Declared numbers document intent; they do not tune the twin.
 
@@ -31,11 +31,11 @@ OrbitDeck is a browser-based satellite FDIR rehearsal and training platform. It 
 
 **There is no `procedure` key.** The only step container is `steps`; the authoring modal rejects the legacy `fdir_checklist` shape with "Legacy DSL — migrate to steps" (`src/web/src/components/scenarios/ScenarioAuthoringModal.tsx:141-143`).
 
-**Thirteen of the seventeen allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts:115-141` lists 17 keys, but only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec` and `terminal_pressure_bar` are read by the physics engine (`:83-104`); the battery fault reads none. `inject.target_component` is schema-declared and never read.
+**Thirteen of the nineteen allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts:119-152` lists 19 keys, but only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec` and `link_down_to_db` are read by the physics engine (`src/web/src/sim/physicsEngine.ts:1211`, `:1309`, `:1329-1330`, `:1357-1358`); the battery fault reads none. `inject.target_component` is schema-declared and never read.
 
-**Only four faults exist**, so much of an FMECA will not map directly; see [fault taxonomy mapping](fault-taxonomy-mapping).
+**Only five faults exist**, so much of an FMECA will not map directly; see [fault taxonomy mapping](fault-taxonomy-mapping).
 
-**A custom `scenario_id` cannot be selected in a multiplayer room** until it is added to `LIBRARY_SCENARIO_FAULTS` in source (`src/server/src/server.ts:1293`, map at `src/shared/faultNames.ts:39-54`). The room's `scenarioId` is optional, so run without one and choose the pack on the console.
+**A custom `scenario_id` cannot be selected in a multiplayer room** until it is added to `LIBRARY_SCENARIO_FAULTS` in source (`src/server/src/server.ts:1293`, map at `src/shared/faultNames.ts:50-61`). The room's `scenarioId` is optional, so run without one and choose the pack on the console.
 
 **The in-app editor shows only the first schema error** (`ScenarioAuthoringModal.tsx:145`); the server returns the array.
 

@@ -1,0 +1,115 @@
+# OrbitDeck spacecraft profile — worked example: a fictional 3U CubeSat.
+#
+# COPY THIS FILE to start your own bus:
+#     cp public/profiles/example-cubesat.yaml public/profiles/<your-bus>.yaml
+# then open the console with  ?profile=<your-bus>  (names match ^[a-z0-9-]+$).
+#
+# What a profile can do (docs/g1-spacecraft-profile-spec.md):
+#   - RE-LABEL, RE-RANGE and RE-LIMIT any of the 32 shipped signals: keep the
+#     channel `id` and the `extractor` name, write your own title/range/limits.
+#   - DECLARE any number of DARK channels: a channel with NO `extractor` key is
+#     deliberately untelemetered and every console surface renders an honest
+#     NO DATA stub for it, never a fabricated trace.
+# What it cannot do:
+#   - ADD a 33rd telemetered signal. `extractor` names a closed registry of the
+#     32 shipped extractors, so a genuinely new signal is a vendor build.
+#   - CHANGE fault physics. `faults.enabled` is a selection, not a definition.
+#
+# A profile REPLACES the bundled catalog rather than merging with it, so every
+# channel this spacecraft wants must be declared below. This example declares
+# six: three re-labelled shipped signals and three dark declarations.
+schemaVersion: 1
+id: example-cubesat
+name: Example 3U CubeSat (fictional)
+
+channels:
+  # ── Re-labelled shipped signal #1 ─────────────────────────────────────────
+  # `id` and `extractor` are the SHIPPED names (the extractor registry is keyed
+  # by the shipped channel id). Everything an operator reads — title, range,
+  # limit bands — is yours. This customer calls the downlink SNR figure by its
+  # link-budget name and watches for a deeper fade than the default catalog.
+  - id: ttc-snr
+    title: DOWNLINK Eb/N0
+    unit: dB
+    range: { min: 0, max: 25 }
+    limits: { redlineLow: 5, warnLow: 8 }
+    nominalValue: 15
+    extractor: ttc-snr
+
+  # ── Re-labelled shipped signal #2 ─────────────────────────────────────────
+  # The cell-2 temperature strip, widened to this bus's survival envelope and
+  # with the alarm bands moved to the battery vendor's numbers.
+  - id: eps-batt-t2
+    title: BATT-2 CELL TEMP
+    unit: °C
+    range: { min: -20, max: 60 }
+    limits: { redlineLow: -10, warnLow: 0, warnHigh: 40, redlineHigh: 55 }
+    nominalValue: 18
+    extractor: eps-batt-t2
+
+  # ── Re-labelled shipped signal #3 ─────────────────────────────────────────
+  # TX power, re-limited for the failure this customer actually fears: a
+  # transponder PA that dies (COMMS_LINK_LOSS drives TX power DOWN from its
+  # 30 dBm nominal). The bundled catalog only alarms on over-power, which is
+  # useless for a PA failure — so the low bands are the point of this channel.
+  - id: comms-tx
+    title: S-BAND TX POWER
+    unit: dBm
+    range: { min: 15, max: 40 }
+    limits: { redlineLow: 20, warnLow: 25, warnHigh: 35, redlineHigh: 38 }
+    nominalValue: 30
+    extractor: comms-tx
+
+  # ── Dark declaration #1 ───────────────────────────────────────────────────
+  # DARK because the twin models reaction wheels, not a magnetometer: there is
+  # no field in SatelliteState to read, so no extractor exists and none can be
+  # named. The strip will read NO DATA — which is the truth the test team needs
+  # while the magnetometer's housekeeping path is still being built.
+  - id: adcs-mag-x
+    title: MAG X BODY FIELD
+    unit: nT
+    range: { min: -60000, max: 60000 }
+    nominalValue: 0
+    # extractor: (omitted on purpose — this channel is not on the telemetry map)
+
+  # ── Dark declaration #2 ───────────────────────────────────────────────────
+  # DARK because a gyro bias is not modelled. The engine has no gyro state, and
+  # `RW2_BEARING_DEGRADATION` is a wheel-friction fault, not a bias drift. This
+  # declaration documents the planned signal and shows operators NO DATA.
+  - id: adcs-gyro-bias
+    title: GYRO BIAS X
+    unit: deg/hr
+    range: { min: -5, max: 5 }
+    nominalValue: 0
+    limits: { warnLow: -1, warnHigh: 1 }
+    # extractor: (omitted on purpose)
+
+  # ── Dark declaration #3 ───────────────────────────────────────────────────
+  # DARK because the payload is not modelled: the twin has no detector state,
+  # so counts cannot be extracted. Declaring it first is the legitimate order —
+  # the console tells every operator the truth while the payload housekeeping
+  # interface is pending. Once a vendor build registers a real extractor, this
+  # channel gains one line: `extractor: <the new registered name>`.
+  - id: sci-det-counts
+    title: PARTICLE DETECTOR COUNTS
+    unit: cps
+    range: { min: 0, max: 5000 }
+    nominalValue: 1200
+    limits: { warnLow: 200, warnHigh: 4000 }
+    # extractor: (omitted on purpose)
+
+# ── Fault selection: a subset, because this is the customer's choice ────────
+# The platform supports five faults. A 3U CubeSat team chooses the three its
+# FMECA actually carries; the platform refuses to inject a fault this profile
+# excludes, so a scenario written for another bus cannot be run here by
+# accident. Omit this block entirely to admit all supported faults.
+faults:
+  enabled:
+    - RW2_BEARING_DEGRADATION
+    - BATTERY_CELL2_THERMAL_RUNAWAY
+    - COMMS_LINK_LOSS
+  defaults:
+    # Optional per-fault default intensity, clamped to [0.1, 2] like a
+    # scenario's own inject.intensity. The comms ramp is deliberately gentle:
+    # this team wants time to notice the TX-power drop before carrier lock goes.
+    COMMS_LINK_LOSS: 1.2

@@ -16,7 +16,7 @@ This section is how to contribute without tripping those gates, and where to ask
 
 **A scenario** in the YAML DSL, if it uses only the supported faults and passes the flight-test gate. Add it to `src/web/src/scenarios/library/` and confirm the loader accepts it.
 
-**A channel** in `src/web/src/data/channelCatalog.ts`, with its extractor, if the engine already produces the value.
+**A channel** in `src/web/src/data/channelCatalog.ts`, with its extractor, if the engine already produces the value. That is the vendor-build path. Most customer channel work does not need it: a spacecraft profile under `public/profiles/` re-labels, re-ranges and re-limits the 32 shipped signals and declares unlimited dark channels, no rebuild of the registry required (`docs/g1-spacecraft-profile-spec.md`; copy `public/profiles/example-cubesat.yaml`).
 
 **A documentation correction** — especially a fact this adoption programme got wrong. The whole guide is built on the premise that a claim without a citation is a bug.
 
@@ -26,7 +26,7 @@ This section is how to contribute without tripping those gates, and where to ask
 
 **A new deployment topology** touches `docker-compose.yml`, `deploy/nginx.conf` and `docs/installation.md` together; the comments in those files explain why each choice was made.
 
-**A new adoption section** is a markdown file plus a manifest entry, compiled by `npm --prefix src/web run adoption:build`. The generator fails on a missing body, an orphan body, or a bad slug — see `docs/adoption-programme.md`.
+**A new adoption section** is a markdown file plus a manifest entry, compiled by `node scripts/build-adoption.mjs` from `src/web` (the npm alias does not exist; see `docs/adoption-programme.md`). The generator fails on a missing body, an orphan body, or a bad slug.
 
 ## Step by step
 
@@ -46,7 +46,7 @@ This section is how to contribute without tripping those gates, and where to ask
 
 **Nothing in this guide is a commitment from the maintainers.** It describes the platform as it is at the version you are reading, and the repository moves.
 
-**The four-fault limit is the single most common thing teams want changed**, and it is a shared-package change with test implications in both web and server. Expect it to take longer than a first contribution suggests.
+**The five-fault limit is the single most common thing teams want changed**, and it is a shared-package change with test implications in both web and server. Expect it to take longer than a first contribution suggests. G2's `COMMS_LINK_LOSS` is the worked precedent: one engine arm, one recovery command, one registry entry, both sides of the vocabulary.
 
 **The gates are strict on purpose and some of them will reject a change that looks correct.** The loader's allow-list, the digest gate on the vault snapshot, and the adoption registry/content parity check all exist because the failure mode they prevent — a silently wrong artifact — is worse than the error they produce.
 

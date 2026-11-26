@@ -9,7 +9,7 @@ This is the highest-value thing most mission teams do with OrbitDeck, and it is 
 ## What you need
 
 - The anomaly's timeline: when it started, what the first observable was, what the team did, and what the outcome was.
-- A mapping from the real event onto one of the four supported faults, or an honest acknowledgement that it does not map.
+- A mapping from the real event onto one of the five supported faults, or an honest acknowledgement that it does not map.
 - A scenario file — see [FMECA to scenario](fmeca-to-scenario) for the mechanics.
 
 ## Step by step
@@ -26,7 +26,7 @@ This is the highest-value thing most mission teams do with OrbitDeck, and it is 
 
 ## Honest limits
 
-**Most real anomalies will not map onto four faults.** This is the central limitation of reconstructing real events, and no amount of scenario-authoring skill avoids it. Marking an anomaly out of scope is the honest outcome, and it is a legitimate finding to report upward: "our two worst events from last year cannot be rehearsed in this platform".
+**Most real anomalies will not map onto five faults.** This is the central limitation of reconstructing real events, and no amount of scenario-authoring skill avoids it. Marking an anomaly out of scope is the honest outcome, and it is a legitimate finding to report upward: "our two worst events from last year cannot be rehearsed in this platform".
 
 **The model is not your spacecraft, so the physics diverges.** Even a well-mapped fault runs against the modelled bus, not yours. Thresholds and timings that matched the real event in scenario design may diverge in execution.
 

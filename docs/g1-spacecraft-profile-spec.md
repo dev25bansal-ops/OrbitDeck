@@ -1,14 +1,18 @@
 # G1 — Runtime-loaded spacecraft profile (design spike)
 
-**Status:** spike, 2026-11-25. **Not implemented.** This document decides a format
-and an API; `src/web/tests/unit/g1SpacecraftProfile.test.ts` is its executable
-half and fails today with a module-not-found. The first implementation wave
-(§7) builds `src/web/src/data/spacecraftProfile.ts` to make that suite green.
-Nothing under `src/web/src/` was created or modified by this spike, and no gate
-behaviour changed: the new suite is **red by design**, so `npx vitest run` on
-this branch reports one failed file where the baseline had none (§8).
+**Status:** spike 2026-11-25; **implemented** by commits `302d54f4` (compiler,
+tests) and `d35ee11e` (boot-time loading, G1 complete end to end). The sections
+below are the design record and remain normative for the profile format; §8's
+"red by design" evidence is the historical spike state, not today's. The
+compiler is `src/web/src/data/spacecraftProfile.ts`, the loader is
+`src/web/src/data/profileLoader.ts`, the active-profile singleton is
+`src/web/src/data/channelResolver.ts`, the shipped default is
+`public/profiles/default.yaml` (pinned equivalent to `CHANNEL_CATALOG` by
+`src/web/tests/unit/spacecraftProfileEquivalence.test.ts`), and
+`public/profiles/example-cubesat.yaml` is the worked customer example pinned by
+`src/web/tests/unit/exampleCubesatProfile.test.ts`.
 
-**Owner:** platform division. **Branch:** `spike/g1-spacecraft-profile`.
+**Owner:** platform division. **Branch:** originally `spike/g1-spacecraft-profile`.
 **Source brief:** `docs/startup-strategy.md:103` (G1 row), `:217-219` (§9 action 3).
 
 ---
@@ -38,8 +42,9 @@ files do the resolving, the rest resolve defs for titles/ranges:
 
 The fault set is likewise compiled, but its *vocabulary* is already
 single-sourced from `src/shared/faultNames.ts:26` (`SUPPORTED_FAULT_TYPES`, four
-entries), and its per-fault parameter allow-list is a compiled table at
-`src/web/src/scenarios/faultRouting.ts:115-141`.
+entries at spike time; five after G2), and its per-fault parameter allow-list is
+a compiled table at `src/web/src/scenarios/faultRouting.ts:115-141` (spike-time
+lines; the live table is `:119-152`).
 
 **What the builder sale needs (§4 falsifier 1, `startup-strategy.md:190-193`):**
 a customer declares *their* channels without editing TypeScript. It does not
@@ -200,25 +205,37 @@ quietly choose a different shape.
 
 ### Decision
 
-**A profile selects a subset of the four supported faults and supplies, at
+**A profile selects a subset of the supported faults and supplies, at
 most, a default `intensity` per fault. It does not define physics.**
+
+> **Post-spike update (G2, commits `78ee0669`, `71b31a38`, `d601c778`):** the
+> supported set is now **five** — `COMMS_LINK_LOSS` was contributed end to end,
+> with recovery command `COMMS_REACQUIRE_SIGNAL` and two live parameters
+> (`drop_rate_db_per_sec`, `link_down_to_db`). The design decision below is
+> unchanged: `faults.enabled` names must be a subset of `SUPPORTED_FAULT_TYPES`
+> at `src/shared/faultNames.ts:26-32`, whatever its length, and the
+> parameter allow-list is `SUPPORTED_FAULT_PARAMETERS` at
+> `src/web/src/scenarios/faultRouting.ts:119-152`. Where the rationale below
+> says "four faults" or "17 keys", read it as the spike-time count; the live
+> numbers are five faults and 19 keys, six of them read by the engine.
 
 ### Rationale
 
-The four faults are engine-implemented arms inside `physicsEngine.ts`, reached
+The faults are engine-implemented arms inside `physicsEngine.ts`, reached
 through `resolveScenarioFault` in `src/web/src/scenarios/faultRouting.ts`. The
-vocabulary is already single-sourced from `src/shared/faultNames.ts:26-33`
+vocabulary is already single-sourced from `src/shared/faultNames.ts:26-32`
 (`SUPPORTED_FAULT_TYPES`), and each fault's parameter allow-list is the compiled
-table at `faultRouting.ts:115-141` (4 faults, 17 keys). `startup-strategy.md:104`
-records the current limit: 13 of those 17 keys are inert — the engine hardcodes
+table at `faultRouting.ts:119-152` (four faults and 17 keys at spike time; five
+faults and 19 keys after G2). `startup-strategy.md:104`
+records the spike-time limit: 13 of those 17 keys were inert — the engine hardcoded
 values instead of reading them. **A profile therefore cannot "declare" a fault's
-behaviour even for the supported four**; it can only choose which of them its
+behaviour even for the supported faults**; it can only choose which of them its
 spacecraft admits.
 
 So the profile block is a *selection*, not a *definition*:
 
 ```yaml
-faults:                       # optional; absent = all four (today's behaviour)
+faults:                       # optional; absent = all supported faults (today's behaviour)
   enabled:                    # must be a subset of SUPPORTED_FAULT_TYPES
     - RW2_BEARING_DEGRADATION
     - STAR_TRACKER_LOCK_LOSS
@@ -233,10 +250,11 @@ instructor will rely on in a rehearsal). This reuses the existing
 `normalizeFaultType` alias machinery at `faultRouting.ts:15` rather than
 inventing a second matcher.
 
-**Explicitly out of scope:** new fault models. That is G2
+**Explicitly out of scope (at spike time):** new fault models. That was G2
 (`startup-strategy.md:104`), and its fix shape is a contribution path plus a
-contract test, not a config key. The spec must not create the impression a
-builder can declare a comms fault by editing YAML — they cannot, and
+contract test, not a config key — G2 has since shipped `COMMS_LINK_LOSS` that
+way. The spec must not create the impression a
+builder can declare a fault by editing YAML — they cannot, and
 `docs/pricing.md` §9's rule about not promising what is not built applies.
 
 This block is **not pinned by the spike test** — the format is a policy decision
@@ -394,8 +412,8 @@ options, in order of preference:
 counts (`channelCatalog.ts:25-74` vs `:113-181`, counted programmatically); the
 server-serves-no-statics claim (`Dockerfile:4-9` plus a negative grep over
 `src/server/src`); the nginx SPA-fallback trap (`deploy/nginx.conf:159-161`);
-`yaml` as an existing web dependency (`src/web/package.json`); the four-fault
-vocabulary (`src/shared/faultNames.ts:26-33`); and the absence of any feature-flag
+`yaml` as an existing web dependency (`src/web/package.json`); the spike-time
+fault vocabulary (`src/shared/faultNames.ts:26-33`; now five entries); and the absence of any feature-flag
 module (only per-feature `localStorage` keys at `MccWorkspace.tsx:88`,
 `App.tsx:156` and `VITE_*` build-time reads at `campaignOrchestrator.ts:284`,
 `twinTransport.ts:917`).

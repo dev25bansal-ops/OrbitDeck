@@ -17,25 +17,27 @@ TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) \
   docker compose up --build
 ```
 
-That is the shipped path (`docs/installation.md`:121-127); the app comes up at `http://localhost:8080`. Only nginx is published to the host, on 8080 and 8443 (`docker-compose.yml`:48-54); the gateway on port 4000 is reachable only through the proxy. Then fly the ten bundled packs in `src/web/src/scenarios/library/`, compiled by an eager glob at import (`src/web/src/scenarios/scenarioLibrary.ts`:10-21) and registered in `LIBRARY_SCENARIO_FAULTS` (`src/shared/faultNames.ts`:39-54).
+That is the shipped path (`docs/installation.md`:121-127); the app comes up at `http://localhost:8080`. Only nginx is published to the host, on 8080 and 8443 (`docker-compose.yml`:48-54); the gateway on port 4000 is reachable only through the proxy. Then fly the ten bundled packs in `src/web/src/scenarios/library/`, compiled by an eager glob at import (`src/web/src/scenarios/scenarioLibrary.ts`:10-21) and registered in `LIBRARY_SCENARIO_FAULTS` (`src/shared/faultNames.ts`:50-61).
 
 **Deliverable:** a running stack, one instructor and one trainee seat, and a note on which pack your team found hardest.
 
 **Go/no-go:** no `[scenarioLoader] failed to compile` warning in the console (`scenarioLibrary.ts`:22-25), all ten packs listed, and at least one run ending with an AAR status and score. If nobody can finish a bundled pack with an instructor prompting, fix seating before authoring anything.
 
-## Step 2 — Weeks 3-4: map your channels
+## Step 2 — Weeks 3-4: map your channels, then declare them as a profile
 
-There is no telemetry ingest. The channel catalog is one global registry of 35 `ChannelDef`s and 32 extractors in `src/web/src/data/channelCatalog.ts`:25-74, all reading the simulator's own state. Three science channels have no extractor and deliberately render a NO DATA stub, never a fabricated trace (`:183-186`). The catalog has no per-spacecraft mechanism, so the deliverable is a mapping document, not a connector.
+There is no telemetry ingest: the twin's own state is the only source, and CCSDS support is a synthetic frame generator, not a parser. What changed with G1 is how your channel set is declared. The deliverable is now a spacecraft profile — a YAML file under `public/profiles/` that declares your `ChannelDef`s, selected at boot with `?profile=<name>` (`docs/g1-spacecraft-profile-spec.md`). `public/profiles/example-cubesat.yaml` is a worked 3U CubeSat example to copy, and `public/profiles/default.yaml` re-serialises the bundled catalog as a profile you can compare against.
 
-**Deliverable:** a table with your mnemonic, the nearest catalog id (for example `eps-batt-t2`, the cell-2 temperature strip), and a verdict of telemetered, NO DATA, or absent. For an unacceptable gap, plan a patch against the catalog contract: a `ChannelDef`, an extractor returning `number | null`, an entry in `channelExtractorContract.test.ts`, a strip in `consolePositions.ts`, optionally `TREND_CHANNEL_IDS` in `state/trendRecorder.ts`.
+The mapping table is still the first artefact and still needed, because a profile can only point at signals the twin already telemeters. Write it — your mnemonic, the nearest shipped id (for example `eps-batt-t2`, the cell-2 temperature strip), and a verdict of telemetered, NO DATA, or absent — and then let the table become the profile. A re-labelled channel keeps its shipped `id` and `extractor` and takes your `title`, `range` and `limits`. An absent signal becomes a dark declaration with **no** `extractor` key, which renders an honest NO DATA stub exactly as the three bundled science channels do (`src/web/src/data/channelCatalog.ts`:25-74, `:183-186`).
 
-**Go/no-go:** every scenario you plan to write uses only channels marked telemetered, or you accept in writing that the strip reads NO DATA. See [connect-your-telemetry](connect-your-telemetry.md) and [ccsds-integration](ccsds-integration.md).
+**Deliverable:** the mapping table plus the profile YAML it produced. A gap you cannot close in YAML — a signal the twin does not produce at all — is a vendor build, not a config edit: `extractor` names a closed registry of the 32 shipped extractors, so a profile re-labels and re-ranges but cannot add a 33rd telemetered signal.
+
+**Go/no-go:** every scenario you plan to write uses only channels your profile marks telemetered, or you accept in writing that the strip reads NO DATA. See [connect-your-telemetry](connect-your-telemetry.md) and [ccsds-integration](ccsds-integration.md).
 
 ## Step 3 — Weeks 5-8: author your FMECA scenarios
 
 A pack is one YAML file with exactly 11 required top-level keys: `scenario_id`, `code`, `title`, `subsystem`, `difficulty`, `summary`, `historical_analog`, `trigger_time_s`, `inject`, `steps`, `success_criteria` (`src/shared/scenarioSchema.ts`:38-50). There is no `procedure` key; `steps` is the only step container. `scenario_id` must match `/^SCN-[A-Z0-9]+-[0-9]{2,}$/` (`:69`). `difficulty` is case-sensitive — `Standard | Elevated | Critical` (`:56`) — while `subsystem` is lowercased and must be one of `adcs|eps|propulsion|thermal|comms` (`:52`). Each step needs `id`, `phase`, `label`, `description`, `action_required`, `consequences_if_skipped`, `time_limit_s`, with `phase` in `detect|isolate|recover|verify` (`:58-66`).
 
-Triage the FMECA against the four supported faults before writing: `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, plus accepted aliases (`src/shared/faultNames.ts`:26-74). An unknown fault name excludes the whole pack. Record the unmapped lines; do not rename them to fit.
+Triage the FMECA against the five supported faults before writing: `RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`, `COMMS_LINK_LOSS`, plus accepted aliases (`src/shared/faultNames.ts`:26-88). An unknown fault name excludes the whole pack. Record the unmapped lines; do not rename them to fit.
 
 **Deliverable:** one pack per mapped line, plus a register of unmapped lines with reasons. Every pack must pass the authoring modal's flight test before publishing: a headless twin injects the declared fault and replays your command snippets (`src/web/src/sim/packFlightTest.ts`:1-34).
 
@@ -52,7 +54,7 @@ Three roles run over Socket.IO with JWT auth and role-gated commands: instructor
 ## Honest limits
 
 - **Not flight control.** Rehearsal only; not a command authority, and it does not fly anyone's spacecraft ([what-orbitdeck-is-not](what-orbitdeck-is-not.md)).
-- **Four faults, narrowly tunable.** Of the 17 allow-listed `inject.parameters` keys, only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec` and `terminal_pressure_bar` are read by the physics engine; the other 13 are inert, and `inject.target_component` is never read (`src/web/src/scenarios/faultRouting.ts`:115-148).
+- **Five faults, narrowly tunable.** Of the 19 allow-listed `inject.parameters` keys, six are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, and the comms arm's `drop_rate_db_per_sec` and `link_down_to_db`; the other 13 are inert, and `inject.target_component` is never read (`src/web/src/scenarios/faultRouting.ts`:115-152).
 - **No ingest.** CCSDS support is a synthetic frame generator and inspector, not a parser or telecommand encoder.
 - **Journals are in-memory.** Hash-chained and membership-gated, but the archive is bounded and a gateway restart clears it (`README.md`:50-59).
 - **Determinism is split.** The JS engine is primary; the C++ twin is reference-only, and JS↔C++ parity is not established — gate G6 is red by design, differing in exactly three fields per step (`README.md`:103-114).

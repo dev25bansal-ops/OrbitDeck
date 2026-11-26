@@ -15,8 +15,8 @@ An FMECA is a risk artefact; a scenario is a rehearsal artefact. They share a sp
 
 | FMECA column | Scenario field | Notes |
 |---|---|---|
-| Failure mode | `inject.fault_type` | must resolve to one of the four supported faults or an alias |
-| Severity / rate | `inject.intensity`, `inject.parameters` | only four parameter keys do anything |
+| Failure mode | `inject.fault_type` | must resolve to one of the five supported faults or an alias |
+| Severity / rate | `inject.intensity`, `inject.parameters` | only six parameter keys do anything |
 | Effect | `steps` and `success_criteria` | what a correct response looks like |
 | Detection | `telemetry_signatures` | the parameters and thresholds an operator should watch |
 | Recovery | `steps[].command_snippet` | must name a command the engine accepts |
@@ -34,7 +34,7 @@ There is **no `procedure` key**. The only step container is `steps`. A team that
 
 2. **Give it an id that validates.** `scenario_id` must match `SCN-<SUBSYSTEM>-<NN>` — for example `SCN-ADCS-01`. `difficulty` is case-sensitive (`Standard`, `Elevated`, `Critical`), and `subsystem` is lowercased (`adcs`, `eps`, `propulsion`, `thermal`, `comms`).
 
-3. **Choose the fault and its parameters.** Map the FMECA failure mode through the taxonomy, and only set the parameters the engine reads: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`. Setting the other thirteen is harmless and useless.
+3. **Choose the fault and its parameters.** Map the FMECA failure mode through the taxonomy, and only set the parameters the engine reads: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`. Setting the other thirteen is harmless and useless.
 
 4. **Write the steps.** Each step needs `id`, `phase`, `label`, `description`, `action_required`, `consequences_if_skipped` and `time_limit_s`. `phase` must be one of `detect`, `isolate`, `recover`, `verify`, and `time_limit_s` must be a positive finite number. If a step issues a telecommand, put it in `command_snippet` and make sure the command is in the accepted set.
 
@@ -46,7 +46,7 @@ There is **no `procedure` key**. The only step container is `steps`. A team that
 
 **There is no `procedure` key, and this trips people who learned the DSL from prose rather than the schema.** Use `steps`.
 
-**Thirteen of seventeen fault parameters are inert.** The loader accepts them; the engine ignores them. Only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec` and `terminal_pressure_bar` change behaviour.
+**Thirteen of nineteen fault parameters are inert.** The loader accepts them; the engine ignores them. Only `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec` and `link_down_to_db` change behaviour.
 
 **A pack that fails validation is excluded, not degraded.** The loader records a path-qualified diagnostic and leaves the scenario out of the library. Nothing is silently half-loaded. Server-published packs return HTTP 422 with the full error array, while the in-app editor shows only the first error.
 

@@ -37,7 +37,7 @@ You are a lecturer, a PhD student or a small-sat systems engineer, and the real 
 
 - **AAR records do not leave the browser by themselves.** The shipped web client contains no production `POST /api/aar` call — only a comment reference (`src/web/src/scenarios/campaignOrchestrator.ts:247`); the route and JSONL store exist server-side (`src/server/src/persistence.ts`). Certificates are client-rendered PDFs that state they are not an external accreditation (`src/web/src/components/aar/QualificationCertificateModal.tsx:336-344`), and the senior baseline is a self-reported planning estimate (`basis: planning_estimate`), not a measured standard. See [assessment and grading](assessment-grading).
 
-- **Only 4 of the 17 allow-listed inject parameters are read by the physics engine** — `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar` (`src/web/src/scenarios/faultRouting.ts:115-148`; `src/web/src/sim/physicsEngine.ts:1375`, `:1478`, `:1498-1499`). The other 13 are accepted and inert, and `inject.target_component` is never read. A parameter sweep over, say, `internal_short_resistance_ohm` measures nothing.
+- **Only 6 of the 19 allow-listed inject parameters are read by the physics engine** — `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db` (`src/web/src/scenarios/faultRouting.ts`:119-152; `src/web/src/sim/physicsEngine.ts:1211`, `:1309`, `:1329-1330`, `:1357-1358`). The other 13 are accepted and inert, and `inject.target_component` is never read. A parameter sweep over, say, `internal_short_resistance_ohm` measures nothing.
 
 - **The physics model is self-consistent, not flight-validated.** Gates G1–G7 check nominal behaviour, a hand-derived friction-ramp pin, ground track, self-determinism, facade contracts and two model pins (`src/models/twin/README.md:70-93`). None compares the model against measured flight telemetry, and the shipped ML detectors were trained on NASA Telemanom and ESA OPS-SAT corpora with hardcoded paths, not your data (`src/models/ml/train_on_real_data.py:75-91`; see [ML on your telemetry](ml-on-your-telemetry)).
 
@@ -56,7 +56,7 @@ trigger_time_s: 5
 inject:
   fault_type: friction_ramp        # alias → RW2_BEARING_DEGRADATION
   parameters:
-    friction_rate_per_sec: 0.0015  # one of the four parameters the engine reads
+    friction_rate_per_sec: 0.0015  # one of the six parameters the engine reads
 steps:
   - id: step_detect
     phase: detect
