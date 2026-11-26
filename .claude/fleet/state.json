@@ -149,11 +149,14 @@
     "gates": "tsc -b 0; InstructorControlPanel 20/20; full serial suite in progress at time of writing."
   },
   "next_missions": [
-    "OWNER: merge the branches — see branches map; spike branches merge WITH their implementations. 9 commits sit on spike/g2-fault-contribution unpushed.",
-    "backlog: server modularization P#2, synthetic telemetry P#4, LOD1, archive limits P#5",
-    "docs/health: regenerate health.json with the SERIAL command (see FLEET_OPS.md 'test:json is the trap') — it currently claims 5,567 web tests against a true 5,599",
-    "G2 example faults: none outstanding — SENSOR_RAIL_DROPOUT was the last template repeat (d09de70c)",
-    "TWIN-01 pins: LANDED 24aa9720; the follow-on is the owner's about merging feat/twin-01 vs this branch"
+    "OWNER: merge the branches — 70 commits unpushed on spike/g2-fault-contribution. NOTE feat/twin-01 is likely REDUNDANT now: its work is landed here as 24aa9720.",
+    "IN FLIGHT wave 15: journal/round-receipt archive evicts the WRONG entry. server.ts:627/:633 cap at 64, eviction FIFO by insertion order, and the code's own comment (:618-626) admits 'under heavy room churn a fresh journal can outlive its debrief window'. The failure is the EVIDENCE being destroyed by ordinary churn, not the cap — a bigger cap only moves the cliff, so the fix is probably age-based eviction with a hard memory ceiling.",
+    "REAL, not urgent: LOD1 detailing (Blender weld+decimate, W104 names, 300 KiB budget). Confirmed absent from all code and docs — only the agent definitions mention it.",
+    "REAL: server modularization P#2 (routes/telemetry.ts is step 1 of N and documents the seam pattern to follow).",
+    "STALE — DO NOT WORK THESE (verified 2026-11-26):",
+    "  - 'synthetic telemetry fallback (no 503 without datasets)' is WRONG. docs/installation.md:176 calls the 503 'the designed graceful path'; tools/fetch_datasets.py (9.3 KB) is the documented way to install datasets; RealDataStreamingModal renders a distinct '— (not installed)' state pinned by w59 tests; and /api/telemetry/datasets is a deliberate presence probe distinguishing 'not installed' from 'backend down'. Fabricating data would destroy a working, tested honesty distinction.",
+    "  - 'archive limit 64 -> 256' mis-framed it. The caps really are 64 (server.ts:627/:633) but raising the NUMBER was never the fix — see the wave 15 line above.",
+    "  - 'docs/health: regenerate health.json' is DONE (ff18e4dc; web 5,567 -> 5,599)."
   ],
   "wave_13": {
     "mission": "Two-lane parallel wave: (A) land the TWIN-01 pin work, (B) SENSOR_RAIL_DROPOUT as the seventh contributed fault",
