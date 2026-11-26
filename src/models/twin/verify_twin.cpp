@@ -512,7 +512,7 @@ int main(int argc, char** argv) {
              *   dw/dt  = (T_motor - drag)/J = (w_tgt - w)/tau        [rad/s^2]
              *   I      = 0.38 + (mu-0.011)*35 + T_motor/Kt            [A]
              * (TS authority: droop law physicsEngine.ts:1241; regulator
-             *  approach() with tau = 3.0 physicsEngine.ts:654,834; friction
+             *  approach() with tau = 3.0 physicsEngine.ts:655,855; friction
              *  current map physicsEngine.ts:1239.)
              *
              * Scenario: reset; inject rate 4.0/s once -> mu = 0.011+4.0*0.01
