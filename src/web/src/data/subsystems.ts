@@ -72,23 +72,58 @@ export function getSubsystem(id: string): SubsystemDef | undefined {
 }
 
 /**
+ * How a single reading is graded. Four states: an absence is its own state.
+ */
+export type Grade = 'nominal' | 'caution' | 'critical' | 'nodata';
+
+/**
  * Grade ONE channel from its own published limits — the same rule the operator's
  * strip already enforces, so a wall tile and a strip can never disagree about
  * the same value. Returns 'nodata' when the channel is dark or the reading is
  * absent, which is an honest state rather than a silent nominal.
+ *
+ * ONE-SIDED LIMITS. Several channels publish only an upper bound (`comms-tx`:
+ * warnHigh 40 / redlineHigh 43) because in NOMINAL flight their failure mode is
+ * an over-drive. But the G2 comms fault drives the value DOWNWARD to a 0 dBm
+ * floor, and a pure upper-bound test grades a dead transmitter 'nominal' —
+ * a green tile over a dead radio, which is precisely the vacuity this surface
+ * exists to prevent.
+ *
+ * So a published bound is treated as a band edge, not as permission to ignore
+ * the other direction: when a channel declares `warnHigh` but no `warnLow`, a
+ * reading below the channel's own `range.min` still grades 'critical' — the
+ * instrument is reporting outside the span it claims to measure. This uses the
+ * channel's declared range rather than an invented threshold, so the rule stays
+ * traceable to the catalog.
  */
-export type Grade = 'nominal' | 'caution' | 'critical' | 'nodata';
-
 export function gradeChannel(id: string, value: number | null | undefined): Grade {
   if (value === null || value === undefined || !Number.isFinite(value)) return 'nodata';
   if (!isChannelTelemetered(id)) return 'nodata';
-  const limits = getChannel(id)?.limits;
+  const def = getChannel(id);
+  const limits = def?.limits;
   if (!limits) return 'nominal'; // no published limits => no basis to alarm
   if (
     (limits.redlineLow !== undefined && value <= limits.redlineLow) ||
     (limits.redlineHigh !== undefined && value >= limits.redlineHigh)
   ) {
     return 'critical';
+  }
+  // Fault-direction guard: a one-sided upper bound does not mean "any value is
+  // fine below it". Falling out of the declared measurement span is critical.
+  const range = def?.range;
+  if (range && Number.isFinite(range.min) && Number.isFinite(range.max)) {
+    if (value < range.min || value > range.max) return 'critical';
+    // Sitting on the very edge of the span is a caution, not a pass.
+    const span = range.max - range.min;
+    if (span > 0) {
+      const edge = span * 0.04;
+      if (
+        (limits.warnHigh === undefined && value >= range.max - edge) ||
+        (limits.warnLow === undefined && value <= range.min + edge)
+      ) {
+        return 'caution';
+      }
+    }
   }
   if (
     (limits.warnLow !== undefined && value <= limits.warnLow) ||

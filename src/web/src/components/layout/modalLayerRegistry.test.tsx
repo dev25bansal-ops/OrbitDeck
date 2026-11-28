@@ -63,7 +63,7 @@ const stubChunk = (testId: string) => {
   const Stub: React.FC = () => <div data-testid={testId} />;
   return Stub;
 };
-vi.mock('../vault/VaultViewerModal', () => ({ VaultViewerModal: stubChunk('vault') }));
+vi.mock('../theater/MissionTheaterModal', () => ({ MissionTheaterModal: stubChunk('theater') }));
 vi.mock('../fod/FlightOpsRulebookModal', () => ({ FlightOpsRulebookModal: stubChunk('rulebook') }));
 // The cert/aar stubs carry UNIQUELY-named buttons so a Tab landing in one
 // dialog rather than the other is provable (see the sibling-stack test below).
@@ -101,9 +101,9 @@ const noOpen: Partial<Record<string, boolean>> = {};
 
 describe('modalDefVisible — flag gate and data gate', () => {
   it('is closed for an unknown/unset flag and open for a set one', () => {
-    const def = getModalDef('vault');
+    const def = getModalDef('theater');
     expect(modalDefVisible(def, noOpen, makeCtx())).toBe(false);
-    expect(modalDefVisible(def, { vault: true }, makeCtx())).toBe(true);
+    expect(modalDefVisible(def, { theater: true }, makeCtx())).toBe(true);
   });
 
   it("'aar' rides on the record alone — its flag is never consulted", () => {
@@ -128,10 +128,10 @@ describe('modalDefVisible — flag gate and data gate', () => {
 
 describe('closeModalDef — clear the flag, and the aar record', () => {
   it('clears the store flag for a flag-driven def', () => {
-    openModalId('vault');
-    expect(useModalStore.getState().open.vault).toBe(true);
-    closeModalDef(getModalDef('vault'), makeCtx());
-    expect(useModalStore.getState().open.vault).toBeUndefined();
+    openModalId('theater');
+    expect(useModalStore.getState().open.theater).toBe(true);
+    closeModalDef(getModalDef('theater'), makeCtx());
+    expect(useModalStore.getState().open.theater).toBeUndefined();
   });
 
   it("clears the aar record via the def's close hook", () => {
@@ -196,24 +196,24 @@ describe('ModalLayer — the M-5 Escape chain', () => {
   }
 
   it('closes the highest-priority visible overlay and nothing else', () => {
-    // cert (order 0) and vault (order 13) both open: cert must win.
-    useModalStore.setState({ open: { cert: true, vault: true } });
+    // cert (order 0) and theater (order 13) both open: cert must win.
+    useModalStore.setState({ open: { cert: true, theater: true } });
     const ctx = makeCtx({ aarRecord: { id: 1 } as never });
     mountLayer(ctx);
     fireEvent.keyDown(window, { key: 'Escape' });
     // cert's close clears the flag; the record is owned by 'aar', so it survives.
     expect(useModalStore.getState().open.cert).toBeUndefined();
-    expect(useModalStore.getState().open.vault).toBe(true);
+    expect(useModalStore.getState().open.theater).toBe(true);
   });
 
   it('does not let a hidden higher-priority def steal the keypress', () => {
     // cert is flagged OPEN but has no record, so `modalDefVisible` is false for it.
-    // Escape must therefore close vault rather than reach for the invisible cert.
-    useModalStore.setState({ open: { cert: true, vault: true } });
+    // Escape must therefore close theater rather than reach for the invisible cert.
+    useModalStore.setState({ open: { cert: true, theater: true } });
     const ctx = makeCtx({ aarRecord: null });
     mountLayer(ctx);
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(useModalStore.getState().open.vault).toBeUndefined();
+    expect(useModalStore.getState().open.theater).toBeUndefined();
     expect(useModalStore.getState().open.cert).toBe(true); // untouched
   });
 
@@ -226,11 +226,11 @@ describe('ModalLayer — the M-5 Escape chain', () => {
   });
 
   it('an unrelated key closes nothing', () => {
-    useModalStore.setState({ open: { vault: true } });
+    useModalStore.setState({ open: { theater: true } });
     mountLayer(makeCtx());
     fireEvent.keyDown(window, { key: 'Enter' });
     fireEvent.keyDown(window, { key: 'a' });
-    expect(useModalStore.getState().open.vault).toBe(true);
+    expect(useModalStore.getState().open.theater).toBe(true);
   });
 
   it('Escape with nothing open is a no-op (does not reach the console)', () => {
@@ -253,11 +253,11 @@ describe('ModalLayer — the M-5 Escape chain', () => {
   });
 
   it('removes its window listener on unmount (no leaked handler)', () => {
-    useModalStore.setState({ open: { vault: true } });
+    useModalStore.setState({ open: { theater: true } });
     const { unmount } = mountLayer(makeCtx());
     unmount();
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(useModalStore.getState().open.vault).toBe(true); // no listener survived
+    expect(useModalStore.getState().open.theater).toBe(true); // no listener survived
   });
 
   it('renders exactly one dialog per visible slot — each slot’s marker in its own dialog', async () => {
@@ -274,19 +274,19 @@ describe('ModalLayer — the M-5 Escape chain', () => {
     // intent went unverified. Now pin it per slot: each slot's unique marker
     // lives in EXACTLY ONE dialog, and the two slots' dialogs are distinct
     // (neither marker's dialog contains the other marker).
-    useModalStore.setState({ open: { vault: true, rulebook: true } });
+    useModalStore.setState({ open: { theater: true, rulebook: true } });
     const { container } = render(<ModalLayer ctx={makeCtx()} />);
-    const vaultMarker = await screen.findByTestId('vault');
+    const theaterMarker = await screen.findByTestId('theater');
     const rulebookMarker = await screen.findByTestId('rulebook');
     await waitFor(() => {
       expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(2);
     });
     const dialogs = Array.from(container.querySelectorAll('[role="dialog"]'));
-    const vaultDialogs = dialogs.filter((d) => d.contains(vaultMarker));
+    const theaterDialogs = dialogs.filter((d) => d.contains(theaterMarker));
     const rulebookDialogs = dialogs.filter((d) => d.contains(rulebookMarker));
     expect(
-      vaultDialogs.length,
-      'the vault slot is not in exactly one dialog (0 = unmounted, 2+ = nested)',
+      theaterDialogs.length,
+      'the theater slot is not in exactly one dialog (0 = unmounted, 2+ = nested)',
     ).toBe(1);
     expect(
       rulebookDialogs.length,
@@ -294,15 +294,15 @@ describe('ModalLayer — the M-5 Escape chain', () => {
     ).toBe(1);
     // The two slots are siblings, not one nested in the other.
     expect(
-      vaultDialogs[0]!.contains(rulebookMarker),
-      'the rulebook slot is nested inside the vault dialog',
+      theaterDialogs[0]!.contains(rulebookMarker),
+      'the rulebook slot is nested inside the theater dialog',
     ).toBe(false);
     expect(
-      rulebookDialogs[0]!.contains(vaultMarker),
-      'the vault slot is nested inside the rulebook dialog',
+      rulebookDialogs[0]!.contains(theaterMarker),
+      'the theater slot is nested inside the rulebook dialog',
     ).toBe(false);
     // Each slot's dialog carries its own accessible name (the registry title).
-    expect(vaultDialogs[0]!.getAttribute('aria-modal')).toBe('true');
+    expect(theaterDialogs[0]!.getAttribute('aria-modal')).toBe('true');
     expect(rulebookDialogs[0]!.getAttribute('aria-modal')).toBe('true');
   });
 });
@@ -461,7 +461,7 @@ describe('ModalLayer — sibling-slot dialog stack ordering (production shape)',
 
 describe('ModalSlot — chrome contract and error isolation', () => {
   it('wraps a dialog def in exactly one role="dialog" with an accessible name', async () => {
-    const def = getModalDef('vault');
+    const def = getModalDef('theater');
     const { container } = render(
       <ModalSlot def={def} ctx={makeCtx()} />,
     );
@@ -497,14 +497,14 @@ describe('ModalSlot — chrome contract and error isolation', () => {
       throw new Error('modal chunk exploded');
     };
     const def: typeof MODAL_DEFS[number] = {
-      id: 'vault',
+      id: 'theater',
       title: 'Exploding modal',
       routeName: '/modal:boom',
       escapeOrder: 99,
       // ModalDef.storeId is load-bearing (modalRegistry.tsx: `if (def.storeId
       // !== null) closeModalId(def.storeId)` on teardown); every shipped def
       // supplies it, so the synthetic def must too.
-      storeId: 'vault',
+      storeId: 'theater',
       render: () => <Boom />,
     };
     // React logs the caught error; silence just this one so the run stays readable.

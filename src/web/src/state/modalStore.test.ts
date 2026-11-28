@@ -36,7 +36,6 @@ const ALL_IDS: ModalId[] = [
   'ccsds',
   'rulebook',
   'cert',
-  'vault',
   'room',
   'debrief',
   'theater',
@@ -75,10 +74,10 @@ describe('W59 modalStore: visibility basics', () => {
 
   it('independent modals coexist (opening one never closes another)', () => {
     openModalId('aicopilot');
-    openModalId('vault');
+    openModalId('theater');
     openModalId('campaign');
-    expect(ALL_IDS.filter(isModalOpen).sort()).toEqual(['aicopilot', 'campaign', 'vault']);
-    closeModalId('vault');
+    expect(ALL_IDS.filter(isModalOpen).sort()).toEqual(['aicopilot', 'campaign', 'theater']);
+    closeModalId('theater');
     expect(ALL_IDS.filter(isModalOpen).sort()).toEqual(['aicopilot', 'campaign']);
   });
 
@@ -146,7 +145,7 @@ describe('W59 modalStore: no-op actions preserve object identity', () => {
     const un = useModalStore.subscribe((s) => seen.push(s.open));
     openModalId('ml'); // 1 real change
     openModalId('ml'); // no-op
-    closeModalId('vault'); // no-op
+    closeModalId('theater'); // no-op
     useModalStore.getState().toggleModal('ml'); // 1 real change
     un();
     openModalId('ml'); // after unsubscribe → nobody to hear it

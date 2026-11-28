@@ -184,7 +184,6 @@ describe('MissionHeader — registry nav buttons', () => {
       'Open flight operations rulebook',
       'Open CCSDS telemetry packet inspector',
       'Open Simulink aerospace architecture viewer',
-      'Open OrbitDeck knowledge vault',
       'Open multiplayer training room',
       'Open mission theater session replay',
       'Open instructor injection panel',

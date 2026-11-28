@@ -1,6 +1,6 @@
 /**
  * Shared dialog-semantics regression for the eight bare-overlay modals fixed
- * in this task (vault, mathworks, ml, live, spaceweather, scenarios,
+ * in this task (mathworks, ml, live, spaceweather, scenarios,
  * multiplayer, campaign).
  *
  * Host contract (D-43 / layout/Modal.tsx): the shared <Modal> primitive owns
@@ -13,7 +13,6 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { VaultViewerModal } from './vault/VaultViewerModal';
 import { SimulinkModelViewerModal } from './mathworks/SimulinkModelViewerModal';
 import { MLAnomalyMonitorModal } from './ml/MLAnomalyMonitorModal';
 import { RealDataStreamingModal } from './live/RealDataStreamingModal';
@@ -187,11 +186,6 @@ const minimalState = {
 } as unknown as SatelliteState;
 
 describe('shared dialog semantics (bare-overlay modals)', () => {
-  it('VaultViewerModal exposes role=dialog aria-modal + labelledby', () => {
-    const { container } = render(<VaultViewerModal onClose={noop} />);
-    expectDialog(container, 'ORBITDECK KNOWLEDGE VAULT');
-  });
-
   it('SimulinkModelViewerModal exposes role=dialog aria-modal + labelledby', () => {
     const { container } = render(<SimulinkModelViewerModal onClose={noop} />);
     expectDialog(container, 'MATLAB / SIMULINK');
@@ -252,7 +246,7 @@ describe('shared dialog semantics (bare-overlay modals)', () => {
   });
 
   it('dialogs are discoverable by role via getByRole', () => {
-    render(<VaultViewerModal onClose={noop} />);
+    render(<SimulinkModelViewerModal onClose={noop} />);
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 });

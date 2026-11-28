@@ -27,7 +27,6 @@ import { describe, it, expect } from 'vitest';
 // breaks `npx tsc -b` (tsconfig.app.json includes all of src with
 // types: ["vite/client"]), and `?raw` fails at BUILD time if a file moves.
 import liveModalSrc from './RealDataStreamingModal.tsx?raw';
-import vaultModalSrc from '../vault/VaultViewerModal.tsx?raw';
 import serviceSrc from '../../services/liveTelemetryService.ts?raw';
 import fixtureSrc from './RealDataStreamingModal.test.tsx?raw';
 import w59FixtureSrc from './RealDataStreamingModal.w59.test.tsx?raw';
@@ -58,7 +57,6 @@ const stripComments = (src: string): string =>
 
 const PRODUCTION: Array<[string, string]> = [
   ['RealDataStreamingModal.tsx', liveModalSrc],
-  ['VaultViewerModal.tsx', vaultModalSrc],
   ['liveTelemetryService.ts', serviceSrc],
 ];
 
