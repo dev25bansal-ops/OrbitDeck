@@ -29,12 +29,12 @@ export type ModalId =
   | 'ccsds'
   | 'rulebook'
   | 'cert'
-  | 'vault'
   | 'room'
   | 'debrief'
   | 'theater'
   | 'alarmHistory'
   | 'campaign'
+  | 'fmeca'
   | 'instructor';
 
 /** Flag-driven modals only; 'aar' rides on aarRecord presence (see header). */

@@ -1,0 +1,87 @@
+/**
+ * COLD-ENTRY BANNER — the front door must not eat a deliberate destination.
+ *
+ * THE CONTRACT THIS PINS.
+ *   1. A cold visitor at bare `/` sees the product statement (the gap this
+ *      component closes: the cockpit alone never says what OrbitDeck is).
+ *   2. A deep link (`?view=mcc`, `?perf=1`, …) NEVER sees it — the banner is
+ *      for people with no destination, and the perf/visual harnesses enter at
+ *      `?perf=1` where a strip would change the captured frame.
+ *   3. Dismissal persists, so a returning operator is not re-onboarded.
+ *
+ * NON-VACUITY. Assertion 2 fails if `isColdEntry` is loosened to "always true";
+ * assertion 3 fails if dismissal is not persisted. Both were written against
+ * the shipped implementation, not retrofitted to it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { ColdEntryBanner } from '../../src/components/layout/ColdEntryBanner';
+
+/** jsdom gives every test the same URL; set it explicitly per case. */
+function setUrl(search: string): void {
+  window.history.replaceState(null, '', `/${search}`);
+}
+
+describe('ColdEntryBanner', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setUrl('');
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  it('shows the product statement on a cold entry with no query', () => {
+    setUrl('');
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    expect(screen.getByTestId('cold-entry-banner')).toBeTruthy();
+    expect(screen.getByText(/rehearses satellite faults/i)).toBeTruthy();
+  });
+
+  it('DOES NOT SHOW ON A DEEP LINK — a destination is not a cold entry', () => {
+    // The perf harness and every e2e visual baseline enter here; a banner in
+    // that frame would shift the capture.
+    setUrl('?perf=1');
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+  });
+
+  it('does not show for an explicit view deep link', () => {
+    setUrl('?view=mcc');
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+  });
+
+  it('PERSISTS DISMISSAL — a returning operator is not re-onboarded', () => {
+    setUrl('');
+    const { unmount } = render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    fireEvent.click(screen.getByLabelText(/dismiss the orbitdeck introduction/i));
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+    unmount();
+
+    // Remount, as a reload would: the stored flag must suppress it.
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+  });
+
+  it('routes to the console and the adoption guide', () => {
+    setUrl('');
+    const onNavigate = vi.fn();
+    render(<ColdEntryBanner onNavigate={onNavigate} onOpenFmeca={() => {}} />);
+    fireEvent.click(screen.getByText(/open the mcc console/i));
+    expect(onNavigate).toHaveBeenCalledWith('mcc');
+    fireEvent.click(screen.getByText(/how a team adopts it/i));
+    expect(onNavigate).toHaveBeenCalledWith('adopt');
+  });
+
+  it('opens the FMECA intake — the strongest first-contact asset', () => {
+    setUrl('');
+    const onOpenFmeca = vi.fn();
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={onOpenFmeca} />);
+    fireEvent.click(screen.getByText(/map your fmeca/i));
+    expect(onOpenFmeca).toHaveBeenCalledTimes(1);
+  });
+});

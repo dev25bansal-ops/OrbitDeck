@@ -1,79 +1,80 @@
-# OrbitDeck for satellite builders — rehearse your procedures before you fly them
+# OrbitDeck — Builder One-Pager
 
-You are building a satellite. You have an FMECA, a procedure set, and a team
-that has never worked an off-nominal pass together. You cannot fault flight
-hardware on demand, and a flatsat campaign for every procedure costs weeks you
-do not have.
+**Date**: 2026-11-29 · Derived from `docs/startup-strategy.md`. Every claim here
+cites a shipped file or is labelled a planning assumption. If the product
+changes, this page is wrong — that is the point of keeping it short.
 
-OrbitDeck is a browser-based rehearsal platform. Your team practises
-detect–isolate–recover against a simulated twin, an instructor injects faults
-from a second seat, and every run ends with a scored after-action record with a
-verifiable certificate hash your review board can check. It does not fly your
-spacecraft, command it, or replace your mission control system.
+---
 
-## What you can do today
+## What it is
 
-- **Run the stack on your own hardware.** Docker Compose, two services, no data
-  leaves your network. (`docker-compose.yml`, `docs/installation.md`)
-- **Map your FMECA onto the faults we support** — reaction-wheel bearing
-  degradation, battery cell-2 thermal runaway, star-tracker lock loss,
-  propulsion overpressure — and rehearse the procedures around them.
-- **Author your own scenario packs** in a YAML DSL with 11 required keys, and
-  flight-test each pack before you publish it: a headless twin injects your
-  fault and replays your command snippets, rejecting a pack whose procedure
-  cannot execute. (`src/shared/scenarioSchema.ts`, `src/web/src/sim/packFlightTest.ts`)
-- **Rehearse as a team** — instructor, trainee and observer seats over
-  Socket.IO; any seat can host physics and stream the twin to the others.
-- **Produce evidence** — a deterministic counterfactual "what if" branch from
-  any replay frame, and a SHA-256 after-action certificate chain verifiable
-  server-side. (`src/shared/aarCanonicalization.ts`, `GET /api/aar/:id/verify`)
-- **Embed the dynamics library** — a C++ twin with a flat C API, reproducible
-  on two toolchains, for your own rig or analysis script. (`src/models/twin`)
+OrbitDeck is a **browser-based rehearsal layer for satellite fault response**.
+A team loads a scenario, the digital twin injects a declared fault at a
+declared time, an operator works the problem at a mission-control console in
+front of a 3D spacecraft, and the run is scored and debriefed against the
+scenario's own checklist. Nothing is flown. Nothing is commanded on a real
+vehicle.
 
-## What we do not cover yet — read this before you plan around it
+## Who it is for
 
-This is the page that decides whether OrbitDeck fits your programme. We would
-rather you learn it now than in week three.
+The team **building** the spacecraft — a university CubeSat lab, a smallsat
+startup, a mission integrator — during AIT and Phase B/C, before launch. Same
+product, sold one step earlier in the lifecycle than operator training
+(`startup-strategy.md` §1).
 
-- **Your spacecraft is not configured yet without a code change.** The channel
-  catalog and the fault set are compiled into the build. Adding your own
-  channels or faults is currently a source change and a rebuild, not a config
-  file. This is our top engineering priority.
-- **Four fault families only.** If your FMECA tail is dominated by comms,
-  sensor, power-rail or deployable failures, most of your high-severity lines
-  will not map today.
-- **No telemetry ingest.** We cannot replay a log your flight software already
-  produced. CCSDS support is a synthetic frame generator and inspector, not a
-  parser.
-- **Journals are in-memory** and the after-action store is globally bounded
-  (10,000 records / 32 MiB). A durable store is a paid-pilot deliverable, not
-  shipped.
-- **Determinism is split.** The JavaScript engine is the runtime; the C++
-  twin is reference-only, and JS↔C++ parity is not established (three fields
-  per step differ, documented and intentional).
-- **We are not a flight system.** Rehearsal only. No command authority.
+## The claim we can defend
 
-The full, always-current list is inside the product at `?view=adopt` →
-**Limits** — it is generated from every section, so it cannot drift from what
-the rest of the guide claims.
+Not "satellite ops training" — that category has players. The defensible
+narrow claim (`docs/pricing.md` §6.1) is:
 
-## How a 90-day engagement runs
+> **subsystem fault rehearsal with procedure execution, instructor-led session
+> control, and a verifiable after-action record.**
 
-Stand the stack up (weeks 1–2) → map your channels and triage your FMECA
-(weeks 3–4) → author and flight-test one pack per mapped line (weeks 5–8) →
-run four rehearsals over your highest-severity lines with after-action review
-(weeks 9–12). At the end you can author and run your own scenarios without us,
-and you hold a written gap list of the lines we do not cover.
+The closest free competitor (CyberRTS "First Orbit") ships orbital mechanics,
+live telemetry dashboards and SDA tracking — and, per a depth check of its
+shipped product, **no fault injection, no FDIR procedure rehearsal, no
+instructor session control, and no after-action review**. The gap is a
+capability gap, not a category gap.
 
-That gap list is the point. It is a roadmap document signed by you.
+## What ships today (cite-able)
 
-## Pricing
+| Capability | Where | State |
+|---|---|---|
+| 3D twin, 10 Hz physics / 10 Hz telemetry | `src/web/src/sim/physicsEngine.ts`, 3D view | shipped |
+| 7 fault models (4 original + comms, power-rail, sensor-rail) | `src/shared/faultNames.ts` `SUPPORTED_FAULT_TYPES` | shipped |
+| 10 drill scenarios + a 10-scenario PSLV-C59 LEOP campaign | `src/web/src/scenarios/library/`, `src/campaigns/pslv-c59.yaml` | shipped |
+| Runtime spacecraft profile — your channels, limits, faults, no fork | `src/web/public/profiles/`, `docs/g1-spacecraft-profile-spec.md` | shipped |
+| Scored after-action review + verifiable certificate chain | `src/web/src/components/aar/`, `GET /api/aar/:id/verify` | shipped |
+| Named-seat accounts, entitlements, billing webhook | `src/server/src/routes/commercial.ts` | shipped |
+| On-prem two-service deployment, no data leaves your network | `docker-compose.yml` | shipped |
 
-Per organisation, per year. University ₹2,00,000 · Starter ₹6,00,000 · Pro
-₹18,00,000 · Enterprise quote-only. Named seats are a roster limit inside the
-organisation, not a per-seat price. The free Community tier runs a complete
-drill — author, rehearse, certify — because a free tier that cannot run a drill
-is a demo. Full evidence register: `docs/pricing.md`.
+## What it is not (read this before planning around it)
 
-Contact: OrbitDeck Aerospace Technologies Pvt. Ltd. (pre-incorporation, DPIIT
-in process), Tamil Nadu, India.
+- **Not a mission control system.** It never connects to your spacecraft and
+  commands nothing (`what-orbitdeck-is-not.md`).
+- **Not a flatsat substitute.** It rehearses *decisions*, not hardware.
+- **No telemetry ingest yet** (gap G3): CCSDS support is a synthetic frame
+  generator + inspector, not a parser of your downlink.
+- **In-memory journals** (gap G5): a restart clears them. The certificate chain
+  proves integrity, not durability.
+- **Seven faults, not your FMECA.** Coverage is real but partial; a pilot's
+  first deliverable is the honest list of which of *your* lines are unmapped.
+
+## The first conversation
+
+Not a 3D demo. Send one FMECA extract and one recorded pass; we return a table
+of which failure lines are rehearsable today and which are not. **The honest
+gap list is the sales asset** — it is what a free competitor cannot produce and
+a procurement auditor will trust (`startup-strategy.md` §6).
+
+## Pricing (published, `src/shared/commercial.ts`)
+
+Community (free) · University ₹2,00,000/yr · Starter ₹6,00,000/yr ·
+Pro ₹18,00,000/yr · Enterprise (quote). Per organisation per year, named seats
+as the roster limit. No per-spacecraft price. No retention-duration promise.
+
+## Where to look next
+
+- Strategy spine and falsifiers: `docs/startup-strategy.md`
+- Competitive evidence: `docs/pricing.md` §6
+- Adopt in-product: `?view=adopt` (16-team guide, honest-limits register)

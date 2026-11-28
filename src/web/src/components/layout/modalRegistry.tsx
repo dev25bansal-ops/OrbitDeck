@@ -109,7 +109,6 @@ const SimulinkModelViewerModal = React.lazy(() => import('../mathworks/SimulinkM
 const CCSDSPacketInspectorModal = React.lazy(() => import('../ccsds/CCSDSPacketInspectorModal').then(m => ({ default: m.CCSDSPacketInspectorModal })));
 const FlightOpsRulebookModal = React.lazy(() => import('../fod/FlightOpsRulebookModal').then(m => ({ default: m.FlightOpsRulebookModal })));
 const QualificationCertificateModal = React.lazy(() => import('../aar/QualificationCertificateModal').then(m => ({ default: m.QualificationCertificateModal })));
-const VaultViewerModal = React.lazy(() => import('../vault/VaultViewerModal').then(m => ({ default: m.VaultViewerModal })));
 // ENH-07: two-seat multiplayer room console.
 const MultiplayerRoomModal = React.lazy(() => import('../multiplayer/MultiplayerRoomModal').then(m => ({ default: m.MultiplayerRoomModal })));
 // ADV-01: deterministic counterfactual branching debrief.
@@ -118,6 +117,9 @@ const MissionDebriefModal = React.lazy(() => import('../debrief/MissionDebriefMo
 const MissionTheaterModal = React.lazy(() => import('../theater/MissionTheaterModal').then(m => ({ default: m.MissionTheaterModal })));
 const AfterActionReviewModal = React.lazy(() => import('../aar/AfterActionReviewModal').then(m => ({ default: m.AfterActionReviewModal })));
 const CampaignRunner = React.lazy(() => import('../campaign/CampaignRunner').then(m => ({ default: m.CampaignRunner })));
+// Startup intake: paste-a-FMECA → honest gap list. Lazy like every other modal;
+// it is reached from the cold-entry banner, not the header strip.
+const FmecaMappingModal = React.lazy(() => import('../adoption/FmecaMappingModal').then(m => ({ default: m.FmecaMappingModal })));
 // C06: post-scenario alarm history review timeline.
 const AlarmHistoryModal = React.lazy(() => import('../mcc/AlarmHistoryModal').then(m => ({ default: m.AlarmHistoryModal })));
 
@@ -174,6 +176,20 @@ export const MODAL_DEFS: readonly ModalDef[] = [
     render: (ctx, close) => (
       <CampaignRunner twinRef={ctx.twinRef} onAAR={ctx.setAarRecord} onClose={close} />
     ),
+  },
+  {
+    id: 'fmeca',
+    storeId: 'fmeca',
+    title: 'Map your FMECA',
+    routeName: '/modal:fmeca',
+    // 13 is free since the vault modal was removed; a duplicate here is a
+    // registry invariant violation (modalLayerRegistry test pins uniqueness).
+    escapeOrder: 13,
+    // Deliberately NOT in NAV_HEADER: this is a first-contact evaluation
+    // surface (reached from the cold-entry banner), not a permanent tool an
+    // operator needs while flying. Keeping it off the header strip is what
+    // stops it cluttering the console for a working team.
+    render: (_ctx, close) => <FmecaMappingModal onClose={close} />,
   },
   {
     id: 'instructor',
@@ -342,21 +358,6 @@ export const MODAL_DEFS: readonly ModalDef[] = [
     render: (_ctx, close) => <FlightOpsRulebookModal onClose={close} />,
   },
   {
-    id: 'vault',
-    storeId: 'vault',
-    title: 'OrbitDeck Knowledge Vault',
-    routeName: '/modal:vault',
-    escapeOrder: 13,
-    nav: {
-      label: 'Vault',
-      icon: BookOpen,
-      iconClass: 'text-indigo-300',
-      className: 'flex items-center space-x-1.5 px-2.5 py-1 bg-indigo-950/60 hover:bg-indigo-900/70 text-indigo-300 rounded-lg border border-indigo-800/70 transition text-xs font-bold shadow-sm',
-      ariaLabel: 'Open OrbitDeck knowledge vault',
-    },
-    render: (_ctx, close) => <VaultViewerModal onClose={close} />,
-  },
-  {
     id: 'room',
     storeId: 'room',
     title: 'Multiplayer Training Room — Instructor / Trainee Session',
@@ -463,7 +464,7 @@ export function getModalDef(id: ModalId | 'aar'): ModalDef {
  */
 export const NAV_HEADER: readonly ModalId[] = [
   'aicopilot', 'ml', 'realdata', 'campaign', 'alarmHistory', 'spaceweather',
-  'rulebook', 'ccsds', 'simulink', 'vault', 'room', 'theater', 'instructor',
+  'rulebook', 'ccsds', 'simulink', 'room', 'theater', 'instructor',
 ];
 
 /** Kept for compatibility with callers that still split the two groups. */

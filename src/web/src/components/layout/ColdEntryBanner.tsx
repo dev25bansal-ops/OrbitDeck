@@ -1,0 +1,153 @@
+/**
+ * ColdEntryBanner — the front door the app never had.
+ *
+ * THE GAP THIS CLOSES. Before this component, a visitor arriving at `/` booted
+ * straight into a live cockpit: telemetry strips, a command uplink field and an
+ * FDIR checklist, all already running, with no statement of what the product is,
+ * who it is for, or what to do first. A person evaluating OrbitDeck — the buyer
+ * docs/startup-strategy.md §3 describes — met the deep end of the pool first.
+ *
+ * WHY A BANNER AND NOT A LANDING PAGE. The cockpit at `/` is load-bearing:
+ * `tests/e2e/fdir.spec.ts` clicks the ground-track toggle from bare `/`, and the
+ * perf/visual-regression harnesses enter at `/?perf=1`. Moving the landing view
+ * would break those gates for a cosmetic win. A dismissible strip keeps the
+ * product-first demo intact (the cockpit is the strongest asset — show it
+ * immediately, per docs/startup-strategy.md §7) while giving a cold visitor the
+ * three things the cockpit cannot say for itself: what this is, who it is for,
+ * and where to go to evaluate it properly.
+ *
+ * WHEN IT SHOWS. Only on a genuine cold entry with no routing query at all. A
+ * deep link (`?view=mcc`, `?view=adopt`, `?perf=1`, …) is a deliberate
+ * destination — someone who typed it does not want a banner eating vertical
+ * space. Dismissal persists in localStorage so a returning operator never sees
+ * it twice.
+ *
+ * COPY PROVENANCE. Every number below is a build fact, not a marketing claim:
+ * seven faults and ten scenarios are the shipped `SUPPORTED_FAULT_TYPES` and
+ * `scenarios/library/` counts; the positioning sentence is the defensible claim
+ * recorded in docs/pricing.md §6.1 (CyberRTS comparison) and §3 of
+ * docs/startup-strategy.md. If those files change, this copy is wrong — the
+ * ordering of the statements matches the repo's evidence discipline.
+ */
+import React, { useEffect, useState } from 'react';
+import { X, ArrowRight, ShieldAlert } from 'lucide-react';
+
+const DISMISS_KEY = 'orbitdeck.coldEntry.dismissed';
+
+/** A cold entry is `/` with no routing query. Anything else is a destination. */
+function isColdEntry(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    // Any query at all means the visitor (or a harness) asked for something
+    // specific. `?perf=1` in particular must never be covered by a banner.
+    return params.toString() === '';
+  } catch {
+    return false;
+  }
+}
+
+function wasDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(DISMISS_KEY) === '1';
+  } catch {
+    // Private mode / jsdom: treat as not-dismissed so the banner still renders
+    // where storage is simply unavailable. The dismissal button then degrades
+    // to a session-only hide, which is the honest behaviour.
+    return false;
+  }
+}
+
+export interface ColdEntryBannerProps {
+  /** Navigate to a named view. Supplied by App so the banner holds no routing. */
+  onNavigate: (view: 'mcc' | 'adopt' | 'wall') => void;
+  /** Open the FMECA intake — the product's strongest first-contact asset. */
+  onOpenFmeca: () => void;
+}
+
+export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca }) => {
+  // Decide ONCE on mount. This is deliberately not reactive to the URL: the App
+  // rewrites `?view=` with replaceState as the user moves around, and a banner
+  // that popped back in mid-session would be worse than no banner.
+  const [visible, setVisible] = useState<boolean>(() => isColdEntry() && !wasDismissed());
+
+  const dismiss = () => {
+    setVisible(false);
+    try {
+      window.localStorage.setItem(DISMISS_KEY, '1');
+    } catch {
+      /* storage unavailable — hide for this session only */
+    }
+  };
+
+  // Esc dismisses, matching the modal-stack convention elsewhere in the app.
+  useEffect(() => {
+    if (!visible) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismiss();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [visible]);
+
+  if (!visible) return null;
+
+  return (
+    <section
+      aria-label="About OrbitDeck"
+      data-testid="cold-entry-banner"
+      className="shrink-0 bg-mcc-panel2 border-b border-mcc-line px-3 py-2"
+    >
+      <div className="flex items-start gap-3">
+        <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0 text-mcc-info" aria-hidden="true" />
+        <div className="flex-1 min-w-0">
+          <p className="text-[12px] leading-snug text-mcc-text">
+            <span className="font-semibold">OrbitDeck rehearses satellite faults.</span>{' '}
+            Subsystem fault injection, procedure execution and a scored after-action record —
+            for the team building the spacecraft, before launch. Not a mission control system,
+            and not connected to any real vehicle.
+          </p>
+          <p className="mt-1 text-[11px] leading-snug text-mcc-dim">
+            You are looking at a live rehearsal console: a running twin, seven fault models, ten
+            scenarios. Nothing here is flight data.
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <button
+              type="button"
+              onClick={() => onNavigate('mcc')}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
+            >
+              Open the MCC console <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('adopt')}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
+            >
+              How a team adopts it <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+            {/* The strongest first-contact asset: an honest gap list against
+                the visitor's own FMECA, produced before any sales call. See
+                data/fmecaMapping.ts for why unmapped lines are first-class. */}
+            <button
+              type="button"
+              onClick={onOpenFmeca}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
+            >
+              Map your FMECA <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label="Dismiss the OrbitDeck introduction"
+          className="shrink-0 p-1 text-mcc-dim hover:text-mcc-text focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
+        >
+          <X className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </section>
+  );
+};
+
+export default ColdEntryBanner;

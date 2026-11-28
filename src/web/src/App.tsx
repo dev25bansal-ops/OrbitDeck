@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { TelemetryReplayBar } from './components/replay/TelemetryReplayBar';
 import { MissionHeader } from './components/layout/MissionHeader';
+import { ColdEntryBanner } from './components/layout/ColdEntryBanner';
 import { WorkspaceGrid } from './components/layout/WorkspaceGrid';
 import { ModalLayer } from './components/layout/ModalLayer';
 import type { ModalCtx } from './components/layout/modalRegistry';
@@ -15,6 +16,7 @@ import {
 import { RouteErrorBoundary } from './components/ErrorBoundary/RouteErrorBoundary';
 import { isConsolePositionId, type ConsolePositionId } from './types/console';
 import { useModalStore } from './state/modalStore';
+import { openModalId } from './state/modalStore';
 import { downloadTelemetryCsv } from './services/telemetryExport';
 
 // M10: MCC-mode shells lazy-loaded so the classic entry chunk keeps its
@@ -252,6 +254,18 @@ export function App() {
         onToggleAudio={toggleAudio}
         onSelectSpacecraft={handleSelectSpacecraft}
       />
+      {/* Startup front door: a cold visitor at bare `/` met a running cockpit with
+          no statement of what this is. The banner says it in three lines and
+          routes to the console or the adoption guide. It renders ONLY on the
+          console view — the wall and adopt views are deliberate destinations and
+          must not carry an onboarding strip. See the component for the full
+          rationale and copy provenance. */}
+      {(viewMode === '3d' || viewMode === 'groundtrack') && (
+        <ColdEntryBanner
+          onNavigate={(v) => setViewMode(v)}
+          onOpenFmeca={() => openModalId('fmeca')}
+        />
+      )}
       {viewMode === 'mcc' ? (
         <RouteErrorBoundary routeName="/mcc">
           <React.Suspense

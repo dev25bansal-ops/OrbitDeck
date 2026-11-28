@@ -244,6 +244,16 @@ narrow gap survives — but this is a live threat to the category claim, not an 
   parked page with no active offering as of 2026-10-16 — dormant or divested. The threat is
   lower than an undifferentiated "GMV" row implies, and the reason is product confusion plus
   dormancy.
+  **Corrected 2026-11-29** (`🟢` — gmv.com/en/sectors/space fetched directly): GMV's own
+  space-sector page still lists **orbitSIM** as adding "a high-quality interactive 3D view of
+  spaceship mechanics" for training and presentations, and describes the **Columbus Desktop
+  Trainer** as used by the Columbus control team for "training, simulations, and procedure
+  validation." So the product is **not dormant on the vendor's current site**, and the
+  2026-10-16 "parked page" reading understated the threat. What the page does *not* show is a
+  browser-based, self-serve, subsystem-fault-rehearsal offering with scoring and an
+  after-action record — the narrow gap this document defends survives, but the GMV row should
+  now be treated as a **live training competitor**, not a dormant one. The earlier claim is left
+  in place rather than deleted so the revision is auditable.
 
 ### 6.4 Government demand signal
 
