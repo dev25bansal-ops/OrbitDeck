@@ -200,4 +200,28 @@ describe('AdoptionWorkspace', () => {
     expect(isModalOpen('fmeca')).toBe(true);
     closeModalId('fmeca'); // leave the store as we found it
   });
+
+  /**
+   * The "Built around Indian operations" claim is a credibility asset for this
+   * buyer, and it is only honest if the copy cites the registries that back it.
+   * This pins the operators named and the two file paths, so a refactor that
+   * renames or drops an operator leaves a marketing sentence pointing at
+   * nothing and this test goes red. The ISTRAC content of the station registry
+   * itself is pinned separately by data/groundStations.freeze.test.ts.
+   */
+  it('the Indian-operations claim cites the files that back it', () => {
+    render(<AdoptionWorkspace />);
+    const aside = screen.getByRole('complementary', { name: /section evidence/i });
+    const copy = aside.textContent ?? '';
+    expect(copy).toMatch(/Built around Indian operations/i);
+    // The claim must name the operators…
+    for (const name of ['Pixxel Firefly', 'GalaxEye Drishti', 'Dhruva', 'ISRO IMS-1']) {
+      expect(copy, `copy names ${name}`).toContain(name);
+    }
+    // …and cite the two registries that prove it, so a reader can check. The
+    // separate groundStations.freeze test pins the ISTRAC content of the
+    // station registry; this pins that the copy points at it.
+    expect(copy).toContain('spacecraftModels.ts');
+    expect(copy).toContain('groundStations.ts');
+  });
 });

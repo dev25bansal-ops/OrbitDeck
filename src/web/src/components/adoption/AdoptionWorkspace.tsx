@@ -305,6 +305,33 @@ export const AdoptionWorkspace: React.FC = () => {
               <span>View source</span>
             </a>
           </div>
+
+          {/* India-specific credibility, grounded in shipped data rather than a
+              marketing claim. `startup-strategy.md` §7 leans go-to-market on
+              IN-SPACe/ISTRAC adjacency; the console backs that up by shipping
+              real Indian operators as spacecraft models and the real ISTRAC
+              network as ground stations. A visitor cannot see that from the
+              guide, so it is stated here with the files that prove it — and
+              nothing beyond what those files contain. */}
+          <div className="pt-2 border-t border-mcc-line">
+            <div className="text-[12px] leading-tight uppercase tracking-wider font-bold text-mcc-dim mb-1">
+              Built around Indian operations
+            </div>
+            <p className="text-[10.5px] text-mcc-dim leading-snug">
+              The console ships Indian spacecraft as selectable models (Pixxel
+              Firefly-01/02, GalaxEye Drishti-01, Dhruva P-30, ISRO IMS-1) and the
+              real ISTRAC ground network as its station list, so a team rehearses
+              against the operators and passes it actually flies.
+            </p>
+            <ul className="mt-1 space-y-1">
+              <li className="text-[10.5px] font-mono text-mcc-info break-all leading-snug">
+                src/web/src/sim/spacecraftModels.ts
+              </li>
+              <li className="text-[10.5px] font-mono text-mcc-info break-all leading-snug">
+                src/web/src/data/groundStations.ts
+              </li>
+            </ul>
+          </div>
         </aside>
       </div>
     </main>

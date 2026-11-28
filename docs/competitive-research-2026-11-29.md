@@ -160,6 +160,38 @@ rehearsal to be free because "it's software, try it first", the paid-pilot
 motion is mispriced for this market and the University tier is the only
 defensible entry point.*
 
+## Round 5: IN-SPACe adjacency, made checkable
+
+`startup-strategy.md` §7 leans go-to-market on "IN-SPACe/ISTRAC adjacency" but
+never says what that adjacency *is*. Verified this round:
+
+- **IN-SPACe** is an autonomous one-stop body in India's Department of Space
+  that authorizes non-government space activity: private rockets and
+  satellites, services delivered from orbit, use of government space
+  facilities, and new space infrastructure. Its rulings bind ISRO as well as
+  private entities (Wikipedia, fetched 2026-11-29; inspace.gov.in is a JS app
+  that returns a loading shell to a plain fetch).
+- Among the approvals named: India's first private launch-vehicle mission,
+  **Dhruva Space's ground-segment service**, and **Azista Aerospace's UHF-band
+  ground station**.
+
+**Why this matters more than the strategy doc realized.** Two of the three named
+approvals are **ground-segment** — the exact layer OrbitDeck rehearses against.
+The adjacency is not a proximity claim; it is that the authorized activity is
+the thing being rehearsed.
+
+**What the web now says.** `AdoptionWorkspace`'s right rail gained a "Built
+around Indian operations" block: the console ships Indian spacecraft as
+selectable models (Pixxel Firefly-01/02, GalaxEye Drishti-01, Dhruva P-30,
+ISRO IMS-1) and the real ISTRAC network as its station list. Every name and
+both file paths are pinned by `adoptionProgramme.test.tsx`, so the sentence
+cannot outlive the data.
+
+**Honest limit.** No IN-SPACe authorization of OrbitDeck exists or is claimed.
+The block says what ships in the data files and nothing about approval,
+certification or endorsement — that distinction is the whole reason the claim
+is credible.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space
