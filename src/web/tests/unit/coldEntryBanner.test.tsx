@@ -36,7 +36,7 @@ describe('ColdEntryBanner', () => {
 
   it('shows the product statement on a cold entry with no query', () => {
     setUrl('');
-    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} />);
     expect(screen.getByTestId('cold-entry-banner')).toBeTruthy();
     expect(screen.getByText(/rehearses satellite faults/i)).toBeTruthy();
   });
@@ -45,32 +45,32 @@ describe('ColdEntryBanner', () => {
     // The perf harness and every e2e visual baseline enter here; a banner in
     // that frame would shift the capture.
     setUrl('?perf=1');
-    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} />);
     expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
   });
 
   it('does not show for an explicit view deep link', () => {
     setUrl('?view=mcc');
-    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} />);
     expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
   });
 
   it('PERSISTS DISMISSAL — a returning operator is not re-onboarded', () => {
     setUrl('');
-    const { unmount } = render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    const { unmount } = render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} />);
     fireEvent.click(screen.getByLabelText(/dismiss the orbitdeck introduction/i));
     expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
     unmount();
 
     // Remount, as a reload would: the stored flag must suppress it.
-    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} />);
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} />);
     expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
   });
 
   it('routes to the console and the adoption guide', () => {
     setUrl('');
     const onNavigate = vi.fn();
-    render(<ColdEntryBanner onNavigate={onNavigate} onOpenFmeca={() => {}} />);
+    render(<ColdEntryBanner onNavigate={onNavigate} onOpenFmeca={() => {}} onOpenLimits={() => {}} />);
     fireEvent.click(screen.getByText(/open the mcc console/i));
     expect(onNavigate).toHaveBeenCalledWith('mcc');
     fireEvent.click(screen.getByText(/how a team adopts it/i));
@@ -80,8 +80,24 @@ describe('ColdEntryBanner', () => {
   it('opens the FMECA intake — the strongest first-contact asset', () => {
     setUrl('');
     const onOpenFmeca = vi.fn();
-    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={onOpenFmeca} />);
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={onOpenFmeca} onOpenLimits={() => {}} />);
     fireEvent.click(screen.getByText(/map your fmeca/i));
     expect(onOpenFmeca).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * The limits register is the differentiator for this buyer, not a disclaimer:
+   * the research this session recorded (docs/competitive-research-2026-11-29.md)
+   * found the builder audience reads build guides and trust registers, and a
+   * register that opens "most real anomalies will not map onto seven faults"
+   * out-credibles any feature list. It belongs on first contact, not only behind
+   * an amber button two clicks into the adoption guide.
+   */
+  it('surfaces the limits register on first contact', () => {
+    setUrl('');
+    const onOpenLimits = vi.fn();
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={onOpenLimits} />);
+    fireEvent.click(screen.getByText(/what it cannot do/i));
+    expect(onOpenLimits).toHaveBeenCalledTimes(1);
   });
 });

@@ -200,6 +200,18 @@ Stated so the strategy can be revised on evidence, not defended:
 4. **Pilot produces no measurable compression.** If time-to-authored-pack is
    weeks, the value case is too thin to price against.
 
+5. **The Indian builder expects the rehearsal to be free.** Added 2026-11-29 on
+   evidence in `docs/competitive-research-2026-11-29.md` (round 4): across the
+   30 highest-valued Indian space-tech startups, not one reached ₹100cr revenue
+   as of 2025 and most sit at ₹1–5cr, while buyers in that market "expect a free
+   pilot" if a product is not immediately ready. If the first pilot's buyer asks
+   for the rehearsal free on that basis, the **paid-pilot motion in §5.1 is
+   mispriced** and the University tier is the only defensible entry point. The
+   cheap test is the same first pilot: ask for the paid 90 days and record the
+   answer. This falsifier does not threaten the pivot's value case — a
+   self-serve, no-signup demo is exactly what a free-pilot-expecting buyer
+   wants, and the product already ships one — it threatens the pricing motion.
+
 Each falsifier has a cheap test in the first pilot. Run the pilot before
 investing in G3/G5.
 

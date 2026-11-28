@@ -114,6 +114,52 @@ FMECA intake leads with unmapped lines. It is currently reachable only through
 a small amber button in the adoption header; promoting it is the next web
 change worth making, above further visual polish.
 
+## Round 4: a market-conditions risk to the India-first go-to-market
+
+Source: Outlook Business, "Why India's Space-Tech Startups Are Stuck in a
+Low-Revenue Orbit" (2026-05-05), fetched 2026-11-29.
+
+This is the first finding in the session that argues **against** an assumption
+in `docs/startup-strategy.md`, so it is recorded in full rather than in passing.
+
+**What the article reports**
+
+- Across the 30 highest-valued Indian space-tech startups, **not one reached
+  ₹100cr revenue as of 2025**; most sit at **₹1–5cr**, the leader at ₹73.02cr.
+- **Buyers resist paying for trials**: "If it's not ready immediately, they
+  expect a free pilot." Pixxel's founder: "In India, we may have one or two such
+  customers. In the US, we are working with tens of them."
+- R&D spending is **~0.7% of GDP** vs ~3–3.5% in the US, with little industry
+  funding — so fewer paid pilots and corporate research partnerships.
+- Public purchasing is slow and price-led: first contact to revenue "can take up
+  to two years", and the **L1 (cheapest-bid) rule** favours balance sheets over
+  capability.
+- Launch access is constrained (~4–8 launches/year, two pads prioritised for
+  ISRO), which limits how many teams get a spacecraft to rehearse for.
+
+**What it does to the strategy.** `startup-strategy.md` §3 prices University at
+₹2,00,000/yr and Starter at ₹6,00,000/yr and calls the first "defensible against
+a single flatsat week". Against a customer base whose **entire sector mostly
+earns ₹1–5cr**, a ₹6 lakh annual line is a meaningful fraction of revenue, and
+the article's own evidence says these buyers **ask for free pilots first**. That
+does not kill the pivot — the University tier is still plausibly priced — but it
+weakens the Starter tier for the pre-launch startup buyer specifically, and it
+makes "paid 90-day pilot" (§5.1) the item most at risk.
+
+**The one asset this validates.** "If it's not ready immediately, they expect a
+free pilot" is exactly what a **self-serve, no-signup demo** answers. OrbitDeck
+already ships that — the console runs with no account, and the FMECA intake
+produces a scoped, honest answer before any commercial conversation. The web
+work of the last two ticks is, accidentally, the right response to this market
+condition: lead with a free, immediate, honest artefact instead of a trial
+request.
+
+**Falsifier to add to `startup-strategy.md` §8** (recorded here first, since
+that document is the strategy spine): *if the first pilot's buyer asks for the
+rehearsal to be free because "it's software, try it first", the paid-pilot
+motion is mispriced for this market and the University tier is the only
+defensible entry point.*
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

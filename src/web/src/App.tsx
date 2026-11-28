@@ -264,6 +264,21 @@ export function App() {
         <ColdEntryBanner
           onNavigate={(v) => setViewMode(v)}
           onOpenFmeca={() => openModalId('fmeca')}
+          onOpenLimits={() => {
+            // The limits register is a section of the adopt view, and
+            // AdoptionWorkspace reads `?section=` on mount. Update the URL
+            // BEFORE switching views so the workspace opens on the register
+            // rather than on its default first section.
+            try {
+              const params = new URLSearchParams(window.location.search);
+              params.set('view', 'adopt');
+              params.set('section', '__limits__');
+              window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+            } catch {
+              /* jsdom/private mode — the view switch below still works */
+            }
+            setViewMode('adopt');
+          }}
         />
       )}
       {viewMode === 'mcc' ? (

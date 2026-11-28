@@ -62,9 +62,11 @@ export interface ColdEntryBannerProps {
   onNavigate: (view: 'mcc' | 'adopt' | 'wall') => void;
   /** Open the FMECA intake — the product's strongest first-contact asset. */
   onOpenFmeca: () => void;
+  /** Open the 30-section limits register (`?view=adopt&section=__limits__`). */
+  onOpenLimits: () => void;
 }
 
-export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca }) => {
+export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits }) => {
   // Decide ONCE on mount. This is deliberately not reactive to the URL: the App
   // rewrites `?view=` with replaceState as the user moves around, and a banner
   // that popped back in mid-session would be worse than no banner.
@@ -134,6 +136,19 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, on
               className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
             >
               Map your FMECA <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+            {/* The 30-section limits register, where every limitation is quoted
+                verbatim from its source section. For the builder audience this
+                is the differentiator, not a disclaimer: docs/competitive-research
+                found this buyer reads build guides and trust registers, and a
+                register that opens "most real anomalies will not map onto seven
+                faults" is more credible than any feature list. */}
+            <button
+              type="button"
+              onClick={() => onOpenLimits()}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-300 hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-caution"
+            >
+              What it cannot do <ArrowRight className="w-3 h-3" aria-hidden="true" />
             </button>
           </div>
         </div>
