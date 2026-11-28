@@ -48,6 +48,25 @@ describe('adoption registry <-> compiled content parity', () => {
     expect(compiledSlugs().filter((slug) => !declared.has(slug) && slug !== '__limits__')).toEqual([]);
   });
 
+  it('every cross-section link resolves to a real section', () => {
+    // THE DEFECT this pins: a `[text](slug)` link to a section that was renamed
+    // or never written renders as a dead link inside the guide. Nothing else
+    // catches it — the body compiles fine, the section renders fine, and the
+    // reader clicks into nothing. Same silent-drift class as an orphan body.
+    const declared = new Set(ADOPTION_SECTIONS.map((s) => s.slug));
+    const broken: string[] = [];
+    for (const slug of compiledSlugs()) {
+      if (slug === '__limits__') continue; // generated aggregate; its links are
+      // the union of every section's, checked once per real section below.
+      const body = getAdoptionMarkdown(slug);
+      // Markdown links whose target is a bare slug (not http, not a file path).
+      for (const m of body.matchAll(/\]\(([a-z0-9][a-z0-9-]*)\)/g)) {
+        if (!declared.has(m[1])) broken.push(`${slug} -> ${m[1]}`);
+      }
+    }
+    expect(broken).toEqual([]);
+  });
+
   it('ships a non-empty limits register generated from the sections', () => {
     // The one page that must never be empty: if the aggregate failed to build,
     // the "Limits register" button would open a blank pane, which reads as

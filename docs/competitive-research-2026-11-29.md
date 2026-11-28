@@ -224,6 +224,43 @@ strategy assumes. Worth watching, not yet a falsifier of its own.
 immediate web work. The first is upside if verified; the second argues for
 pricing conservatism, which falsifier 5 already covers.
 
+## Round 7: a public labelled dataset that changes the shape of gap G3
+
+Source: arXiv 2406.17826, "European Space Agency Benchmark for Anomaly Detection
+in Satellite Telemetry" (v1 2024-06-25, rev. 2025-08-17), fetched 2026-11-29.
+
+**What it is.** ESA-ADB is a joint ESA-operations/ML benchmark. Its
+"ESA Anomalies Dataset" contains **annotated real-life telemetry from three ESA
+missions**, two of which are included in the benchmark. The paper states that
+"all elements of ESA-ADB are publicly available to ensure its full
+reproducibility," and introduces "a novel hierarchical evaluation pipeline."
+
+**What it is not, on the evidence fetched.** The abstract does not name the
+missions, state an anomaly count, or publish a fault taxonomy. The dataset's
+own licence and download route are not on the abstract page. So this is a
+**lead with a primary source**, not a dataset the product can ingest today.
+
+**Why it matters anyway.** At least five 2026 papers (2609.10017, 2607.07335,
+2605.06681, 2603.29375, and the benchmark itself) build on ESA-ADB or the ESA
+Anomalies Dataset. That is what a shared benchmark looks like: everyone uses
+it, everyone compares against it, and a tool that can *read* it is speaking the
+field's reference format.
+
+`startup-strategy.md` §4 records G3 as "no telemetry ingest — a replay lane
+would import a recorded telemetry log (a documented CSV/CCSDS shape)". ESA-ADB
+is a candidate for that documented shape, and it is **real annotated flight
+telemetry** rather than synthetic frames. It does not close G3 — the data is
+not fetched, the licence is unverified, and the format is unknown — but it
+turns G3 from "we must invent a format and then find data" into "a public
+labelled corpus exists; conforming the replay lane to it is a scoped task with
+a real target, and the result is comparable to published work."
+
+**Recommended next step, not taken this tick**: fetch the ESA-ADB repository,
+read its licence and on-disk format, and only then decide whether the replay
+lane should adopt it. Do not advertise "ESA-ADB compatible" until that is
+verified — an integration claim nobody has tested is the defect class this
+research log exists to prevent.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

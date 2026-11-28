@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test",
-    "e2e:ci": "playwright test --reporter=line"
+    "e2e:ci": "playwright test --reporter=line",
+    "adoption:build": "node scripts/build-adoption.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.8",

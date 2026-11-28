@@ -13,6 +13,7 @@
 import { ADOPTION_SECTIONS } from '../../data/adoption/adoptionRegistry';
 
 import limitsRegisterRaw from '../../data/adoption/content/__limits__.md?raw';
+import builderOnePagerRaw from '../../data/adoption/content/builder-one-pager.md?raw';
 import whyAdoptRaw from '../../data/adoption/content/why-adopt.md?raw';
 import whatOrbitdeckIsNotRaw from '../../data/adoption/content/what-orbitdeck-is-not.md?raw';
 import curriculumIntegrationRaw from '../../data/adoption/content/curriculum-integration.md?raw';
@@ -47,6 +48,7 @@ import contributeAndSupportRaw from '../../data/adoption/content/contribute-and-
 /** Markdown for one section slug; '' when the slug has no compiled body. */
 const BODIES: Record<string, string> = {
   '__limits__': limitsRegisterRaw,
+  "builder-one-pager": builderOnePagerRaw,
   "why-adopt": whyAdoptRaw,
   "what-orbitdeck-is-not": whatOrbitdeckIsNotRaw,
   "curriculum-integration": curriculumIntegrationRaw,
