@@ -84,6 +84,36 @@ your FMECA" but "here are the 7, published comparable work uses ~17 for one
 subsystem, and your unmapped lines are the scoping conversation." The FMECA
 intake already says exactly that.
 
+## Round 3: where the builder buyer actually spends attention
+
+Hacker News search for "cubesat" (Algolia API, fetched 2026-11-29). The
+highest-scoring CubeSat content on HN is **teaching and build guidance**, not
+product announcements:
+
+| Points | Story | Category |
+|---:|---|---|
+| 232 | "CubeSats are fascinating learning tools for space" | education |
+| 215 | "So, you want to build a CubeSat?" | build guide |
+| 132 | "An Introduction to CubeSats" | education |
+| 120 | "How to Make a CubeSat" | build guide |
+| 91 | "Ten Years of Using SPARK to Build CubeSat Nano Satellites with Students" | student training + tooling |
+| 87 | "A Guide to CubeSat Mission and Bus Design" | design training |
+
+**What this means for the web.** The buyer `startup-strategy.md` §3 names — a
+university CubeSat lab, an early smallsat team — reads *how to build and how to
+learn*, not ops-software pitches. OrbitDeck's language already says "for the
+team building the spacecraft", which matches. The gap is emphasis: the product
+leads with the console (a cockpit) where this audience leads with guidance.
+
+**The asset that follows from it.** `?view=adopt&section=__limits__` is a
+30-section register where every entry is quoted verbatim from the section it
+belongs to, and it opens by admitting "most real anomalies will not map onto
+seven faults." For an audience that reads build guides, an honest limits
+register is more credible than a feature list — it is the same reason the
+FMECA intake leads with unmapped lines. It is currently reachable only through
+a small amber button in the adoption header; promoting it is the next web
+change worth making, above further visual polish.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

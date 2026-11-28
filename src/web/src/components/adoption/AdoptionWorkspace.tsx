@@ -23,7 +23,8 @@ import {
   type AdoptionSection,
 } from '../../data/adoption/adoptionRegistry';
 import { Markdown } from './markdown';
-import { GraduationCap, Rocket, ExternalLink, ChevronRight, ShieldAlert } from 'lucide-react';
+import { GraduationCap, Rocket, ExternalLink, ChevronRight, ShieldAlert, ClipboardCheck } from 'lucide-react';
+import { openModalId } from '../../state/modalStore';
 
 /** Lazily reachable bodies — kept out of the entry chunk like every other view. */
 const AdoptionBody = React.lazy(async () => {
@@ -149,6 +150,22 @@ export const AdoptionWorkspace: React.FC = () => {
             ))}
           </div>
         </div>
+        {/* The FMECA intake needs a permanent home. It is reached from the
+            cold-entry banner, but that banner persists dismissal — so without
+            this button a visitor who dismissed the banner (or who came straight
+            to ?view=adopt from a shared link) could never reach the product's
+            strongest first-contact asset again. It sits beside the limits
+            register because both are honesty surfaces: one lists what the
+            product does not do, the other maps YOUR failure modes onto what it
+            does. Deliberately not in the header nav strip — this is an
+            evaluation surface, not a tool an operator needs mid-flight. */}
+        <button
+          onClick={() => openModalId('fmeca')}
+          className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[12px] leading-tight font-bold bg-mcc-accent/15 border border-mcc-accent/50 text-mcc-info hover:bg-mcc-accent/25 transition"
+        >
+          <ClipboardCheck className="w-3.5 h-3.5" />
+          <span>Map your FMECA</span>
+        </button>
         <button
           onClick={openLimits}
           className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[12px] leading-tight font-bold bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300 hover:bg-mcc-caution/25 transition"

@@ -26,6 +26,7 @@ import { getAdoptionMarkdown, compiledSlugs, missingBodies } from './adoptionCon
 import { Markdown } from './markdown';
 import { parseMarkdown } from './markdownParse';
 import { AdoptionWorkspace } from './AdoptionWorkspace';
+import { isModalOpen, closeModalId } from '../../state/modalStore';
 
 afterEach(cleanup);
 
@@ -177,5 +178,26 @@ describe('AdoptionWorkspace', () => {
     for (const s of uniOnly) {
       expect(buttons.some((t) => t.includes(s.title))).toBe(false);
     }
+  });
+
+  /**
+   * THE DEAD END THIS PINS. The FMECA intake is reached from the cold-entry
+   * banner, and that banner PERSISTS DISMISSAL in localStorage. Before this
+   * button existed, one click of the banner's X made the product's strongest
+   * first-contact asset unreachable for the life of the browser profile —
+   * and a visitor following a shared `?view=adopt` link never saw it at all.
+   *
+   * Non-vacuity: this fails if the button is removed, which is exactly the
+   * regression it exists to catch.
+   */
+  it('REACHES THE FMECA INTAKE FROM THE ADOPTION GUIDE — the banner is dismissible, this is not', () => {
+    render(<AdoptionWorkspace />);
+    const button = screen.getByRole('button', { name: /map your fmeca/i });
+    expect(button).toBeDefined();
+    // Opening routes through the shared modal store, the same path the banner
+    // uses, so there is exactly one intake implementation.
+    fireEvent.click(button);
+    expect(isModalOpen('fmeca')).toBe(true);
+    closeModalId('fmeca'); // leave the store as we found it
   });
 });
