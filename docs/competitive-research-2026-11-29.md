@@ -192,6 +192,38 @@ The block says what ships in the data files and nothing about approval,
 certification or endorsement — that distinction is the whole reason the claim
 is credible.
 
+## Round 6: two structural signals for the India market
+
+Both from Hacker News stories (fetched 2026-11-29). Recorded with the evidence
+actually available — the first is a headline whose article body could not be
+retrieved, and it is labelled as such rather than summarised as if read.
+
+**1. ISRO may exit launch-vehicle manufacture.** Headline, 2026-08-22, 2
+points: *"ISRO will not make any launch vehicle, all tech to be handed to
+private sector."* The article body was not retrievable, so the specific
+vehicles, timeline and beneficiary companies are **not established here**. If
+the headline is accurate, it is the strongest structural tailwind found this
+session: every operator that takes over a launch vehicle becomes a private
+mission operator with procedures to rehearse, which is exactly the population
+`startup-strategy.md` §7 targets. **Action when the detail matters: verify
+against an ISRO or IN-SPACe primary source before citing it anywhere a
+customer would see.** It is recorded as a lead, not a fact.
+
+**2. Launch failure destroyed startup satellites.** 2026-01-15, 1 point:
+*"Satellites of Indian startups doomed in ISRO PSLV failure. Were they
+insured?"* This is the **risk the value case rests on**, stated as a news
+event rather than a projection: small Indian teams lose whole spacecraft on a
+single launch, and the question asked publicly was about *insurance*, not about
+whether the team had rehearsed. That is a sobering counter-signal —
+`startup-strategy.md` falsifier 5 already records that this market expects free
+pilots; a market that responds to a lost spacecraft by asking about insurance
+rather than about crew readiness may also value rehearsal less than the
+strategy assumes. Worth watching, not yet a falsifier of its own.
+
+**What this does not change.** Neither finding alters the product or the
+immediate web work. The first is upside if verified; the second argues for
+pricing conservatism, which falsifier 5 already covers.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

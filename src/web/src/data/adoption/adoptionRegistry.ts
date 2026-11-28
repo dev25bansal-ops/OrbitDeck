@@ -79,6 +79,15 @@ export const ADOPTION_GROUPS: readonly AdoptionGroup[] = [
 /** The compiled section table. Generated — do not hand-edit. */
 export const ADOPTION_SECTIONS: readonly AdoptionSection[] = [
   {
+    slug: "builder-one-pager",
+    title: "The one page version",
+    audience: "both",
+    group: "start",
+    summary: "What OrbitDeck is, who it is for, the claim we can defend, what ships today, and what it does not cover — in one page.",
+    evidence: ["src/shared/faultNames.ts", "src/web/src/scenarios/library/", "src/web/public/profiles/", "src/shared/commercial.ts"],
+    order: 5,
+  },
+  {
     slug: "why-adopt",
     title: "Why rehearse on OrbitDeck at all",
     audience: "both",
