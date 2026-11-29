@@ -3,6 +3,7 @@ import {
   Play, Pause, Download, GitBranch
 } from 'lucide-react';
 import type { TelemetrySnapshot } from '../../types/replay';
+import { RecordingImportButton } from './RecordingImportButton';
 
 // The replay-frame type moved to types/replay.ts (architecture pass): state/
 // and hooks/ must not import a TYPE from a component file. Re-exported here
@@ -336,6 +337,9 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           <Download className="w-3.5 h-3.5 text-mcc-info" />
           <span>Export CSV</span>
         </button>
+        {/* G3: the round-trip. Export produces exactly the shape Load accepts,
+            so a team can take their own recording out and back in. */}
+        <RecordingImportButton />
       </div>
     </div>
   );

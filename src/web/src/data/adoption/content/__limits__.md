@@ -58,7 +58,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 ## Bringing your CCSDS downlink into the packet inspector
 
-**The name "packet inspector" oversells what ships.** What exists is a synthetic frame generator plus an inspector. There is no parser, no transfer frames, no ingest and no telecommand encoding.
+**The name "packet inspector" oversells what ships.** What exists is a synthetic frame generator plus an inspector — no CCSDS parser, no transfer frames, no telecommand encoding. **Separately**, the console can replay a recorded **CSV** you provide (see "Loading your own recording" above); that is a data-file import, not downlink decoding, and the two must not be confused.
 
 **No mission's specific downlink is supported.** The APIDs and packet contents are synthetic; nothing about the tool is parameterised by a real mission's ICD.
 

@@ -19,9 +19,9 @@ That is a teaching and inspection tool. It demonstrates the structure of a Space
 
 ## What is not implemented
 
-- **No parser.** There is no path that reads a real downlink file and decodes it into telemetry.
+- **No CCSDS parser.** There is no path that reads a CCSDS transfer frame or Space Packet and de-commutates it into telemetry. What ships instead is a **CSV recording import** — a shape you produce from your own ground system, or round-trip out of the console's own Export.
 - **No transfer frames.** CCSDS Transfer Frames, Reed-Solomon coding and the rest of the link layer are outside the inspector.
-- **No telemetry ingest from YOUR ground station.** Recorded or live telemetry from your own spacecraft cannot be pulled in through this inspector.
+- **No direct ingest from your ground station.** You cannot point OrbitDeck at your station and pull telemetry in. You *can* load a recorded CSV and drive the console strips from it (see below).
 
 ## What this is not the same as: real telemetry already ships
 
@@ -40,11 +40,10 @@ just not yours. Verified live in the running console (2026-11-29), the
 It is reachable from **Tools → Real ingest feeds**. That is how the anomaly
 views are demonstrated on real data rather than simulator output.
 
-So the honest split is: **you cannot ingest your own downlink yet; you can
-already look at real ESA, NASA, NOAA and CelesTrak data.** The first is the gap.
-The second is a shipped feature that a guide claiming "no telemetry ingest" was
-hiding — and hiding a working live-data surface is a worse error than
-over-claiming, because it loses a sale that the product could already win.
+So the honest split is: **you cannot decode your own downlink; you can load your
+own recorded CSV, and you can already look at real ESA, NASA, NOAA and CelesTrak
+data.** Both are shipped. What remains the gap is turning raw CCSDS frames into
+telemetry — the link-layer work below.
 - **No telecommand encoding.** The inspector does not build uplink packets.
 - **No support for your mission's specific APID layout.** The frames are synthetic.
 
@@ -96,6 +95,46 @@ where they belong; the taxonomy is not yet rendered as a view of its own.
 ESA's data, not yours. That remains the honest limitation this section opened
 with, and it is what a runtime profile plus a future importer would address.
 
+## Loading your own recording — CSV replay
+
+This is the honest answer to "can I look at my own telemetry", and it is a
+deliberately small thing: **a CSV file, not a downlink.**
+
+**The format.** Two or more columns, the first named `time`, every other column a
+channel id from your active profile:
+
+```
+time,eps-batt-t,eps-bus-v
+0,21.4,28.1
+10,21.5,28.0
+```
+
+`time` is seconds from the start of the recording and must not go backwards.
+That is exactly the shape the console's own **Export CSV** produces, so you can
+round-trip your data out and back in.
+
+**What it does.** Loading a file switches the console's engineering strips from
+the simulator's values to your recording's. Verified live: a three-sample file
+drove the EPS station's BUS VOLTAGE to `30.3V` and BATT CELL-1 TEMP to `99.3°C`
+on a stopped console, while channels the file did not carry kept reading
+`not telemetered`. That last part is the point — a replay must never invent data
+for a channel it does not have.
+
+**What it refuses.** A malformed file loads nothing and lists every problem,
+with line numbers. An empty cell is recorded as *absent*, never as `0` — a strip
+that drew zero where a sample is missing would be a confident lie. Time that
+jumps backwards is rejected, because a strip that draws into the past is worse
+than one that stops.
+
+**What it is not.** It is not a CCSDS decoder, does not de-commutate transfer
+frames, and infers no units. If your data is raw downlink, you still need a
+decoder to turn it into a CSV. If you can already produce a CSV — from a ground
+system, a flatsat run, or a spreadsheet — you can use this today.
+
+**Keep the distinction straight.** An imported recording is *history*, not a
+rehearsal. The console labels it "Imported history — not simulator output", and
+no score or certificate is computed from it.
+
 ## Step by step
 
 1. **Decide what you actually need.** If you want to teach packet structure and CRC behaviour, the inspector does that today. If you need to replay your own captured downlink, it does not, and no configuration will make it.
@@ -108,7 +147,7 @@ with, and it is what a runtime profile plus a future importer would address.
 
 ## Honest limits
 
-**The name "packet inspector" oversells what ships.** What exists is a synthetic frame generator plus an inspector. There is no parser, no transfer frames, no ingest and no telecommand encoding.
+**The name "packet inspector" oversells what ships.** What exists is a synthetic frame generator plus an inspector — no CCSDS parser, no transfer frames, no telecommand encoding. **Separately**, the console can replay a recorded **CSV** you provide (see "Loading your own recording" above); that is a data-file import, not downlink decoding, and the two must not be confused.
 
 **No mission's specific downlink is supported.** The APIDs and packet contents are synthetic; nothing about the tool is parameterised by a real mission's ICD.
 

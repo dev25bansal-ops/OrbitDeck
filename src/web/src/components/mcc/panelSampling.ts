@@ -30,7 +30,7 @@ import type { GroundTrackSample, PassRow } from '../../utils/passLut';
 import { computePasses } from '../../utils/passLut';
 import { deriveTrackSamples } from '../../utils/mccTrack';
 import { GROUND_STATIONS } from '../../data/groundStations';
-import { getChannel, getExtractor } from '../../data/channelResolver';
+import { getChannel, getPanelExtractor } from '../../data/channelResolver';
 import { CONSOLE_POSITIONS, getConsolePosition } from './consolePositions';
 import type { StripChannel } from './StackedStripPanel';
 
@@ -82,7 +82,7 @@ export function samplesForChannel(
   def: ChannelDef,
   history: TelemetrySnapshot[],
 ): StripSample[] {
-  const extract = getExtractor(def.id);
+  const extract = getPanelExtractor(def.id);
   if (!extract) return [];
   const out: StripSample[] = [];
   for (const frame of history) {

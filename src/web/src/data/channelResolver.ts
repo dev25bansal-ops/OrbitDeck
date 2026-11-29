@@ -8,6 +8,7 @@ import {
   type ProfileFaultSelection,
   type SpacecraftProfile,
 } from './spacecraftProfile';
+import { hasRecording, recordingExtractor } from '../state/recordingStore';
 
 /**
  * The SINGLE channel-resolution point (spec D3, `docs/g1-spacecraft-profile-spec.md`).
@@ -60,6 +61,31 @@ export function getChannel(id: string): (typeof CHANNEL_CATALOG)[number] | undef
  */
 export function getExtractor(id: string): (typeof CHANNEL_EXTRACTORS)[string] | undefined {
   return activeProfile ? activeProfile.getExtractor(id) : getRegisteredExtractor(id);
+}
+
+/**
+ * The extractor a CONSOLE PANEL should actually read from.
+ *
+ * G3: when a recording is loaded, channel values come from it, not from the
+ * simulator. This is a separate entry point from `getExtractor` on purpose —
+ * `getExtractor` answers "what can this build sample", which the equivalence
+ * gate pins to the shipped function objects; `getPanelExtractor` answers "what
+ * should this panel draw right now", which depends on whether the operator has
+ * loaded their own data.
+ *
+ * Resolution order: imported recording → active profile → bundled catalog.
+ * A recording wins because loading one is an explicit, deliberate act: the
+ * operator chose to look at their data.
+ *
+ * Returns undefined when the recording lacks the channel, so the panel renders
+ * NO DATA (the honest state) rather than falling through to simulator values
+ * that would look like the recording contained them.
+ */
+export function getPanelExtractor(id: string): (typeof CHANNEL_EXTRACTORS)[string] | undefined {
+  if (hasRecording()) {
+    return recordingExtractor(id) as (typeof CHANNEL_EXTRACTORS)[string] | undefined;
+  }
+  return getExtractor(id);
 }
 
 /** True when this channel is telemetered under the active resolution. */

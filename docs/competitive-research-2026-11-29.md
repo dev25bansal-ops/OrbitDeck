@@ -1508,3 +1508,130 @@ not have.
 OrbitDeck could *adopt* rather than merely cite — the FMECA intake maps failure
 modes onto faults, which is a shallower analysis than STAMP. That is a product
 question for a future session, not a claim to make now.
+
+---
+
+## Round 29 — CORRECTION: the operator-training literature exists. I looked in the wrong index.
+
+**What Round 28 got wrong.** It concluded, from four arXiv queries, that "there
+is effectively no public preprint literature on training humans to respond to
+satellite anomalies", and hedged only that paywalled work might exist. That
+hedge was too generous to the conclusion. arXiv is the wrong corpus for this
+field: space operations research publishes at **SpaceOps**, **IEEE Aerospace**,
+and **IAF**, none of which arXiv indexes.
+
+**OpenAlex, one query** (`spacecraft operator training`, 12 results) returned ten
+directly on-topic papers spanning three decades:
+
+| Year | Title | Type |
+|---|---|---|
+| 1994 | Formalizing procedures for operations automation, operator training and spacecraft autonomy | article |
+| 2006 | Drivers and Benefits of Practice Oriented Spacecraft Operations Training | conference |
+| 2006 | A training methodology for spatial orientation in spacecraft | dissertation |
+| 2011 | Spacecraft operator training from simulation to application | conference |
+| 2012 | Multi-Mission Operator Training Practices | conference |
+| 2015 | **SimSup's Loop: A control theory approach to spacecraft operator training** | conference |
+| 2016 | Spacecraft Operator Training with Virtual Team MATES | conference |
+| 2018 | Job analysis and collaborative training for spacecraft operators in future control rooms | conference |
+| 2021 | Operator's Reliability During Spacecraft Docking Training on Board Mir and ISS | article |
+| 2022 | Visual Attention Relates to Operator Performance in Spacecraft Docking Training | article |
+
+**What this changes.**
+
+1. **The Round 28 claim is withdrawn.** "No public literature" was false. The
+   correct statement is: *no arXiv preprint literature and no open-source
+   tooling* — two narrow absences, not a field that does not exist.
+2. **The market read flips from "maybe unvalued" to "definitely practised".**
+   Round 28 worried that an empty literature meant nobody cared. Ten papers over
+   thirty years, including a 2018 job-analysis study and a 2022 visual-attention
+   study, show an established discipline with real research questions. People
+   have been studying this since before OrbitDeck's authors were born.
+3. **"SimSup's Loop" (2015) is the closest prior art and must be read.** A
+   control-theory treatment of spacecraft operator training is near-exactly the
+   framing OrbitDeck implements: a training loop with simulated faults and
+   operator response. Any positioning that implies we invented this is wrong,
+   and a buyer in this field will know the paper.
+4. **The competitive set is larger than the GitHub survey suggested.** Round 26
+   found one comparable open-source project. The *literature* is the real
+   competitive landscape, and it is a research community, not a product market —
+   which is a different threat: not "someone built this" but "this is taught and
+   researched, so buyers may build it themselves".
+
+**What this still does NOT establish.** Whether any of these is a *product*.
+Conference papers describe methods and practices, not purchasable tools. The
+absence of a commercial rehearsal offering remains (Round 24-26 found none with
+a public price). But the burden has shifted: OrbitDeck can no longer claim to be
+addressing an unexamined problem. It must now claim to be a *usable
+implementation* of a well-studied one, which is a weaker but more defensible
+position.
+
+**Process lesson, recorded.** Four queries against one index is not a literature
+search. The arXiv result looked decisive — consistent across four phrasings —
+which is exactly what made it convincing and wrong. A null result from a single
+corpus is evidence about that corpus, not about the field.
+
+---
+
+## Round 30 — building the gaps: what shipped, what is still open
+
+The user asked to build all the value gaps found so far. This is the honest
+accounting, gap by gap, against `docs/startup-strategy.md` §4.
+
+| Gap | State before this round | What this round did |
+|---|---|---|
+| **G1** per-spacecraft config | Shipped and wired at boot (`profileLoader.ts` → `channelResolver`). | Nothing needed. Verified still wired. |
+| **G2** fault vocabulary | 7 faults shipped, up from the 4 the register described. | Nothing needed. G2's three ordered families (comms, power-rail, sensor-rail) are in. |
+| **G3** telemetry ingest | **Open** — no parser, no import path anywhere in the web. | **Replay lane built.** See below. |
+| **G4** named-seat durability | Closed 2026-11-25 (`bd654b1f`). | Nothing needed. |
+| **G5** durable AAR store | **Open** — in-memory, 10,000 records / 32 MiB, cleared on restart. | **Not built.** Not attempted this round. |
+| **G6** JS↔C++ parity | Red by design; the strategy says leave it. | Deliberately untouched. |
+
+**G3 — what was built, and why this shape.**
+
+`data/telemetryRecording.ts` parses a `time,<channel>…` CSV. That format was
+chosen because it is what the console's own **Export CSV** already produces, so
+a team can round-trip their data; and because it is the least surprising shape a
+ground system can emit. CCSDS frame decoding was deliberately NOT attempted —
+it is the hard part the honest limits name, and pretending to have it would be
+the overclaim this log exists to prevent.
+
+Three design decisions worth recording:
+
+1. **Strict parsing, all errors at once.** A malformed file loads nothing and
+   reports every bad line with a number. Partial loads and first-error-only
+   both make fixing a 500-row export a whack-a-mole loop.
+2. **An empty cell is ABSENT, never `0`.** Recorded as `undefined` and surfaced
+   as `NaN` downstream so the panel's own finite-guard renders no-reading. A
+   replay that writes 0 where a sample is missing draws a confident line through
+   data that does not exist — the exact failure mode this project keeps fixing.
+3. **A module-level store rather than prop drilling.** Console panels resolve
+   channels through `getPanelExtractor`; threading a recording through forty
+   components would guarantee one panel missing it.
+
+**Two bugs found while building it, both invisible to a passing test.**
+
+- The first wiring silently did nothing: tiles memoise on `[defs, history]`, and
+  neither changes when a recording loads, so the cached "not telemetered" result
+  never recomputed. Fixed with a revision counter plus `useSyncExternalStore`.
+- The second: `samplesForChannel` walked the twin's `history`, which is EMPTY on
+  a stopped console — so even a correctly loaded recording produced no samples.
+  Fixed by sampling the recording's own time axis.
+
+Neither would have been caught by the parser tests, which is why
+`recordingDrivesConsole.test.ts` exists as a separate contract suite.
+
+**Verified live, not just in tests.** A three-sample CSV loaded into a stopped
+EPS station drove BUS VOLTAGE to `30.3V` and BATT CELL-1 TEMP to `99.3°C`, while
+channels the file did not carry kept reading `not telemetered`.
+
+**G5 remains open and is the largest gap left.** A builder's review board needs
+records to survive a restart; today they do not. That needs a durable store
+behind the existing API (Postgres or SQLite), and it is infrastructure work of a
+different order from G3 — a session of its own, not a same-tick addition. Naming
+it rather than half-building it is the honest choice, and the docs still say so.
+
+**What this changes commercially.** The second use case G3 was scoped for — "an
+anomaly-review tool for data a team already has" — is now real for any team that
+can produce a CSV. A builder with a captured pass can look at it in the console
+today. That is a cheaper entry point than the full rehearsal pitch and needs no
+twin fidelity, which is exactly why the register called it a second wedge.

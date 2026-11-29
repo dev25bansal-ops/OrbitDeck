@@ -23,10 +23,11 @@
  * (three.js-free but still heavy: recharts, SGP4, world map); strips,
  * alarms and the clock are lightweight MCC modules imported directly.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import type { TelemetrySnapshot } from '../../types/replay';
-import { getChannel, getExtractor } from '../../data/channelResolver';
+import { getChannel, getPanelExtractor } from '../../data/channelResolver';
+import { getRecording, subscribeRecording, getRecordingRevision } from '../../state/recordingStore';
 import { twinStore } from '../../state/twinStore';
 import {
   useTwinAlarms,
@@ -80,9 +81,32 @@ function useTwinHistory(): TelemetrySnapshot[] {
   );
 }
 
-/** History frames → sweep-chart samples for one channel ([] = no data). */
+/**
+ * History frames → sweep-chart samples for one channel ([] = no data).
+ *
+ * G3: when an imported recording is loaded, the samples come from THE
+ * RECORDING'S OWN TIME AXIS, not from the twin's `history`. This is why the
+ * first wiring did not visibly work: `history` is the twin's 1 Hz frame log, so
+ * a stopped console has no frames at all and every channel read "not
+ * telemetered" even though the recording carried it. A recording is a complete
+ * series on its own; requiring the simulator to also be running would make
+ * "replay my captured pass" impossible, which is the whole point of G3.
+ */
 function samplesForChannel(def: ChannelDef, history: TelemetrySnapshot[]): { tMs: number; value: number }[] {
-  const extract = getExtractor(def.id);
+  const recording = getRecording();
+  if (recording) {
+    const series = recording.samples.get(def.id);
+    if (!series) return [];
+    const out: { tMs: number; value: number }[] = [];
+    for (let i = 0; i < recording.timesSec.length; i += 1) {
+      const v = series[i];
+      // Absent samples are skipped, never plotted as 0 — the strip must not
+      // draw a confident line through a gap that is not in the data.
+      if (v !== undefined && Number.isFinite(v)) out.push({ tMs: recording.timesSec[i] * 1000, value: v });
+    }
+    return out;
+  }
+  const extract = getPanelExtractor(def.id);
   if (!extract) return [];
   const out: { tMs: number; value: number }[] = [];
   for (const frame of history) {
@@ -182,6 +206,12 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
     () => (panel.channelIds ?? []).map((id) => getChannel(id)).filter((d): d is ChannelDef => d !== undefined),
     [panel.channelIds],
   );
+  // G3: recompute when a recording loads or clears. Without this the memo below
+  // is keyed on [defs, history] — neither of which changes on load — so the
+  // tiles kept their cached "not telemetered" result and imported data never
+  // appeared. useSyncExternalStore is the React-correct subscription to the
+  // external store; the revision is the snapshot it compares.
+  const recRevision = useSyncExternalStore(subscribeRecording, getRecordingRevision);
   const { live, dead } = useMemo(() => {
     const live: StripChannel[] = [];
     const dead: ChannelDef[] = [];
@@ -202,7 +232,9 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
       }
     }
     return { live, dead };
-  }, [defs, history]);
+    // recRevision is intentional: see the comment above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defs, history, recRevision]);
 
   const title = panel.title ?? 'ENGINEERING STRIPS';
   // StackedStripPanel is its own framed tile (header + channel count); NO
