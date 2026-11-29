@@ -26,6 +26,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SUPPORTED_FAULT_TYPES, normalizeFaultType } from '@shared/faultNames';
+import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 import { SUPPORTED_FAULT_PARAMETERS } from '../../src/scenarios/faultRouting';
 
 const CONTENT_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../src/data/adoption/content');
@@ -138,6 +139,74 @@ describe('adoption content does not drift from the fault vocabulary', () => {
         new RegExp(`\\b${word(FAULT_COUNT)} supported fault`, 'i').test(body),
     );
     expect(names, `no section names the current ${FAULT_COUNT}-fault vocabulary`).toBe(true);
+  });
+
+  /**
+   * COMMAND COUNTS DRIFTED THE SAME WAY AND NOTHING CAUGHT IT.
+   *
+   * Measured 2026-11-29: the guide said "9 `FLIGHT_COMMANDS`" (multiseat) and
+   * "ten `FLIGHT_COMMANDS`" (what-it-is-not) while the source held 12 — the
+   * three G2 recovery commands (COMMS_REACQUIRE_SIGNAL, EPS_RESTORE_BUS_SEGMENT,
+   * EPS_CYCLE_SENSOR_RAIL) were added and no gate noticed. The fault and
+   * parameter checks above are scoped to the words "fault"/"parameter", so a
+   * command total was invisible to them.
+   *
+   * Shape of a real count claim: a digit or number-word IMMEDIATELY before the
+   * backticked constant. That is how the guide always writes it, and it excludes
+   * ordinary prose like "any of the `FLIGHT_COMMANDS`".
+   */
+  const FLIGHT_COUNT = FLIGHT_COMMANDS.length;
+  const TRAINEE_COUNT = TRAINEE_ALLOWED_COMMANDS.length;
+
+  it('no section states a stale FLIGHT_COMMANDS count', () => {
+    const offenders: string[] = [];
+    const allCounts = Object.keys(NUMBER_WORDS).map(Number).filter((n) => n !== FLIGHT_COUNT);
+    for (const [file, body] of content) {
+      for (const n of allCounts) {
+        for (const token of [word(n), String(n)]) {
+          // "the 9 `FLIGHT_COMMANDS`", "any of the 9 `FLIGHT_COMMANDS`"
+          const re = new RegExp(`\\b${token}\\s+\`FLIGHT_COMMANDS\``, 'i');
+          const m = body.match(re);
+          if (m) offenders.push(`${file}: "${m[0]}" (vocabulary holds ${FLIGHT_COUNT})`);
+        }
+      }
+    }
+    expect(offenders, 'adoption content states a stale FLIGHT_COMMANDS count').toEqual([]);
+  });
+
+  it('the guide names the live FLIGHT_COMMANDS count somewhere', () => {
+    // Guards the other direction: deleting the number sentence would pass the
+    // negative check above while telling a buyer nothing.
+    const names = [...content.values()].some((body) =>
+      new RegExp(`\\b(${word(FLIGHT_COUNT)}|${FLIGHT_COUNT})\\s+\`FLIGHT_COMMANDS\``, 'i').test(body),
+    );
+    expect(names, `no section names the live ${FLIGHT_COUNT}-command vocabulary`).toBe(true);
+  });
+
+  /**
+   * The trainee whitelist is a COMMAND LIST, not a count, so a count check
+   * cannot catch a command that was added to the whitelist but never listed in
+   * the guide. This asserts every trainee-permitted command appears in the
+   * same section that describes the role matrix — a new whitelist entry with no
+   * documentation is what makes a "trainees may only…" sentence wrong.
+   */
+  it('every trainee-permitted command is named where the role matrix is described', () => {
+    // Three sections mention commandVocabulary.ts and "trainee" (capstone,
+    // instructor-authoring, multiseat-classroom), and readdirSync order is not
+    // a contract. The ROLE MATRIX section is the one that cites the whitelist
+    // constant BY NAME — that is the sentence that enumerates what a trainee may
+    // run, so it is the one that goes wrong when the whitelist grows.
+    const roleSection = [...content.entries()].find(
+      ([, body]) => body.includes('`FLIGHT_COMMANDS`') && /TRAINEE_ALLOWED|trainee/i.test(body)
+        && /may uplink|only `/.test(body),
+    );
+    expect(roleSection, 'no section describes the trainee role matrix').toBeTruthy();
+    const [, body] = roleSection!;
+    const missing = TRAINEE_ALLOWED_COMMANDS.filter((cmd) => !body.includes(cmd));
+    expect(missing, `role-matrix section omits trainee commands: ${missing.join(', ')}`).toEqual([]);
+    // Keep the constant referenced so a future reader sees why it is imported
+    // here even though the assertion is about membership, not count.
+    expect(TRAINEE_COUNT).toBeGreaterThan(0);
   });
 
   /**

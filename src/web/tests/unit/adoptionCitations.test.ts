@@ -30,6 +30,19 @@ const CITATION = /\b((?:src|docs|tools|deploy|data)\/[A-Za-z0-9._/-]+\.[a-z]+):(
 describe('adoption citations', () => {
   it('every file:line citation names a file that exists and a line inside it', () => {
     const broken: string[] = [];
+    // DEDUPE ON THE FULL CITATION, NOT THE PATH.
+    //
+    // This previously keyed `seen` on `relPath` alone, so only the FIRST
+    // citation of each file was ever checked — every later one in the same
+    // document was skipped by the `continue`. Measured 2026-11-29: inserting
+    // `server.ts:999999` into multiseat-classroom.md passed this gate, because
+    // multiseat-classroom.md cites server.ts eighteen times and 999999 was not
+    // the first. The guide leans on server.ts for most of its citations, so the
+    // bug made the guard blind to almost everything it exists to protect.
+    //
+    // Keying on `path:start-end` keeps the (worthwhile) property that the same
+    // citation repeated across documents is only read once, while checking
+    // every distinct line reference.
     const seen = new Set<string>();
 
     for (const slug of compiledSlugs()) {
@@ -37,8 +50,9 @@ describe('adoption citations', () => {
       const body = getAdoptionMarkdown(slug);
       for (const m of body.matchAll(CITATION)) {
         const [, relPath, startRaw, endRaw] = m;
-        if (seen.has(relPath)) continue;
-        seen.add(relPath);
+        const key = `${relPath}:${startRaw}-${endRaw ?? startRaw}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
 
         const abs = resolve(REPO_ROOT, relPath);
         if (!existsSync(abs) || !statSync(abs).isFile()) {
@@ -55,5 +69,26 @@ describe('adoption citations', () => {
     }
 
     expect(broken).toEqual([]);
+  });
+
+  /**
+   * Non-vacuity guard for the check above. If someone later "optimises" the
+   * dedupe back to per-path, this fails immediately rather than waiting for a
+   * stale citation to slip through. It asserts that the content really does
+   * contain multiple distinct citations into the same file — the precondition
+   * that makes the bug harmful.
+   */
+  it('the content cites the same file at more than one line, so dedupe must be per-citation', () => {
+    const perPath = new Map<string, Set<string>>();
+    for (const slug of compiledSlugs()) {
+      if (slug === '__limits__') continue;
+      for (const m of getAdoptionMarkdown(slug).matchAll(CITATION)) {
+        const [, relPath, startRaw] = m;
+        if (!perPath.has(relPath)) perPath.set(relPath, new Set());
+        perPath.get(relPath)!.add(startRaw);
+      }
+    }
+    const multi = [...perPath.entries()].filter(([, lines]) => lines.size > 1);
+    expect(multi.length, 'no file is cited at multiple lines; the per-path dedupe bug would be harmless today but must still be fixed').toBeGreaterThan(0);
   });
 });

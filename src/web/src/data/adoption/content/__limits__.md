@@ -144,6 +144,19 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **Extending the vocabulary is a code change, not a configuration change.** The fault list is compiled into the shared package and consumed by both the web client and the server's room validation.
 
+**The gap is measurable, and it is measured against real spacecraft.** ESA's Anomaly Dataset is 200 annotated anomaly types from a real mission, tagged on four axes. Against the seven univariate, local, single-component faults this engine models, the published distribution is:
+
+- **153 types (78% of the 196 fully tagged rows) are multivariate subsequences** — several channels drifting together over a span of time, 91 of them plain `Anomaly` and 62 a `Rare Event`.
+- **31 types (16%) are univariate subsequences** — one channel, over time.
+- **12 types (6%) are point events**, a single sample going wrong.
+- **4 carry the category `Communication Gap`** and no shape at all.
+
+`Category` over the full 200 splits 118 Anomaly, 78 Rare Event, 4 Communication Gap; `Locality` is 113 global against 83 local.
+
+The modelling implication is direct: **roughly four fifths (78%) of what actually went wrong on ESA's spacecraft is multivariate and evolving, while each shipped fault drives one component down one dimension.** This is not a guess. `physicsEngine.ts` arms each fault on a single quantity and gives it a matching single-quantity recovery tail: `COMMS_LINK_LOSS` ramps TX power (with BER and data rate riding along), `POWER_RAIL_FAILURE` ramps the bus, `SENSOR_RAIL_DROPOUT` ramps cell-1 temperature. They are *coherent* multivariate — an operator sees several readings move — but they are not *independent* multivariate faults, which is what the ESA distribution is full of. That distinction is the honest shape of the gap, and the 78% is the number to quote when you argue for engine work rather than scenario work.
+
+Reading the anomaly *labels* is a shipped feature (see `ccsds-integration`); reading the *taxonomy* into a view of its own is not yet.
+
 ## Federated anomaly detection across partner teams
 
 **This is explicitly NOT formal differential privacy.** The system uses privacy-noised weight deltas, and there is **no differential-privacy budget accounting**. No epsilon is tracked, consumed or guaranteed. Calling this "DP" in a paper, a proposal or a procurement document would be a false claim, and the repository labels it honestly as not-DP for that reason.
@@ -202,7 +215,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **What survives a restart.** The named volume `orbitdeck-data` mounted at `/data` preserves: AARs in `aar.jsonl`, scenario packs under `scenario-packs/`, `federated-global.json`, `credentials.json`, `commercial/accounts.json`, and the shutdown session checkpoint (`docker-compose.yml:89-90, 123-128`; `src/server/src/persistence.ts:302-303, 599-600, 663-664, 729-730`; `src/server/src/commercial/accounts.ts:29`).
 
-**What does not.** Live room sessions are a plain in-memory Map by default (`src/server/src/server.ts:1017`). A graceful SIGTERM writes `session-checkpoint.json` and awaits it before exit, but `docker compose kill` or SIGKILL skips the checkpoint (`src/server/src/server.ts:4454-4489`). Session journals are SHA-256 hash-chained and membership-gated, but live in a bounded in-memory archive capped at 64 rooms — a gateway restart clears them (`src/server/src/server.ts:1099-1100`). Datasets are in no image, and telemetry caches live only in process memory, re-polled every boot (`Dockerfile:28-32`). Trial seats are anonymous (`op-<uuid>`), so a page reload makes a student a different operator with an empty history (`src/server/src/server.ts:2702-2711`; `src/shared/commercial.ts:57-63`). Keep anything you need to grade under a named instructor identity.
+**What does not.** Live room sessions are a plain in-memory Map by default (`src/server/src/server.ts:1017`). A graceful SIGTERM writes `session-checkpoint.json` and awaits it before exit, but `docker compose kill` or SIGKILL skips the checkpoint (`src/server/src/server.ts:3931-3958`). Session journals are SHA-256 hash-chained and membership-gated, but live in a bounded in-memory archive capped at 64 rooms — a gateway restart clears them (`src/server/src/server.ts:1099-1100`). Datasets are in no image, and telemetry caches live only in process memory, re-polled every boot (`Dockerfile:28-32`). Trial seats are anonymous (`op-<uuid>`), so a page reload makes a student a different operator with an empty history (`src/server/src/server.ts:2702-2711`; `src/shared/commercial.ts:57-63`). Keep anything you need to grade under a named instructor identity.
 
 **The installation guide's persistence line is stale.** `docs/installation.md:151-155` says "no volumes are mounted, so nothing persists." `docker-compose.yml:89-90` mounts `orbitdeck-data`. The compose file and the code writing to `/data` win; do not plan around the doc line.
 
@@ -216,7 +229,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **Ten scenarios is not a full LEOP.** A real early-orbit campaign has many more decision points than ten. The shipped campaign is a representative sequence, not a complete one.
 
-**The seven-fault vocabulary constrains campaign design.** You cannot place a fault the engine does not model. A campaign that wants a gyro problem or a software reset in phase two is out of luck until the engine grows; a comms fade, however, is now representable as `COMMS_LINK_LOSS` (recovered by `COMMS_REACQUIRE_SIGNAL`, observable on the TX POWER strip).
+**The seven-fault vocabulary constrains campaign design.** You cannot place a fault the engine does not model. A campaign that wants a gyro problem or a software reset in phase two is out of luck until the engine grows; a comms fade, however, is representable as `COMMS_LINK_LOSS` (recovered by `COMMS_REACQUIRE_SIGNAL`, observable on the TX POWER strip), and a bus-wide power loss as `POWER_RAIL_FAILURE` (recovered by `EPS_RESTORE_BUS_SEGMENT`, observable on `eps-bus-v`).
 
 **The baselines are recorded, not live.** Comparing against them is meaningful only if the scenario files are unchanged. Editing a campaign scenario invalidates the comparison.
 
@@ -224,7 +237,7 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 ## Licensing and cost for a university or a small team
 
-**Plan-level room and trainee ceilings are not enforced in the running product.** `checkRoomLimit` and `checkTraineeLimit` exist in `src/server/src/commercial/entitlements.ts:439` and `:486`, but their only callers are unit tests. Room creation enforces the platform cap `MAX_ROOMS_PER_OPERATOR = 8` (`src/server/src/server.ts:1073`) and admission enforces `MAX_TRAINEES = 16` (`src/server/src/roomAdmission.ts:51`). A University account therefore gets the same eight live rooms per operator and sixteen trainees per room as a trial seat. What *is* enforced: the named-seat count at provisioning (`PLAN_LIMIT_SEATS`, HTTP 403, `src/server/src/commercial/accounts.ts:693-699`) and two feature gates, `GET /api/commercial/usage` requiring `apiAccess` and `GET /api/commercial/audit` requiring `auditExport` (`src/server/src/routes/commercial.ts:416-421`, `:453-458`).
+**Plan-level room and trainee ceilings are not enforced in the running product.** `checkRoomLimit` and `checkTraineeLimit` exist in `src/server/src/commercial/entitlements.ts:439` and `:486`, but their only callers are unit tests. Room creation enforces the platform cap `MAX_ROOMS_PER_OPERATOR = 8` (`src/server/src/server.ts:601`, used at `:2588`) and admission enforces `MAX_TRAINEES = 16` (`src/server/src/roomAdmission.ts:51`). A University account therefore gets the same eight live rooms per operator and sixteen trainees per room as a trial seat. What *is* enforced: the named-seat count at provisioning (`PLAN_LIMIT_SEATS`, HTTP 403, `src/server/src/commercial/accounts.ts:693-699`) and two feature gates, `GET /api/commercial/usage` requiring `apiAccess` and `GET /api/commercial/audit` requiring `auditExport` (`src/server/src/routes/commercial.ts:416-421`, `:453-458`).
 
 **The organisation-wide after-action view does not exist yet.** `orgAarVisibilityDays` is defined and rendered but enforced nowhere, and there is no pooled view to enforce it on: `GET /api/aar` returns only records where `record.ownerOperatorId === claims.operatorId` (`src/server/src/server.ts:3247`). Treat "shared room history" as catalogue intent, not shipped behaviour.
 
@@ -236,9 +249,10 @@ Related sections: `what-orbitdeck-is-not`, `fmeca-to-scenario`, `fault-taxonomy-
 
 **There is no route to add a second seat.** `provisionSeat` is called exactly once in the server, from `POST /api/commercial/account`, which creates the first seat (`src/server/src/routes/commercial.ts:339`). No endpoint provisions seats 2 through 25, so a University roster cannot be filled through the shipped API today.
 
+
 **The training SKU is not purchasable.** `TRAINING_SKU` is ₹5,39,500 / $6,500 per delivery day with `available: false` (`src/shared/commercial.ts:521-539`); it is a services line, not a plan.
 
-**`docs/pricing.md` §8.4 is stale.** It claims no commercial directory or routes exist; the tree contains `src/server/src/commercial/{accounts,billing,entitlements}.ts` and the routes are registered at `src/server/src/server.ts:4218`.
+**`docs/pricing.md` §8.4 is stale.** It claims no commercial directory or routes exist; the tree contains `src/server/src/commercial/{accounts,billing,entitlements}.ts` and the routes are registered at `src/server/src/server.ts:3707`.
 
 **MIT covers the code, not the datasets.** Dependencies and datasets keep their own licences (`README.md:330-332`); check `docs/open-source-licenses.md` before redistributing a built image.
 
@@ -343,7 +357,7 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 
 ## What OrbitDeck is not
 
-**CCSDS support is a generator, not an ingest path.** The web client builds synthetic 28-octet Space Packet frames and verifies their CRC-16-CCITT, but there is no parser, no transfer-frame layer, no telemetry ingest and no telecommand encoding; the only directly reusable artifacts are `crc16Ccitt` and `nextSequenceCount` in `src/web/src/components/ccsds/ccsdsFrameRules.ts:16`, `:31-36`. See [CCSDS integration](ccsds-integration) before planning around it.
+**CCSDS support is a generator, not an ingest path.** The web client builds synthetic 28-octet Space Packet frames and verifies their CRC-16-CCITT, but there is no parser, no transfer-frame layer, **no ingest of your own downlink** and no telecommand encoding; the only directly reusable artifacts are `crc16Ccitt` and `nextSequenceCount` in `src/web/src/components/ccsds/ccsdsFrameRules.ts:16`, `:31-36`. (Real *published* telemetry is a separate shipped feature — ESA OPS-SAT and NASA Telemanom under Tools → Real ingest feeds — but that is demonstration data, not your spacecraft's.) See [CCSDS integration](ccsds-integration) before planning around it.
 
 **The two engines do not agree numerically.** The C++ twin in `src/models/twin` is reference-only, and the JS-to-C++ parity gate is red by design: TypeScript hashes `369edbd5274d6fe2` against C++ `8834ee2acbb4375e`, differing in exactly three fields per step while the fault physics is bit-identical (`README.md:103-114`). Embed the C++ library for its two-toolchain self-determinism; do not promise parity with the browser.
 

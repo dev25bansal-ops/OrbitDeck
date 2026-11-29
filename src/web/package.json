@@ -14,7 +14,8 @@
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test",
     "e2e:ci": "playwright test --reporter=line",
-    "adoption:build": "node scripts/build-adoption.mjs"
+    "adoption:build": "node scripts/build-adoption.mjs",
+    "adoption:check": "node scripts/build-adoption.mjs --check && node scripts/build-limits-register.mjs --check"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.8",

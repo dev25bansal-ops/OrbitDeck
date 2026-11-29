@@ -53,7 +53,7 @@ OrbitDeck's repository is MIT-licensed (`LICENSE:1-3`), so nothing stops you clo
 
 **The training SKU is not purchasable.** `TRAINING_SKU` is ₹5,39,500 / $6,500 per delivery day with `available: false` (`src/shared/commercial.ts:521-539`); it is a services line, not a plan.
 
-**`docs/pricing.md` §8.4 is stale.** It claims no commercial directory or routes exist; the tree contains `src/server/src/commercial/{accounts,billing,entitlements}.ts` and the routes are registered at `src/server/src/server.ts:4218`.
+**`docs/pricing.md` §8.4 is stale.** It claims no commercial directory or routes exist; the tree contains `src/server/src/commercial/{accounts,billing,entitlements}.ts` and the routes are registered at `src/server/src/server.ts:3707`.
 
 **MIT covers the code, not the datasets.** Dependencies and datasets keep their own licences (`README.md:330-332`); check `docs/open-source-licenses.md` before redistributing a built image.
 

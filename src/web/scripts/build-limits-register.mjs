@@ -49,6 +49,37 @@ const header = [
   `Sections contributing: ${parts.length}.`,
 ].join('\n');
 
-writeFileSync(join(dir, '__limits__.md'), `${header}\n\n${parts.join('\n\n')}\n`);
+const output = `${header}\n\n${parts.join('\n\n')}\n`;
+const outPath = join(dir, '__limits__.md');
+
+// `--check` verifies the committed register is current instead of overwriting.
+//
+// WHY. This script's own header says the limits page "must never drift from the
+// sections" — but until this flag existed nothing checked that it hadn't.
+// Measured 2026-11-29: the committed __limits__.md was TWO COMMITS stale. A
+// whole "Honest limits" paragraph added to fault-taxonomy-mapping.md (the 78%
+// modelling-gap measurement) had never made it into the register a buyer reads,
+// and neither had the corrected server.ts citations. A derived file with no
+// freshness gate is the same "surface that looks complete" defect this project
+// keeps finding, one level up: the source was right and the aggregate was wrong.
+//
+// Exit 1 on drift so a CI gate or test can consume it.
+if (process.argv.includes('--check')) {
+  let current = '';
+  try {
+    current = readFileSync(outPath, 'utf8');
+  } catch {
+    console.error('[limits] __limits__.md is missing; run without --check to generate it');
+    process.exit(1);
+  }
+  if (current !== output) {
+    console.error('[limits] __limits__.md is STALE — run: node scripts/build-limits-register.mjs');
+    process.exit(1);
+  }
+  console.log(`[limits] __limits__.md is current (${parts.length} sections)`);
+  process.exit(0);
+}
+
+writeFileSync(outPath, output);
 console.log(`[limits] wrote __limits__.md from ${parts.length} sections (${missing.length} had no limits subsection)`);
 if (missing.length) console.log(`[limits] no limits subsection: ${missing.join(', ')}`);

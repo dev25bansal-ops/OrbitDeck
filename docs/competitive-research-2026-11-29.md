@@ -956,3 +956,99 @@ exist is exactly the kind of over-claim this whole log exists to prevent.
 one individual's project with a PDF manual. But it is *direct evidence that at
 least one other person thought this product should exist*, and the role-based
 crew model is a design idea worth considering on its merits.
+
+---
+
+## Round 21 — the ESA-ADB authors say detection is not enough, in their own paper
+
+arXiv came back after a long 429 window, so this round is a real literature
+check rather than a repository analogue.
+
+**The source.** Kotowski, Haskamp, Andrzejewski, Ruszczak, Nalepa, Lakey,
+Collins, Kolmas — *European Space Agency Benchmark for Anomaly Detection in
+Satellite Telemetry*, **arXiv:2406.17826v2**, submitted 2024-06-25. It is the
+paper behind the dataset OrbitDeck already ships (`ESA-ADB`, CC-BY-3.0 IGO).
+
+**The sentence that matters, quoted exactly:**
+
+> Results of typical anomaly detection algorithms assessed in our novel
+> hierarchical evaluation pipeline show that new approaches are necessary to
+> address operators' needs.
+
+And from the same abstract:
+
+> This potential is currently hampered by a lack of comprehensible benchmarks
+> for multivariate time series anomaly detection, especially for the challenging
+> case of satellite telemetry.
+
+**Why this is more valuable than any competitor scan.** It is the dataset
+provider — ESA's own operations engineers working with ML researchers — saying
+that the current generation of detection algorithms is insufficient *relative to
+what operators actually need*. Not a vendor claim, not my inference from GitHub
+star counts: the benchmark's own conclusion.
+
+**What it does and does not support for OrbitDeck.**
+
+It supports: the framing that detection and operational readiness are different
+problems, and that the second one is underserved. OrbitDeck's pitch is not "our
+detector is better" (it has no detector) and not "detection is solved" (the
+authors say it is not). It is "detection is being worked on hard by many people
+and is not the half this product addresses."
+
+It does NOT support: any claim that OrbitDeck closes the gap the paper
+describes. The paper's gap is in *detection algorithms evaluated against
+operator needs*. OrbitDeck's subject is the operator's response *after* a
+detection, which the paper does not measure. Citing it as validation of
+OrbitDeck would be the same borrowed-authority error the AAR baseline citation
+already had to have removed (types/satellite.ts DEFAULT_AAR_BASELINE, W59
+ISS-14: a fabricated NTRS attribution, deleted rather than softened). The honest
+use is to motivate the problem, never to claim the solution.
+
+**A second, quieter point.** The abstract names *multivariate* telemetry as the
+hard case. That is the same axis the Round-19 taxonomy measurement found: 78% of
+Mission 1's fully-tagged anomaly types are multivariate subsequences, against a
+twin whose seven faults each drive one component. The paper and the local data
+agree on where the difficulty is, which is the strongest kind of cross-check
+available without running an experiment.
+
+---
+
+## Round 22 — a guard that guards nothing, found four times in one session
+
+Not a market finding. A defect pattern, recorded because it recurred enough in
+one session to be a class rather than an accident, and because every instance
+was in *the part of the product that tells buyers the truth*.
+
+| # | The guard | What it actually did |
+|---|---|---|
+| 1 | `adoptionCitations.test.ts` | Deduped its `seen` set on the file PATH, so only the FIRST citation of each file was bounds-checked. `multiseat-classroom.md` cites `server.ts` eighteen times; seventeen were never checked. Inserting `server.ts:999999` passed the gate. |
+| 2 | `__limits__.md` | The generated limits register — the page the generator's own header says "must never drift from the sections" — was **two commits stale**. The 78% modelling-gap paragraph never reached the page a buyer reads. |
+| 3 | `build-adoption.mjs --check` | The check existed, with a correct "is stale — run npm run adoption:build" message. No npm script, no CI step and no test invoked it. Safety code wired to nothing. |
+| 4 | The guide's command counts | Said "9 `FLIGHT_COMMANDS`" and "ten"; source had 12 after three G2 commits. The content-drift gate checked fault and parameter counts only, so command totals were invisible to it. |
+
+**The shared shape.** Each guard was written for the right reason, tested once
+against the bug that motivated it, and then stopped covering the cases that
+later arrived — because the test pinned *an instance* rather than *the
+invariant*, or because the code lived in a place nothing called.
+
+**What actually catches this class.** Three things, applied above:
+
+1. **A positive-direction assertion next to every negative one.** The fault
+   count had "no section states a stale count" AND "some section states the
+   current count". Without the second, deleting every count sentence passes. The
+   command-count guard now has the same pair.
+2. **A non-vacuity test on the guard itself.** The citation suite now asserts
+   that the content really does cite one file at more than one line — the
+   precondition that made the dedupe bug harmful. If someone re-optimises the
+   dedupe back to per-path, that test fails even before a bad citation exists.
+3. **Wire the check to something that runs.** `--check` modes that no script and
+   no test call are documentation, not a gate. `adoption:check` now chains both
+   generators, and a test shells both.
+
+**Why this is a startup problem and not a code-hygiene note.** The product's
+entire differentiation is that it states its limits precisely and does not
+overclaim (`what-orbitdeck-is-not.md`, the 30-section limits register, the
+"history not a rehearsal score" label on the ESA data). Every one of these four
+guards protects *exactly that claim*. A stale register or an unchecked citation
+does not break a feature — it quietly makes the honest-numbers pitch untrue,
+which is the one thing this product cannot afford.
