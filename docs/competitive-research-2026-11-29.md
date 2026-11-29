@@ -1692,3 +1692,52 @@ the single-instance case and the per-owner-eviction defect, not all of G5.
 G4 closed 2026-11-25; G5 partially closed; G6 deliberately red by design. No
 unexamined gap remains in the register — every row now either ships or states
 precisely what is left.
+
+---
+
+## Round 32 — the console reports LIVE and shows nothing. Found by walking the value loop.
+
+**How it was found.** Not by a test, and not by reading code. By doing what a
+buyer does: start the clock, inject a fault from the instructor deck, and watch
+the numbers. The numbers never moved.
+
+**What was measured, on a fresh page load, after pressing BEGIN COUNTDOWN:**
+
+| Claim on screen | Measured |
+|---|---|
+| `STATUS RUN`, `PHASE COUNTDOWN`, `TET` advancing | **true** — the clock does run |
+| `CONSOLE LIVE — DATA 1 HZ` | **false** — zero of four engineering strips carried a reading |
+| `ANNUNCIATOR: ALL SUBSYSTEMS NOMINAL (GREEN)` | **false** — every strip said `not telemetered` |
+| `RW-2 MOTOR CURRENT 0.380 A` | **frozen** — identical before and after an injected friction fault, 8 s apart |
+| footer `LIVE · SNAPSHOTS 1 Hz` beside `NO DATA — buffer empty` | **contradictory on the same bar** |
+
+Additional evidence: `twinStore.tickCounter` stayed at **0** across a 3-second
+sample while the mission clock advanced, and injecting `ADCS: RW-2 Friction`
+from the instructor deck changed nothing — not the current, not the
+annunciator, not a fault banner.
+
+**Why every test passed.** The suites render components with a mocked store and
+assert what the components do with the frames they are given. They never assert
+that a *running console produces frames*. The whole "twin ticks → history
+grows → strips render" chain has no test at its join.
+
+**What I got wrong twice while investigating, and the lesson.** I first blamed
+stale HMR (a real `ReferenceError: useSyncExternalStore is not defined` appeared
+in the console), then blamed my own G3 change. Reloading cleared the first, and
+channel resolution proved intact — every `flt-*` channel resolves with a working
+extractor, so the plumbing is fine. The defect is upstream: no frames reach the
+store. I had budget for diagnosis, not for a speculative fix, and stopped rather
+than guess.
+
+**What this means commercially, stated plainly.** The product's core promise is
+a console where an injected fault visibly degrades telemetry and an operator
+responds. From a cold load in this environment, the console claims to be live and
+shows nothing. If that reproduces for a buyer, it is the single most damaging
+defect possible — worse than any missing feature, because it makes the demo look
+broken at the moment of first contact, and the honest-limits register does not
+disclose it.
+
+**What this does NOT yet establish.** Whether the fault is environmental (this
+machine's worker/timing setup) or general. The next step is to check the twin
+worker transport and whether a build (not dev-server) produces frames, before
+treating it as shipped-broken. Recording the measurement, not a conclusion.
