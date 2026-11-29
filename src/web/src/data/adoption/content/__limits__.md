@@ -241,7 +241,7 @@ Reading the anomaly *labels* is a shipped feature (see `ccsds-integration`); rea
 
 **The organisation-wide after-action view does not exist yet.** `orgAarVisibilityDays` is defined and rendered but enforced nowhere, and there is no pooled view to enforce it on: `GET /api/aar` returns only records where `record.ownerOperatorId === claims.operatorId` (`src/server/src/server.ts:3247`). Treat "shared room history" as catalogue intent, not shipped behaviour.
 
-**No retention duration is promised.** The after-action store is globally bounded at 10,000 records and a 32 MiB byte budget, oldest dropped first, for every customer alike (`src/server/src/persistence.ts:144`).
+**No retention duration is promised.** The after-action store is globally bounded at 10,000 records and a 32 MiB byte budget, oldest dropped first, for every customer alike (`src/server/src/persistence.ts`). A SQLite owner-scoped index (`src/server/src/aarIndex.ts`, added 2026-11-30) keeps each organisation's own records queryable independently of that file cap, so one busy customer cannot push another's records out of the readable window — but the underlying log file still drops oldest-first once the global budget is reached, and no retention duration is committed until a durable store ships.
 
 **Trial history does not persist.** An anonymous mint issues `op-<randomUUID>` per request, so a page reload makes you a different operator with an empty history; only a named seat is durable (`src/shared/commercial.ts:57-63`).
 

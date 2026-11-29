@@ -1635,3 +1635,60 @@ anomaly-review tool for data a team already has" — is now real for any team th
 can produce a CSV. A builder with a captured pass can look at it in the console
 today. That is a cheaper entry point than the full rehearsal pitch and needs no
 twin fidelity, which is exactly why the register called it a second wedge.
+
+---
+
+## Round 31 — G5: the last gap, and it was not the gap the register described
+
+**What the register said:** "In-memory journals and a globally-capped AAR store
+(10,000 records / 32 MiB)… a restart clears journals."
+
+**What was actually true:** AAR rows already persisted to `aar.jsonl` on the
+named `/data` volume. Only *journals* were in-memory. The real defects were
+two, and neither was "no persistence":
+
+1. **Every read materialised the whole file.** `getAar` reverse-scanned all
+   lines to find one record; `listAars` read the file and then paged in memory.
+2. **Retention was global.** The 10,000-record / 32 MiB cap dropped
+   oldest-first across *all* owners, so one busy organisation's activity could
+   evict another's records — the property a paying review board actually cares
+   about, and the one the register never named.
+
+**What shipped.** `src/server/src/aarIndex.ts` — a SQLite index over the log.
+`node:sqlite` is built into Node 24 (verified at runtime before designing
+around it), so this needed **no new dependency**, which is what had made the
+work deferrable in the first place. The index adds an `id` primary key (fetch
+by lookup, not scan), a `stored_at` index (ordered paging in the database), and
+an `owner` index with `trimOwner()` so **per-owner retention** is possible — one
+customer can no longer push another's records out of the queryable window.
+
+The JSONL remains authoritative. `appendAar` writes the file first and indexes
+after; every read tries the index and **falls back to the file**. A missing,
+unopenable or corrupt index costs speed, never a record. On an upgraded
+deployment the index backfills from the log on first read, so there is no
+migration step to forget.
+
+**Three bugs found while building it, all caught by gates rather than luck.**
+
+1. **`require is not defined in ES module scope`** — this package is
+   `"type": "module"`. Caught by `prodTestSurface.test.ts`, which runs a
+   production-mode probe. Fixed with `createRequire(import.meta.url)`.
+2. **EPERM on teardown, in six test files.** A held SQLite handle inside a temp
+   data dir makes `rmSync` fail on Windows. Fixed by closing before removal, and
+   `openAarIndex` now closes the old handle when the data dir changes — a real
+   deployment concern, not just a test artefact.
+3. **A false alarm.** The first "full server suite" reported 1,464 failed files
+   and 2,530 failed tests. The CWD had drifted to the repo root and vitest swept
+   `.claude/worktrees` — 8,751 references to agent worktrees. Re-run from
+   `src/server`, the suite was clean. Same class as the earlier "9 failed files".
+
+**What is still open, stated as such.** The JSONL file cap itself is unchanged —
+the index narrows what is *queryable* per owner, but the file still drops
+oldest-first once the global budget is hit. Journals remain in-memory. A
+Postgres/S3 store is still the answer for multi-instance deployment. This closes
+the single-instance case and the per-owner-eviction defect, not all of G5.
+
+**Gap status after this round.** G1 shipped; G2 at 7 faults; G3 closed for CSV;
+G4 closed 2026-11-25; G5 partially closed; G6 deliberately red by design. No
+unexamined gap remains in the register — every row now either ships or states
+precisely what is left.

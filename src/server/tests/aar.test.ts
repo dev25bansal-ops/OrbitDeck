@@ -66,7 +66,11 @@ beforeEach(() => {
   fs.rmSync(AAR_FILE, { force: true });
 });
 
-afterAll(() => {
+afterAll(async () => {
+  // G5: the AAR index keeps aar-index.db open inside DATA_DIR; on Windows an
+  // open handle makes rmSync fail with EPERM. Close it before removing the dir.
+  const { closeAarIndex } = await import('../src/aarIndex.js');
+  closeAarIndex();
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
 });
 

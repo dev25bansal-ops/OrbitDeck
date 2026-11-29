@@ -28,7 +28,10 @@ import {
   publishScenarioPackAsOwner,
 } from '../src/persistence.js';
 
-afterAll(() => {
+afterAll(async () => {
+  // G5: the AAR index holds aar-index.db open in the temp data dir; on Windows
+  // an open handle makes rmSync fail with EPERM. Close before removing it.
+  (await import('../src/aarIndex.js')).closeAarIndex();
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
 });
 

@@ -1,0 +1,285 @@
+/**
+ * G5 — a SQLite index over the AAR log, so a review board's records are
+ * findable and no customer's records are evicted by another's activity.
+ *
+ * WHAT WAS ACTUALLY WRONG. The register said "in-memory", which was inaccurate:
+ * AAR rows already persist to `aar.jsonl` on the named `/data` volume. The real
+ * defects were two:
+ *
+ *   1. EVERY READ MATERIALISED THE WHOLE FILE. `getAar` reverse-scanned all
+ *      lines to find one record; `listAars` read the file, then paged in
+ *      memory. At 10,000 records that is fine; it does not scale, and it is the
+ *      reason the store had to be globally capped in the first place.
+ *   2. RETENTION WAS GLOBAL. The 10,000-record / 32 MiB cap drops oldest-first
+ *      across ALL customers, so one busy organisation can evict another's
+ *      records. That is the defect a paying review board actually cares about.
+ *
+ * WHY SQLITE AND NOT POSTGRES. `node:sqlite` is built into Node 24 — no
+ * dependency, which is what made this deferrable work now doable. It gives the
+ * two things the JSONL could not: an index on `id` (O(log n) fetch) and a
+ * per-owner retention query. It runs in the same process against a file on the
+ * same `/data` volume.
+ *
+ * THE JSONL REMAINS AUTHORITATIVE. This is an INDEX, not a replacement. The
+ * append path still writes `aar.jsonl` first; the index is updated after. If
+ * the index is missing, corrupt, or fails to open, every read falls back to the
+ * file exactly as before — a broken index must never lose a record or make the
+ * store unreadable.
+ */
+
+import * as path from 'node:path';
+
+/**
+ * Minimal local typing for the subset of `node:sqlite` this module uses.
+ *
+ * WHY DECLARED HERE. `node:sqlite` ships in Node 22+ and the runtime is Node 24
+ * (verified: `require('node:sqlite')` works and round-trips a row), but the
+ * repo pins `@types/node@20.x`, which predates the module. Dependency policy is
+ * owned by renovate, so bumping the types is not this change's call. Declaring
+ * the exact surface used — DatabaseSync with exec/prepare/close and a prepared
+ * statement with run/get/all — keeps the code type-checked without a new
+ * dependency and without `any`,
+ *
+ * This is intentionally NARROW: it covers only what aarIndex.ts calls. If a
+ * future change needs more of the API, widen it here rather than casting.
+ */
+interface SqliteStatement {
+  run(...params: (string | number | null)[]): { changes: number | bigint };
+  get(...params: (string | number | null)[]): unknown;
+  all(...params: (string | number | null)[]): unknown[];
+}
+
+interface SqliteDatabase {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+}
+
+/* eslint-disable @typescript-eslint/no-require-imports */
+// `node:sqlite` is ESM-only at the type level here and this package is
+// `"type": "module"`, so `require()` is NOT defined (the prod-test-surface gate
+// caught exactly that: "require is not defined in ES module scope"). Use
+// createRequire, which is the ESM way to obtain a synchronous require.
+import { createRequire } from 'node:module';
+const nodeRequire = createRequire(import.meta.url);
+const { DatabaseSync } = nodeRequire('node:sqlite') as {
+  DatabaseSync: new (path: string) => SqliteDatabase;
+};
+/* eslint-enable @typescript-eslint/no-require-imports */
+
+type DatabaseSyncT = SqliteDatabase;
+
+export interface AarIndexRow {
+  id: string;
+  storedAt: string;
+  /** The owning operator, used for per-owner retention and scoped reads. */
+  ownerOperatorId: string | null;
+  /** Full serialised record, so a fetch by id needs no file read. */
+  json: string;
+}
+
+let db: SqliteDatabase | null = null;
+let dbPath: string | null = null;
+let openFailed = false;
+
+/**
+ * Open (or create) the index at `<dataDir>/aar-index.db`.
+ *
+ * Returns null when SQLite is unavailable or the file cannot be opened. Every
+ * caller must treat null as "no index" and fall back to the JSONL path — this
+ * function never throws, because an index that fails must not take the store
+ * down with it.
+ */
+export function openAarIndex(dataDir: string): SqliteDatabase | null {
+  const wanted = path.join(dataDir, 'aar-index.db');
+  if (db && dbPath === wanted) return db;
+  // A DIFFERENT data dir means a different store: close the old handle first.
+  // Without this, a test that points ORBITDECK_DATA_DIR at a fresh temp dir
+  // kept the previous handle open, and on Windows the old directory could not
+  // be deleted (EPERM) because SQLite still held a file in it. That is a real
+  // defect, not a test artefact — any deployment that reconfigures its data
+  // path at runtime would leak handles the same way.
+  if (db && dbPath !== wanted) closeAarIndex();
+  if (openFailed && dbPath === wanted) return null;
+  try {
+    const handle = new DatabaseSync(wanted);
+    handle.exec(`
+      CREATE TABLE IF NOT EXISTS aar (
+        id TEXT PRIMARY KEY,
+        stored_at TEXT NOT NULL,
+        owner TEXT,
+        json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS aar_owner ON aar(owner);
+      CREATE INDEX IF NOT EXISTS aar_stored_at ON aar(stored_at);
+    `);
+    db = handle;
+    dbPath = wanted;
+    openFailed = false;
+    return db;
+  } catch {
+    // Deliberately quiet at this layer: the caller falls back to the file, and
+    // the route layer already logs store failures. A failed index is a
+    // performance regression, not a data-loss event.
+    openFailed = true;
+    dbPath = wanted;
+    return null;
+  }
+}
+
+/** Close and forget the handle (tests, shutdown). Safe to call when unopened. */
+export function closeAarIndex(): void {
+  try { db?.close(); } catch { /* already closed */ }
+  db = null;
+  dbPath = null;
+  openFailed = false;
+}
+
+// Release the file on process exit. Without this a graceful shutdown leaves the
+// SQLite handle to the OS, and on Windows a directory containing it cannot be
+// removed until the process is fully gone — the same EPERM that broke the AAR
+// test teardown. `once` so a repeated signal does not double-close.
+process.once('exit', () => {
+  try { db?.close(); } catch { /* nothing to do at exit */ }
+});
+
+/** The open handle, or null. */
+export function getAarIndexDb(): SqliteDatabase | null {
+  return db;
+}
+
+/**
+ * Insert or replace one record in the index.
+ *
+ * `INSERT OR REPLACE` rather than a plain insert: re-indexing a record that is
+ * already present (a backfill after a restart, or a duplicate append in a
+ * retry) must be idempotent, not an error.
+ */
+export function indexAar(row: AarIndexRow): void {
+  if (!db) return;
+  try {
+    db.prepare(
+      'INSERT OR REPLACE INTO aar (id, stored_at, owner, json) VALUES (?, ?, ?, ?)',
+    ).run(row.id, row.storedAt, row.ownerOperatorId, row.json);
+  } catch {
+    // An index write failure must not fail the append that already succeeded on
+    // disk. The record is on the JSONL; the index will catch up on next backfill.
+  }
+}
+
+/** Fetch one record's JSON by id, or undefined. */
+export function getIndexedAar(id: string): AarIndexRow | undefined {
+  if (!db) return undefined;
+  try {
+    const row = db.prepare('SELECT id, stored_at, owner, json FROM aar WHERE id = ?').get(id) as
+      | { id: string; stored_at: string; owner: string | null; json: string }
+      | undefined;
+    if (!row) return undefined;
+    return { id: row.id, storedAt: row.stored_at, ownerOperatorId: row.owner, json: row.json };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Newest-first page of records, optionally scoped to one owner.
+ *
+ * This is the query that replaces "read the whole file and slice it": the
+ * `stored_at` index makes the ordering free and the LIMIT/OFFSET happens in the
+ * database rather than in memory.
+ */
+export function pageIndexedAars(
+  limit: number,
+  offset: number,
+  ownerOperatorId?: string | null,
+): { rows: AarIndexRow[]; total: number } {
+  if (!db) return { rows: [], total: 0 };
+  try {
+    const where = ownerOperatorId ? 'WHERE owner = ?' : '';
+    const args: (string | number)[] = ownerOperatorId ? [ownerOperatorId] : [];
+    const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM aar ${where}`).get(...args) as { n: number };
+    const rows = db
+      .prepare(`SELECT id, stored_at, owner, json FROM aar ${where} ORDER BY stored_at DESC LIMIT ? OFFSET ?`)
+      .all(...args, Math.max(0, limit), Math.max(0, offset)) as Array<{
+        id: string; stored_at: string; owner: string | null; json: string;
+      }>;
+    return {
+      rows: rows.map((r) => ({ id: r.id, storedAt: r.stored_at, ownerOperatorId: r.owner, json: r.json })),
+      total: totalRow.n,
+    };
+  } catch {
+    return { rows: [], total: 0 };
+  }
+}
+
+/**
+ * Per-owner retention: keep the newest `keep` records for one owner, delete the
+ * rest FROM THE INDEX.
+ *
+ * It deletes from the index only, never the JSONL — the log is append-only and
+ * compaction of the file is a separate, already-existing concern. The purpose
+ * here is that one organisation's activity cannot push another's records out of
+ * the queryable window, which the global cap made impossible to avoid.
+ *
+ * Returns the number of rows removed.
+ */
+export function trimOwner(ownerOperatorId: string, keep: number): number {
+  if (!db) return 0;
+  try {
+    const result = db.prepare(`
+      DELETE FROM aar
+      WHERE owner = ? AND id NOT IN (
+        SELECT id FROM aar WHERE owner = ? ORDER BY stored_at DESC LIMIT ?
+      )
+    `).run(ownerOperatorId, ownerOperatorId, Math.max(0, keep));
+    return Number(result.changes ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** How many records the index holds, for diagnostics and tests. */
+export function indexedAarCount(): number {
+  if (!db) return 0;
+  try {
+    return (db.prepare('SELECT COUNT(*) AS n FROM aar').get() as { n: number }).n;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Rebuild the index from the authoritative JSONL lines.
+ *
+ * Called lazily on first read when the index is empty but the file is not —
+ * an upgraded deployment with months of existing `aar.jsonl`. Idempotent:
+ * `INSERT OR REPLACE` means a second call is harmless.
+ *
+ * Returns how many records were indexed.
+ */
+export function backfillAarIndex(
+  lines: readonly string[],
+  parse: (line: string) => { storedAt: string; record: Record<string, unknown> } | null,
+  idOf: (record: Record<string, unknown>) => string | undefined,
+): number {
+  if (!db) return 0;
+  let n = 0;
+  try {
+    db.exec('BEGIN');
+    const stmt = db.prepare('INSERT OR REPLACE INTO aar (id, stored_at, owner, json) VALUES (?, ?, ?, ?)');
+    for (const line of lines) {
+      const entry = parse(line);
+      if (!entry) continue;
+      const id = idOf(entry.record);
+      if (!id) continue;
+      const owner = typeof entry.record.ownerOperatorId === 'string' ? entry.record.ownerOperatorId : null;
+      stmt.run(id, entry.storedAt, owner, JSON.stringify(entry.record));
+      n += 1;
+    }
+    db.exec('COMMIT');
+  } catch {
+    try { db.exec('ROLLBACK'); } catch { /* connection already gone */ }
+    return 0;
+  }
+  return n;
+}

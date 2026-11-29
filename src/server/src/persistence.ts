@@ -41,6 +41,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'url';
+import { openAarIndex, indexAar, getIndexedAar, pageIndexedAars, backfillAarIndex, indexedAarCount } from './aarIndex.js';
 import { log } from './logger.js';
 // ENH-10: single canonicalization shared with the client — kills the
 // hand-mirrored buildCertificateHashInput drift class permanently.
@@ -126,6 +127,21 @@ export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
     const entry: AarEntry = { storedAt: new Date().toISOString(), record };
     await fs.promises.mkdir(getDataDir(), { recursive: true }); // W47: lazy create
     await fs.promises.appendFile(getAarFilePath(), JSON.stringify(entry) + '\n', 'utf8');
+    // G5: keep the SQLite index alongside the authoritative log. The file write
+    // above is the durable one; the index is a query accelerator, so a failure
+    // here is swallowed inside indexAar and never breaks the append.
+    const idx = openAarIndex(getDataDir());
+    if (idx) {
+      const id = typeof record.id === 'string' ? record.id : undefined;
+      if (id) {
+        indexAar({
+          id,
+          storedAt: entry.storedAt,
+          ownerOperatorId: typeof record.ownerOperatorId === 'string' ? record.ownerOperatorId : null,
+          json: JSON.stringify(record),
+        });
+      }
+    }
     // K6R-09: bound the log here, inside the queued task that appended.
     await compactAarLogIfNeeded();
     return entry;
@@ -266,15 +282,52 @@ export async function listAars(limit: number = 50, offset: number = 0): Promise<
  * Undefined when absent.
  */
 export async function getAar(id: string): Promise<AarEntry | undefined> {
-  // K6R-09: early-exit reverse scan. The previous version built the ENTIRE
-  // parsed array first and only then searched it for the id, so one lookup
-  // cost one object per record in the log.
+  // G5: indexed lookup first. The index is keyed on id, so this is O(log n)
+  // rather than reading the file. Falls through to the scan below whenever the
+  // index is unavailable — unopened, failed, or not yet backfilled — so a
+  // missing index costs speed, never a record.
+  openAarIndex(getDataDir());
+  const indexed = ensureIndexPopulated().then(() => getIndexedAar(id));
+  const hit = await indexed;
+  if (hit) {
+    try {
+      return { storedAt: hit.storedAt, record: JSON.parse(hit.json) as Record<string, unknown> };
+    } catch {
+      // A corrupt JSON blob in the index is not authoritative; fall through.
+    }
+  }
+  // Authoritative path (also the fallback). K6R-09: early-exit reverse scan.
   const lines = await readAarLines();
   for (let i = lines.length - 1; i >= 0; i--) {
     const parsed = parseAarLine(lines[i]);
     if (parsed && parsed.record.id === id) return parsed;
   }
   return undefined;
+}
+
+/**
+ * G5: populate the index from the log the first time it is needed.
+ *
+ * An upgraded deployment has months of `aar.jsonl` and an empty index. Rather
+ * than a migration step nobody runs, the first read backfills. Guarded so it
+ * happens once per process, and idempotent by construction
+ * (`INSERT OR REPLACE`), so a restart mid-backfill simply redoes it.
+ */
+let backfillPromise: Promise<void> | null = null;
+function ensureIndexPopulated(): Promise<void> {
+  if (indexedAarCount() > 0) return Promise.resolve();
+  if (backfillPromise) return backfillPromise;
+  backfillPromise = (async () => {
+    const lines = await readAarLines();
+    if (lines.length === 0) return;
+    const n = backfillAarIndex(
+      lines,
+      parseAarLine,
+      (record) => (typeof record.id === 'string' ? record.id : undefined),
+    );
+    if (n > 0) log.info(`[AAR] backfilled index with ${n} record(s) from aar.jsonl`);
+  })().catch(() => { /* index unavailable — the file remains authoritative */ });
+  return backfillPromise;
 }
 
 // W54 + ENH-10: buildCertificateHashInput is now single-sourced from

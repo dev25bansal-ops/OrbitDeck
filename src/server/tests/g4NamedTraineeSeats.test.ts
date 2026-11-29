@@ -107,6 +107,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // G5: the AAR index holds aar-index.db open in the temp data dir; on Windows
+  // an open handle makes rmSync fail with EPERM. Close before removing it.
+  (await import('../src/aarIndex.js')).closeAarIndex();
   await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
 });
