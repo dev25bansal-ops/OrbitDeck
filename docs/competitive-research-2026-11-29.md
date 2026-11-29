@@ -261,6 +261,61 @@ lane should adopt it. Do not advertise "ESA-ADB compatible" until that is
 verified — an integration claim nobody has tested is the defect class this
 research log exists to prevent.
 
+## Round 8: ESA-ADB verified — licence, size, and what it does to gap G3
+
+The last round recorded ESA-ADB as a lead. This round read the repository and
+the dataset record, so the claims below are checked rather than inferred.
+
+**Verified facts**
+
+| Property | Value | How checked |
+|---|---|---|
+| Benchmark code | `github.com/kplabs-pl/ESA-ADB` ("Code of the ESA Anomaly Detection Benchmark") | GitHub API |
+| Code licence | **MIT** | GitHub API `license.spdx_id` |
+| Dataset | "ESA Anomaly Dataset", Zenodo DOI `10.5281/zenodo.12528696` | Zenodo API |
+| **Data licence** | **CC BY 3.0 IGO** — commercial use permitted with attribution | Zenodo record |
+| Size | **11.6 GB**: ESA-Mission1 (3.8 GB), Mission2 (4.1 GB), Mission3 (3.7 GB) | Zenodo record |
+| Access | Open, no application | Zenodo `access_right: open` |
+| Provenance | 18-month project: Airbus Defence and Space, KP Labs, ESA/ESOC | Zenodo description |
+| Annotation format | `labels.csv` + `anomaly_types.csv` per mission, `datasets.csv` catalogue | repo README |
+
+The dataset's own description calls it "the first large-scale, real-life
+satellite telemetry dataset with curated anomaly annotations originated from
+three ESA missions."
+
+**Why the licence check mattered.** The code being MIT says nothing about the
+data; a Zenodo record can carry any licence, including one that forbids
+commercial use. A startup cannot build a product path on a dataset it may not
+sell around. CC BY 3.0 IGO settles that: redistribution and commercial use are
+allowed, provided ESA is attributed. **Any use must carry that attribution** —
+this is now a compliance requirement, not a nicety.
+
+**What it does to gap G3.** G3 was "no telemetry ingest — a replay lane would
+import a recorded telemetry log (a documented CSV/CCSDS shape)". ESA-ADB
+supplies both halves that were missing:
+
+1. a **real, labelled corpus** (not synthetic frames), and
+2. a **documented annotation schema** (`labels.csv` / `anomaly_types.csv`) that
+   a replay lane can be written against.
+
+So G3's remaining work is scoped and concrete: read one mission's CSV columns,
+write an importer, and validate against the shipped labels. It is no longer
+"invent a format and hope data appears."
+
+**The uncomfortable implication.** ESA-ADB exists specifically so people can
+benchmark anomaly-detection models "on a common baseline." That is an argument
+*against* selling anomaly detection as the differentiator — the field already
+has its shared benchmark and its published leaderboard of methods. OrbitDeck's
+defensible claim (`pricing.md` §6.1) is rehearsal with procedure execution and
+a scored record, **not** detection accuracy. ESA-ADB reinforces that: the
+detection layer is commodity and benchmarked; the rehearsal layer is the gap.
+
+**Recommended next step, not taken yet.** A replay-lane spike against
+ESA-Mission1: import its CSV, render the channels in the console's strips,
+overlay `labels.csv`, and confirm the AAR can score a replay. That is a real
+piece of work with a clear done-state, and it is the honest way to claim G3
+progress. Nothing in the product claims ESA-ADB support today.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

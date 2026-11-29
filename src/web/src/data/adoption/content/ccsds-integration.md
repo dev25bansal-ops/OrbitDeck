@@ -25,6 +25,30 @@ That is a teaching and inspection tool. It demonstrates the structure of a Space
 - **No telecommand encoding.** The inspector does not build uplink packets.
 - **No support for your mission's specific APID layout.** The frames are synthetic.
 
+## If you need real telemetry, there is now a known target
+
+This is the honest state of the gap and what would close it. The missing piece
+is a replay lane: an importer that reads a recorded telemetry file, drives the
+console's channel strips from it, and scores a run against known annotations.
+
+A public corpus already exists for exactly that, and it is licensed for
+commercial use:
+
+- **ESA Anomaly Dataset** — annotated real telemetry from three ESA missions,
+  published by Airbus Defence and Space, KP Labs and ESA/ESOC.
+  [Zenodo DOI 10.5281/zenodo.12528696](https://doi.org/10.5281/zenodo.12528696),
+  **CC BY 3.0 IGO** (commercial use permitted with attribution to ESA). 11.6 GB
+  across three mission archives.
+- **ESA-ADB** — the benchmark that consumes it
+  ([github.com/kplabs-pl/ESA-ADB](https://github.com/kplabs-pl/ESA-ADB), MIT).
+  Its annotation schema is `labels.csv` plus `anomaly_types.csv` per mission.
+
+**No part of this is implemented, and nothing here should be read as "ESA-ADB
+supported."** What it changes is that the gap has a concrete shape: read one
+mission's CSV, map its channels onto the profile, overlay the labels, and score
+a replay. If that is what you need, say so — it is a scoped piece of work, not
+an open-ended one.
+
 ## Step by step
 
 1. **Decide what you actually need.** If you want to teach packet structure and CRC behaviour, the inspector does that today. If you need to replay your own captured downlink, it does not, and no configuration will make it.
