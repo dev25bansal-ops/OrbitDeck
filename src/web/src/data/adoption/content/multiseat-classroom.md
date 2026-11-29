@@ -10,7 +10,32 @@ A lab of thirty students is not thirty single-user sessions of the same exercise
 - Only scenarios whose id appears in `LIBRARY_SCENARIO_FAULTS` — ten ids across the ten shipped packs (SCN-ADCS-01, SCN-EPS-02, SCN-ADCS-03, SCN-PROP-04 and so on) — can be selected when a room is created (src/shared/faultNames.ts:39-53; src/server/src/server.ts:1293).
 - Browsers with WebGL. The 3D twin is React Three Fiber; a GPU probe downgrades lighting on software rasterisers rather than failing (src/web/src/components/3d/gpuCapabilities.ts:1-14).
 
+## Six console positions: give each student a station, not the same screen
+
+The three roles above say who may *do* what. The console position says what each operator is *watching*, and it is the more useful split for a lab. The MCC console carries six stations, each with its own callsign, its own panel layout and its own channel set (`src/web/src/components/mcc/consolePositions.ts:72-149`):
+
+| Station | Callsign | What that student watches |
+|---|---|---|
+| Flight Director | `FLIGHT` | Bus integrity, master events, the big board; owns GO/NO-GO. |
+| Guidance, Navigation & Control | `GNC` | Attitude modes, body rates, the reaction-wheel cluster, star-tracker lock. |
+| Electrical Power System | `EPS` | Bus regulation, state of charge, thermal margin, solar-array output through eclipse. |
+| Tracking, Telemetry & Command | `TTC` | Carrier lock, SNR, Doppler and commandability across each pass. |
+| Communications | `COMMS` | Transponder and payload RF, uplink/downlink rates, link quality during contacts. |
+| Science Operations | `SCI` | Payload health and observation planning. |
+
+**How to use it.** Give a student a station by opening the console at that position — the URL carries it (`?view=mcc&console=eps`; `src/web/src/App.tsx:101-104`), so you can bookmark six URLs and hand them out.
+
+**Be precise about two limits, because both are easy to get wrong:**
+
+- **Not every station can uplink.** The command uplink terminal lives inside the Telemetry Dashboard panel, and only `FLIGHT` and `SCIENCE` mount that panel (`src/web/src/components/mcc/consolePositions.ts:83,144`). `GNC`, `EPS`, `TTC` and `COMMS` show strips and alarms but no command field. That is arguably right — a station that cannot act has to call the action in, which is the coordination a real shift rehearses — but decide it deliberately. If you want every student to be able to command, seat them on `FLIGHT`.
+- **Positions change what is shown, not who is allowed.** Command authority is still the three-role gate below, not the station. Two students on different stations have the same uplink rights *if* they reach a station that has one. The split is pedagogical, not a security boundary.
+
+The console also tracks **who is sitting where**: each station tab carries a live occupancy dot — filled for you, green for another seated operator, hollow when the seat is free (`src/web/src/components/mcc/MccWorkspace.tsx:180-195`). In a multiplayer room the instructor can see at a glance which stations are staffed.
+
+**One station declares its own gap.** `SCI`'s panel blurb says the instrument harness channels are not yet on the telemetry map, so it reads NO DATA — honestly, rather than inventing a reading (`src/web/src/components/mcc/consolePositions.ts:136-139`).
+
 ## Step by step
+
 
 1. **Size the rooms.** A room holds at most 16 non-instructor seats (`MAX_TRAINEES`, src/server/src/roomAdmission.ts:51), and observers consume that same allowance. Thirty students therefore need at least two rooms; five or six rooms of five or six students gives everyone a console. Each room needs an instructor seat present before any trainee can join (`NO_INSTRUCTOR`, roomAdmission.ts:134-136), and only one instructor may hold a room at a time (`ROOM_HAS_INSTRUCTOR`, roomAdmission.ts:114).
 2. **Mint one instructor token per concurrent room.** `POST /api/auth/token` with `role: "instructor"` and the registration secret; tokens live 90 minutes (src/server/src/auth.ts:139). Trainee tokens need no secret.

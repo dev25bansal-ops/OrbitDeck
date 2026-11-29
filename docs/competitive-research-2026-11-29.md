@@ -1052,3 +1052,61 @@ overclaim (`what-orbitdeck-is-not.md`, the 30-section limits register, the
 guards protects *exactly that claim*. A stale register or an unchecked citation
 does not break a feature — it quietly makes the honest-numbers pitch untrue,
 which is the one thing this product cannot afford.
+
+---
+
+## Round 23 — OrbitDeck already has a crew model, and no buyer-facing doc said so
+
+**Why this round exists.** Round 20's correction said the competitor
+`MCS26_V26_01` is "genuinely better at modelling a *crew* rather than one
+operator". While checking that claim I walked the OrbitDeck console and found it
+already ships **six operational stations** — FLIGHT, GNC, EPS, TTC, COMMS,
+SCIENCE — each with a callsign, a one-line responsibility blurb, its own panel
+roster and its own channel set (`src/web/src/components/mcc/consolePositions.ts:72-149`),
+plus live **seat occupancy** (filled dot = you, green = another seated operator,
+hollow = free seat; `MccWorkspace.tsx:180-195`). The URL carries the position
+(`?view=mcc&console=eps`), so six stations are six bookmarks.
+
+So OrbitDeck was not the weaker product on crew modelling. It was the *quieter*
+one: **no adoption section mentioned the stations at all.** I had repeated the
+competitor's advantage three times in my own notes before checking whether it was
+true. This is the same failure as Round 20 — a claim about the product inferred
+from a competitor's README rather than from the product's source.
+
+**What the stations actually are, checked live 2026-11-29.** At `console=eps`
+the console renders POWER & BATTERY and SOLAR GENERATION panels and **no command
+field**; at `console=flight` it renders the COMMAND UPLINK TERMINAL. The uplink
+lives inside the Telemetry Dashboard panel, which only FLIGHT and SCIENCE mount
+(`consolePositions.ts:83,144`). That asymmetry is defensible — a station that
+cannot act must call the action in — but it is a design fact a lab organiser has
+to know, and my first draft of the guide got it wrong by asserting the command
+console "travels with every position". The test that now guards the guide derives
+the uplink-capable set from the panel roster, so prose and code cannot disagree.
+
+**How this compares to real mission control (NASA/JSC).** The Wikipedia summary
+of flight-controller organisation names FLIGHT, FOD, CAPCOM, flight surgeon, PAO,
+GUIDO, INCO, and the front-room/backroom split. Two things stand out against
+OrbitDeck's six:
+
+- **Callsigns are tied to responsibility, not to a person** — because people
+  rotate across shifts. OrbitDeck's stations do this correctly (a station is a
+  role; the seat-occupancy dot is a separate overlay, so who-is-sitting-where
+  never conflates with what-the-station-is).
+- **The front-room/backroom split has no OrbitDeck analogue.** Real console work
+  pushes detail from backroom specialists to front-room controllers to the flight
+  director. OrbitDeck has one layer. That is a genuine modelling gap, and it is
+  the kind of thing to state as a limit rather than paper over — a rehearsal of
+  "who do I call to get the detail" is not what this platform trains.
+
+**What changed in the product.** `multiseat-classroom.md` gained a
+"Six console positions" section: the station table, how to hand out six URLs, the
+uplink asymmetry stated plainly, the seat-occupancy dots, and the SCI station
+declaring its own NO-DATA gap. New test `consolePositionsDocumented.test.ts`
+derives the station list and the uplink-capable subset from the source, so a
+seventh station or a changed panel roster fails the gate rather than drifting
+the guide silently.
+
+**What this does NOT establish.** That anyone wants six stations in a classroom.
+It establishes only that the feature exists, that it was undocumented, and that
+the competitor comparison I had been repeating was wrong on the specific point it
+was most confident about.
