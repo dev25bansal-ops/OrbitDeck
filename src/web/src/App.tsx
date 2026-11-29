@@ -287,6 +287,7 @@ export function App() {
           // demo run; setting it here reuses the exact path a real debrief
           // takes rather than a parallel demo renderer that could drift.
           onOpenSampleAar={() => setAarRecord(SAMPLE_AAR_RECORD)}
+          onOpenPricing={() => openModalId('pricing')}
         />
       )}
       {viewMode === 'mcc' ? (

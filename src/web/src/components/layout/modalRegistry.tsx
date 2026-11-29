@@ -116,6 +116,10 @@ const SimulinkModelViewerModal = React.lazy(() => import('../mathworks/SimulinkM
 const CCSDSPacketInspectorModal = React.lazy(() => import('../ccsds/CCSDSPacketInspectorModal').then(m => ({ default: m.CCSDSPacketInspectorModal })));
 const FlightOpsRulebookModal = React.lazy(() => import('../fod/FlightOpsRulebookModal').then(m => ({ default: m.FlightOpsRulebookModal })));
 const QualificationCertificateModal = React.lazy(() => import('../aar/QualificationCertificateModal').then(m => ({ default: m.QualificationCertificateModal })));
+// PricingModal shipped with a 380-line test suite and NO importer: a complete,
+// honest price list (five tiers, indicative ranges rendered as "from …", USD
+// conversion) that no visitor could reach. This is that door.
+const PricingModal = React.lazy(() => import('../commercial/PricingModal').then(m => ({ default: m.PricingModal })));
 // ENH-07: two-seat multiplayer room console.
 const MultiplayerRoomModal = React.lazy(() => import('../multiplayer/MultiplayerRoomModal').then(m => ({ default: m.MultiplayerRoomModal })));
 // ADV-01: deterministic counterfactual branching debrief.
@@ -212,6 +216,17 @@ export const MODAL_DEFS: readonly ModalDef[] = [
         }
       />
     ),
+  },
+  {
+    id: 'pricing',
+    storeId: 'pricing',
+    title: 'Plans & Pricing',
+    routeName: '/modal:pricing',
+    // Next free value after the 18 existing defs (0 is already taken twice);
+    // the uniqueness invariant in modalLayerRegistry.test.ts rejects a tie.
+    escapeOrder: 18,
+    variant: 'panel',
+    render: (_ctx, close) => <PricingModal onClose={close} />,
   },
   {
     id: 'instructor',

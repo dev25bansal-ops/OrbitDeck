@@ -35,7 +35,11 @@ export type ModalId =
   | 'alarmHistory'
   | 'campaign'
   | 'fmeca'
-  | 'instructor';
+  | 'instructor'
+  // The pricing surface existed, with its own 380-line test suite, and nothing
+  // imported it — a complete price list with no door. See modalRegistry's
+  // 'pricing' def for the wiring and ColdEntryBanner for the entry point.
+  | 'pricing';
 
 /** Flag-driven modals only; 'aar' rides on aarRecord presence (see header). */
 type OpenMap = Partial<Record<ModalId, boolean>>;

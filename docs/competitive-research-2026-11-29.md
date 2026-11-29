@@ -1110,3 +1110,50 @@ the guide silently.
 It establishes only that the feature exists, that it was undocumented, and that
 the competitor comparison I had been repeating was wrong on the specific point it
 was most confident about.
+
+---
+
+## Round 24 — the price list existed and nobody could reach it, and what the market charges
+
+**The product bug.** `PricingModal.tsx` is 516 lines with its own 380-line test
+suite, renders five tiers from the shared contract, handles indicative ranges as
+"from ₹…/yr", and converts INR→USD at a documented planning rate. On 2026-11-29
+a grep of the tree found **no file importing it**. It was a complete, honest
+price list that rendered nowhere: a visitor evaluating OrbitDeck commercially had
+no way to see what it costs. Same class as the ESA labels (Round 19) and the six
+console stations (Round 23) — built, tested, unreachable. Now a registry def
+(`modalRegistry.tsx`) and a banner entry ("Plans & pricing"), with two tests that
+fail when either half is removed.
+
+**What the category charges, checked directly this round.**
+
+| Vendor | Published price | Notes |
+|---|---|---|
+| **OpenC3 COSMOS Core** | Free, open source, "forever" | Command-and-control / telemetry integration |
+| **OpenC3 COSMOS Enterprise** | **$35,000 / year**, 0–5 operational units | Per project, no licence keys; multi-project quoted |
+| **OpenC3 training** | **$6,500** per remote class, **$10,000** per in-person (CONUS) | Optional add-on |
+| **Nominal** | **No prices published** | Cloud / BYOC / on-prem / air-gapped listed as delivery modes only |
+| **OrbitDeck** (own list, planning rate ₹83/$) | Community ₹0 · University ₹2,00,000 (~$2,410) · Starter ₹6,00,000 (~$7,229) · Pro ₹18,00,000 (~$21,687) · Enterprise from ₹10,00,000 (indicative) | Rehearsal, not command-and-control |
+
+**What this establishes.** The nearest *direct analogue with a public price* —
+OpenC3, which is command-and-control rather than rehearsal but sells into the
+same buyer — anchors the category at **$35K/yr for small fleets**, with training
+sold separately at $6.5–10K per class. OrbitDeck's Pro tier (~$21.7K) sits below
+that anchor and its University tier (~$2.4K) far below it, while Nominal
+declines to publish at all. That is a defensible price position: cheaper than the
+one tool in the category that names a number, and priced in a way a university
+can actually approve.
+
+**What it does NOT establish.** That anyone will pay it. OpenC3's $35K is a
+*list* price for enterprise software with an installed base; OrbitDeck has no
+customers and no measured willingness-to-pay. A price below a competitor's list
+price is a hypothesis, not evidence of a market. The falsifier recorded in
+`startup-strategy.md` — get a paid pilot — remains the only thing that settles
+this, and it has not been run.
+
+**One honesty note on the list itself.** The Enterprise tier carries
+`priceIsIndicative: true` and a `indicativeRangeInrYear` band, so the surface
+renders "from …" rather than presenting a midpoint as a standard price. That is
+the repo's own rule (`commercial.ts` field docs), and it is the kind of thing a
+buyer notices — a vendor that says which numbers are estimates reads as more
+credible than one that quotes a confident figure it will not hold to.

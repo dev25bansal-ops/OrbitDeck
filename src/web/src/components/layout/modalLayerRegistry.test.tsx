@@ -545,3 +545,33 @@ describe('FMECA intake — the "what now" step must exist', () => {
     expect(useModalStore.getState().open.fmeca).toBeUndefined();
   });
 });
+
+describe('Plans & pricing — the modal that had no importer is now wired', () => {
+  /**
+   * THE ORPHAN THIS PINS. `PricingModal` was 516 lines with its own 380-line
+   * suite, and on 2026-11-29 a grep of the tree found NO file importing it. It
+   * rendered nowhere: a complete, honest price list that no visitor could
+   * reach. The modal is now a registry def and the banner opens it.
+   *
+   * This asserts the two halves of the wiring that a unit test of the modal
+   * itself cannot: getModalDef resolves the id, and opening it through the
+   * store makes the real component appear in the layer.
+   *
+   * Non-vacuity: with the def removed `getModalDef('pricing')` throws.
+   */
+  it('resolves a registry def for the pricing id', () => {
+    const def = getModalDef('pricing');
+    expect(def.id).toBe('pricing');
+    expect(def.title).toMatch(/pricing/i);
+  });
+
+  it('renders the real PricingModal when the id is opened', async () => {
+    useModalStore.setState({ open: { pricing: true } });
+    render(<ModalLayer ctx={makeCtx()} />);
+
+    // The heading and the per-organisation framing are the component's own
+    // landmarks, so this proves the real modal rendered rather than a stub.
+    expect(await screen.findByText(/plans & pricing/i)).toBeTruthy();
+    expect(screen.getByText(/priced per organisation/i)).toBeTruthy();
+  });
+});

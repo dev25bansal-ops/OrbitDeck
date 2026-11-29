@@ -71,9 +71,15 @@ export interface ColdEntryBannerProps {
    * See data/sampleAarRecord.ts for what keeps the sample honest.
    */
   onOpenSampleAar: () => void;
+  /**
+   * Open the plans & pricing surface. The modal, its tier data and its whole
+   * test suite already existed; nothing imported it, so a visitor evaluating
+   * the product commercially had no way to see what it costs.
+   */
+  onOpenPricing: () => void;
 }
 
-export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar }) => {
+export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing }) => {
   // Decide ONCE on mount. This is deliberately not reactive to the URL: the App
   // rewrites `?view=` with replaceState as the user moves around, and a banner
   // that popped back in mid-session would be worse than no banner.
@@ -163,6 +169,17 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, on
               className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
             >
               See a worked after-action record <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+            {/* A buyer's next question after "what does it produce" is "what
+                does it cost". The price list existed in full and was
+                unreachable; this is the door. The modal carries the honest
+                "from …" rendering for indicative ranges itself. */}
+            <button
+              type="button"
+              onClick={onOpenPricing}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
+            >
+              Plans &amp; pricing <ArrowRight className="w-3 h-3" aria-hidden="true" />
             </button>
             {/* The strongest first-contact asset: an honest gap list against
                 the visitor's own FMECA, produced before any sales call. See
