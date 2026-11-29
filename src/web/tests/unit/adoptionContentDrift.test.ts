@@ -234,3 +234,41 @@ describe('adoption content does not drift from the fault vocabulary', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+/**
+ * THE CERTIFICATE BOUNDARY MUST NOT BE OVERSTATED.
+ *
+ * `GET /api/aar/:id/verify` is owner-scoped: it returns 404 for a record the
+ * caller does not own (src/server/src/server.ts:3029-3031). So a review board
+ * or external auditor -- a different operator -- CANNOT verify a certificate.
+ *
+ * On 2026-11-29 the builder one-pager offered "a certificate chain a review
+ * board can verify", and the strategy doc called it a "procurement-checkable
+ * artefact". Both were false as built. This test pins the correction: the guide
+ * must not tell a buyer a third party can verify, because a buyer who plans an
+ * evaluation around that will discover it during the evaluation.
+ *
+ * Non-vacuity: restoring the old "review board can verify" sentence fails here.
+ */
+describe('the AAR certificate is not advertised as third-party verifiable', () => {
+  it('no section offers a review board or auditor the ability to verify without owner credentials', () => {
+    const offenders: string[] = [];
+    for (const [file, body] of readAllContent()) {
+      // The overstatement shapes the prose actually used.
+      for (const re of [
+        /review board can verify/i,
+        /procurement-checkable/i,
+        /auditor can verify/i,
+        /externally verifiable/i,
+      ]) {
+        const m = body.match(re);
+        // The corrected text also mentions "review board" — but only inside the
+        // sentence saying they CANNOT verify. Exclude the negated form.
+        if (m && !/cannot|can not|not built|owner-scoped|does not/i.test(body.slice(Math.max(0, m.index! - 220), m.index! + 160))) {
+          offenders.push(`${file}: "${m[0]}" overstates the certificate boundary`);
+        }
+      }
+    }
+    expect(offenders, 'adoption content claims third-party certificate verification that does not exist').toEqual([]);
+  });
+});

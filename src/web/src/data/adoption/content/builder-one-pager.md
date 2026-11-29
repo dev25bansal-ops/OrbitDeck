@@ -40,8 +40,16 @@ capability gap, not a category gap, and it is the one this platform occupies.
 - A **runtime spacecraft profile** — your channels, limits and fault set,
   declared in YAML under `public/profiles/` — so a team configures its own bus
   without forking the build.
-- Scored after-action review and a **certificate chain a review board can
-  verify** (`GET /api/aar/:id/verify`).
+- Scored after-action review and a **certificate chain the operator's own seat
+  can re-verify** (`GET /api/aar/:id/verify`). Be exact about the boundary: the
+  verify route is owner-scoped — it returns 404 for any record the caller does
+  not own (`src/server/src/server.ts:3029-3031`), so a *third party* (a review
+  board, an external auditor) cannot check a certificate unless they hold the
+  issuing operator's credentials. What ships is tamper-detection for the
+  operator and the account: the hash is computed over the canonical record and
+  fails closed, so an altered certificate does not verify. A cross-party audit
+  path — a public or account-scoped verify with the record's owner consenting —
+  is not built.
 - **Real live data, already working** (Tools → Real ingest feeds): ESA OPS-SAT
   ground-truth frames, NASA JPL Telemanom (81 channels, 104 anomaly sequences),
   NOAA SWPC space weather, and live CelesTrak NORAD element sets. Not your

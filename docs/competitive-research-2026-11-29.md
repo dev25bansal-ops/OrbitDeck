@@ -1212,3 +1212,110 @@ that has none.
 **What remains open.** Whether a government/defence buyer can procure a ~$22K
 product at all. That is now falsifier 6 with a one-question test, and it is the
 single cheapest thing the first pilot can answer.
+
+---
+
+## Round 26 — the "review board can verify" artefact cannot be verified by a review board
+
+**How it was found.** Chasing the outstanding live-browser confirmation of the
+pricing modal, I probed the AAR verification route instead (the browser's
+interactive tools were still down). `GET /api/aar/nonexistent/verify` returned
+**401**, not the 404 I expected for an unknown record, which said the route was
+auth-gated rather than existence-agnostic. Reading the handler:
+
+```
+if (!claims) return res.status(401) ... 'Authentication required'
+...
+// S2 (AAR ownership scoping): another operator's record is 404
+if (!entry || entry.record.ownerOperatorId !== claims.operatorId) {
+  return res.status(404).json({ error: `AAR record ${req.params.id} not found` });
+}
+```
+
+**The defect.** `builder-one-pager.md` offered buyers "a certificate chain **a
+review board can verify**". `startup-strategy.md` §2 called the same chain a
+"procurement-checkable artefact". Neither is true as built: a review board is a
+*different operator*, and the route 404s them. The only party who can verify a
+certificate is the operator who ran it, or someone holding that operator's
+token.
+
+**What the chain actually gives — and it is worth keeping.** Tamper-detection.
+The hash is computed over the canonical record
+(`src/shared/aarCanonicalization.ts`) and fails closed, so an altered
+certificate does not verify. For a university grading a cohort, or an operator
+keeping their own evidence, that is real. It is just not the *cross-party audit*
+the words "review board can verify" promise.
+
+**Why this is a product gap and not a wording tweak.** A procurement evaluation
+is exactly the setting where a third party checks the evidence. A buyer who
+plans an evaluation around "your board can verify the certificates" and then
+discovers the board gets 404s has found the overstatement *during* the
+evaluation — the worst possible time. The gap has a clear shape: a public or
+account-scoped verify path with owner consent, or a signed export bundle an
+auditor can check offline. Neither exists.
+
+**What shipped this round.** Both documents corrected. The one-pager now says
+"the operator's own seat can re-verify", names the owner-scoping line
+(`server.ts:3029-3031`) and states plainly that a cross-party audit path is not
+built. The strategy table row is now "tamper-evident, owner-scoped" with a
+blockquote stating the boundary and flagging it as a gap to close *before* a
+pilot if the buyer's evaluation needs third-party checking. A test in
+`adoptionContentDrift.test.ts` fails if any section reintroduces "review board
+can verify", "procurement-checkable", "auditor can verify" or "externally
+verifiable" outside a negating sentence. Non-vacuity checked: restoring the old
+sentence produces `builder-one-pager.md: "review board can verify" overstates
+the certificate boundary`.
+
+**Also verified this round.** `GET /api/commercial/plans` answers through the
+Vite dev proxy (HTTP 200, five tiers, training `available: false`), so the
+pricing modal's data path works in the shipped dev configuration, not only
+against the API port directly.
+
+**What this does NOT establish.** That a buyer actually asks for third-party
+verification. Many will not — a university grades internally. But the
+certificate is *sold* as a review-board artefact, and the one class of buyer it
+is sold to most explicitly (a programme that answers to an external reviewer)
+is the class that cannot use it yet.
+
+---
+
+## Round 26, addendum — the fix for the certificate gap is already half-built
+
+Following the certificate boundary finding above, one more check: does the repo
+already have key material that could make a certificate third-party verifiable
+without inventing new cryptography?
+
+**Yes.** `src/server/keys/{jwt_private,jwt_public}.pem` exist, and
+`src/server/src/auth.ts:162` signs with **RS256** — asymmetric. A verifier can
+check an RS256 signature with only the public key. That is the standard shape
+the W3C Verifiable Credentials model describes: the issuer attaches a proof, and
+a verifier checks it against public verification data (a public key identified by
+a DID or URL), confirming authentic issuance without holding the issuer's
+credentials.
+
+**So the gap is narrow and has a known shape.** The certificate already has a
+canonical form and a hash (`src/shared/aarCanonicalization.ts`). What is missing
+is only that the *export* is not signed with the existing key and there is no
+public verify endpoint that accepts a signature instead of a bearer token. The
+remediation, in order of size:
+
+1. **Cheapest, no new endpoint:** sign the exported certificate PDF/manifest
+   with `jwt_private.pem` (RS256), embed the signature and the public key. Any
+   holder can verify offline with the public key. No auth, no 404, no server
+   change beyond the export path.
+2. **A public verify route:** `GET /api/aar/:id/verify?hash=…&sig=…` that checks
+   an RS256 signature over the record hash instead of requiring the caller to
+   own the record. The owner explicitly opts in by exporting a signed bundle.
+3. **Full VC:** wrap the record as a W3C Verifiable Credential. More work, real
+   interoperability, probably not needed for a first pilot.
+
+**What to be honest about.** None of this exists yet, and writing the design
+down is not shipping it. This addendum exists so the next session does not
+re-derive the shape from scratch, and so the strategy doc's corrected boundary
+points at a remedy rather than only at a gap. The RS256 key pair being already
+present is the reason this is a small piece of work, not a research project.
+
+**What remains unverified.** That a pilot buyer actually requires third-party
+verification. The fix is worth doing because the certificate is *sold* as a
+review-board artefact; whether that sale closes without it is the same
+open question falsifier 1 in `startup-strategy.md` already names.
