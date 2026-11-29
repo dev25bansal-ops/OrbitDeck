@@ -122,17 +122,20 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, on
             </button>
             {/* A visitor who takes "Open the MCC console" lands on a console
                 that honestly reads PHASE: PRELAUNCH / STATUS: STOP / NO
-                DOWNLINK. That is CORRECT — the clock only advances once a
-                scenario is started (state/missionClock.ts: INITIAL running:
-                false) — but without a word of warning it reads as "broken"
-                rather than "stopped, waiting for you".
+                DOWNLINK. That is CORRECT — missionClock starts `running: false`
+                (state/missionClock.ts) — but without a word of warning it reads
+                as "broken" rather than "stopped, waiting for you".
 
-                Deliberately does not name the click path to start a scenario:
-                I verified the stopped state in the browser but could not walk
-                the start flow end to end, and a hint pointing at the wrong
-                menu is worse than no hint. Name the path once it is walked. */}
+                The gate is the LAUNCH COUNTDOWN, not scenario selection:
+                walking the flow on 2026-11-29 showed picking a scenario leaves
+                the clock at PRELAUNCH/STOP, and only the LaunchSequencer's
+                BEGIN COUNTDOWN button (aria-label "Begin 600-second terminal
+                count") moves it to COUNTDOWN/RUN with T-minus counting and TET
+                advancing. The hint quotes the ON-SCREEN label, because that is
+                what a visitor looks for; quoting the aria-label would send them
+                hunting for words that are not on the screen. */}
             <span className="text-[10.5px] font-mono text-mcc-faint">
-              (it starts stopped — a scenario has to be started first)
+              (it starts stopped — press BEGIN COUNTDOWN in the launch sequence to run it)
             </span>
             <button
               type="button"

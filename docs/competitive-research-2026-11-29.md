@@ -365,6 +365,121 @@ published method instead of a thumbs-up. Note this is a **reporting and
 questionnaire** change, not a data-model change — the timing data already
 exists.
 
+## Round 10: ESA-ADB's actual on-disk schema
+
+Last round established the corpus and its licence. This round read
+`notebooks/data-prep/Mission1_semisupervised_prep_from_raw.py` in the ESA-ADB
+repository (fetched 2026-11-29) so the replay lane has a concrete target rather
+than a vague one.
+
+**Output files** — under `data/preprocessed/multivariate/<folder>-semi-supervised/`,
+five splits: `3_months`, `10_months`, `21_months`, `42_months`, `84_months`
+`.train.csv`, plus one shared `84_months.test.csv` (everything after
+`2007-01-01`). One metadata file per split carries length, dimensions,
+contamination, anomaly counts and lengths, mean, std, trend and stationarity.
+
+**CSV column order** — this is the part an importer cares about:
+
+1. `timestamp`
+2. every channel parameter name, sorted
+3. every telecommand name (priority ≥ 3), sorted
+4. one `is_anomaly_<param>` column per channel parameter
+5. one `is_anomaly_<cmd>` column per telecommand
+
+Anomaly flags are grouped at the end, not beside their signals. Timestamps are
+`%Y-%m-%d %H:%M:%S`, no timezone, resampled to 30 s by default with a
+zero-order-hold forward fill. Channels 4–11 are converted to **first
+differences** before resampling — an importer that reads the values as levels
+would be wrong about eight of the channels.
+
+**What this means for the replay lane.** The shape is close to what the console
+already wants: a timestamped CSV with named channels and boolean anomaly
+columns maps onto the strip chart and the AAR directly. Three real
+complications, now known rather than discovered mid-build:
+
+1. **First-differenced channels.** Columns 4–11 are deltas, so a replay must
+   either integrate them or label them honestly as rates.
+2. **30-second resampling** vs the console's 10 Hz telemetry — the strips would
+   need a replay cadence, not the live one.
+3. **Anomaly flags are ground truth**, not faults injected by the twin. A
+   replay is therefore an *annotation review*, a different mode from a scored
+   rehearsal where the operator acts. Conflating the two would corrupt the AAR's
+   meaning.
+
+**Recommended, still not built.** The honest framing for a spike is narrower
+than "ESA-ADB support": import one mission's test CSV, render its channels in
+the strips at replay cadence, overlay `is_anomaly_*` as markers, and do **not**
+route it through the scoring engine. That is an anomaly-review viewer, which is
+a genuine second use case (`startup-strategy.md` §4, G3) and a much smaller
+claim than "rehearse ESA telemetry".
+
+## Round 11: the training-transfer evidence gap — a pattern worth knowing before a pilot
+
+Three searches across three domains, all log what their systems *build* and
+almost none report whether rehearsal changed real performance.
+
+| Source | Domain | What it reports |
+|---|---|---|
+| arXiv 2509.22662 | Aviation (student pilots, GPS spoofing) | Design: 30 pilots, reaction time + visual attention + NASA-TLX. No results; "a first step". |
+| arXiv 2601.12667 | Spacecraft health management | Framework + dataset (17 fault types). Model precision, not operator transfer. |
+| arXiv 2507.08805 | Medicine (cardiac arrest teams, VR CRM) | iREACT captures actions, cognitive load and gaze with real-time feedback. "Formative evaluation with medical experts"; usability and educational value, **no participant count and no measured team outcome**. |
+
+**What this means, stated plainly.** Simulation-based training for high-stakes
+operators is a well-established *practice* with a thin *published evidence
+base* for transfer. The papers build the thing and measure usability. That is
+not a criticism of them — transfer studies are expensive and slow — but it is a
+constraint on what OrbitDeck may claim.
+
+**The honest consequence for the pilot.** `startup-strategy.md` §8 falsifier 4
+says "if time-to-authored-pack is weeks, the value case is too thin". This
+round sharpens it: even a *fast* pilot does not by itself show that rehearsal
+improves response, because almost nobody in any domain has shown that cheaply.
+So a pilot report should claim **what it can measure** — time-to-first-correct-
+action, hesitation count, trend across sessions — and should not claim
+"training works" without a control. The AAR already records the first three
+(`types/satellite.ts:328`); the fourth needs a before/after design, which is
+what the NASA-TLX pre/post pair from round 9 would supply.
+
+**Recorded as a caution, not a blocker.** The value case remains real and
+qualitative until a pilot produces numbers; this round says which numbers are
+honest to promise, and which claim ("it improves operator performance") the
+literature cannot yet back in any of the three domains.
+
+## Round 12: the procurement answer already exists, and it is the right one
+
+ISO and AIAA both block automated fetches (403), so this round verified the
+compliance question against the repository's own record instead — which is the
+stronger source anyway, because it says what *this product* claims rather than
+what a standard permits.
+
+**What the limits register already states** (verified in
+`src/web/src/data/adoption/content/__limits__.md`):
+
+- "There is **no third-party security audit and no certification**. The
+  repository shows its security work — fail-closed authentication, header
+  hygiene, allow-listed metrics, body caps — but none of it has been
+  independently reviewed."
+- "Accessibility has been worked on, not certified. […] there is no third-party
+  WCAG audit and no conformance statement. If your institution requires an
+  accessibility conformance report, this platform does not have one."
+
+**Why this is the correct posture and not a gap to paper over.** A procurement
+reviewer at a space agency or a university IT department will ask for SOC 2, ISO
+27001 or a VPAT. The product cannot supply them, and the failure mode that
+destroys credibility is implying otherwise — a self-declared "compliant" badge
+with no audit behind it is worse than no badge, because it is the first thing a
+reviewer checks and the last thing they forgive. Both caveats are in the
+30-section register, which is where a reviewer looks.
+
+**The sales-use of it.** `startup-strategy.md` §7 says the honest gap list is
+the sales asset. That applies to compliance too: "no certification, here is
+exactly what we do instead, and here is the file that proves it" is a stronger
+procurement answer than a claim, because it lets the reviewer do their job
+instead of catching you.
+
+**Nothing to build.** This round found the right answer already shipped, and
+recorded it so a future tick does not "fix" an honest disclaimer into a claim.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

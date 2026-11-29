@@ -100,4 +100,25 @@ describe('ColdEntryBanner', () => {
     fireEvent.click(screen.getByText(/what it cannot do/i));
     expect(onOpenLimits).toHaveBeenCalledTimes(1);
   });
+
+  /**
+   * The hint points a visitor at the control that actually starts a run. It
+   * names the ON-SCREEN label, not the aria-label: the button's aria-label is
+   * "Begin 600-second terminal count" while its visible text is "BEGIN
+   * COUNTDOWN", and quoting the aria-label would send someone hunting for words
+   * that are not on the screen.
+   *
+   * Walking the flow on 2026-11-29 also showed the gate is the LAUNCH
+   * COUNTDOWN, not scenario selection — picking a scenario leaves the console
+   * at PHASE: PRELAUNCH. The companion assertion that the button still carries
+   * this label lives in LaunchSequencer's own suite, so this test does not
+   * reach into source files (an fs read here would make the file depend on the
+   * node environment and break jsdom).
+   */
+  it('the start hint names the button that actually starts a run', () => {
+    setUrl('');
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} />);
+    const text = screen.getByTestId('cold-entry-banner').textContent ?? '';
+    expect(text).toMatch(/BEGIN COUNTDOWN/i);
+  });
 });
