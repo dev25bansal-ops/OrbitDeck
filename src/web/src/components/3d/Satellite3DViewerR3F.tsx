@@ -308,21 +308,30 @@ function CinematicRig({
 /** Attitude R/P/Y compass: re-renders only when a displayed digit changes. */
 const AttitudeCompass: React.FC = React.memo(function AttitudeCompass() {
   const a = useTwinAttitude();
+  // FINITE-GUARDED, matching twinStoreHooks' own `n()` helper (line 19). The
+  // comparison key that decides whether to re-render ALREADY uses that guard,
+  // but the render called `.toFixed(2)` raw — so a non-finite attitude on the
+  // first tick (before the worker snapshot lands) printed "NaN°" and then
+  // corrected itself on the next frame. That first-paint flash was visible on
+  // every view carrying this compass. '·' is the store's own "no reading"
+  // glyph, so the two paths now agree instead of diverging.
+  const deg = (v: number | undefined): string =>
+    v === undefined || !Number.isFinite(v) ? '·' : v.toFixed(2);
   return (
     <div className="flex items-center space-x-2 bg-mcc-void/88 backdrop-blur-md px-3 py-1.5  border border-mcc-line text-[11px] font-mono text-mcc-text shadow-md pointer-events-auto flex-shrink-0">
       <div className="flex items-center space-x-1">
         <span className="text-mcc-dim">R:</span>
-        <strong className="text-mcc-info">{a.rollDeg.toFixed(2)}°</strong>
+        <strong className="text-mcc-info">{deg(a.rollDeg)}°</strong>
       </div>
       <span className="text-slate-600">•</span>
       <div className="flex items-center space-x-1">
         <span className="text-mcc-dim">P:</span>
-        <strong className="text-mcc-info">{a.pitchDeg.toFixed(2)}°</strong>
+        <strong className="text-mcc-info">{deg(a.pitchDeg)}°</strong>
       </div>
       <span className="text-slate-600">•</span>
       <div className="flex items-center space-x-1">
         <span className="text-mcc-dim">Y:</span>
-        <strong className="text-mcc-info">{a.yawDeg.toFixed(2)}°</strong>
+        <strong className="text-mcc-info">{deg(a.yawDeg)}°</strong>
       </div>
       <span className="text-slate-600 hidden md:inline">•</span>
       <div className="hidden md:flex items-center space-x-1 text-mcc-nominal">

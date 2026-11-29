@@ -533,12 +533,23 @@ describe('FMECA intake — the "what now" step must exist', () => {
     const onNavigateView = vi.fn();
     render(<ModalLayer ctx={makeCtx({ onNavigateView })} />);
 
-    // Enter a line and map it; the results block is what carries the action.
-    const box = await screen.findByLabelText(/your failure modes/i);
+    // EXPLICIT BUDGET, because FmecaMappingModal is React.lazy.
+    //
+    // RTL's default findBy window is 1 s. In isolation the chunk has already
+    // been fetched by an earlier test or is served warm; in the full suite it
+    // is a cold import and has repeatedly exceeded 1 s, failing this test with
+    // "Unable to find a label with the text of /your failure modes/i" and an
+    // empty <body><div/></body> — i.e. the modal had not mounted at all. That is
+    // a timing artefact, not a behaviour regression, and it has now been the
+    // red gate three times this session. 5 s is far above the observed cold
+    // import and still fails fast on a real regression.
+    const box = await screen.findByLabelText(/your failure modes/i, {}, { timeout: 5000 });
     fireEvent.change(box, { target: { value: 'Reaction wheel bearing friction' } });
     fireEvent.click(screen.getByRole('button', { name: /map my fmeca/i }));
 
-    const link = await screen.findByRole('button', { name: /open the adoption guide/i });
+    // Same reasoning: the results block renders after the click, and its
+    // presence depends on the same lazy boundary having settled.
+    const link = await screen.findByRole('button', { name: /open the adoption guide/i }, { timeout: 5000 });
     fireEvent.click(link);
     expect(onNavigateView).toHaveBeenCalledWith('adopt');
     // And the modal closed behind it, or the visitor lands on a route they cannot see.

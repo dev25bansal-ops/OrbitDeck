@@ -1410,3 +1410,53 @@ yours, same conditions. I skipped that once this session and announced "I broke
 it" after a single lucky baseline pass; the 6-vs-6 measurement later showed the
 committed code failing 5 of 6, i.e. the test was always broken. One sample is
 not a measurement, in either direction.
+
+---
+
+## Round 28 — there is no literature on satellite operator training, and that cuts both ways
+
+**Method.** Four arXiv queries, all returning HTTP 200, sorted by recency:
+`"operator training" AND spacecraft`, `"mission control" AND training`,
+`"flight controller" AND training`, `"spacecraft operations" AND simulator`.
+
+**What came back.**
+
+| Query | Best hits | What they actually are |
+|---|---|---|
+| `"operator training" AND spacecraft` | nothing on-topic | One autonomous-terrain-detection paper. Zero operator-training work. |
+| `"mission control" AND training` | 3 | Trustworthy cognitive monitoring; radiation-pressure modelling; LLMSat — an autonomous *agent*, not a human trainee. |
+| `"flight controller" AND training` | 5 | Deep-RL controller synthesis, PX4 ports, SAC fault-tolerant control, Neuroflight firmware. All about **control algorithms**, not human operators. |
+| `"spacecraft operations" AND simulator` | 5 | Control-barrier functions, autonomous deep-space simulators, a pose-estimation dataset, attitude-dynamics learning. No human factors. |
+
+**The finding.** "Flight controller" in the aerospace literature means a
+*firmware/control-theory* role, not a human sitting at a console. Searching for
+operator training returns autonomous-agent work. **There is effectively no
+published research on training humans to respond to satellite anomalies** — the
+same absence the GitHub survey found in tooling (Round 26), now confirmed in the
+paper literature.
+
+**Why this is a double-edged result, and must be reported as one.**
+
+It is *supportive* for positioning: the response-training problem is genuinely
+unaddressed, so OrbitDeck is not entering a crowded research field, and a
+customer has no off-the-shelf alternative to point at.
+
+It is *cautionary* for the business: an absence of literature can mean either
+"unexploited opportunity" or "the problem is not valued enough to study."
+Spacecraft operators are trained — NASA, ESA and every operator run simulation
+programmes — so the practice exists while the *publication* does not. That
+asymmetry suggests the training is treated as institutional, internal and
+not-a-research-topic, which is consistent with a market where buyers build
+in-house rather than procure. That is exactly what startup-strategy.md
+falsifier 3 already names ("builders do not have a rehearsal budget line").
+
+**What this does NOT establish.** That no such research exists behind paywalls or
+in conference proceedings arXiv does not index (AIAA, IEEE Aerospace, SpaceOps).
+SpaceOps in particular is the venue where this work would live, and it is not on
+arXiv. This round establishes only that the *public preprint record* is empty,
+which is weaker than the literature being empty. Any claim built on it must say
+"no public preprint literature", not "no research".
+
+**No product change follows from this round.** It sharpens the positioning
+sentence and the falsifier, and it warns against citing "a growing field" when
+the field has no public literature at all.
