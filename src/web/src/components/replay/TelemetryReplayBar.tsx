@@ -227,7 +227,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
                 aria-label={`Replay at ${s}x speed`}
                 aria-pressed={playbackSpeed === s}
                 onClick={() => setPlaybackSpeed(s)}
-                className={`px-2 py-0.5 font-bold ${playbackSpeed === s ? 'bg-mcc-accent text-white shadow-sm' : 'text-mcc-dim'}`}
+                className={`px-2 py-0.5 font-bold ${playbackSpeed === s ? 'bg-mcc-accent text-mcc-void shadow-sm' : 'text-mcc-dim'}`}
               >
                 {s}x
               </button>

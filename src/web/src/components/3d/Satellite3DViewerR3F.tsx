@@ -494,7 +494,7 @@ const ViewerUnavailable: React.FC<{ onRetry?: () => void; error?: string | null 
         {onRetry && (
           <button
             onClick={onRetry}
-            className="mt-3 px-3 py-1.5  bg-sky-600 hover:bg-mcc-accent text-white font-bold transition cursor-pointer"
+            className="mt-3 px-3 py-1.5  bg-sky-600 hover:bg-mcc-accent text-mcc-void font-bold transition cursor-pointer"
           >
             Restore 3D View
           </button>

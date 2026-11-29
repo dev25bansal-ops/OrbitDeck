@@ -140,7 +140,7 @@ export const AdoptionWorkspace: React.FC = () => {
                 aria-pressed={audience === a.id}
                 className={`px-2.5 py-0.5 rounded-md text-[12px] leading-tight font-mono flex items-center space-x-1 transition ${
                   audience === a.id
-                    ? 'bg-mcc-accent text-white font-bold shadow-sm'
+                    ? 'bg-mcc-accent text-mcc-void font-bold shadow-sm'
                     : 'text-mcc-dim hover:text-mcc-text'
                 }`}
               >

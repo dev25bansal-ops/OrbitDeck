@@ -1379,3 +1379,34 @@ bare repo names with citations a reader can follow. All three verified HTTP 200,
 and rendered live with `target="_blank" rel="noreferrer noopener"`. The 2026
 paper is the strongest evidence for the detection/response split: it is a better
 detector on the same benchmark, and it still does not score an operator.
+
+---
+
+## Round 27, addendum — two order-dependent tests in one session
+
+Both times this session that a test passed alone and failed inside the full
+suite, the cause was the same and neither was a product defect:
+
+1. **`socketHandlers.test.ts`** ("joining room B detaches…") — fails in-file,
+   passes with `-t` filtered. Pre-existing, unrelated to any change of mine: the
+   committed code fails it 5 runs in 6.
+2. **`modalLayerRegistry.test.tsx`** ("renders the real PricingModal…") — my own
+   test from this round. Passed in isolation, failed in the full run with
+   `Unable to find /priced per organisation/i` and an empty `<body><div/></body>`
+   — the lazy chunk had not resolved yet and the default 1s `findByText` window
+   expired.
+
+**The fix in each case reflects the same principle.** A test that depends on a
+lazy import resolving, or on a shared store not being mutated by a prior suite,
+is testing *timing*, not behaviour. The stable form waits on the user-visible
+artifact with an explicit budget — `findByRole('dialog', {}, { timeout: 5000 })`
+then read `.textContent` — instead of polling for a text node that may not exist
+yet. 99/99 across `layout/` + `commercial/` together after the rewrite; the full
+suite confirmation is the gate this round.
+
+**What to do next time this appears.** Before assuming a change broke something,
+run the two-sample comparison properly: N runs on the committed code, N on
+yours, same conditions. I skipped that once this session and announced "I broke
+it" after a single lucky baseline pass; the 6-vs-6 measurement later showed the
+committed code failing 5 of 6, i.e. the test was always broken. One sample is
+not a measurement, in either direction.

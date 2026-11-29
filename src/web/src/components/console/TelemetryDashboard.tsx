@@ -659,7 +659,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
           />
           <button
             type="submit"
-            className="bg-mcc-accent hover:bg-sky-700 text-white px-3.5 py-1 text-xs font-mono flex items-center space-x-1 transition font-bold shadow"
+            className="bg-mcc-accent hover:bg-sky-700 text-mcc-void px-3.5 py-1 text-xs font-mono flex items-center space-x-1 transition font-bold shadow"
           >
             <span>Uplink</span>
             <Send className="w-3 h-3" />
