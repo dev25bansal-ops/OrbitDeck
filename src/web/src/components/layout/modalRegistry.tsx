@@ -57,6 +57,13 @@ export interface ModalCtx {
     getAlarms: () => readonly unknown[];
   }>;
   ringBufferRef: React.MutableRefObject<TelemetryRingBuffer>;
+  /**
+   * View routing, supplied by App. Optional because most modals never leave the
+   * console; the ones that do (the FMECA intake's "what now") have no other way
+   * to reach `setViewMode`, which lives in App and is not part of the URL until
+   * the next reload.
+   */
+  onNavigateView?: (view: '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt') => void;
 }
 
 /** Header trigger metadata (undefined = no header button). */
@@ -189,7 +196,22 @@ export const MODAL_DEFS: readonly ModalDef[] = [
     // surface (reached from the cold-entry banner), not a permanent tool an
     // operator needs while flying. Keeping it off the header strip is what
     // stops it cluttering the console for a working team.
-    render: (_ctx, close) => <FmecaMappingModal onClose={close} />,
+    render: (ctx, close) => (
+      <FmecaMappingModal
+        onClose={close}
+        // Before this was wired, the modal's "what now" call-to-action never
+        // rendered at all: the prop was optional and no caller supplied it, so
+        // a visitor who mapped their FMECA got a verdict and no next step.
+        onOpenAdoption={
+          ctx.onNavigateView
+            ? () => {
+                close();
+                ctx.onNavigateView?.('adopt');
+              }
+            : undefined
+        }
+      />
+    ),
   },
   {
     id: 'instructor',

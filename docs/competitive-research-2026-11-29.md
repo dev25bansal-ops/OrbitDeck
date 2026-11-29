@@ -316,6 +316,55 @@ overlay `labels.csv`, and confirm the AAR can score a replay. That is a real
 piece of work with a clear done-state, and it is the honest way to claim G3
 progress. Nothing in the product claims ESA-ADB support today.
 
+## Round 9: a measurement method for the pilot's hardest claim
+
+`startup-strategy.md` §6 requires the first pilot to produce "the customer's own
+before/after on procedure-execution confidence" and calls that "the number the
+company currently lacks." It does not say how to measure it. This round found a
+published instrument doing exactly that in an adjacent domain.
+
+Source: arXiv 2509.22662, "GPS Spoofing Attacks and Pilot Responses Using a
+Flight Simulator Environment" (2025-09-01), fetched 2026-11-29.
+
+**What it measured.** Thirty student pilots of "diverse flying experience
+levels" in three spoofing scenarios on a motion simulator (Force Dynamics
+401CR, X-Plane 11, Cessna 172 / Garmin G1000). Three measures:
+
+1. **reaction time to anomalies**,
+2. **visual attention to interface elements**, and
+3. **cognitive biases**, plus
+
+a modified **NASA TLX** workload score, with a pre-simulation questionnaire on
+experience and confidence.
+
+**What it did not find.** The abstract reports the design and no results: its
+only concluding claim is that the work is "a first step toward identifying
+human vulnerabilities." So this is a **method, not evidence.** It does not show
+that simulator exposure improves response.
+
+**Why it matters for OrbitDeck's pilot.** The product already records measure 1
+in more detail than the study did: `AARRecord` carries `reactionTimeSeconds`,
+`durationSeconds`, `hesitationCount`, `mistakes[]` and a
+`seniorBaselineComparison` against expert and average-operator times
+(`src/web/src/types/satellite.ts:328`). **So the pilot's headline metric —
+time-to-first-correct-action and its trend across rehearsals — is capturable
+today with no new instrumentation.** That is a stronger position than expected:
+the strategy doc says the company lacks a measured onboarding-compression
+number, but the AAR has been producing the raw material all along.
+
+**What is genuinely missing** is only the second half: a workload measure. The
+study's modified NASA TLX is the published instrument to copy. A two-question
+pre/post workload check attached to the AAR would give the pilot the
+"before/after on procedure-execution confidence" that §6 asks for, using
+something with precedent rather than an invented scale.
+
+**Recommended, not built**: a NASA-TLX-style pre/post workload pair on the AAR,
+and a pilot report that plots `reactionTimeSeconds` across a team's rehearsals.
+The value is that the first pilot then produces a number comparable to a
+published method instead of a thumbs-up. Note this is a **reporting and
+questionnaire** change, not a data-model change — the timing data already
+exists.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

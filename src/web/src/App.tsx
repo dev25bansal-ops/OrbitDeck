@@ -218,6 +218,7 @@ export function App() {
     onRestartScenario: handleRestartScenario,
     twinRef,
     ringBufferRef,
+    onNavigateView: setViewMode,
   }), [
     satelliteState,
     scenarioList,
@@ -231,6 +232,7 @@ export function App() {
     handleRestartScenario,
     twinRef,
     ringBufferRef,
+    setViewMode,
   ]);
 
   const requestDebriefFork = useModalStore((s) => s.requestDebriefFork);

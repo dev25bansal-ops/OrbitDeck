@@ -159,6 +159,18 @@ time-to-first-passing-rehearsal, and the customer's own before/after on
 procedure-execution confidence. Capture them in a pilot report; that report
 becomes the first marketing artefact that is not a projection.
 
+**Part of that number is already instrumented (verified 2026-11-29).**
+`AARRecord` records `reactionTimeSeconds`, `durationSeconds`,
+`hesitationCount`, `mistakes[]` and a `seniorBaselineComparison` against expert
+and average-operator times (`src/web/src/types/satellite.ts:328`). So
+time-to-first-correct-action, and its trend across a team's rehearsals, needs
+**no new instrumentation** — only a pilot report that plots it. The one genuine
+addition is a workload measure: a NASA-TLX-style pre/post pair on the AAR, the
+instrument used in published human-factors work (see
+`docs/competitive-research-2026-11-29.md`, round 9), rather than an invented
+confidence scale. This is a reporting and questionnaire change, not a data-model
+change.
+
 **Exit criteria for the pilot:** the customer can author and run their own
 scenarios without vendor help, and can state in one sentence which of their
 FMECA lines OrbitDeck does **not** cover (because they mapped it and hit G2).

@@ -515,3 +515,33 @@ describe('ModalSlot — chrome contract and error isolation', () => {
     spy.mockRestore();
   });
 });
+
+describe('FMECA intake — the "what now" step must exist', () => {
+  /**
+   * THE DEAD END THIS PINS. FmecaMappingModal declares an optional
+   * `onOpenAdoption`, and for several commits no caller supplied it — so the
+   * entire "What now / Open the adoption guide" action silently did not render.
+   * A visitor mapped their FMECA, got a verdict, and found no next step. Same
+   * class as the banner's dismiss-forever bug: a working-looking surface with a
+   * door that opens onto a wall.
+   *
+   * Non-vacuity: withhold onNavigateView and the button disappears, which is
+   * exactly the state the product shipped in.
+   */
+  it('renders the adoption step when the ctx can route views', async () => {
+    useModalStore.setState({ open: { fmeca: true } });
+    const onNavigateView = vi.fn();
+    render(<ModalLayer ctx={makeCtx({ onNavigateView })} />);
+
+    // Enter a line and map it; the results block is what carries the action.
+    const box = await screen.findByLabelText(/your failure modes/i);
+    fireEvent.change(box, { target: { value: 'Reaction wheel bearing friction' } });
+    fireEvent.click(screen.getByRole('button', { name: /map my fmeca/i }));
+
+    const link = await screen.findByRole('button', { name: /open the adoption guide/i });
+    fireEvent.click(link);
+    expect(onNavigateView).toHaveBeenCalledWith('adopt');
+    // And the modal closed behind it, or the visitor lands on a route they cannot see.
+    expect(useModalStore.getState().open.fmeca).toBeUndefined();
+  });
+});
