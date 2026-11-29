@@ -569,9 +569,43 @@ describe('Plans & pricing — the modal that had no importer is now wired', () =
     useModalStore.setState({ open: { pricing: true } });
     render(<ModalLayer ctx={makeCtx()} />);
 
-    // The heading and the per-organisation framing are the component's own
-    // landmarks, so this proves the real modal rendered rather than a stub.
-    expect(await screen.findByText(/plans & pricing/i)).toBeTruthy();
-    expect(screen.getByText(/priced per organisation/i)).toBeTruthy();
+    // Assert on the DIALOG and its content together, with a generous wait.
+    // A bare findByText is order-fragile: under the full suite the lazy chunk
+    // resolves later than in isolation, and an earlier suite's shared store
+    // state can delay the render past the default timeout. Waiting on the
+    // dialog role first, then reading its text, is stable either way.
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 5000 });
+    expect(dialog.textContent ?? '').toMatch(/priced per organisation/i);
+  });
+
+  /**
+   * THE BUG THIS PINS: `variant: 'panel'` renders the node BARE.
+   *
+   * ModalSlot (ModalChrome.tsx:171-174) wraps a def in <Modal> UNLESS
+   * `variant === 'panel'`, which returns the node with no overlay. That variant
+   * exists for the docked instructor side-panel, which supplies its own fixed
+   * container. PricingModal renders dialog CONTENT and expects the wrapper.
+   *
+   * Shipped with `variant: 'panel'`, opening pricing set the store flag and drew
+   * NOTHING — the modal component itself was fine (it renders 5,552 chars when
+   * mounted directly) but the layer rendered it without a dialog frame. The test
+   * above PASSED anyway, because `findByText` finds the content whether or not
+   * it is inside a Modal — which is exactly why this needed its own assertion.
+   *
+   * The dialog ROLE is the thing that was missing. Asserting it here fails on
+   * the panel variant and passes on the fixed def.
+   */
+  it('pricing opens inside a real dialog, not as a bare panel', async () => {
+    useModalStore.setState({ open: { pricing: true } });
+    render(<ModalLayer ctx={makeCtx()} />);
+
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 5000 });
+    expect(dialog.textContent ?? '').toMatch(/plans & pricing/i);
+  });
+
+  it('the pricing def is not a panel variant', () => {
+    // Direct assertion on the registry, so a future edit that re-adds
+    // `variant: 'panel'` fails even if the role assertion is later loosened.
+    expect(getModalDef('pricing').variant).not.toBe('panel');
   });
 });

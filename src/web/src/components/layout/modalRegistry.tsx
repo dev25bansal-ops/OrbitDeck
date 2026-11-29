@@ -225,7 +225,13 @@ export const MODAL_DEFS: readonly ModalDef[] = [
     // Next free value after the 18 existing defs (0 is already taken twice);
     // the uniqueness invariant in modalLayerRegistry.test.ts rejects a tie.
     escapeOrder: 18,
-    variant: 'panel',
+    // NO `variant`. `variant: 'panel'` makes ModalSlot render the node BARE,
+    // with no <Modal> wrapper or overlay (ModalChrome.tsx:171-174) — correct for
+    // the docked instructor side-panel, which supplies its own fixed container,
+    // but wrong for PricingModal, which renders dialog CONTENT and expects to be
+    // wrapped. Shipped with `variant: 'panel'`, the store set pricing:true and
+    // NOTHING appeared. Unit tests passed because they render ModalLayer in a
+    // harness, which never exercised the difference; only a live click found it.
     render: (_ctx, close) => <PricingModal onClose={close} />,
   },
   {

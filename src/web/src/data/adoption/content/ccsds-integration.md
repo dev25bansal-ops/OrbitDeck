@@ -57,6 +57,10 @@ this is no longer a plan.
   Airbus Defence and Space, KP Labs and ESA/ESOC.
   [Zenodo DOI 10.5281/zenodo.12528696](https://doi.org/10.5281/zenodo.12528696),
   **CC BY 3.0 IGO** (commercial use permitted, **attribution to ESA required**).
+  The dataset's own benchmark paper is Kotowski et al., *European Space Agency
+  Benchmark for Anomaly Detection in Satellite Telemetry*,
+  [arXiv:2406.17826](https://arxiv.org/abs/2406.17826) — worth reading if you
+  want to know how your detector scores on the same data the console streams.
 - **What plays in the console**: **76 channels, 744,856,895 samples**, spanning
   2000-01-01 → 2013-12-31, streamed by the ESA panel under
   Tools → Real ingest feeds. Verified live.

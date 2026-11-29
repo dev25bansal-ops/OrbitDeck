@@ -1319,3 +1319,63 @@ present is the reason this is a small piece of work, not a research project.
 verification. The fix is worth doing because the certificate is *sold* as a
 review-board artefact; whether that sale closes without it is the same
 open question falsifier 1 in `startup-strategy.md` already names.
+
+---
+
+## Round 27 — the pricing modal shipped broken, and every test passed
+
+**The defect.** The pricing modal was wired last session (Round 24) with
+`variant: 'panel'` in its registry def. It rendered **nothing** in the app. The
+store flag went true, the component was fine, and the screen stayed empty.
+
+**The cause.** `ModalSlot` (`ModalChrome.tsx:171-174`) wraps a def in `<Modal>`
+*unless* `variant === 'panel'`, in which case it returns the node bare, with no
+overlay and no frame. That variant exists for the docked instructor side-panel,
+which supplies its own `fixed` container. `PricingModal` renders dialog
+*content* and expects the wrapper. With the panel variant it was drawn into no
+visible frame.
+
+**Why every test passed anyway.** The two tests added last session mounted
+`ModalLayer` in a harness and asserted `findByText(/plans & pricing/i)`. That
+text exists in the component's own markup whether or not it is inside a Modal —
+so the assertions were satisfied by content that rendered invisibly. The
+registry test also asserted `getModalDef('pricing')` resolved, which was true.
+Nothing asserted the thing that was broken: that a **dialog** appeared.
+
+**How it was found.** Not by a test. By clicking the banner link in the live
+browser and watching nothing happen — then probing: the store accepted
+`openModalId('pricing')`, the lazy chunk loaded (HTTP 200), and mounting
+`PricingModal` directly into a React root rendered **5,552 characters** of real
+content with no errors. So the component was healthy and the layer was the
+problem, which pointed straight at the only thing the def did differently from
+`fmeca`: the variant.
+
+**The fix and the guard.** Removed `variant: 'panel'`; the modal now opens inside
+a real dialog (verified live, screenshot captured). Two tests added:
+`findByRole('dialog')` and a direct `getModalDef('pricing').variant !== 'panel'`.
+Both fail when the variant is restored (`expected true to be false` /
+`Unable to find role="dialog"`).
+
+**A side effect worth noting as an improvement.** Once the modal renders inside
+`<Modal>`, its title also appears as an `sr-only` span, so `findByText` matched
+two elements. That is the accessible-title path working — the modal is now
+correctly labelled for a screen reader, which it never was as a bare panel.
+
+**The lesson, stated for the next session.** A unit test that mounts a component
+in a harness proves the component. It does not prove the *wiring*. Where a
+feature's correctness depends on which path renders it (`Modal` wrapper vs bare
+node, docked panel vs overlay), the test must assert the user-visible artifact —
+a dialog role, a visible frame — not merely that the text exists somewhere in
+the tree. This is the fourth time this session that a surface looked complete
+and was not; it is the first time the gap was inside the test rather than inside
+the product.
+
+**Also this round.** Three arXiv citations added where a buyer or researcher
+would look: the ESA-ADB paper (arXiv:2406.17826) in `ccsds-integration.md`
+beside the dataset it belongs to, and all three — ESA-ADB, the OPS-SAT
+benchmark (arXiv:2407.04730) and a 2026 follow-on ensemble pipeline
+(arXiv:2605.06681) — in boundary 7 of `what-orbitdeck-is-not.md`, replacing
+bare repo names with citations a reader can follow. All three verified HTTP 200,
+and rendered live with `target="_blank" rel="noreferrer noopener"`. The 2026
+paper is the strongest evidence for the detection/response split: it is a better
+detector on the same benchmark, and it still does not score an operator.
