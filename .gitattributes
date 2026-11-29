@@ -1,0 +1,43 @@
+# Line endings — normalise once, stop the perpetual "modified with zero diff" noise.
+#
+# THE PROBLEM THIS FIXES. `core.autocrlf=true` is set on this machine, so
+# git converts LF to CRLF on checkout and back on commit. For files whose
+# content is already normalised, that round-trip leaves them showing as
+# modified with a ZERO-LINE diff — `git status` reports work that does not
+# exist. Observed on src/models/twin/parity_golden_ts.txt and
+# src/web/src/components/adoption/adoptionContent.ts across many commits, which
+# wastes a reviewer's attention every time it appears and trains people to
+# ignore `git status`.
+#
+# `text=auto` lets git decide per file at commit time and, crucially, marks a
+# normalised file as unchanged so the phantom disappears. It does NOT rewrite
+# history or touch the working copy.
+* text=auto
+
+# Binary assets must never be text-normalised — a CRLF pass through a .glb or
+# an image corrupts it.
+*.glb   binary
+*.gltf  binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.ico   binary
+*.woff  binary
+*.woff2 binary
+*.zip   binary
+
+# Windows scripts keep CRLF so cmd.exe regressions and .bat files behave.
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# Markdown and TS/TSX/JSON/YAML are already LF in this repo; pin them so a
+# future autocrlf change cannot flip them.
+*.md    text eol=lf
+*.ts    text eol=lf
+*.tsx   text eol=lf
+*.json  text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.css   text eol=lf
