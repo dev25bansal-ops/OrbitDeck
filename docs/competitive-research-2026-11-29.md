@@ -1460,3 +1460,51 @@ which is weaker than the literature being empty. Any claim built on it must say
 **No product change follows from this round.** It sharpens the positioning
 sentence and the falsifier, and it warns against citing "a growing field" when
 the field has no public literature at all.
+
+---
+
+## Round 29, addendum — reading the closest prior art, and it is closer than expected
+
+**Owens & Crocker, "SimSup's Loop: A control theory approach to spacecraft
+operator training", IEEE Aerospace Conference 2015.** Read via OpenAlex.
+
+**What it says.** Immersive simulation is essential for astronauts and ground
+operators, but *"the design of training scenarios receives comparatively little
+attention"*. Their proposal: model the trainee as the top-level controller, with
+equipment and software as subordinate loops regulating spacecraft state
+variables. Scenarios are derived from a **STAMP hazard analysis** of both
+levels, deliberately exposing operators to faulty or ineffective control moves at
+specific points in a loop. Applied to **LADEE**, it mapped anomalies that
+actually occurred on the mission to specific control-loop failures.
+
+**Why this matters to OrbitDeck, precisely.**
+
+It is the same problem OrbitDeck solves, and it is a decade older. Their stated
+gap — "scenario design receives comparatively little attention" — is exactly
+what `fmeca-to-scenario.md` and the scenario DSL address. A buyer or researcher
+in space operations may well know this paper, and any positioning that implies
+OrbitDeck invented scenario-driven operator training would be wrong.
+
+**But it is a METHOD, not a PRODUCT.** The paper proposes how to *derive*
+training scenarios from hazard analysis. OrbitDeck ships the machinery to *run*
+them: a browser console, a physics twin, injected faults, scored checklists, an
+after-action record and a signed certificate. The relationship is closer to
+"paper describes the pedagogy, product implements the classroom" than to a
+competitor.
+
+**The honest positioning sentence this supports:**
+
+> Scenario-driven operator training is a studied technique — Owens & Crocker
+> (IEEE Aerospace 2015) derive training scenarios from STAMP hazard analysis and
+> apply them to LADEE. OrbitDeck does not invent that idea; it makes the derived
+> scenarios *runnable* by a team without a dedicated simulator, with a scored
+> record a reviewer can verify.
+
+That is a weaker claim than "nobody does this", and a far more defensible one.
+It survives a buyer who knows the literature, which the earlier framing would
+not have.
+
+**What to check next.** Whether STAMP-derived scenario generation is something
+OrbitDeck could *adopt* rather than merely cite — the FMECA intake maps failure
+modes onto faults, which is a shallower analysis than STAMP. That is a product
+question for a future session, not a claim to make now.
