@@ -34,6 +34,7 @@ import {
   useTwinScenario,
   useTwinSlice,
   useTwinState,
+  useTwinTicker,
 } from '../../state/twinStoreHooks';
 import { MasterAlarmPanel } from './MasterAlarmPanel';
 import { StackedStripPanel, type StripChannel } from './StackedStripPanel';
@@ -548,6 +549,19 @@ export interface ConsoleLayoutProps {
 }
 
 export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, className = '' }) => {
+  // DOCKED MODE HAS NO OTHER TICKER OWNER.
+  //
+  // The transport ticker is ref-counted and started by whichever component calls
+  // useTwinTicker(). Until this line, the ONLY caller was WindowManagerShell —
+  // which MccWorkspace mounts exclusively in WINDOWS mode. In the default DOCKED
+  // mode nothing started the ticker, so the twin never ticked, history stayed
+  // empty, and every engineering strip rendered "not telemetered" while the
+  // mission clock (driven by its own path) ran and the header claimed
+  // "CONSOLE LIVE — DATA 1 HZ". Measured 2026-11-30: tickCounter stayed at 0
+  // across a 3 s sample, 0 of 4 strips carried a reading, and injecting a fault
+  // changed nothing. The ref-counting makes this safe to add alongside the
+  // windowed owner: exactly one interval runs whichever modes are mounted.
+  useTwinTicker();
   const pos = getConsolePosition(position);
   const history = useTwinHistory();
 

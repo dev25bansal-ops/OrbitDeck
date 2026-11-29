@@ -159,6 +159,12 @@ vi.mock('../../state/twinStoreHooks', () => ({
   useTwinSlice: (getSlice: (snap: TwinSnapshot) => unknown): unknown => getSlice(h.snap),
   useTwinState: (): TwinState => h.snap.state,
   useTwinAlarms: (): typeof h.snap.alarms => h.snap.alarms,
+  // ConsoleLayout now starts the ref-counted transport ticker (docked mode had
+  // no other owner, so the twin never ticked and every strip read "not
+  // telemetered"). These tests drive the component from a fixed snapshot `h`,
+  // so the hook must be a no-op here — the real one would start a transport
+  // this harness does not provide.
+  useTwinTicker: (): void => undefined,
   useTwinScenario: (): {
     scenarioList: Scenario[];
     activeScenario: Scenario;
