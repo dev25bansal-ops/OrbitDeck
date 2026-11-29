@@ -40,16 +40,20 @@ capability gap, not a category gap, and it is the one this platform occupies.
 - A **runtime spacecraft profile** — your channels, limits and fault set,
   declared in YAML under `public/profiles/` — so a team configures its own bus
   without forking the build.
-- Scored after-action review and a **certificate chain the operator's own seat
-  can re-verify** (`GET /api/aar/:id/verify`). Be exact about the boundary: the
-  verify route is owner-scoped — it returns 404 for any record the caller does
-  not own (`src/server/src/server.ts:3029-3031`), so a *third party* (a review
-  board, an external auditor) cannot check a certificate unless they hold the
-  issuing operator's credentials. What ships is tamper-detection for the
-  operator and the account: the hash is computed over the canonical record and
-  fails closed, so an altered certificate does not verify. A cross-party audit
-  path — a public or account-scoped verify with the record's owner consenting —
-  is not built.
+- Scored after-action review and a **certificate a review board can check
+  without the operator's credentials**. The owner exports a signed bundle
+  (`POST /api/aar/:id/export-signed`), which carries the canonical record hash
+  and an RSA signature over it; anyone holding that bundle verifies it against
+  the deployment's public key at the public endpoint
+  (`GET /api/aar/verify-signed`) with no mission token. A tampered hash fails
+  verification. Two honest boundaries remain: the signature proves **integrity
+  and issuance, not that the underlying claims are true** — a review board
+  confirms the record was not altered after issue, not that the operator
+  performed well; and it works only on a deployment configured with an RSA key
+  pair — one running on the shared-secret fallback refuses to issue a signature
+  it cannot make publicly verifiable, returning `501 NO_RS256_KEYS` rather than
+  a bundle nobody could check. The owner-scoped `GET /api/aar/:id/verify` still
+  exists for the operator checking their own record.
 - **Real live data, already working** (Tools → Real ingest feeds): ESA OPS-SAT
   ground-truth frames, NASA JPL Telemanom (81 channels, 104 anomaly sequences),
   NOAA SWPC space weather, and live CelesTrak NORAD element sets. Not your

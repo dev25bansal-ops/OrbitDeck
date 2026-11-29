@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 // ("type": "module") and silently degraded to the stub JWK.
 // W45: randomUUID mints per-request correlation ids (see the request-ID
 // middleware below).
-import { createHash, createHmac, createSign, createPublicKey, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, createSign, createPublicKey, randomUUID, timingSafeEqual, sign as cryptoSign, verify as cryptoVerify, constants as cryptoConstants } from 'node:crypto';
 // W46: event-loop lag histogram for /metrics (started at boot, see below).
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 // W45: structured logging. pino replaces the console.* call sites; the level
@@ -2860,6 +2860,113 @@ app.get('/api/aar', (req, res) => {
       log.error({ err }, '[AAR] Failed to read store');
       res.status(500).json({ error: 'Failed to read AAR store' });
     });
+});
+
+// ─── AAR certificate: signed, third-party-verifiable export ────────────────
+//
+// WHY THIS EXISTS. `GET /api/aar/:id/verify` is owner-scoped: it 404s any
+// record the caller does not own (see the S2 gate above), so a review board or
+// external auditor — a different operator — could not check a certificate. The
+// one-pager sold that chain as "a review board can verify", which was false.
+//
+// The fix uses key material that already exists: auth.ts loads an RS256 pair
+// (keys/jwt_private.pem / jwt_public.pem) or falls back to HS256. An RS256
+// signature is checkable with only the PUBLIC key, which is the standard
+// verifiable-credential shape (W3C VC): the issuer signs, anyone holding the
+// public key verifies, no bearer token required.
+//
+// FAIL-CLOSED: if the deployment is on HS256 (no key pair), we REFUSE to issue
+// a signature. An HS256 signature is not publicly verifiable — emitting one
+// would recreate the exact overstatement this endpoint exists to fix.
+//
+// EXPORT (`POST /api/aar/:id/export-signed`, owner only) returns a bundle:
+//   { record: <canonical record>, recordHash: <sha256 hex>, signature: <base64> }
+// signed over `recordHash` with SHA256, so the signature covers the canonical
+// form, not a re-serialisation that might differ.
+//
+// VERIFY (`GET /api/aar/verify-signed?recordHash=…&signature=…`) is PUBLIC and
+// answers only "does this signature cover this hash under our public key". It
+// deliberately does NOT look up the record: a verifier holding a bundle can
+// check it offline-equivalently without the server disclosing any owner's data.
+// Associating a hash with a stored record still requires that owner's token
+// through the existing route — verification and disclosure are separate.
+
+/** True when this deployment can issue publicly-verifiable signatures. */
+function canSignPublicly(): boolean {
+  return JWT_ALGO === 'RS256' && !!JWT_PRIVATE_KEY && !!JWT_PUBLIC_KEY;
+}
+
+app.post('/api/aar/:id/export-signed', (req, res) => {
+  const claims = verifyAuthHeader(qStr(req.headers.authorization));
+  if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
+  if (!canSignPublicly()) {
+    return res.status(501).json({
+      error: 'Signed export unavailable: this deployment has no RS256 key pair, so it cannot issue a publicly verifiable signature.',
+      code: 'NO_RS256_KEYS',
+    });
+  }
+  getAar(req.params.id)
+    .then((entry) => {
+      if (!entry || entry.record.ownerOperatorId !== claims.operatorId) {
+        return res.status(404).json({ error: `AAR record ${req.params.id} not found` });
+      }
+      const recordHash = computeCertificateHash(entry.record, qStr(req.query.certNumber));
+      const signature = cryptoSign('sha256', Buffer.from(recordHash, 'utf8'), {
+        key: JWT_PRIVATE_KEY!,
+        padding: cryptoConstants.RSA_PKCS1_PADDING,
+      }).toString('base64');
+      res.json({
+        id: entry.record.id,
+        storedAt: entry.storedAt,
+        record: entry.record,
+        recordHash,
+        signature,
+        algorithm: 'RS256',
+        signedOver: 'recordHash',
+      });
+    })
+    .catch((err: unknown) => {
+      log.error({ err }, '[AAR] Failed to read store for signed export');
+      res.status(500).json({ error: 'Failed to read AAR store' });
+    });
+});
+
+// PUBLIC. No auth: the whole point is that a verifier who is not the owner and
+// holds no mission token can check a signature the owner handed them.
+app.get('/api/aar/verify-signed', (req, res) => {
+  const recordHash = qStr(req.query.recordHash);
+  const signature = qStr(req.query.signature);
+  if (!recordHash || !signature) {
+    return res.status(400).json({ error: 'Both recordHash and signature are required' });
+  }
+  if (!canSignPublicly()) {
+    return res.status(501).json({
+      error: 'Signed verification unavailable: this deployment has no RS256 public key.',
+      code: 'NO_RS256_KEYS',
+    });
+  }
+  let valid = false;
+  try {
+    valid = cryptoVerify(
+      'sha256',
+      Buffer.from(recordHash, 'utf8'),
+      { key: JWT_PUBLIC_KEY!, padding: cryptoConstants.RSA_PKCS1_PADDING },
+      Buffer.from(signature, 'base64'),
+    );
+  } catch {
+    // A malformed signature is a VERIFICATION FAILURE, not a server error —
+    // a verifier must not be able to distinguish "bad signature" from "bad
+    // encoding" by status code, or the endpoint leaks a tamper oracle.
+    valid = false;
+  }
+  res.json({
+    valid,
+    algorithm: 'RS256',
+    signedOver: 'recordHash',
+    note: valid
+      ? 'This signature was issued by an OrbitDeck deployment over the given record hash. It proves integrity and issuance, not that the underlying claims are true.'
+      : 'Signature does not verify against this deployment\'s public key.',
+  });
 });
 
 app.get('/api/aar/:id', (req, res) => {

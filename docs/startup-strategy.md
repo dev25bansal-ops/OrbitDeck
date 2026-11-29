@@ -59,18 +59,21 @@ rehearse with their team, and (e) produce a certificate whose hash the
 **issuing operator's own seat** can re-verify. That is a sellable pilot
 **today**, with the caveats in §4 stated up front.
 
-> **The certificate boundary, stated plainly (corrected 2026-11-29).** An
-> earlier version of the row above called the certificate chain a
-> "procurement-checkable artefact". It is not, yet. `GET /api/aar/:id/verify`
-> is owner-scoped: it returns 404 for any record the caller does not own
-> (`src/server/src/server.ts:3029-3031`), so a review board or external auditor
-> — a different operator — cannot verify a certificate. What the chain DOES give
-> is tamper-detection for the operator and the account: the hash is computed
-> over the canonical record and fails closed, so an altered certificate does not
-> verify. A cross-party audit path (public or account-scoped verify with owner
-> consent) is not built. If a pilot buyer's evaluation requires a third party to
-> check the evidence, that is a **product gap to close before the pilot**, not a
-> framing problem.
+> **The certificate boundary (corrected 2026-11-29, then closed the same day).**
+> An earlier version called the certificate chain a "procurement-checkable
+> artefact". It is now, with a precise meaning. `GET /api/aar/:id/verify` is
+> owner-scoped (404 for any record the caller does not own,
+> `src/server/src/server.ts:3029-3031`), so that route alone could not serve a
+> review board. The cross-party path was built: the owner exports a bundle
+> (`POST /api/aar/:id/export-signed`) carrying the canonical record hash and an
+> **RS256 signature** over it, and a public endpoint
+> (`GET /api/aar/verify-signed`) verifies the pair **with no mission token**. A
+> tampered hash fails. Two limits stand and must be stated to a buyer: the
+> signature proves **integrity and issuance, not the truth of the claims** (a
+> review board checks the record was not altered, not that the operator did
+> well), and it requires an RSA key pair — an HS256 deployment returns
+> `501 NO_RS256_KEYS` rather than issue an unverifiable signature. Tests:
+> `src/server/tests/aarSignedExport.test.ts`.
 
 ## 3. The buyer and the wedge
 
