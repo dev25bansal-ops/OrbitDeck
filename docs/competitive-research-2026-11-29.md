@@ -1741,3 +1741,49 @@ disclose it.
 machine's worker/timing setup) or general. The next step is to check the twin
 worker transport and whether a build (not dev-server) produces frames, before
 treating it as shipped-broken. Recording the measurement, not a conclusion.
+
+---
+
+## Round 33 — the console bug has (at least) two causes. One is fixed, it is still broken.
+
+**Cause 1, found and fixed.** The transport ticker is ref-counted and started by
+whoever calls `useTwinTicker()`. The ONLY caller was `WindowManagerShell`, which
+`MccWorkspace` mounts exclusively in WINDOWS mode. In the default DOCKED mode
+`ConsoleLayout` renders directly, subscribes with `useTwinHistory()`, and never
+starts the ticker — so it watched a store nothing drove. Fixed in
+`018fb305`: `ConsoleLayout` now calls `useTwinTicker()`.
+
+**But the console still shows nothing.** After the fix, with the hook verified
+live in the exact module instance the page loaded, pressing BEGIN COUNTDOWN and
+waiting 14 seconds leaves all four strips reading "not telemetered".
+
+**What is established about cause 2.**
+
+- The physics worker IS constructed — `physics.worker.ts?worker_file&type=module`
+  appears in the page's resource list.
+- No snapshot reaches the store: `tickCounter` stays 0 and `history` stays empty.
+- The 8-second boot watchdog (`WORKER_BOOT_GRACE_MS`) does NOT fail over to the
+  main-thread fallback, and no degradation banner appears. Either the watchdog
+  never armed (i.e. `startTicker` still not called) or it fired without switching
+  transports.
+
+The next session should start at `twinTransport.ts`: whether the worker receives
+the `{type:'start'}` post from `startTicker()`, and what happens to its
+`message` handler on the way back.
+
+**Two process notes worth keeping.**
+
+1. My fiber-walking probe reported "9 hooks, no effect" against a module that
+   demonstrably contained the hook call. The probe was wrong, not the code —
+   React's `alternate`/`current` fiber pairs make ad-hoc fiber walking
+   unreliable. Measuring the rendered output is the only trustworthy check here,
+   and I should have gone to it sooner.
+2. `location.reload(true)` is deprecated and ignores its argument — it does NOT
+   force a cache-bypassing reload. Use a cache-busted URL instead. Two earlier
+   "hard reload" attempts in this session did nothing.
+
+**Status: the product's core demo is still broken.** A buyer pressing BEGIN
+COUNTDOWN sees an empty strip bank and an annunciator claiming all systems
+nominal. That remains the single highest-priority defect in the project, and it
+is now narrowed to the worker→store frame path rather than "somewhere in the
+console".
