@@ -42,6 +42,12 @@ capability gap, not a category gap, and it is the one this platform occupies.
   without forking the build.
 - Scored after-action review and a **certificate chain a review board can
   verify** (`GET /api/aar/:id/verify`).
+- **Real live data, already working** (Tools → Real ingest feeds): ESA OPS-SAT
+  ground-truth frames, NASA JPL Telemanom (81 channels, 104 anomaly sequences),
+  NOAA SWPC space weather, and live CelesTrak NORAD element sets. Not your
+  spacecraft's downlink — that is the gap below — but real agency data, not
+  simulator output, so you can see how the console behaves on telemetry nobody
+  wrote for a demo.
 - Named-seat accounts, entitlements and billing on the server side.
 - A two-service Docker Compose deployment, so nothing has to leave your network.
 
@@ -50,8 +56,10 @@ capability gap, not a category gap, and it is the one this platform occupies.
 - **Not a mission control system.** It never connects to your spacecraft and
   commands nothing.
 - **Not a flatsat substitute.** It rehearses decisions, not hardware.
-- **No telemetry ingest yet.** CCSDS support is a synthetic frame generator and
-  inspector, not a parser of your downlink.
+- **No ingest of *your* downlink yet.** CCSDS support is a synthetic frame
+  generator and inspector, not a parser of your spacecraft's telemetry. Real
+  agency data is a separate, shipped feature (see the list above) — the gap is
+  specifically your own captured telemetry, not real data as such.
 - **In-memory journals.** A restart clears them, and the certificate chain
   proves integrity rather than durability.
 - **Seven faults, not your FMECA.** Coverage is real but partial. The honest

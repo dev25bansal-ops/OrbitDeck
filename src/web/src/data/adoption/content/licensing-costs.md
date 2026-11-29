@@ -38,7 +38,7 @@ OrbitDeck's repository is MIT-licensed (`LICENSE:1-3`), so nothing stops you clo
 
 ## Honest limits
 
-**Plan-level room and trainee ceilings are not enforced in the running product.** `checkRoomLimit` and `checkTraineeLimit` exist in `src/server/src/commercial/entitlements.ts:439` and `:486`, but their only callers are unit tests. Room creation enforces the platform cap `MAX_ROOMS_PER_OPERATOR = 8` (`src/server/src/server.ts:1073`) and admission enforces `MAX_TRAINEES = 16` (`src/server/src/roomAdmission.ts:51`). A University account therefore gets the same eight live rooms per operator and sixteen trainees per room as a trial seat. What *is* enforced: the named-seat count at provisioning (`PLAN_LIMIT_SEATS`, HTTP 403, `src/server/src/commercial/accounts.ts:693-699`) and two feature gates, `GET /api/commercial/usage` requiring `apiAccess` and `GET /api/commercial/audit` requiring `auditExport` (`src/server/src/routes/commercial.ts:416-421`, `:453-458`).
+**Plan-level room and trainee ceilings are not enforced in the running product.** `checkRoomLimit` and `checkTraineeLimit` exist in `src/server/src/commercial/entitlements.ts:439` and `:486`, but their only callers are unit tests. Room creation enforces the platform cap `MAX_ROOMS_PER_OPERATOR = 8` (`src/server/src/server.ts:601`, used at `:2588`) and admission enforces `MAX_TRAINEES = 16` (`src/server/src/roomAdmission.ts:51`). A University account therefore gets the same eight live rooms per operator and sixteen trainees per room as a trial seat. What *is* enforced: the named-seat count at provisioning (`PLAN_LIMIT_SEATS`, HTTP 403, `src/server/src/commercial/accounts.ts:693-699`) and two feature gates, `GET /api/commercial/usage` requiring `apiAccess` and `GET /api/commercial/audit` requiring `auditExport` (`src/server/src/routes/commercial.ts:416-421`, `:453-458`).
 
 **The organisation-wide after-action view does not exist yet.** `orgAarVisibilityDays` is defined and rendered but enforced nowhere, and there is no pooled view to enforce it on: `GET /api/aar` returns only records where `record.ownerOperatorId === claims.operatorId` (`src/server/src/server.ts:3247`). Treat "shared room history" as catalogue intent, not shipped behaviour.
 
@@ -49,6 +49,7 @@ OrbitDeck's repository is MIT-licensed (`LICENSE:1-3`), so nothing stops you clo
 **Enterprise's label does not match its integers.** The catalogue comment and `docs/pricing.md` call the band "₹1–2 cr", but the integer fields the pricing surface actually renders are 1,000,000 to 2,000,000 rupees — ₹10 lakh to ₹20 lakh. Quote the integers.
 
 **There is no route to add a second seat.** `provisionSeat` is called exactly once in the server, from `POST /api/commercial/account`, which creates the first seat (`src/server/src/routes/commercial.ts:339`). No endpoint provisions seats 2 through 25, so a University roster cannot be filled through the shipped API today.
+
 
 **The training SKU is not purchasable.** `TRAINING_SKU` is ₹5,39,500 / $6,500 per delivery day with `available: false` (`src/shared/commercial.ts:521-539`); it is a services line, not a plan.
 

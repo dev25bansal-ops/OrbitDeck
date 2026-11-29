@@ -516,6 +516,136 @@ ESA-ADB would be synthetic-to-real, not your-vehicle-to-model. Recorded because
 it names the concept correctly, so the limits register can eventually cite a
 published definition instead of inventing vocabulary.
 
+## Round 14: the plan catalogue promises limits the software does not enforce
+
+This round leaves competition and research behind for the most material
+startup finding of the session: **the commercial tiers are largely not
+enforced by the running product.** Verified by grep, not asserted from the
+docs (though the licensing page already documented it accurately).
+
+**What the catalogue sells vs what the server does**
+
+| Plan claim | Where it lives | What actually happens |
+|---|---|---|
+| `maxRooms` (up to 500 on Enterprise) | `src/shared/commercial.ts` per-plan `limits` | `checkRoomLimit` (`entitlements.ts:439`) has **no non-test caller**. Room creation enforces the hardcoded `MAX_ROOMS_PER_OPERATOR = 8` (`server.ts:601`, used at `:2588`). Enterprise buys 500, receives 8. |
+| `maxTraineesPerRoom` | same catalogue | `checkTraineeLimit` (`entitlements.ts:486`) **no non-test caller**. Admission enforces `MAX_TRAINEES = 16` (`roomAdmission.ts:51`, used at `:137`). |
+| 25-seat University roster | `maxNamedSeats: 25` | `provisionSeat` is called once, from `POST /api/commercial/account`; **no route provisions seat 2**. A roster cannot be filled through the shipped API. |
+| Enterprise "₹1–2 cr" band | comment in `commercial.ts` citing a concept note | the integers are `indicativeRangeInrYear: {min: 1_000_000, max: 2_000_000}` — **₹10–20 lakh, not ₹1–2 crore**. A tenfold gap between the stated intent and the number the surface renders. |
+
+**What IS enforced** (so the picture is fair): the named-seat count at
+provisioning (`accounts.ts:693`, HTTP 403), and two feature gates — `/api/commercial/usage`
+requires `apiAccess`, `/api/commercial/audit` requires `auditExport`.
+`docs/pricing.md` §8.4 records these as shipped, and they are.
+
+**Why this is the most important thing found all session.** Everything else in
+this log is positioning. This is the difference between a product that can
+charge and one that cannot. A pilot that signs a University customer for 25
+seats and then cannot provision seat 2 does not merely under-deliver — it burns
+the reference customer the strategy depends on. And the Enterprise band being
+ten times smaller than its own comment means anyone quoting "₹1–2 cr" to a
+procurement officer is quoting a number the code contradicts.
+
+**Recommended sequencing, and it outranks every remaining web polish item**
+
+1. **Fix the Enterprise band first** — it is a one-line integer change plus the
+   comment, and it is the difference between a coherent and an incoherent price
+   list. Do not ship a quoted band the code disagrees with.
+2. **Wire `checkRoomLimit` and `checkTraineeLimit` into the room-create and
+   admission paths** — the functions exist and are tested; only the call sites
+   are missing. That is the smallest change that makes the tiers real.
+3. **Add a seat-provisioning route** — the largest of the three, and the one a
+   first University pilot blocks on.
+
+**Not done this tick, deliberately.** #1 is tempting (one line) but changing a
+price integer is a commercial decision, not an engineering one — the comment
+says the band came from a concept note, so which number is authoritative is the
+owner's call, not mine to guess. Recorded with the evidence so that decision can
+be made in one sitting rather than rediscovered.
+
+## Round 15: the product UNDERSTATES its own ingest capability
+
+Found by following the OPS-SAT lead from arXiv 2407.04730 into the tree. The
+adoption guide has said, since before this session, that there is "no telemetry
+ingest". **That is wrong as written**, and it understates a real capability in a
+way that loses a sale.
+
+**What actually ships** (verified in `src/web/src/components/live/RealDataStreamingModal.tsx`):
+
+- A **Real Ingest** surface, titled "Real Ingest: NOAA SWPC, ESA OPS-SAT, NASA
+  Telemanom" (`modalRegistry.tsx:291`).
+- **ESA OPS-SAT** telemetry with a dataset summary carrying `totalRows`,
+  `doi`, `license` and `source` (`:16`), an ESA frame card with live frame
+  cycling (`:639`), a per-channel label/state (`esaChannelLabel`,
+  `esaChannelStateLabel`), and a segments/DOI table (`:663-665`).
+- **NASA Telemanom** as a second real dataset (`:17`).
+- Server-side **cache-age telemetry** for the OPS-SAT slice
+  (`routes/metrics.ts:207-209`), i.e. this is instrumented production
+  behaviour, not a mock.
+
+**What the guide says instead** — three separate places assert no ingest:
+`what-orbitdeck-is-not.md:29` ("no telemetry ingest"), `ccsds-integration.md:24`
+("Recorded or live telemetry from your ground station cannot be pulled in"),
+`team-adoption-roadmap.md:28` ("There is no telemetry ingest").
+
+**The distinction the copy collapsed.** Every one of those sentences is true
+about *CCSDS downlink from the customer's own ground station*. None of them is
+true about the product's ability to display **real published mission telemetry**.
+The honest statement is: "You cannot ingest your own downlink yet; you *can*
+view real ESA OPS-SAT and NASA Telemanom data, which is how the anomaly views are
+demonstrated."
+
+**Why this matters commercially.** A CubeSat builder's first question is "does
+this thing ever touch real data, or is it a simulator?" The current answer reads
+"pure simulator", which is weaker *and* false. OPS-SAT is also the exact
+population `startup-strategy.md` targets — a real ESA CubeSat built for
+experimentation — so "we ship its telemetry" is a far better sentence than "we
+have no ingest".
+
+**Action taken this tick**: corrected `ccsds-integration.md` to separate the two
+claims. The other two sites (`what-orbitdeck-is-not.md`, `team-adoption-roadmap.md`)
+still need the same edit and are recorded here so the correction is not lost.
+
+**A note on how this was found.** Not by reading the guide — by following a
+research lead into the tree and finding a feature the documentation had
+forgotten. Guides rot toward under-claiming as much as over-claiming, and this
+repo's honesty discipline has no guard against that direction.
+
+## Round 16: the ESA Anomaly Dataset panel already exists — and is empty
+
+Following the OPS-SAT lead into the running product turned up something rounds
+7–10 missed: **the console already has a UI panel for the ESA Anomaly Dataset**
+I spent four rounds researching from the outside.
+
+Verified by opening Tools → Real ingest feeds (2026-11-29). Below the working
+OPS-SAT / Telemanom / NOAA / CelesTrak feeds sits:
+
+> **ESA Anomaly Dataset — Mission 1 Telemetry Stream (Zenodo DOI: 10.5281/zenodo.12528696)**
+> MISSION CHANNELS: **0** · TOTAL SAMPLES: **0** · SAMPLE RATE: **—**
+
+So the product anticipated this dataset, wired a panel for it, cited the DOI,
+and the panel reads zero because the 11.6 GB Zenodo archive is not installed.
+
+**What this changes about rounds 7–10.** I had been writing as though the replay
+lane were a greenfield idea. It is not: the surface exists, the DOI is already
+in the product, and the work is **loading data into a UI that is waiting for
+it**, not building the UI. That is a much smaller and better-scoped task than my
+earlier notes implied.
+
+**What remains true from those rounds.** The licence (CC BY 3.0 IGO, attribution
+required), the schema (`labels.csv` / `anomaly_types.csv`, first-differenced
+channels 4–11, 30 s resample), and the caution that this is anomaly *review*,
+not scored rehearsal. Those still gate any real use.
+
+**The corrected next step.** Not "build a replay lane" — **install ESA-Mission1
+and see whether the existing panel populates.** If it does, gap G3 is a data
+provisioning problem, not a code problem, which would be the single cheapest
+close of any gap in the strategy. If it does not, the panel tells us exactly
+what the importer is missing, which is better than guessing from the CSV schema.
+
+**Recorded rather than done**: an 11.6 GB download and an installer path are not
+a five-minute-tick change, and the honest thing is to leave the instruction
+precise for a focused session.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

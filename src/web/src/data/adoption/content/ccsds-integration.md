@@ -21,7 +21,30 @@ That is a teaching and inspection tool. It demonstrates the structure of a Space
 
 - **No parser.** There is no path that reads a real downlink file and decodes it into telemetry.
 - **No transfer frames.** CCSDS Transfer Frames, Reed-Solomon coding and the rest of the link layer are outside the inspector.
-- **No telemetry ingest.** Recorded or live telemetry from your ground station cannot be pulled in through this inspector.
+- **No telemetry ingest from YOUR ground station.** Recorded or live telemetry from your own spacecraft cannot be pulled in through this inspector.
+
+## What this is not the same as: real telemetry already ships
+
+The sentence above is narrow on purpose, and a broader claim that used to sit
+here was wrong. OrbitDeck **does** display real published mission telemetry,
+just not yours. Verified live in the running console (2026-11-29), the
+**Real-Time Telemetry Feeds** surface shows:
+
+- **ESA OPS-SAT** ground truth — a live frame stream (it read "Frames received:
+  43", channel CADC0872 while checked), with a dataset summary carrying row
+  count, DOI and licence.
+- **NASA JPL Telemanom** — 81 channels, 104 anomaly sequences.
+- **NOAA SWPC** — live Kp index, X-ray class (GOES-18), solar wind and F10.7.
+- **CelesTrak** — live NORAD two-line elements, SGP4-ready.
+
+It is reachable from **Tools → Real ingest feeds**. That is how the anomaly
+views are demonstrated on real data rather than simulator output.
+
+So the honest split is: **you cannot ingest your own downlink yet; you can
+already look at real ESA, NASA, NOAA and CelesTrak data.** The first is the gap.
+The second is a shipped feature that a guide claiming "no telemetry ingest" was
+hiding — and hiding a working live-data surface is a worse error than
+over-claiming, because it loses a sale that the product could already win.
 - **No telecommand encoding.** The inspector does not build uplink packets.
 - **No support for your mission's specific APID layout.** The frames are synthetic.
 
