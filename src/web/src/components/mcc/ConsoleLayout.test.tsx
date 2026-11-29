@@ -741,6 +741,26 @@ describe('ConsoleLayout · mission clock tiles', () => {
     expect(aside?.textContent ?? '').toContain('T+000:12:34');
     expect(aside?.textContent ?? '').toContain('001:12:24');
   });
+
+  /**
+   * A stopped console must tell the operator how to start it. Verified on
+   * 2026-11-29: selecting a scenario leaves PHASE at PRELAUNCH and only BEGIN
+   * COUNTDOWN starts the clock — so this is the one instruction that turns
+   * "STANDBY / NO DOWNLINK" from "broken" into "waiting for you".
+   *
+   * Non-vacuity: the second assertion fails if the guidance is rendered
+   * unconditionally, which would be wrong (a running console needs no hint).
+   */
+  it('tells the operator how to start when stopped, and not when running', () => {
+    h.clock = { ...IN_FLIGHT }; // running: false
+    const { unmount } = render(<ConsoleLayout position="GNC" />);
+    expect(screen.getByText(/BEGIN COUNTDOWN/i)).toBeTruthy();
+    unmount();
+
+    h.clock = { ...COUNTDOWN }; // running: true
+    render(<ConsoleLayout position="GNC" />);
+    expect(screen.queryByText(/BEGIN COUNTDOWN/i)).toBeNull();
+  });
 });
 
 describe('ConsoleLayout · map tile', () => {

@@ -478,14 +478,30 @@ const IdentityColumn: React.FC<{ callsign: string; title: string; blurb: string 
           </dd>
         </dl>
       </div>
-      <div className="mcc-panel p-3 flex items-center gap-2">
-        <span
-          className={`w-2.5 h-2.5 rounded-full shrink-0 ${clock.running ? 'bg-mcc-nominal' : 'bg-mcc-dim'}`}
-          aria-hidden
-        />
-        <span className="mcc-label text-[9px]">
-          {clock.running ? 'CONSOLE LIVE — DATA 1 Hz' : 'CONSOLE STANDBY — NO DOWNLINK'}
-        </span>
+      <div className="mcc-panel p-3 flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <span
+            className={`w-2.5 h-2.5 rounded-full shrink-0 ${clock.running ? 'bg-mcc-nominal' : 'bg-mcc-dim'}`}
+            aria-hidden
+          />
+          <span className="mcc-label text-[9px]">
+            {clock.running ? 'CONSOLE LIVE — DATA 1 Hz' : 'CONSOLE STANDBY — NO DOWNLINK'}
+          </span>
+        </div>
+        {/* The console is honest that it is stopped, but a first-time visitor
+            reads "STANDBY — NO DOWNLINK" as "this is broken", not "waiting for
+            you". Walking the flow on 2026-11-29 established the actual gate:
+            picking a scenario leaves PHASE at PRELAUNCH, and only BEGIN
+            COUNTDOWN in the LaunchSequencer starts the clock. Saying so here
+            (rather than only in the cold-entry banner, which a visitor has
+            already left by the time they see this) is what makes the console
+            self-explanatory. */}
+        {!clock.running && (
+          <span className="text-[9.5px] leading-snug text-mcc-dim pl-[18px]">
+            Press <span className="font-bold text-mcc-info">BEGIN COUNTDOWN</span> in PSLV Launch /
+            LEOP Sequence to start the run.
+          </span>
+        )}
       </div>
     </aside>
   );

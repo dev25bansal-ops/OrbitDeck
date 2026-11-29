@@ -480,6 +480,42 @@ instead of catching you.
 **Nothing to build.** This round found the right answer already shipped, and
 recorded it so a future tick does not "fix" an honest disclaimer into a claim.
 
+## Round 13: "fidelity regret" — a measurable way to talk about model trust
+
+Source: arXiv 2611.22263, "Fidelity Regret: Measuring Simulator Misspecification
+in Verifiable Design" (2026-11-17), fetched 2026-11-29.
+
+**The concept.** Fidelity regret is "the reference simple regret incurred when a
+cheap simulator selects the design": let a cheap simulator rank candidate
+designs, evaluate its pick against a trusted reference, and measure the
+shortfall. It answers "how far can this model's conclusions deviate from
+reality?" rather than "does the model compute the right function?" Reported
+mean normalised regret was 0.369 across 72 cells with only 6 perfect cells, and
+it **varied sharply by objective** — 0.113 for one metric versus 0.801 for
+another on the same system.
+
+**Why this matters to OrbitDeck specifically.** The limits register already says
+the honest thing: "The model is not your spacecraft, so the physics diverges.
+Even a well-mapped fault runs against the modelled bus, not yours." That is
+correct but qualitative. Fidelity regret supplies the quantitative frame for the
+same statement — and the paper's most transferable finding is that regret is
+**objective-dependent**, which matches how this product behaves: a rehearsal may
+predict *which procedure to run* well (a robust, high-level objective) while
+predicting *exact timings and thresholds* poorly (a brittle, low-level one).
+
+**What a pilot could do with it, cheaply.** Once the replay lane can read real
+telemetry (round 10's ESA-ADB target), a pilot can compare a rehearsed outcome
+against the recorded one and report the gap per objective — "procedure order
+matched; wheel-current trajectory diverged by X A at T+Y" — instead of "the twin
+is approximately right". That is a stronger and more honest claim than accuracy,
+and it is the same shape as the paper's regret measure.
+
+**Not built, and not to be overclaimed.** This is a framing, not a feature. The
+product has no reference flight data to compute regret against today;
+ESA-ADB would be synthetic-to-real, not your-vehicle-to-model. Recorded because
+it names the concept correctly, so the limits register can eventually cite a
+published definition instead of inventing vocabulary.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space
