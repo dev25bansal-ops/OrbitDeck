@@ -1157,3 +1157,58 @@ renders "from …" rather than presenting a midpoint as a standard price. That i
 the repo's own rule (`commercial.ts` field docs), and it is the kind of thing a
 buyer notices — a vendor that says which numbers are estimates reads as more
 credible than one that quotes a confident figure it will not hold to.
+
+---
+
+## Round 25 — a number I could not verify, and pulled
+
+This round is mostly a self-correction, recorded because the failure is
+instructive and repeatable.
+
+**What happened.** A WebFetch summary of a Hacker News search returned, among
+other things: "larger rivals avoid contracts below $1M and hold some above
+$30M", attributed loosely to an Ask-HN thread about a hardware startup with
+government traction. It was exactly the kind of number a strategy doc wants —
+concrete, procurement-relevant, and it would have justified adding a falsifier
+about buyers whose minimum contract value exceeds OrbitDeck's entire price list.
+So I wrote it in.
+
+Then I checked it. Searching HN directly gave story id **18638344** ("Ask HN:
+Product/Market fit Strategy for Hardware Startup with Govt Traction?"). Reading
+the item returned **no comments** — the post body only, no replies, no dollar
+amounts. The Algolia item endpoint returned no comment content either. The
+figure had come from a summary that conflated several unrelated search results.
+
+**The number is removed**, not softened. Falsifier 6 in
+`docs/startup-strategy.md` now states at full strength what is actually true
+(the whole price span of the product, ~$22K top) and labels the procurement-floor
+concern as a *reasoned suspicion with no primary source*, plus the one question
+that would settle it in the first pilot call.
+
+**Why this matters more than the finding would have.** This project's whole
+positioning rests on numbers that trace to a source. `DEFAULT_AAR_BASELINE`
+already had to have a fabricated NTRS citation deleted (types/satellite.ts, W59
+ISS-14); the adoption guide has a citation gate and a drift gate; the Round 22
+entry is about guards that stopped guarding. Shipping a second-hand statistic
+into the strategy doc would have been the same class of error one level up: a
+number that looks checkable, is not, and lends borrowed authority to a claim
+that has none.
+
+**What IS verified this round, and worth keeping:**
+
+- `GET /api/commercial/plans` answers live (HTTP 200) and returns all five
+  tiers with limits, features, USD prices and the training SKU. The pricing
+  modal's data path works end to end.
+- The training SKU carries `available: false`, and the modal renders it struck
+  through with "Not currently available" and "not purchasable yet" — the
+  surfaced-not-sold rule from startup-strategy §5.3 is implemented, not just
+  documented.
+- Plan limits are enforced and validated against hard caps at load
+  (`src/server/src/commercial/entitlements.ts:107-122`), so the numbers on the
+  price list are not decorative.
+- Prices re-derived from source this round: Pro ₹18,00,000 = $21,687;
+  Enterprise ₹10,00,000 = $12,048 at ₹83/$.
+
+**What remains open.** Whether a government/defence buyer can procure a ~$22K
+product at all. That is now falsifier 6 with a one-question test, and it is the
+single cheapest thing the first pilot can answer.

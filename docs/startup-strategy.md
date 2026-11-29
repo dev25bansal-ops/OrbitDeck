@@ -224,6 +224,36 @@ Stated so the strategy can be revised on evidence, not defended:
    self-serve, no-signup demo is exactly what a free-pilot-expecting buyer
    wants, and the product already ships one — it threatens the pricing motion.
 
+6. **The buyer's procurement floor is above the whole price list.** Added
+   2026-11-29. This is a STRUCTURAL constraint, distinct from falsifier 5's
+   willingness-to-pay, and it is stated at the strength of the evidence, which
+   is **weak**:
+
+   - What IS verifiable: the highest tier OrbitDeck publishes is
+     ₹18,00,000/yr (Pro, ~$21,687 at the ₹83/$ planning rate, re-derived from
+     `commercial.ts` this round); Enterprise is quote-only from ₹10,00,000.
+     That is the entire span of what the product can be bought for.
+   - What is a REASONED SUSPICION, not a measured fact: defence and government
+     space programmes — the buyers most likely to hold a rehearsal budget line —
+     typically procure through processes where the minimum transactable
+     contract value is well above ~$22K. This round could not verify a specific
+     threshold from a primary source. An earlier draft of this falsifier cited
+     a "$1M floor" figure; that number was traced to a secondary summary and
+     could not be confirmed in the source thread (HN 18638344 has no retrievable
+     comments), so it is removed rather than softened. A number with no
+     retrievable provenance must not be quoted as fact.
+
+   Why it still belongs here: if a procurement floor above ~$22K exists for the
+   target buyer, the product **cannot be bought at list price through a
+   procurement office** — not because it is overpriced but because it is too
+   small to procure. That would be a strategy change (multi-year commitment, a
+   site licence bundling seats and training, or a route through a partner who
+   already holds a framework agreement), not a pricing tweak.
+
+   The cheap test is one question in the first pilot call: what is the minimum
+   contract value their procurement process will process? Record the answer. If
+   it is six figures, this falsifier fires.
+
 Each falsifier has a cheap test in the first pilot. Run the pilot before
 investing in G3/G5.
 
