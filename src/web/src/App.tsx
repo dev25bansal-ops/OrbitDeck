@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { TelemetryReplayBar } from './components/replay/TelemetryReplayBar';
 import { MissionHeader } from './components/layout/MissionHeader';
 import { ColdEntryBanner } from './components/layout/ColdEntryBanner';
+import { SAMPLE_AAR_RECORD } from './data/sampleAarRecord';
 import { WorkspaceGrid } from './components/layout/WorkspaceGrid';
 import { ModalLayer } from './components/layout/ModalLayer';
 import type { ModalCtx } from './components/layout/modalRegistry';
@@ -281,6 +282,11 @@ export function App() {
             }
             setViewMode('adopt');
           }}
+          // A worked example of what a session produces. The record carries
+          // isSynthetic, so every AAR and certificate surface renders it as a
+          // demo run; setting it here reuses the exact path a real debrief
+          // takes rather than a parallel demo renderer that could drift.
+          onOpenSampleAar={() => setAarRecord(SAMPLE_AAR_RECORD)}
         />
       )}
       {viewMode === 'mcc' ? (

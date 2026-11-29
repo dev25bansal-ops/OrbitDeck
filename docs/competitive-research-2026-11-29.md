@@ -892,3 +892,67 @@ running first.
 procurement. None of these repos is a company. The absence of a rehearsal
 product in open source does not prove a rehearsal market exists — it only proves
 the open-source competition is not there.
+
+---
+
+## Round 20 CORRECTION — a rehearsal product DOES exist in open source
+
+**My Round 20 conclusion above is wrong, and the way it was wrong is the reason
+to record it.** I searched "satellite telemetry anomaly", "spacecraft anomaly
+detection" and "satellite fault operations" — all detection phrasings — and then
+wrote "not one of them trains a human being to respond". That conclusion was an
+artifact of my query, not a fact about the world. Searching instead for
+"satellite operator training", "mission operations training" and
+"spacecraft operations simulator" found the rehearsal category immediately.
+
+**`alirezairanpoor/MCS26_V26_01`** — a browser-based Mission Control System
+operations simulator for role-based spacecraft training.
+
+| | MCS26 | OrbitDeck |
+|---|---|---|
+| Created | 2026-05-02 (7 months ago) | — |
+| Last push | 2026-08-31 | active |
+| Stars / forks | 4 / 0 | — |
+| Licence | `NOASSERTION` (unclear) | MIT |
+| Stack | Vue, WebSocket sync server | React, Express, C++ twin |
+| Operational model | Host machine + role-based URLs, multi-computer | Single browser console + multi-seat rooms |
+| Operators | SOM · SOE1 · SOE2 · SPACON | Single operator, campaign-driven |
+| Fault physics | Cross-subsystem coupling (EPS/TCS/Payload/mission state), not injected faults | 7 injectable faults with physical models |
+| Procedures | SOM procedure table, dynamic procedure import for contingency | Authored scenario packs, scored step execution |
+| After-action record | TM/TC history tables, end-of-simulation video | Scored AAR, senior-baseline comparison, PDF certificate |
+| Scenarios | 2 implemented + 1 planned (rendezvous/servicing) | 10 library scenarios, campaign orchestrator |
+| Real mission data | none (simulated telemetry only) | ESA-ADB 745M samples, OPS-SAT, Telemanus, NOAA, CelesTrak |
+
+**What MCS26 is genuinely better at, and it should be said plainly:**
+
+1. **Role differentiation.** It models a *crew* — SOM, SOE1, SOE2 and SPACON are
+   distinct roles with distinct URLs and distinct panels. OrbitDeck has
+   multi-seat rooms but keeps one operator role. For a training programme that
+   wants to rehearse a shift team, that is MCS26's clearest advantage.
+2. **Operational realism of the ground segment.** Two ground stations, AOS/LOS
+   flow, telemetry that literally disappears when the RF link drops, GS2 used
+   for contingency recovery. OrbitDeck models one ground station and a simpler
+   comms state.
+3. **Command discipline.** Its SPACON flow is SELECT → ARM → GO. OrbitDeck's
+   command gate is deny-by-default with a training vocabulary but does not
+   model an arming step.
+
+**What OrbitDeck has that MCS26 does not:** real published mission telemetry
+(745M ESA samples vs pure simulation), a scored after-action record with a
+baseline comparison that a buyer can hand to a sponsor, an explicit limits
+register, and an open licence. MCS26's README ends with a PDF user manual and no
+licence assertion, which for a commercial pilot is a procurement blocker.
+
+**What this changes in the honest-limits guide.** Boundary 7 said "the
+open-source satellite-anomaly ecosystem is entirely detection... every one of
+them stops at the moment the alarm fires". That is true of the *detection*
+projects and false as stated for the category. MCS26 does rehearsing. The claim
+must be narrowed to "detection tooling is detection-only", and the honest answer
+to "is there a competitor" must become "yes — one, two people, four stars, no
+licence". A four-star repo is not a market threat, but pretending it does not
+exist is exactly the kind of over-claim this whole log exists to prevent.
+
+**What it does NOT establish.** Four stars and zero forks is not traction. It is
+one individual's project with a PDF manual. But it is *direct evidence that at
+least one other person thought this product should exist*, and the role-based
+crew model is a design idea worth considering on its merits.

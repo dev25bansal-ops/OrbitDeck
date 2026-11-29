@@ -64,9 +64,16 @@ export interface ColdEntryBannerProps {
   onOpenFmeca: () => void;
   /** Open the 30-section limits register (`?view=adopt&section=__limits__`). */
   onOpenLimits: () => void;
+  /**
+   * Open the worked-example after-action record. The AAR is the artifact that
+   * distinguishes OrbitDeck from every anomaly detector in the open-source
+   * ecosystem, and it was unreachable until a visitor finished a full rehearsal.
+   * See data/sampleAarRecord.ts for what keeps the sample honest.
+   */
+  onOpenSampleAar: () => void;
 }
 
-export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits }) => {
+export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar }) => {
   // Decide ONCE on mount. This is deliberately not reactive to the URL: the App
   // rewrites `?view=` with replaceState as the user moves around, and a banner
   // that popped back in mid-session would be worse than no banner.
@@ -143,6 +150,19 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, on
               className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
             >
               How a team adopts it <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+            {/* What the product actually emits. Placed right after "How a team
+                adopts it" because a buyer's real question is not "what are the
+                features" but "what do I get at the end of a session" — and the
+                answer is a scored debrief, which was previously invisible
+                without completing a full run. The record opens with the
+                SYNTHETIC — DEMO RUN badge already on it. */}
+            <button
+              type="button"
+              onClick={onOpenSampleAar}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
+            >
+              See a worked after-action record <ArrowRight className="w-3 h-3" aria-hidden="true" />
             </button>
             {/* The strongest first-contact asset: an honest gap list against
                 the visitor's own FMECA, produced before any sales call. See
