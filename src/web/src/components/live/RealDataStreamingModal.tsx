@@ -633,7 +633,36 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
           )}
 
           {/* ESA-ADB Mission 1 Live Stream */}
-          {esaAdbCatalog && <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} />}
+          {esaAdbCatalog ? (
+            <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} />
+          ) : (
+            /* NOT-INSTALLED state. Before this, the whole ESA-ADB section was
+               `{catalog && <AdbCard/>}` — absent data made it vanish entirely,
+               so a visitor could not tell "this product has no real-flight
+               replay" from "this install has not loaded the dataset". Those are
+               very different messages for a builder evaluating the product, and
+               the honest one is the second. The dataset is real and public
+               (CC BY 3.0 IGO); what is missing is a local conversion that is
+               deliberately gated behind sandboxed unpickling — see
+               docs/competitive-research-2026-11-29.md round 17. */
+            <div className="space-y-2" data-testid="esa-adb-not-installed">
+              <span className="font-bold text-slate-900 block text-xs">
+                ESA Anomaly Dataset — Mission 1 Telemetry Stream (Zenodo DOI: 10.5281/zenodo.12528696)
+              </span>
+              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 space-y-1">
+                <div className="text-[11px] font-bold text-amber-800">Dataset not installed on this deployment</div>
+                <p className="text-[10.5px] leading-snug text-slate-700">
+                  This panel replays annotated real flight telemetry from an ESA mission
+                  (CC&nbsp;BY&nbsp;3.0&nbsp;IGO, three missions, 11.6&nbsp;GB). Nothing is wrong with it —
+                  the archive simply has not been converted on this machine.
+                </p>
+                <p className="text-[10.5px] leading-snug text-slate-600">
+                  The live OPS-SAT, NASA Telemanom, NOAA and CelesTrak feeds above are real and
+                  working now. This one is a separate, larger dataset.
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Live ESA OPS-SAT Frame Inspector */}
           <EsaFrameCard feed={esaFeed} ingest={esaIngest} frameCount={esaFrameCount} presence={presence} isLoading={isLoading} syncTs={esaSyncTimestamp(esaFeed)} channelLabel={esaChannelLabel} channelStateLabel={esaChannelStateLabel} liveFrame={liveFrame} datasetRows={datasetSummary?.opssat ? `${datasetSummary.opssat.totalRows?.toLocaleString() ?? '?'} total rows | License: ${datasetSummary.opssat.license || '—'}` : undefined} />

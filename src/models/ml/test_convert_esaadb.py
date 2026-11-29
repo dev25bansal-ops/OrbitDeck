@@ -91,3 +91,55 @@ def test_pick_member_prefers_safe_extensions():
 
     members_unsafe = ["README.txt", "model.pkl", "data.bin"]
     assert _pick_member(members_unsafe) is None
+
+
+# ── register_existing_csvs: the path that closed gap G3 ──────────────────────
+
+def test_register_existing_csvs_validates_header_and_counts_rows(tmp_path, monkeypatch):
+    """The mode that turned manifest `converted: 0` into 76 real channels.
+
+    THE DEFECT IT EXISTS FOR. The K7-22 rule (`_pick_member`) correctly refuses
+    archives whose only member has no safe extension. The ESA-Mission1 archives
+    are named exactly `channel_1`, …, so EVERY channel was rejected on re-run
+    while 76 already-converted CSVs sat in the output directory. The manifest
+    read `converted: 0` beside 24.7 GB of real telemetry.
+
+    This mode registers those CSVs WITHOUT weakening `_pick_member`, and it must
+    still refuse a file whose header is not `time,value` — a truncated or
+    hand-made file cannot masquerade as a channel.
+    """
+    from src.models.ml import convert_esaadb as mod
+
+    channels = tmp_path / "channels"
+    channels.mkdir()
+    (channels / "channel_1.csv").write_text(
+        "time,value\n2000-01-01 00:00:00,1.5\n2000-01-01 00:00:30,2.5\n", encoding="utf-8"
+    )
+    (channels / "channel_2.csv").write_text(
+        "time,value\n2000-01-01 00:00:00,0.1\n", encoding="utf-8"
+    )
+    # Wrong header: must be recorded as a failure, not registered as a channel.
+    (channels / "channel_bad.csv").write_text("foo,bar\n1,2\n", encoding="utf-8")
+    # Header-only: no data rows, also a failure.
+    (channels / "channel_empty.csv").write_text("time,value\n", encoding="utf-8")
+
+    monkeypatch.setattr(mod, "CHANNELS_OUT", str(channels))
+    monkeypatch.setattr(mod, "OUT", str(tmp_path))
+    monkeypatch.setattr(mod, "manifest", {"converted": [], "failed": [], "refusedPickle": []})
+
+    mod.register_existing_csvs()
+
+    registered = {c["channel"]: c for c in mod.manifest["converted"]}
+    assert set(registered) == {"channel_1", "channel_2"}
+    assert registered["channel_1"]["rows"] == 2
+    assert registered["channel_1"]["startTime"].startswith("2000-01-01")
+    assert registered["channel_2"]["rows"] == 1
+
+    failed = {f["channel"] for f in mod.manifest["failed"]}
+    assert "channel_bad" in failed, "a non time,value header must not register"
+    assert "channel_empty" in failed, "a header-only file must not register"
+
+    # And it wrote a manifest the server can read.
+    import json
+    written = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert len(written["converted"]) == 2

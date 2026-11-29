@@ -48,29 +48,29 @@ over-claiming, because it loses a sale that the product could already win.
 - **No telecommand encoding.** The inspector does not build uplink packets.
 - **No support for your mission's specific APID layout.** The frames are synthetic.
 
-## If you need real telemetry, there is now a known target
+## Real flight telemetry already plays — 745 million samples
 
-This is the honest state of the gap and what would close it. The missing piece
-is a replay lane: an importer that reads a recorded telemetry file, drives the
-console's channel strips from it, and scores a run against known annotations.
+The gap that used to sit in this section is **closed for ESA Mission 1**, and
+this is no longer a plan.
 
-A public corpus already exists for exactly that, and it is licensed for
-commercial use:
-
-- **ESA Anomaly Dataset** — annotated real telemetry from three ESA missions,
-  published by Airbus Defence and Space, KP Labs and ESA/ESOC.
+- **ESA Anomaly Dataset, Mission 1** — real annotated telemetry published by
+  Airbus Defence and Space, KP Labs and ESA/ESOC.
   [Zenodo DOI 10.5281/zenodo.12528696](https://doi.org/10.5281/zenodo.12528696),
-  **CC BY 3.0 IGO** (commercial use permitted with attribution to ESA). 11.6 GB
-  across three mission archives.
-- **ESA-ADB** — the benchmark that consumes it
-  ([github.com/kplabs-pl/ESA-ADB](https://github.com/kplabs-pl/ESA-ADB), MIT).
-  Its annotation schema is `labels.csv` plus `anomaly_types.csv` per mission.
+  **CC BY 3.0 IGO** (commercial use permitted, **attribution to ESA required**).
+- **What plays in the console**: **76 channels, 744,856,895 samples**, spanning
+  2000-01-01 → 2013-12-31, streamed by the ESA panel under
+  Tools → Real ingest feeds. Verified live.
 
-**No part of this is implemented, and nothing here should be read as "ESA-ADB
-supported."** What it changes is that the gap has a concrete shape: read one
-mission's CSV, map its channels onto the profile, overlay the labels, and score
-a replay. If that is what you need, say so — it is a scoped piece of work, not
-an open-ended one.
+**What "plays" means here, precisely.** The console streams real channel values
+and lets you watch them move. It does **not** yet overlay the dataset's
+ground-truth anomaly labels, and it does **not** score a run against them. So
+this is real-flight *replay*, not a scored rehearsal — do not confuse the two.
+
+**Missions 2 and 3 are not converted.** Only Mission 1 is registered.
+
+**What is still the gap.** Your *own* spacecraft's downlink. Everything above is
+ESA's data, not yours. That remains the honest limitation this section opened
+with, and it is what a runtime profile plus a future importer would address.
 
 ## Step by step
 

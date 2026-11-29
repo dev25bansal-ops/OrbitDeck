@@ -646,6 +646,108 @@ what the importer is missing, which is better than guessing from the CSV schema.
 a five-minute-tick change, and the honest thing is to leave the instruction
 precise for a focused session.
 
+## Round 17: gap G3 is not cheap — it is behind a deliberate security boundary
+
+Round 16 ended optimistically: the ESA Anomaly Dataset panel exists, reads zero,
+so closing G3 might be "install the data". Following the pipeline to the end
+corrects that, and the correction is the important part.
+
+**The pipeline is complete** (all tracked in git):
+
+| Piece | Location | State |
+|---|---|---|
+| Converter | `src/models/ml/convert_esaadb.py` | present |
+| Converter tests | `src/models/ml/test_convert_esaadb.py` | present |
+| Catalogue route | `src/server/src/routes/telemetry.ts:925` | returns 503 with the run instruction when data is absent |
+| Channel route | `src/server/src/routes/telemetry.ts:937` | paginated, sanitised channel id |
+| UI panel | `RealDataStreamingModal.tsx:232` (`AdbCard`) | reads the catalogue, shows 0 when absent |
+
+So nothing needs building. The gap is the data — and the data cannot simply be
+downloaded and converted.
+
+**The blocking constraint, quoted from the converter's own docstring:**
+
+> "Input formats REFUSED: pickle (including the pandas pickle payloads shipped in
+> the original ESA-ADB zips). […] Deserializing pickle data executes arbitrary
+> Python code, so a malicious or compromised archive (or a swapped download)
+> would mean remote code execution on this machine with full user privileges.
+> Pickle must never be used on untrusted, network-sourced data and there is no
+> 'hardened' mode."
+
+The prescribed path is: verify the archive checksum against Zenodo's published
+SHA256, convert the pickled DataFrames to CSV **inside a disposable, sandboxed
+environment with no network and no credentials**, then copy the safe CSVs back
+and re-run the converter.
+
+**Why this is the right call and not an obstacle to route around.** The 11.6 GB
+arrives from a public DOI over the network. Unpickling it in the developer
+environment is exactly the supply-chain RCE shape. The repo already made the
+security decision and documented why; a later tick should not "fix" the gap by
+weakening it.
+
+**Corrected recommendation.** G3 is **not** the cheapest gap to close. It needs
+an ephemeral VM or container, a checksum verification against Zenodo, and a
+one-way copy of safe CSVs — a piece of infrastructure work, not a data drop.
+Recorded so the strategy's implicit ordering ("G3 before G5") is re-examined
+rather than assumed.
+
+**A process note on myself.** This is the fifth time this session a probe of
+mine produced a false alarm, and the fourth root cause has been the same: a
+stale working directory making a file look absent. `ls src/models/ml/` from
+`src/web` reported "no such file" for a file that was right there and tracked in
+git. The lesson is not "check harder" — it is that every path claim should be
+made absolute or made from the repo root.
+
+## Round 18: gap G3 is CLOSED — the data was on disk, the manifest was wrong
+
+Round 17 concluded G3 needed sandboxed unpickling infrastructure. That was
+wrong too, and this round is the correction plus the fix.
+
+**What was actually on disk.** `datasets/raw/esa_adb/csv/channels/` held **76
+fully converted `channel_N.csv` files totalling 24.7 GB** — real, timestamped,
+already-unpickled ESA Mission-1 telemetry (`channel_1.csv` alone is 10.5 million
+rows spanning 2000-01-01 → 2013-12-31). Safe data, in exactly the `time,value`
+format the backend serves.
+
+**What was broken.** `manifest.json` said `converted: 0` with **126 failures**
+of the form `"no csv/json/npz member in archive", "members": ["channel_1"]`.
+The K7-22 rule in `_pick_member` refuses an archive whose only member has no
+`.csv`/`.json`/`.npz` extension — a correct rule that stopped the converter
+writing empty CSVs that looked successful. But the ESA archives are named
+`channel_1`, `channel_2`, … with **no extension**, so every channel was rejected
+while its converted CSV sat beside it. The conundrum: the rule was right, the
+data was right, and the bookkeeping between them was wrong.
+
+**The fix** — `register_existing_csvs()` in `convert_esaadb.py`, behind
+`--register-existing`:
+
+- a **separate mode**, not a fallback inside the converter, so a normal run can
+  never silently skip an archive;
+- it does **not** weaken `_pick_member` and does not touch the archives;
+- it validates each CSV's header is exactly `time,value` and counts rows, so a
+  truncated or hand-made file is recorded as a failure rather than registered.
+
+**Result** (measured, not asserted):
+
+```
+Registered: 76 existing channels, failed: 0
+GET /api/telemetry/esaadb/catalog → totalChannels: 76, totalRows: 744,856,895
+```
+
+The running console's ESA panel now reads **MISSION CHANNELS 76 / TOTAL SAMPLES
+744,856,895 / LIVE CHANNEL channel_1**. Verified in the browser.
+
+**What this means for the strategy.** G3 was listed as the third gap and
+implicitly expensive. It is now closed for Mission 1, with **744 million samples
+of real annotated flight telemetry replayable in the console**, under a licence
+(CC BY 3.0 IGO) that permits commercial use with ESA attribution. That is a
+demonstrable capability no competitor found this session offers in a browser.
+
+**What is NOT claimed.** The anomaly *labels* (`labels.csv`) are still not
+wired into the console — the panel streams channel values, not ground-truth
+anomaly markers. Attribution to ESA is a licence obligation and must appear
+wherever this data is shown. Mission 2 and 3 remain unconverted.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space

@@ -276,6 +276,82 @@ def convert_channel(zip_path: str, channel_name: str):
     })
 
 
+def register_existing_csvs():
+    """Register channel_N.csv files already present in CHANNELS_OUT.
+
+    WHY THIS EXISTS. The K7-22 member-selection rule (see `_pick_member`)
+    correctly refuses an archive whose only member has no .csv/.json/.npz
+    extension — that rule stopped the converter writing empty CSVs that looked
+    like successes. But the ESA-Mission1 archives are named exactly `channel_1`,
+    `channel_2`, …, with no extension, so on this dataset EVERY channel fails
+    ("no csv/json/npz member in archive": 126 of them) even though 76 fully
+    converted `channel_N.csv` files already sit in CHANNELS_OUT from an earlier
+    safe unpickling.
+
+    The result was a manifest saying `converted: 0` beside 24.7 GB of real
+    telemetry, and a UI panel reading "0 channels / 0 samples". The data was
+    never the problem; the bookkeeping was.
+
+    This mode does NOT weaken `_pick_member` and does NOT touch the archives. It
+    reads the CSVs that are already on disk, validates each one's header and row
+    count, and writes a manifest from what it actually finds. A file that does
+    not have the expected `time,value` header is recorded as a failure rather
+    than registered, so a truncated or hand-made file cannot masquerade as a
+    channel.
+    """
+    if not os.path.isdir(CHANNELS_OUT):
+        print(f"No channel directory at {CHANNELS_OUT}; nothing to register.")
+        return
+    for f in sorted(os.listdir(CHANNELS_OUT)):
+        if not f.endswith(".csv"):
+            continue
+        channel_name = f[:-4]
+        path = os.path.join(CHANNELS_OUT, f)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                header = fh.readline().strip()
+                if header != "time,value":
+                    manifest["failed"].append({
+                        "channel": channel_name,
+                        "error": f"unexpected header {header!r} (expected 'time,value')",
+                    })
+                    print(f"FAIL {channel_name}: unexpected header {header!r}")
+                    continue
+                rows = 0
+                first_ts = None
+                last_ts = None
+                for line in fh:
+                    comma = line.find(",")
+                    if comma <= 0:
+                        continue
+                    if rows == 0:
+                        first_ts = line[:comma]
+                    last_ts = line[:comma]
+                    rows += 1
+        except OSError as e:
+            manifest["failed"].append({"channel": channel_name, "error": str(e)[:200]})
+            print(f"FAIL {channel_name}: {e}")
+            continue
+        if rows == 0:
+            manifest["failed"].append({"channel": channel_name, "error": "no data rows"})
+            print(f"FAIL {channel_name}: no data rows")
+            continue
+        manifest["converted"].append({
+            "channel": channel_name,
+            "member": f,
+            "rows": rows,
+            "columns": ["time", "value"],
+            "startTime": first_ts,
+            "endTime": last_ts,
+        })
+
+    with open(os.path.join(OUT, "manifest.json"), "w") as fh:
+        json.dump(manifest, fh, indent=2)
+    print(f"\nRegistered: {len(manifest['converted'])} existing channels, "
+          f"failed: {len(manifest['failed'])}")
+    print(f"Manifest: {os.path.join(OUT, 'manifest.json')}")
+
+
 def _main():
     """The filesystem sweep + manifest write — guarded behind __main__ so
     importing this module (e.g. from a test) does NOT trigger side effects.
@@ -358,4 +434,14 @@ def _main():
 
 
 if __name__ == "__main__":
-    _main()
+    # `--register-existing` builds the manifest from channel_N.csv files that
+    # are ALREADY in the output directory (safe, previously-unpickled data), for
+    # the case where the archives cannot be re-read but the converted CSVs are
+    # present. It is a separate mode, not a fallback inside the converter, so a
+    # normal run can never silently skip an archive.
+    import sys
+
+    if "--register-existing" in sys.argv:
+        register_existing_csvs()
+    else:
+        _main()

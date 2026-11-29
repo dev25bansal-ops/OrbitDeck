@@ -201,14 +201,18 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     expect(text()).toContain('Dataset presence probe failed: probe socket hung up');
   });
 
-  it('surfaces an ESA-ADB catalog answer of null — the third uncaught site the row did not count', async () => {
+  it('surfaces an ESA-ADB catalog answer of null, and says the DATASET is missing rather than hiding the section', async () => {
     feed.fetchEsaAdbCatalog.mockResolvedValue(null);
     const { text } = await mountAndSettle();
 
-    // RED pre-fix: `.then(cat => { if (cat) setEsaAdbCatalog(cat); })` swallowed the miss and the
-    // whole section vanished with no explanation at all.
+    // The original defect was the section vanishing silently. The first fix added a
+    // diagnostic line but STILL hid the panel — which the second assertion below used
+    // to pin. That is wrong: "this product cannot replay real flight telemetry" and
+    // "this deployment has not loaded the dataset" are very different messages to a
+    // builder, and only one of them is true.
     expect(text()).toContain('ESA-ADB catalog request returned no catalog');
-    expect(text()).not.toContain('ESA Anomaly Dataset');
+    expect(text()).toContain('ESA Anomaly Dataset');
+    expect(text()).toContain('Dataset not installed on this deployment');
   });
 
   it('catches a rejected live-stream poll on both the mount call and the interval', async () => {
