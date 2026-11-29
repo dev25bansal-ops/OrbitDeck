@@ -66,6 +66,14 @@ and lets you watch them move. It does **not** yet overlay the dataset's
 ground-truth anomaly labels, and it does **not** score a run against them. So
 this is real-flight *replay*, not a scored rehearsal — do not confuse the two.
 
+**The annotations exist but are not shown yet.** The dataset's `labels.csv`
+(3,589 rows for Mission 1: `ID, Channel, StartTime, EndTime`) and
+`anomaly_types.csv` (`Category` Anomaly / Rare Event, with dimensionality,
+locality and length) are present locally and unread. Marking them on the
+already-playing channels is the natural next step and a small one. It is still
+**not** rehearsal: the labels record what actually happened on ESA's
+spacecraft, not what an operator did in response.
+
 **Missions 2 and 3 are not converted.** Only Mission 1 is registered.
 
 **What is still the gap.** Your *own* spacecraft's downlink. Everything above is

@@ -748,6 +748,60 @@ wired into the console — the panel streams channel values, not ground-truth
 anomaly markers. Attribution to ESA is a licence obligation and must appear
 wherever this data is shown. Mission 2 and 3 remain unconverted.
 
+## Round 19: the anomaly labels are on disk too — unserved
+
+Round 18 closed G3 by registering the channel CSVs. The obvious next question —
+"so what are the anomalies?" — has the same answer one layer deeper.
+
+**All three missions' annotation files are present and unread:**
+
+```
+datasets/raw/esa_adb/ESA-Mission{1,2,3}/labels.csv
+datasets/raw/esa_adb/ESA-Mission{1,2,3}/anomaly_types.csv
+```
+
+**Their schema** (read directly):
+
+`labels.csv` — 3,589 rows for Mission 1:
+
+```
+ID,Channel,StartTime,EndTime
+id_1,channel_12,2004-12-01T20:42:15.429Z,2004-12-08T22:55:45.429Z
+```
+
+`anomaly_types.csv` — 200 rows:
+
+```
+ID,Class,Subclass,Category,Dimensionality,Locality,Length
+id_1,class_6,subclass_1,Rare Event,Multivariate,Global,Subsequence
+id_2,class_7,subclass_1,Anomaly,Multivariate,Local,Subsequence
+```
+
+So each annotation carries a **category** (Anomaly / Rare Event), a
+**dimensionality** (univariate vs multivariate), a **locality**, and a
+**length** (point vs subsequence) — a real taxonomy, not just binary flags.
+
+**What this enables and what it does not.** Overlaying `labels.csv` on the
+already-streaming channels would turn the ESA panel from "watch real telemetry
+scroll" into "watch real telemetry scroll **with the mission's own ground truth
+marked**". That is the difference between a demo and a review tool, and it is
+the natural next step.
+
+But it is **not** scored rehearsal. The labels are what *actually happened* on
+ESA's spacecraft; a rehearsal scores what an *operator did in response*. The
+console would be replaying history with annotations, not training anyone. The
+research note keeps that distinction because the temptation to call this
+"rehearsal" is exactly the over-claim the whole log exists to prevent.
+
+**Scope, honestly.** Reading 3,589 label rows and joining them to 76 channels is
+a small, well-defined piece of work — smaller than round 18's fix. It was not
+done this tick because the tick's budget went to closing G3 and the gate.
+Recorded so the next session starts from a precise instruction rather than a
+rediscovery.
+
+**Licence reminder that applies here too**: CC BY 3.0 IGO. Any surface showing
+this data — channel values or annotations — must attribute ESA.
+
 ## Sources (round 2, fetched 2026-11-29)
 
 - Constellation Space — https://www.constellation.space
