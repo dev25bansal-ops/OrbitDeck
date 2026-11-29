@@ -36,6 +36,7 @@ const feed = vi.hoisted(() => ({
   getCorpusMetadata: vi.fn(),
   fetchEsaAdbCatalog: vi.fn(),
   fetchEsaAdbLabels: vi.fn(),
+  fetchEsaAdbTaxonomy: vi.fn(),
   fetchLiveStreams: vi.fn(),
   fetchFleetTles: vi.fn(),
   getNextEsaTelemetryFrame: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('../../services/liveTelemetryService', () => ({
     getCorpusMetadata: feed.getCorpusMetadata,
     fetchEsaAdbCatalog: feed.fetchEsaAdbCatalog,
     fetchEsaAdbLabels: feed.fetchEsaAdbLabels,
+    fetchEsaAdbTaxonomy: feed.fetchEsaAdbTaxonomy,
     fetchLiveStreams: feed.fetchLiveStreams,
     fetchFleetTles: feed.fetchFleetTles,
     getNextEsaTelemetryFrame: feed.getNextEsaTelemetryFrame,
@@ -113,6 +115,7 @@ beforeEach(() => {
   // `.then()` runs on `undefined` and every test in the file fails on a fixture
   // omission rather than on the behaviour it is checking.
   feed.fetchEsaAdbLabels.mockResolvedValue({ totalLabels: 0, rows: [] });
+  feed.fetchEsaAdbTaxonomy.mockResolvedValue(null);
   feed.fetchLiveStreams.mockResolvedValue({ kp: { latest: { kp: 2, timestamp: '2026-10-02T12:00:00.000Z' } } });
   feed.fetchFleetTles.mockResolvedValue([]);
   feed.getNextEsaTelemetryFrame.mockResolvedValue(REAL_FRAME);
@@ -227,6 +230,55 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     // The distinction that keeps this honest: annotations of what happened on
     // ESA's spacecraft are not evidence that a trainee performed well.
     expect(text()).toContain('history, not a rehearsal score');
+  });
+
+  /**
+   * THE GAP, SHOWN RATHER THAN ASSERTED IN PROSE.
+   *
+   * The adoption guide claimed "78% of ESA's anomalies are multivariate
+   * subsequences" while nothing in the product displayed it. Non-vacuity: with
+   * the coverage panel removed the block reads "unavailable", which is what
+   * shipped, so the first assertion goes RED.
+   *
+   * The percentages are derived from the counts, not echoed: 153/196 -> 78 and
+   * 31/196 -> 16. Passing the same numbers back would let a broken ratio ship.
+   */
+  it('shows the measured modelling gap from the taxonomy, not a hardcoded percentage', async () => {
+    feed.fetchEsaAdbTaxonomy.mockResolvedValue({
+      source: 'ESA ADB Mission 1 Anomaly Taxonomy',
+      license: 'CC-BY-3.0 IGO',
+      doi: '10.5281/zenodo.12528696',
+      totalTypes: 200,
+      fullyTagged: 196,
+      byCategory: { Anomaly: 118, 'Rare Event': 78, 'Communication Gap': 4 },
+      byDimensionality: { Multivariate: 164, Univariate: 32 },
+      byLocality: { Global: 113, Local: 83 },
+      byLength: { Subsequence: 184, Point: 12 },
+      shape: { multivariateSubsequence: 153, univariateSubsequence: 31, point: 12 },
+    });
+    const { text } = await mountAndSettle();
+
+    const body = text();
+    expect(body).toContain('WHAT ACTUALLY FAILED vs WHAT YOU CAN REHEARSE');
+    expect(body).toContain('200 published anomaly types');
+    // The ratio is computed in the component from 153/196 and 31/196.
+    expect(body).toContain('78%');
+    expect(body).toContain('(153 of 196)');
+    expect(body).toContain('16%');
+    expect(body).toContain('(31 of 196)');
+    // The honest framing, not a bare stat.
+    expect(body).toContain('The rose share is the gap.');
+  });
+
+  it('says the taxonomy is unavailable rather than fabricating a ratio (control)', async () => {
+    // The default fixture. The panel is present as a container but withholds
+    // both the heading and any percentage, because a missing taxonomy means
+    // "we do not know the gap", not "the gap is zero" and not "there is none".
+    const { text } = await mountAndSettle();
+    expect(text()).toContain('Anomaly taxonomy unavailable from the backend.');
+    // No fabricated ratio when there is nothing to divide.
+    expect(text()).not.toContain('78%');
+    expect(text()).not.toContain('published anomaly types');
   });
 
   it('surfaces an ESA-ADB catalog answer of null, and says the DATASET is missing rather than hiding the section', async () => {

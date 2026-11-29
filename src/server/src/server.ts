@@ -78,7 +78,7 @@ import {
   streamCsvFile, safeParseSequence, getOpssatSlice, getTelemanomSlice, getEsaZipLists,
   getMlModelsAvailable, getEsaAdbIndex, readEsaAdbLines, getEsaAdbLabels, loadEsaAdbManifest,
   opssatCache, esaZipListCache, mlModelsDirCache, csvTotalRowsCache,
-  esaAdbIndexCache, esaAdbIndexInFlight, esaAdbLabelsCache, esaAdbLabelsInFlight,
+  esaAdbIndexCache, esaAdbIndexInFlight, esaAdbLabelsCache, esaAdbLabelsInFlight, getEsaAdbTaxonomy, esaAdbTaxonomyCache, esaAdbTaxonomyInFlight,
   resolveRepoRoot,
 } from './routes/telemetry.js';
 import { log, isTest } from './logger.js';

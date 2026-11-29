@@ -259,6 +259,7 @@ class LiveTelemetryService {
   private esaAdbChannelWarned = false;
   private esaAdbFrameWarned = false;
   private esaAdbLabelsWarned = false;
+  private esaAdbTaxonomyWarned = false;
   private esaAdbChannels: string[] = [];
   private esaAdbChannelIdx = 0;
   private esaAdbRowOffset = 0;
@@ -789,6 +790,48 @@ class LiveTelemetryService {
       return null;
     }
   }
+
+  // 12. ESA-ADB anomaly taxonomy — the published shape of what actually failed,
+  // aggregated server-side. Used to state the modelling gap from the dataset
+  // rather than from a hardcoded number.
+  public async fetchEsaAdbTaxonomy(): Promise<EsaAdbTaxonomy | null> {
+    try {
+      const res = await fetch(`${API_BASE}/esaadb-taxonomy`, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+      if (!res.ok) {
+        if (!this.esaAdbTaxonomyWarned) {
+          this.esaAdbTaxonomyWarned = true;
+          console.warn(`[LiveTelemetry] ESA-ADB taxonomy request failed (HTTP ${res.status}); coverage view reads unavailable.`);
+        }
+        return null;
+      }
+      const data = (await res.json()) as EsaAdbTaxonomy;
+      this.esaAdbTaxonomyWarned = false;
+      return data;
+    } catch (err) {
+      if (!this.esaAdbTaxonomyWarned) {
+        this.esaAdbTaxonomyWarned = true;
+        console.warn(
+          `[LiveTelemetry] ESA-ADB taxonomy fetch failed (${err instanceof Error ? err.message : String(err)}); coverage view reads unavailable.`,
+        );
+      }
+      return null;
+    }
+  }
+}
+
+/** ESA-ADB anomaly taxonomy, aggregated server-side (see /api/telemetry/esaadb-taxonomy). */
+export interface EsaAdbTaxonomy {
+  source: string;
+  license: string;
+  doi: string;
+  totalTypes: number;
+  /** Rows carrying all four axes; `Communication Gap` rows deliberately do not. */
+  fullyTagged: number;
+  byCategory: Record<string, number>;
+  byDimensionality: Record<string, number>;
+  byLocality: Record<string, number>;
+  byLength: Record<string, number>;
+  shape: { multivariateSubsequence: number; univariateSubsequence: number; point: number };
 }
 
 export interface LiveStreamData {

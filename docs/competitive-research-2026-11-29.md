@@ -847,3 +847,48 @@ this data — channel values or annotations — must attribute ESA.
 - Nominal — https://nominal.io
 - OpenC3 — https://openc3.com
 - GMV Space — https://www.gmv.com/en/sectors/space
+
+---
+
+## Round 20 — the open-source landscape is detection-only, and that is the opening
+
+**Method.** GitHub code search API (working channel this session), three queries,
+sorted by stars, plus the ESA-ADB benchmark repo's own metadata. arXiv and
+Semantic Scholar both returned HTTP 429 all session, so this round makes no
+claim about the paper literature beyond what the repositories show.
+
+**What exists in the open (stars as of 2026-11-29):**
+
+| Repo | Stars | What it is |
+|---|---|---|
+| `sapols/Satellite-Telemetry-Anomaly-Detection` | 77 | Unsupervised ML for LASP spacecraft telemetry |
+| `kplabs-pl/OPS-SAT-AD` | 42 | OPS-SAT anomaly-detection benchmark code |
+| `esa/anomaly-dataset` | 28 | ESA's own dataset of real telemetry, three missions |
+| `jwd164/space-cyber-anomaly-detection-dataset` | 18 | SCAD dataset, satellite telemetry under attack |
+| `kplabs-pl/ESA-ADB` | 133 | ESA Anomaly Detection **Benchmark** — actively maintained (updated 2026-11-13) |
+
+**The finding.** Every one of these is **detection**: score a channel, flag an
+anomaly, benchmark an algorithm against ground truth. Not one of them trains a
+human being to respond to the anomaly. The whole open ecosystem stops at the
+moment the alarm fires.
+
+OrbitDeck starts at that moment and goes further — the operator acknowledges,
+executes a procedure, is scored against a senior baseline, and gets an
+after-action record. Those are two different products and they are complementary:
+a team could run ESA-ADB detection on their telemetry and OrbitDeck rehearsal on
+their response. The distinction is worth stating plainly in the guide because a
+buyer who is already running a detection model is exactly the buyer who has
+nothing for the response half.
+
+**Corroboration from the closed market.** Constellation Space (YC W26, HN
+Launch 48 points) sells *prediction* of link failures 3-5 minutes ahead — again
+detection, earlier. Nobody selling detection is selling rehearsal. That is
+either a gap in the market or a gap in demand; the honest reading is that
+detection is where the tooling money has gone and nobody has tested whether
+teams pay to train the response. That is the falsifier this startup should be
+running first.
+
+**What this does NOT establish.** GitHub stars measure developer interest, not
+procurement. None of these repos is a company. The absence of a rehearsal
+product in open source does not prove a rehearsal market exists — it only proves
+the open-source competition is not there.

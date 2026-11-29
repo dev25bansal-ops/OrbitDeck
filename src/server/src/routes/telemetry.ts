@@ -698,6 +698,68 @@ function parseEsaAdbChunk(rawLines: string[], headers: string[]): Promise<Record
 
 // Catalog of all ESA-ADB channels with row counts and time ranges
 
+// Anomaly TAXONOMY for ESA-ADB (anomaly_types.csv: ID,Class,Subclass,Category,
+// Dimensionality,Locality,Length). Same cache shape as the labels slice above
+// and for the same reason: this file is small but it is parsed on every request
+// otherwise, and the route is anonymous.
+//
+// Why the server returns COUNTS and not the 200 raw rows: the shipped twin
+// models seven single-component faults, so what a buyer actually needs from
+// this file is "how much of what really happened does that cover". Computing
+// the gap here means the number in the UI is derived from the dataset on disk,
+// not typed into a component where it would silently rot the moment a mission
+// is added or the taxonomy is revised.
+const ESA_ADB_TAXONOMY_CACHE_TTL_MS = 60_000;
+export let esaAdbTaxonomyCache: OpssatCacheEntry | null = null;
+export let esaAdbTaxonomyInFlight: Promise<OpssatCacheEntry | null> | null = null;
+export async function getEsaAdbTaxonomy(): Promise<OpssatCacheEntry | null> {
+  const taxonomyPath = path.join(DATASETS_DIR, 'esa_adb', 'ESA-Mission1', 'anomaly_types.csv');
+  let mtimeMs = -1;
+  try {
+    mtimeMs = fs.statSync(taxonomyPath).mtimeMs;
+  } catch {
+    return null;
+  }
+  if (esaAdbTaxonomyCache && esaAdbTaxonomyCache.mtimeMs === mtimeMs
+    && Date.now() - esaAdbTaxonomyCache.fetchedAt < ESA_ADB_TAXONOMY_CACHE_TTL_MS) {
+    return esaAdbTaxonomyCache;
+  }
+  if (esaAdbTaxonomyInFlight) return esaAdbTaxonomyInFlight;
+  const pending = (async (): Promise<OpssatCacheEntry | null> => {
+    const data = await streamCsvFile(taxonomyPath, { maxRows: 2_000 });
+    if (!data) return null;
+    esaAdbTaxonomyCache = {
+      headers: data.headers,
+      rows: data.rows,
+      totalRows: data.totalRows,
+      mtimeMs,
+      fetchedAt: Date.now(),
+    };
+    return esaAdbTaxonomyCache;
+  })();
+  esaAdbTaxonomyInFlight = pending;
+  try {
+    return await pending;
+  } finally {
+    if (esaAdbTaxonomyInFlight === pending) esaAdbTaxonomyInFlight = null;
+  }
+}
+
+/**
+ * Count a column's values, preserving first-seen order so the response is
+ * stable across requests (a Map iterates in insertion order) rather than
+ * reshuffling under the UI on every poll.
+ */
+function countBy(rows: Record<string, string>[], key: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const row of rows) {
+    const value = (row[key] ?? '').trim();
+    if (value === '') continue; // blank cells are absence, not a category
+    out[value] = (out[value] ?? 0) + 1;
+  }
+  return out;
+}
+
 // Paginated channel telemetry — byte-indexed paged reads (handles 500MB channel files)
 
 // Anomaly labels for ESA-ADB (labels.csv: ID,Channel,StartTime,EndTime)
@@ -968,6 +1030,50 @@ app.get('/api/telemetry/esaadb-labels', async (_req, res) => {
     license: 'CC-BY-3.0 IGO',
     totalLabels: data.rows.length,
     rows: data.rows,
+  });
+});
+
+// The published distribution of what actually failed on ESA's spacecraft,
+// aggregated for the coverage view. Counts only — see getEsaAdbTaxonomy's
+// header for why the gap is computed here and not in the component.
+app.get('/api/telemetry/esaadb-taxonomy', async (_req, res) => {
+  const data = await getEsaAdbTaxonomy();
+  if (!data) return res.status(503).json({ error: 'anomaly_types.csv not found or unreadable' });
+
+  const byCategory = countBy(data.rows, 'Category');
+  const byDimensionality = countBy(data.rows, 'Dimensionality');
+  const byLocality = countBy(data.rows, 'Locality');
+  const byLength = countBy(data.rows, 'Length');
+
+  // "Fully tagged" means the row carries all four axes. The Communication Gap
+  // rows deliberately do not (a gap is an absence of data, so there is no
+  // dimensionality to record), and counting them as univariate would invent one.
+  const fullyTagged = data.rows.filter(
+    (r) => (r.Dimensionality ?? '').trim() !== '' && (r.Length ?? '').trim() !== '',
+  );
+  const multivariate = fullyTagged.filter(
+    (r) => r.Dimensionality === 'Multivariate' && r.Length === 'Subsequence',
+  ).length;
+  const univariate = fullyTagged.filter(
+    (r) => r.Dimensionality === 'Univariate' && r.Length === 'Subsequence',
+  ).length;
+  const point = fullyTagged.filter((r) => r.Length === 'Point').length;
+
+  res.json({
+    source: 'ESA ADB Mission 1 Anomaly Taxonomy',
+    license: 'CC-BY-3.0 IGO',
+    doi: '10.5281/zenodo.12528696',
+    totalTypes: data.rows.length,
+    fullyTagged: fullyTagged.length,
+    byCategory,
+    byDimensionality,
+    byLocality,
+    byLength,
+    shape: {
+      multivariateSubsequence: multivariate,
+      univariateSubsequence: univariate,
+      point,
+    },
   });
 });
 }

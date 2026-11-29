@@ -42,6 +42,7 @@ const feed = vi.hoisted(() => ({
   getCorpusMetadata: vi.fn(),
   fetchEsaAdbCatalog: vi.fn(),
   fetchEsaAdbLabels: vi.fn(),
+  fetchEsaAdbTaxonomy: vi.fn(),
   fetchLiveStreams: vi.fn(),
   fetchFleetTles: vi.fn(),
   getNextEsaTelemetryFrame: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock('../../services/liveTelemetryService', () => ({
     getCorpusMetadata: feed.getCorpusMetadata,
     fetchEsaAdbCatalog: feed.fetchEsaAdbCatalog,
     fetchEsaAdbLabels: feed.fetchEsaAdbLabels,
+    fetchEsaAdbTaxonomy: feed.fetchEsaAdbTaxonomy,
     fetchLiveStreams: feed.fetchLiveStreams,
     fetchFleetTles: feed.fetchFleetTles,
     getNextEsaTelemetryFrame: feed.getNextEsaTelemetryFrame,
@@ -102,6 +104,7 @@ beforeEach(() => {
   });
   feed.fetchEsaAdbCatalog.mockResolvedValue({ totalChannels: 76, totalRows: 1000, license: 'CC-BY-4.0', channels: [{ channel: 'ch1' }] });
   feed.fetchEsaAdbLabels.mockResolvedValue({ totalLabels: 0, rows: [] });
+  feed.fetchEsaAdbTaxonomy.mockResolvedValue(null);
   feed.fetchLiveStreams.mockResolvedValue({ kp: { latest: { kp: 2, timestamp: '2026-10-02T12:00:00.000Z' } } });
   feed.fetchFleetTles.mockResolvedValue([]);
   feed.getNextEsaTelemetryFrame.mockResolvedValue(REAL_FRAME);

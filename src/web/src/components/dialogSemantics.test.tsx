@@ -91,6 +91,7 @@ vi.mock('../services/liveTelemetryService', () => ({
     // component throw on `undefined.then` and the dialog-semantics assertion
     // fails for a fixture reason, not the behaviour it exists to check.
     fetchEsaAdbLabels: vi.fn(async () => null),
+    fetchEsaAdbTaxonomy: vi.fn(async () => null),
     fetchLiveStreams: vi.fn(async () => null),
     fetchFleetTles: vi.fn(async () => []),
     getNextEsaTelemetryFrame: vi.fn(async () => null),

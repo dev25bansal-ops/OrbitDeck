@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState, useEffect } from 'react';
-import { liveTelemetryService, LiveStreamData, FleetTle, EsaAdbCatalog, probeDatasetPresence, DatasetPresence } from '../../services/liveTelemetryService';
+import { liveTelemetryService, LiveStreamData, FleetTle, EsaAdbCatalog, EsaAdbTaxonomy, probeDatasetPresence, DatasetPresence } from '../../services/liveTelemetryService';
+import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import {
   Database, CheckCircle2,
   Satellite, SunMedium, X, Activity, Wind, Radio, HardDriveDownload
@@ -10,6 +11,19 @@ interface EsaFrame {
   timestamp: string;
   value: number;
   isAnomaly: boolean;
+}
+
+/**
+ * Share of fully-tagged types in one shape bucket, as a whole percent.
+ *
+ * Returns an em dash rather than 0 when there is nothing to divide: a zero
+ * denominator means the taxonomy failed to load or is empty, and rendering
+ * `0%` there would read as "no multivariate anomalies exist" — the opposite
+ * of the truth — instead of "we do not know".
+ */
+function coveragePct(part: number, total: number): string {
+  if (!Number.isFinite(total) || total <= 0) return '—';
+  return String(Math.round((part / total) * 100));
 }
 
 interface DatasetSummary {
@@ -231,9 +245,10 @@ interface AdbCardProps {
   catalog: EsaAdbCatalog;
   frame: { channel: string; timestamp: string; value: number } | null;
   labels: { totalLabels: number; rows: { ID: string; Channel: string; StartTime: string; EndTime: string }[] } | null;
+  taxonomy: EsaAdbTaxonomy | null;
 }
 
-const AdbCard = React.memo(function AdbCard({ catalog, frame, labels }: AdbCardProps) {
+const AdbCard = React.memo(function AdbCard({ catalog, frame, labels, taxonomy }: AdbCardProps) {
   // Labels for the channel currently being walked — the ones an operator
   // watching that trace would actually care about.
   const channelLabels = React.useMemo(
@@ -291,6 +306,57 @@ const AdbCard = React.memo(function AdbCard({ catalog, frame, labels }: AdbCardP
           <div className="text-[10px] text-slate-500">Anomaly labels unavailable from the backend.</div>
         )}
       </div>
+      {/* THE MODELLING GAP, MEASURED. Until now the adoption guide stated in
+          prose that "78% of ESA's anomalies are multivariate subsequences" and
+          nothing in the product showed it. Here the ratio is computed from
+          anomaly_types.csv, so it cannot drift from the dataset, and it sits
+          next to the seven faults an operator can actually rehearse — which is
+          the honest answer to "how much of what really went wrong can I drill". */}
+      <div className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2" data-testid="esa-adb-coverage">
+        {taxonomy ? (
+          <>
+            <div className="text-[10px] font-bold text-slate-700">
+              WHAT ACTUALLY FAILED vs WHAT YOU CAN REHEARSE
+            </div>
+            <div className="text-[10px] text-slate-500 leading-snug mt-0.5">
+              {taxonomy.totalTypes} published anomaly types ({taxonomy.source}). The twin rehearses{' '}
+              <span className="font-bold text-slate-700">{SUPPORTED_FAULT_TYPES.length} single-component faults</span>.
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+              <div className="bg-white rounded border border-slate-200 px-2 py-1">
+                <div className="text-[9px] text-slate-500 font-bold">MULTIVARIATE SUBSEQUENCE</div>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-sm font-extrabold text-rose-700">
+                    {coveragePct(taxonomy.shape.multivariateSubsequence, taxonomy.fullyTagged)}%
+                  </span>
+                  <span className="text-[9px] text-slate-500">
+                    ({taxonomy.shape.multivariateSubsequence} of {taxonomy.fullyTagged})
+                  </span>
+                </div>
+              </div>
+              <div className="bg-white rounded border border-slate-200 px-2 py-1">
+                <div className="text-[9px] text-slate-500 font-bold">UNIVARIATE SUBSEQUENCE</div>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-sm font-extrabold text-amber-700">
+                    {coveragePct(taxonomy.shape.univariateSubsequence, taxonomy.fullyTagged)}%
+                  </span>
+                  <span className="text-[9px] text-slate-500">
+                    ({taxonomy.shape.univariateSubsequence} of {taxonomy.fullyTagged})
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="text-[10px] text-slate-500 leading-snug mt-1.5">
+              <span className="text-rose-700 font-bold">The rose share is the gap.</span>{' '}
+              Those events span several channels over time; each shipped fault drives one
+              component. Stating it here is the point — a rehearsal plan that assumes
+              coverage is the expensive mistake.
+            </div>
+          </>
+        ) : (
+          <div className="text-[10px] text-slate-500">Anomaly taxonomy unavailable from the backend.</div>
+        )}
+      </div>
     </div>
   );
 });
@@ -339,6 +405,8 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
     totalLabels: number;
     rows: { ID: string; Channel: string; StartTime: string; EndTime: string }[];
   } | null>(null);
+  /** Published shape of what actually failed — drives the coverage panel. */
+  const [esaAdbTaxonomy, setEsaAdbTaxonomy] = useState<EsaAdbTaxonomy | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   // W59: has the FIRST live-stream poll completed (payload or not)? Distinct from
@@ -420,6 +488,14 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
       if (!mounted) return;
       if (labels) setEsaAdbLabels(labels);
     }).catch(recordFault('ESA-ADB labels request'));
+
+    // ESA-ADB anomaly taxonomy — the published shape of what failed, so the
+    // coverage panel states the modelling gap from the dataset and not from a
+    // number typed into the component. Non-fatal for the same reason as above.
+    liveTelemetryService.fetchEsaAdbTaxonomy().then(taxonomy => {
+      if (!mounted) return;
+      if (taxonomy) setEsaAdbTaxonomy(taxonomy);
+    }).catch(recordFault('ESA-ADB taxonomy request'));
 
     // Poll unified live streams every 30s (backend already caches from NOAA/CelesTrak)
     const loadStreams = async () => {
@@ -706,7 +782,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
 
           {/* ESA-ADB Mission 1 Live Stream */}
           {esaAdbCatalog ? (
-            <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} labels={esaAdbLabels} />
+            <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} labels={esaAdbLabels} taxonomy={esaAdbTaxonomy} />
           ) : (
             /* NOT-INSTALLED state. Before this, the whole ESA-ADB section was
                `{catalog && <AdbCard/>}` — absent data made it vanish entirely,
