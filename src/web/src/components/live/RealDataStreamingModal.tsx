@@ -227,9 +227,19 @@ const EsaFrameCard = React.memo(function EsaFrameCard({ feed, ingest, frameCount
   );
 });
 
-interface AdbCardProps { catalog: EsaAdbCatalog; frame: { channel: string; timestamp: string; value: number } | null; }
+interface AdbCardProps {
+  catalog: EsaAdbCatalog;
+  frame: { channel: string; timestamp: string; value: number } | null;
+  labels: { totalLabels: number; rows: { ID: string; Channel: string; StartTime: string; EndTime: string }[] } | null;
+}
 
-const AdbCard = React.memo(function AdbCard({ catalog, frame }: AdbCardProps) {
+const AdbCard = React.memo(function AdbCard({ catalog, frame, labels }: AdbCardProps) {
+  // Labels for the channel currently being walked — the ones an operator
+  // watching that trace would actually care about.
+  const channelLabels = React.useMemo(
+    () => (labels && frame ? labels.rows.filter((r) => r.Channel === frame.channel) : []),
+    [labels, frame],
+  );
   return (
     <div className="space-y-2">
       <span className="font-bold text-slate-900 block text-xs">ESA Anomaly Dataset — Mission 1 Telemetry Stream (Zenodo DOI: 10.5281/zenodo.12528696)</span>
@@ -243,6 +253,43 @@ const AdbCard = React.memo(function AdbCard({ catalog, frame }: AdbCardProps) {
         <div>[ESA-ADB-STREAM] Mission 1 (2004) · License: {catalog.license}</div>
         <div>[ESA-ADB-STREAM] Channel {frame?.channel || '—'} @ {frame?.timestamp || '—'} → value {frame ? frame.value : '—'}</div>
         <div className="text-slate-500">Anomalous intervals: labels.csv · Channels stored: datasets/raw/esa_adb/csv/channels/</div>
+      </div>
+      {/* Ground-truth annotations. Labelled as HISTORY, not training data:
+          these record what happened on ESA's spacecraft, not a response an
+          operator gave and not a fault injected for a drill. */}
+      <div className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2" data-testid="esa-adb-labels">
+        {labels ? (
+          <>
+            <div className="text-[10px] font-bold text-slate-700">
+              GROUND-TRUTH ANOMALY LABELS — {labels.totalLabels.toLocaleString()} intervals (Mission 1)
+            </div>
+            <div className="text-[10px] text-slate-500 leading-snug mt-0.5">
+              Real annotated events from ESA's spacecraft — history, not a rehearsal score.
+            </div>
+            {frame ? (
+              channelLabels.length > 0 ? (
+                <ul className="mt-1.5 space-y-0.5">
+                  {channelLabels.slice(0, 3).map((r, i) => (
+                    <li key={`${r.ID}-${i}`} className="text-[10px] text-amber-800 font-mono">
+                      {r.ID} · {r.StartTime.slice(0, 10)} → {r.EndTime.slice(0, 10)}
+                    </li>
+                  ))}
+                  {channelLabels.length > 3 && (
+                    <li className="text-[10px] text-slate-500">+{channelLabels.length - 3} more on {frame.channel}</li>
+                  )}
+                </ul>
+              ) : (
+                <div className="mt-1 text-[10px] text-slate-500">
+                  No annotated intervals on {frame.channel}.
+                </div>
+              )
+            ) : (
+              <div className="mt-1 text-[10px] text-slate-500">Waiting for the channel walk to select a channel…</div>
+            )}
+          </>
+        ) : (
+          <div className="text-[10px] text-slate-500">Anomaly labels unavailable from the backend.</div>
+        )}
       </div>
     </div>
   );
@@ -275,6 +322,23 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const [esaFrameCount, setEsaFrameCount] = useState(0);
   const [esaAdbCatalog, setEsaAdbCatalog] = useState<EsaAdbCatalog | null>(null);
   const [esaAdbFrame, setEsaAdbFrame] = useState<{ channel: string; timestamp: string; value: number } | null>(null);
+  /**
+   * ESA-ADB ground-truth anomaly labels.
+   *
+   * The whole pipeline for these already existed — `labels.csv` on disk, the
+   * `/api/telemetry/esaadb-labels` route (3,589 rows), and a typed
+   * `fetchEsaAdbLabels()` client method — and nothing called it. The modal said
+   * "Anomalous intervals: labels.csv" without ever showing one. This is the
+   * missing last step, not a new capability.
+   *
+   * These are annotations of what ACTUALLY happened on ESA's spacecraft, not
+   * faults injected for training and not a scored operator response. The card
+   * says so, so nobody reads this as rehearsal evidence.
+   */
+  const [esaAdbLabels, setEsaAdbLabels] = useState<{
+    totalLabels: number;
+    rows: { ID: string; Channel: string; StartTime: string; EndTime: string }[];
+  } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   // W59: has the FIRST live-stream poll completed (payload or not)? Distinct from
@@ -348,6 +412,14 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
       setFeedDiagnostics(prev => appendUniqueDiagnostic(prev,
         'ESA-ADB catalog request returned no catalog · backend answered without data'));
     }).catch(recordFault('ESA-ADB catalog request'));
+
+    // ESA-ADB ground-truth anomaly labels — the pipeline existed end to end and
+    // was never called from here. Failure is non-fatal: the channel stream is
+    // still useful without the annotations, so this only records a diagnostic.
+    liveTelemetryService.fetchEsaAdbLabels().then(labels => {
+      if (!mounted) return;
+      if (labels) setEsaAdbLabels(labels);
+    }).catch(recordFault('ESA-ADB labels request'));
 
     // Poll unified live streams every 30s (backend already caches from NOAA/CelesTrak)
     const loadStreams = async () => {
@@ -634,7 +706,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
 
           {/* ESA-ADB Mission 1 Live Stream */}
           {esaAdbCatalog ? (
-            <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} />
+            <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} labels={esaAdbLabels} />
           ) : (
             /* NOT-INSTALLED state. Before this, the whole ESA-ADB section was
                `{catalog && <AdbCard/>}` — absent data made it vanish entirely,

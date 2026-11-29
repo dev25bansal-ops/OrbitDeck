@@ -50,6 +50,19 @@ An alias table accepts common synonyms and maps them onto those seven — among 
 
 **Extending the vocabulary is a code change, not a configuration change.** The fault list is compiled into the shared package and consumed by both the web client and the server's room validation.
 
+**The gap is measurable, and it is measured against real spacecraft.** ESA's Anomaly Dataset is 200 annotated anomaly types from a real mission, tagged on four axes. Against the seven univariate, local, single-component faults this engine models, the published distribution is:
+
+- **153 types (78% of the 196 fully tagged rows) are multivariate subsequences** — several channels drifting together over a span of time, 91 of them plain `Anomaly` and 62 a `Rare Event`.
+- **31 types (16%) are univariate subsequences** — one channel, over time.
+- **12 types (6%) are point events**, a single sample going wrong.
+- **4 carry the category `Communication Gap`** and no shape at all.
+
+`Category` over the full 200 splits 118 Anomaly, 78 Rare Event, 4 Communication Gap; `Locality` is 113 global against 83 local.
+
+The modelling implication is direct: **roughly four fifths (78%) of what actually went wrong on ESA's spacecraft is multivariate and evolving, while each shipped fault drives one component down one dimension.** This is not a guess. `physicsEngine.ts` arms each fault on a single quantity and gives it a matching single-quantity recovery tail: `COMMS_LINK_LOSS` ramps TX power (with BER and data rate riding along), `POWER_RAIL_FAILURE` ramps the bus, `SENSOR_RAIL_DROPOUT` ramps cell-1 temperature. They are *coherent* multivariate — an operator sees several readings move — but they are not *independent* multivariate faults, which is what the ESA distribution is full of. That distinction is the honest shape of the gap, and the 78% is the number to quote when you argue for engine work rather than scenario work.
+
+Reading the anomaly *labels* is a shipped feature (see `ccsds-integration`); reading the *taxonomy* into a view of its own is not yet.
+
 ## Worked example: an FMECA row through the taxonomy
 
 Take the row *"Reaction wheel bearing degradation → increased friction → attitude jitter → recover by switching to cold spare."* It maps directly to `RW2_BEARING_DEGRADATION`, and the parameter that matters is `friction_rate_per_sec` — one of the six live keys. You can tune how fast the wheel degrades and rehearse the isolation-and-switch procedure in a library scenario close to your own.

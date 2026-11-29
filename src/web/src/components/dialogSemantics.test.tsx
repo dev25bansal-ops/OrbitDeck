@@ -87,6 +87,10 @@ vi.mock('../services/liveTelemetryService', () => ({
   liveTelemetryService: {
     getCorpusMetadata: vi.fn(async () => null),
     fetchEsaAdbCatalog: vi.fn(async () => null),
+    // The modal now calls this on mount. A mock that omits it makes the
+    // component throw on `undefined.then` and the dialog-semantics assertion
+    // fails for a fixture reason, not the behaviour it exists to check.
+    fetchEsaAdbLabels: vi.fn(async () => null),
     fetchLiveStreams: vi.fn(async () => null),
     fetchFleetTles: vi.fn(async () => []),
     getNextEsaTelemetryFrame: vi.fn(async () => null),

@@ -35,6 +35,7 @@ import { RealDataStreamingModal } from './RealDataStreamingModal';
 const feed = vi.hoisted(() => ({
   getCorpusMetadata: vi.fn(),
   fetchEsaAdbCatalog: vi.fn(),
+  fetchEsaAdbLabels: vi.fn(),
   fetchLiveStreams: vi.fn(),
   fetchFleetTles: vi.fn(),
   getNextEsaTelemetryFrame: vi.fn(),
@@ -46,6 +47,7 @@ vi.mock('../../services/liveTelemetryService', () => ({
   liveTelemetryService: {
     getCorpusMetadata: feed.getCorpusMetadata,
     fetchEsaAdbCatalog: feed.fetchEsaAdbCatalog,
+    fetchEsaAdbLabels: feed.fetchEsaAdbLabels,
     fetchLiveStreams: feed.fetchLiveStreams,
     fetchFleetTles: feed.fetchFleetTles,
     getNextEsaTelemetryFrame: feed.getNextEsaTelemetryFrame,
@@ -107,6 +109,10 @@ beforeEach(() => {
     nasa: { totalChannels: 4, totalAnomalySequences: 2, spacecrafts: ['SMAP'], channels: ['SMAP_chan_1'] },
   });
   feed.fetchEsaAdbCatalog.mockResolvedValue({ totalChannels: 76, totalRows: 1000, license: 'CC-BY-4.0', channels: [{ channel: 'ch1' }] });
+  // Every other feed is primed here; the labels feed must be too, or the modal's
+  // `.then()` runs on `undefined` and every test in the file fails on a fixture
+  // omission rather than on the behaviour it is checking.
+  feed.fetchEsaAdbLabels.mockResolvedValue({ totalLabels: 0, rows: [] });
   feed.fetchLiveStreams.mockResolvedValue({ kp: { latest: { kp: 2, timestamp: '2026-10-02T12:00:00.000Z' } } });
   feed.fetchFleetTles.mockResolvedValue([]);
   feed.getNextEsaTelemetryFrame.mockResolvedValue(REAL_FRAME);
@@ -199,6 +205,28 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     // Persistent: the 30 s poll succeeding used to clear `streamError`; it must not erase this.
     await tick(30000);
     expect(text()).toContain('Dataset presence probe failed: probe socket hung up');
+  });
+
+  /**
+   * THE MISSING LAST STEP THIS PINS. `labels.csv`, the `/esaadb-labels` route
+   * and `fetchEsaAdbLabels()` all existed; nothing called the client method, so
+   * the modal printed "Anomalous intervals: labels.csv" and never showed one.
+   *
+   * Non-vacuity: with the fetch removed the label block reads "unavailable",
+   * which is exactly the state the product shipped in.
+   */
+  it('renders ESA-ADB ground-truth labels, and calls them history not a rehearsal score', async () => {
+    feed.fetchEsaAdbLabels.mockResolvedValue({
+      totalLabels: 3589,
+      rows: [{ ID: 'id_1', Channel: 'channel_1', StartTime: '2004-12-01T20:42:15.429Z', EndTime: '2004-12-08T22:55:45.429Z' }],
+    });
+    const { text } = await mountAndSettle();
+
+    expect(text()).toContain('GROUND-TRUTH ANOMALY LABELS');
+    expect(text()).toContain('3,589');
+    // The distinction that keeps this honest: annotations of what happened on
+    // ESA's spacecraft are not evidence that a trainee performed well.
+    expect(text()).toContain('history, not a rehearsal score');
   });
 
   it('surfaces an ESA-ADB catalog answer of null, and says the DATASET is missing rather than hiding the section', async () => {

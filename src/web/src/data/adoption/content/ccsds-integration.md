@@ -62,17 +62,29 @@ this is no longer a plan.
   Tools → Real ingest feeds. Verified live.
 
 **What "plays" means here, precisely.** The console streams real channel values
-and lets you watch them move. It does **not** yet overlay the dataset's
-ground-truth anomaly labels, and it does **not** score a run against them. So
-this is real-flight *replay*, not a scored rehearsal — do not confuse the two.
+and lets you watch them move, and it now shows the dataset's ground-truth
+anomaly labels alongside them. It does **not** score a run against those
+labels. So this is real-flight *replay with annotations*, not a scored
+rehearsal — do not confuse the two.
 
-**The annotations exist but are not shown yet.** The dataset's `labels.csv`
-(3,589 rows for Mission 1: `ID, Channel, StartTime, EndTime`) and
-`anomaly_types.csv` (`Category` Anomaly / Rare Event, with dimensionality,
-locality and length) are present locally and unread. Marking them on the
-already-playing channels is the natural next step and a small one. It is still
-**not** rehearsal: the labels record what actually happened on ESA's
-spacecraft, not what an operator did in response.
+**The annotations are shown, and only the ones on the channel you are watching.**
+The ESA panel reads `labels.csv` and prints a
+`GROUND-TRUTH ANOMALY LABELS — 3,589 intervals (Mission 1)` block, filtered to
+the channel currently being walked. `channel_12` carries 40 annotated intervals
+and `channel_41` carries 212, so a channel with none (such as `channel_1`) reads
+`No annotated intervals on channel_1.` rather than an invented mark. This is
+still **not** rehearsal: the labels record what actually happened on ESA's
+spacecraft, not what an operator did in response to it.
+
+**The anomaly taxonomy is read but not yet surfaced.** `anomaly_types.csv`
+holds 200 anomaly *types* across Mission 1, each tagged on four axes:
+**Category** (118 Anomaly, 78 Rare Event, 4 Communication Gap),
+**Dimensionality** (164 multivariate, 32 univariate), **Locality** (113 global,
+83 local) and **Length** (184 subsequence, 12 point). The distribution is a
+real constraint on anyone who wants to rehearse these events: 78% of the fully
+tagged types are multivariate subsequences, while the shipped twin models seven
+single-component faults. The numbers are in `fault-taxonomy-mapping`, which is
+where they belong; the taxonomy is not yet rendered as a view of its own.
 
 **Missions 2 and 3 are not converted.** Only Mission 1 is registered.
 

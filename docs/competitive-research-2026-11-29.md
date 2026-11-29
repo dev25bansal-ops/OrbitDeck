@@ -787,6 +787,36 @@ scroll" into "watch real telemetry scroll **with the mission's own ground truth
 marked**". That is the difference between a demo and a review tool, and it is
 the natural next step.
 
+**Done (2026-11-29).** The overlay shipped: the ESA panel now prints
+`GROUND-TRUTH ANOMALY LABELS — 3,589 intervals (Mission 1)` filtered to the
+channel being walked, and says `No annotated intervals on channel_1.` where a
+channel has none. Counts differ by channel (`channel_12` 40, `channel_41` 212),
+which is the join being correct rather than invented.
+
+**The distribution, read from the CSV (2026-11-29).** 200 anomaly types for
+Mission 1, 196 of them fully tagged:
+
+| Dimension | Distribution |
+|---|---|
+| Category | 118 Anomaly · 78 Rare Event · 4 Communication Gap |
+| Dimensionality | 164 multivariate · 32 univariate · 4 blank |
+| Locality | 113 global · 83 local · 4 blank |
+| Length | 184 subsequence · 12 point · 4 blank |
+
+Cross-tabulated by shape, the 196 fully tagged rows split **153 multivariate
+subsequences (78%)**, **31 univariate subsequences (16%)** and **12 point events
+(6%)**. Of the 153, 91 are plain `Anomaly` and 62 a `Rare Event`.
+
+**Why that number is a sales argument, not trivia.** Every OrbitDeck fault
+drives one component by id and gets a matching recovery tail
+(`physicsEngine.ts`: `RW2` → wheel 2, `CELL2_RUNAWAY` → cell 2,
+`STAR_TRACKER_LOCK_LOSS` → star tracker 1, `SENSOR_RAIL_DROPOUT` → cell-1
+thermistor). Those effects are *coherent* multivariate — an operator sees TX
+power, BER and data rate move together under `COMMS_LINK_LOSS` — but they are
+not *independent* multivariate faults. Against a published distribution that is
+78% multivariate subsequence, that is the measured shape of the modelling gap,
+and it belongs in `fault-taxonomy-mapping` rather than in a slide.
+
 But it is **not** scored rehearsal. The labels are what *actually happened* on
 ESA's spacecraft; a rehearsal scores what an *operator did in response*. The
 console would be replaying history with annotations, not training anyone. The
