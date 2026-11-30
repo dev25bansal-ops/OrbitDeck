@@ -1973,3 +1973,43 @@ non-synthetic AAR — I read the bridge code (`reportCampaignFDIRTiming` →
 `takeCampaignFDIRTiming`) and it is wired correctly, but exercising it needs
 working through a 3-step checklist with real timings, which is a separate walk.
 That is the next verification, not a claim I can make now.
+
+---
+
+## Round 37, addendum — working the FDIR checklist does not produce an AAR
+
+The addendum above says the loop works. It works for the **campaign** path
+(Start Campaign → Complete Current → AAR). This addendum records that the
+**free-play console** path does not, and that is a real gap.
+
+**What was done, live, on the TTC station** (the one whose panel roster carries
+`FDIR RESPONSE CHECKLIST`):
+
+1. Pressed BEGIN COUNTDOWN — checklist rendered with step 1
+   "Acknowledge RW-2 Alarm", a live timer, and **Confirm & Proceed**.
+2. Pressed it. The checklist advanced to step 4.
+   *(I first searched only for "Confirm & Proceed" and concluded no button
+   existed. That was my error — the label is
+   `step.commandSnippet ? 'Uplink Recovery CMD' : 'Confirm & Proceed'`, so step
+   4's button reads **Uplink Recovery CMD**. Widened the search and found it.)*
+3. Pressed **Uplink Recovery CMD**.
+4. **No AAR was produced.** `twinStore.snap.aarRecord` stayed null, no debrief
+   dialog opened, and no score appeared anywhere.
+5. The checklist then **reset to step 1 at 2:13** rather than completing.
+
+**Why this matters.** The campaign path needs an instructor to configure and
+start a PSLV-C59 campaign. A trainee or an evaluating buyer working the console
+directly — which is the obvious first thing anyone tries — cannot reach an AAR at
+all. The product's headline artifact is gated behind a flow that isn't the one a
+new user finds.
+
+**What is NOT yet established, and must not be guessed.** Whether the reset is
+(a) the checklist finishing and the scenario auto-restarting, (b) a rejected
+command re-arming the scenario, or (c) a defect in the completion handler. The
+on-screen timer going from 0:20 to 2:13 suggests the scenario restarted, but I
+have not read the completion path and will not claim which it is.
+
+**Next step, stated so it is not lost.** Instrument
+`FDIRChecklistPanel.handleStepComplete` and the `onCompleteScenario` prop on
+route `/mcc` to see whether the callback fires, what it receives, and where the
+AAR it should build goes. That is a focused read, not a broad hunt.
