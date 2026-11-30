@@ -1889,3 +1889,42 @@ actually depends on, true on both paths.
 look broken at first contact for an unknown period. It was found by walking the
 buyer's path, not by a test, and the only durable outcome is that the next such
 defect now has a test standing where it can be caught.
+
+---
+
+## Round 36 — NIST IR 8270 does not mention training, and the copy I had was withdrawn
+
+**The question I left open in Round 35.** Does NIST's satellite cybersecurity
+framework impose anything on an operator-training tool? If it did, OrbitDeck
+sells into a procurement gate it does not satisfy, and that would be a real gap.
+
+**The answer: no, and the citation was also stale.** `pdftotext` on the fetched
+PDF returns 2,201 lines and the string "training" appears **zero times**. The
+document maps commercial satellite operations onto the NIST Cybersecurity
+Framework's functions — overwhelmingly `PR.DS` (data security), `PR.AC` (access
+control), `PR.PT` (protective technology), `DE.CM` (continuous monitoring) — all
+of it about systems and access, none of it about people rehearsing responses.
+
+The second finding is about my own sourcing: the file I fetched is stamped
+**"Withdrawn Draft — Withdrawal Date February 25, 2022"**, superseded by the
+2nd Public Draft of NIST IR 8270 (February 2022). I cited it in Round 35 as
+current. It is not. A citation to a withdrawn draft is exactly the
+borrowed-authority error this log keeps catching, and I caught it only because
+`pdftotext` let me read the first page.
+
+**What this means for the product.** A satellite builder's cybersecurity
+procurement gate does not require operator training, so OrbitDeck is neither
+blocked by it nor able to ride it as a compliance story. The relevant
+procurement argument stays what `startup-strategy.md` already says: **rehearsal
+evidence for a review board**, not cybersecurity compliance. That is now
+positively established rather than assumed.
+
+**What it does NOT establish.** That no other framework requires training —
+ISO 27001, NIST 800-53's AT (Awareness and Training) family, and any national
+space-security scheme were not checked. NIST 800-53 AT does exist as a control
+family, and it is about security-awareness training, not fault-response
+rehearsal — but I have not read it this round and am not claiming what it says.
+
+**Process note.** `pdftotext` is available on this machine (`/mingw64/bin`), so
+PDF sources are readable after all — the earlier "binary PDF, cannot read"
+conclusion was wrong. Use it before declaring a document unreadable.
