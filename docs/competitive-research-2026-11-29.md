@@ -2013,3 +2013,56 @@ have not read the completion path and will not claim which it is.
 `FDIRChecklistPanel.handleStepComplete` and the `onCompleteScenario` prop on
 route `/mcc` to see whether the callback fires, what it receives, and where the
 AAR it should build goes. That is a focused read, not a broad hunt.
+
+---
+
+## Round 38 — the free-play AAR is fixed. A score/status contradiction is not.
+
+**The fix.** Round 37 recorded that working the FDIR checklist on the free-play
+console produced no AAR. The cause was one line in `ConsoleLayout.tsx`:
+
+    onCompleteScenario={() => twinStore.handleScenarioComplete()}
+
+`handleScenarioComplete(timing?)` is built to receive the run's real metrics —
+elapsed seconds, per-step completions, rejected commands — and
+`FDIRChecklistPanel` passes all three. The console callback **dropped the
+argument**. With `timing` undefined the handler falls back to `elapsed = 1`,
+`stepsDone = activeScenario.steps.length` and `rejected = 0`, so every free-play
+AAR would have been built from fabricated inputs: full marks for any run
+regardless of what the operator did. `WorkspaceGrid` already forwarded the prop
+correctly; this site did not.
+
+**Verified live, after the fix.** Completing all four checklist steps on the TTC
+station now opens an AAR with:
+
+| Field | Before | After |
+|---|---|---|
+| AAR produced | **no dialog at all** | produced |
+| `isSynthetic` | — | **false** (a real record) |
+| Total Elapsed | would have been `1s` | **58s** — the actual run |
+| Checklist Steps | would have been all, unconditionally | **4/4**, from real completions |
+| Status | would have defaulted to `Recovered` | **Mission Impaired** |
+
+**A SECOND inconsistency the fix exposed.** That same AAR reads
+`OPERATOR READINESS SCORE 100 / 100` beside `Status: Mission Impaired` and
+`POST-RECOVERY SUBSYSTEM INTEGRITY … 96%`. Three numbers that should agree and
+do not.
+
+Reading the formula: `status` is `Mission Impaired` when `globalHealth < 60`,
+while `score` is `100 − penalties + healthBonus` clamped to [0,100]. The health
+bonus (+15) can carry the score to 100 while `globalHealth` is still under the
+status threshold. And the integrity grid reports **subsystem** integrity (96%),
+a third measure again.
+
+So a run can be labelled Mission Impaired while displaying a perfect score —
+the worst possible pairing on the artifact an operator debriefs on. Either the
+score must be capped by the status, or the status must derive from the score.
+**I have not changed this**, because choosing between those is a product
+decision about what the score MEANS, not a bug fix, and inventing one would be
+the kind of unilateral scoring change that quietly invalidates every previously
+issued certificate hash.
+
+**What is not covered by a test.** The mock now captures the forwarded timing
+(`completeScenarioTiming`) so a future test can assert it, but no test yet walks
+the checklist to completion through `ConsoleLayout`. The live walk above is the
+only evidence, and it is recorded as such rather than implied to be gated.

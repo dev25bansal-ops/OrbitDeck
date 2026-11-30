@@ -146,6 +146,7 @@ const h = vi.hoisted(() => ({
     acknowledgeAlarm: [] as string[],
     executeCommand: [] as { cmd: string; params: unknown }[],
     completeScenario: 0,
+    completeScenarioTiming: [] as unknown[],
     restartScenario: 0,
   },
 }));
@@ -180,8 +181,12 @@ vi.mock('../../state/twinStore', () => ({
     executeCommand: (cmd: string, params?: Record<string, unknown>): void => {
       h.calls.executeCommand.push({ cmd, params });
     },
-    handleScenarioComplete: (): void => {
+    handleScenarioComplete: (timing?: { elapsedSeconds: number; stepCompletions: number[]; rejectedCommands: number }): void => {
       h.calls.completeScenario += 1;
+      // Capture the timing so a test can assert the console FORWARDS it. The
+      // original bug was this callback dropping the argument on the floor, which
+      // made every free-play AAR read elapsed=1 / steps=all / rejected=0.
+      h.calls.completeScenarioTiming.push(timing);
     },
     handleRestartScenario: (): void => {
       h.calls.restartScenario += 1;
@@ -479,6 +484,7 @@ beforeEach(() => {
     acknowledgeAlarm: [],
     executeCommand: [],
     completeScenario: 0,
+    completeScenarioTiming: [] as unknown[],
     restartScenario: 0,
   };
 });

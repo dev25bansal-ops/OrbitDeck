@@ -451,7 +451,16 @@ const ChecklistTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
             scenario={activeScenario}
             satelliteState={state}
             onExecuteCommand={(cmd, params) => twinStore.executeCommand(cmd, params)}
-            onCompleteScenario={() => twinStore.handleScenarioComplete()}
+            // The timing argument is LOAD-BEARING. FDIRChecklistPanel reports the
+            // real run — elapsed seconds, per-step completions, rejected commands —
+            // and this callback used to drop it on the floor:
+            // `() => handleScenarioComplete()`. With no timing the handler falls
+            // back to `elapsed=1`, `stepsDone = all steps`, `rejected=0`, so the
+            // AAR was built from fabricated inputs: a full-marks record for any
+            // run, regardless of what the operator did. Passing it through is what
+            // makes the debrief reflect the actual run. (WorkspaceGrid already
+            // forwarded it; this site did not.)
+            onCompleteScenario={(timing) => twinStore.handleScenarioComplete(timing)}
             onRestartScenario={() => twinStore.handleRestartScenario()}
           />
         </React.Suspense>
