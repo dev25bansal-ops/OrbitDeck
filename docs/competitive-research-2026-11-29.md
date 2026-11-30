@@ -1787,3 +1787,105 @@ COUNTDOWN sees an empty strip bank and an annunciator claiming all systems
 nominal. That remains the single highest-priority defect in the project, and it
 is now narrowed to the worker→store frame path rather than "somewhere in the
 console".
+
+---
+
+## Round 34 — the console is alive. Three stacked defects, all in teardown.
+
+**Round 32 measured it broken. Round 33 found cause 1. This round found causes 2
+and 3, fixed all three, and verified the product working.**
+
+**Cause 1 (fixed in 018fb305).** Docked mode never started the transport ticker;
+`useTwinTicker()` had exactly one caller, and it lived in the WINDOWS-only shell.
+
+**Cause 2 — disposal orphaned the singleton.** `AutoTwinTransport.dispose()` set
+`dead = true` and terminated the worker, but never cleared the module-level
+`instance`. `getTwinTransport()` creates only when `instance` is null, so the
+next call — and therefore the next `startTicker()` — handed back the **same dead
+object**. Every `post()` then hit `if (!this.dead)` and dropped silently. Fixed
+by nulling `instance` in `dispose()`, and by having `twinStore.dispose()`
+re-acquire with `getTwinTransport()` (the store had captured the transport once
+in its constructor, `readonly`).
+
+**Cause 3 — disposal unsubscribed the store permanently.** `twinStore.dispose()`
+calls `this.unsubscribeSnapshots()`, and the subscription was created once in the
+constructor and never re-established. So even with a fresh, live transport the
+store was listening to nothing. The worker *was* delivering snapshots all along —
+`impl.sawFirstSnapshot` was `true` — there was simply no handler attached. Fixed
+by extracting `bindSnapshotStream()` and calling it from both the constructor and
+`dispose()`.
+
+**Why it only bit under StrictMode.** React runs an effect's cleanup immediately
+after the first mount in development. `App`'s teardown effect calls
+`twinStore.dispose()`, so the very first mount disposed the transport, orphaned
+the singleton, and unsubscribed the store — then the second mount reused all
+three corpses. In production (single mount) this may never have fired, which is
+consistent with the suite passing and the demo looking dead.
+
+**Verified live, not in tests.**
+
+| Reading | Before | After |
+|---|---|---|
+| `twinStore.tickCounter` | 0, frozen | **669 and climbing** |
+| `snap.history.length` | 0 | **66** |
+| BUS INTEGRITY strips | all `not telemetered` | **GLOBAL HEALTH 65.0%, ALTITUDE 530.9km, ORBITAL VELOCITY 7.6km/s, K-INDEX 1.7Kp** |
+| Footer | `NO DATA — buffer empty` | **`LIVE · SNAPSHOTS 1 Hz — 66 SNAPSHOTS · 60 s`** |
+| Annunciator | claimed nominal over empty strips | **4 real alarms with ACK buttons** |
+
+Injecting `ADCS: RW-2 Friction` then moved health 65% → 85% and altitude
+531.3 → 531.5 km — the fault→telemetry→operator loop a buyer actually pays for.
+
+**Two wiring mistakes I made mid-fix, both caught immediately.** I first wrote
+`bindSnapshotStream` as a prototype method; this class uses field initialisers
+and the constructor runs before methods bind, so it threw
+`this.bindSnapshotStream is not a function`. Then, as a field, it was declared
+*after* the constructor and therefore assigned too late — same error. Moving the
+field above the constructor fixed it. Worth noting because `tsc` passed both
+times: the type system cannot see class-field initialisation order.
+
+---
+
+## Round 35 — closing the test gap that let a dead console ship
+
+**The gap.** Three teardown defects made the console report LIVE with no data
+(Rounds 32–34). Every one of them survived a full green suite, because every
+suite renders components against a MOCKED store and asserts what they draw with
+the frames they are handed. Nothing asserted that a *running* store produces
+frames at all. The join between "ticker started" and "history grows" had no
+test, and that is precisely where all three bugs lived.
+
+**The test.** `tests/unit/tickChain.test.ts` drives the REAL store against the
+REAL main-thread transport through that join:
+
+    startTicker() → transport ticks → ingestSnapshot → history grows
+
+and then the teardown sequence that broke it:
+
+    dispose() → re-acquire → startTicker() → history grows AGAIN
+
+**Non-vacuity, checked properly.** I reverted both fixes and re-ran: three of the
+five tests fail, including the one whose message is the exact product symptom —
+*"no frames reached the store — the console would render empty"*. Restoring the
+fixes returns 5/5. A regression test that cannot fail on the bug is decoration.
+
+**A SECOND asymmetry found while writing it.** `AutoTwinTransport.dispose()`
+nulls the module singleton (fixed in 911946fb), but `MainThreadTwinTransport`
+— the fallback — did not, because on that path the singleton *is* the transport
+and it held no reference to the module variable. So disposing the fallback left
+`getTwinTransport()` returning a destroyed twin, and the console would stay dark
+after a StrictMode teardown **on the fallback path only** — the path a browser
+takes when Workers are unavailable. Fixed with `if (instance === this) instance
+= null`. A worker-only fix would have looked complete and failed silently for
+every user whose browser falls back.
+
+**A test-design mistake worth recording.** My first version asserted
+`getTwinTransport()` returns a different object after `dispose()`. That passed
+on the worker path and failed on the main-thread path, not because the product
+was wrong but because the assertion encoded an implementation detail of one
+branch. Rewritten to assert the STORE re-acquires — the contract the console
+actually depends on, true on both paths.
+
+**Cost of the gap, stated plainly.** This defect made the product's core demo
+look broken at first contact for an unknown period. It was found by walking the
+buyer's path, not by a test, and the only durable outcome is that the next such
+defect now has a test standing where it can be caught.

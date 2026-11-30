@@ -698,6 +698,13 @@ export class MainThreadTwinTransport implements TwinTransport {
     this.stopTicker();
     this.twin.destroy();
     this.listeners.clear();
+    // Same contract as AutoTwinTransport.dispose(): a disposed transport must
+    // not be handed out again. On this (fallback) path the singleton IS this
+    // object, so nothing else can clear it — without this line,
+    // getTwinTransport() keeps returning the destroyed twin and the console
+    // stays dark after a StrictMode teardown, exactly as it did on the worker
+    // path before 911946fb.
+    if (instance === this) instance = null;
   }
 
   protected emit(state: SatelliteState, wallMs: number): void {
