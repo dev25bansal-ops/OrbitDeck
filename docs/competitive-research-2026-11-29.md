@@ -1928,3 +1928,48 @@ rehearsal — but I have not read it this round and am not claiming what it says
 **Process note.** `pdftotext` is available on this machine (`/mingw64/bin`), so
 PDF sources are readable after all — the earlier "binary PDF, cannot read"
 conclusion was wrong. Use it before declaring a document unreadable.
+
+---
+
+## Round 37 — the end of the loop, walked. It works, and the honesty guards hold.
+
+Previous rounds fixed the console; this round walked the part a buyer takes away —
+the after-action record and the certificate.
+
+**The path walked, live.**
+
+1. Tools → Campaign → **Start Campaign** — Pause and "Complete Current (AAR)"
+   became enabled. The disabled-state logic is correct.
+2. **Complete Current (AAR)** — an AAR dialog appeared for the scenario
+   "RW-2 Bearing Friction — Separation Tip-Off".
+3. **View Certificate** — the certificate modal opened.
+
+**The thing I suspected was a defect, and was not.** The AAR read
+`OPERATOR READINESS SCORE 100/100, Status: Recovered` for a run in which I had
+done nothing. That looks like a product awarding full marks for no work.
+
+Reading the code, it is exactly right instead. `CampaignRunner` passes the FDIR
+timing only if the checklist panel reported one (`takeCampaignFDIRTiming()`);
+with no data it passes `{}`, so `hasRealData` is false, and `buildAAR` sets
+`isSynthetic: !hasRealData` — the record is badged **SYNTHETIC — DEMO RUN**. The
+100 is the documented synthetic fallback, and it is labelled as such. A run where
+nobody worked a checklist *should* be marked as a demo rather than scored as
+performance, and it is.
+
+**The guard reaches the artifact, not just the chrome.** The certificate for that
+synthetic record carries, in its own body text:
+`SYNTHETIC — DEMO RUN — NOT A QUALIFICATION`. Not a tooltip, not a UI badge — the
+text a person reading the printed certificate would see. Combined with the
+Export/Print refusal verified earlier this session, a demo run cannot be
+mistaken for, or exported as, a qualification.
+
+**What this establishes.** The product's full loop — clock → fault → alarm →
+acknowledge → campaign completion → AAR → certificate — works end to end, and
+the honesty machinery survives to the final artifact. That is the first time in
+this session the loop has been verifiable without a defect in it.
+
+**What it does NOT establish.** That a *real* checklist run produces a
+non-synthetic AAR — I read the bridge code (`reportCampaignFDIRTiming` →
+`takeCampaignFDIRTiming`) and it is wired correctly, but exercising it needs
+working through a 3-step checklist with real timings, which is a separate walk.
+That is the next verification, not a claim I can make now.
