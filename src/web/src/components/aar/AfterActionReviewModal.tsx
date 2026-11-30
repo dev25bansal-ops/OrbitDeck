@@ -61,7 +61,24 @@ import { baselineQualifier, buildEvaluatorObservations } from './aarEvaluatorObs
  * the artifact an operator debriefs on.
  */
 const fmtSeconds = (value: number): string => (Number.isFinite(value) ? `${value}s` : '—');
-const fmtPct = (value: number): string => (Number.isFinite(value) ? `${value}%` : '—');
+/**
+ * Percentage for display.
+ *
+ * ROUNDED, because the underlying values are not all integers: `adcs` is
+ * `meanActiveWheelHealth()` — a mean of per-wheel health, so a real run produces
+ * `98.33333333333333`. Rendering that verbatim puts seventeen decimals on the
+ * artifact an operator debriefs on and hands to a review board. Measured live
+ * 2026-11-30 on a free-play run.
+ *
+ * Rounded at the DISPLAY layer, not the source: the unrounded value is what the
+ * record carries, and `score`/`status` are part of the canonical certificate
+ * input — silently changing stored precision would change hashes for records
+ * whose bytes were meant to be stable.
+ *
+ * Non-finite is still dropped to an em dash rather than coerced (W59 NAN-2):
+ * an absent measurement must never print as a number.
+ */
+const fmtPct = (value: number): string => (Number.isFinite(value) ? `${Math.round(value)}%` : '—');
 
 /** Bar fill as a finite 0–100 percentage; a non-finite input renders an EMPTY track. */
 const barWidth = (value: number): string =>

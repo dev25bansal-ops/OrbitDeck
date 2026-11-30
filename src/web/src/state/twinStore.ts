@@ -1097,7 +1097,7 @@ class TwinStore {
     const incompletePenalty = 5 * Math.max(0, totalSteps - stepsDone);
     const rejectionPenalty = 10 * rejected;
     const healthBonus = (s.globalHealth / 100) * 15;
-    const score = Math.round(
+    const rawScore = Math.round(
       Math.max(0, Math.min(100, 100 - timePenalty - incompletePenalty - rejectionPenalty + healthBonus))
     );
 
@@ -1105,6 +1105,25 @@ class TwinStore {
       stepsDone < totalSteps ? 'Mission Impaired'
       : s.globalHealth < 60 ? 'Mission Impaired'
       : 'Recovered';
+
+    // A RUN LABELLED "MISSION IMPAIRED" MUST NOT DISPLAY A PERFECT SCORE.
+    //
+    // Measured 2026-11-30 on a real free-play run: elapsed 58s against a 95s
+    // expert baseline, 4/4 steps, 0 rejected — so every penalty term was zero —
+    // with globalHealth 55. The +15 health bonus still applied IN FULL because it
+    // is additive and unconditional, giving 100 + 8.25 → clamped to 100. The
+    // status, meanwhile, hard-gates on `globalHealth < 60` and read
+    // "Mission Impaired". The debrief therefore showed "100 / 100" beside
+    // "Mission Impaired" — the worst pairing on the artifact an operator keeps.
+    //
+    // The score was not inflated; it was EARNED on speed and completeness. The
+    // inconsistency is that health is a hard gate for status and a small reward
+    // for score. Rather than rewrite the formula (which would change the score of
+    // every historical run and invalidate every issued certificate hash, since
+    // `score` is part of the canonical input), this caps only the IMPAIRED case
+    // at the top of the non-recovered band. Any recovered run keeps the exact
+    // score it computed before; no past certificate changes.
+    const score = status === 'Mission Impaired' ? Math.min(rawScore, 99) : rawScore;
 
     // S1 (W56): machine-assess the mission's own stated pass conditions. This is
     // the first and only production consumer of the criteria evaluator — before it

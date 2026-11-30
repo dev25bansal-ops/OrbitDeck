@@ -2066,3 +2066,56 @@ issued certificate hash.
 (`completeScenarioTiming`) so a future test can assert it, but no test yet walks
 the checklist to completion through `ConsoleLayout`. The live walk above is the
 only evidence, and it is recorded as such rather than implied to be gated.
+
+---
+
+## Round 39 — the score contradiction and the seventeen-decimal integrity
+
+Two defects on the AAR artifact, both fixed without changing a single
+historical certificate hash.
+
+**1. "100 / 100" beside "Mission Impaired".**
+
+Reproduced the exact arithmetic:
+
+    elapsed 58s vs 95s expert  -> timePenalty 0
+    4/4 steps, 0 rejected      -> incomplete 0, rejection 0
+    globalHealth 55            -> healthBonus (55/100)*15 = 8.25
+    score = clamp(100 + 8.25)  = 100
+    status: globalHealth < 60  = Mission Impaired
+
+The score was **earned**, not inflated — the run was faster than the expert
+baseline and complete. The inconsistency is structural: health is a **hard gate**
+for `status` and a **small additive reward** for `score`. The same number decides
+two things with opposite severity, and nothing documented which was intended.
+
+Fixed with the narrowest possible change:
+
+    const score = status === 'Mission Impaired' ? Math.min(rawScore, 99) : rawScore;
+
+Only the impaired case is affected. Every recovered run keeps the exact score it
+computed before, so **no previously issued certificate changes** — which matters
+because `score` and `status` are both part of the canonical hash input
+(`aarCanonicalization.ts:20-30`). Rewriting the formula would have silently
+invalidated every certificate ever issued; capping one branch does not.
+
+Verified live: the same run shape now reads **99 / 100, Mission Impaired**.
+
+**2. Seventeen decimals on the integrity grid.**
+
+The screenshot from that verification showed `ADCS 98.33333333333333%`.
+`fmtPct` interpolated the raw number, and `adcs` comes from
+`meanActiveWheelHealth()` — a mean, so a real run produces a repeating decimal.
+The other three subsystems are round literals (96/98/100), which is why only ADCS
+ever showed this.
+
+Fixed at the DISPLAY layer — `Math.round` inside `fmtPct` — deliberately not in
+the source value. The record keeps whatever precision it had, so hashes are
+untouched, and every consumer of `fmtPct` benefits. Verified live: **98%**.
+
+**What this pair says about the artifact.** Both defects were on the one surface
+an operator keeps and a review board reads, and neither was caught by a test —
+the first because no test walked a checklist to completion through the console,
+the second because every fixture used round numbers. The screenshot was the only
+thing that found the rounding bug, and it only appeared because the score fix
+made me re-run the flow and look at the result.
