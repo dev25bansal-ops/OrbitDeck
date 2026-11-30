@@ -169,7 +169,10 @@ class TwinStore {
   private scenarioListeners = new Set<Subscription>();
   private startupFaultTimer: ReturnType<typeof setTimeout> | null = null;
   private scenarioFaultTimer: ReturnType<typeof setTimeout> | null = null;
-  private unsubscribeSnapshots: () => void;
+  // Assigned by bindSnapshotStream() in the constructor; TS cannot trace
+  // through the arrow-field indirection, so the definite-assignment marker
+  // records what is already true at runtime.
+  private unsubscribeSnapshots!: () => void;
   // ── ADV-01: mission-event journal (deterministic branching) ─────────────
   /** Chronological record of every fault/command mutation on THIS console.
    *  Replayable as a timeline — the counterfactual engine reconstructs the

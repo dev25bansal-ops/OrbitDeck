@@ -554,16 +554,55 @@ export function laneY(lane: TimelineLane, height: number): number {
 /**
  * Nice tick times (aligned to multiples of the chosen step) covering
  * [tMin, tMax]. Step is the first of 5/15/30/60 min whose tick count fits
- * within MAX_TICKS (60 min when even that overflows).
+ * within the tick budget (60 min when even that overflows).
+ *
+ * THE BUDGET IS PIXELS WHEN A WIDTH IS GIVEN. `MAX_TICKS = 12` is sized for a
+ * desktop plot; on a 375 px phone the plot is ~320 px wide, so 12 labels of
+ * ~35 px land 21 px apart and overlap by roughly 40%. Measured live 2026-11-30
+ * at mobile width: labels at x = 96, 118, 139, 161 … with w = 35 each — the
+ * "T+01:00 T+02:00" row rendered as an illegible smear.
+ *
+ * `widthPx` is OPTIONAL so every existing caller keeps the old behaviour, and
+ * so a caller that has not measured its plot yet still gets sensible ticks.
+ * When supplied, the budget becomes `floor(widthPx / MIN_TICK_SPACING_PX)`,
+ * capped at MAX_TICKS — never more, so wide screens are unchanged.
  */
-export function tickMarks(tMin: number, tMax: number): number[] {
+export function tickMarks(tMin: number, tMax: number, widthPx?: number): number[] {
   if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMax <= tMin) return [];
+  // Roughly one label's rendered width plus breathing room. Slightly generous
+  // rather than tight: an overlapping label is worse than a missing one.
+  const MIN_TICK_SPACING_PX = 56;
+  const budget = Number.isFinite(widthPx) && (widthPx as number) > 0
+    ? Math.max(2, Math.min(MAX_TICKS, Math.floor((widthPx as number) / MIN_TICK_SPACING_PX)))
+    : MAX_TICKS;
   const span = tMax - tMin;
-  let step = TICK_STEPS_S[TICK_STEPS_S.length - 1] ?? 3600;
+  // Start at the finest step and walk coarser until the count fits the budget.
+  let step = 0;
   for (const s of TICK_STEPS_S) {
-    if (Math.floor(span / s) <= MAX_TICKS) {
+    if (Math.floor(span / s) <= budget) {
       step = s;
       break;
+    }
+  }
+  if (step === 0) {
+    // NO FIXED STEP FITS.
+    //
+    // With NO width supplied this is the long-standing documented fallback: the
+    // step stays the last table entry (60 min) and the rail honestly overruns
+    // MAX_TICKS. `tickMarks(0, 50_000)` must keep producing 14 hourly marks —
+    // pinned by timelineMath.test.ts and by every caller that has not measured
+    // its plot yet.
+    //
+    // WITH a width, that fallback is exactly the bug the budget exists to
+    // prevent: the largest entry is 60 min, so a 12-hour window at a 375 px
+    // budget (4 ticks) kept 12 hourly labels 21 px apart at 35 px wide.
+    // Measured live 2026-11-30. There, derive a round step from the span — the
+    // next power-of-two multiple of the largest fixed step that fits, so the
+    // labels land on familiar boundaries (2 h, 4 h, 8 h).
+    const largest = TICK_STEPS_S[TICK_STEPS_S.length - 1] ?? 3600;
+    step = largest;
+    if (Number.isFinite(widthPx) && (widthPx as number) > 0) {
+      while (Math.floor(span / step) > budget) step *= 2;
     }
   }
   const ticks: number[] = [];

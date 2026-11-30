@@ -1118,11 +1118,15 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
       <div className="relative w-full h-full bg-slate-950 overflow-hidden border border-mcc-line  shadow-lg flex flex-col select-none">
         {/* Top Viewport Header Bar (Title on Left, Attitude Compass on Right) */}
         <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none gap-2">
-          {/* Spacecraft Metadata Badge */}
-          <div className="flex items-center space-x-2 bg-mcc-panel/92 backdrop-blur-md px-3 py-1.5  border border-mcc-line shadow-md text-xs font-mono text-mcc-text pointer-events-auto min-w-0">
+          {/* Spacecraft Metadata Badge — below sm it wraps: the name (truncated
+              to 130 px) plus the full category ("16U CubeSat") did not fit in
+              the ~100 px left half of the viewport header at 375 px, so the
+              category was clipped mid-word. Wrapping puts the category on its
+              own line instead of cutting it. */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-mcc-panel/92 backdrop-blur-md px-3 py-1.5  border border-mcc-line shadow-md text-xs font-mono text-mcc-text pointer-events-auto min-w-0">
             <div className="w-2.5 h-2.5  bg-emerald-500 animate-pulse flex-shrink-0" />
             <span className="font-extrabold text-mcc-text truncate max-w-[130px] sm:max-w-[200px]">{busModel.name.toUpperCase()}</span>
-            <span className="text-mcc-text">|</span>
+            <span className="text-mcc-text hidden sm:inline">|</span>
             <span className="text-mcc-info font-bold flex-shrink-0">{busModel.category}</span>
           </div>
 

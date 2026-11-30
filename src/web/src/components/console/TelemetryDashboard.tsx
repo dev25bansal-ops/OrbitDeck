@@ -267,9 +267,14 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
       {/* Top Alarm Annunciator Banner */}
       <div className="bg-mcc-panel2 px-3.5 py-2.5 border-b border-mcc-line flex items-center justify-between">
         <div className="flex items-center space-x-2 overflow-x-auto">
-          <span className="text-[12px] leading-tight font-mono font-extrabold text-mcc-dim uppercase tracking-wider flex items-center space-x-1">
+          <span className="text-[12px] leading-tight font-mono font-extrabold text-mcc-dim uppercase tracking-wider flex items-center space-x-1 shrink-0">
             <ShieldAlert className="w-3.5 h-3.5 text-mcc-info" />
-            <span>ANNUNCIATOR:</span>
+            {/* Label collapses below sm: at 375 px "ANNUNCIATOR:" alone
+                ate 104 px of a 298 px row, leaving the one alarm button —
+                the control that clears a critical — 143 px wide with its
+                title and ACK badge clipped. The shield keeps the row's
+                identity; the word returns at sm. */}
+            <span className="hidden sm:inline">ANNUNCIATOR:</span>
           </span>
 
           {alarms.length === 0 ? (

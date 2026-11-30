@@ -239,8 +239,12 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
     };
   }, [splitOpen]);
 
-  if (win.minimized) return null; // kept alive in the taskbar by the shell
-
+  // `if (win.minimized) return null` used to sit HERE, above the pointer-
+  // coalescing hooks at ~303-363. A minimized window therefore rendered a
+  // different number of hooks than a restored one, and restoring a minimized
+  // floating window threw "Rendered more hooks than during the previous
+  // render". The early return now sits just before the JSX, after every
+  // hook, so the hook order is identical in both states.
   const def = PANEL_REGISTRY[win.panel];
   const minSize = def?.minSize ?? FALLBACK_MIN;
   // W59 REVERT: an earlier pass renamed this to a lowercase `panelComponent` and
@@ -439,6 +443,11 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
     if (!active) windowManager.focusWindow(win.id);
     windowManager.resizeWindow(win.id, resizeRect(win.rect, edge, delta.dx, delta.dy, minSize));
   };
+
+  // Early return AFTER every hook (see the note above `def`): skips the
+  // floating window's DOM while it is minimized, but keeps the hook order
+  // stable across minimize/restore.
+  if (win.minimized) return null; // kept alive in the taskbar by the shell
 
   return (
     <section

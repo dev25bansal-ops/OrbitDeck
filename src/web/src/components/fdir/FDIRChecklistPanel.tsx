@@ -295,22 +295,26 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
   return (
     <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden shadow-lg">
       {/* Header with Scenario Code & Timer */}
-      <div className="bg-mcc-panel2 p-3.5 border-b border-mcc-line flex items-center justify-between">
-        <div>
+      <div className="bg-mcc-panel2 p-3.5 border-b border-mcc-line flex items-center justify-between gap-2">
+        {/* min-w-0: at 375 px the title block could not shrink below its
+            content (the 200 px-capped title plus the code chip), so it pushed
+            the timer cluster 15 px past the card's right edge and clipped the
+            reset button. With min-w-0 the title truncates and the timer stays. */}
+        <div className="min-w-0">
           <div className="flex items-center space-x-2">
-            <span className="bg-mcc-critical text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm">
+            <span className="bg-mcc-critical text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm shrink-0">
               {scenario.code}
             </span>
-            <span className="text-xs font-mono font-bold text-mcc-text truncate max-w-[200px]">
+            <span className="text-xs font-mono font-bold text-mcc-text truncate">
               {scenario.title}
             </span>
           </div>
-          <div className="text-[10px] font-mono text-mcc-dim mt-0.5">
+          <div className="text-[10px] font-mono text-mcc-dim mt-0.5 truncate">
             Analog: {scenario.historicalAnalog}
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2 shrink-0">
           <div className="flex items-center space-x-1.5 bg-mcc-void px-2.5 py-1 border border-mcc-line font-mono text-xs text-mcc-info font-bold shadow-sm">
             <Clock className="w-3.5 h-3.5" />
             <span>{Math.floor(elapsedScenarioSeconds / 60)}:{(elapsedScenarioSeconds % 60).toString().padStart(2, '0')}</span>

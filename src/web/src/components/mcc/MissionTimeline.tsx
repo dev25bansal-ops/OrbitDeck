@@ -681,8 +681,10 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
             );
           })}
 
-          {/* tick band */}
-          {tickMarks(eff.min, eff.max).map((t) => {
+          {/* tick band — `plotW` so the tick budget tracks the real plot width.
+              Without it MAX_TICKS (12) is used regardless of screen, and at
+              375 px the labels sit 21 px apart at 35 px wide and overlap. */}
+          {tickMarks(eff.min, eff.max, plotW).map((t) => {
             const x = GUTTER + timeToX(t, eff.min, eff.max, plotW);
             return (
               <g key={`tick-${t}`}>

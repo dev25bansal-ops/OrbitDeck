@@ -55,6 +55,16 @@
   .font-mono {
     font-family: "Consolas", "SF Mono", ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", monospace;
   }
+  /* A `.sr-only` TABLE keeps display:table, and table box sizing ignores the
+     1px sr-only width — the table lays out at its CONTENT width (measured:
+     611px inside a 316px card), escapes the card, and widens the document to
+     650px inside a 375px viewport, so the whole console gained a horizontal
+     scrollbar on phones. sr-only already clips at 1px; display:block makes
+     the table honour that width instead of sizing to its rows. Accessibility
+     is unchanged: the table is still in the a11y tree, clipped to 1px. */
+  .sr-only {
+    display: block;
+  }
 }
 
 /* Custom scrollbars for the dark MCC console */

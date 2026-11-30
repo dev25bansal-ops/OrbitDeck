@@ -148,7 +148,12 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
     return () => clearInterval(id);
   }, []);
   return (
-    <header className="h-12 bg-mcc-void border-b border-mcc-line text-mcc-text px-3 flex items-center justify-between gap-3 shrink-0 font-mono text-xs z-20">
+    // Below md the header takes two rows (brand+select+fleet, then the
+    // view switch and controls right-aligned). One row cannot hold this
+    // content set at 375 px — the natural widths total ~650 px against
+    // ~350 px available, and squeezing made the satellite select collapse
+    // to 34 px (two characters). From md up this is the original 48 px bar.
+    <header className="min-h-12 bg-mcc-void border-b border-mcc-line text-mcc-text px-3 py-1.5 md:py-0 flex flex-col md:flex-row md:flex-nowrap md:items-center justify-between gap-y-1.5 md:gap-y-0 md:gap-x-3 shrink-0 font-mono text-xs z-20">
       {/* min-w-0 + capped select width: at preview/narrow widths the full
           model name ("Pixxel Firefly-01 (EO-Hyperspectral) (16U CubeSat)")
           used to squeeze the right cluster until its buttons wrapped to two
@@ -172,11 +177,12 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
             const m = SPACECRAFT_MODELS.find((x) => x.id === e.target.value);
             if (m) onSelectSpacecraft(m);
           }}
-          // shrink-0 at the base width: at 768 px the select had collapsed to
-          // 34 px (≈2 characters) because min-w-0 let the flex parent squeeze
-          // it below its own width. It holds 10.5rem on small screens and
-          // grows to 19rem only once there is xl room for the clocks cluster.
-          className="bg-transparent border border-mcc-line text-mcc-text pl-2 pr-6 h-8 rounded-none text-[12px] leading-tight font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer shrink-0 w-[10.5rem] xl:w-[19rem] truncate"
+          // shrink-0: min-w-0 let the flex parent squeeze this below its own
+          // width — at 768 px it collapsed to 34 px (≈2 characters) and at
+          // 375 px the same. It holds 10.5rem and grows to xl only once there
+          // is room for the clocks cluster. Narrow screens wrap the header to
+          // two rows instead of stealing width from the select.
+          className="bg-transparent border border-mcc-line text-mcc-text pl-2 pr-6 h-8 rounded-none text-[12px] leading-tight font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer w-[10.5rem] shrink-0 xl:w-[19rem] truncate"
         >
           {SPACECRAFT_MODELS.map((model) => (
             <option key={model.id} value={model.id} className="bg-mcc-panel2 text-mcc-text">
@@ -237,7 +243,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           segmented control, every tool lives behind one "Tools" menu
           (<HeaderToolMenu>), and the session/audio controls are icon-only.
           Nothing in this bar is saturated unless it is a live state. */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
         <SessionExpiryChip />
         <nav
           aria-label="Primary views"
