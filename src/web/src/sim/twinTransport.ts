@@ -902,6 +902,22 @@ export class AutoTwinTransport implements TwinTransport {
 
   dispose(): void {
     this.impl.dispose();
+    // THE SINGLETON MUST FORGET A DISPOSED TRANSPORT.
+    //
+    // `getTwinTransport()` creates an instance only when `instance` is null.
+    // Until this line, disposal killed the transport but left it cached, so the
+    // next `getTwinTransport()` — and therefore the next `startTicker()` —
+    // handed back the SAME dead object. Every `post()` then hit `if (!this.dead)`
+    // and silently dropped, which is why the console reported "CONSOLE LIVE —
+    // DATA 1 HZ" with zero readings.
+    //
+    // React StrictMode makes this fatal rather than rare: App's teardown effect
+    // runs its cleanup immediately after the first mount, disposing the
+    // singleton, and the second mount reuses the corpse. The App comment claimed
+    // "the singleton is only dead until the next getTwinTransport() call, which
+    // rebuilds it" — that claim was false, and this is the line that makes it
+    // true. Nulling here means the next call constructs a fresh transport.
+    instance = null;
   }
 }
 

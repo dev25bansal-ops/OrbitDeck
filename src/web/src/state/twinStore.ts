@@ -108,7 +108,7 @@ interface Subscription {
 class TwinStore {
   readonly ringBuffer: TelemetryRingBuffer;
   /** Underlying transport (worker or main-thread twin). */
-  readonly transport: TwinTransport;
+  transport: TwinTransport;
   /** Compatibility handle (instructor panel, campaign, tests): the
    *  transport-backed mutation surface in SatelliteDigitalTwin's call shapes.
    *  NOT a general state access — read state from snapshots (getLastState /
@@ -185,6 +185,17 @@ class TwinStore {
   /** Teardown for the room listeners (single room connection per tab). */
   private unsubscribeRoom: (() => void) | null = null;
 
+  private bindSnapshotStream = (): void => {
+    this.unsubscribeSnapshots = this.transport.onSnapshot(({ state, alarms, missionStartMs }) => {
+      // A follower has two writers: this local transport and the host mirror.
+      // Keep the local twin ticking as the instant fallback when FOLLOW ends,
+      // but skip every side effect here so mirrored host state remains the
+      // single authority for the render state, ring/history buffers, and clock.
+      if (this.following) return;
+      this.ingestSnapshot(state, alarms, missionStartMs, !this.following);
+    });
+  };
+
   constructor() {
     this.ringBuffer = new TelemetryRingBuffer(600, 32);
     this.transport = getTwinTransport();
@@ -204,18 +215,7 @@ class TwinStore {
     this.lastState = this.snap.state;
 
     // ENH-03: the snapshot stream IS the tick pipeline now.
-    this.unsubscribeSnapshots = this.transport.onSnapshot(({ state, alarms, missionStartMs }) => {
-      // A follower has two writers: this local transport and the host mirror.
-      // Keep the local twin ticking as the instant fallback when FOLLOW ends,
-      // but skip every side effect here so mirrored host state remains the
-      // single authority for the render state, ring/history buffers, and clock.
-      if (this.following) return;
-
-      // ADV-03: spoken callouts only for the LOCAL twin's alarms. In
-      // non-following seats this remains the same audio-announcement gate;
-      // follower alarms arrive through the mirror ingest path instead.
-      this.ingestSnapshot(state, alarms, missionStartMs, !this.following);
-    });
+    this.bindSnapshotStream();
 
     // Compatibility proxy (instructor panel, campaign orchestrator, tests):
     // same call shapes as SatelliteDigitalTwin for the mutation surface.
@@ -250,6 +250,18 @@ class TwinStore {
     // nothing touches the socket until a room modal connects/joins).
     this.unsubscribeRoom = this.bindRoomListeners();
   }
+
+  /**
+   * Wire the store's snapshot handler onto the CURRENT transport.
+   *
+   * Extracted from the constructor so `dispose()` can re-establish it. A
+   * disposed transport drops its listeners, and React StrictMode disposes the
+   * singleton immediately after the first mount — so without rebinding, the
+   * store stays subscribed to a dead transport and the console remains dark.
+   * That was the last layer of the "reports LIVE, shows nothing" defect: the
+   * worker WAS delivering snapshots (`sawFirstSnapshot: true`), but no handler
+   * was attached to receive them.
+   */
 
   // ── ENH-07: multiplayer room integration ─────────────────────────────────
   /** Subscribe the store to the room event surface (mirror stream, host
@@ -640,6 +652,24 @@ class TwinStore {
     this.disarmStartupFault();
     this.disarmScenarioFault();
     this.transport.dispose();
+    // RE-ACQUIRE AFTER DISPOSAL.
+    //
+    // `transport` is captured once in the constructor, and `dispose()` above
+    // kills whatever it points at. With React StrictMode — where App's teardown
+    // effect runs its cleanup immediately after the first mount — the store is
+    // left holding a disposed transport for the rest of the session, so every
+    // subsequent `startTicker()` posts into `if (!this.dead)` and silently
+    // drops. That is the dead console: "CONSOLE LIVE — DATA 1 HZ" with zero
+    // readings.
+    //
+    // `getTwinTransport()` now returns a FRESH instance after disposal (the
+    // singleton nulls itself), so re-acquiring here restores a working ticker
+    // on the next mount. Without this line the singleton fix alone would not
+    // help, because the store would still be pointing at the corpse.
+    this.transport = getTwinTransport();
+    // Rebind: dispose() above unsubscribed us, and the new transport needs a
+    // handler or the store stays dark. See bindSnapshotStream's header.
+    this.bindSnapshotStream();
   };
 
   // ── ADV-01: mission-event journal ───────────────────────────────────────
