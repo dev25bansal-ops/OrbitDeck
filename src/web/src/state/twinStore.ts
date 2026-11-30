@@ -37,6 +37,7 @@ import { audioManager } from '../utils/audioManager';
 import { getTwinTransport, TwinTransport } from '../sim/twinTransport';
 import { SatelliteDigitalTwin, type TwinCheckpoint } from '../sim/physicsEngine';
 import { loadScenarioPacks, type ScenarioPackLoadResult } from '../services/scenarioPackService';
+import { persistAar, type PersistAarResult } from '../services/aarPersist';
 // S1 (W56): the mission-success assessment. Until this import existed the whole
 // evaluator stack (`successCriteria.ts` + `successCriteriaWiring.ts`) had ZERO
 // production consumers — a "Qualification Certificate of FDIR Operational
@@ -164,6 +165,13 @@ class TwinStore {
   private activeScenario: FDIRScenario = SCENARIO_LIBRARY[0];
   private scenarioRunId = 0;
   private aarRecord: AARRecord | null = null;
+  /** Outcome of persisting the most recent AAR to the server's durable store.
+   *  Null while a persist is in flight or before any record exists. */
+  private lastAarPersist: PersistAarResult | null = null;
+  /** Bumped every time a new AAR record is set. A persist remembers the
+   *  generation it was started under, so a slower earlier POST cannot overwrite
+   *  the outcome shown for a newer run (see `handleScenarioComplete`). */
+  private aarGeneration = 0;
   private missionEventSeq = 0;
   private aarListeners = new Set<Subscription>();
   private scenarioListeners = new Set<Subscription>();
@@ -1193,6 +1201,27 @@ class TwinStore {
       successAssessment: assessment ? canonicalAssessment(assessment) : undefined,
     };
     this.setAarRecord(record);
+    // Persist to the server's durable store. Before this, the record lived only
+    // in `aarRecord` and vanished on reload — so the durable AAR store, the
+    // certificate hash a reviewer verifies, and the signed export (the three
+    // artefacts `docs/startup-strategy.md` §2 sells) had nothing to act on for
+    // any run produced by this client. Fire-and-forget and never fatal: a demo
+    // deployment with no gateway still completes the rehearsal, it just records
+    // the truth that nothing durable was written. The result is kept so the AAR
+    // surfaces can tell a reviewer which stored record to look up.
+    //
+    // Run-scoped: `scenarioRunId` bumps only on scenario SELECTION, so two
+    // completions of the same scenario share it. The real hazard is a slower
+    // POST from run N landing after run N+1 has already set its record, and
+    // being shown against N+1. `setAarRecord` above bumped `aarGeneration`; this
+    // persist remembers that generation and drops its result if a newer record
+    // has since been set (which bumps again).
+    const persistGeneration = this.aarGeneration;
+    void persistAar(record).then((result) => {
+      if (persistGeneration !== this.aarGeneration) return;
+      this.lastAarPersist = result;
+      this.notify(this.aarListeners, 'AAR');
+    });
   };
 
   subscribeAar = (listener: Listener): (() => void) =>
@@ -1200,9 +1229,21 @@ class TwinStore {
 
   setAarRecord = (record: AARRecord | null): void => {
     this.aarRecord = record;
+    // A new (or cleared) record invalidates the previous run's persistence
+    // outcome AND any persist still in flight for it: bump the generation so a
+    // late result for the old record is dropped (see `handleScenarioComplete`),
+    // and clear the shown outcome so a reader cannot attribute an old stored id
+    // to a new run.
+    this.aarGeneration += 1;
+    this.lastAarPersist = null;
     this.notify(this.aarListeners, 'AAR');
   };
   getAarRecord = () => this.aarRecord;
+
+  /** The durable-store outcome of the most recent AAR, or null while a persist
+   *  is in flight or when no record has been produced. Read by the AAR and
+   *  certificate surfaces so a reviewer can cite the stored record's id. */
+  getLastAarPersist = (): PersistAarResult | null => this.lastAarPersist;
 }
 
 export const twinStore = new TwinStore();

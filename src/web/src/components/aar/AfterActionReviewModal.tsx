@@ -1,13 +1,15 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AARRecord } from '../../types/satellite';
 import {
-  Award, CheckCircle2, RotateCcw, BarChart3, X, FileText
+  Award, CheckCircle2, RotateCcw, BarChart3, X, FileText, Database
 } from 'lucide-react';
 // W59 (A11Y-2): the certificate button's fallback used the synchronous `alert()`, which
 // M-4 (`utils/toast.ts`) already replaced repo-wide for exactly this reason — it freezes the
 // main thread and is inaccessible. The sibling modal in this folder imports this same
 // helper, so the two read identically.
 import { showToast } from '../../utils/toast';
+import { twinStore } from '../../state/twinStore';
+import type { PersistAarResult } from '../../services/aarPersist';
 
 interface AfterActionReviewModalProps {
   record: AARRecord;
@@ -134,6 +136,21 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
   const elapsedText = Number.isFinite(record.durationSeconds) ? `${record.durationSeconds}s` : '—';
   const telemetryText = Number.isFinite(record.telemetryLogCount) ? String(record.telemetryLogCount) : '—';
 
+  /**
+   * Durability of THIS run. The AAR used to live only in the store and vanish on
+   * reload; `handleScenarioComplete` now POSTs it to the server's durable store,
+   * and this line states what actually happened rather than assuming success.
+   * `null` means the POST is still in flight (or no record has completed), which
+   * is rendered as "saving…" — not as "saved". A reviewer who wants to cite the
+   * record needs the stored id, so it is shown when present.
+   */
+  const [persist, setPersist] = useState<PersistAarResult | null>(() => twinStore.getLastAarPersist());
+  useEffect(() => {
+    // Re-read on every AAR notification: the POST resolving notifies the same
+    // listener set the record does, so this updates in place without a poll.
+    return twinStore.subscribeAar(() => setPersist(twinStore.getLastAarPersist()));
+  }, []);
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col font-mono text-xs">
@@ -200,6 +217,29 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
               </div>
               <div className="text-slate-400">
                 Telemetry Logged: <strong className="text-sky-400">{telemetryText} vectors</strong>
+              </div>
+              {/* Durability of this run, stated as what actually happened. The
+                  record is POSTed to the server's store on completion; this is
+                  the surface that tells a reviewer whether it really landed, and
+                  the id to look it up by. "Saving…" is the in-flight state, never
+                  a fabricated "saved". */}
+              <div className="text-slate-400 flex items-center justify-end gap-1.5" title="After-action records are written to the server's durable store so a reviewer can verify them">
+                <Database className="w-3 h-3" aria-hidden />
+                {persist === null ? (
+                  <span className="text-slate-500">Saving record…</span>
+                ) : persist.ok ? (
+                  <span>
+                    Stored run: <strong className="text-emerald-400 font-mono">{persist.id.slice(0, 8)}</strong>
+                  </span>
+                ) : (
+                  <span className="text-amber-300/90" title={
+                    persist.reason === 'no-token'
+                      ? 'No gateway session on this deployment, so the record was not written to a server store.'
+                      : 'The record could not be written to the server store on this run.'
+                  }>
+                    {persist.reason === 'no-token' ? 'Not stored (offline)' : 'Not stored (write failed)'}
+                  </span>
+                )}
               </div>
             </div>
           </div>

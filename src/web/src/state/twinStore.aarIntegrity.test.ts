@@ -55,6 +55,18 @@ vi.mock('../services/scenarioPackService', () => ({
   loadScenarioPacks: () => Promise.resolve({ scenarios: [], invalid: [] }),
 }));
 
+// The AAR persist call is fire-and-forget and reaches for a network token; mock
+// it so this suite stays hermetic and can drive the outcome deterministically.
+// Each test replaces `persistImpl` with its own deferred/typed behaviour.
+const persistImpl = vi.hoisted(() => ({
+  fn: (async (_r: unknown) => ({ ok: false, reason: 'no-token' })) as (r: unknown) => Promise<
+    { ok: true; id: string; storedAt: string } | { ok: false; reason: 'no-token' | 'http' | 'network'; status?: number }
+  >,
+}));
+vi.mock('../services/aarPersist', () => ({
+  persistAar: (r: unknown) => persistImpl.fn(r),
+}));
+
 vi.mock('../services/socketService', () => ({
   onMirrorState: vi.fn(() => () => {}),
   onHostCommand: vi.fn(() => () => {}),
@@ -171,5 +183,64 @@ describe('W59: AAR subsystemIntegrityPcts.adcs is never fabricated or non-finite
       { id: 2, health: 99, isActive: false },
     ]);
     expect((record.subsystemIntegrityPcts as { adcs: number | null }).adcs).toBe(73);
+  });
+});
+
+// ─── the AAR persist is durable, run-scoped, and never fatal ─────────────────
+//
+// `handleScenarioComplete` persists the completed record so it survives a reload.
+// These pin the two failure modes that would make the durability claim a lie:
+//  (1) a slower POST from an earlier run must not be shown against a later one
+//      (the generation guard), and
+//  (2) a persist failure must never throw into the completion path.
+describe('AAR persistence — durable, run-scoped, never fatal', () => {
+  it('records the persisted id on success', async () => {
+    persistImpl.fn = async () => ({ ok: true, id: 'stored-123', storedAt: '2026-11-30T00:00:00Z' });
+    (twinStore as unknown as { handleScenarioComplete: (t: unknown) => void }).handleScenarioComplete({
+      elapsedSeconds: 50, stepCompletions: [10, 20], rejectedCommands: 0,
+    });
+    // The persist is fire-and-forget; let the microtask queue drain.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(twinStore.getLastAarPersist()).toEqual({ ok: true, id: 'stored-123', storedAt: '2026-11-30T00:00:00Z' });
+  });
+
+  it('drops a stale persist result when a newer record has since been set', async () => {
+    // First run: its POST resolves LATE, after a second run has set its record.
+    let releaseFirst: (v: { ok: true; id: string; storedAt: string }) => void = () => {};
+    const firstPending = new Promise<{ ok: true; id: string; storedAt: string }>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let call = 0;
+    persistImpl.fn = async () => {
+      call += 1;
+      if (call === 1) return firstPending; // run 1 hangs until we release it
+      return { ok: true, id: 'second-run', storedAt: '2026-11-30T00:00:02Z' };
+    };
+
+    const store = twinStore as unknown as { handleScenarioComplete: (t: unknown) => void };
+    // Run 1 (hangs).
+    store.handleScenarioComplete({ elapsedSeconds: 50, stepCompletions: [10], rejectedCommands: 0 });
+    // Run 2 completes and its POST resolves immediately.
+    store.handleScenarioComplete({ elapsedSeconds: 60, stepCompletions: [12], rejectedCommands: 0 });
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    // Run 2's id stands.
+    expect(twinStore.getLastAarPersist()).toEqual({ ok: true, id: 'second-run', storedAt: '2026-11-30T00:00:02Z' });
+
+    // Now release run 1's stale POST. It must NOT overwrite run 2's outcome.
+    releaseFirst({ ok: true, id: 'FIRST-STALE', storedAt: '2026-11-30T00:00:00Z' });
+    await Promise.resolve(); await Promise.resolve();
+    expect(twinStore.getLastAarPersist()).toEqual({ ok: true, id: 'second-run', storedAt: '2026-11-30T00:00:02Z' });
+  });
+
+  it('does not throw into the completion path when the persist fails', async () => {
+    persistImpl.fn = async () => ({ ok: false, reason: 'network' });
+    const store = twinStore as unknown as { handleScenarioComplete: (t: unknown) => void };
+    // The completion must not throw even though the persist fails.
+    expect(() =>
+      store.handleScenarioComplete({ elapsedSeconds: 40, stepCompletions: [5], rejectedCommands: 0 }),
+    ).not.toThrow();
+    await Promise.resolve(); await Promise.resolve();
+    expect(twinStore.getLastAarPersist()).toEqual({ ok: false, reason: 'network' });
   });
 });

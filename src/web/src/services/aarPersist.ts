@@ -1,0 +1,163 @@
+/**
+ * AAR persistence — writes a completed after-action record to the server's
+ * durable store so it survives a reload and can be verified by a reviewer.
+ *
+ * WHY THIS MODULE EXISTS. The server has shipped `POST /api/aar` (JSONL on the
+ * `/data` volume, owner-scoped reads, `GET /api/aar/:id/verify`, signed export)
+ * for a long time. The web client never called it. `twinStore.handleScenarioComplete`
+ * built an `AARRecord`, handed it to `setAarRecord`, and that was the end of the
+ * record's life: it lived in a React store until the tab reloaded, then vanished.
+ *
+ * The consequence was larger than one missing write. The durable store, the
+ * certificate hash the review board verifies, and the signed export are the
+ * three artefacts the builder-facing strategy (`docs/startup-strategy.md` §2)
+ * sells — and none of them had anything to act on, because the record never
+ * reached the server. A team could finish a rehearsal, see a score, and have no
+ * record of it five seconds later.
+ *
+ * HONEST DEGRADE, NOT A HARD DEPENDENCY. This call is fire-and-forget and never
+ * blocks or fails the UI: a rehearsal against a deployment with no gateway, or a
+ * browser with no token (offline demo, `?view=mcc` static preview), still works
+ * exactly as before. The record simply is not durable there, which is the truth
+ * — there is no server to persist to. What must NOT happen is the reverse: a
+ * record silently believed durable when the POST failed. So a failed persist is
+ * logged with its cause and the UI is left to say nothing, because the only
+ * surfaces that claim durability are the ones that read back what the server
+ * actually stored.
+ *
+ * WHAT IT COVERS. The same field set the certificate hash covers, plus the
+ * non-hashed descriptive fields. `certNumber` is deliberately NOT minted here:
+ * the certificate modal mints a display number, and inventing a second one on
+ * the server would let the PDF and the stored record disagree. A record stored
+ * without a `certNumber` is still hash-verifiable (the key is omitted, exactly
+ * as the canonicalization documents for a missing field); a certificate that
+ * wants the printed number covered must include it in the record it posts,
+ * which is a later step, not this one.
+ */
+import type { AARRecord } from '../types/satellite';
+import { getApiToken } from './apiAuth';
+
+/** The POST contract the server validates (`AarRecordSchema`, server.ts:2752). */
+export interface PersistedAarBody {
+  id: string;
+  scenarioId: string;
+  scenarioTitle?: string;
+  startTime?: number;
+  endTime?: number;
+  durationSeconds?: number;
+  stepsCompleted: number;
+  totalSteps: number;
+  status?: string;
+  score?: number;
+  reactionTimeSeconds?: number;
+  hesitationCount?: number;
+  mistakes?: string[];
+  seniorBaselineComparison?: AARRecord['seniorBaselineComparison'];
+  telemetryLogCount?: number;
+  subsystemIntegrityPcts?: AARRecord['subsystemIntegrityPcts'];
+}
+
+/**
+ * A stable-enough id for a run that has none.
+ *
+ * The server keys records by id and dedupes reads on it, so a collision would
+ * silently overwrite. `crypto.randomUUID` is available in every browser that can
+ * run this console and in jsdom under Node 24; the timestamp fallback keeps a
+ * test or an older engine from throwing, and is unique enough in practice
+ * (millisecond timestamp + a random suffix).
+ */
+export function newAarId(): string {
+  try {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  } catch {
+    // fall through to the timestamp path
+  }
+  return `aar-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Project a client `AARRecord` onto the server's accepted body.
+ *
+ * Kept separate from the network call so it is pure and testable: the shape
+ * contract between the two `AARRecord` definitions is the thing most likely to
+ * drift, and a unit test over this function catches it without a live server.
+ * Fields the schema does not know are dropped rather than sent — `looseObject`
+ * would keep them, but the certificate hash is computed over a fixed field set
+ * and an unexpected key is a silent mismatch waiting to happen.
+ */
+export function toPersistedAarBody(record: AARRecord, id: string): PersistedAarBody {
+  const body: PersistedAarBody = {
+    id,
+    scenarioId: record.scenarioId,
+    stepsCompleted: record.stepsCompleted,
+    totalSteps: record.totalSteps,
+  };
+  // Copy only fields that are present and the schema accepts. A `undefined`
+  // value is left off the object entirely (not sent as `null`), matching the
+  // canonicalization rule that an absent key is not a null key.
+  if (record.scenarioTitle !== undefined) body.scenarioTitle = record.scenarioTitle;
+  if (record.startTime !== undefined) body.startTime = record.startTime;
+  if (record.endTime !== undefined) body.endTime = record.endTime;
+  if (record.durationSeconds !== undefined) body.durationSeconds = record.durationSeconds;
+  if (record.status !== undefined) body.status = record.status;
+  if (record.score !== undefined) body.score = record.score;
+  if (record.reactionTimeSeconds !== undefined) body.reactionTimeSeconds = record.reactionTimeSeconds;
+  if (record.hesitationCount !== undefined) body.hesitationCount = record.hesitationCount;
+  if (record.mistakes !== undefined) body.mistakes = record.mistakes;
+  if (record.seniorBaselineComparison !== undefined) {
+    body.seniorBaselineComparison = record.seniorBaselineComparison;
+  }
+  if (record.telemetryLogCount !== undefined) body.telemetryLogCount = record.telemetryLogCount;
+  if (record.subsystemIntegrityPcts !== undefined) body.subsystemIntegrityPcts = record.subsystemIntegrityPcts;
+  return body;
+}
+
+export type PersistAarResult =
+  | { ok: true; id: string; storedAt: string }
+  | { ok: false; reason: 'no-token' | 'http' | 'network'; status?: number };
+
+/**
+ * POST one record. Never throws — the caller is a UI completion path and a
+ * persistence failure must not turn a finished rehearsal into an error screen.
+ *
+ * `fetchImpl` is injectable so the unit test can prove both the happy path and
+ * the three failure modes without a socket.
+ */
+export async function persistAar(
+  record: AARRecord,
+  opts: { id?: string; fetchImpl?: typeof fetch } = {},
+): Promise<PersistAarResult> {
+  const id = opts.id ?? newAarId();
+  const body = toPersistedAarBody(record, id);
+  const doFetch = opts.fetchImpl ?? fetch;
+
+  const token = await getApiToken();
+  if (!token) {
+    // No gateway session: an offline demo or a static preview. The record is
+    // real, it just has nowhere durable to go — say so, do not pretend.
+    return { ok: false, reason: 'no-token' };
+  }
+
+  let res: Response;
+  try {
+    res = await doFetch('/api/aar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    console.warn('[aarPersist] AAR POST failed (network): the record is not durable on this run.', err);
+    return { ok: false, reason: 'network' };
+  }
+
+  if (!res.ok) {
+    // A 400 here is a contract break worth seeing (the schema rejected a body
+    // the client believes is valid), so it is logged at warn like a network
+    // failure rather than swallowed.
+    console.warn(`[aarPersist] AAR POST rejected (HTTP ${res.status}): the record is not durable on this run.`);
+    return { ok: false, reason: 'http', status: res.status };
+  }
+
+  const data = (await res.json().catch(() => null)) as { id?: string; storedAt?: string } | null;
+  return { ok: true, id: data?.id ?? id, storedAt: data?.storedAt ?? '' };
+}

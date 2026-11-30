@@ -336,3 +336,63 @@ describe('W59 · every operator-visible number traces to a record field', () => 
     cleanup();
   });
 });
+// ─── durability of THIS run ──────────────────────────────────────────────────
+//
+// The AAR used to live only in `twinStore` and vanish on reload: the durable
+// server store, the certificate verify and the signed export all shipped, and
+// none of them ever received a record from this client. `handleScenarioComplete`
+// now persists the record and stores the outcome, which this panel reads.
+//
+// The claim under test is NOT "a POST happened" (that is `aarPersist.test.ts`).
+// It is that the panel tells the operator the TRUTH about durability: a stored
+// run shows the id a reviewer can look up; a run with no gateway says so plainly
+// rather than implying it was saved; and the in-flight state says "saving", never
+// a fabricated "saved". `twinStore` is mocked at the boundary so the panel's
+// render is what is asserted, independent of the network layer.
+describe('durability — the panel reports what actually happened to the record', () => {
+  const withPersist = (persist: unknown): void => {
+    vi.doMock('../../state/twinStore', () => ({
+      twinStore: {
+        getLastAarPersist: () => persist,
+        subscribeAar: () => () => undefined,
+      },
+    }));
+  };
+
+  it('shows the stored id when the record was written', async () => {
+    withPersist({ ok: true, id: '835ad16b-aaaa-bbbb-cccc-1234567890ab', storedAt: '2026-11-30T04:00:00Z' });
+    vi.resetModules();
+    const { AfterActionReviewModal: Fresh } = await import('./AfterActionReviewModal');
+    render(
+      <Fresh record={record()} onClose={noop} onRestart={noop} />,
+    );
+    const text = renderedText();
+    expect(text).toContain('Stored run');
+    // The short id is what a reviewer cites; the full uuid is not shown.
+    expect(text).toContain('835ad16b');
+    vi.doUnmock('../../state/twinStore');
+  });
+
+  it('says plainly that a run with no gateway was NOT stored', async () => {
+    withPersist({ ok: false, reason: 'no-token' });
+    vi.resetModules();
+    const { AfterActionReviewModal: Fresh } = await import('./AfterActionReviewModal');
+    render(<Fresh record={record()} onClose={noop} onRestart={noop} />);
+    const text = renderedText();
+    expect(text).toContain('Not stored');
+    // Crucially it must NOT claim the run was stored.
+    expect(text).not.toContain('Stored run');
+    vi.doUnmock('../../state/twinStore');
+  });
+
+  it('renders the in-flight state as "saving", never as a fabricated "saved"', async () => {
+    withPersist(null);
+    vi.resetModules();
+    const { AfterActionReviewModal: Fresh } = await import('./AfterActionReviewModal');
+    render(<Fresh record={record()} onClose={noop} onRestart={noop} />);
+    const text = renderedText();
+    expect(text).toContain('Saving');
+    expect(text).not.toContain('Stored run');
+    vi.doUnmock('../../state/twinStore');
+  });
+});
