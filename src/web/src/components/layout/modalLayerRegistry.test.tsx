@@ -29,7 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { ModalLayer } from './ModalLayer';
-import { ModalSlot } from './ModalChrome';
+import { HeaderToolMenu, ModalSlot } from './ModalChrome';
 import {
   MODAL_DEFS,
   closeModalDef,
@@ -456,6 +456,49 @@ describe('ModalLayer — sibling-slot dialog stack ordering (production shape)',
     expect(aarDialog.contains(landed), 'Tab must land in the visible AAR dialog').toBe(true);
     expect(certDialog.contains(landed), 'Tab must NOT land in the buried cert dialog').toBe(false);
     bg.remove();
+  });
+});
+
+describe('ModalLayer — one Escape dispatcher (I12)', () => {
+  /**
+   * THE DOUBLE-CLOSE THIS PINS. The header Tools menu binds its own window
+   * keydown listener (ModalChrome.HeaderToolMenu) that closes the menu on
+   * Escape; ModalLayer binds its own that closes the topmost modal. With the
+   * menu open OVER a modal, ONE Escape fired BOTH: the menu closed and the
+   * modal behind it closed too, even though the operator only dismissed the
+   * menu. The menu handler now marks the event (preventDefault) and the modal
+   * layer honours defaultPrevented.
+   */
+  it('menu Escape closes the menu only; a second Escape closes the modal', async () => {
+    useModalStore.setState({ open: { theater: true } });
+    const ctx = makeCtx();
+    render(<ModalLayer ctx={ctx} />);
+    render(<HeaderToolMenu />);
+    await waitFor(() => {
+      expect(useModalStore.getState().open.theater).toBe(true);
+    });
+
+    // Open the Tools menu (moves focus into it).
+    fireEvent.click(screen.getByRole('button', { name: /Open tools menu/i }));
+    expect(screen.getByRole('menu')).toBeTruthy();
+
+    // Dispatch where a REAL keydown lands: on the focused element, bubbling
+    // through document to window — the path on which both listeners fire.
+    // (fireEvent.keyDown(window) would only reach the window listener and the
+    // menu's document listener would never run, disguising the double-close.)
+    const focused = (document.activeElement ?? document.body) as HTMLElement;
+
+    // ONE Escape: the menu closes, the theater modal STAYS.
+    fireEvent.keyDown(focused, { key: 'Escape' });
+    expect(screen.queryByRole('menu'), 'the menu did not close').toBeNull();
+    expect(
+      useModalStore.getState().open.theater,
+      'one Escape closed both the menu and the modal behind it',
+    ).toBe(true);
+
+    // SECOND Escape: now the menu is gone, the modal closes.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useModalStore.getState().open.theater).toBeUndefined();
   });
 });
 

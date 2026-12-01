@@ -47,6 +47,12 @@ export const HeaderToolMenu: React.FC = () => {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // I12: mark the event as handled so co-located window listeners do not
+        // ALSO act on one keypress. ModalLayer's Escape dispatcher honours
+        // defaultPrevented; without this, opening Tools over a modal made ONE
+        // Escape close the menu AND the modal behind it. (The banner's I3
+        // check, isAnyModalOpen, is a different mechanism and is unaffected.)
+        e.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();
         return;

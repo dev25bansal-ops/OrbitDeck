@@ -437,6 +437,48 @@ export async function refreshTelemetrySnapshot(): Promise<void> {
 }
 
 /**
+ * I10: visibility-aware polling lifecycle. Extracted from App's boot effect so
+ * the interval and the visibility listener are one unit — testable under fake
+ * timers without mounting the app shell, and impossible to wire one without
+ * the other.
+ *
+ * Contract:
+ *  - One immediate fetch at start (the boot snapshot the HUD paints first).
+ *  - A POLL_MS interval that fires ONLY while document.visibilityState is
+ *    'visible'. Before this, the App interval fired all night in a background
+ *    tab, spending the gateway's budget on a HUD nobody was looking at.
+ *  - On hidden → visible, fetch IMMEDIATELY (a returning operator must not
+ *    stare at up to 5 s of stale Kp), then the normal cadence resumes.
+ *  - Hiding the tab is not itself a fetch trigger.
+ *
+ * The listener reads `document.visibilityState` per event rather than caching,
+ * and the NON-BROWSER guard is structural: with no document (SSR, tests that
+ * didn't opt into DOM), the poll degrades to the plain interval.
+ *
+ * Returns a teardown that clears the interval and removes the listener.
+ */
+export function startTelemetryPolling(): () => void {
+  void refreshTelemetrySnapshot();
+  const doc = typeof document !== 'undefined' ? document : null;
+  const isHidden = () => doc?.visibilityState === 'hidden';
+  const id = setInterval(() => {
+    if (!isHidden()) void refreshTelemetrySnapshot();
+  }, TELEMETRY_POLL_MS);
+  if (!doc) return () => clearInterval(id);
+  const onVisibilityChange = () => {
+    // Only the hidden→visible edge triggers a fetch. A 'visible' event that
+    // arrives while the cadence is already running is harmless (the in-flight
+    // guard absorbs any overlap), but the hidden edge must never fetch.
+    if (doc.visibilityState === 'visible') void refreshTelemetrySnapshot();
+  };
+  doc.addEventListener('visibilitychange', onVisibilityChange);
+  return () => {
+    clearInterval(id);
+    doc.removeEventListener('visibilitychange', onVisibilityChange);
+  };
+}
+
+/**
  * W59/ISS-04: ask the gateway which public datasets are actually installed and
  * record the answer, so the UI can distinguish "the backend is down" (stale)
  * from "the datasets were never installed" (absent — a setup step with its own

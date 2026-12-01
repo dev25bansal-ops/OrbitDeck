@@ -10,9 +10,8 @@ import { audioManager } from './utils/audioManager';
 import { useSatelliteState } from './hooks/useSatelliteState';
 import { twinStore } from './state/twinStore';
 import {
-  refreshTelemetrySnapshot,
+  startTelemetryPolling,
   refreshDatasetPresence,
-  TELEMETRY_POLL_MS,
 } from './state/telemetryStore';
 import { RouteErrorBoundary } from './components/ErrorBoundary/RouteErrorBoundary';
 import { isConsolePositionId, type ConsolePositionId } from './types/console';
@@ -212,15 +211,17 @@ export function App() {
   // fetchLiveStreams every 5s; that work now lives here once for the whole app
   // and subscribers (viewer, modal) read the cached snapshot.
   useEffect(() => {
-    refreshTelemetrySnapshot();
+    // I10: the 5 s poll now lives in the store's startTelemetryPolling so it is
+    // visibility-aware (pauses on document.hidden, immediate fetch on return) —
+    // the raw setInterval here polled all night in a background tab.
+    const stopPolling = startTelemetryPolling();
     // W59/ISS-04 (Priority #4): ask once at boot which public datasets are
     // installed, so the HUD can distinguish "backend unreachable" from "datasets
     // never installed". Deliberately NOT folded into the 5 s poll — the answer
     // only changes when someone installs data mid-session, and _markLive clears
     // the flag on the next successful poll in that case.
     refreshDatasetPresence();
-    const id = setInterval(refreshTelemetrySnapshot, TELEMETRY_POLL_MS);
-    return () => clearInterval(id);
+    return stopPolling;
   }, []);
 
   // Scope item 9: twinStore.dispose() teardown — the worker transport (and

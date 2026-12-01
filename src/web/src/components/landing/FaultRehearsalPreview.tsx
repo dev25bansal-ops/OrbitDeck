@@ -16,7 +16,7 @@
  *  - Carries ZERO '$' or '%' characters anywhere in rendered text, respecting
  *    LandingView.test.tsx's no-marketing-claims corpus guard.
  */
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Play, RotateCcw, Terminal } from 'lucide-react';
 
 interface Preset {
@@ -120,6 +120,12 @@ export const FaultRehearsalPreview: React.FC<{ onOpenConsole: () => void }> = ({
 }) => {
   const [presetIndex, setPresetIndex] = useState(0);
   const [phase, setPhase] = useState<Phase>('faulted');
+  // I9: full WAI-ARIA tabs pattern (it shipped with role="tablist"/"tab" only —
+  // no arrow-key selection, no roving tabindex, no panel association).
+  const baseId = useId();
+  const tabId = (idx: number) => `${baseId}-tab-${PRESETS[idx].id}`;
+  const panelId = `${baseId}-panel`;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const preset = PRESETS[presetIndex];
   const pts =
@@ -147,6 +153,17 @@ export const FaultRehearsalPreview: React.FC<{ onOpenConsole: () => void }> = ({
     setPhase('faulted');
   };
 
+  // Roving-tabindex arrow navigation (APG tabs pattern): Left/Right move
+  // selection among the presets (wrapping) and focus follows the selected tab.
+  const onTablistKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const delta = e.key === 'ArrowRight' ? 1 : -1;
+    const next = (presetIndex + delta + PRESETS.length) % PRESETS.length;
+    selectPreset(next);
+    tabRefs.current[next]?.focus();
+  };
+
   return (
     <div
       data-testid="landing-interactive-preview"
@@ -154,15 +171,26 @@ export const FaultRehearsalPreview: React.FC<{ onOpenConsole: () => void }> = ({
     >
       {/* Top instrument bar: preset selector + honest interactive label */}
       <div className="bg-mcc-panel2 border-b border-mcc-line px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Interactive fault scenarios">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="tablist"
+          aria-label="Interactive fault scenarios"
+          onKeyDown={onTablistKeyDown}
+        >
           {PRESETS.map((p, idx) => {
             const active = idx === presetIndex;
             return (
               <button
                 key={p.id}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                id={tabId(idx)}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls={panelId}
+                tabIndex={active ? 0 : -1}
                 onClick={() => selectPreset(idx)}
                 className={`px-2.5 py-1 text-[11px] font-mono transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer ${
                   active
@@ -180,8 +208,15 @@ export const FaultRehearsalPreview: React.FC<{ onOpenConsole: () => void }> = ({
         </span>
       </div>
 
-      {/* Main split: Live telemetry strip on left, FDIR checklist + command on right */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-mcc-line">
+      {/* Main split: Live telemetry strip on left, FDIR checklist + command on right.
+          I9: the controlled panel of the tablist above — content swaps with the
+          active preset, so it is the whole split, not one column. */}
+      <div
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={tabId(presetIndex)}
+        className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-mcc-line"
+      >
         {/* Left 7 cols: Waveform & readout */}
         <div className="lg:col-span-7 min-w-0 p-4 sm:p-5 space-y-4 bg-mcc-void/70">
           <div className="flex flex-wrap items-baseline justify-between gap-2">

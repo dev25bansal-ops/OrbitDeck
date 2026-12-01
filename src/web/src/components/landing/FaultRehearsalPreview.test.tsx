@@ -47,4 +47,47 @@ describe('FaultRehearsalPreview', () => {
     expect(root.textContent).not.toContain('$');
     expect(root.textContent).not.toContain('%');
   });
+
+  it('implements the WAI-ARIA tabs pattern: arrow-key selection, roving tabindex, aria wiring', () => {
+    // I9: role="tablist"/role="tab" alone is a PARTIAL tabs pattern. Without
+    // arrow-key selection, roving tabindex and an aria-controls→tabpanel wiring,
+    // a keyboard user tabs THROUGH all three presets and screen readers get no
+    // panel association. This pins the full pattern.
+    render(<FaultRehearsalPreview onOpenConsole={vi.fn()} />);
+
+    const tablist = screen.getByRole('tablist');
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(3);
+
+    // Roving tabindex: only the ACTIVE tab is in the tab order.
+    expect(tabs[0].tabIndex).toBe(0);
+    expect(tabs[1].tabIndex).toBe(-1);
+    expect(tabs[2].tabIndex).toBe(-1);
+
+    // Every tab points at the panel it controls; the panel exists and is a tabpanel.
+    const panel = screen.getByRole('tabpanel');
+    for (const tab of tabs) {
+      const controls = tab.getAttribute('aria-controls');
+      expect(controls, 'tab has no aria-controls').toBeTruthy();
+      expect(document.getElementById(controls!), 'aria-controls points at no element').toBe(panel);
+    }
+    // The panel is labelled by the ACTIVE tab.
+    expect(panel.getAttribute('aria-labelledby')).toBe(tabs[0].id);
+
+    // ArrowRight: selection moves to the next preset, and focus follows it.
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    const eps = screen.getByRole('tab', { name: 'EPS-BUS-002' });
+    expect(eps.getAttribute('aria-selected')).toBe('true');
+    expect(tabs[0].getAttribute('aria-selected')).toBe('false');
+    expect(document.activeElement, 'arrow-key selection did not move focus').toBe(eps);
+    expect(screen.getByTestId('landing-interactive-preview').textContent).toContain('22.9 V');
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(eps.id);
+
+    // ArrowLeft wraps backwards: EPS -> RW2, then past the first tab to the last.
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+    expect(screen.getByRole('tab', { name: 'ADCS-RW-001' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+    expect(screen.getByRole('tab', { name: 'GNC-ST-003' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('landing-interactive-preview').textContent).toContain('0 stars');
+  });
 });

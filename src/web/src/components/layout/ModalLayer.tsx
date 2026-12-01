@@ -61,6 +61,10 @@ export const ModalLayer: React.FC<{ ctx: ModalCtx }> = ({ ctx }) => {
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      // I12: single-dispatcher rule — a component that already consumed this
+      // Escape (the Tools menu's handler calls preventDefault) must not have
+      // its close undone AND the topmost modal closed by the same keypress.
+      if (event.defaultPrevented) return;
       const live = ctxRef.current;
       const target = MODAL_DEFS
         .filter((d) => modalDefVisible(d, useModalStore.getState().open, live))
