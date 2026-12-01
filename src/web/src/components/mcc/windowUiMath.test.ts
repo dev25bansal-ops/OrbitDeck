@@ -7,6 +7,7 @@ import {
   cycleTileIndex,
   dragMoved,
   dragRect,
+  isEditableOrActivatable,
   keymapFor,
   resizeRect,
   snapOverlayRect,
@@ -416,5 +417,65 @@ describe('snapOverlayRect — mirrors the rect the store will actually commit', 
     // window narrower than the store's own minimum resize size.
     const narrow = snapOverlayRect('left', { w: 300, h: 500 })!;
     expect(narrow.w).toBe(280);
+  });
+});
+
+// ── F2/F6 (MCC review, HEAD 27407bf0): the shared "keystroke is the FOCUSED
+// element's to consume" predicate ──────────────────────────────────────────
+//
+// The replay bar guarded only INPUT/TEXTAREA/SELECT/contentEditable, so a
+// focused button could not be activated with Space (the bar preventDefault'd
+// it and toggled the transport instead) and a tablist's ←/→ double-acted as a
+// replay seek. WindowManagerShell guarded only INPUT/TEXTAREA/contentEditable
+// (K3-61), so Ctrl+Alt+W/M/G fired from inside a <select>.
+//
+// The rule is one predicate: an element that NATIVELY consumes the keystroke
+// — form fields, editable regions, and anything activatable (real buttons,
+// [role=button], tabs, links, summaries) — exempts the app-level handler.
+describe('isEditableOrActivatable — the shared shortcut-exclusion predicate', () => {
+  const el = (html: string): HTMLElement => {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const first = host.firstElementChild;
+    if (!(first instanceof HTMLElement)) throw new Error(`fixture broken: ${html}`);
+    return first;
+  };
+
+  it('form fields and contentEditable are excluded (the 4-tag rule, K3-61)', () => {
+    expect(isEditableOrActivatable(el('<input />'))).toBe(true);
+    expect(isEditableOrActivatable(el('<textarea></textarea>'))).toBe(true);
+    expect(isEditableOrActivatable(el('<select><option>1</option></select>'))).toBe(true);
+    expect(isEditableOrActivatable(el('<div contenteditable="true"></div>'))).toBe(true);
+  });
+
+  it('natively activatable elements are excluded (F2: Space must stay theirs)', () => {
+    expect(isEditableOrActivatable(el('<button type="button">ACK</button>'))).toBe(true);
+    expect(isEditableOrActivatable(el('<a href="#x">link</a>'))).toBe(true);
+    expect(isEditableOrActivatable(el('<summary>more</summary>'))).toBe(true);
+  });
+
+  it('ARIA-activatable elements are excluded: [role=button] and tabs', () => {
+    expect(isEditableOrActivatable(el('<div role="button" tabindex="0"></div>'))).toBe(true);
+    expect(isEditableOrActivatable(el('<div role="tab" tabindex="0"></div>'))).toBe(true);
+    // A dispatch count inside a role=tablist is focusable and OWNs the arrows.
+    expect(isEditableOrActivatable(el('<div role="tablist" tabindex="0"></div>'))).toBe(true);
+  });
+
+  it('a node nested inside an activatable ancestor is excluded via closest()', () => {
+    const host = document.createElement('div');
+    host.innerHTML = '<button type="button"><span id="inner">ACK</span></button>';
+    const inner = host.querySelector('#inner');
+    expect(inner instanceof HTMLElement).toBe(true);
+    expect(isEditableOrActivatable(inner as HTMLElement)).toBe(true);
+  });
+
+  it('plain containers, body, and null stay unexcluded (shortcuts must still fire)', () => {
+    expect(isEditableOrActivatable(el('<div>plain</div>'))).toBe(false);
+    expect(isEditableOrActivatable(document.body)).toBe(false);
+    expect(isEditableOrActivatable(null)).toBe(false);
+    expect(isEditableOrActivatable(undefined)).toBe(false);
+    // A disabled input is still a form field: it does not consume the key, but
+    // the shortcut conservatism is deliberate — do not "improve" this to false.
+    expect(isEditableOrActivatable(el('<input disabled />'))).toBe(true);
   });
 });

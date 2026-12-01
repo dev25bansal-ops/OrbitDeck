@@ -46,6 +46,7 @@ import { useTwinTicker } from '../../state/twinStoreHooks';
 import { WindowFrame } from './WindowFrame';
 import {
   cycleTileIndex,
+  isEditableOrActivatable,
   keymapFor,
   orderWindowsByZ,
   topmostWindowId,
@@ -462,17 +463,15 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   }, []);
 
   // ── W5: global keyboard window-management ────────────────────────────────
-  // keymapFor (pure) resolves Ctrl+Alt bindings; typing inside inputs and
-  // contentEditable is excluded HERE (shell-side) so editors keep their keys.
-  // The action target is resolved by keyboardTargetId: stored focus first,
-  // then the DOM ancestor, then z-order — never by z alone.
+  // keymapFor (pure) resolves Ctrl+Alt bindings; typing inside inputs,
+  // selects, contentEditable and any activatable control is excluded HERE
+  // (shell-side) via the shared isEditableOrActivatable predicate (F6/K3-61:
+  // the hand-rolled guard omitted SELECT, so Ctrl+Alt+W/M/G fired from inside
+  // a focused <select>). The action target is resolved by keyboardTargetId:
+  // stored focus first, then the DOM ancestor, then z-order — never by z.
   useEffect(() => {
     const onKeydown = (e: KeyboardEvent): void => {
-      const t = e.target as HTMLElement | null;
-      if (
-        t !== null &&
-        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
-      ) {
+      if (isEditableOrActivatable(e.target as Element | null)) {
         return;
       }
       const binding = keymapFor(e);

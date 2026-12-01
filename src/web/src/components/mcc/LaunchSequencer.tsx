@@ -80,8 +80,8 @@ const KindIcon: React.FC<{ kind: MilestoneKind; className: string }> = ({ kind, 
 
 const ROW_SHELL: Record<MilestoneStatus, string> = {
   DONE: 'border-mcc-nominal/30 bg-mcc-nominal/5',
-  ACTIVE: 'border-mcc-info/60 bg-mcc-info/10 animate-pulse',
-  HOLDABLE: 'border-mcc-caution/60 bg-mcc-caution/10 animate-pulse',
+  ACTIVE: 'border-mcc-info/60 bg-mcc-info/10 animate-pulse motion-reduce:animate-none',
+  HOLDABLE: 'border-mcc-caution/60 bg-mcc-caution/10 animate-pulse motion-reduce:animate-none',
   PENDING: 'border-mcc-line bg-mcc-panel2',
 };
 
@@ -144,7 +144,7 @@ const MilestoneRow: React.FC<{ row: MilestoneViewRow; conflict?: GoNoGoConflict 
         <span
           data-testid={`milestone-conflict-${m.id}`}
           title={`GO/NO-GO conflict — ${conflict.position} is NO-GO`}
-          className="w-1.5 h-1.5 rounded-full shrink-0 bg-mcc-caution animate-pulse"
+          className="w-1.5 h-1.5 rounded-full shrink-0 bg-mcc-caution animate-pulse motion-reduce:animate-none"
           aria-hidden="true"
         />
       )}
@@ -354,7 +354,7 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
       </div>
       <span
         data-testid="phase-chip"
-        className={`shrink-0 px-2 py-1 rounded border text-[10px] font-mono font-bold tracking-widest ${chip.cls} ${clock.phase === 'HELD' ? 'animate-pulse' : ''}`}
+        className={`shrink-0 px-2 py-1 rounded border text-[10px] font-mono font-bold tracking-widest ${chip.cls} ${clock.phase === 'HELD' ? 'animate-pulse motion-reduce:animate-none' : ''}`}
       >
         {chip.label}
       </span>
@@ -446,7 +446,7 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
           data-testid="auto-hold-banner"
           role="alert"
           className={`flex flex-col gap-1.5 p-2 rounded border border-mcc-caution bg-mcc-caution/10 ${
-            ackHoldId === shouldHold.id ? '' : 'animate-pulse'
+            ackHoldId === shouldHold.id ? '' : 'animate-pulse motion-reduce:animate-none'
           }`}
         >
           <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-widest text-mcc-caution">

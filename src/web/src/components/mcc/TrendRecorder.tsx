@@ -627,7 +627,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
             aria-hidden
             data-testid="trend-rec-dot"
             className={`inline-block w-2 h-2 rounded-full ${
-              isRecording ? 'bg-mcc-critical animate-pulse' : 'bg-mcc-line'
+              isRecording ? 'bg-mcc-critical animate-pulse motion-reduce:animate-none' : 'bg-mcc-line'
             }`}
           />
           <span

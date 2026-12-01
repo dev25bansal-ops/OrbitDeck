@@ -204,6 +204,73 @@ export function cycleTileIndex(presses: number, count: number): number {
 
 // ── W5: keyboard window-manager keymap ─────────────────────────────────────
 
+/**
+ * F2/F6 (MCC review, HEAD 27407bf0): the ONE shortcut-exclusion rule.
+ *
+ * An element that natively CONSUMES a keystroke must exempt every app-level
+ * keydown handler — the WM chords (Ctrl+Alt+W/M/G…), the replay bar
+ * (Space/←/→/R) and the alarm board's Ctrl+Alt+A alike. The rule has two
+ * families:
+ *
+ *  1. EDITABLE — form fields and editable regions, the documented 4-tag rule
+ *     (`input, textarea, select, [contenteditable]`, K3-61). Every copy of the
+ *     guard that listed only some of these shipped a defect: the WM shell
+ *     omitted SELECT, the alarm panel omitted SELECT, and the replay bar was
+ *     correct for the four tags.
+ *  2. ACTIVATABLE — real buttons, links, summaries and anything the ARIA
+ *     roles make activatable or arrow-key-owned (`[role=button]`, tabs and
+ *     tablists, radios, checkboxes, switches, menu items, options, sliders).
+ *     F2: the replay bar's Space handler ran `preventDefault()` for a focused
+ *     ACK button, which suppresses native button activation app-wide — the
+ *     operator pressed Space on ACK and the replay transport toggled instead.
+ *
+ * `closest()` covers descendants (a <span> inside a button), and a null /
+ * detached node is never exempt, so shortcuts keep working from body/plain
+ * containers. `[contenteditable="false"]` is deliberately NOT matched — it is
+ * not editable.
+ */
+const KEYSTROKE_OWNER_SELECTOR = [
+  // editable (the 4-tag rule)
+  'input',
+  'textarea',
+  'select',
+  '[contenteditable]:not([contenteditable="false"])',
+  // natively activatable
+  'button',
+  'a[href]',
+  'summary',
+  // ARIA-activatable / arrow-key-owned
+  '[role="button"]',
+  '[role="tab"]',
+  '[role="tablist"]',
+  '[role="radio"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="slider"]',
+].join(', ');
+
+/**
+ * True when `node` (or an ancestor) natively owns the keystroke — an editable
+ * field or an activatable control. Every global hotkey handler must return
+ * early on true (F2/F6; see KEYSTROKE_OWNER_SELECTOR).
+ *
+ * The argument is the event's `target`/`activeElement`, which is typed
+ * `EventTarget | null` at the call site and is only an Element when the key
+ * landed INSIDE the document (a window-level `fireEvent.keyDown(window, …)`
+ * targets the Window). Non-Element targets are never exempt.
+ */
+export function isEditableOrActivatable(node: EventTarget | null | undefined): boolean {
+  if (node === null || node === undefined) return false;
+  if (typeof (node as Element).closest !== 'function') return false; // Window, Document, …: not an element
+  const el = node as Element;
+  // Browser-native check first: covers contenteditable set programmatically or
+  // inherited from designMode, which the attribute selector cannot see.
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  return el.closest(KEYSTROKE_OWNER_SELECTOR) !== null;
+}
+
 /** Every WM action the global keydown handler can dispatch. */
 export type WmKeyAction =
   | 'snap-left'
@@ -251,11 +318,12 @@ export interface WmKeyBinding {
  *
  * TARGET exclusion is shell-side, NOT here: this fn only parses the
  * modifier/key combination, so every caller must skip WM shortcuts while
- * focus is inside an editable element — `input, textarea, select,
- * [contenteditable]` (a shared `closest()` test is preferred over a growing
- * tagName list). K3-61: the list shipped in WindowManagerShell.tsx named only
+ * focus is inside an element that owns the keystroke — use the shared
+ * `isEditableOrActivatable` predicate above (the 4-tag editable rule PLUS
+ * activatable controls; F2/F6 moved every hand-rolled guard onto it).
+ * K3-61: the list shipped in WindowManagerShell.tsx named only
  * INPUT/TEXTAREA/contentEditable, so a focused <select> still swallowed
- * Ctrl+Alt+W/M/G/C/R. See MasterAlarmPanel.tsx for the corrected 4-tag guard.
+ * Ctrl+Alt+W/M/G/C/R (F6 kept the shell honest by reusing the predicate).
  */
 export function keymapFor(e: WmKeyInput): WmKeyBinding | null {
   if (!e.ctrlKey || !e.altKey) return null;

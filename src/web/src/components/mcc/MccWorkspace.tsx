@@ -278,7 +278,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
           >
             <React.Suspense
               fallback={
-                <div className="h-full flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
+                <div className="h-full flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse motion-reduce:animate-none">
                   Starting window manager…
                 </div>
               }

@@ -153,10 +153,19 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
       // A07 NIT-5: freeze the subsystem health band AT COMPLETION so the
       // done-row badge shows what the operator actually verified, not a
       // hardcoded 'nominal'.
+      //
+      // F10 (MCC review): ONE clock. This stamp used to read render STATE
+      // (elapsedScenarioSeconds) while the AAR timing below reads
+      // elapsedRef.current — the ref advances synchronously inside the 1 Hz
+      // interval, the state commit lands later, so at a click that races the
+      // tick the row's visible T+ stamp and the graded completion time
+      // disagreed by one second. The ref is the clock of record here (it is
+      // also what onCompleteScenario/reportCampaignFDIRTiming receive), so
+      // both the row and the report now read it.
       updated[stepIndex] = {
         ...step,
         completed: true,
-        completedAt: elapsedScenarioSeconds,
+        completedAt: elapsedRef.current,
         healthAtCompletion: getSubsystemHealth(scenario.subsystem, satelliteState),
       };
       setChecklistSteps(updated);
@@ -388,10 +397,12 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
                           {step.label}
                         </span>
                         <span className={`text-[9px] uppercase px-1.5 py-0.2 rounded font-mono font-bold ${
-                          step.phase === 'detect' ? 'bg-mcc-caution/15 text-amber-300 border border-mcc-caution/50' :
-                          step.phase === 'isolate' ? 'bg-mcc-critical/15 text-rose-300 border border-mcc-critical/50' :
-                          step.phase === 'recover' ? 'bg-mcc-info/15 text-cyan-300 border border-mcc-info/50' :
-                          'bg-mcc-nominal/15 text-emerald-300 border border-mcc-nominal/50'
+                          // F7: phase chips use the mcc token ladder —
+                          // amber→caution, rose→critical, cyan→crew, emerald→nominal.
+                          step.phase === 'detect' ? 'bg-mcc-caution/15 text-mcc-caution border border-mcc-caution/50' :
+                          step.phase === 'isolate' ? 'bg-mcc-critical/15 text-mcc-critical border border-mcc-critical/50' :
+                          step.phase === 'recover' ? 'bg-mcc-info/15 text-mcc-crew border border-mcc-info/50' :
+                          'bg-mcc-nominal/15 text-mcc-nominal border border-mcc-nominal/50'
                         }`}>
                           {step.phase}
                         </span>
@@ -412,7 +423,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
                 {/* Current Active Step Actions */}
                 {isCurrent && (
                   <div className="mt-3 pt-2.5 border-t border-mcc-line flex flex-col space-y-2">
-                    <div className="text-[11px] font-mono text-amber-300 bg-mcc-caution/10 p-2 border border-mcc-caution/50 flex items-center space-x-1.5">
+                    <div className="text-[11px] font-mono text-mcc-caution bg-mcc-caution/10 p-2 border border-mcc-caution/50 flex items-center space-x-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-mcc-caution" />
                       <span>{step.consequencesIfSkipped}</span>
                     </div>
@@ -440,8 +451,8 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
         {executionMessage && (
           <div className={`p-3 font-mono text-xs flex items-center space-x-2 shadow-sm border ${
             executionMessage.success
-              ? 'bg-mcc-nominal/15 border-mcc-nominal/50 text-emerald-300'
-              : 'bg-mcc-critical/15 border-mcc-critical/50 text-rose-300'
+              ? 'bg-mcc-nominal/15 border-mcc-nominal/50 text-mcc-nominal'
+              : 'bg-mcc-critical/15 border-mcc-critical/50 text-mcc-critical'
           }`}>
             <Zap className={`w-4 h-4 shrink-0 ${executionMessage.success ? 'text-mcc-nominal' : 'text-mcc-critical'}`} />
             <span className="font-bold">{executionMessage.text}</span>

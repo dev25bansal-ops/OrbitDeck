@@ -597,7 +597,7 @@ export function StripChart({
         <span
           className={[
             'text-sm font-mono tabular-nums leading-none whitespace-nowrap',
-            redline ? 'text-mcc-critical animate-pulse' : caution ? 'text-mcc-caution' : 'text-mcc-info',
+            redline ? 'text-mcc-critical animate-pulse motion-reduce:animate-none' : caution ? 'text-mcc-caution' : 'text-mcc-info',
           ].join(' ')}
           // W54-A1: the readout updates at 1 Hz, so `aria-live="polite"` would
           // interrupt a screen reader every second. `LaunchSequencer.tsx:360-364`

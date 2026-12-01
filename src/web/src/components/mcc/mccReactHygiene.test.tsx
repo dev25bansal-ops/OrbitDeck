@@ -622,3 +622,49 @@ describe('F8 — the strip-chart readout threshold is one shared constant, not t
     }
   });
 });
+// ── MCC F8 (senior MCC review, HEAD 27407bf0): reduced-motion contract ──────
+//
+// Dashboard and VoiceLoop pair every `animate-pulse` annunciator with
+// `motion-reduce:animate-none`; MasterAlarmPanel, GoNoGoPoll and
+// LaunchSequencer did not, so an operator who opted out of motion still got
+// flashing annunciators from exactly the panels that carry alarm state.
+//
+// The contract is pinned at the SOURCE (house style for class contracts): on
+// every CODE line of the mcc folder that carries `animate-pulse`, the same
+// class string must also carry `motion-reduce:animate-none`. Each conditional
+// fragment puts the pair in one string literal, so a whole-line scan is exact.
+describe('MCC F8 — every animated annunciator honours prefers-reduced-motion', () => {
+  const PULSE = 'animate-pulse';
+  const REDUCE = 'motion-reduce:animate-none';
+
+  it('SCAN SELF-TEST: the pulse annunciators still exist (a zero-match scan cannot pass)', () => {
+    // If a refactor deletes animate-pulse wholesale, this scan would otherwise
+    // pass with nothing to check. Prove the needle is live per finding file.
+    for (const file of ['MasterAlarmPanel.tsx', 'GoNoGoPoll.tsx', 'LaunchSequencer.tsx', 'VoiceLoop.tsx']) {
+      expect(
+        findAll(file, PULSE).length,
+        `scan broken: ${file} has no animate-pulse line — the annunciator contract moved`,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it('no animate-pulse line omits motion-reduce:animate-none', () => {
+    const offenders: string[] = [];
+    let checked = 0;
+    for (const key of Object.keys(rawFiles)) {
+      if (!key.endsWith('.tsx') || key.includes('.test.')) continue;
+      for (const n of findAll(key, PULSE)) {
+        checked += 1;
+        const line = readSource(key).split('\n')[n - 1] ?? '';
+        if (!line.includes(REDUCE)) {
+          offenders.push(`${key}:${n}`);
+        }
+      }
+    }
+    expect(checked, 'scan broken: no animate-pulse occurrences scanned').toBeGreaterThan(0);
+    expect(
+      offenders,
+      `MCC F8: these lines pulse without motion-reduce:animate-none — an operator with prefers-reduced-motion still sees flashing: ${offenders.join(', ')}`,
+    ).toEqual([]);
+  });
+});

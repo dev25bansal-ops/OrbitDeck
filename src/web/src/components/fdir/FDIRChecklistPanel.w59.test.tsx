@@ -710,3 +710,50 @@ describe('subsystemHealth — null and undefined telemetry resilience', () => {
     expect(getSubsystemHealth('comms', state)).toBe('degraded');
   });
 });
+
+
+// ── F10 (senior MCC review, HEAD 27407bf0): ONE clock for completion stamps ──
+//
+// `handleStepComplete` stamped `completedAt` from render STATE
+// (elapsedScenarioSeconds) but pushed the step timing into stepTimingsRef from
+// `elapsedRef.current`. The two are advanced by the same interval two
+// statements apart, but `elapsedRef.current += 1` is synchronous while the
+// `setElapsedScenarioSeconds` render is deferred — so at the moment of a click
+// the ref can be one AHEAD of committed state, and the row's visible "T+Ns"
+// (state) disagrees with the timing the AAR actually received (ref): the
+// receipt the trainee reads and the one that gets graded are two numbers.
+//
+// RED HARNESS (verified against pre-fix bytes): the tick and the click run in
+// ONE act() — exactly the interleaving a 1 Hz timer and a human click can
+// produce — so the commit has not landed when the handler reads the state.
+describe('F10 — one clock drives both the rendered stamp and the reported timing', () => {
+  it('the T+ stamp on the completed row equals the completion timing sent to the AAR', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const onCompleteScenario = vi.fn();
+      renderPanel({
+        scenario: singleVerifyStep(),
+        onCompleteScenario,
+      });
+      // Tick the 1 Hz scenario clock inside the SAME act as the confirming
+      // click: the ref advances, the state commit is still pending when
+      // handleStepComplete reads it.
+      await act(async () => {
+        vi.advanceTimersByTime(4_000);
+        fireEvent.click(actionButton());
+      });
+
+      expect(onCompleteScenario).toHaveBeenCalledTimes(1);
+
+      // The reported timing (what gets graded) and the stamp the row renders
+      // (what the operator reads) must be the same number.
+      const reported = (onCompleteScenario.mock.calls[0]![0] as { stepCompletions: number[] })
+        .stepCompletions[0];
+      const stamp = screen.getByText(/^T\+\d+s$/).textContent ?? '';
+      const rendered = Number(stamp.replace(/^T\+|s$/g, ''));
+      expect(rendered).toBe(reported);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

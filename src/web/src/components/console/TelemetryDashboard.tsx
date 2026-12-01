@@ -373,15 +373,17 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                 aria-label={`Acknowledge ${alarm.severity} alarm on ${alarm.subsystem}: ${alarm.title}`}
                 className={`px-2.5 py-1 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent text-xs font-mono flex items-center space-x-2 cursor-pointer transition shadow-sm text-left ${
                   alarm.severity === 'emergency' || alarm.severity === 'critical'
-                    ? 'bg-mcc-critical/15 border border-mcc-critical/50 text-rose-300 animate-pulse motion-reduce:animate-none'
-                    : 'bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300'
+                    ? 'bg-mcc-critical/15 border border-mcc-critical/50 text-mcc-critical animate-pulse motion-reduce:animate-none'
+                    : 'bg-mcc-caution/15 border border-mcc-caution/50 text-mcc-caution'
                 } ${alarm.acknowledged ? 'opacity-60 ring-1 ring-mcc-line' : 'ring-2 ring-mcc-critical font-bold'}`}
               >
                 <AlertOctagon className="w-3.5 h-3.5 text-mcc-critical" />
                 <span className="font-extrabold">[{alarm.subsystem.toUpperCase()}]</span>
                 <span className="truncate max-w-[200px]">{alarm.title}</span>
                 {!alarm.acknowledged && (
-                  <span className="bg-mcc-critical hover:bg-rose-700 text-white text-[12px] leading-tight px-1.5 py-0.5 rounded font-bold uppercase">
+                  // F7: the ACK chip used raw hover:bg-rose-700; the token
+                  // ladder's hover step is a deeper critical tint.
+                  <span className="bg-mcc-critical hover:bg-mcc-critical/80 text-white text-[12px] leading-tight px-1.5 py-0.5 rounded font-bold uppercase">
                     ACK
                   </span>
                 )}
@@ -573,7 +575,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {state.battery.cells.map(cell => (
                   <div key={cell.id} className={`p-2.5 border text-xs font-mono ${
-                    cell.status === 'critical' ? 'bg-mcc-critical/15 border-mcc-critical/50 text-rose-300' :
+                    cell.status === 'critical' ? 'bg-mcc-critical/15 border-mcc-critical/50 text-mcc-critical' :
                     cell.status === 'offline' ? 'bg-mcc-void border-mcc-line text-mcc-dim' :
                     'bg-mcc-panel2 border-mcc-line text-mcc-text'
                   }`}>

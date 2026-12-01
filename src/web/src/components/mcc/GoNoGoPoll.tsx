@@ -251,7 +251,7 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
         <div
           data-testid="poll-nogo-banner"
           role="alert"
-          className="px-2 py-1 rounded border border-mcc-critical bg-mcc-critical/20 text-mcc-critical text-[10px] font-bold tracking-widest animate-pulse"
+          className="px-2 py-1 rounded border border-mcc-critical bg-mcc-critical/20 text-mcc-critical text-[10px] font-bold tracking-widest animate-pulse motion-reduce:animate-none"
         >
           NOGO — {nogoCallsigns.join(' / ')} — POLL HELD
         </div>
@@ -279,7 +279,7 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isCurrent ? 'bg-mcc-info animate-pulse' : 'bg-mcc-line'
+                    isCurrent ? 'bg-mcc-info animate-pulse motion-reduce:animate-none' : 'bg-mcc-line'
                   }`}
                   aria-hidden="true"
                 />

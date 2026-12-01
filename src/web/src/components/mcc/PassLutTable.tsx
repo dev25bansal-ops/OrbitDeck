@@ -137,7 +137,7 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
           <span
             data-testid="lut-now-marker"
             role="img"
-            className="inline-block w-2 h-2 rounded-full bg-mcc-nominal animate-pulse"
+            className="inline-block w-2 h-2 rounded-full bg-mcc-nominal animate-pulse motion-reduce:animate-none"
             aria-label="pass in progress"
           />
         ) : (

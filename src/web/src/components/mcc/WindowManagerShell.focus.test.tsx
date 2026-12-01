@@ -167,6 +167,46 @@ describe('D-40 focusin wiring (windowed shell)', () => {
 
     expect(windowManager.getSnapshot().focusedId).toBe(front);
   });
+
+  // F6 (MCC review, HEAD 27407bf0): the hotkey guard omitted SELECT although
+  // windowUiMath documents the 4-tag editable rule (K3-61). A focused <select>
+  // that owns Ctrl+Alt chords must not ALSO close/minimize windows.
+  it('F6: Ctrl+Alt+W is inert inside a focused <select>, and live elsewhere', () => {
+    const { back, front } = mountWithTwoWindows();
+    const select = document.createElement('select');
+    select.innerHTML = '<option>stay</option>';
+    document.body.appendChild(select);
+    select.focus();
+    expect(document.activeElement).toBe(select);
+
+    fireEvent.keyDown(select, { key: 'w', ctrlKey: true, altKey: true });
+    const idsAfterSelect = windowManager.getSnapshot().windows.map((w) => w.id);
+    expect(idsAfterSelect).toContain(back);
+    expect(idsAfterSelect).toContain(front);
+
+    // ...and the same chord outside a form field still acts.
+    select.blur();
+    fireEvent.keyDown(document.body, { key: 'w', ctrlKey: true, altKey: true });
+    expect(windowManager.getSnapshot().windows.map((w) => w.id)).not.toContain(front);
+    select.remove();
+  });
+
+  it('F6: Ctrl+Alt+G (desktop-wide tiling) is inert from inside a <select> too', () => {
+    const { back } = mountWithTwoWindows();
+    const before = windowManager
+      .getSnapshot()
+      .windows.map((w) => ({ id: w.id, rect: w.rect }));
+    const select = document.createElement('select');
+    document.body.appendChild(select);
+    select.focus();
+
+    fireEvent.keyDown(select, { key: 'g', ctrlKey: true, altKey: true });
+    expect(
+      windowManager.getSnapshot().windows.map((w) => ({ id: w.id, rect: w.rect })),
+    ).toEqual(before);
+    expect(windowManager.getSnapshot().windows.map((w) => w.id)).toContain(back);
+    select.remove();
+  });
 });
 
 describe('Wave 54 flyout focus chrome (MCC audit)', () => {

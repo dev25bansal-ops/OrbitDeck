@@ -489,7 +489,7 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
                 kpInfo.stale || kpInfo.noData
                   ? kpInfo.noData ? 'bg-mcc-critical' : 'bg-mcc-caution'
                   : 'bg-mcc-nominal'
-              } ${!kpInfo.stale && !kpInfo.noData ? 'animate-pulse' : ''}`}
+              } ${!kpInfo.stale && !kpInfo.noData ? 'animate-pulse motion-reduce:animate-none' : ''}`}
             />
             {kpInfo.label}
           </span>

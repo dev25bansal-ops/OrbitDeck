@@ -175,7 +175,7 @@ const TileFrame: React.FC<{ title: string; children: React.ReactNode; className?
 
 const TileFallback: React.FC<{ title: string }> = ({ title }) => (
   <div className="h-full min-h-24 flex items-center justify-center border border-dashed border-mcc-line rounded bg-mcc-void">
-    <span className="text-[10px] font-mono tracking-widest text-mcc-dim animate-pulse">
+    <span className="text-[10px] font-mono tracking-widest text-mcc-dim animate-pulse motion-reduce:animate-none">
       LOADING {title.toUpperCase()} …
     </span>
   </div>

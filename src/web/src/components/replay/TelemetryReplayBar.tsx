@@ -3,6 +3,11 @@ import {
   Play, Pause, Download, GitBranch
 } from 'lucide-react';
 import type { TelemetrySnapshot } from '../../types/replay';
+// F2 (MCC review): the ONE shortcut-exclusion rule — editable fields AND
+// activatable controls (buttons, tabs, links). The pre-fix local guard listed
+// only INPUT/TEXTAREA/SELECT/contentEditable, so Space on a focused ACK button
+// was preventDefault'd and toggled the replay transport instead of activating.
+import { isEditableOrActivatable } from '../mcc/windowUiMath';
 import { RecordingImportButton } from './RecordingImportButton';
 
 // The replay-frame type moved to types/replay.ts (architecture pass): state/
@@ -112,10 +117,12 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     // A07 MINOR-2: ignore auto-repeat — holding a key must not machine-gun
     // play/pause toggles or seek steps at the OS repeat cadence.
     if (e.repeat) return;
-    // Skip while an operator is focused on a form field — typing must not
-    // drive playback (command console, scrub slider, text areas).
-    const el = (document.activeElement ?? e.target) as HTMLElement | null;
-    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) {
+    // Skip while an operator is focused on a form field or an activatable
+    // control — typing must not drive playback, and Space on a focused button
+    // must stay the button's (F2: preventDefault here suppressed native
+    // activation app-wide). Focus is read from activeElement so focus inside a
+    // panel reaches the right decision; the event target is the fallback.
+    if (isEditableOrActivatable(document.activeElement ?? (e.target as Element | null))) {
       return;
     }
 
@@ -215,7 +222,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           aria-pressed={isLive}
           className={`px-3 py-1 text-[11px] font-bold border transition flex items-center space-x-1.5 shadow-sm ${
             isLive
-              ? 'bg-mcc-nominal/15 text-emerald-300 border-mcc-nominal/50 ring-2 ring-mcc-nominal/20'
+              ? 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/50 ring-2 ring-mcc-nominal/20'
               : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:bg-mcc-line'
           }`}
         >
@@ -247,12 +254,13 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
       <div className="basis-full lg:basis-auto lg:flex-1 lg:mx-6 min-w-0 flex items-center space-x-3">
         {/* A07 MINOR-2: the T+ label shows the PLAYHEAD position (what the
             operator is looking at), not the buffer length; MINOR-3:
-            slate-400 for the 10px label contrast. */}
+            mcc-faint for the 10px label (F7: was raw slate-400 — the token
+            tier is the measured AA contrast home). */}
         {/* W50: "T+" here once lied — this number is the BUFFER FRAME INDEX
             (1 snapshot = 1 s), not the MET the header chip shows. Label it
             what it is so the header MET and this readout can never again
             read as one clock contradicting the other. */}
-        <span className="text-[10px] text-slate-400 font-semibold shrink-0" title="Replay buffer frame (1 frame = 1 s snapshot)">
+        <span className="text-[10px] text-mcc-faint font-semibold shrink-0" title="Replay buffer frame (1 frame = 1 s snapshot)">
           {history.length === 0 ? 'NO DATA' : `BUF #${Math.max(0, playheadIndex).toString().padStart(3, '0')}`}
         </span>
 
@@ -317,8 +325,9 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
       {/* Telemetry Metrics & Export Actions */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0 text-[10px] basis-full lg:basis-auto lg:shrink-0">
-        {/* A07 MINOR-4: slate-400 for the 10px metric label contrast. */}
-        <div className="text-slate-400 font-semibold">
+        {/* A07 MINOR-4: mcc-faint for the 10px metric label (F7: was raw
+            slate-400; the token tier carries the same measured contrast). */}
+        <div className="text-mcc-faint font-semibold">
           {history.length === 0 ? (
             <span role="note">NO DATA — buffer empty</span>
           ) : (
@@ -328,7 +337,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
         {onForkCounterfactual && (
           <button
             onClick={onForkCounterfactual}
-            className="px-3 py-1 bg-mcc-info/15 hover:bg-mcc-info/25 text-cyan-300 border border-mcc-info/50 flex items-center space-x-1.5 transition font-bold shadow-sm"
+            className="px-3 py-1 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-crew border border-mcc-info/50 flex items-center space-x-1.5 transition font-bold shadow-sm"
             title="Fork a deterministic counterfactual from the current frame (ADV-01)"
           >
             <GitBranch className="w-3.5 h-3.5 text-mcc-info" />

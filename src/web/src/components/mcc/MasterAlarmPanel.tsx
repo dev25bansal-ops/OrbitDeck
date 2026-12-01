@@ -77,14 +77,14 @@ const Lamp: React.FC<LampProps> = ({ label, state, litClass, textClass, testId }
                 testId === 'lamp-nominal'
                   ? 'opacity-75'
                   : 'shadow-[0_0_14px_2px_rgba(255,255,255,0.15)]'
-              } ${state === 'FLASH' ? 'animate-pulse' : ''}`
+              } ${state === 'FLASH' ? 'animate-pulse motion-reduce:animate-none' : ''}`
             : 'bg-mcc-panel2 border-mcc-line opacity-40'
         }`}
       />
       <span
         className={`text-[9px] font-mono font-bold tracking-widest ${
           lit ? textClass : 'text-mcc-dim'
-        } ${state === 'FLASH' ? 'animate-pulse' : ''}`}
+        } ${state === 'FLASH' ? 'animate-pulse motion-reduce:animate-none' : ''}`}
       >
         {label}
       </span>
@@ -430,7 +430,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
           aria-label="Master alarm: acknowledge all and silence tones"
           className={`flex-1 px-2 py-1.5 border text-[11px] font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
             hasUnacked
-              ? 'border-mcc-critical bg-mcc-critical/20 text-mcc-critical hover:bg-mcc-critical/30 animate-pulse'
+              ? 'border-mcc-critical bg-mcc-critical/20 text-mcc-critical hover:bg-mcc-critical/30 animate-pulse motion-reduce:animate-none'
               : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
           }`}
         >

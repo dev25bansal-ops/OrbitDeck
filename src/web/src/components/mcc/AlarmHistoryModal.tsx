@@ -132,7 +132,10 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
       aria-label="Alarm history review"
       ref={dialogRef}
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 focus:outline-none"
+      // F7: the overlay follows the mcc modal convention
+      // (bg-mcc-void/80, as QualificationCertificateModal ships) instead of
+      // the raw bg-slate-900/60.
+      className="fixed inset-0 z-50 flex items-center justify-center bg-mcc-void/80 p-4 focus:outline-none"
     >
       <div className="flex flex-col w-full max-w-3xl max-h-[85vh] border border-mcc-line bg-mcc-panel shadow-2xl">
         {/* Header */}
