@@ -44,8 +44,8 @@ number in the area's own catalog.
 | GT-05 | `mccTrack.ts:104` | **M** | P2 | **FIXED** `b9aae3b5` — 0/NaN/Infinity/−95.2 period → no track; 95.2 control unchanged. |
 | GT-06 | `OrbitGroundTrackMap.tsx:250,359`; `groundStations.ts:54-199` | **L** | P2 | **FIXED** `b9aae3b5` — optional `shortCode` on the runtime type; BLR1/PBL/HQBL/BIAK with name-split fallback. |
 | GT-07 | `PassLutTable.tsx:195-200` | **L** | P2 | **FIXED** `b9aae3b5` — `trackAvailable` prop: NO PASSES IN WINDOW vs NO TRACK DATA vs neutral omitted. |
-| GT-08 | `mccTrack.ts:161-168` | **L** | P3 | OPEN — `getTrackSource` has no non-test consumer; dead public API. |
-| GT-09 | `PassLutTable.tsx:60,73` | **L** | P3 | OPEN — `onRowActivate` accepted, never invoked; inert seam. |
+| GT-08 | `mccTrack.ts:161-168` | **L** | P3 | **FIXED** `d2c76b89` — DELETED with its type/constants; grep-proven zero production consumers. |
+| GT-09 | `PassLutTable.tsx:60,73` | **L** | P3 | **FIXED** `d2c76b89` — prop and event DELETED; no caller passed them. |
 | GT-10 | `OrbitGroundTrackMap.tsx:220-227,264-272` | **L** | P3 | SUSPECTED — footprint rings are fixed radii, not altitude/min-elevation derived. |
 | GT-11 | `PassLutTable.tsx:52-60` + callers | **L** | P2 | **FIXED** `b9aae3b5` — both callers pass `nowMs={state.timestamp}`; instant re-status. |
 
@@ -77,12 +77,12 @@ Documented debt (not new): alarms never clear after recovery (`alarmLogic.ts:282
 | I5 | `LandingView.tsx:264-277`; `landingMedia.ts:28-32` | **H** | P1 | **FIXED** `7359819f` — IntersectionObserver latch gates the act-2 source; red: `expected 1 to be +0` before intersection. |
 | I6 | `LandingView.tsx:82-96,248-261` | **M** | P2 | **FIXED** `7359819f` — reduced-motion act-2 label/action follow actual playing state. |
 | I7 | `MissionHeader.tsx:143-152` vs `212-213` | **M** | P2 | **FIXED** `7359819f` — 1 Hz clock interval gated on matchMedia(>=1536px) with a listener. |
-| I8 | `AfterActionReviewModal.tsx:155-160,269` | **M** | P2 | OPEN — AAR modal still slate/emerald + rounded, contradicting the cockpit-palette commit (DOC-01 class). |
+| I8 | `AfterActionReviewModal.tsx:155-160,269` | **M** | P2 | **FIXED** `765c22c3` — converted to the cockpit palette; forbidden-class sweep pins it (red named 16 classes). |
 | I9 | `FaultRehearsalPreview.tsx:157-177` | **M** | P3 | **FIXED** `849cdadc` — `role="tablist"` without arrow-key nav or `tabpanel`. |
 | I10 | `App.tsx:197-207` | **L** | P3 | **FIXED** `849cdadc` — 5 s telemetry poll never pauses on `document.hidden`. |
 | I11 | `modalStore.ts:78-79` | **L** | P3 | **FIXED** `7359819f` — used, not deleted: isAnyModalOpen() is the banner I3 gate. |
 | I12 | `ModalChrome.tsx:48-53`; `ModalLayer.tsx:61-72` | **L** | P3 | **FIXED** `849cdadc` — Escape with Tools open closes both the menu and the top modal. |
-| I13 | `MissionHeader.tsx:280` vs `281-294` | **L** | P3 | OPEN — landing renders the full flight Tools menu with no `aria-pressed` nav state. |
+| I13 | `MissionHeader.tsx:280` vs `281-294` | **L** | P3 | **FIXED** `765c22c3` — Tools trigger hidden on landing; console views unchanged. |
 
 Clean areas: `modalFocusTrap.ts`, `Modal.tsx`, `markdown.tsx`, `PilotReport.tsx`,
 `PricingModal.tsx` — no defects found.
@@ -92,7 +92,7 @@ Clean areas: `modalFocusTrap.ts`, `Modal.tsx`, `markdown.tsx`, `PilotReport.tsx`
 | ID | Sev | Pri | Status |
 |---|---|---|---|
 | I1 docs fiction — customer-facing adoption docs cite TS hash `369edbd5274d6fe2`, which exists nowhere; goldens hold `d9fc6b24cd4adac0` | **H** | P1 | **FIXED** `27407bf0` — docs and agent defs cite the goldens' hash; parityHashTruth.test.ts fences every 16-hex token against the goldens. |
-| I2 triple state clone per physics tick | **M** | P2 | OPEN — per-tick allocation in the hot loop. |
+| I2 triple state clone per physics tick | **M** | P2 | **FIXED** `adbacefe` — one copy/tick; tsHash d9fc6b24cd4adac0 identical before/after. |
 | I4 checkpoint boundary continuity | **M** | P2 | OPEN |
 | I5 checkpoint versioning | **M** | P2 | OPEN |
 | I7 (`tsCppParity.test.ts` cwd-dependent golden path) | **M** | P2 | **FIXED** `69b6d209` — CONFIRMED: from repo-root cwd it resolved `D:\models\twin` and the golden compare silently no-opped; now anchored on `__dirname`, guarded by a source test |
