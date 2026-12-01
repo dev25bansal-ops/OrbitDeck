@@ -57,8 +57,14 @@ describe('worstGrade — an average would hide the failure', () => {
   });
   it('reports nodata only when EVERY channel is dark', () => {
     expect(worstGrade(['nodata', 'nodata'])).toBe('nodata');
-    // One live nominal channel means the subsystem is alive, not dark.
-    expect(worstGrade(['nodata', 'nominal'])).toBe('nominal');
+    // CONTRACT CHANGE (2026-12-01, W7): a partially-reporting subsystem is
+    // PARTIAL, never NOMINAL — the wall must not paint a green tile over one
+    // live channel and one dead one (the same vacuity class the gradeChannel
+    // regression above pins). PARTIAL still means "alive", not "dark": only an
+    // all-dark subsystem is nodata.
+    expect(worstGrade(['nodata', 'nominal'])).toBe('partial');
+    expect(worstGrade(['nodata', 'nominal', 'nominal'])).toBe('partial');
+    expect(worstGrade(['nodata'])).toBe('nodata');
   });
 });
 
