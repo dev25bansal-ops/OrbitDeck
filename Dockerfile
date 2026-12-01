@@ -9,7 +9,7 @@
 # statics" image would therefore bake in statics that nothing ever serves.
 # This Dockerfile instead produces two targets that docker-compose.yml wires:
 #
-#   --target server  node:20-alpine runtime running dist/server/src/server.js
+#   --target server  node:22-alpine runtime running dist/server/src/server.js
 #                    on :4000
 #   --target web     nginx:alpine serving the vite bundle and reverse-proxying
 #                    /api/, /socket.io/, /metrics and /.well-known/ to the
@@ -33,7 +33,7 @@
 # =============================================================================
 
 # ---------- Stage 1: web build (vite bundle) ----------
-FROM node:20-alpine AS web-build
+FROM node:22-alpine AS web-build
 # WORKDIR mirrors the repo layout (/repo = repo root) because vite.config.ts
 # aliases '@shared' → ../shared (14 src/web modules import @shared/*) — the
 # sibling src/shared tree MUST be present at build time (A14/H2).
@@ -48,7 +48,7 @@ COPY src/shared/ /repo/src/shared/
 RUN npm run build
 
 # ---------- Stage 2: server production dependencies ----------
-FROM node:20-alpine AS server-deps
+FROM node:22-alpine AS server-deps
 WORKDIR /build
 COPY src/server/package.json src/server/package-lock.json ./
 RUN npm ci --omit=dev
@@ -57,7 +57,7 @@ RUN npm ci --omit=dev
 # Mirrors the repo layout (/repo/src/server + /repo/src/shared siblings)
 # because tsconfig rootDir ".." and the "../shared/**/*.ts" include both
 # depend on that relative structure (A14/H1).
-FROM node:20-alpine AS server-build
+FROM node:22-alpine AS server-build
 WORKDIR /repo
 COPY src/server/package.json src/server/package-lock.json ./src/server/
 RUN cd src/server && npm ci
@@ -67,7 +67,7 @@ COPY src/shared/ ./src/shared/
 RUN cd src/server && npm run build
 
 # ---------- Target: server runtime ----------
-FROM node:20-alpine AS server
+FROM node:22-alpine AS server
 # JWT_SECRET / TOKEN_REGISTRATION_SECRET are intentionally left EMPTY: the
 # server aborts at boot in production unless JWT_SECRET (HS256) or an
 # JWT_PRIVATE_KEY/JWT_PUBLIC_KEY pair (RS256) is provided (server.ts

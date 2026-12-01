@@ -30,7 +30,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # The AAR index uses node:sqlite (Node >= 22.5). The image ships
+          # node:24-alpine (Dockerfile); keep this and Dockerfile in step —
+          # aarIndexBootGuard.test.ts pins that a driver-less runtime degrades
+          # instead of crashing, but the real index only exists on >= 22.5.
+          node-version: 22
           cache: npm
           # Both lockfiles so the npm cache key covers the whole monorepo,
           # not just the tree this job installs.
@@ -99,7 +103,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             src/server/package-lock.json
@@ -446,7 +450,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - uses: actions/setup-python@v5
         with:
@@ -497,7 +501,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             src/server/package-lock.json
@@ -735,7 +739,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             src/server/package-lock.json

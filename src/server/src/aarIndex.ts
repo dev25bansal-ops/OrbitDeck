@@ -60,11 +60,28 @@ interface SqliteDatabase {
 // `"type": "module"`, so `require()` is NOT defined (the prod-test-surface gate
 // caught exactly that: "require is not defined in ES module scope"). Use
 // createRequire, which is the ESM way to obtain a synchronous require.
+//
+// WHY THE LOAD IS GUARDED. `node:sqlite` exists only on Node >= 22.5, while the
+// shipped image and every CI job run Node 20. An unguarded top-level require
+// threw ERR_UNKNOWN_BUILTIN_MODULE at IMPORT time — persistence.ts imports this
+// module, server.ts imports persistence — so the server died before any
+// listener opened, and the "an index that fails must not take the store down"
+// contract below was bypassed before the first function ran. Binding null and
+// letting openAarIndex() refuse is the honest degradation: the index is an
+// accelerator, the JSONL is authoritative.
 import { createRequire } from 'node:module';
-const nodeRequire = createRequire(import.meta.url);
-const { DatabaseSync } = nodeRequire('node:sqlite') as {
-  DatabaseSync: new (path: string) => SqliteDatabase;
-};
+
+function loadDatabaseSync(): DatabaseSyncCtor | null {
+  try {
+    const nodeRequire = createRequire(import.meta.url);
+    return (nodeRequire('node:sqlite') as { DatabaseSync: DatabaseSyncCtor }).DatabaseSync;
+  } catch {
+    return null;
+  }
+}
+
+type DatabaseSyncCtor = new (path: string) => SqliteDatabase;
+const DATABASE_SYNC = loadDatabaseSync();
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 type DatabaseSyncT = SqliteDatabase;
@@ -91,6 +108,9 @@ let openFailed = false;
  * down with it.
  */
 export function openAarIndex(dataDir: string): SqliteDatabase | null {
+  // No driver (Node < 22.5): the index is simply unavailable, and every caller
+  // already treats null as "fall back to the JSONL". Not an error, not fatal.
+  if (!DATABASE_SYNC) return null;
   const wanted = path.join(dataDir, 'aar-index.db');
   if (db && dbPath === wanted) return db;
   // A DIFFERENT data dir means a different store: close the old handle first.
@@ -102,7 +122,7 @@ export function openAarIndex(dataDir: string): SqliteDatabase | null {
   if (db && dbPath !== wanted) closeAarIndex();
   if (openFailed && dbPath === wanted) return null;
   try {
-    const handle = new DatabaseSync(wanted);
+    const handle = new DATABASE_SYNC(wanted);
     handle.exec(`
       CREATE TABLE IF NOT EXISTS aar (
         id TEXT PRIMARY KEY,
