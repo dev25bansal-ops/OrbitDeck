@@ -74,7 +74,10 @@ function resolveTsxEntry(): { bin: string; args: string[] } {
  * `ORBITDECK_TEST` must be absent (it alone forces the gate open) and `NODE_ENV`
  * must be 'production'. Everything else the module needs to reach module scope
  * is supplied explicitly —
- *   • JWT_SECRET         — production aborts without a secret or RS256 keys
+ *   • JWT_SECRET         — production aborts without a secret or RS256 keys.
+ *                          Must clear the ≥32-char HS256 floor: on a fresh
+ *                          checkout (no key files → HS256) a shorter probe
+ *                          secret now exits during import.
  *   • ALLOW_GUEST        — 'true' throws at import; anything else is fine
  *   • ALLOWED_ORIGINS    — the localhost default contains no '*', so the
  *                          production wildcard exit is not triggered
@@ -108,7 +111,7 @@ function probeProdTestSurface(target: string): string[] {
       env: {
         PATH: process.env.PATH ?? '',
         NODE_ENV: 'production',
-        JWT_SECRET: 'prod-gate-probe-secret',
+        JWT_SECRET: 'prod-gate-probe-secret-not-a-real-secret-0123456789abcdef',
         ALLOW_GUEST: 'false',
         ALLOWED_ORIGINS: 'http://localhost:5173',
         DISABLE_STREAMS: '1',
@@ -192,7 +195,7 @@ describe('K6R-06 — production builds expose no reachable test-surface handles'
         env: {
           PATH: process.env.PATH ?? '',
           NODE_ENV: 'test',
-          JWT_SECRET: 'prod-gate-probe-secret',
+          JWT_SECRET: 'prod-gate-probe-secret-not-a-real-secret-0123456789abcdef',
           ALLOW_GUEST: 'false',
           DISABLE_STREAMS: '1',
           ORBITDECK_DATA_DIR: path.join(tmp, 'data'),

@@ -41,7 +41,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'url';
-import { openAarIndex, indexAar, getIndexedAar, pageIndexedAars, backfillAarIndex, indexedAarCount } from './aarIndex.js';
+import { openAarIndex, indexAar, getIndexedAar, pageIndexedAars, backfillAarIndex, indexedAarCount, trimIndexToCap } from './aarIndex.js';
 import { log } from './logger.js';
 // ENH-10: single canonicalization shared with the client — kills the
 // hand-mirrored buildCertificateHashInput drift class permanently.
@@ -140,6 +140,11 @@ export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
           ownerOperatorId: typeof record.ownerOperatorId === 'string' ? record.ownerOperatorId : null,
           json: JSON.stringify(record),
         });
+        // Retention: the index used to grow without bound because nothing ever
+        // deleted rows (trimOwner had zero call sites). Trim it to the same
+        // global cap the JSONL uses, inside the queued task that appended, so
+        // the accelerator never outgrows the authoritative log.
+        trimIndexToCap(aarIndexRetainedRecords());
       }
     }
     // K6R-09: bound the log here, inside the queued task that appended.
@@ -159,6 +164,20 @@ export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
  * reaches 10 000 on its own).
  */
 export const AAR_RETAINED_RECORDS = 10_000;
+
+/**
+ * Retention cap for aar-index.db, in ROWS — mirrors AAR_RETAINED_RECORDS so the
+ * accelerator is never allowed to hold records the JSONL has dropped.
+ *
+ * `ORBITDECK_AAR_INDEX_CAP` overrides it ONLY so tests can exercise the trim
+ * with a handful of rows instead of inserting 10,001. It is not documented as an
+ * operator knob (the .env.example explains that a shorter log is harmless — the
+ * index just trims to match).
+ */
+export function aarIndexRetainedRecords(): number {
+  const override = parseInt(process.env.ORBITDECK_AAR_INDEX_CAP ?? '', 10);
+  return Number.isFinite(override) && override >= 0 ? override : AAR_RETAINED_RECORDS;
+}
 /**
  * Byte budget — doubles as the compaction trigger and as the byte half of the
  * retention policy. The trigger is a cheap stat() rather than a line count, so

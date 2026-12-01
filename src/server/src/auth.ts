@@ -137,16 +137,78 @@ export const JWT_PUBLIC_KEY = process.env.JWT_PUBLIC_KEY;   // PEM for RS256 ver
 export const JWT_ALGO = (JWT_PRIVATE_KEY && JWT_PUBLIC_KEY) ? 'RS256' as const : 'HS256' as const;
 export const JWT_SECRET: string = process.env.JWT_SECRET || 'dev-only-insecure-fallback-do-not-use-in-prod';
 
-if (!process.env.JWT_SECRET && !JWT_PRIVATE_KEY) {
-  if (process.env.NODE_ENV === 'production') {
-    log.error('[FATAL] JWT_SECRET or JWT_PRIVATE_KEY/PUBLIC_KEY required in production. Aborting.');
-    process.exit(1);
-  }
-  log.warn('[WARN] JWT_SECRET not set — using insecure dev fallback. Set JWT_SECRET or JWT_PRIVATE_KEY in .env');
+/**
+ * Minimum length, in characters, of an HS256 JWT_SECRET accepted in production.
+ *
+ * WHY 32. The secret is the HMAC-SHA256 key. A 256-bit key is the standard
+ * strength for HMAC-SHA-256 (NIST SP 800-57), and 32 characters is the shortest
+ * length that can carry 256 bits if every character is drawn uniformly at
+ * random — which is why the documented recipe is `openssl rand -hex 32` (64 hex
+ * characters). This is a FLOOR against placeholders and typos, not an entropy
+ * proof: a secret of this length still needs proper randomness.
+ */
+export const JWT_SECRET_MIN_LENGTH = 32;
+
+/**
+ * Values that are publicly documented and therefore forgeable. Refusing these
+ * in production closes the fail-open hole where a deploy that pastes the
+ * template secret signs tokens anyone can reproduce.
+ *
+ *   - the internal dev fallback (auth.ts JWT_SECRET `||` default)
+ *   - the OLD `src/server/.env.example` value (kept so existing pasted `.env`
+ *     files are refused, not silently accepted — the example no longer ships
+ *     this string; see .env.example)
+ *
+ * The current .env.example value is deliberately NOT a usable secret (it is an
+ * empty `${…}` hint), so there is nothing further to list here for it.
+ */
+export const INSECURE_JWT_SECRET_PLACEHOLDERS: readonly string[] = [
+  'dev-only-insecure-fallback-do-not-use-in-prod',
+  'change-me-to-a-256-bit-random-string-in-production',
+];
+
+/** Outcome of inspecting the configured JWT secret for a production HS256 boot. */
+export type JwtSecretVerdict =
+  | { ok: true }
+  | { ok: false; reason: 'missing' | 'placeholder' | 'too-short' };
+
+/**
+ * Decide whether the configured secret is safe to sign HS256 tokens with.
+ *
+ * Fails closed ONLY where it matters: a production deployment that will use
+ * HS256. An RS256 deployment signs with the key pair, never JWT_SECRET, so a
+ * default/empty secret must not block its boot; and non-production keeps the
+ * documented insecure fallback (loudly warned about elsewhere). Pure, so the
+ * three production outcomes are unit-testable without a live boot.
+ */
+export function evaluateJwtSecret(
+  secret: string,
+  opts: { algo: 'HS256' | 'RS256'; nodeEnv?: string },
+): JwtSecretVerdict {
+  if (opts.algo !== 'HS256' || opts.nodeEnv !== 'production') return { ok: true };
+  if (!secret) return { ok: false, reason: 'missing' };
+  if (INSECURE_JWT_SECRET_PLACEHOLDERS.includes(secret)) return { ok: false, reason: 'placeholder' };
+  if (secret.length < JWT_SECRET_MIN_LENGTH) return { ok: false, reason: 'too-short' };
+  return { ok: true };
 }
-if (process.env.NODE_ENV === 'production' && JWT_ALGO === 'HS256' && JWT_SECRET === 'dev-only-insecure-fallback-do-not-use-in-prod') {
-  log.error('[FATAL] Insecure JWT_SECRET fallback used in production. Aborting.');
+
+const secretVerdict = evaluateJwtSecret(JWT_SECRET, { algo: JWT_ALGO, nodeEnv: process.env.NODE_ENV });
+if (!secretVerdict.ok) {
+  log.error(
+    {
+      missing: '[FATAL] JWT_SECRET or JWT_PRIVATE_KEY/PUBLIC_KEY required in production. Aborting.',
+      placeholder:
+        '[FATAL] JWT_SECRET is a well-known placeholder value — refusing to sign tokens with a publicly ' +
+        'documented secret. Generate one with `openssl rand -hex 32`. Aborting.',
+      'too-short':
+        `[FATAL] JWT_SECRET is shorter than ${JWT_SECRET_MIN_LENGTH} characters — too weak for HS256 in ` +
+        'production. Generate one with `openssl rand -hex 32`. Aborting.',
+    }[secretVerdict.reason],
+  );
   process.exit(1);
+}
+if (!process.env.JWT_SECRET && !JWT_PRIVATE_KEY) {
+  log.warn('[WARN] JWT_SECRET not set — using insecure dev fallback. Set JWT_SECRET or JWT_PRIVATE_KEY in .env');
 }
 
 // SEC-09: deployment-scoped token context. Mint and verify share the same

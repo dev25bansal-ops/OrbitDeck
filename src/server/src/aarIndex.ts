@@ -249,6 +249,41 @@ export function indexedAarCount(): number {
 }
 
 /**
+ * GLOBAL retention for the index: keep only the newest `keep` rows and delete
+ * the rest, oldest-first. Returns the number of rows removed.
+ *
+ * WHY THIS EXISTS ALONGSIDE `trimOwner`. `trimOwner` is per-owner, but the
+ * index has no per-owner quota — a busy owner's rows simply accumulate, and
+ * nothing called `trimOwner` at all, so `aar-index.db` grew without bound while
+ * `aar.jsonl` self-capped. This is the bound the append path applies: the index
+ * mirrors the JSONL's global record cap (`AAR_RETAINED_RECORDS`, 10,000), so it
+ * can never hold rows the log has already dropped, and a caller paging the
+ * newest records never sees an index-only ghost.
+ *
+ * Ordering is by `stored_at` (the `aar_stored_at` index makes it cheap); the
+ * sub-select keeps the newest `keep` ids and the outer DELETE removes the rest.
+ * `NOT IN` with a NULL id can never match (ids are the PRIMARY KEY, non-null),
+ * so the trim is total rather than escaping rows.
+ */
+export function trimIndexToCap(keep: number): number {
+  if (!db) return 0;
+  try {
+    const total = (db.prepare('SELECT COUNT(*) AS n FROM aar').get() as { n: number }).n;
+    const limit = Math.max(0, keep);
+    if (total <= limit) return 0;
+    const result = db.prepare(`
+      DELETE FROM aar
+      WHERE id NOT IN (
+        SELECT id FROM aar ORDER BY stored_at DESC LIMIT ?
+      )
+    `).run(limit);
+    return Number(result.changes ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * Rebuild the index from the authoritative JSONL lines.
  *
  * Called lazily on first read when the index is empty but the file is not —
