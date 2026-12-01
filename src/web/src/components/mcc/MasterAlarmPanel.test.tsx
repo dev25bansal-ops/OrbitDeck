@@ -33,22 +33,31 @@ import { MasterAlarmPanel } from './MasterAlarmPanel';
  * registration time (a plain module-level const would be in TDZ there).
  */
 const H = vi.hoisted(() => {
-  const snapshotListeners = new Set<(snap: { alarms: AlarmItem[] }) => void>();
+  type Snap = { alarms: AlarmItem[]; version: number };
+  const snapshotListeners = new Set<(snap: Snap) => void>();
   const muteListeners = new Set<(muted: boolean) => void>();
   /**
-   * Mission clock double. The panel gates its annunciator on the SAME
-   * `useMissionClock().running` flag ConsoleLayout uses for
-   * "CONSOLE LIVE — DATA 1 Hz" / "CONSOLE STANDBY — NO DOWNLINK". The hook is
-   * MOCKED here (not left real) because the real singleton starts a 1 Hz
-   * driver and its cold state is `running: false` — tests that exercise the
-   * alarm-lamp machine do so on a live feed by default, and the downlink-gate
-   * cases flip this fixture instead of poking module state.
+   * Mission clock double. The panel NO LONGER gates its annunciator on it
+   * (MCC F3, 2026-12-02): countdown state is not evidence of an alarm feed —
+   * the twin ticker and the boot fault run without BEGIN COUNTDOWN — so the
+   * panel's honesty gate reads the twin snapshot's own feed signal instead.
+   * The hook is still mocked because the real singleton starts a 1 Hz driver;
+   * the `running` flag is kept so the F3 cases below can prove the panel
+   * IGNORES it.
    */
   const clock = { running: true };
   const twinStore = {
     alarms: [] as AlarmItem[],
-    getSnapshot: (): { alarms: AlarmItem[] } => ({ alarms: twinStore.alarms }),
-    subscribe: (listener: (snap: { alarms: AlarmItem[] }) => void): (() => void) => {
+    /** MCC F3: the panel's feed-liveness gate reads the snapshot VERSION — it
+     *  advances only when the twin transport commits a frame, so a stopped
+     *  ticker freezes it. Seeded at 1 (twinStore.ts:219) so "never received a
+     *  frame" is distinguishable from any real frame. */
+    version: 1,
+    getSnapshot: (): Snap => ({
+      alarms: twinStore.alarms,
+      version: twinStore.version,
+    }),
+    subscribe: (listener: (snap: Snap) => void): (() => void) => {
       snapshotListeners.add(listener);
       return () => {
         snapshotListeners.delete(listener);
@@ -57,6 +66,7 @@ const H = vi.hoisted(() => {
     /** Same contract as the real store: commit, then notify every subscriber. */
     setAlarms: (next: AlarmItem[]): void => {
       twinStore.alarms = next;
+      twinStore.version += 1;
       const snap = twinStore.getSnapshot();
       for (const listener of [...snapshotListeners]) listener(snap);
     },
@@ -84,6 +94,7 @@ const H = vi.hoisted(() => {
   };
   const reset = (): void => {
     twinStore.alarms = [];
+    twinStore.version = 1;
     snapshotListeners.clear();
     muteListeners.clear();
     clock.running = true;
@@ -188,14 +199,18 @@ describe('lamp rendering per severity and ack state', () => {
     expect(screen.queryByTestId('alarm-feed-status')).toBeNull();
   });
 
-  it('HONESTY: with no downlink an EMPTY alarm list does not light the green NOMINAL lamp', () => {
-    // The defect: `panel.nominal = activeCount === 0`, and the twin seeds
-    // `alarms: []` at cold start. Before the clock runs, an empty list is not a
-    // measurement — no alarm feed has been received. ConsoleLayout already
-    // gates "CONSOLE LIVE — DATA 1 Hz" on `clock.running`; this panel must gate
-    // its annunciator on the same flag. A stopped console has no alarm feed,
-    // and the lamp must say so.
-    H.clock.running = false;
+  it('HONESTY: a genuinely absent feed (twin never delivered a frame) reads NO DOWNLINK', () => {
+    // THE F3 REDEFINITION (MCC review 2026-12-01, finding F3). The gate used
+    // to be `useMissionClock().running` — countdown state. But the twin
+    // ticker and the boot fault run independently of BEGIN COUNTDOWN
+    // (hooks/useSatelliteState.ts:36-42 arming a ~1.5 s startup fault), so a
+    // fresh pre-countdown MCC boot annunciated a live crit alarm while this
+    // panel printed NO DOWNLINK and kept the NOMINAL lamp dark. The honesty
+    // state must reflect whether the TWIN is feeding the panel, not the
+    // clock. The store's version counter stays at its cold seed (1) until the
+    // first frame commit — that is the "no feed" signal.
+    H.clock.running = false; // countdown state is IRRELEVANT to the gate now
+    H.twinStore.version = 1; // never received a frame
     render(<MasterAlarmPanel />);
     expect(lampState('lamp-nominal')).toBe('OFF');
     expect(lampFace('lamp-nominal').classList.contains('bg-mcc-nominal')).toBe(false);
@@ -209,13 +224,48 @@ describe('lamp rendering per severity and ack state', () => {
     expect(status.textContent).toContain('NO DOWNLINK — ALARM FEED UNAVAILABLE');
   });
 
-  it('HONESTY: the downlink gate overrides even a non-empty alarm list', () => {
-    // While stopped, the stored alarms are last-known values, not a live feed;
-    // neither the green lamp nor a fresh all-clear claim may be painted from
-    // them. The panel keeps showing the rows (they are still information) but
-    // the annunciator is dark and the feed is labelled unavailable.
-    H.clock.running = false;
+  it('F3 RED-FIRST: a pre-countdown boot with a LIVE twin feed shows the alarm, not NO DOWNLINK', () => {
+    // The repro from the review: fresh MCC boot BEFORE BEGIN COUNTDOWN. The
+    // ticker is running and the startup fault lands ~1.5 s after mount, so the
+    // store has committed frames (version > seed) and carries a live critical
+    // alarm. Pre-fix, `hasDownlink = clock.running` was false here, so the
+    // annunciator rang while the panel printed "NO DOWNLINK — ALARM FEED
+    // UNAVAILABLE" and left the NOMINAL lamp dark. The panel must believe the
+    // feed it is actually receiving.
+    H.clock.running = false; // countdown NOT started — the whole point
+    H.twinStore.version = 2; // the twin has committed ≥1 frame
+    seed([alarm({ id: 'C-1', severity: 'critical', title: 'RW-2 bearing degradation' })]);
+    render(<MasterAlarmPanel />);
+    // The live feed is trusted: no unavailable face, red lamp flashing.
+    expect(screen.queryByTestId('alarm-feed-status')).toBeNull();
+    expect(screen.getByTestId('alarm-list').textContent).not.toContain('NO DOWNLINK');
+    expect(lampState('lamp-critical')).toBe('FLASH');
+    expect(lampState('lamp-nominal')).toBe('OFF'); // alarm active, but not from absence
+    // Bells ring for the live alarm.
+    expect(tonesAcquired('critical').length).toBe(1);
+  });
+
+  it('F3: a live feed with an EMPTY board is a legitimate all-clear, countdown or not', () => {
+    H.clock.running = false; // still pre-countdown
+    H.twinStore.version = 2; // but the twin IS feeding the panel
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-nominal')).toBe('STEADY');
+    expect(screen.getByTestId('alarm-list').textContent).toContain('ALL SYSTEMS NOMINAL');
+    expect(screen.queryByTestId('alarm-feed-status')).toBeNull();
+  });
+
+  it('F3: the gate follows the FEED, not the clock — a never-fed twin reads NO DOWNLINK even mid-countdown', () => {
+    // The other direction of independence: the clock may be counting down
+    // while the twin transport has delivered nothing at all (cold worker).
+    // Then the stored alarms are last-known values, not a live feed; neither
+    // the green lamp nor a fresh all-clear claim may be painted from them.
+    // (A ticker stopped AFTER frames arrived is indistinguishable from a slow
+    // tick from inside the store — no freshness clock is exposed — so the
+    // deterministic contract is the cold one: seed version = no feed.)
+    H.clock.running = true; // counting down
     seed([alarm({ id: 'W-1', severity: 'warning', title: 'Bay warm' })]);
+    H.twinStore.version = 1; // but no twin FRAME ever arrived (seed() bumps the
+    // dead double's counter; the real seed path is the cold constructor value)
     render(<MasterAlarmPanel />);
     expect(lampState('lamp-nominal')).toBe('OFF');
     expect(screen.getByTestId('alarm-feed-status').textContent).toContain(

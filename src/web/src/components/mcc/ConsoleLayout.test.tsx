@@ -23,6 +23,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ConsolePosition, ConsolePositionId, PanelKind } from './consolePositions';
 import { CONSOLE_POSITIONS } from './consolePositions';
 import type { StripChannel } from './StackedStripPanel';
+import { parseTelemetryCsv } from '../../data/telemetryRecording';
+import { clearRecording, loadRecording } from '../../state/recordingStore';
 import { ConsoleLayout } from './ConsoleLayout';
 
 // ── fake domain shapes (only the fields ConsoleLayout actually reads) ───────
@@ -491,6 +493,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // The recording store is a module-level source shared with panelSampling's
+  // suit; a case that loads one must never leak into the next (same reset the
+  // shipped recording suites do in their own afterEach).
+  clearRecording();
 });
 
 // ── tests ───────────────────────────────────────────────────────────────────
@@ -716,6 +722,65 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
     expect(screen.getByTestId('strip-nodata-sci-nadir-error')).not.toBeNull();
     expect(screen.queryByTestId('strip-nodata-sci-bay-temp')).toBeNull();
     await settleLazyTiles();
+  });
+});
+
+// ── MCC F4: one sampling fold, not two ─────────────────────────────────────
+//
+// THE DEFECT. `ConsoleLayout.StripTile` and `panelSampling.samplesForChannel`
+// each carried a byte-equivalent history→sweep fold (old ConsoleLayout:96-118
+// vs panelSampling:98-127), and BOTH short-circuited ahead of
+// `channelResolver.getPanelExtractor` — the G3 recording branch duplicated
+// inline. A one-sided edit, or a third surface wired to one of them, would
+// make the docked console and the floating strips disagree about the same
+// channel. The docked tile now consumes the single exported fold.
+//
+// THE SAFETY NET. The viewport assertions below run the REAL StripTile over a
+// loaded recording and pin its output byte-for-byte. They PASS on the
+// pre-consolidation code (the local fold produced exactly this), which is what
+// makes them a refactor net rather than a bug pin; the structural grep is the
+// red-first half — it fails on the duplicated fold and passes once the local
+// one is gone.
+
+describe('ConsoleLayout · MCC F4 — strips sample through the ONE panelSampling fold', () => {
+  /** A valid recording document — the same shape Export CSV produces. */
+  const RECORDED_CSV = 'time,eps-bus-v,eps-soc\n0,28,76\n1,27.5,75\n2,27,74\n';
+
+  const loadFixture = (): void => {
+    const parsed = parseTelemetryCsv(RECORDED_CSV);
+    if (!parsed.ok) throw new Error(`fixture rejected: ${JSON.stringify(parsed.errors)}`);
+    loadRecording(parsed.recording);
+  };
+
+  it('SAFETY NET: a loaded recording renders on the docked strips exactly as recorded', () => {
+    // Characterization: pre-consolidation, StripTile's LOCAL fold produced this
+    // output; post-consolidation, panelSampling.samplesForChannel must produce
+    // it byte-identically. Either side drifting (timestamps, values, dropped
+    // gaps) flips this red.
+    loadFixture();
+    render(<ConsoleLayout position="EPS" />);
+    const [power] = screen.getAllByTestId('panel-strip') as [HTMLElement];
+    expect(power.getAttribute('data-subsystem')).toBe('POWER & BATTERY');
+    // eps-bus-v + eps-soc are recorded; every other docked channel is omitted
+    // by the recording and stays an honest NO DATA stub (never twin-derived).
+    expect(power.getAttribute('data-channels')).toBe('eps-bus-v,eps-soc');
+    expect(power.getAttribute('data-points')).toBe('3,3');
+    expect(power.getAttribute('data-units')).toBe('V,%');
+    // The recording WINS over live history — the docked tile never mixes the
+    // twin's frames into a recorded series.
+    expect(screen.getByTestId('strip-nodata-eps-load-i')).not.toBeNull();
+  });
+
+  it('STRUCTURE: the docked console uses the shared sampler (single source)', async () => {
+    // Red-first half. This fails on the pre-fix tree (samplesForChannel is
+    // DEFINED in ConsoleLayout.tsx and panelSampling is not imported); it
+    // passes once the local fold is deleted and the imported one is used.
+    // A refactor that silently reintroduces a local copy flips it red again.
+    // The rule reads the module SOURCE through vite's `?raw` loader (typed by
+    // `vite/client`), so it cannot be mocked away from the component boundary.
+    const { default: source } = await import('./ConsoleLayout.tsx?raw');
+    expect(source).not.toMatch(/function\s+samplesForChannel\s*\(/);
+    expect(source).toMatch(/import\s*\{[^}]*samplesForChannel[^}]*\}\s*from\s*'\.\/panelSampling'/s);
   });
 });
 

@@ -19,6 +19,9 @@ import {
   stats,
 } from './trendRecorder';
 import type { TrendFeedSnapshot, TrendFeedSubscribe } from './trendRecorder';
+import type { SatelliteState } from '../types/satellite';
+import { parseTelemetryCsv } from '../data/telemetryRecording';
+import { clearRecording, loadRecording, setRecordingClock } from './recordingStore';
 
 /**
  * K1-11: the fake twin feed behind `startTrendRecorder()`'s DYNAMIC
@@ -388,5 +391,100 @@ describe('K1-11: startTrendRecorder arm cancellation', () => {
     expect(typeof emit).toBe('function'); // the injected feed is the live one
     rec.detach();
     expect(emit).toBeNull();
+  });
+});
+
+// ── MCC F5: a loaded recording trends like it renders ───────────────────────
+//
+// THE DEFECT. Strips resolve channel values through the resolver seam
+// (`getPanelExtractor`: imported recording → active profile → bundled
+// catalog), but the trend recorder extracted straight from
+// `CHANNEL_EXTRACTORS` (old trendRecorder.ts:36). Load a recording and the
+// strips redraw from the operator's file while every trend window keeps
+// folding SIMULATOR values — two surfaces, same channel id, different data,
+// and nothing on screen says why. The recorder now samples through the same
+// seam the strips use.
+//
+// Globals: the recording store is a module-level source; every case resets it
+// so a loaded fixture cannot leak into the pure-ingest cases above.
+
+describe('MCC F5: the trend recorder samples through the panel-extractor seam', () => {
+  afterEach(() => {
+    clearRecording();
+  });
+
+  /** Minimal SatelliteState carrying every field the recorded-channel
+   *  extractors read (same shape as the sibling suite's fixture). */
+  const mkState = (timestamp: number): SatelliteState =>
+    ({
+      timestamp,
+      altitudeKm: 550.5,
+      battery: {
+        busVoltageV: 28.1,
+        stateOfChargePct: 76,
+        cells: [{ temperatureC: 22.4 }],
+      },
+      attitude: { ratesDegS: [0.05, 0, 0] },
+      reactionWheels: [
+        { id: 1, currentDrawAmps: 0.4 },
+        { id: 2, currentDrawAmps: 1.25 },
+      ],
+      rf: { rxSignalDbm: -88, snrDb: 14.5 },
+      spaceWeather: { kpIndex: 2.33 },
+    }) as unknown as SatelliteState;
+
+  const feed = (states: SatelliteState[], isLive = true): TrendFeedSnapshot => ({
+    history: states.map((state) => ({ state })),
+    isLive,
+  });
+
+  /** The recording carries eps-bus-v on ITS OWN time axis at 24 V — far from
+   *  the ~28.1 V the simulator frame below carries, so a simulator-value leak
+   *  is unmistakable. */
+  const RECORDED_CSV = 'time,eps-bus-v\n0,24\n10,24.5\n20,25\n';
+
+  const loadFixture = (): void => {
+    const parsed = parseTelemetryCsv(RECORDED_CSV);
+    if (!parsed.ok) throw new Error(`fixture rejected: ${JSON.stringify(parsed.errors)}`);
+    loadRecording(parsed.recording);
+  };
+
+  it('with a recording loaded, a trend point is the RECORDED value — never the simulator value', () => {
+    loadFixture();
+    // Park the recording clock exactly on a recorded sample (10 s → 24.5 V).
+    setRecordingClock(10);
+    const rec = new TrendRecorder();
+    // The live frame the twin is streaming says 28.1 V. The recording says
+    // 24.5 V at t=10 s (the store's own nearest-sample lookup).
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    const series = rec.getSeries('eps-bus-v');
+    expect(series).toHaveLength(1);
+    // RED on the pre-fix tree: 28.1 — the simulator value, invented onto a
+    // surface the operator loaded their own data onto.
+    expect(series[0]!.value).toBe(24.5);
+    // The ring keeps the FEED's time axis (each 1 Hz frame is one point, as
+    // with live telemetry); the value alone comes from the recording seam.
+    expect(series[0]!.tMs).toBe(1_700_000_000_000);
+  });
+
+  it('a channel the recording omits stays empty — no simulator fall-through (the strips’ rule)', () => {
+    loadFixture();
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    // eps-soc is in the catalog with an extractor, but the fixture omits it:
+    // the honest answer is the same NO DATA the strips render — not the
+    // simulator's 76 %.
+    expect(rec.getSeries('eps-soc')).toEqual([]);
+    // And the channel that IS carried still fires on the same fold.
+    expect(rec.getSeries('eps-bus-v')).toHaveLength(1);
+  });
+
+  it('with no recording loaded the seam falls through to the catalog (default unchanged)', () => {
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    const series = rec.getSeries('eps-bus-v');
+    expect(series).toHaveLength(1);
+    expect(series[0]!.value).toBe(28.1); // the simulator value, stamped at the frame ts
+    expect(series[0]!.tMs).toBe(1_700_000_000_000);
   });
 });

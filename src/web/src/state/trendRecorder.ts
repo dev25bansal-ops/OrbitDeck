@@ -33,7 +33,7 @@
  */
 import type { SatelliteState } from '../types/satellite';
 import type { StripSample } from '../types/channels';
-import { CHANNEL_EXTRACTORS } from '../data/channelCatalog';
+import { getPanelExtractor } from '../data/channelResolver';
 
 // ── configuration ────────────────────────────────────────────────────────────
 
@@ -103,10 +103,18 @@ export function toggleChannel(
  * channel id → value extraction. This used to be a documented REPLICA of
  * ConsoleLayout's CHANNEL_EXTRACTORS subset (the recorder could not import
  * from a component file). The catalog — definition AND extraction — now
- * lives in data/channelCatalog.ts, so both surfaces resolve channels through
- * the same map and can never drift again.
+ * lives in data/channelCatalog.ts, resolved through data/channelResolver.ts.
+ *
+ * MCC F5 (2026-12-02): the recorder samples through `getPanelExtractor` — the
+ * SAME seam the strips use (imported recording → active profile → bundled
+ * catalog) — instead of reading `CHANNEL_EXTRACTORS` directly. Reading the
+ * catalog straight meant a loaded recording rendered on every strip while the
+ * trend windows kept folding SIMULATOR values for the same channel id: two
+ * surfaces, one id, different data. Resolution MUST go through the resolver
+ * so the recorder can never drift from the panels again (the whole reason the
+ * resolver module exists — see its header).
  */
-const EXTRACTORS = CHANNEL_EXTRACTORS;
+const extractFor = getPanelExtractor;
 
 // ── pure core: ring buffer ───────────────────────────────────────────────────
 
@@ -219,7 +227,7 @@ export function ingest(rings: TrendRings, state: SatelliteState): TrendRings {
   for (const id of TREND_CHANNEL_IDS) {
     const ring = rings[id];
     if (!ring) continue;
-    const extract = EXTRACTORS[id];
+    const extract = extractFor(id);
     const value = extract ? extract(state) : null;
     if (value === null || !Number.isFinite(value)) continue;
     ring.push(tMs, value);

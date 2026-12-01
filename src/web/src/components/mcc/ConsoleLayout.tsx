@@ -26,8 +26,8 @@
 import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import type { TelemetrySnapshot } from '../../types/replay';
-import { getChannel, getPanelExtractor } from '../../data/channelResolver';
-import { getRecording, subscribeRecording, getRecordingRevision } from '../../state/recordingStore';
+import { getChannel } from '../../data/channelResolver';
+import { subscribeRecording, getRecordingRevision } from '../../state/recordingStore';
 import { twinStore } from '../../state/twinStore';
 import {
   useTwinAlarms,
@@ -70,6 +70,15 @@ const SpaceWeatherHUDModal = React.lazy(() =>
 // map is profile-driven when a spacecraft profile is loaded, else the bundled
 // channelCatalog map. Absent ids are NOT telemetered on the twin: their strips
 // render NO DATA.
+//
+// MCC F4 (2026-12-02): the history→sweep fold itself lives in
+// panelSampling.samplesForChannel — ONE implementation for the docked tile,
+// the floating strips and (via the resolver seam) the trend recorder. This
+// file used to carry a byte-equivalent private copy; two copies of a sampling
+// rule is exactly how the docked console and the floating panels drift apart
+// about the same channel. The G3 imported-recording branch (the recording's
+// own time axis wins over the twin history) is part of that single fold.
+import { samplesForChannel } from './panelSampling';
 
 /** 1 Hz presentation history as a signature-cached slice. useTwinReplay is
  *  NOT usable here: its signature is length-based, so once the store caps
@@ -92,30 +101,11 @@ function useTwinHistory(): TelemetrySnapshot[] {
  * telemetered" even though the recording carried it. A recording is a complete
  * series on its own; requiring the simulator to also be running would make
  * "replay my captured pass" impossible, which is the whole point of G3.
+ *
+ * MCC F4: the fold is `panelSampling.samplesForChannel` — see its module
+ * header for the full contract. This binding exists only so the rest of this
+ * file keeps its historical call shape.
  */
-function samplesForChannel(def: ChannelDef, history: TelemetrySnapshot[]): { tMs: number; value: number }[] {
-  const recording = getRecording();
-  if (recording) {
-    const series = recording.samples.get(def.id);
-    if (!series) return [];
-    const out: { tMs: number; value: number }[] = [];
-    for (let i = 0; i < recording.timesSec.length; i += 1) {
-      const v = series[i];
-      // Absent samples are skipped, never plotted as 0 — the strip must not
-      // draw a confident line through a gap that is not in the data.
-      if (v !== undefined && Number.isFinite(v)) out.push({ tMs: recording.timesSec[i] * 1000, value: v });
-    }
-    return out;
-  }
-  const extract = getPanelExtractor(def.id);
-  if (!extract) return [];
-  const out: { tMs: number; value: number }[] = [];
-  for (const frame of history) {
-    const v = extract(frame.state);
-    if (v !== null && Number.isFinite(v)) out.push({ tMs: frame.state.timestamp, value: v });
-  }
-  return out;
-}
 
 // ── shared bits ──────────────────────────────────────────────────────────────
 

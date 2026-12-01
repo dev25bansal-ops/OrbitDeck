@@ -7,11 +7,13 @@
  * alarm list with T+ timestamps and severity chips, and a bell-mute toggle
  * over the aural annunciator (utils/mccTones).
  *
- * Render discipline: subscribes ONLY via useTwinAlarms() — the signature-
- * cached slice hook — so this panel re-renders exactly when an alarm is
- * raised/acked/cleared, never on the 10 Hz telemetry tick. All derivation
- * lives in the pure alarmLogic module (unit-tested); this file is markup +
- * effects only.
+ * Render discipline: subscribes to the alarm list via useTwinAlarms() — the
+ * signature-cached slice hook — plus a one-value version slice
+ * (MCC F3: the feed-liveness gate; a primitive that moves only on real
+ * commits), so this panel re-renders exactly when an alarm is
+ * raised/acked/cleared or the feed's first frame lands, never on the 10 Hz
+ * telemetry tick. All derivation lives in the pure alarmLogic module
+ * (unit-tested); this file is markup + effects only.
  *
  * A04 audit fixes (2026-09-19):
  *  - MAJOR-M4: tones are consumed via ref-counted acquire/release with a
@@ -25,8 +27,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
 import { twinStore } from '../../state/twinStore';
-import { useTwinAlarms } from '../../state/twinStoreHooks';
-import { useMissionClock } from '../../hooks/useMissionClock';
+import { useTwinAlarms, useTwinSlice } from '../../state/twinStoreHooks';
 import type { AlarmItem } from '../../types/satellite';
 import { mccTones } from '../../utils/mccTones';
 import {
@@ -48,6 +49,17 @@ export interface MasterAlarmPanelProps {
   /** Optional wrapper classes (sizing/placement is the integrator's call). */
   className?: string;
 }
+
+/**
+ * MCC F3: the twinStore's cold-seed snapshot version (twinStore.ts:219 —
+ * `version: 1` at construction). The commit counter only moves past this when
+ * a real commit lands (the transport ingest or a post-feed mutation), so
+ * `version === FEED_COLD_SEED_VERSION` is exactly "no frame was ever
+ * committed" — the one deterministic "absent feed" signal the store exposes.
+ * Duplicated as a named constant rather than imported so the panel does not
+ * couple to store internals beyond the public snapshot field.
+ */
+const FEED_COLD_SEED_VERSION = 1;
 
 // ── lamp cell ────────────────────────────────────────────────────────────────
 interface LampProps {
@@ -145,13 +157,31 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
   // twin seeds `alarms: []` at cold start, so before the console runs this panel
   // lit the green NOMINAL lamp and printed ALL SYSTEMS NOMINAL from a feed no
   // one had ever received. That is the "green all-clear from absent data"
-  // class. ConsoleLayout draws exactly this line for the header
-  // ("CONSOLE LIVE — DATA 1 Hz" vs "CONSOLE STANDBY — NO DOWNLINK") by reading
-  // `useMissionClock().running`; use the same single source rather than a new
-  // flag. When the console is stopped there is no downlink, so the annunciator
-  // must not claim all-clear — it shows the explicit unavailable state below.
-  const clock = useMissionClock();
-  const hasDownlink = clock.running;
+  // class, and the annunciator must not claim all-clear from it — it shows the
+  // explicit unavailable state below.
+  //
+  // MCC F3 (2026-12-02): the gate used to be `useMissionClock().running` —
+  // countdown state. That is the WRONG signal, and the review caught it in
+  // flight: the twin ticker and the boot fault run INDEPENDENTLY of BEGIN
+  // COUNTDOWN (hooks/useSatelliteState.ts:36-42 arms a ~1.5 s startup fault
+  // at mount), so a fresh pre-countdown MCC boot rang the bells for a live
+  // crit alarm while this panel printed "NO DOWNLINK — ALARM FEED UNAVAILABLE"
+  // and kept the NOMINAL lamp dark — the exact dishonesty this gate exists to
+  // prevent, pointed the wrong way. Conversely a counting-down clock proves
+  // nothing about the twin transport: a stopped worker mid-countdown feeds
+  // this panel nothing.
+  //
+  // The honest signal is the TWIN SNAPSHOT's own provenance: `version` is the
+  // store's commit counter and starts at its cold seed (1, twinStore.ts:219);
+  // it only moves past the seed when a real commit lands (the transport
+  // ingest at :543 or a post-feed mutation). `version === 1` therefore means
+  // "no frame has ever been committed" — a genuinely absent feed, regardless
+  // of what the mission clock is doing. What this deliberately does NOT do is
+  // time-based staleness: no freshness timestamp is exposed by the store, and
+  // inventing one here would re-render this panel on a timer and guess at an
+  // age threshold. The countdown flag is no longer consulted at all.
+  const feedVersion = useTwinSlice((s) => s.version, (v) => String(v));
+  const hasDownlink = feedVersion > FEED_COLD_SEED_VERSION;
 
   // T+ epoch anchor: first (earliest) alarm of the run; sticky while alarms
   // remain — never drifts forward as old alarms clear — and released back to
