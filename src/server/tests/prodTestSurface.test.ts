@@ -38,6 +38,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/**
+ * Every test in this file boots the full server in a CHILD PROCESS, which
+ * takes ~11 s cold and longer under parallel suite load. The vitest default
+ * (testTimeout 15 s, vitest.config.ts:8) left a 23% margin and timed out the
+ * vacuity test on a full parallel run — a load flake, not a product failure.
+ * The per-test budget below matches the probes' own execFileSync timeout;
+ * the assertions are unchanged.
+ */
+const PROBE_TIMEOUT_MS = 120_000;
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_DIR = path.resolve(__dirname, '..');
 const SERVER_TS = path.resolve(PKG_DIR, 'src/server.ts');
@@ -147,7 +157,7 @@ describe('K6R-06 — production builds expose no reachable test-surface handles'
       expect(keys, `__test__.${handle} is reachable in production (source)`).not.toContain(handle);
     }
     expect(keys).toEqual([]);
-  });
+  }, PROBE_TIMEOUT_MS);
 
   it('the COMPILED dist/server/src/server.js is equally empty (when built)', () => {
     // Guard rather than assume: a fresh clone or a clean checkout has no dist/.
@@ -163,7 +173,7 @@ describe('K6R-06 — production builds expose no reachable test-surface handles'
       expect(keys, `__test__.${handle} is reachable in production (dist)`).not.toContain(handle);
     }
     expect(keys).toEqual([]);
-  });
+  }, PROBE_TIMEOUT_MS);
 
   it('the gate is still the `isTest` conditional at the export site', () => {
     // Source-contract companion. The probes above prove the gate HOLDS for the
@@ -222,5 +232,5 @@ describe('K6R-06 — production builds expose no reachable test-surface handles'
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, PROBE_TIMEOUT_MS);
 });
