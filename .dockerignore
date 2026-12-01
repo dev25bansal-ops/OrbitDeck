@@ -4,15 +4,10 @@
 # inside the image, so shipping them from the host would only bloat the
 # context and risk stale layers.
 #
-# NOTE on OrbitDeckVault (A14/M3 — verified against the real tree): the W68
-# vault snapshot under src/web/src/data/vault-snapshot/ is NOT committed —
-# the root .gitignore "data/" rule generates-and-ignores it — so a Docker
-# build CANNOT rely on the host snapshot being present or fresh. The
-# web-build stage regenerates it from the canonical vault markdowns via
-# src/web/scripts/copy-vault-docs.mjs, which needs exactly the five files
-# whitelisted below (the rest of the vault stays out of the context). Use
-# `dir/**` (not the bare dir) so the per-file negations below are always
-# evaluated rather than the directory being pruned outright.
+# NOTE on OrbitDeckVault: no build stage reads the vault. The W68 vault
+# snapshot under src/web/src/data/vault-snapshot/ and the copy-vault-docs.mjs
+# prebuild that regenerated it were removed wholesale in e6272187 (with
+# VaultViewerModal). The whole vault tree stays out of the build context.
 # =============================================================================
 
 # --- dependencies (rebuilt in-image) ---
@@ -25,13 +20,8 @@
 datasets/
 data/
 
-# --- vault: excluded except the five docs copy-vault-docs.mjs snapshots ---
-OrbitDeckVault/**
-!OrbitDeckVault/10 Research/Corrected Claims v2.md
-!OrbitDeckVault/10 Research/Constellation Fleet Specifications.md
-!OrbitDeckVault/10 Research/Data Assets.md
-!OrbitDeckVault/10 Research/Evidence Base.md
-!OrbitDeckVault/30 Competitors/Slingshot Watch.md
+# --- vault: nothing builds from it (copy-vault-docs.mjs removed in e6272187) ---
+OrbitDeckVault/
 
 # --- secrets: the committed dev JWT keypair must never enter a layer ---
 src/server/keys/

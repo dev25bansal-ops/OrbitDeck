@@ -164,17 +164,11 @@ jobs:
           fi
           echo "Campaign parity OK: runtime JSON byte-identical to canonical compiled copy (YAML compile + 3-way compare enforced by campaignYamlParity.test.ts above)"
 
-      # D-18: run the FULL build so the prebuild vault-doc copy executes — it
-      # hard-fails on any missing/renamed vault doc (previously a warning with
-      # exit 0 shipping last month's text) and writes the digest manifest the
-      # following gate validates.
-      - name: Build (prebuild vault copy + tsc -b + vite)
+      # The full build: tsc -b then vite. The old prebuild vault-doc copy
+      # (D-18) was removed with the vault modal — see docs/market-research.md;
+      # there is no copy-vault-docs.mjs and no prebuild hook in package.json.
+      - name: Build (tsc -b + vite)
         run: npm run build
-
-      # D-18 digest half: re-hash the vault sources and verify they match what
-      # the prebuild copied into the product snapshot.
-      - name: Vault snapshot digest gate (sources match copied docs)
-        run: node scripts/copy-vault-docs.mjs --check
 
       # Wave 40 (§6 step 1): snapshot the fresh dist chunk sizes into
       # outputs/health/web-dist.json BEFORE dist is left behind — the
@@ -654,6 +648,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake g++
 
       - name: Configure
+        # PARITY IS UNMEASURED IN CI, NOT MERELY RED: with the descope switch
+        # below, verify_twin prints "parity FORMALLY DESCOPED … not enforced"
+        # and exits 0 — this job does NOT gate TS↔C++ parity in any form.
+        # The descope is a documented decision (CMakeLists.txt:66-70), not a
+        # workaround, and is intentionally left in place.
         # The DOCUMENTED descope switch from CMakeLists.txt:66-70. It formally
         # drops the parity claim for THIS BUILD; it is not a way to make a
         # broken harness green.
@@ -698,7 +697,11 @@ jobs:
           fi
           if [ -f src/models/twin/parity_golden_ts.txt ]; then
             echo "TS half of the vector is present — the claim is falsifiable."
-            grep '^tsHash' src/models/twin/parity_golden_ts.txt || true
+            # The committed line is exactly `# tsHash = <hex>` (leading '# ');
+            # fail the step if that claim line is absent, so the honesty check
+            # can never pass vacuously. (Previously the pattern was `^tsHash`,
+            # which never matched, AND `|| true` swallowed the failure.)
+            grep -E '^#[[:space:]]*tsHash[[:space:]]*=' src/models/twin/parity_golden_ts.txt
             echo "Compare against the C++ hash printed by ./build/verify_twin."
           fi
 

@@ -42,17 +42,10 @@ COPY src/web/package.json src/web/package-lock.json ./
 RUN npm ci
 COPY src/web/ ./
 COPY src/shared/ /repo/src/shared/
-# W68: VaultViewerModal imports 5 vault markdowns from src/data/vault-snapshot/
-# via Vite ?raw. scripts/copy-vault-docs.mjs snapshots those 5 docs INTO the
-# web package so the app builds from its own tree. D-18: a missing or renamed
-# source doc FAILS this build. The copied set is recorded in
-# .vault-doc-digests.json, which `--check` re-validates against the vault sources.
-# NOTE: the vault directory names contain spaces ("10 Research", "30 Competitors").
-# Docker COPY splits on unquoted spaces and quoting is fragile across buildkit
-# versions. The fix: COPY the whole OrbitDeckVault tree (the .dockerignore
-# already whitelists exactly these 5 files), then the script reads what it needs.
-COPY OrbitDeckVault /repo/OrbitDeckVault
-RUN node scripts/copy-vault-docs.mjs && npx vite build
+# The web build is tsc -b + vite build (package.json "build"), matching the CI
+# web job. copy-vault-docs.mjs and the vault-snapshot feature were removed in
+# e6272187; no vault files are copied or read during the web build.
+RUN npm run build
 
 # ---------- Stage 2: server production dependencies ----------
 FROM node:20-alpine AS server-deps
