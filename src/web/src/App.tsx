@@ -19,6 +19,7 @@ import { isConsolePositionId, type ConsolePositionId } from './types/console';
 import { useModalStore } from './state/modalStore';
 import { openModalId } from './state/modalStore';
 import { downloadTelemetryCsv } from './services/telemetryExport';
+import { resolveInitialView, viewParamFor, type AppViewMode } from './components/landing/viewRouting';
 
 // M10: MCC-mode shells lazy-loaded so the classic entry chunk keeps its
 // 700 KB budget (ConsoleLayout/VideoWall pull the strip charts + sequencer).
@@ -41,6 +42,21 @@ const VideoWall = React.lazy(() =>
 const AdoptionWorkspace = React.lazy(() =>
   import('./components/adoption/AdoptionWorkspace').then((m) => ({ default: m.AdoptionWorkspace }))
 );
+// Landing — the public front door at bare `/`. Lazy for the same reason as the
+// rest: the two NASA clips are `preload="none"`, but the component's own chunk
+// (and its YAML-glob scenario import) still must not sit in the eager entry.
+const LandingView = React.lazy(() =>
+  import('./components/landing/LandingView').then((m) => ({ default: m.LandingView }))
+);
+
+/**
+ * The view union. `landing` is the only member with no MissionHeader button:
+ * it is the entry screen, not a console mode. Everything else is unchanged.
+ * Declared in components/landing/viewRouting.ts (with the query-string
+ * resolver) so the landing-omits-`view` rule is unit-tested without App's
+ * import graph (twin store + worker transport).
+ */
+export type { AppViewMode };
 
 // T3D-6/T3D-7 fix: the deprecated vanilla three.js viewer (Satellite3DViewer.tsx)
 // and its VITE_USE_R3F selector flag are deleted — the R3F viewer is the only
@@ -89,15 +105,17 @@ export function App() {
   // users who want the map first). Default remains the 3D twin.
   // M10: `?view=mcc` opens the mission-control console workspace,
   // `?view=wall` the video wall; `&console=EPS` picks the desk.
-  const [viewMode, setViewMode] = useState<'3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt'>(() => {
-    try {
-      const v = new URLSearchParams(window.location.search).get('view');
-      if (v === 'groundtrack' || v === 'mcc' || v === 'wall' || v === 'adopt') return v;
-      return '3d';
-    } catch {
-      return '3d';
-    }
-  });
+  // LANDING: bare `/` with NO routing query now opens the landing view; every
+  // `?view=` deep link is unchanged, and `?view=landing` is accepted as a
+  // marketing deep link (URL-sync below then normalises it back to bare `/`).
+  // `?perf=1` (with no `?view=`) pins the 3D console, because the perf/visual/
+  // soak harnesses enter there and assert 'BUS INTEGRITY:' on the 3D dashboard
+  // (perf.spec.ts:102, visual-regression.spec.ts:136, remount-soak.spec.ts:128).
+  // The rules live in resolveInitialView (components/landing/viewRouting.ts),
+  // unit-tested directly — App mounts too much state to instantiate in a test.
+  const [viewMode, setViewMode] = useState<AppViewMode>(() =>
+    resolveInitialView(window.location.search),
+  );
   const [consolePosition, setConsolePosition] = useState<ConsolePositionId>(() => {
     try {
       const c = (new URLSearchParams(window.location.search).get('console') || '').toUpperCase();
@@ -110,12 +128,19 @@ export function App() {
   // `?console=` in the URL bar in sync with the live selection (replaceState:
   // no history entry, no navigation), so a reload re-opens the same screen.
   // A02 MINOR-2: the console param only means anything in MCC mode, so it is
-  // written solely while viewMode === 'mcc' (and dropped otherwise); `view`
-  // is omitted for the default 3D twin to keep the plain URL clean.
+  // written solely while viewMode === 'mcc' (and dropped otherwise).
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const wantView = viewMode === '3d' ? '' : viewMode;
+      // `view` is omitted ONLY for the landing front door, so it stays at bare
+      // `/` (and `?view=landing` normalises to `/` after first paint). Every
+      // console view — INCLUDING `3d` — writes `?view=<mode>`, so landing →
+      // "3D Twin" leaves `?view=3d` and a reload re-opens the 3D console
+      // instead of falling back to the landing page. `perf` is preserved by the
+      // param round-trip, so `?perf=1` still resolves to 3d on reload.
+      // The rule is viewParamFor() in components/landing/viewRouting.ts — pure
+      // and unit-tested (App itself mounts the twin store + worker transport).
+      const wantView = viewParamFor(viewMode);
       const wantConsole = viewMode === 'mcc' ? consolePosition.toLowerCase() : '';
       if (
         (params.get('view') ?? '') === wantView &&
@@ -263,6 +288,9 @@ export function App() {
           console view — the wall and adopt views are deliberate destinations and
           must not carry an onboarding strip. See the component for the full
           rationale and copy provenance. */}
+      {/* The banner is a console-view onboarding strip. The landing view IS the
+          onboarding now, so the banner must not stack under it; `wall` and
+          `adopt` are deliberate destinations and keep their existing exclusion. */}
       {(viewMode === '3d' || viewMode === 'groundtrack') && (
         <ColdEntryBanner
           onNavigate={(v) => setViewMode(v)}
@@ -290,7 +318,24 @@ export function App() {
           onOpenPricing={() => openModalId('pricing')}
         />
       )}
-      {viewMode === 'mcc' ? (
+      {viewMode === 'landing' ? (
+        <RouteErrorBoundary routeName="/landing">
+          <React.Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
+                Loading…
+              </div>
+            }
+          >
+            <LandingView
+              onOpenConsole={() => setViewMode('mcc')}
+              onOpenAdoption={() => setViewMode('adopt')}
+              onOpenPricing={() => openModalId('pricing')}
+              onOpenFmeca={() => openModalId('fmeca')}
+            />
+          </React.Suspense>
+        </RouteErrorBoundary>
+      ) : viewMode === 'mcc' ? (
         <RouteErrorBoundary routeName="/mcc">
           <React.Suspense
             fallback={
@@ -343,7 +388,9 @@ export function App() {
           />
         </RouteErrorBoundary>
       )}
-      {viewMode !== 'wall' && viewMode !== 'adopt' && (
+      {/* The replay bar is a console artifact — the landing page and the adoption
+          guide have no telemetry to scrub. `wall` keeps its own exclusion. */}
+      {viewMode !== 'wall' && viewMode !== 'adopt' && viewMode !== 'landing' && (
       <RouteErrorBoundary routeName="/replay">
         <TelemetryReplayBar
           history={telemetryHistory} isLive={isLive} playbackIndex={playbackIndex}
