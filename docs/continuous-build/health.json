@@ -2,19 +2,19 @@
   "schema": 3,
   "generatedBy": "tools/generate_health.cjs — NEVER edit by hand; regenerate with `node tools/generate_health.cjs` after the gate runs that refresh outputs/health/",
   "policy": "Docs may LINK to this file, not quote it. tools/validate_issue_catalog.py --facts enforces that on live docs (Doc Accuracy Register §6). e2e.lastLocalRun mirrors playwright's own test-results/.last-run.json and is advisory: it records whatever the most recent local e2e run measured, probe runs included.",
-  "ts": "2026-12-01T12:39:45.971Z",
-  "gitCommit": "308dbefb90ee161507426e079cdf324f48f33f6f",
+  "ts": "2026-12-01T18:43:33.871Z",
+  "gitCommit": "f39da0bfb99d34ee25db642879df68829019c3cb",
   "web": {
-    "testFilesCollected": 354,
-    "tests": 5828,
-    "passed": 5827,
+    "testFilesCollected": 357,
+    "tests": 5885,
+    "passed": 5884,
     "failed": 0,
     "pending": 1,
     "success": true,
-    "testFilesTracked": 354,
+    "testFilesTracked": 357,
     "coverage": {
-      "linesPct": 88.2,
-      "branchesPct": 77.92,
+      "linesPct": 88.23,
+      "branchesPct": 77.9,
       "source": "src/web/coverage/coverage-summary.json"
     },
     "artifacts": {
@@ -28,13 +28,13 @@
     }
   },
   "server": {
-    "testFilesCollected": 88,
-    "tests": 913,
-    "passed": 912,
+    "testFilesCollected": 90,
+    "tests": 917,
+    "passed": 916,
     "failed": 0,
     "pending": 1,
     "success": true,
-    "testFilesTracked": 88
+    "testFilesTracked": 90
   },
   "e2e": {
     "specFiles": 16,
@@ -46,8 +46,8 @@
     }
   },
   "repo": {
-    "trackedFiles": 1401,
-    "serverTsLines": 4117
+    "trackedFiles": 1406,
+    "serverTsLines": 4123
   },
   "assets": {
     "largestGlb": {
