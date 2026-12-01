@@ -296,6 +296,60 @@ describe('MissionHeader — wall clock only ticks where it can be seen (I7)', ()
   });
 });
 
+describe('MissionHeader — the landing front door carries no flight-only tools (I13)', () => {
+  // THE DEFECT: on the landing view the header hid the cockpit-only audio/voice and
+  // session controls but still rendered the full flight Tools menu (ML, Campaign,
+  // Instructor, …) — thirteen console surfaces offered to a visitor who has not entered
+  // the console, while no nav segment reports aria-pressed=true. The menu carries ONLY
+  // flight surfaces: `pricing` and `fmeca` are deliberately not in NAV_HEADER (the
+  // registry comments say so) — front-door entries live on the landing page itself —
+  // so the whole Tools trigger hides on landing. Console views keep the menu
+  // byte-identical; that half is pinned below and by the registry-nav suites above.
+  it('renders no Tools trigger on the landing view', () => {
+    renderHeader({ viewMode: 'landing' });
+    // Non-vacuity: the header itself rendered and the front-door nav is still there.
+    expect(screen.getByRole('button', { name: 'OrbitDeck home' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Switch to MCC console workspace/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open tools menu' })).toBeNull();
+  });
+
+  it('renders no flight-only Tools items on the landing view', () => {
+    const { container } = renderHeader({ viewMode: 'landing' });
+    // Corpus measured first: the header mounted.
+    expect(container.querySelectorAll('button').length).toBeGreaterThan(0);
+
+    // Open the menu if a trigger exists — otherwise this case passes vacuously on a
+    // CLOSED menu (the rows render only after the trigger is pressed), which is how a
+    // "no flight items" assertion could stay green on the very defect it targets.
+    // At the pre-fix HEAD the trigger exists, opens, and every row below renders.
+    const trigger = screen.queryByRole('button', { name: 'Open tools menu' });
+    if (trigger) fireEvent.click(trigger);
+
+    for (const name of [
+      'Open NASA-trained ML anomaly monitor',
+      'Open PSLV-C59 campaign orchestrator',
+      'Open instructor injection panel',
+      'Open flight operations rulebook',
+      'Open CCSDS telemetry packet inspector',
+    ]) {
+      expect(screen.queryByRole('menuitem', { name }), `flight tool "${name}" reachable on landing`).toBeNull();
+      expect(container.querySelector(`[aria-label="${name}"]`)).toBeNull();
+    }
+  });
+
+  it('still renders the Tools menu on a console view, byte-identical', () => {
+    renderHeader({ viewMode: 'mcc' });
+    const trigger = screen.getByRole('button', { name: 'Open tools menu' });
+    // The console trigger keeps its full presentation contract.
+    expect(trigger.className).toContain('mcc-tool-trigger');
+    expect(trigger.className).toContain('focus-visible:ring-mcc-accent');
+    fireEvent.click(trigger);
+    // …and the full flight menu opens, pilot report included.
+    expect(screen.getByRole('menuitem', { name: 'Open pilot report' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Open flight operations rulebook' })).toBeTruthy();
+  });
+});
+
 describe('MissionHeader — audio mute control', () => {  it('offers unmute and reports muted state', () => {
     renderHeader({ isAudioMuted: true });
     const btn = screen.getByRole('button', { name: 'Unmute audio cues' });

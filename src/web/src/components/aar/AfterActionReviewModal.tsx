@@ -110,7 +110,9 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
           particleCount: 80,
           spread: 70,
           origin: { y: 0.6 },
-          colors: ['#38bdf8', '#10b981', '#f59e0b', '#6366f1'],
+          // I8: the celebration palette is the token ladder too (nominal/caution/
+          // critical/info/crew from index.css @theme), so a retint lands here as well.
+          colors: ['#4aa8f0', '#35d97b', '#f2b53d', '#37d3e8'],
         });
       }).catch(() => undefined);
     }
@@ -152,26 +154,32 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
   }, []);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col font-mono text-xs">
+    // I8: the shell wears the cockpit palette, matching the reference modals converted
+    // in 98b656f4 (FlightOpsRulebookModal, CCSDSPacketInspectorModal): token surfaces
+    // (mcc-panel/mcc-panel2), the strong hairline, square corners, and the same 70 %
+    // backdrop. The old slate/emerald shell was a light-island over the #070c15 console
+    // and its status colours bypassed the severity ladder (mccPaletteContract.test.ts).
+    // Every string, role, aria label and handler below is unchanged.
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-mcc-panel border border-mcc-line-strong text-mcc-text max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col font-mono text-xs">
         {/* Modal Header */}
-        <div className="bg-slate-950 px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="bg-mcc-panel2 px-5 py-4 border-b border-mcc-line flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
-            <div className="p-2 bg-emerald-950 border border-emerald-500/40 rounded-lg text-emerald-400">
+            <div className="p-2 bg-mcc-nominal/15 border border-mcc-nominal/40 text-mcc-nominal">
               <Award className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-100">
+                <h2 className="text-sm font-bold text-mcc-text">
                   AFTER-ACTION REVIEW (AAR) DEBRIEF
                 </h2>
                 {record.isSynthetic && (
-                  <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                  <span className="bg-mcc-caution/15 text-mcc-caution border border-mcc-caution/50 text-[10px] px-2 py-0.5 font-bold">
                     SYNTHETIC — DEMO RUN
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-mcc-dim">
                 Scenario: {record.scenarioTitle}
               </p>
             </div>
@@ -184,7 +192,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
             // Certificate. The sibling certificate modal in this folder already names
             // its controls; this panel had not caught up.
             aria-label="Close after-action review"
-            className="text-slate-400 hover:text-slate-200 p-1.5 rounded transition"
+            className="text-mcc-dim hover:text-mcc-text p-1.5 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
             <X className="w-5 h-5" />
           </button>
@@ -193,46 +201,46 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
         {/* Content Body */}
         <div className="p-5 space-y-4 overflow-y-auto max-h-[75vh]">
           {/* Top Score Banner */}
-          <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 flex flex-wrap items-center justify-between gap-4">
+          <div className="bg-mcc-panel2/60 p-4 border border-mcc-line flex flex-wrap items-center justify-between gap-4">
             <div>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] text-mcc-dim uppercase tracking-wider">
                 Operator Readiness Score
               </span>
-              <div className="text-3xl font-black text-emerald-400 mt-1 flex items-baseline space-x-2">
+              <div className="text-3xl font-black text-mcc-nominal mt-1 flex items-baseline space-x-2">
                 <span>{scoreText}</span>
-                <span className="text-sm text-slate-500 font-normal">/ 100</span>
+                <span className="text-sm text-mcc-faint font-normal">/ 100</span>
               </div>
-              <div className="text-xs text-slate-300 mt-1 flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Status: <strong className="text-emerald-400">{record.status}</strong></span>
+              <div className="text-xs text-mcc-text mt-1 flex items-center space-x-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-mcc-nominal" />
+                <span>Status: <strong className="text-mcc-nominal">{record.status}</strong></span>
               </div>
             </div>
 
             <div className="text-right space-y-1 text-[11px]">
-              <div className="text-slate-400">
-                Total Elapsed: <strong className="text-slate-100">{elapsedText}</strong>
+              <div className="text-mcc-dim">
+                Total Elapsed: <strong className="text-mcc-text">{elapsedText}</strong>
               </div>
-              <div className="text-slate-400">
-                Checklist Steps: <strong className="text-slate-100">{record.stepsCompleted}/{record.totalSteps}</strong>
+              <div className="text-mcc-dim">
+                Checklist Steps: <strong className="text-mcc-text">{record.stepsCompleted}/{record.totalSteps}</strong>
               </div>
-              <div className="text-slate-400">
-                Telemetry Logged: <strong className="text-sky-400">{telemetryText} vectors</strong>
+              <div className="text-mcc-dim">
+                Telemetry Logged: <strong className="text-mcc-info">{telemetryText} vectors</strong>
               </div>
               {/* Durability of this run, stated as what actually happened. The
                   record is POSTed to the server's store on completion; this is
                   the surface that tells a reviewer whether it really landed, and
                   the id to look it up by. "Saving…" is the in-flight state, never
                   a fabricated "saved". */}
-              <div className="text-slate-400 flex items-center justify-end gap-1.5" title="After-action records are written to the server's durable store so a reviewer can verify them">
+              <div className="text-mcc-dim flex items-center justify-end gap-1.5" title="After-action records are written to the server's durable store so a reviewer can verify them">
                 <Database className="w-3 h-3" aria-hidden />
                 {persist === null ? (
-                  <span className="text-slate-500">Saving record…</span>
+                  <span className="text-mcc-faint">Saving record…</span>
                 ) : persist.ok ? (
                   <span>
-                    Stored run: <strong className="text-emerald-400 font-mono">{persist.id.slice(0, 8)}</strong>
+                    Stored run: <strong className="text-mcc-nominal font-mono">{persist.id.slice(0, 8)}</strong>
                   </span>
                 ) : (
-                  <span className="text-amber-300/90" title={
+                  <span className="text-mcc-caution" title={
                     persist.reason === 'no-token'
                       ? 'No gateway session on this deployment, so the record was not written to a server store.'
                       : 'The record could not be written to the server store on this run.'
@@ -245,9 +253,9 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
           </div>
 
           {/* Benchmark Comparison */}
-          <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-3">
-            <div className="flex items-center space-x-2 text-slate-300 font-bold">
-              <BarChart3 className="w-4 h-4 text-sky-400" />
+          <div className="bg-mcc-panel2/60 p-4 border border-mcc-line space-y-3">
+            <div className="flex items-center space-x-2 text-mcc-text font-bold">
+              <BarChart3 className="w-4 h-4 text-mcc-info" />
               <span>DECISION TIME BENCHMARK COMPARISON</span>
             </div>
 
@@ -255,7 +263,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
                 baseline rows below cannot be read as measured figures even if a
                 caller renders them without their per-row suffix. The numbers are
                 the same planning estimates either way — only the labelling changed. */}
-            <p className="text-[10px] text-amber-300/90 leading-relaxed">
+            <p className="text-[10px] text-mcc-caution leading-relaxed">
               Baseline figures are {baselineQualifier(record.seniorBaselineComparison.basis).replace(/^\(|\)$/g, '')}.
               They are the reference point this session's score was computed against, not a measured standard.
             </p>
@@ -263,12 +271,12 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
             <div className="space-y-2">
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Your Recovery Time</span>
-                  <span className="text-emerald-400 font-bold">{fmtSeconds(record.durationSeconds)}</span>
+                  <span className="text-mcc-dim">Your Recovery Time</span>
+                  <span className="text-mcc-nominal font-bold">{fmtSeconds(record.durationSeconds)}</span>
                 </div>
-                <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-mcc-void border border-mcc-line overflow-hidden">
                   <div
-                    className="h-full bg-emerald-500 rounded-full"
+                    className="h-full bg-mcc-nominal"
                     style={{ width: barWidth(record.durationSeconds) }}
                   />
                 </div>
@@ -280,14 +288,14 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
                   published standard this project can cite. */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">
+                  <span className="text-mcc-dim">
                     Senior Flight Controller Baseline {baselineQualifier(record.seniorBaselineComparison.basis)}
                   </span>
-                  <span className="text-sky-400 font-bold">{fmtSeconds(record.seniorBaselineComparison.expertTimeSeconds)}</span>
+                  <span className="text-mcc-info font-bold">{fmtSeconds(record.seniorBaselineComparison.expertTimeSeconds)}</span>
                 </div>
-                <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-mcc-void border border-mcc-line overflow-hidden">
                   <div
-                    className="h-full bg-sky-500 rounded-full"
+                    className="h-full bg-mcc-info"
                     style={{ width: barWidth(record.seniorBaselineComparison.expertTimeSeconds) }}
                   />
                 </div>
@@ -300,14 +308,14 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
                   marker that does have support is shown instead. */}
               <div>
                 <div className="flex justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">
+                  <span className="text-mcc-dim">
                     Average Operator {baselineQualifier(record.seniorBaselineComparison.basis)}
                   </span>
-                  <span className="text-rose-400 font-bold">{fmtSeconds(record.seniorBaselineComparison.averageOperatorTimeSeconds)}</span>
+                  <span className="text-mcc-critical font-bold">{fmtSeconds(record.seniorBaselineComparison.averageOperatorTimeSeconds)}</span>
                 </div>
-                <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-mcc-void border border-mcc-line overflow-hidden">
                   <div
-                    className="h-full bg-rose-500 rounded-full"
+                    className="h-full bg-mcc-critical"
                     style={{ width: barWidth(record.seniorBaselineComparison.averageOperatorTimeSeconds) }}
                   />
                 </div>
@@ -317,45 +325,45 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
 
           {/* Subsystem Integrity Breakdown */}
           {record.subsystemIntegrityPcts && (
-            <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2">
-              <span className="font-bold text-slate-300 block">POST-RECOVERY SUBSYSTEM INTEGRITY</span>
+            <div className="bg-mcc-panel2/60 p-4 border border-mcc-line space-y-2">
+              <span className="font-bold text-mcc-text block">POST-RECOVERY SUBSYSTEM INTEGRITY</span>
               {/* W59 (NAN-2): stated explicitly rather than left implicit, so an operator
                   reading the grid knows a "—" is an absent reading and not a subsystem
                   that measured zero. */}
               {hasUnreadableIntegrity(record.subsystemIntegrityPcts) && (
-                <p className="text-[10px] text-amber-300/90">
+                <p className="text-[10px] text-mcc-caution">
                   At least one subsystem reported no usable reading this session; it is shown
                   as "—" rather than as a number.
                 </p>
               )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[10px]">
-                <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                  <span className="text-slate-400 block">ADCS</span>
-                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.adcs)}</span>
+                <div className="p-2 bg-mcc-void border border-mcc-line">
+                  <span className="text-mcc-dim block">ADCS</span>
+                  <span className="text-sm font-bold text-mcc-nominal">{fmtPct(record.subsystemIntegrityPcts.adcs)}</span>
                 </div>
-                <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                  <span className="text-slate-400 block">EPS POWER</span>
-                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.eps)}</span>
+                <div className="p-2 bg-mcc-void border border-mcc-line">
+                  <span className="text-mcc-dim block">EPS POWER</span>
+                  <span className="text-sm font-bold text-mcc-nominal">{fmtPct(record.subsystemIntegrityPcts.eps)}</span>
                 </div>
-                <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                  <span className="text-slate-400 block">THERMAL</span>
-                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.thermal)}</span>
+                <div className="p-2 bg-mcc-void border border-mcc-line">
+                  <span className="text-mcc-dim block">THERMAL</span>
+                  <span className="text-sm font-bold text-mcc-nominal">{fmtPct(record.subsystemIntegrityPcts.thermal)}</span>
                 </div>
-                <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                  <span className="text-slate-400 block">COMMS</span>
-                  <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.comms)}</span>
+                <div className="p-2 bg-mcc-void border border-mcc-line">
+                  <span className="text-mcc-dim block">COMMS</span>
+                  <span className="text-sm font-bold text-mcc-nominal">{fmtPct(record.subsystemIntegrityPcts.comms)}</span>
                 </div>
               </div>
             </div>
           )}
 
           {/* Key Observations & Competency Audit — FEAT-3: derived from the record, not hardcoded */}
-          <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 space-y-2">
-            <span className="font-bold text-slate-300 block">EVALUATOR OBSERVATIONS:</span>
-            <div className="space-y-1.5 text-[11px] text-slate-300">
+          <div className="bg-mcc-panel2/60 p-4 border border-mcc-line space-y-2">
+            <span className="font-bold text-mcc-text block">EVALUATOR OBSERVATIONS:</span>
+            <div className="space-y-1.5 text-[11px] text-mcc-text">
               {buildEvaluatorObservations(record).map((observation, idx) => (
                 <div key={`obs-${record.scenarioId}-${idx}`} className="flex items-start space-x-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-mcc-nominal shrink-0 mt-0.5" />
                   <span>{observation}</span>
                 </div>
               ))}
@@ -364,7 +372,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-950 px-5 py-3.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-mcc-panel2 px-5 py-3.5 border-t border-mcc-line flex flex-wrap items-center justify-between gap-2">
           <button
             onClick={() => {
               if (onOpenCertificate) {
@@ -391,23 +399,23 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
                 );
               }
             }}
-            className="px-3 py-1.5 bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 rounded text-xs flex items-center space-x-1.5 border border-emerald-600/80 transition font-bold"
+            className="px-3 py-1.5 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/40 text-xs flex items-center space-x-1.5 transition font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
-            <FileText className="w-3.5 h-3.5 text-emerald-400" />
+            <FileText className="w-3.5 h-3.5 text-mcc-info" />
             <span>View Official Certificate</span>
           </button>
 
           <div className="flex items-center space-x-2">
             <button
               onClick={onRestart}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-xs flex items-center space-x-1.5 border border-slate-700 transition"
+              className="px-3 py-1.5 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text border border-mcc-line-strong text-xs flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Re-run Scenario</span>
             </button>
             <button
               onClick={onClose}
-              className="px-4 py-1.5 bg-mcc-info hover:bg-white text-mcc-void text-xs font-bold transition shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="px-4 py-1.5 bg-mcc-info hover:bg-mcc-info/90 text-mcc-void text-xs font-bold transition shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               Return to Console
             </button>

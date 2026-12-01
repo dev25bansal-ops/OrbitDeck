@@ -319,7 +319,13 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
             );
           })}
         </nav>
-        <HeaderToolMenu />
+        {/* I13: the Tools menu is flight-only — every NAV_HEADER entry is a console
+            surface (ML, campaign, rulebook, CCSDS, instructor, pilot report, …). The
+            front-door entries (plans & pricing, FMECA mapping) live on the landing
+            page itself and are deliberately NOT in NAV_HEADER (see modalRegistry.tsx
+            on the `fmeca` def). So on landing the trigger hides with the other
+            cockpit controls above, and no flight tool is offered before entry. */}
+        {!isLanding && <HeaderToolMenu />}
         {!isLanding && (
           <>
             <button

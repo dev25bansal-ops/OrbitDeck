@@ -205,9 +205,15 @@ describe('W59 · an unreadable subsystem reading is reported as absent, not inve
     // invisible to it.
     //
     // The assertion is therefore on the bar that must EXIST. Each of the three benchmark
-    // bars carries a colour, and the senior-baseline bar is the sky one; a dropped
+    // bars carries a colour, and the senior-baseline bar is the info-token one; a dropped
     // declaration removes it from the DOM altogether.
-    const skyBars = Array.from(document.querySelectorAll<HTMLElement>('.bg-sky-500'));
+    //
+    // PALETTE PIN UPDATE (I8): this bar used to be located by `bg-sky-500`. The modal now
+    // wears the cockpit tokens, so the senior-baseline bar is `bg-mcc-info` (sky → mcc-info
+    // on the token ladder). Same structural pin — the class changed, the contract did not.
+    // Scoped to `.h-full` because the footer CTA also carries `bg-mcc-info`; only the bar
+    // FILL carries h-full, so the length-1 contract still names exactly one element.
+    const skyBars = Array.from(document.querySelectorAll<HTMLElement>('.h-full.bg-mcc-info'));
     // Measured first: a query matching nothing is exactly how this defect hides.
     expect(skyBars.length, 'the senior-baseline bar is missing from the DOM entirely').toBe(1);
 
@@ -274,6 +280,109 @@ describe('W59 · every control on the debrief panel is named and reachable', () 
     // competing dialogs with the same name.
     expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(0);
     expect(container.querySelector('.fixed.inset-0.z-50')).not.toBeNull();
+  });
+});
+
+// ─── I8: the cockpit palette, pinned ────────────────────────────────────────────
+//
+// The defect this suite is named for: commit 98b656f4 converted twelve modals to
+// the MCC token palette and this panel was missed. It still rendered a slate/emerald
+// light-island shell (`bg-slate-900`, `rounded-xl`, `bg-emerald-500` bars) directly
+// over the #070c15 console, so the debrief an operator reads right after a run looked
+// like a different product from the rulebook/CCSDS/co-pilot modals beside it, and its
+// status colours bypassed the severity ladder (see mccPaletteContract.test.ts).
+//
+// Asserted at the CLASS level for the reason mccPaletteContract documents: jsdom
+// resolves class strings, not colours, so a rendered colour assertion cannot tell
+// `text-slate-400` from `text-mcc-dim`. The reference implementations are
+// FlightOpsRulebookModal / CCSDSPacketInspectorModal, whose suites pin the same way.
+describe('I8 · the debrief wears the cockpit palette, exactly like the converted modals', () => {
+  it('forbids the light-island palette and the pre-conversion shell classes', () => {
+    const { container } = mountAar(record());
+    const html = container.innerHTML;
+
+    // Non-vacuity measured FIRST: the sweep below must scan a rendered modal, not an
+    // empty container (a scan matching nothing passes every absence check).
+    expect(html.length).toBeGreaterThan(2000);
+
+    const forbidden = [
+      'bg-white',
+      'bg-slate-',
+      'text-slate-',
+      'border-slate-',
+      'bg-emerald-',
+      'text-emerald-',
+      'bg-sky-',
+      'text-sky-',
+      'bg-rose-',
+      'text-rose-',
+      'bg-amber-',
+      'text-amber-',
+      'bg-indigo-',
+      'text-indigo-',
+      'rounded-2xl',
+      'rounded-xl',
+      'rounded-full',
+      'rounded-lg',
+      'hover:bg-white',
+    ];
+    const offenders = forbidden.filter((cls) => html.includes(cls));
+    expect(
+      offenders,
+      `light-island classes survived in the debrief modal: ${JSON.stringify(offenders)}`,
+    ).toEqual([]);
+  });
+
+  it('paints the converted shell: mcc-panel surfaces, panel2 header/footer, square corners', () => {
+    const { container } = mountAar(record());
+
+    // The shell reads exactly like FlightOpsRulebookModal.tsx: token surfaces, the
+    // strong hairline, the 70 % backdrop — no rounded shell corners.
+    const shell = container.querySelector('.fixed.inset-0.z-50');
+    expect(shell).not.toBeNull();
+    expect(shell!.className).toContain('bg-black/70');
+    expect(shell!.className).toContain('backdrop-blur-sm');
+
+    const panel = container.querySelector('.bg-mcc-panel');
+    expect(panel, 'the modal shell is not painted with bg-mcc-panel').not.toBeNull();
+    expect(panel!.className).toContain('border-mcc-line-strong');
+    expect(panel!.className).toContain('text-mcc-text');
+    expect(panel!.className).not.toMatch(/rounded/);
+
+    // Header and footer are the raised tier and the token hairline, like the reference.
+    const html = container.innerHTML;
+    expect(html).toContain('bg-mcc-panel2');
+    expect(html).toContain('border-mcc-line');
+
+    // The muted text tiers come from the ladder, not slate.
+    expect(html).toContain('text-mcc-dim');
+    expect(html).toContain('text-mcc-faint');
+  });
+
+  it('merges the forced-synthetic badge and the status semantics onto the ladder', () => {
+    // The synthetic-run badge and every status colour are the severity ladder now:
+    // amber → mcc-caution, emerald → mcc-nominal, sky/indigo → mcc-info/mcc-crew,
+    // rose → mcc-critical. One fixture per semantic is enough — the sweep above
+    // already proves no raw palette class survives anywhere in the tree.
+    mountAar(record({ isSynthetic: true }));
+    const html = document.body.innerHTML;
+    expect(html).toContain('bg-mcc-caution/15');
+    expect(html).toContain('text-mcc-caution');
+    expect(html).toContain('text-mcc-nominal');
+    expect(html).toContain('text-mcc-info');
+    expect(html).toContain('text-mcc-critical');
+  });
+
+  it('puts a focus-visible ring on every one of the four controls', () => {
+    mountAar(record());
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(4);
+    for (const b of buttons) {
+      expect(
+        b.className,
+        `control "${b.getAttribute('aria-label') ?? b.textContent}" has no focus ring`,
+      ).toContain('focus-visible:ring-mcc-accent');
+    }
   });
 });
 
