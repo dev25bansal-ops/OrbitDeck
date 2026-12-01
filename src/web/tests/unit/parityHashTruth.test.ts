@@ -39,6 +39,18 @@ function goldenHashes(): Set<string> {
   return out;
 }
 
+describe('the parity harness locates its goldens independently of cwd', () => {
+  it('tsCppParity.test.ts derives the twin dir from the test file, not process.cwd()', () => {
+    // I7 (CONFIRMED): with cwd at the repo root, path.resolve(cwd,
+    // '../models/twin') is D:\models\twin — nonexistent — so readTsGoldenHash()
+    // returns null and the golden comparison silently degrades to a no-op.
+    // The suite passes only because npm scripts happen to run with cwd=src/web.
+    const src = readFileSync(resolve(__dirname, 'tsCppParity.test.ts'), 'utf8');
+    expect(src).not.toContain('process.cwd()');
+    expect(src).toContain("resolve(__dirname, '../../../models/twin')");
+  });
+});
+
 describe('adoption docs cite only measured parity hashes', () => {
   it('no shipped doc cites a 16-hex hash absent from the goldens', () => {
     const known = goldenHashes();

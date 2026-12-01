@@ -95,7 +95,7 @@ Clean areas: `modalFocusTrap.ts`, `Modal.tsx`, `markdown.tsx`, `PilotReport.tsx`
 | I2 triple state clone per physics tick | **M** | P2 | OPEN — per-tick allocation in the hot loop. |
 | I4 checkpoint boundary continuity | **M** | P2 | OPEN |
 | I5 checkpoint versioning | **M** | P2 | OPEN |
-| I7 `tsCppParity.test.ts` path resolution (S) | **M** | P2 | OPEN — suspected silent no-op when run from repo root. |
+| I7 (`tsCppParity.test.ts` cwd-dependent golden path) | **M** | P2 | **FIXED** `d79f2bc` — CONFIRMED: from repo-root cwd it resolved `D:\models\twin` and the golden compare silently no-opped; now anchored on `__dirname`, guarded by a source test |
 | Worker boot fallback — 8000 ms silent timeout → main-thread twin (`twinTransport.ts:55,825`) | **M** | P2 | OPEN — observed live; worker boot is flaky on this machine. |
 
 ### Wall (`components/mcc/VideoWall.tsx`, `SubsystemStrip.tsx`, `components/fleet`)

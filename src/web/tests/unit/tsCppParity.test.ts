@@ -55,7 +55,8 @@ const FAULT_RATE = 0.0015;
 const SPARE_SWITCH_STEP = 250;
 const FAULT_ACTIVE_UNTIL_STEP = 500;
 
-const TWIN_DIR = path.resolve(process.cwd(), '../models/twin');
+// tests/unit -> web -> src -> repo root
+const TWIN_DIR = path.resolve(__dirname, '../../../models/twin');
 const GOLDEN_CPP_PATH = path.join(TWIN_DIR, 'parity_golden.txt');
 const TS_VECTOR_PATH = path.join(TWIN_DIR, 'parity_golden_ts.txt');
 
