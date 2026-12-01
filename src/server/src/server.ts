@@ -85,7 +85,7 @@ import { log, isTest } from './logger.js';
 import {
   JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, JWT_ALGO, JWT_SECRET,
   JWT_ISSUER, JWT_AUDIENCE, JWT_TOKEN_EXPIRY_SECONDS,
-  getJwtSignOptions, getJwtVerifyOptions, getJwtVerifyKey, getJwtSignKey,
+  getJwtVerifyOptions, getJwtVerifyKey,
   revokedTokenIds, pruneRevokedTokenIds,
   verifyAuthHeader, inspectToken, verifyToken, readTokenFromAuth, signMissionToken,
   type JwtPayload,
@@ -2341,13 +2341,20 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
     operatorIdTrusted && operatorId
       ? operatorId
       : `op-${randomUUID()}`;
-  const payload: JwtPayload = {
+  // F5: sign through auth.ts's SINGLE source. signMissionToken() derives the
+  // key from the real key material and the options from the shared sign
+  // options, and adds the fresh jti. The inline key selection that lived here
+  // was a second copy of the rule the SEC-09 extraction exists to keep in one
+  // place; both copies agreed, which is exactly why the drift was invisible —
+  // a future key-material change in one path would have silently 401'd every
+  // minted token, and it would have looked like a clock problem.
+  // tests/f5MintSignerDelegation.test.ts guards this region against
+  // re-inlining the selection.
+  const token = signMissionToken({
     operatorId: operatorIdValue,
     role: requestedRole,
     callsign: callsign || 'FLIGHT-1',
-  };
-  const key = JWT_ALGO === 'RS256' && JWT_PRIVATE_KEY ? JWT_PRIVATE_KEY : JWT_SECRET;
-  const token = jwt.sign(payload, key as string, { ...getJwtSignOptions(), jwtid: randomUUID() });
+  });
   // K6R-03: `algo` is NOT returned here. This route is ANONYMOUS (every
   // field of AuthBodySchema is optional), so advertising the mint algorithm
   // told an unauthenticated prober exactly which primitive the gateway
@@ -2358,7 +2365,7 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
   // have the INSTRUCTOR-gated GET /api/admin/jwks-rotation-status, which
   // reports `algo`; the server-side [Socket Connected] log records it too.
   // Nothing in src/web consumed the field.
-  res.json({ token, operatorId: payload.operatorId, role: payload.role, expiresInSeconds: JWT_TOKEN_EXPIRY_SECONDS });
+  res.json({ token, operatorId: operatorIdValue, role: requestedRole, expiresInSeconds: JWT_TOKEN_EXPIRY_SECONDS });
 });
 
 // ─── D-03: per-identity credential lifecycle ────────────────────────────────
