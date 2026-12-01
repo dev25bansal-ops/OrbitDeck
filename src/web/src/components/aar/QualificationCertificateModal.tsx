@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import {
-  Award, Download, X, Printer
+  Award, Download, X, Printer, ShieldCheck
 } from 'lucide-react';
 import type { jsPDF } from 'jspdf';
 import { AARRecord } from '../../types/satellite';
 import { showToast } from '../../utils/toast';
+import { twinStore } from '../../state/twinStore';
+import { exportSignedAar } from '../../services/aarPersist';
 
 interface QualificationCertificateModalProps {
   record: AARRecord;
@@ -35,6 +37,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   // FEAT-4: verification hash is a real SHA-256 over the canonical record JSON. Starts as
   // null (rendered "unavailable") until the async digest resolves — never a fabricated value.
   const [verificationHash, setVerificationHash] = useState<string | null>(null);
+  const [signing, setSigning] = useState(false);
   const issueDate = React.useMemo(() => new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'long',
@@ -276,6 +279,66 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
     }
   };
 
+  /**
+   * Signed export — the artefact a review board verifies.
+   *
+   * The server has issued RS256-signed bundles for a while
+   * (`POST /api/aar/:id/export-signed`) and verified them publicly
+   * (`GET /api/aar/verify-signed`, no account needed), but nothing in the
+   * client ever requested one: the exported PDF carried a client-computed
+   * hash printed on a page, which a reviewer could not check against the
+   * deployment. This button closes that gap — and refuses in the two cases
+   * where a signature would be a lie: a synthetic demo run has no stored
+   * record, and a record that was never persisted has nothing to sign.
+   */
+  const exportSignedCertificate = async () => {
+    if (record.isSynthetic) {
+      showToast('Cannot sign: this is a synthetic demo run, not a qualification record.', 'error');
+      return;
+    }
+    const persist = twinStore.getLastAarPersist();
+    if (!persist || !persist.ok) {
+      showToast(
+        persist && persist.reason === 'no-token'
+          ? 'Cannot sign: this deployment has no gateway session, so the record was never stored — the hash on this certificate is computed locally only.'
+          : 'Cannot sign: the after-action record was not stored on the server, so there is nothing to sign.',
+        'warning',
+      );
+      return;
+    }
+    setSigning(true);
+    try {
+      // The cert number goes to the server so the SIGNED hash covers the same
+      // display number this PDF prints — the server recomputes the canonical
+      // hash with it, and verify runs over exactly what is on the page.
+      const result = await exportSignedAar(persist.id, { certNumber });
+      if (!result.ok) {
+        showToast(
+          result.reason === 'no-keys'
+            ? 'Cannot sign: this deployment has no RSA key pair, so it cannot issue a publicly verifiable signature.'
+            : result.reason === 'not-found'
+              ? 'Cannot sign: the stored record could not be found for this seat.'
+              : 'The signed bundle could not be issued. Nothing was downloaded.',
+          'error',
+        );
+        return;
+      }
+      const blob = new Blob([JSON.stringify(result.bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${certNumber}.signed.json`;
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      showToast(`Signed bundle downloaded. A reviewer verifies it at GET ${result.bundle.verifyPath}`, 'success');
+    } finally {
+      setSigning(false);
+    }
+  };
+
   // W59 (PRINT-1): the Print button used to call `window.print()` directly, which snapshots
   // the CURRENT DOM. The digest is an async WebCrypto call, so on a fast click — or on any
   // machine where WebCrypto is unavailable and never resolves — that snapshot printed
@@ -335,6 +398,15 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export PDF</span>
+            </button>
+            <button
+              onClick={exportSignedCertificate}
+              disabled={signing}
+              aria-label="Download RS256-signed verification bundle"
+              className="print-hidden px-3.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-lg font-bold flex items-center space-x-1.5 transition shadow"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{signing ? 'Signing…' : 'Signed export'}</span>
             </button>
             <button
               onClick={onClose}

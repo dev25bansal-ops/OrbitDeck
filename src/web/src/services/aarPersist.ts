@@ -161,3 +161,97 @@ export async function persistAar(
   const data = (await res.json().catch(() => null)) as { id?: string; storedAt?: string } | null;
   return { ok: true, id: data?.id ?? id, storedAt: data?.storedAt ?? '' };
 }
+
+/**
+ * The signed export — the artefact a review board actually verifies.
+ *
+ * WHY THIS EXISTS. The server has `POST /api/aar/:id/export-signed` (returns the
+ * record, its canonical hash, and an RS256 signature over that hash with the
+ * deployment's private key) and `GET /api/aar/verify-signed` (public, no token —
+ * a third party checks the signature with only the public key). Before this
+ * function, the web client never called either. The certificate modal's "Export
+ * PDF" built a LOCAL PDF carrying a client-computed hash printed on a page: a
+ * reviewer holding it could not check it against the deployment, because no
+ * signature was ever requested and there was no url to check it at. The
+ * certificate was SOLD as a review-board artefact
+ * (`docs/startup-strategy.md` §2) and was not one.
+ *
+ * The returned bundle is exactly what the server sent: the record, its hash, the
+ * signature, and the algorithm. Writing it to a file gives a reviewer everything
+ * needed to call `verify-signed` themselves; the bundle also names the verify
+ * url so they know where to take it.
+ */
+export interface SignedAarBundle {
+  id: string;
+  storedAt: string;
+  record: Record<string, unknown>;
+  recordHash: string;
+  signature: string;
+  algorithm: string;
+  signedOver: string;
+  /** The public endpoint a reviewer calls with `recordHash` + `signature`. */
+  verifyPath: string;
+}
+
+export type ExportSignedAarResult =
+  | { ok: true; bundle: SignedAarBundle }
+  | { ok: false; reason: 'no-token' | 'no-keys' | 'not-found' | 'http' | 'network'; status?: number };
+
+/**
+ * Request the signed bundle for a stored record. Never throws — the caller is a
+ * button handler, and a failure must surface as a message, not an unhandled
+ * error. `501 NO_RS256_KEYS` is reported distinctly because it means the
+ * DEPLOYMENT cannot issue a verifiable signature at all (no RSA key pair), which
+ * is a different operator action ("this server is not configured for external
+ * verification") than a transient failure.
+ */
+export async function exportSignedAar(
+  id: string,
+  opts: { fetchImpl?: typeof fetch; certNumber?: string } = {},
+): Promise<ExportSignedAarResult> {
+  const doFetch = opts.fetchImpl ?? fetch;
+  const token = await getApiToken();
+  if (!token) return { ok: false, reason: 'no-token' };
+
+  const qs = opts.certNumber ? `?certNumber=${encodeURIComponent(opts.certNumber)}` : '';
+  let res: Response;
+  try {
+    res = await doFetch(`/api/aar/${encodeURIComponent(id)}/export-signed${qs}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch (err) {
+    console.warn('[aarPersist] Signed export failed (network).', err);
+    return { ok: false, reason: 'network' };
+  }
+
+  if (res.status === 501) return { ok: false, reason: 'no-keys', status: 501 };
+  if (res.status === 404) return { ok: false, reason: 'not-found', status: 404 };
+  if (!res.ok) return { ok: false, reason: 'http', status: res.status };
+
+  const data = (await res.json().catch(() => null)) as Partial<SignedAarBundle> | null;
+  // A bundle missing any of these is not verifiable; refuse rather than hand the
+  // reviewer a file that looks like proof and is not.
+  if (
+    !data ||
+    typeof data.recordHash !== 'string' ||
+    typeof data.signature !== 'string' ||
+    typeof data.algorithm !== 'string'
+  ) {
+    console.warn('[aarPersist] Signed export response was not a usable bundle.');
+    return { ok: false, reason: 'http', status: res.status };
+  }
+  return {
+    ok: true,
+    bundle: {
+      id: data.id ?? id,
+      storedAt: data.storedAt ?? '',
+      record: (data.record ?? {}) as Record<string, unknown>,
+      recordHash: data.recordHash,
+      signature: data.signature,
+      algorithm: data.algorithm,
+      signedOver: data.signedOver ?? 'recordHash',
+      verifyPath: `/api/aar/verify-signed?recordHash=${encodeURIComponent(data.recordHash)}&signature=${encodeURIComponent(data.signature)}`,
+    },
+  };
+}

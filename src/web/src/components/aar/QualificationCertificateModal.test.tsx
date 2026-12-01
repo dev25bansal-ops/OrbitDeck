@@ -827,11 +827,25 @@ describe('W59 · the Print button produces a verifiable artifact', () => {
   // Regression guard for the CSS the DOM-print path used to depend on: `index.css` hides
   // everything and re-shows `.certificate-print-root`. If those class names drift, nothing
   // else in the suite notices.
+  //
+  // The guard NAMES the three action controls rather than counting anonymous nodes: a bare
+  // count stays green if one button silently loses `print-hidden` while another hidden
+  // element appears, which is exactly the drift this test exists to catch. The count stays
+  // as a secondary cross-check against stray additions to the header row.
   it('keeps the print hooks the @media print rules select on', async () => {
     const { container } = await mountCertificate(record());
     expect(container.querySelector('.certificate-print-root')).not.toBeNull();
     expect(container.querySelector('.certificate-print-body')).not.toBeNull();
-    expect(container.querySelectorAll('.print-hidden').length).toBe(2);
+    const actionLabels = [
+      'Print qualification certificate',
+      'Download qualification certificate',
+      'Download RS256-signed verification bundle',
+    ];
+    for (const label of actionLabels) {
+      const control = screen.getByLabelText(label);
+      expect(control.classList.contains('print-hidden')).toBe(true);
+    }
+    expect(container.querySelectorAll('.print-hidden').length).toBe(actionLabels.length);
   });
 
   it('refuses to print or export a synthetic demo run and stamps it on screen', async () => {
@@ -858,5 +872,142 @@ describe('W59 · certificate modal chrome', () => {
     render(<QualificationCertificateModal record={record()} onClose={onClose} />);
     fireEvent.click(screen.getByLabelText('Close qualification certificate'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+// ─── signed export — the artefact a review board verifies ────────────────────
+//
+// The server issues RS256-signed bundles (`POST /api/aar/:id/export-signed`) and
+// verifies them publicly (`GET /api/aar/verify-signed`, no account), but the
+// client never requested one: the exported PDF carried a locally computed hash
+// that a reviewer could not check against the deployment. `exportSignedCertificate`
+// closes that gap. What these pin is NOT "a fetch happened" (that is
+// `tests/unit/aarPersist.test.ts`) but the three decisions the OPERATOR sees:
+//
+//   stored  → a bundle downloads and the toast names the public verify path;
+//   unstored → NOTHING is fetched or downloaded, and the panel says the hash is
+//              local-only — a signature over a record the server never stored
+//              would be a lie dressed as proof;
+//   signing → the control is disabled and says "Signing…", never a fake "done".
+const signedExport = vi.hoisted(() => ({
+  persist: null as null | { ok: boolean; id?: string; reason?: string },
+  impl: (() => Promise.resolve({ ok: false, reason: 'network' })) as (
+    id: string,
+    opts?: { certNumber?: string },
+  ) => Promise<unknown>,
+}));
+
+vi.mock('../../state/twinStore', () => ({
+  twinStore: {
+    getLastAarPersist: () => signedExport.persist,
+    subscribeAar: () => () => undefined,
+  },
+}));
+
+vi.mock('../../services/aarPersist', () => ({
+  exportSignedAar: (id: string, opts?: { certNumber?: string }) => signedExport.impl(id, opts),
+}));
+
+describe('signed export — the artefact a review board verifies', () => {
+  let clickSpy: ReturnType<typeof vi.spyOn> | null = null;
+
+  beforeEach(() => {
+    signedExport.persist = null;
+    signedExport.impl = () => Promise.resolve({ ok: false, reason: 'network' });
+    document.getElementById('orbitdeck-toast-root')?.remove();
+    // jsdom has neither; without them the handler throws before any assertion.
+    (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(() => 'blob:signed-bundle');
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = vi.fn();
+    clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    clickSpy?.mockRestore();
+    clickSpy = null;
+  });
+
+  it('downloads the signed bundle and names the public verify path when the record is stored', async () => {
+    const bundle = {
+      id: 'stored-1',
+      storedAt: '2026-12-01T00:00:00Z',
+      record: { scenarioId: 'SCN-ADCS-01' },
+      recordHash: 'a'.repeat(64),
+      signature: 'c2lnbmF0dXJl',
+      algorithm: 'RS256',
+      signedOver: 'recordHash',
+      verifyPath: '/api/aar/verify-signed?recordHash=aaaa&signature=c2ln',
+    };
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    const impl = vi.fn(async () => ({ ok: true, bundle }));
+    signedExport.impl = impl;
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download RS256-signed verification bundle'));
+
+    await waitFor(() => expect(impl).toHaveBeenCalledTimes(1));
+    // The cert number goes server-side so the SIGNED hash covers the same
+    // number this certificate displays — not a second, unrelated identifier.
+    expect(impl).toHaveBeenCalledWith('stored-1', { certNumber: expect.stringMatching(/^OD-CERT-/) });
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => expect(clickSpy).toHaveBeenCalled());
+    const anchor = (clickSpy!.mock.instances[0] as unknown as HTMLAnchorElement) ?? null;
+    if (anchor) expect(anchor.download).toMatch(/\.signed\.json$/);
+
+    const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+    expect(toast).toContain('/api/aar/verify-signed');
+  });
+
+  it('refuses to sign a record the server never stored, and fetches nothing', async () => {
+    signedExport.persist = null;
+    const impl = vi.fn();
+    signedExport.impl = impl as unknown as typeof signedExport.impl;
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download RS256-signed verification bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toMatch(/not stored|locally only/i);
+    });
+    // The refusal must come BEFORE any request: signing an id that does not
+    // exist server-side can only produce a 404 dressed as an error, and the
+    // operator needs the honest message instead.
+    expect(impl).not.toHaveBeenCalled();
+    expect(clickSpy).not.toHaveBeenCalled();
+  });
+
+  it('says the hash is local-only when the deployment has no gateway session', async () => {
+    signedExport.persist = { ok: false, reason: 'no-token' };
+    const impl = vi.fn();
+    signedExport.impl = impl as unknown as typeof signedExport.impl;
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download RS256-signed verification bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toMatch(/locally only/i);
+    });
+    expect(impl).not.toHaveBeenCalled();
+  });
+
+  it('shows a disabled "Signing…" control while the request is in flight', async () => {
+    signedExport.persist = { ok: true, id: 'stored-2' };
+    let release: (v: unknown) => void = () => undefined;
+    signedExport.impl = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+
+    await mountCertificate(record());
+    const button = screen.getByLabelText('Download RS256-signed verification bundle') as HTMLButtonElement;
+    fireEvent.click(button);
+
+    await waitFor(() => expect(button.disabled).toBe(true));
+    expect(button.textContent ?? '').toContain('Signing');
+
+    release({ ok: false, reason: 'http', status: 500 });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(button.textContent ?? '').toContain('Signed export');
   });
 });
