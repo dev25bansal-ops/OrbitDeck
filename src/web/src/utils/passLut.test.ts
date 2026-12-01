@@ -223,6 +223,107 @@ describe('computePasses on synthetic 97.4° SSO track', () => {
   });
 });
 
+describe('computePasses — GT-01: edge-interpolated AOS/LOS at the elevation threshold', () => {
+  // The defect (GT-01): AOS was the first VISIBLE sample and LOS the first
+  // INVISIBLE sample, so both edges snapped outward to the sample grid and
+  // every duration was an exact multiple of the step (120·k s at the shipped
+  // 45-min span / 2-min step). The fix linearly interpolates the elevation
+  // threshold crossing between the bracketing samples.
+  //
+  // Geometry: equatorial sub-satellite track (latitude pinned to 0°) drifting
+  // west at the SSO rate, ±10 min around T0 in the shipped 2-min step. With a
+  // station at 0°N/0°E and a 5° mask, the elevation is 90° at T0 and crosses
+  // the mask between k=±3 (el ≈ 1.87°) and k=±2 (el ≈ 11.39°) on both sides,
+  // so the true pass is ≈ 641 s — NOT a multiple of the 120 s step.
+  const STEP_MS = 120_000; // the shipped default sample step (span 45 / step 2 min)
+  const T0 = Date.UTC(2026, 8, 18, 0, 0, 0);
+  const eqStation = stationAt('eq-origin', 0, 0, 5);
+  const driftDegPerSec = 360 / (SSO_PERIOD_MIN * 60) - 360 / 86400;
+  const track: GroundTrackSample[] = [];
+  for (let k = -5; k <= 5; k++) {
+    track.push({ tMs: T0 + k * STEP_MS, latDeg: 0, lonDeg: driftDegPerSec * k * 120 });
+  }
+
+  const els = track.map((s) => computeElevationDeg(s.latDeg, s.lonDeg, eqStation));
+  const mask = eqStation.minElevationDeg;
+  const firstVisible = els.findIndex((e) => e > mask);
+  const lastVisible = els.reduce((acc, e, i) => (e > mask ? i : acc), -1);
+
+  /** Linear chord elevation at `tMs` over the bracketing sample pair. */
+  const chordElAt = (tMs: number): number => {
+    let i = 0;
+    while (i < track.length - 2 && track[i + 1]!.tMs <= tMs) i += 1;
+    const a = track[i]!;
+    const b = track[i + 1]!;
+    const f = (tMs - a.tMs) / (b.tMs - a.tMs);
+    const elA = els[i]!;
+    const elB = els[i + 1]!;
+    return elA + f * (elB - elA);
+  };
+
+  it('places AOS and LOS strictly inside their brackets, at the threshold', () => {
+    // Geometry self-check: the track must bracket the mask on BOTH sides, or
+    // the assertions below would be vacuous.
+    expect(firstVisible, 'scan broken: the track must start below the mask').toBeGreaterThan(0);
+    expect(lastVisible, 'scan broken: the track must end below the mask').toBeLessThan(
+      track.length - 1,
+    );
+
+    const rows = computePasses(track, [eqStation]);
+    expect(rows, 'the synthetic track must produce exactly one pass').toHaveLength(1);
+    const pass = rows[0]!;
+
+    // RED on the pre-fix code: AOS = first visible sample (k=-2) and LOS =
+    // first invisible sample (k=+3) → duration exactly 5·120 000 ms = 600 s,
+    // i.e. durationS % 120 === 0.
+    expect(
+      pass.durationS % (STEP_MS / 1000),
+      'duration is an exact multiple of the sample step — AOS/LOS never left the sample grid (GT-01)',
+    ).not.toBe(0);
+    expect(pass.durationS).toBeCloseTo((pass.losMs - pass.aosMs) / 1000, 6);
+
+    // Each edge sits strictly between its bracketing samples — not on either.
+    const aosLo = track[firstVisible - 1]!.tMs; // last invisible before entry
+    const aosHi = track[firstVisible]!.tMs; // first visible
+    const losLo = track[lastVisible]!.tMs; // last visible
+    const losHi = track[lastVisible + 1]!.tMs; // first invisible after exit
+    expect(pass.aosMs).toBeGreaterThan(aosLo);
+    expect(pass.aosMs).toBeLessThan(aosHi);
+    expect(pass.losMs).toBeGreaterThan(losLo);
+    expect(pass.losMs).toBeLessThan(losHi);
+
+    // The reported edges sit ON the threshold: the chord elevation at each
+    // reported time is the station mask, within a small epsilon.
+    expect(chordElAt(pass.aosMs)).toBeCloseTo(mask, 1);
+    expect(chordElAt(pass.losMs)).toBeCloseTo(mask, 1);
+
+    // Symmetric geometry: the inbound and outbound crossing fractions are
+    // mirror images, so they sum to 1 (this would fail if an edge were snapped
+    // to either bracket endpoint).
+    const aosF = (pass.aosMs - aosLo) / STEP_MS;
+    const losF = (pass.losMs - losLo) / STEP_MS;
+    expect(aosF).toBeGreaterThan(0);
+    expect(aosF).toBeLessThan(1);
+    expect(losF).toBeGreaterThan(0);
+    expect(losF).toBeLessThan(1);
+    expect(aosF + losF).toBeCloseTo(1, 3);
+  });
+
+  it('control: a pass already open at the track start keeps the first sample time as AOS', () => {
+    // No invisible sample precedes the first visible one, so there is nothing
+    // to interpolate against: AOS must keep the sample time EXACTLY (this
+    // holds both before and after the fix — the true control).
+    const openStart = track.slice(firstVisible);
+    const rows = computePasses(openStart, [eqStation]);
+    expect(rows).toHaveLength(1);
+    expect(
+      rows[0]!.aosMs,
+      'AOS without a leading invisible sample must stay at the first sample',
+    ).toBe(track[firstVisible]!.tMs);
+    expect(rows[0]!.losMs).toBeGreaterThan(rows[0]!.aosMs);
+  });
+});
+
 describe('groundStations DSN antenna inventory (A06 N4)', () => {
   it('names the real Deep Space Network dishes', () => {
     expect(getStation('goldstone')!.antennas).toEqual(['70m DSS-14', '34m HEF DSS-25']);
