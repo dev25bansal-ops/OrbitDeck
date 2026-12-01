@@ -233,21 +233,33 @@ if (process.env.NODE_ENV === 'production' && ALLOWED_ORIGINS.includes('*')) {
 
 // I4: Helmet hardening — HSTS + no sniff + frame guard
 // M-9 fix: enable CSP (was false) → mitigates XSS data exfil with socket.io credentials:true
+//
+// Exported so a test can pin the directives against the ACTUAL configuration
+// rather than a hand-copied duplicate (see tests/cspMediaSrc.test.ts).
+export const CSP_DIRECTIVES = {
+  defaultSrc: ["'self'"],
+  scriptSrc: ["'self'"],
+  styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
+  imgSrc: ["'self'", 'data:', 'https:'],
+  // mediaSrc: the landing page plays public-domain NASA footage hosted on
+  // images-assets.nasa.gov. Without this directive a <video> falls back to
+  // defaultSrc 'self' and the external MP4 is REFUSED in production (dev is
+  // unaffected — Vite serves no CSP — so the failure would only appear after
+  // deploy). Exactly one host is allowlisted on purpose: a blanket 'https:'
+  // here would let any origin serve resources tagged as media.
+  mediaSrc: ["'self'", 'https://images-assets.nasa.gov'],
+  connectSrc: ["'self'", 'https://services.swpc.noaa.gov', 'https://api.wheretheiss.at', 'ws:', 'wss:'],
+  fontSrc: ["'self'", 'https:', 'data:'],
+  objectSrc: ["'none'"],
+  baseUri: ["'self'"],
+  frameAncestors: ["'none'"],
+} as const;
+
 app.use(helmet({
   crossOriginEmbedderPolicy: false,
   hsts: { maxAge: 31536000, includeSubDomains: true },
   contentSecurityPolicy: {
-    directives: {
-      defaultSrc: ["'self'"],
-      scriptSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
-      imgSrc: ["'self'", 'data:', 'https:'],
-      connectSrc: ["'self'", 'https://services.swpc.noaa.gov', 'https://api.wheretheiss.at', 'ws:', 'wss:'],
-      fontSrc: ["'self'", 'https:', 'data:'],
-      objectSrc: ["'none'"],
-      baseUri: ["'self'"],
-      frameAncestors: ["'none'"],
-    },
+    directives: CSP_DIRECTIVES,
   },
 }));
 app.use(
@@ -2075,10 +2087,13 @@ app.post('/api/ml/federated/closeRound/:roomId', (req, res) => {
   try {
     receipt = closeRoomRound(roomId);
   } catch (err) {
+    // SEC (defect audit): the raw `aggregateRound` message includes the
+    // offending contributor's operatorId and internal widths — echoing it to
+    // the caller discloses another seat's identity and internal detail. Log it
+    // server-side (where an operator can act on it) and return a fixed string.
     log.error({ err, roomId, by: claims.operatorId }, '[Federated] Round aggregation rejected');
     return res.status(422).json({
-      error: 'Round rejected: a contribution violates the aggregation contract (weightDelta must be uniform width and L2 norm <= 1). Re-submit a corrected contribution, then close again.',
-      detail: err instanceof Error ? err.message : String(err),
+      error: 'Round aggregation failed: a contribution violates the aggregation contract (weightDelta must be uniform width and L2 norm <= 1). Re-submit a corrected contribution, then close again.',
       roomId,
     });
   }
@@ -2842,16 +2857,17 @@ app.get('/api/aar', (req, res) => {
   // W47: newest first, hard cap limit ≤ 100 so one caller can't drain the file.
   const limit = Math.min(100, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 50));
   const offset = Math.max(0, parseInt(qStr(req.query.offset) ?? '') || 0);
-  listAars(limit, offset)
+  // S2 (AAR ownership scoping): page ONLY the caller's records — the owner
+  // filter runs BEFORE paging in the store, so a caller with records scattered
+  // through a log full of other operators' activity still gets a full, newest-
+  // first page of its own. `total` therefore counts the CALLER's records (an
+  // honest page ceiling), not the store-wide line count.
+  listAars(limit, offset, claims.operatorId)
     .then(({ aars, total }) => {
-      // S2 (AAR ownership scoping): only records minted by THIS operator are
-      // returned. `total` stays the store-wide count (honest pagination of the
-      // backing file); the response reports the visible count separately.
-      const mine = aars.filter((e) => e.record.ownerOperatorId === claims.operatorId);
       res.json({
-        aars: mine.map((e) => ({ id: e.record.id, storedAt: e.storedAt, record: e.record })),
+        aars: aars.map((e) => ({ id: e.record.id, storedAt: e.storedAt, record: e.record })),
         total,
-        returned: mine.length,
+        returned: aars.length,
         limit,
         offset,
       });
@@ -3124,6 +3140,14 @@ app.delete('/api/scenarios/packs/:id', (req, res) => {
 // persistence.ts. `?hash=<hex>` returns matchesClientHash so the PDF-displayed
 // hash can be checked directly; `?certNumber=` overrides the cert number for
 // records stored without one.
+//
+// WHICH certNumber IS HASHED. The client now mints the number at completion and
+// stores it ON the record, so the default must be the record's own number — not
+// `undefined`. Before, a no-override verify hashed a record with NEITHER certNumber
+// nor successAssessment while the PDF hashed both, so the two digests could never
+// agree. The `?certNumber=` query still wins (old clients / old records that were
+// stored without theirs), and an override-absent, record-without-certNumber verify
+// still hashes the exact historical bytes.
 app.get('/api/aar/:id/verify', (req, res) => {
   const claims = verifyAuthHeader(qStr(req.headers.authorization));
   if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
@@ -3136,7 +3160,13 @@ app.get('/api/aar/:id/verify', (req, res) => {
       if (!entry || entry.record.ownerOperatorId !== claims.operatorId) {
         return res.status(404).json({ error: `AAR record ${req.params.id} not found` });
       }
-      const recordHash = computeCertificateHash(entry.record, certNumberOverride);
+      // Query override first (keeps old clients working), else the stored record's
+      // own certNumber (what export-signed computes over). Both `undefined` falls
+      // back to the historical, certNumber-less canonical bytes.
+      const recordHash = computeCertificateHash(
+        entry.record,
+        certNumberOverride ?? entry.record.certNumber,
+      );
       const body: { id: unknown; storedAt: string; recordHash: string; matchesClientHash?: boolean } = {
         id: entry.record.id,
         storedAt: entry.storedAt,
@@ -3913,7 +3943,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 /**
  * W59/ISS-04: restore sessions from the last-good checkpoint at boot.

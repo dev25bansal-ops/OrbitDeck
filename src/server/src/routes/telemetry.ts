@@ -997,29 +997,39 @@ app.get('/api/telemetry/esaadb/catalog', async (_req, res) => {
 });
 
 app.get('/api/telemetry/esaadb/:channel', async (req, res) => {
-  const channel = req.params.channel.replace(/[^a-zA-Z0-9_-]/g, '');
-  const offset = Math.max(0, parseInt(qStr(req.query.offset) ?? '') || 0);
-  const limit = Math.min(500, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 100));
-  const channelPath = path.join(ESA_ADB_CSV_DIR, 'channels', `${channel}.csv`);
-  if (!fs.existsSync(channelPath)) return res.status(404).json({ error: `Channel ${channel} not found` });
+  try {
+    const channel = req.params.channel.replace(/[^a-zA-Z0-9_-]/g, '');
+    const offset = Math.max(0, parseInt(qStr(req.query.offset) ?? '') || 0);
+    const limit = Math.min(500, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 100));
+    const channelPath = path.join(ESA_ADB_CSV_DIR, 'channels', `${channel}.csv`);
+    if (!fs.existsSync(channelPath)) return res.status(404).json({ error: `Channel ${channel} not found` });
 
-  // W55 (PERF-01): the index build is async (yields between 1 MiB reads) and
-  // dedup'd — concurrent first requests for a channel share one build.
-  const index = await getEsaAdbIndex(channel);
-  if (!index) return res.status(503).json({ error: 'Failed to index channel file' });
-  // lineNo 0 = header; data lines start at 1
-  const dataStart = Math.max(1, offset + 1);
-  const raw = await readEsaAdbLines(channel, dataStart, limit);
-  const headers = ['time', 'value'];
-  const rows = await parseEsaAdbChunk(raw, headers);
-  res.json({
-    source: 'ESA Anomaly Dataset — Mission 1 (DOI: 10.5281/zenodo.12528696)',
-    license: 'CC-BY-3.0 IGO',
-    channel,
-    pagination: { offset, limit, returned: rows.length, totalRows: Math.max(0, index.lineCount - 1) },
-    headers,
-    rows,
-  });
+    // W55 (PERF-01): the index build is async (yields between 1 MiB reads) and
+    // dedup'd — concurrent first requests for a channel share one build.
+    const index = await getEsaAdbIndex(channel);
+    if (!index) return res.status(503).json({ error: 'Failed to index channel file' });
+    // lineNo 0 = header; data lines start at 1
+    const dataStart = Math.max(1, offset + 1);
+    const raw = await readEsaAdbLines(channel, dataStart, limit);
+    const headers = ['time', 'value'];
+    const rows = await parseEsaAdbChunk(raw, headers);
+    res.json({
+      source: 'ESA Anomaly Dataset — Mission 1 (DOI: 10.5281/zenodo.12528696)',
+      license: 'CC-BY-3.0 IGO',
+      channel,
+      pagination: { offset, limit, returned: rows.length, totalRows: Math.max(0, index.lineCount - 1) },
+      headers,
+      rows,
+    });
+  } catch (err) {
+    // Express 4 does not forward a rejected async handler to the error
+    // middleware, so an un-caught throw here (readEsaAdbLines rethrows on a
+    // file-I/O failure — EISDIR/EIO/EACCES) left the request hanging with no
+    // response ever sent. Name the channel, answer a fixed 500, and never
+    // echo the filesystem path (K6R-01).
+    log.error({ err, channel: req.params.channel }, '[ESA-ADB] Channel read failed');
+    if (!res.headersSent) res.status(500).json({ error: 'Failed to read channel data' });
+  }
 });
 
 app.get('/api/telemetry/esaadb-labels', async (_req, res) => {

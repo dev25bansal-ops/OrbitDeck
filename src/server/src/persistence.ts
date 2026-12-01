@@ -251,27 +251,47 @@ async function compactAarLogIfNeeded(): Promise<void> {
  * record in memory just to discard all but `limit` of them. `total` still
  * costs a parse per line — an honest count cannot know otherwise without a
  * side index — but the returned page is now proportional to `limit`.
+ *
+ * S2 (AAR ownership scoping): when `ownerOperatorId` is given, ONLY that
+ * owner's records are counted and paged. Previously the route paged the WHOLE
+ * store and then filtered by owner in the handler, so with enough records from
+ * other operators a caller's own newest page came back empty while `total`
+ * (the all-operator count) implied more — the honest fix is to filter here,
+ * HOP-by-record, so `total` and the page both describe the caller's own store.
+ * An owner predicate is applied at the per-record step, so a sparse owner
+ * (records scattered through the log) still gets a full page.
+ *
+ * `offset` is measured in RAW store lines, newest first — malformed lines
+ * included — whether or not an owner filter is supplied. That is the documented
+ * paging contract (tests/persistenceDurability.test.ts pins `listAars(10, 1)`
+ * skips one raw line, torn write and all). Skipping `offset` raw lines first,
+ * then filtering the remaining window by owner and materialising up to `limit`,
+ * keeps both contracts true at once. `total` is counted over the WHOLE file so
+ * the owner's page ceiling stays honest even when older records are off-page.
  */
-export async function listAars(limit: number = 50, offset: number = 0): Promise<AarPage> {
+export async function listAars(
+  limit: number = 50,
+  offset: number = 0,
+  ownerOperatorId?: string | null,
+): Promise<AarPage> {
   const lines = await readAarLines();
   const safeOffset = Math.max(0, offset);
   const safeLimit = Math.max(0, limit);
+  // Lines at index >= `end` are the newest `offset` raw lines to skip.
   const end = Math.max(0, lines.length - safeOffset);
   const aars: AarEntry[] = [];
-  let pageTotal = 0;
-  let restTotal = 0;
-  for (let i = end - 1; i >= 0; i--) {
+  let total = 0;
+  // Single newest-first pass over the WHOLE file: count every matching record
+  // for `total`, but only materialise records INSIDE the post-offset window
+  // (i < end) and stop paging once `limit` is reached.
+  for (let i = lines.length - 1; i >= 0; i--) {
     const parsed = parseAarLine(lines[i]);
     if (!parsed) continue;
-    if (aars.length < safeLimit) aars.push(parsed);
-    pageTotal++;
+    if (ownerOperatorId && parsed.record.ownerOperatorId !== ownerOperatorId) continue;
+    total++;
+    if (i < end && aars.length < safeLimit) aars.push(parsed);
   }
-  // Records older than the requested page still count towards `total` so the
-  // client can page further back; they are counted, never materialised.
-  for (let i = end; i < lines.length; i++) {
-    if (parseAarLine(lines[i]) !== null) restTotal++;
-  }
-  return { aars, total: pageTotal + restTotal };
+  return { aars, total };
 }
 
 /**
