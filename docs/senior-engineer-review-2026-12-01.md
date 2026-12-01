@@ -150,23 +150,27 @@ suites / 912 tests; e2e `fdir.spec.ts` inject→alarm <500 ms; `mcc-keyboard`
 WM journey; `groundTrackProjection.test.ts` station-meridian oracle;
 `groundWallMath.test.ts` terminator/ring closure; `passLut.test.ts` degenerate rows.
 
-Needed (each is a red-first gate for an issue above):
+Needed (each is a red-first gate for an issue above; status as of this cycle):
 
 1. **Container boot smoke** on the image's real Node (would have caught F1-P0).
+   PARTIAL — `aarIndexBootGuard.test.ts` pins driver-less degradation in a child
+   process; a real `docker run` smoke still needs a Docker host.
 2. **Playwright assertion on served CSP headers** from the nginx target (F2).
-3. **`GET /api/aar` budget + indexed paging** negative test (F3).
-4. **CI server coverage step** (F4).
+   PARTIAL — `nginxCspParity.test.ts` pins directive-level agreement at source;
+   the served-header check needs the image built.
+3. **`GET /api/aar` budget + indexed paging** negative test (F3). IN FLIGHT.
+4. **CI server coverage step** (F4). IN FLIGHT.
 5. **Follower-seat dashboard uplink** — mock gateway must see `sendTelecommand`
-   (MCC F1).
-6. **Space-on-focused-button** activates the button, not replay (MCC F2).
+   (MCC F1). IN FLIGHT.
+6. **Space-on-focused-button** activates the button, not replay (MCC F2). IN FLIGHT.
 7. **Pre-countdown alarm honesty** (MCC F3).
-8. **NaN-longitude track** renders nothing (GT-02).
+8. **NaN-longitude track** renders nothing (GT-02). IN FLIGHT.
 9. **Real ISS TLE → satellite.js cross-check** of `computeElevationDeg` ≤0.1°.
 10. **App-level routing harness**: UTM entry lands on landing; banner transition;
-    Escape arbitration (I1/I2/I3).
-11. **Reduced-motion act-2 label/action** test (I6).
+    Escape arbitration (I1/I2/I3). IN FLIGHT.
+11. **Reduced-motion act-2 label/action** test (I6). IN FLIGHT.
 12. **Documented-hash grep**: every 16-hex hash cited in adoption docs must
-    exist in the goldens (3D I1).
+    exist in the goldens (3D I1). **DONE** — `parityHashTruth.test.ts` (`27407bf0`).
 13. **Restart-after-revoke** test (F7).
 
 ## 6. Beyond the brief
