@@ -53,7 +53,7 @@ number in the area's own catalog.
 
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
-| F1 | `WorkspaceGrid.tsx:116`, `App.tsx:98`, `TelemetryDashboard.tsx:301` | **H** | P1 | OPEN — dashboard quick-uplinks bypass `decideUplinkRoute`; a follower seat prints ACK while the host twin is unchanged (A07 BLOCKER-1 re-opened on the dashboard surface). |
+| F1 | `WorkspaceGrid.tsx:116`, `App.tsx:98`, `TelemetryDashboard.tsx:301` | **H** | P1 | IN FLIGHT `w-mcc-uplink` — dashboard quick-uplinks bypass `decideUplinkRoute`; a follower seat prints ACK while the host twin is unchanged (A07 BLOCKER-1 re-opened on the dashboard surface). |
 | F2 | `TelemetryReplayBar.tsx:120-152` | **H** | P1 | OPEN — global Space/arrow handler swallows button activation app-wide; Space on a focused ACK toggles replay instead of firing the ACK. |
 | F3 | `MasterAlarmPanel.tsx:153-154,415,496-504` | **M** | P2 | OPEN — "NO DOWNLINK" is keyed to countdown state while the twin (and boot fault) run independently; pre-countdown crit alarm rings while the panel says the feed is unavailable. |
 | F4 | `ConsoleLayout.tsx:96-118` vs `panelSampling.ts:98-127` | **M** | P2 | OPEN — two byte-equivalent sampling folds; `recordingExtractor`/`sampleAt`/`setRecordingClock` have no production caller. |
@@ -74,7 +74,7 @@ Documented debt (not new): alarms never clear after recovery (`alarmLogic.ts:282
 | I2 | `App.tsx:294-321`; `ColdEntryBanner.tsx:92` | **H** | P1 | OPEN — banner renders only for `3d`/`groundtrack`, but bare `/` resolves to `landing`, where the banner never renders; true cold entry gets no onboarding. |
 | I3 | `ColdEntryBanner.tsx:104-111`; `ModalLayer.tsx:61-72` | **H** | P1 | OPEN — banner's Escape listener dismisses permanently even when Escape was closing an open dialog. |
 | I4 | `App.tsx:319`; `modalRegistry.tsx:467-474`; `AdoptionWorkspace.tsx:162-168` | **H** | P1 | OPEN — PilotReportModal's only door is the banner; with I2 it is unreachable. |
-| I5 | `LandingView.tsx:264-277`; `landingMedia.ts:28-32` | **H** | P1 | OPEN (impact S) — act-2 autoplay defeats `preload="none"`; ~17.8 MB fetches on first paint. |
+| I5 | `LandingView.tsx:264-277`; `landingMedia.ts:28-32` | **H** | P1 | IN FLIGHT `w-mcc-uplink` — act-2 autoplay defeats `preload="none"`; ~17.8 MB fetches on first paint (impact SUSPECTED until measured). |
 | I6 | `LandingView.tsx:82-96,248-261` | **M** | P2 | OPEN — under reduced motion the button says "Pause" but calls `play()`. |
 | I7 | `MissionHeader.tsx:143-152` vs `212-213` | **M** | P2 | OPEN — 1 Hz clock interval runs regardless of the `hidden 2xl:flex` cluster. |
 | I8 | `AfterActionReviewModal.tsx:155-160,269` | **M** | P2 | OPEN — AAR modal still slate/emerald + rounded, contradicting the cockpit-palette commit (DOC-01 class). |
