@@ -8,32 +8,112 @@
  *     mission data;
  *   - the 1 Hz presentation history, capped at 120 entries → ~120 s of
  *     mission data.
- * The old exporter silently emitted ONLY the ring (last 60 s) and fell back
- * to the history, mixing two timestamp formats (T+MM:SS rows vs wall-clock
- * HH:MM:SS rows) depending on which branch fired. The exporter now keeps
- * both sources and prefers whichever currently spans longer (the history
- * wins once the mission runs past ~60 s; the ring wins during the first
- * minute), and both paths emit ONE timestamp format: T+MM:SS derived from
- * mission time, with an ISO fallback only when a history entry has no
- * usable mission-time stamp.
+ * The exporter keeps both sources and prefers whichever currently spans
+ * longer (the history wins once the mission runs past ~60 s; the ring wins
+ * during the first minute).
+ *
+ * ── G3 ROUND-TRIP CONTRACT (the header below is PUBLISHED) ──────────────────
+ * The replay bar ships "Export CSV" and "Load recording" next to each other, so
+ * the exported document MUST be the document `parseTelemetryCsv` accepts — with
+ * no special-casing on either side. Before this fix it was not, three times
+ * over: the first header cell was `Timestamp` (the parser requires `time`),
+ * the time was `T+MM:SS`/ISO (the parser requires a NUMBER of seconds), and the
+ * channel names (`AltKm`, `BusVoltageV`, …) matched no `channelCatalog.ts` id
+ * (so even a hand-repaired file drove no console panel).
+ *
+ * The canonical format is therefore:
+ *   - column 0 is literally `time`, holding NUMERIC seconds of mission time;
+ *   - every other column is a real CHANNEL_CATALOG id, so a parsed export is
+ *     resolved by `recordingStore` and drives the console's strips directly.
+ *
+ * WHY NO HUMAN-READABLE `T+` COLUMN. The parser's contract is that EVERY column
+ * after `time` is a catalog id carrying a numeric cell — it rejects any other
+ * header (`"T+" is not a valid channel id`) and any non-numeric cell. A
+ * human-readable stamp column would therefore either fail the round trip or
+ * force a parser special-case, and the fix must be accepted "without
+ * special-casing". So the export carries no display column; `time` is the single
+ * time source and `formatTPlusTimestamp` is retained as a pure helper (its own
+ * tests still pin it). A reader who wants a mission clock derives it from `time`.
+ *
+ * MISSING DATA is an EMPTY cell (absence), which the parser records as
+ * `undefined` and the console renders NO DATA — never 0, never "NaN". A
+ * source that cannot supply a channel (the ring does not carry velocity,
+ * health, roll/pitch/yaw, load current or cell temperature; the history does
+ * not carry body rates beyond X or any wheel current but RW-2) leaves that
+ * cell empty rather than fabricating a value.
+ *
+ * PRECISION is lossy by design — values are rounded to a per-channel number of
+ * decimals (see the row builders). A round trip returns the ROUNDED value, not
+ * the original float; callers comparing must allow for that rounding.
+ *
+ * CHANNEL MAPPING (13 exported quantities → catalog ids). Every pre-fix channel
+ * that had a catalog id was renamed to it; the pre-fix channels with NO catalog
+ * id were DROPPED. The 13 ids were chosen by reading channelCatalog.ts and
+ * matching each exported quantity to the catalog quantity that extracts the same
+ * twin field:
+ *   AltKm                → flt-alt           (altitudeKm)
+ *   (new)                → flt-vel           (velocityKmS — history only)
+ *   (new)                → flt-health        (globalHealth — history only)
+ *   (new)                → flt-kp            (spaceWeather.kpIndex — history only)
+ *   (new)                → gnc-roll          (attitude.rollDeg — history only)
+ *   (new)                → gnc-pitch         (attitude.pitchDeg — history only)
+ *   (new)                → gnc-yaw           (attitude.yawDeg — history only)
+ *   RollRate (rates[0])  → gnc-rate-x
+ *   RW2CurrentA          → gnc-rw2-current
+ *   BusVoltageV          → eps-bus-v
+ *   BatterySocPct        → eps-soc
+ *   (new)                → eps-load-i        (battery.totalCurrentAmps — history only)
+ *   (new)                → eps-batt-t        (battery.cells[id=1].temperatureC — history only)
+ *   DROPPED (no catalog id): Lat, Lng, PitchRate (rates[1]), YawRate (rates[2]),
+ *     RW1CurrentA, RW2TempC, TankPressureBar, MissionTimeSec (redundant — the
+ *     `time` column already carries mission time in seconds).
  */
 import type { TelemetrySnapshot } from '../types/replay';
 import type { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 
-export const TELEMETRY_CSV_HEADER =
-  'Timestamp,MissionTimeSec,AltKm,Lat,Lng,RollRate,PitchRate,YawRate,RW1CurrentA,RW2CurrentA,RW2TempC,BusVoltageV,BatterySocPct,TankPressureBar\n';
+/**
+ * Published channel roster, in header order (after `time`). Each id is a real
+ * `channelCatalog.ts` id. The exporter writes values for these, in this order.
+ */
+export const TELEMETRY_CSV_CHANNELS = [
+  'flt-alt',
+  'flt-vel',
+  'flt-health',
+  'flt-kp',
+  'gnc-roll',
+  'gnc-pitch',
+  'gnc-yaw',
+  'gnc-rate-x',
+  'gnc-rw2-current',
+  'eps-bus-v',
+  'eps-soc',
+  'eps-load-i',
+  'eps-batt-t',
+] as const;
 
 /**
- * Unified export timestamp (WEB-B22): T+MM:SS derived from mission time.
+ * The exported document header: `time` followed by the published catalog ids.
+ * Every column is either the numeric time or a catalog channel, so the parser
+ * accepts it with no special-casing (see the module header).
+ */
+export const TELEMETRY_CSV_HEADER =
+  `time,${TELEMETRY_CSV_CHANNELS.join(',')}\n`;
+
+/**
+ * Human-readable T+MM:SS stamp, RETAINED as a pure helper.
+ *
+ * It is NO LONGER the export's time column: the G3 round-trip contract requires
+ * a numeric `time` (see the module header), and a `T+` column would be rejected
+ * by the parser as a non-numeric channel. Its behavioural contract — hours-free
+ * TOTAL minutes (`3725 s -> "T+62:05"`) and a non-finite clamp to `T+00:00` — is
+ * still pinned by its own tests (tests/unit/telemetryCsv.test.ts,
+ * missionClockFormat.test.ts), so any other surface that renders it keeps a
+ * tested stamp.
  *
  * NEW-TCLK-1 (lead U3 2026-10-02) — this stamp is NOT a wrapper around
  * ./components/mcc/missionClockFormat, and it must not become one. The shared
- * module owns `T±HH:MM:SS`; this column is hours-free TOTAL MINUTES
- * (`3725 s -> "T+62:05"`), which its `Math.floor((s % 3600) / 60)` arithmetic can
- * never emit, and a non-finite time clamps to `T+00:00` here instead of rendering
- * the invalid placeholder. Both shapes are pinned by
- * tests/unit/telemetryCsv.test.ts:18-22 as an export ARTIFACT, so adopting the
- * shared width would silently rewrite every row past the first hour.
+ * module owns `T±HH:MM:SS`; this one is hours-free total minutes, which its
+ * `Math.floor((s % 3600) / 60)` arithmetic can never emit.
  * The decision and the full stamp census live in the missionClockFormat.ts
  * header (ANTI-DIVERGENCE CONVENTION); read it before writing a seventh clock.
  */
@@ -72,7 +152,13 @@ export function sanitizeCsvCell(value: string): string {
 }
 
 /** WEB-B22 fallback: mission time unavailable → ISO from the stored wall-clock
- * stamp (escaped when it cannot be parsed and may be attacker/legacy-sourced). */
+ * stamp (escaped when it cannot be parsed and may be attacker/legacy-sourced).
+ *
+ * RETAINED as a pure helper (and pinned by its own unit tests) but NO LONGER the
+ * export's time source: the round-trip contract requires a NUMBER in column 0,
+ * so an ISO string there would be rejected by `parseTelemetryCsv`. A row whose
+ * time is genuinely unrepresentable as seconds is SKIPPED by the row builders
+ * instead of emitting a non-numeric time cell. */
 export function formatIsoTimestamp(wallClock: string): string {
   const parsed = new Date(wallClock).getTime();
   return sanitizeCsvCell(Number.isNaN(parsed) ? wallClock : new Date(parsed).toISOString());
@@ -84,33 +170,118 @@ export function pickTelemetryCsvSource(ringSpanSec: number, historySpanSec: numb
   return historySpanSec > ringSpanSec ? 'history' : 'ring';
 }
 
-/** One CSV row from a 10 Hz ring frame (timestamps unified to T+MM:SS). */
-export function buildRingCsvRow(frame: { timeSec: number; values: ArrayLike<number> }): string {
-  const v = frame.values;
-  // A-05e: guard every numeric cell. The old `.toFixed()` chain emitted the
-  // literal string "NaN" for a non-finite or missing value, producing rows that
-  // were internally inconsistent (the sibling timestamp formatter clamps to
-  // T+00:00, so a NaN row read "T+00:00,...,NaN,...") and were unparseable by
-  // strict CSV readers. Emit an EMPTY cell instead.
-  const n = (value: number, digits: number): string =>
-    Number.isFinite(value) ? value.toFixed(digits) : '';
-  return `${formatTPlusTimestamp(frame.timeSec)},${n(frame.timeSec, 1)},${n(v[0], 1)},${n(v[1], 3)},${n(v[2], 3)},${n(v[3], 4)},${n(v[4], 4)},${n(v[5], 4)},${n(v[6], 3)},${n(v[7], 3)},${n(v[8], 1)},${n(v[9], 2)},${n(v[10], 1)},${n(v[11], 1)}\n`;
+/** Per-channel output precision. Lossy by design (documented in the header). */
+const CHANNEL_DECIMALS: Readonly<Record<(typeof TELEMETRY_CSV_CHANNELS)[number], number>> = {
+  'flt-alt': 1,
+  'flt-vel': 3,
+  'flt-health': 1,
+  'flt-kp': 1,
+  'gnc-roll': 4,
+  'gnc-pitch': 4,
+  'gnc-yaw': 4,
+  'gnc-rate-x': 4,
+  'gnc-rw2-current': 3,
+  'eps-bus-v': 2,
+  'eps-soc': 1,
+  'eps-load-i': 3,
+  'eps-batt-t': 1,
+};
+
+/** One numeric cell, or an EMPTY cell for absence / non-finite input.
+ *
+ * A-05e: the old `.toFixed()` chain emitted the literal string "NaN" for a
+ * non-finite or missing value, producing rows unparseable by strict CSV
+ * readers. An empty cell is what the parser records as ABSENCE (`undefined`),
+ * which the console renders NO DATA — never a fabricated 0. */
+function numericCell(value: number | undefined | null, digits: number): string {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '';
 }
 
-/** One CSV row from a 1 Hz history snapshot (timestamps unified to T+MM:SS). */
+/**
+ * Numeric mission-time cell, in SECONDS (the parser's required NUMBER).
+ *
+ * Rounded to millisecond resolution — both a 10 Hz ring (0.1 s steps) and a
+ * 1 Hz history survive it. Passed through `Number(...).toString()` so `5.000`
+ * reads `5` and `0.100` reads `0.1`: the parser accepts any finite decimal, so
+ * a fixed-width time string would only add bytes. Returns '' for a non-finite
+ * time; the row builders then SKIP the row rather than emit a non-numeric time.
+ */
+function timeCell(timeSec: number): string {
+  return Number.isFinite(timeSec) ? String(Number(timeSec.toFixed(3))) : '';
+}
+
+/** Assemble one canonical row: `time,<catalog ids…>` (no display column — the
+ * parser accepts only catalog-id columns after `time`). */
+function assembleCsvRow(
+  timeSec: number,
+  values: Readonly<Record<(typeof TELEMETRY_CSV_CHANNELS)[number], number | undefined | null>>,
+): string {
+  const t = timeCell(timeSec);
+  if (t === '') return ''; // unrepresentable time — skip the row (contract: numeric time)
+  const cells = TELEMETRY_CSV_CHANNELS.map((id) => numericCell(values[id], CHANNEL_DECIMALS[id]));
+  return `${t},${cells.join(',')}\n`;
+}
+
+/**
+ * One canonical CSV row from a 10 Hz ring frame.
+ *
+ * The ring's 12 slots (twinStore.ts push order) map to catalog channels; the
+ * slots with no catalog id (latitude, longitude, the Y/Z rates, RW-1 current,
+ * RW-2 temperature, tank pressure) are dropped, so the cells the ring cannot
+ * supply are EMPTY — honest absence, resolved as NO DATA on replay.
+ */
+export function buildRingCsvRow(frame: { timeSec: number; values: ArrayLike<number> }): string {
+  const v = frame.values;
+  return assembleCsvRow(frame.timeSec, {
+    'flt-alt': v[0],
+    'flt-vel': undefined, // ring does not carry velocity
+    'flt-health': undefined, // ring does not carry health
+    'flt-kp': undefined, // ring does not carry Kp
+    'gnc-roll': undefined, // ring does not carry roll angle
+    'gnc-pitch': undefined, // ring does not carry pitch angle
+    'gnc-yaw': undefined, // ring does not carry yaw angle
+    'gnc-rate-x': v[3],
+    'gnc-rw2-current': v[7],
+    'eps-bus-v': v[9],
+    'eps-soc': v[10],
+    'eps-load-i': undefined, // ring does not carry total load current
+    'eps-batt-t': undefined, // ring does not carry cell temperature
+  });
+}
+
+/**
+ * One canonical CSV row from a 1 Hz history snapshot.
+ *
+ * The history carries the FULL `SatelliteState`, so every published channel
+ * resolves (a field genuinely absent from a partial frame stays EMPTY). A
+ * missing wheel or cell is absence, not zero (the old `|| 0` conflated
+ * "reports 0.000 A" with "not in the snapshot"). Time is the snapshot's
+ * `timeSec`, falling back to `state.missionTimeSeconds` when the former is
+ * non-finite; if BOTH are non-finite the row is skipped (no numeric time).
+ */
 export function buildHistoryCsvRow(snapshot: TelemetrySnapshot): string {
   const s = snapshot?.state as Partial<TelemetrySnapshot['state']> | undefined;
-  const timestamp = Number.isFinite(snapshot?.timeSec)
-    ? formatTPlusTimestamp(snapshot.timeSec)
-    : formatIsoTimestamp(snapshot?.timestamp ?? '');
-  // A-05e: a missing wheel is genuinely absent, not zero — the old `|| 0`
-  // conflated "RW-1 reports 0.000 A" with "RW-1 is not in the snapshot".
-  const rw1 = s?.reactionWheels?.find((w) => w.id === 1)?.currentDrawAmps;
+  const timeSec = Number.isFinite(snapshot?.timeSec)
+    ? snapshot.timeSec
+    : (s?.missionTimeSeconds as number | undefined) ?? Number.NaN;
   const rw2 = s?.reactionWheels?.find((w) => w.id === 2)?.currentDrawAmps;
-  const rw2Temp = s?.reactionWheels?.find((w) => w.id === 2)?.temperatureC;
-  const n = (value: number | undefined, digits: number): string =>
-    value === undefined || !Number.isFinite(value) ? '' : value.toFixed(digits);
-  return `${timestamp},${n(s?.missionTimeSeconds, 1)},${n(s?.altitudeKm, 1)},${n(s?.latitudeDeg, 3)},${n(s?.longitudeDeg, 3)},${n(s?.attitude?.ratesDegS?.[0], 4)},${n(s?.attitude?.ratesDegS?.[1], 4)},${n(s?.attitude?.ratesDegS?.[2], 4)},${n(rw1, 3)},${n(rw2, 3)},${n(rw2Temp, 1)},${n(s?.battery?.busVoltageV, 2)},${n(s?.battery?.stateOfChargePct, 1)},${n(s?.propulsion?.tankPressureBar, 1)}\n`;
+  // Cell #1 by its DECLARED id (channelCatalog.ts uses the same identity rule).
+  const cell1 = s?.battery?.cells?.find((c) => c.id === 1)?.temperatureC;
+  return assembleCsvRow(timeSec, {
+    'flt-alt': s?.altitudeKm,
+    'flt-vel': s?.velocityKmS,
+    'flt-health': s?.globalHealth,
+    'flt-kp': s?.spaceWeather?.kpIndex,
+    'gnc-roll': s?.attitude?.rollDeg,
+    'gnc-pitch': s?.attitude?.pitchDeg,
+    'gnc-yaw': s?.attitude?.yawDeg,
+    'gnc-rate-x': s?.attitude?.ratesDegS?.[0],
+    'gnc-rw2-current': rw2,
+    'eps-bus-v': s?.battery?.busVoltageV,
+    'eps-soc': s?.battery?.stateOfChargePct,
+    'eps-load-i': s?.battery?.totalCurrentAmps,
+    'eps-batt-t': cell1,
+  });
 }
 
 /** Assemble the full CSV document from both buffers (pure — no DOM). */

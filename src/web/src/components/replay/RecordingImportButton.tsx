@@ -21,6 +21,21 @@ import { Upload, X, AlertTriangle } from 'lucide-react';
 import { parseTelemetryCsv, type RecordingParseError } from '../../data/telemetryRecording';
 import { loadRecording, clearRecording, getRecording } from '../../state/recordingStore';
 
+/**
+ * Refuse files larger than this BEFORE reading them into a string.
+ *
+ * WHY A CAP AT ALL. `await file.text()` materialises the ENTIRE file as a JS
+ * string and `parseTelemetryCsv` then splits it and allocates a number array
+ * per channel column. A 25 MB CSV is already ~5 million characters; parsed into
+ * per-sample arrays across 13 channels it is hundreds of MB of live objects —
+ * enough to OOM a 32-bit-ish tab or blank the console on a phone. Worse, the
+ * failure used to be an uncaught RangeError mid-parse, so the operator saw a
+ * dead page instead of a message. 25 MB comfortably covers a long recording
+ * (a 1 Hz history of a week is well under it) while staying far from the size
+ * that turns the parse into an OOM.
+ */
+export const MAX_RECORDING_BYTES = 25 * 1024 * 1024;
+
 export interface RecordingImportButtonProps {
   /** Called after a recording loads or clears, so the console can repaint. */
   onRecordingChange?: () => void;
@@ -36,6 +51,15 @@ export const RecordingImportButton: React.FC<RecordingImportButtonProps> = ({ on
 
   const handleFile = useCallback(async (file: File) => {
     setErrors([]);
+    // Size guard FIRST — before `file.text()` allocates the whole document.
+    if (file.size > MAX_RECORDING_BYTES) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      setErrors([{
+        line: 0,
+        message: `file is ${mb} MB, over the ${MAX_RECORDING_BYTES / (1024 * 1024)} MB limit — split it or downsample the recording`,
+      }]);
+      return;
+    }
     let text: string;
     try {
       text = await file.text();
@@ -44,7 +68,16 @@ export const RecordingImportButton: React.FC<RecordingImportButtonProps> = ({ on
       setErrors([{ line: 0, message: `could not read the file: ${err instanceof Error ? err.message : String(err)}` }]);
       return;
     }
-    const result = parseTelemetryCsv(text);
+    // The parse is wrapped: a malformed-but-huge file, or one that trips an
+    // allocation failure, must surface as a listed problem, not an uncaught
+    // throw that takes the whole console down.
+    let result: ReturnType<typeof parseTelemetryCsv>;
+    try {
+      result = parseTelemetryCsv(text);
+    } catch (err) {
+      setErrors([{ line: 0, message: `could not parse the file: ${err instanceof Error ? err.message : String(err)}` }]);
+      return;
+    }
     if (!result.ok) {
       // Nothing is loaded on a failed parse — the previous recording, if any,
       // stays active. A half-switched console is the state to avoid.

@@ -29,14 +29,18 @@ describe('telemetry CSV export helpers (WEB-B22, pure logic)', () => {
     expect(pickTelemetryCsvSource(0, 0)).toBe('ring');
   });
 
-  it('ring and history rows share the fixed 14-column layout and the SAME T+MM:SS timestamp', () => {
+  it('ring and history rows share the canonical numeric-time + catalog-channel layout', () => {
+    // G3 ROUND-TRIP CONTRACT CHANGE (deliberate): the exported row is now the
+    // document `parseTelemetryCsv` accepts — numeric mission seconds in column
+    // 0, then real channelCatalog ids. This assertion previously pinned
+    // `T+MM:SS` in column 0 and the pre-catalog names (AltKm/Lat/Lng/…), which
+    // is exactly the format the parser rejected. Those quantities that have no
+    // catalog id are dropped; the ring cells it cannot supply are EMPTY.
     const ringRow = buildRingCsvRow({
       timeSec: 32.4,
       values: [412.3, 10.001, 20.002, 0.1234, -0.2222, 0.3333, 0.123, 0.555, 31.2, 28.8, 77.7, 21.2],
     });
-    expect(ringRow).toBe(
-      'T+00:32,32.4,412.3,10.001,20.002,0.1234,-0.2222,0.3333,0.123,0.555,31.2,28.80,77.7,21.2\n',
-    );
+    expect(ringRow).toBe('32.4,412.3,,,,,,,0.1234,0.555,28.80,77.7,,\n');
 
     const snapshot = {
       timeSec: 75,
@@ -55,9 +59,7 @@ describe('telemetry CSV export helpers (WEB-B22, pure logic)', () => {
         propulsion: { tankPressureBar: 21.2 },
       },
     } as unknown as TelemetrySnapshot;
-    expect(buildHistoryCsvRow(snapshot)).toBe(
-      'T+01:15,75.0,412.3,10.001,20.002,0.1234,-0.2222,0.3333,0.123,0.555,31.2,28.80,77.7,21.2\n',
-    );
+    expect(buildHistoryCsvRow(snapshot)).toBe('75,412.3,,,,,,,0.1234,0.555,28.80,77.7,,\n');
   });
 
   it('neutralizes formula-like unparseable timestamps before CSV output', () => {
@@ -69,14 +71,21 @@ describe('telemetry CSV export helpers (WEB-B22, pure logic)', () => {
     expect(formatIsoTimestamp('\t=1+1')).toBe("'\t=1+1");
   });
 
-  it('falls back to an ISO timestamp only when a history entry lacks mission time', () => {
+  it('falls back to a numeric mission time (not ISO) and rounds it, so the row stays parseable', () => {
+    // G3 ROUND-TRIP CONTRACT CHANGE (deliberate): the time column MUST be a
+    // number. The old test pinned an ISO string (`2026-09-05T10:01:15.000Z`) in
+    // column 0 when `timeSec` was non-finite — a format `parseTelemetryCsv`
+    // rejects ("time … is not a number"). The row builder now falls back to
+    // `state.missionTimeSeconds`. With BOTH times non-finite the row is SKIPPED
+    // (empty string) rather than emit a non-numeric time; the ISO helper is
+    // retained separately (asserted below) but no longer reaches the export.
     expect(formatIsoTimestamp('2026-09-05T10:01:15Z')).toBe('2026-09-05T10:01:15.000Z');
-    expect(formatIsoTimestamp('not-a-date')).toBe('not-a-date'); // unparseable → returned as-is
+
     const snapshot = {
       timeSec: Number.NaN,
       timestamp: '2026-09-05T10:01:15Z',
       state: {
-        missionTimeSeconds: Number.NaN,
+        missionTimeSeconds: 95,
         altitudeKm: 412.3,
         latitudeDeg: 10.001,
         longitudeDeg: 20.002,
@@ -89,9 +98,11 @@ describe('telemetry CSV export helpers (WEB-B22, pure logic)', () => {
         propulsion: { tankPressureBar: 21.2 },
       },
     } as unknown as TelemetrySnapshot;
-    // A-05e: a non-finite mission time now emits an EMPTY cell, not the literal
-    // "NaN" the previous implementation produced (which was internally
-    // inconsistent with the clamping T+ timestamp and unparseable downstream).
-    expect(buildHistoryCsvRow(snapshot).startsWith('2026-09-05T10:01:15.000Z,,')).toBe(true);
+    // timeSec is NaN, so the fallback state.missionTimeSeconds (95) is the time.
+    expect(buildHistoryCsvRow(snapshot).startsWith('95,')).toBe(true);
+
+    // Both times non-finite → no representable time → the row is skipped.
+    const noTime = { ...snapshot, state: { ...snapshot.state, missionTimeSeconds: Number.NaN } } as unknown as TelemetrySnapshot;
+    expect(buildHistoryCsvRow(noTime)).toBe('');
   });
 });

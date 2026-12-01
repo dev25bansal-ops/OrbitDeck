@@ -19,6 +19,7 @@
  */
 import React, { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { TelemetrySnapshot } from '../../types/replay';
+import { subscribeRecording, getRecordingRevision } from '../../state/recordingStore';
 
 // ── contract ─────────────────────────────────────────────────────────────────
 
@@ -252,10 +253,20 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
           (s) => s.history,
           (h: TelemetrySnapshot[]) => `${h.length}|${h.length > 0 ? h[h.length - 1].state.timestamp : 0}`,
         );
+        // G3: recompute when a recording loads or clears, exactly as the docked
+        // console does (ConsoleLayout StripTile). Without this the memo below is
+        // keyed on [posId, history] — neither changes on load — so a floating
+        // strip bank kept its cached samples while the DOCKED tiles repainted,
+        // i.e. an imported recording showed on one console surface but not the
+        // other. useSyncExternalStore is the React-correct external-store
+        // subscription; the revision is the snapshot it compares.
+        const recRevision = React.useSyncExternalStore(subscribeRecording, getRecordingRevision);
         // memo per position and per history frame: strips advance at 1 Hz.
         const channels = React.useMemo(
           () => sampling.buildPanelChannels(posId, history),
-          [posId, history],
+          // recRevision is intentional: see the comment above.
+          // eslint-disable-next-line react-hooks/exhaustive-deps
+          [posId, history, recRevision],
         );
         return React.createElement(strips.StackedStripPanel, {
           subsystem: posId,

@@ -139,10 +139,13 @@ describe('buildTelemetryCsv — source selection and row offsets', () => {
     // `ring.getFrame(i)`; the real buffer returns null for `index >= count`, so
     // a walk that started at 1 or ended at `count - 1` would emit 3 or 5 rows
     // while every individual `buildRingCsvRow` assertion still passed.
+    //
+    // G3 ROUND-TRIP CONTRACT CHANGE (deliberate): column 0 is now the NUMERIC
+    // mission time the parser requires, not `T+MM:SS`.
     const csv = buildTelemetryCsv(ringOf([0, 1, 2, 3]), []);
     const rows = dataRows(csv);
     expect(rows).toHaveLength(4);
-    expect(rows.map((r) => r.split(',')[0])).toEqual(['T+00:00', 'T+00:01', 'T+00:02', 'T+00:03']);
+    expect(rows.map((r) => r.split(',')[0])).toEqual(['0', '1', '2', '3']);
   });
 
   it('skips a null frame WITHOUT shifting the rest of the rows', () => {
@@ -151,20 +154,24 @@ describe('buildTelemetryCsv — source selection and row offsets', () => {
     // branch. If that branch instead did something like `i--` or reused the last
     // row, the emitted document would silently contain a duplicated or missing
     // sample with no error.
+    //
+    // G3 ROUND-TRIP CONTRACT CHANGE (deliberate): numeric time in column 0.
     const csv = buildTelemetryCsv(ringOf([0, 1, 2], { nullAt: [1] }), []);
     const rows = dataRows(csv);
     expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.split(',')[0])).toEqual(['T+00:00', 'T+00:02']);
+    expect(rows.map((r) => r.split(',')[0])).toEqual(['0', '2']);
   });
 
   it('prefers the history only when it spans STRICTLY longer, and emits no ring rows then', () => {
     // Ring spans 60 s (t=0..60); history spans 120 s. `pickTelemetryCsvSource`
     // is already pinned for the decision itself — this pins that the decision
     // is actually WIRED to the loop, which a standalone helper test cannot see.
+    //
+    // G3 ROUND-TRIP CONTRACT CHANGE (deliberate): numeric time in column 0.
     const csv = buildTelemetryCsv(ringOf([0, 60]), [historySnapshot(0), historySnapshot(120)]);
     const rows = dataRows(csv);
     expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.split(',')[0])).toEqual(['T+00:00', 'T+02:00']);
+    expect(rows.map((r) => r.split(',')[0])).toEqual(['0', '120']);
   });
 
   it('falls back to the history when the ring is empty but history survives a restart', () => {
@@ -187,15 +194,25 @@ describe('buildTelemetryCsv — source selection and row offsets', () => {
     // The strongest integrity statement available: if a row ever lost or gained a
     // cell, this fails. It is the check that would catch an unescaped delimiter
     // shifting the rest of the row too (see the escaping test below).
+    //
+    // G3 ROUND-TRIP CONTRACT CHANGE (deliberate): the document is now
+    // `time` + 13 catalog channels = 14 columns (the pre-fix header was also 14
+    // columns, but a different 14 — the count assertion is re-derived from the
+    // header below, so it tracks whatever the published roster is).
     const csv = buildTelemetryCsv(ringOf([0, 1]), [historySnapshot(0), historySnapshot(90)]);
     const headerCols = TELEMETRY_CSV_HEADER.trim().split(',').length;
     expect(headerCols).toBe(14);
+    expect(TELEMETRY_CSV_HEADER.startsWith('time,')).toBe(true);
     for (const row of dataRows(csv)) {
       expect(row.split(','), row).toHaveLength(headerCols);
     }
   });
 
   it('safely handles partial or corrupted history snapshots with missing subsystems (no unhandled nulls)', () => {
+    // G3 ROUND-TRIP CONTRACT CHANGE (deliberate): the row is the canonical
+    // `time,<catalog ids…>` shape. Column 0 is numeric mission time; cells for
+    // subsystems the partial frame lacks are EMPTY (absence), and the channels
+    // the frame DOES carry (altitude) are present in their catalog position.
     const partialSnapshot = {
       timeSec: 10,
       timestamp: '2026-09-22T00:00:10Z',
@@ -212,21 +229,14 @@ describe('buildTelemetryCsv — source selection and row offsets', () => {
     const row = buildHistoryCsvRow(partialSnapshot);
     const cells = row.trim().split(',');
     expect(cells).toHaveLength(14);
-    expect(cells[0]).toBe('T+00:10');
-    expect(cells[1]).toBe('10.0');
-    expect(cells[2]).toBe('400.0');
-    expect(cells[3]).toBe('1.000');
-    expect(cells[4]).toBe('2.000');
-    // Missing fields should safely be empty strings
-    expect(cells[5]).toBe('');
-    expect(cells[6]).toBe('');
-    expect(cells[7]).toBe('');
-    expect(cells[8]).toBe('');
-    expect(cells[9]).toBe('');
-    expect(cells[10]).toBe('');
-    expect(cells[11]).toBe('');
-    expect(cells[12]).toBe('');
-    expect(cells[13]).toBe('');
+    // time, then flt-alt is the only column the partial frame supplies.
+    expect(cells[0]).toBe('10');
+    expect(cells[1]).toBe('400.0'); // flt-alt
+    // Every other catalog channel is honestly EMPTY (flt-vel, flt-health,
+    // flt-kp, gnc-*, eps-*), never a fabricated 0.
+    for (let i = 2; i < cells.length; i += 1) {
+      expect(cells[i], `column ${i}`).toBe('');
+    }
   });
 });
 

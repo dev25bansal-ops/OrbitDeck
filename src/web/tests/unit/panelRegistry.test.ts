@@ -51,6 +51,8 @@ import {
   CONSOLE_POSITIONS,
   getConsolePosition,
 } from '../../src/components/mcc/consolePositions';
+import { loadRecording, clearRecording } from '../../src/state/recordingStore';
+import { parseTelemetryCsv } from '../../src/data/telemetryRecording';
 
 // ── telemetry-strips seams (hoisted: used by the vi.mock factories below) ────
 
@@ -453,6 +455,46 @@ describe('telemetry-strips — live channel samples (D-39)', () => {
     expect(el.getAttribute('data-channels')).toBe(
       'eps-bus-v,eps-soc,eps-load-i,eps-batt-t,eps-batt-t2,eps-sa-cur-p,eps-sa-cur-s,eps-net-p',
     );
+  });
+
+  it('recomputes the floating strip bank when a recording loads (G3 revision dep)', async () => {
+    // THE DEFECT THIS PINS: the floating-window strips memoised only on
+    // [posId, history] — neither changes when a recording loads — so the memo
+    // never re-ran and the floating bank could never repaint for the new source
+    // (whereas the DOCKED ConsoleLayout StripTile already keys on the recording
+    // revision). The fix adds getRecordingRevision() to the deps, exactly as
+    // ConsoleLayout does. This test drives the RECOMPUTE, which is what the
+    // registry owns; it does not assert the recorded values themselves, because
+    // rendering a recording is `samplesForChannel`'s job (a separate module with
+    // its own tests) — here we only prove the memo is no longer frozen.
+    h.history = [makeFrame(1_000)];
+    setActiveConsolePosition('EPS');
+    await renderTelemetryStrips();
+
+    // Spy on the derivation the memo runs. A frozen memo calls it 0 more times.
+    const sampling = await import('../../src/components/mcc/panelSampling');
+    const spy = vi.spyOn(sampling, 'buildPanelChannels');
+    spy.mockClear();
+
+    const parsed = parseTelemetryCsv('time,eps-bus-v,eps-soc\n0,28.1,80\n1,28.0,79\n');
+    if (!parsed.ok) throw new Error('fixture failed');
+    await act(async () => {
+      loadRecording(parsed.recording);
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    // The memo re-ran for the load, and again for the clear below.
+    expect(spy).toHaveBeenCalled();
+
+    await act(async () => {
+      clearRecording();
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+    spy.mockRestore();
   });
 });
 

@@ -45,6 +45,8 @@ import {
   getPanelComponent,
   setActiveConsolePosition,
 } from './panelRegistry';
+import { parseTelemetryCsv } from '../../data/telemetryRecording';
+import { clearRecording, loadRecording } from '../../state/recordingStore';
 
 /** Full twin frame — every subsystem the catalog extractors read, seeded with
  *  physicsEngine nominal values (only the fields the samplers read are
@@ -262,6 +264,9 @@ afterEach(() => {
   h.passes = undefined;
   h.stripProps = undefined;
   setActiveConsolePosition('FLIGHT');
+  // G3: a recording is a global source; a case that loads one must never leak
+  // into the next (the shipped suites reset it in their own afterEach).
+  clearRecording();
 });
 
 // ── 1. healthy snapshot → every sampler returns live (non-NO-DATA) data ─────
@@ -538,6 +543,75 @@ describe('panelSampling — frozen or absent sources yield documented no-data', 
     // versa) without one of the two going red.
     const track = sampleWallTrackSamples(overflightState());
     expect(sampleWallPasses(track, undefined)).toEqual(sampleWallPasses(track, 550));
+  });
+});
+
+// ── 5. G3: an imported recording is a SAMPLING SOURCE, not just a recompute key ─
+//
+// THE GAP THIS PINS. The docked console (ConsoleLayout.StripTile) resolves each
+// strip by branching to the recording store FIRST: when a recording is loaded,
+// a channel's samples come from THE RECORDING'S OWN TIME AXIS, not from the
+// twin's `history`, because `history` is the twin's 1 Hz frame log and a
+// stopped console has no frames at all. The floating-panel path
+// (`panelSampling.samplesForChannel` → the 'telemetry-strips' registry factory)
+// had NO such branch: it read only twin frames, so importing a recording
+// recomputed the floating bank (the registry's revision dep) into the SAME
+// deterministic [] the twin produced. The floating strips could therefore never
+// RENDER an imported recording, while the docked tiles could — the exact
+// "one surface redraws, the other does not" split G3 set out to close.
+describe('panelSampling — an imported recording renders through the floating path (G3)', () => {
+  /** A minimal, valid recording document — the SAME shape Export CSV produces. */
+  const RECORDED_CSV = 'time,flt-alt,eps-bus-v\n0,400,28\n1,405,27.5\n2,410,27\n';
+
+  const loadFixture = (): void => {
+    const parsed = parseTelemetryCsv(RECORDED_CSV);
+    if (!parsed.ok) throw new Error(`fixture rejected: ${JSON.stringify(parsed.errors)}`);
+    loadRecording(parsed.recording);
+  };
+
+  it('samplesForChannel: a recorded channel draws on the recording time axis, with NO twin frames', () => {
+    loadFixture();
+    // Empty twin history — the whole point: a stopped console has no frames, so
+    // a sampler that reads only `history` returns [] and the strip stays dark.
+    const alt = samplesForChannel(getChannel('flt-alt')!, []);
+    expect(alt).toEqual([
+      { tMs: 0, value: 400 },
+      { tMs: 1000, value: 405 },
+      { tMs: 2000, value: 410 },
+    ]);
+    const bus = samplesForChannel(getChannel('eps-bus-v')!, []);
+    expect(bus.map((s) => s.value)).toEqual([28, 27.5, 27]);
+    expect(bus.map((s) => s.tMs)).toEqual([0, 1000, 2000]);
+  });
+
+  it('samplesForChannel: the recording WINS over live twin history (same resolution order as the docked tile)', () => {
+    loadFixture();
+    const def = getChannel('flt-alt')!;
+    const fromTwinFrames = samplesForChannel(def, makeHistory(3));
+    // Same recorded series whether history is absent or present: the twin's
+    // ~550 km altitude frames must NOT leak through once a recording is loaded.
+    expect(fromTwinFrames).toEqual(samplesForChannel(def, []));
+    expect(fromTwinFrames.every((s) => s.value !== 550)).toBe(true);
+  });
+
+  it('samplesForChannel: a channel the recording omits stays NO DATA, never fabricated', () => {
+    loadFixture();
+    // eps-batt-t is in the catalog with an extractor, but the fixture omits it:
+    // the honest answer is [] (StripChart '----'), not a twin-derived line.
+    expect(samplesForChannel(getChannel('eps-batt-t')!, makeHistory(3))).toEqual([]);
+  });
+
+  it('renders the registry strips factory: the floating bank carries recorded samples after an import', async () => {
+    loadFixture();
+    // FLIGHT bank roster; the recorded flt-alt column must surface as samples.
+    h.snap = { state: makeHealthyState(), history: [] };
+    const { default: LiveStrips } = await PANEL_REGISTRY['telemetry-strips']!.load();
+    render(React.createElement(LiveStrips));
+    const channels = (h.stripProps?.channels ?? []) as StripProps['channels'];
+    const alt = (channels as { id: string; samples: unknown[] }[]).find((c) => c.id === 'flt-alt');
+    expect(alt).toBeDefined();
+    expect(alt!.samples).toHaveLength(3);
+    expect(alt!.samples).toEqual([{ tMs: 0, value: 400 }, { tMs: 1000, value: 405 }, { tMs: 2000, value: 410 }]);
   });
 });
 

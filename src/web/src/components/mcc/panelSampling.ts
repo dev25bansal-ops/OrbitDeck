@@ -13,11 +13,17 @@
  * dynamic-imports for the COMPONENTS and imports this module for the DATA.
  *
  * Contract:
- * - PURE: no React, no store subscription, no DOM, no timers, no component
- *   imports (the StripChannel type import is type-only, erased at build).
+ * - DETERMINISTIC: no React, no store subscription, no DOM, no timers, no
+ *   component imports (the StripChannel type import is type-only, erased at
+ *   build). The one module-level read is the imported-recording store
+ *   (G3): `samplesForChannel` consults it exactly as the docked console's tile
+ *   does, so a loaded recording is a SAMPLING SOURCE on both surfaces rather
+ *   than only a recompute key. That store is a plain singleton, not a
+ *   subscription — the caller still owns the revision dep that triggers the
+ *   recompute (panelRegistry).
  * - TOTAL: a frozen or absent source (empty history, no extractor, non-finite
- *   state) returns the documented no-data state — [] — and never throws,
- *   never hangs, and never fabricates a trace.
+ *   state, a recording that omits the channel) returns the documented no-data
+ *   state — [] — and never throws, never hangs, and never fabricates a trace.
  *
  * CORRECTNESS (F1): `sampleWallPasses` originally carried a
  * `altitudeKm || 550` fallback — see its docstring for why `||` was wrong and
@@ -31,6 +37,7 @@ import { computePasses } from '../../utils/passLut';
 import { deriveTrackSamples } from '../../utils/mccTrack';
 import { GROUND_STATIONS } from '../../data/groundStations';
 import { getChannel, getPanelExtractor } from '../../data/channelResolver';
+import { getRecording } from '../../state/recordingStore';
 import { CONSOLE_POSITIONS, getConsolePosition } from './consolePositions';
 import type { StripChannel } from './StackedStripPanel';
 
@@ -77,11 +84,36 @@ export function sampleWallPasses(
  * (deliberately untelemetered ids) → [] and frames whose value is null /
  * non-finite are skipped — the D-39 honesty contract: [] renders the
  * StripChart '----' face, never a fabricated trace.
+ *
+ * G3: when an imported recording is loaded, the samples come from THE
+ * RECORDING'S OWN TIME AXIS, not from the twin's `history` — exactly as the
+ * docked ConsoleLayout.StripTile resolves them. A recording is a complete
+ * series of its own; a stopped console has no twin frames at all, so a sampler
+ * that read only `history` returned [] for a channel the recording carried,
+ * and the floating strips could never render imported data. The recording WINS
+ * over live history (loading one is the operator's explicit choice), while a
+ * channel the recording omits stays [] — honest NO DATA, never a twin-derived
+ * line that would look like the recording contained it.
  */
 export function samplesForChannel(
   def: ChannelDef,
   history: TelemetrySnapshot[],
 ): StripSample[] {
+  const recording = getRecording();
+  if (recording) {
+    const series = recording.samples.get(def.id);
+    if (!series) return [];
+    const out: StripSample[] = [];
+    for (let i = 0; i < recording.timesSec.length; i += 1) {
+      const v = series[i];
+      // Absent samples are skipped, never plotted as 0 — the strip must not
+      // draw a confident line through a gap that is not in the data.
+      if (v !== undefined && Number.isFinite(v)) {
+        out.push({ tMs: recording.timesSec[i]! * 1000, value: v });
+      }
+    }
+    return out;
+  }
   const extract = getPanelExtractor(def.id);
   if (!extract) return [];
   const out: StripSample[] = [];
