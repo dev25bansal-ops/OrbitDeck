@@ -25,7 +25,7 @@ number in the area's own catalog.
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
 | F1 | `aarIndex.ts:64-65`, `Dockerfile:36-70`, `ci.yml:33` | **C** | **P0** | **FIXED** `75ae7823` |
-| F2 | `deploy/nginx.conf:75,105,123,250` vs `server.ts:239-256` | **H** | P1 | OPEN — two CSPs; the enforced nginx policy lacks `media-src` for the landing video and blocks inline `style=`. `cspMediaSrc.test.ts` only pins the server constant. |
+| F2 | `deploy/nginx.conf:75,105,123,250` vs `server.ts:239-256` | **H** | P1 | **FIXED** `308dbefb` — all eight policy copies carry the server host allowlist + unsafe-inline styles; nginxCspParity.test.ts pins directive agreement (red 3/4 -> green 4/4). |
 | F3 | `server.ts:2864-2889`; `persistence.ts:291-313` | **H** | P1 | **FIXED** `4928c0a7` — index-served reads under a conservative proof (withdrawn on append), `stored_at DESC, rowid DESC` tie order, per-op `aarReadRateLimiter` 120/min. Red: file-deleted perf test passed no records. |
 | F4 | `ci.yml` server job vs `vitest.config.ts` coverage floors | **M** | P2 | **FIXED** `4928c0a7` — CI server job runs the suite under `--coverage`. |
 | F5 | `server.ts:2349` vs `auth.ts:258-261` | **L** | P3 | **FIXED** `9335feb7` — token mint re-derives the signing key inline instead of `signMissionToken()`; sign/verify drift risk. |
@@ -91,7 +91,7 @@ Clean areas: `modalFocusTrap.ts`, `Modal.tsx`, `markdown.tsx`, `PilotReport.tsx`
 
 | ID | Sev | Pri | Status |
 |---|---|---|---|
-| I1 docs fiction — customer-facing adoption docs cite TS hash `369edbd5274d6fe2`, which exists nowhere; goldens hold `d9fc6b24cd4adac0` | **H** | P1 | OPEN — fix docs to the measured hash and CI-grep every documented hash. |
+| I1 docs fiction — customer-facing adoption docs cite TS hash `369edbd5274d6fe2`, which exists nowhere; goldens hold `d9fc6b24cd4adac0` | **H** | P1 | **FIXED** `27407bf0` — docs and agent defs cite the goldens' hash; parityHashTruth.test.ts fences every 16-hex token against the goldens. |
 | I2 triple state clone per physics tick | **M** | P2 | OPEN — per-tick allocation in the hot loop. |
 | I4 checkpoint boundary continuity | **M** | P2 | OPEN |
 | I5 checkpoint versioning | **M** | P2 | OPEN |
