@@ -92,13 +92,29 @@ describe('W59: physics.worker — snapshot protocol', () => {
     expect(second).toBe(first);
   });
 
-  it('the snapshot checkpoint is detached from the state it was posted with', () => {
+  it('the snapshot checkpoint shares the snapshot state (3D-I2) and the wire still detaches it', () => {
     worker.send({ type: 'request' });
     const snap = lastSnapshot();
-    // exportCheckpoint() deep-clones, so a mutation of the reported state must
-    // not reach into the checkpoint the transport is about to seed from.
-    expect(snap.checkpoint.state).not.toBe(snap.state);
+    // 3D-I2 CONTRACT CHANGE: the worker-side message is pre-postMessage, so
+    // this harness sees the raw references. Pre-fix, exportCheckpoint()
+    // deep-cloned the state first, and postMessage then cloned BOTH copies —
+    // three state copies per tick. Post-fix the checkpoint carries the SAME
+    // live reference the snapshot does, so postMessage's single structured
+    // clone serialises the graph once and the wire's reference preservation
+    // delivers one safe copy shared by both fields.
+    expect(snap.checkpoint.state).toBe(snap.state);
     expect(snap.checkpoint.state.missionTimeSeconds).toBe(snap.state.missionTimeSeconds);
+    // The protection the old identity assertion existed for — "a mutation of
+    // the reported state must not reach the checkpoint the transport seeds
+    // from" — binds at the WIRE boundary: the delivered copy is detached from
+    // the worker's live state, and `state`/`checkpoint.state` inside it are
+    // ONE object (reference preservation — the single clone). So a consumer
+    // mutation shows in both WIRE fields but can never reach the engine.
+    const wire = structuredClone(snap);
+    expect(wire.checkpoint.state).not.toBe(snap.state);
+    expect(wire.checkpoint.state).toBe(wire.state); // one wire copy, shared
+    wire.state.missionTimeSeconds = -999;
+    expect(snap.state.missionTimeSeconds).toBe(0); // the worker's state is untouched
   });
 });
 

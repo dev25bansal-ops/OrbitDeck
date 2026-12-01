@@ -89,6 +89,13 @@ export interface TwinSnapshot {
  * Engine-private checkpoint fields are preserved when the caller supplies an
  * engine-exported checkpoint; otherwise the visible telemetry frame is the
  * complete payload available at this boundary.
+ *
+ * 3D-I2: since WorkerClient adopts the postMessage-cloned snapshot by
+ * reference (no per-tick re-clone), snapshot.state is the object the seed's
+ * callers would otherwise mutate in place (e.g. twinTransport.test.ts sets
+ * checkpoint.activeFaults = [] to force a seed state). This clone is the
+ * boundary that keeps that mutation out of the recorded frame — it runs per
+ * FAILOVER SEED, not per tick, which is where the old cost belonged.
  */
 export function TwinCheckpointSeed(
   snapshot: TwinSnapshot,
@@ -311,9 +318,19 @@ export class WorkerClient implements TwinTransport {
       const msg = ev.data as PhysicsWorkerResponse | null | undefined;
       if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
       if (msg.type === 'snapshot') {
+        // 3D-I2: postMessage ALREADY structured-cloned this message — the
+        // arrays in msg.state/msg.alarms are this thread's own copy and were
+        // never shared with the worker (that is structured clone's whole
+        // contract), so re-cloning them here made the snapshot's state graph
+        // get deep-copied twice per tick on the receiving side for nothing.
+        // The one mutation hazard is internal: getLastSnapshot() feeds a seed
+        // whose `state` downstream callers mutate (twinTransport.test.ts
+        // empties checkpoint.activeFaults; the room path writes fsScopeIndex)
+        // — TwinCheckpointSeed() re-clones right before that handoff, at the
+        // exact boundary the aliasing left, instead of on every tick.
         this.lastSnapshot = {
-          state: structuredClone(msg.state),
-          alarms: structuredClone(msg.alarms),
+          state: msg.state,
+          alarms: msg.alarms as AlarmItem[],
           missionStartMs: msg.missionStartMs,
           wallMs: msg.wallMs,
           checkpoint: msg.checkpoint,

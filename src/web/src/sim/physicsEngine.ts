@@ -1793,8 +1793,34 @@ export class SatelliteDigitalTwin {
 
   /** Opaque full-state checkpoint (deep-cloned; safe to hold long-term). */
   public exportCheckpoint(): TwinCheckpoint {
+    return this.exportCheckpointShell(structuredClone(this.state));
+  }
+
+  /** @internal — worker snapshot path only (3D-I2).
+   *
+   *  Identical payload to exportCheckpoint() EXCEPT `state` is the engine's
+   *  live reference rather than a clone. The caller exists to hand the object
+   *  straight to postMessage, which structured-clones the whole message once;
+   *  because the snapshot carries this same reference in `msg.state`,
+   *  structured clone's internal-reference preservation makes the wire
+   *  serialise the state graph ONCE while `msg.state` and
+   *  `msg.checkpoint.state` still arrive as one shared (safe) copy on the
+   *  main thread. The standalone deep clone exportCheckpoint() performs was
+   *  pure overhead there: it turned one wire copy into two.
+   *
+   *  Do NOT expose this to callers who hold the checkpoint past the next
+   *  tick — it aliases the live state, which is why it is @internal and
+   *  named for its one consumer. */
+  public exportCheckpointForPostMessage(): TwinCheckpoint {
+    return this.exportCheckpointShell(this.state);
+  }
+
+  /** The checkpoint payload both export variants share (3D-I2). `activeFaults`
+   *  is shallow-copied per entry — as exportCheckpoint always did — so the
+   *  variants cannot drift apart. */
+  private exportCheckpointShell(state: SatelliteState): TwinCheckpoint {
     return {
-      state: structuredClone(this.state),
+      state,
       activeFaults: [...this.activeFaults.values()].map((f) => ({ ...f })),
       alarmSequenceId: this.alarmSequenceId,
       staleHealthPenalty: this.staleHealthPenalty,

@@ -90,23 +90,25 @@ function tick(): void {
   const dt = Math.min(1, Math.max(0, (now - lastTickWallMs) / 1000));
   lastTickWallMs = now;
   const state = t.update(dt);
-  // AUDIT FIX: `state` is the engine's live reference and getAlarmsRef() the
-  // live alarm array, so postMessage structured-clones each of them once.
-  // Handing postMessage the pre-cloned getAlarms() copy deep-cloned the
-  // alarm list TWICE per tick (10 Hz) for nothing.
-  // The snapshot is still NOT a single-clone payload: `checkpoint` comes from
-  // exportCheckpoint(), which deep-clones `this.state` again plus the
-  // activeFaults map, and postMessage then clones the whole message. So `state`
-  // is deep-cloned TWICE per tick and the alarms once. That export-side clone is
-  // a correctness boundary, not a tuning knob: the checkpoint must never alias
-  // the live state, so it stays.
+  // 3D-I2: ONE state copy per tick. This message used to carry THREE deep
+  // copies of the same state graph: `checkpoint: t.exportCheckpoint()`
+  // structured-cloned this.state (physicsEngine.ts exportCheckpoint), and
+  // postMessage then cloned BOTH `state` (the live ref) and the already-
+  // distinct `checkpoint.state`. Handing the checkpoint the SAME reference
+  // the snapshot carries means postMessage's single structured clone clones
+  // the graph once and preserves the shared reference — the main thread
+  // receives one safe copy shared by `snap.state` and `snap.checkpoint.state`
+  // (structured clone semantics; the worker's live state is unreachable from
+  // there by construction). The standalone deep clone stays on the explicit
+  // exportCheckpoint RPC, whose result is held past the tick and must not
+  // alias. Alarms: getAlarmsRef() is the live array for the same reason.
   const msg: PhysicsWorkerResponse = {
     type: 'snapshot',
     state,
     alarms: t.getAlarmsRef() as AlarmItem[],
     missionStartMs: t.getMissionStartMs(),
     wallMs: now,
-    checkpoint: t.exportCheckpoint(),
+    checkpoint: t.exportCheckpointForPostMessage(),
   };
   ctx.postMessage(msg);
 }
@@ -114,15 +116,15 @@ function tick(): void {
 /** Push the current state WITHOUT advancing physics (live-restore path). */
 function pushCurrentSnapshot(): void {
   const t = ensureTwin();
-  // Same reference discipline as tick(): postMessage owns the state and alarm
-  // clones, and exportCheckpoint adds the checkpoint's own (see tick()).
+  // Same reference discipline as tick(): one wire clone; the checkpoint shares
+  // the snapshot's state reference (3D-I2).
   ctx.postMessage({
     type: 'snapshot',
     state: t.getStateRef(),
     alarms: t.getAlarmsRef() as AlarmItem[],
     missionStartMs: t.getMissionStartMs(),
     wallMs: Date.now(),
-    checkpoint: t.exportCheckpoint(),
+    checkpoint: t.exportCheckpointForPostMessage(),
   } satisfies PhysicsWorkerResponse);
 }
 
