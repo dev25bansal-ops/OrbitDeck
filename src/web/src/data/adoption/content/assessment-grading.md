@@ -22,15 +22,17 @@ The client type is `AARRecord` in `src/web/src/types/satellite.ts`. It carries t
 
 3. **Grade the AAR timeline, not just the score.** The score answers "did they recover"; the timeline answers "did they understand". A student who recovered by luck and a student who recovered by diagnosis can share a score and should not share a grade.
 
-4. **Use the certificate as evidence, not as a credential.** The qualification certificate is computed over the canonical after-action form and its hash fails closed, so a tampered certificate does not verify. It attests that a run was completed and scored; it is not an accredited qualification and should not be presented to students as one.
+4. **Use the signed export as evidence, not as a credential.** The qualification certificate is computed over the canonical after-action form and its hash fails closed, so a tampered certificate does not verify. A stored run can be exported as an RS256-signed bundle (`POST /api/aar/:id/export-signed`, downloaded as `<cert>.signed.json`) that a reviewer holding no account checks at the public `GET /api/aar/verify-signed`; the response is explicit that the signature proves integrity and issuance, not that the underlying claims are true (`src/server/src/server.ts:2882-2968`). The export refuses — rather than signing something unverifiable — on a deployment without an RSA key pair (`501 NO_RS256_KEYS`) and on a run the server never stored. It attests that a run was completed and scored; it is not an accredited qualification and should not be presented to students as one.
 
-5. **Export what you need to keep.** If you are not running a durable deployment, export each AAR at the end of the session; do not assume the server will still have it next week.
+5. **Know where the record lives before you promise a gradebook.** On a deployment with a reachable gateway, a completed run now writes its AAR to the server store and the debrief panel shows the stored id (`src/web/src/state/twinStore.ts:1220`, `src/web/src/components/aar/AfterActionReviewModal.tsx:232`). On a deployment with no gateway the panel says "Not stored (offline)" (`:240`) and the record is not durable, so export each AAR at the end of the session rather than assuming next week's server will still have it. The store is globally capped at 10,000 records / 32 MiB, oldest dropped first (`src/server/src/persistence.ts:161`, `:167`).
 
 ## Honest limits
 
 **A trial seat's history is not durable, and this is the single biggest trap for a graded module.** The anonymous token is minted per request, the client holds it in memory only, and it expires after 90 minutes. Reload the page and the student is a different operator with an empty history. A twelve-week gradebook is impossible on trial seats.
 
 **The certificate is not an accreditation.** It verifies that a specific run produced a specific result. It does not certify competence, it is not recognised by any regulator, and a university issuing it as a formal qualification would be misrepresenting what it is.
+
+**A stored AAR is only reachable by the identity that stored it.** Server reads are owner-scoped: `GET /api/aar` returns only records where `record.ownerOperatorId === claims.operatorId` (`src/server/src/server.ts:2862`), and `GET /api/aar/:id` answers 404 rather than disclosing another owner's record (`:2989-2991`). The durable store accumulates a record for a stable identity; it does not by itself give an instructor or an organisation a pooled view across students.
 
 **The score is a rubric match, not a measure of skill.** It reflects whether the declared steps were executed inside their time limits. A thoughtful operator who deviates for a good reason can score lower than a fast one who follows the checklist. Grade with that in mind.
 

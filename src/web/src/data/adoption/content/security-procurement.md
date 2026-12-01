@@ -14,7 +14,7 @@ A security team reviewing OrbitDeck for deployment will not be satisfied with "i
 
 **TLS.** nginx listens on both 80 and 443 with TLS 1.2 and 1.3, HSTS with a one-year max-age, and `X-Frame-Options: DENY`. The image ships a self-signed certificate so the TLS listener always starts; a production deployment mounts a real chain over `/etc/nginx/certs/`. The comment in `deploy/nginx.conf` is explicit that port 80 is kept for the demo and should not be exposed to a public network in a shared deployment.
 
-**Headers.** `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` that denies geolocation and camera while allowing microphone for self. There is deliberately **no** Content-Security-Policy: the app loads an ONNX runtime from a blob worker and evaluates WASM, so a correct policy needs `script-src 'wasm-unsafe-eval'` and `worker-src blob:`, and the file states that locking one in without a browser check risks breaking the console.
+**Headers.** `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` that denies geolocation and camera while allowing microphone for self. A `Content-Security-Policy` is **declared** in `deploy/nginx.conf` (line 75, and repeated in each `location`) — a minimal policy: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' ws: wss:; img-src 'self' data: blob:; style-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`. The `script-src 'wasm-unsafe-eval'` and `worker-src blob:` allowances exist because the app loads an ONNX runtime from a blob worker and evaluates WASM. The file's own `TODO(CSP-VERIFY)` comment marks the policy **config-only and unverified in a real browser** — the Docker daemon was down when it was written, so a `docker build` + `curl -I` + browser console pass is still required before the policy can be called a proven control. Treat it as a written policy, not a tested one.
 
 **Authentication.** The API requires a JWT. The server supports HS256 via `JWT_SECRET` or RS256 via `JWT_PRIVATE_KEY` and `JWT_PUBLIC_KEY`, and — this is the important one — it **fail-closes at boot in production** if neither is provided. There is no path where the server comes up in production with authentication silently disabled.
 
@@ -34,11 +34,11 @@ A security team reviewing OrbitDeck for deployment will not be satisfied with "i
 
 4. **Decide RS256 if you are federating.** For a single deployment HS256 is simpler; for anything that needs key discovery, RS256 with the well-known JWKS endpoint is the shipped path.
 
-5. **Ask about the CSP yourself.** The absence of a CSP header is a deliberate, documented choice, not an oversight — but it is also the first thing a scanner will flag, and your team should know the reason before the report lands.
+5. **Ask about the CSP yourself.** A CSP header ships in the nginx configuration, but its `TODO(CSP-VERIFY)` comment says it has not been exercised in a real browser yet. A scanner will see the header; your team should know it is config-only until someone runs the build-and-curl check before the report lands.
 
 ## Honest limits
 
-**There is no Content-Security-Policy.** This is documented and intentional given the WASM and blob-worker requirements, and it still means the deployment has no CSP protection. A team that requires one has to write and test it against the app.
+**The Content-Security-Policy is declared but unverified.** `deploy/nginx.conf:75` (and each `location` block) sets a CSP header built for the WASM and blob-worker requirements, but its `TODO(CSP-VERIFY)` comment records that the policy is config-only: the Docker daemon was down when it was edited, so no `docker build`/`curl -I`/browser-console pass has confirmed it yet. A team that needs a proven CSP must run that verification against their own build.
 
 **There is no third-party security audit and no certification.** The repository shows its security work — fail-closed authentication, header hygiene, allow-listed metrics, body caps — but none of it has been independently reviewed.
 
@@ -52,4 +52,4 @@ A security team reviewing OrbitDeck for deployment will not be satisfied with "i
 
 ## Worked example: the first four questions a reviewer will ask
 
-*What ports are open?* Only nginx — 80 and 443 — with the API reachable solely through it. *How is identity established?* JWT, HS256 or RS256, fail-closed if unconfigured. *Where are secrets?* Environment variables supplied at runtime; the committed keypair is excluded from the image. *What is the CSP?* There isn't one, and here is the reason, in `deploy/nginx.conf`. Answering those four from the files, rather than from memory, is most of a successful first review.
+*What ports are open?* Only nginx — 80 and 443 — with the API reachable solely through it. *How is identity established?* JWT, HS256 or RS256, fail-closed if unconfigured. *Where are secrets?* Environment variables supplied at runtime; the committed keypair is excluded from the image. *What is the CSP?* A minimal policy is declared in `deploy/nginx.conf:75`, still marked config-only and unverified in a browser per its `TODO(CSP-VERIFY)` comment, and here is the reason it is scoped the way it is. Answering those four from the files, rather than from memory, is most of a successful first review.

@@ -2,7 +2,7 @@
 
 ## Why this matters to you
 
-You do not need to author anything for your first semester. Ten drill scenarios and one ten-scenario campaign ship with the platform, and they cover the four subsystems a first operations course cares about. What follows is six exercises built only from what is in the box, each with an objective, the exact scenario to load, and what a correct after-action review should show.
+You do not need to author anything for your first semester. Ten drill scenarios and one ten-scenario campaign ship with the platform, and they cover the three subsystems a first operations course cares about — ADCS, EPS and propulsion. What follows is six exercises built only from what is in the box, each with an objective, the exact scenario to load, and what a correct after-action review should show.
 
 ## What you need
 

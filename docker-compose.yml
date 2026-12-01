@@ -18,8 +18,10 @@
 #    answers 200 OPERATIONAL as soon as the listener is up (it does NOT 503
 #    while the cache is cold); the server healthcheck's start_period only
 #    covers a cold node boot.
-# 3. No volumes are mounted — nothing persists. redis (profile `full`) is
-#    ephemeral (restart wipes sessions).
+# 3. The only persistent volume is `orbitdeck-data` (mounted at /repo/data),
+#    holding AARs, scenario packs, federated state, credentials and commercial
+#    accounts. redis (profile `full`) is ephemeral (restart wipes sessions),
+#    and in-memory journals/rooms are cleared by a server restart.
 # 4. The API is reachable ONLY through the nginx proxy (:8080/api/*). The
 #    server is not published on the host by default (A14/M1); GET /metrics is
 #    proxied by nginx only to loopback/private subnets (see deploy/nginx.conf).
@@ -78,6 +80,15 @@ services:
       # Empty -> in-memory sessions. With --profile full set e.g.
       # REDIS_URL=redis://redis:6379 so sessions survive server restarts.
       REDIS_URL: ${REDIS_URL:-}
+    # Persistence: the server writes AARs, scenario packs and account data to
+    # <repo-root>/data inside the image (/repo/data; getDataDir() falls back to
+    # resolveRepoRoot()/data when ORBITDECK_DATA_DIR is unset). Mounting a named
+    # volume there is what makes a stored after-action record survive a
+    # container recreate — without it the docs' "records persist" claim is false
+    # for this stack. The image runs as `node` (UID 1000), so the named volume
+    # is created owned by that user.
+    volumes:
+      - orbitdeck-data:/repo/data
     restart: unless-stopped
 
   web:
@@ -109,3 +120,6 @@ services:
     profiles: ["full"]
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
+
+volumes:
+  orbitdeck-data:

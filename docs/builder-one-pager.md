@@ -44,7 +44,7 @@ capability gap, not a category gap.
 | 7 fault models (4 original + comms, power-rail, sensor-rail) | `src/shared/faultNames.ts` `SUPPORTED_FAULT_TYPES` | shipped |
 | 10 drill scenarios + a 10-scenario PSLV-C59 LEOP campaign | `src/web/src/scenarios/library/`, `src/campaigns/pslv-c59.yaml` | shipped |
 | Runtime spacecraft profile — your channels, limits, faults, no fork | `src/web/public/profiles/`, `docs/g1-spacecraft-profile-spec.md` | shipped |
-| Scored after-action review + verifiable certificate chain | `src/web/src/components/aar/`, `GET /api/aar/:id/verify` | shipped |
+| Scored after-action review, durable server store, and a certificate a reviewer can verify without an account | `src/web/src/components/aar/`, `POST /api/aar`, `GET /api/aar/verify-signed` | shipped |
 | Named-seat accounts, entitlements, billing webhook | `src/server/src/routes/commercial.ts` | shipped |
 | On-prem two-service deployment, no data leaves your network | `docker-compose.yml` | shipped |
 
@@ -55,8 +55,15 @@ capability gap, not a category gap.
 - **Not a flatsat substitute.** It rehearses *decisions*, not hardware.
 - **No telemetry ingest yet** (gap G3): CCSDS support is a synthetic frame
   generator + inspector, not a parser of your downlink.
-- **In-memory journals** (gap G5): a restart clears them. The certificate chain
-  proves integrity, not durability.
+- **In-memory journals, and an evictable AAR store** (gap G5). Session journals
+  and live room state are a restart away from gone. The after-action record is
+  different: a completed run against a reachable gateway writes to the server
+  store and the debrief panel shows the stored id or "Not stored (offline)"
+  (`src/web/src/state/twinStore.ts:1220`). That store is globally capped at
+  10,000 records / 32 MiB, oldest dropped first (`src/server/src/persistence.ts:161`),
+  so it is durable-but-evictable — export what a review board must keep. The
+  certificate chain proves integrity and issuance, not that the underlying
+  claims are true.
 - **Seven faults, not your FMECA.** Coverage is real but partial; a pilot's
   first deliverable is the honest list of which of *your* lines are unmapped.
 
@@ -77,4 +84,4 @@ as the roster limit. No per-spacecraft price. No retention-duration promise.
 
 - Strategy spine and falsifiers: `docs/startup-strategy.md`
 - Competitive evidence: `docs/pricing.md` §6
-- Adopt in-product: `?view=adopt` (16-team guide, honest-limits register)
+- Adopt in-product: `?view=adopt` (the adoption guide and its honest-limits register)

@@ -265,9 +265,14 @@ const PlanCard: React.FC<{ plan: PlanDefinition; currentPlanId: string }> = ({ p
         <div className="flex justify-between gap-2">
           <dt className="text-mcc-dim">After-action visibility</dt>
           <dd className="mcc-readout text-mcc-text text-right">
-            {plan.limits.orgAarVisibilityDays === null
-              ? 'By contract'
-              : `${plan.limits.orgAarVisibilityDays} days`}
+            <span className="block">
+              {plan.limits.orgAarVisibilityDays === null
+                ? 'By contract'
+                : `${plan.limits.orgAarVisibilityDays} days`}
+            </span>
+            <span className="block text-[10px] text-mcc-dim font-normal normal-case leading-tight">
+              planned — not enforced today
+            </span>
           </dd>
         </div>
         <div className="flex justify-between gap-2">

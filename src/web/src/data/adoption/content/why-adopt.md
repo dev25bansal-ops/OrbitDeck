@@ -34,7 +34,7 @@ For a university the value is that a lab session becomes reproducible: every stu
 
 **The scenario library is small on purpose.** Four drills and one campaign is enough to evaluate and to teach with, and it is not a catalogue. Teams should expect to author.
 
-**A trial seat's history is not durable.** The anonymous identity a browser gets by default is minted per request, so after-action history does not follow you across a reload; a named account seat does. If you are grading a cohort, read [assessment and grading](assessment-grading) before your first session.
+**A trial seat's history is not durable; a completed run against a gateway is.** The anonymous identity a browser gets by default is minted per request, so after-action history does not follow you across a reload — but on a deployment with a reachable gateway each completed run now writes its AAR to the server store, and the debrief panel shows the stored id or "Not stored (offline)" (`src/web/src/state/twinStore.ts:1220`, `src/web/src/components/aar/AfterActionReviewModal.tsx:232-240`). A named account seat is what makes that history accumulate against a stable identity. If you are grading a cohort, read [assessment and grading](assessment-grading) before your first session.
 
 ## Worked example: your first twenty minutes
 

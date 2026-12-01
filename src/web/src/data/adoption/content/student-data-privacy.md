@@ -36,7 +36,7 @@ Putting student names into a system is a data-protection decision, and a registr
 
 ## Honest limits
 
-**The most durable artefact is the one you capture, not the one the system keeps.** Session journals and room state are in-memory. A trial seat's AAR history is not durable at all. The records that survive are the ones written to the `/data` volume or exported by the user.
+**A completed run's AAR is durable where a gateway is reachable — the journals are not.** A rehearsal now writes its after-action record to the server store and the debrief panel shows whether that write landed and, if so, the stored id (`src/web/src/state/twinStore.ts:1220`, `src/web/src/components/aar/AfterActionReviewModal.tsx:232-240`). That store is globally capped at 10,000 records / 32 MiB, oldest dropped first, so a record can still be evicted (`src/server/src/persistence.ts:161`, `:167`). Session journals and room state remain in-memory, and a trial seat's history is not durable at all. The records that survive are the ones written to the `/data` volume or exported by the user.
 
 **There is no built-in retention policy, no data-export endpoint for a student, and no right-to-erasure workflow.** If your institution requires GDPR-style subject access or erasure, you are implementing it at the deployment level, not using a feature.
 

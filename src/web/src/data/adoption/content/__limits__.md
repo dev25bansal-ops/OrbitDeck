@@ -37,6 +37,8 @@ Sections contributing: 30.
 
 **The certificate is not an accreditation.** It verifies that a specific run produced a specific result. It does not certify competence, it is not recognised by any regulator, and a university issuing it as a formal qualification would be misrepresenting what it is.
 
+**A stored AAR is only reachable by the identity that stored it.** Server reads are owner-scoped: `GET /api/aar` returns only records where `record.ownerOperatorId === claims.operatorId` (`src/server/src/server.ts:2862`), and `GET /api/aar/:id` answers 404 rather than disclosing another owner's record (`:2989-2991`). The durable store accumulates a record for a stable identity; it does not by itself give an instructor or an organisation a pooled view across students.
+
 **The score is a rubric match, not a measure of skill.** It reflects whether the declared steps were executed inside their time limits. A thoughtful operator who deviates for a good reason can score lower than a fast one who follows the checklist. Grade with that in mind.
 
 **Nothing here is anonymised for you.** If students enter names into seat identities, those names are in the record. Decide your institution's policy before the first session rather than after.
@@ -266,7 +268,7 @@ Reading the anomaly *labels* is a shipped feature (see `ccsds-integration`); rea
 
 **Membership-gated access is not the same as sealed evidence.** A seat with room membership can read the journal. If your review board needs independent custody, copy it out and hash it yourself at close time.
 
-**There is no export format defined for a review board.** You are exporting or screenshotting; the platform does not produce a signed evidence bundle beyond the journal and its verification.
+**The journal has no signed export of its own.** The RS256-signed bundle and public verification this platform ships cover the **after-action record**, not the room journal (`POST /api/aar/:id/export-signed`, `GET /api/aar/verify-signed`). For the journal you are exporting the JSON and its verification output yourself; capture the AAR's signed bundle alongside it if the board wants both.
 
 ## Training anomaly detectors on your own telemetry
 
@@ -306,7 +308,7 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 
 ## Security review: what your IT and security team will ask
 
-**There is no Content-Security-Policy.** This is documented and intentional given the WASM and blob-worker requirements, and it still means the deployment has no CSP protection. A team that requires one has to write and test it against the app.
+**The Content-Security-Policy is declared but unverified.** `deploy/nginx.conf:75` (and each `location` block) sets a CSP header built for the WASM and blob-worker requirements, but its `TODO(CSP-VERIFY)` comment records that the policy is config-only: the Docker daemon was down when it was edited, so no `docker build`/`curl -I`/browser-console pass has confirmed it yet. A team that needs a proven CSP must run that verification against their own build.
 
 **There is no third-party security audit and no certification.** The repository shows its security work — fail-closed authentication, header hygiene, allow-listed metrics, body caps — but none of it has been independently reviewed.
 
@@ -320,7 +322,7 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 
 ## Student data: what is stored, where, and for how long
 
-**The most durable artefact is the one you capture, not the one the system keeps.** Session journals and room state are in-memory. A trial seat's AAR history is not durable at all. The records that survive are the ones written to the `/data` volume or exported by the user.
+**A completed run's AAR is durable where a gateway is reachable — the journals are not.** A rehearsal now writes its after-action record to the server store and the debrief panel shows whether that write landed and, if so, the stored id (`src/web/src/state/twinStore.ts:1220`, `src/web/src/components/aar/AfterActionReviewModal.tsx:232-240`). That store is globally capped at 10,000 records / 32 MiB, oldest dropped first, so a record can still be evicted (`src/server/src/persistence.ts:161`, `:167`). Session journals and room state remain in-memory, and a trial seat's history is not durable at all. The records that survive are the ones written to the `/data` volume or exported by the user.
 
 **There is no built-in retention policy, no data-export endpoint for a student, and no right-to-erasure workflow.** If your institution requires GDPR-style subject access or erasure, you are implementing it at the deployment level, not using a feature.
 
@@ -347,9 +349,9 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 
 - **Journals do not survive a restart.** They are hash-chained and membership-gated, but held in a bounded in-memory archive: 10,000 events per room (`src/server/src/server.ts:386`), 7,200 mirror samples (2 h at 1 Hz, `:3105`), and 64 retired rooms (`:1099`). A gateway restart clears them.
 
-- **AAR records do not leave the browser by themselves.** The shipped web client contains no production `POST /api/aar` call — only a comment reference (`src/web/src/scenarios/campaignOrchestrator.ts:247`); the route and JSONL store exist server-side (`src/server/src/persistence.ts`). Certificates are client-rendered PDFs that state they are not an external accreditation (`src/web/src/components/aar/QualificationCertificateModal.tsx:336-344`), and the senior baseline is a self-reported planning estimate (`basis: planning_estimate`), not a measured standard. See [assessment and grading](assessment-grading).
+- **AAR records are durable only against a gateway, and only an unsigned PDF is client-rendered.** A completed run now writes its AAR to the server store, and the debrief panel shows the stored id or "Not stored (offline)" (`src/web/src/state/twinStore.ts:1220`, `src/web/src/components/aar/AfterActionReviewModal.tsx:232-240`); an owner can export an RS256-signed bundle and a third party verifies it at the public `GET /api/aar/verify-signed` (`src/server/src/server.ts:2911-2968`). What remains true and must be stated in a citation bundle: the signature proves integrity and issuance, not that the underlying claims are true (`:2979`); a deployment without an RSA key pair returns `501 NO_RS256_KEYS` rather than a verifiable bundle; and the store is globally capped at 10,000 records / 32 MiB, oldest dropped first (`src/server/src/persistence.ts:161`, `:167`). Certificates state on their face that they are not an external accreditation (`src/web/src/components/aar/QualificationCertificateModal.tsx:445`), and the senior baseline is a self-reported planning estimate (`basis: planning_estimate`), not a measured standard. See [assessment and grading](assessment-grading).
 
-- **Only 8 of the 23 allow-listed inject parameters are read by the physics engine** — `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v` (`src/web/src/scenarios/faultRouting.ts`:121-152). The other 13 are accepted and inert, and `inject.target_component` is never read. A parameter sweep over, say, `internal_short_resistance_ohm` measures nothing.
+- **Only 10 of the 23 allow-listed inject parameters are read by the physics engine** — `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v`, `sensor_temp_drop_c_per_sec`, `sensor_temp_floor_c` (`src/web/src/scenarios/faultRouting.ts`:121-166; reads at `src/web/src/sim/physicsEngine.ts`:1265,1363,1383-1384,1411-1412,1450-1451,1488-1489). The other 13 are accepted and inert, and `inject.target_component` is never read. A parameter sweep over, say, `internal_short_resistance_ohm` measures nothing.
 
 - **The physics model is self-consistent, not flight-validated.** Gates G1–G7 check nominal behaviour, a hand-derived friction-ramp pin, ground track, self-determinism, facade contracts and two model pins (`src/models/twin/README.md:70-93`). None compares the model against measured flight telemetry, and the shipped ML detectors were trained on NASA Telemanom and ESA OPS-SAT corpora with hardcoded paths, not your data (`src/models/ml/train_on_real_data.py:75-91`; see [ML on your telemetry](ml-on-your-telemetry)).
 
@@ -377,7 +379,7 @@ Related: lab-deployment, course-labs, assessment-grading, student-data-privacy, 
 
 **The scenario library is small on purpose.** Four drills and one campaign is enough to evaluate and to teach with, and it is not a catalogue. Teams should expect to author.
 
-**A trial seat's history is not durable.** The anonymous identity a browser gets by default is minted per request, so after-action history does not follow you across a reload; a named account seat does. If you are grading a cohort, read [assessment and grading](assessment-grading) before your first session.
+**A trial seat's history is not durable; a completed run against a gateway is.** The anonymous identity a browser gets by default is minted per request, so after-action history does not follow you across a reload — but on a deployment with a reachable gateway each completed run now writes its AAR to the server store, and the debrief panel shows the stored id or "Not stored (offline)" (`src/web/src/state/twinStore.ts:1220`, `src/web/src/components/aar/AfterActionReviewModal.tsx:232-240`). A named account seat is what makes that history accumulate against a stable identity. If you are grading a cohort, read [assessment and grading](assessment-grading) before your first session.
 
 ## A classroom with no server at all
 

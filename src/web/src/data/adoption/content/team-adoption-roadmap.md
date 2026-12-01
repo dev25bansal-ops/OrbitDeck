@@ -49,7 +49,7 @@ Three roles run over Socket.IO with JWT auth and role-gated commands: instructor
 
 **Deliverable:** four rehearsals covering your highest-severity lines, one AAR per run, and a one-page decision on where records live. Two scoring models exist, campaign and console, documented in `src/web/src/scenarios/scoring.ts`:7-24 and selected by `FdirScoringModel` (`scoring.ts`:26); the certificate hash is a real SHA-256 over a fixed canonical field order (`src/shared/aarCanonicalization.ts`:161-204).
 
-**Go/no-go:** each run ends with a status and score; you can reproduce a certificate hash through `GET /api/aar/:id/verify` with the same `certNumber`; and you know where the record is stored. The shipped web client had no production call to `POST /api/aar` in this pass (only a comment at `src/web/src/scenarios/campaignOrchestrator.ts`:247), so confirm in your build — if absent, export the PDF yourself. See [aar-post-anomaly](aar-post-anomaly.md) and [assessment-grading](assessment-grading.md).
+**Go/no-go:** each run ends with a status and score; the debrief panel shows a stored id when the run reached the server store (`src/web/src/state/twinStore.ts`:1220); you can reproduce a certificate hash through `GET /api/aar/:id/verify` with the same `certNumber`, and hand a reviewer who holds no account a signed bundle (`POST /api/aar/:id/export-signed`) they verify at the public `GET /api/aar/verify-signed`; and you know where the record is stored. A deployment with no gateway cannot store the record and the panel says so ("Not stored (offline)"), so confirm persistence in your build. See [aar-post-anomaly](aar-post-anomaly.md) and [assessment-grading](assessment-grading.md).
 
 ## Honest limits
 

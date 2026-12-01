@@ -99,7 +99,7 @@ channels:
     # extractor: (omitted on purpose)
 
 # ── Fault selection: a subset, because this is the customer's choice ────────
-# The platform supports five faults. A 3U CubeSat team chooses the three its
+# The platform supports seven faults. A 3U CubeSat team chooses the three its
 # FMECA actually carries; the platform refuses to inject a fault this profile
 # excludes, so a scenario written for another bus cannot be run here by
 # accident. Omit this block entirely to admit all supported faults.

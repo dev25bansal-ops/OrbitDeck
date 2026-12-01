@@ -44,7 +44,7 @@ The gateway journals room mutations — inject, clear, uplink, host command, sea
 
 **Membership-gated access is not the same as sealed evidence.** A seat with room membership can read the journal. If your review board needs independent custody, copy it out and hash it yourself at close time.
 
-**There is no export format defined for a review board.** You are exporting or screenshotting; the platform does not produce a signed evidence bundle beyond the journal and its verification.
+**The journal has no signed export of its own.** The RS256-signed bundle and public verification this platform ships cover the **after-action record**, not the room journal (`POST /api/aar/:id/export-signed`, `GET /api/aar/verify-signed`). For the journal you are exporting the JSON and its verification output yourself; capture the AAR's signed bundle alongside it if the board wants both.
 
 ## Worked example: a rehearsal you can defend
 
