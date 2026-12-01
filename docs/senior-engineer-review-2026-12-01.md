@@ -29,7 +29,7 @@ number in the area's own catalog.
 | F3 | `server.ts:2864-2889`; `persistence.ts:291-313` | **H** | P1 | **FIXED** `4928c0a7` — index-served reads under a conservative proof (withdrawn on append), `stored_at DESC, rowid DESC` tie order, per-op `aarReadRateLimiter` 120/min. Red: file-deleted perf test passed no records. |
 | F4 | `ci.yml` server job vs `vitest.config.ts` coverage floors | **M** | P2 | **FIXED** `4928c0a7` — CI server job runs the suite under `--coverage`. |
 | F5 | `server.ts:2349` vs `auth.ts:258-261` | **L** | P3 | OPEN — token mint re-derives the signing key inline instead of `signMissionToken()`; sign/verify drift risk. |
-| F6 | `docs/continuous-build/health.json` | **M** | P2 | OPEN — stale: `serverTsLines 3970` vs 4116, `testFilesCollected 80` vs 87, generated at `1ba6032f`. |
+| F6 | `docs/continuous-build/health.json` | **M** | P2 | **FIXED** `1e7c1bd2` (first regen `8af424ad`) — regenerated from same-day evidence each wave; `--check` passes. |
 | F7 | `auth.ts:263-285` | **L** | P2 | OPEN by design — JWT revocation is in-memory; a revoked jti is valid after restart for ≤90 min. |
 | F8 | `persistence.ts:147,186,248-261` | **L** | P3 | SUSPECTED — index trims to 10k while the file compacts at 32 MB; needs a measured repro. |
 
