@@ -26,6 +26,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, BellOff } from 'lucide-react';
 import { twinStore } from '../../state/twinStore';
 import { useTwinAlarms } from '../../state/twinStoreHooks';
+import { useMissionClock } from '../../hooks/useMissionClock';
 import type { AlarmItem } from '../../types/satellite';
 import { mccTones } from '../../utils/mccTones';
 import {
@@ -135,6 +136,20 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
   const alarms = useTwinAlarms();
   const panel = useMemo(() => computePanelState(alarms), [alarms]);
   const visible = useMemo(() => sortForDisplay(alarms), [alarms]);
+
+  // HONESTY (audit): is there an alarm FEED at all?
+  //
+  // `panel.nominal` is `activeCount === 0` — an empty list for ANY reason. The
+  // twin seeds `alarms: []` at cold start, so before the console runs this panel
+  // lit the green NOMINAL lamp and printed ALL SYSTEMS NOMINAL from a feed no
+  // one had ever received. That is the "green all-clear from absent data"
+  // class. ConsoleLayout draws exactly this line for the header
+  // ("CONSOLE LIVE — DATA 1 Hz" vs "CONSOLE STANDBY — NO DOWNLINK") by reading
+  // `useMissionClock().running`; use the same single source rather than a new
+  // flag. When the console is stopped there is no downlink, so the annunciator
+  // must not claim all-clear — it shows the explicit unavailable state below.
+  const clock = useMissionClock();
+  const hasDownlink = clock.running;
 
   // T+ epoch anchor: first (earliest) alarm of the run; sticky while alarms
   // remain — never drifts forward as old alarms clear — and released back to
@@ -395,7 +410,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
           />
           <Lamp
             label="NOMINAL"
-            state={panel.nominal ? 'STEADY' : 'OFF'}
+            state={hasDownlink && panel.nominal ? 'STEADY' : 'OFF'}
             litClass="bg-mcc-nominal"
             textClass="text-mcc-nominal"
             testId="lamp-nominal"
@@ -461,7 +476,10 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         </p>
       )}
 
-      {/* Scrolling alarm list — newest on top (A04 m6: a polite live log) */}
+      {/* Alarm list: with no downlink, any stored alarms are last-known values,
+          not a live feed. The list keeps showing what it has (it is still
+          information) but the panel states plainly that the feed is absent, so
+          an empty log can never be read as "all systems nominal". */}
       <div
         data-testid="alarm-list"
         role="log"
@@ -473,10 +491,21 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         className="max-h-44 overflow-y-auto rounded border border-mcc-line bg-mcc-void p-1"
         aria-label="Active alarm list"
       >
-        {visible.length === 0 ? (
-          <div className="px-2 py-2 text-[10px] text-mcc-nominal tracking-widest">
-            ALL SYSTEMS NOMINAL
+        {!hasDownlink && (
+          <div
+            data-testid="alarm-feed-status"
+            role="status"
+            className="px-2 py-2 text-[10px] text-mcc-caution tracking-widest"
+          >
+            NO DOWNLINK — ALARM FEED UNAVAILABLE
           </div>
+        )}
+        {visible.length === 0 ? (
+          hasDownlink ? (
+            <div className="px-2 py-2 text-[10px] text-mcc-nominal tracking-widest">
+              ALL SYSTEMS NOMINAL
+            </div>
+          ) : null
         ) : (
           <ul className="space-y-1">
             {visible.map((a) => (

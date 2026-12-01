@@ -225,6 +225,66 @@ describe('DEFAULT_POLL_CONSOLES (exported roster invariants)', () => {
   });
 });
 
+// ── rehearsal disclosure ─────────────────────────────────────────────────────
+
+describe('rehearsal disclosure (the simulator is product behaviour, so it must say so)', () => {
+  // The poll's answers are produced by a seeded PRNG simulator
+  // (`pollSequencer.autoRespondNext` over `seededConsoleDraws`), not by crew.
+  // That is intended — this is a rehearsal platform — but before this gate no
+  // SIM/REHEARSAL literal appeared anywhere on the surface, so a screenshot or
+  // AAR capture of per-console GO chips and an "ALL GO" banner read as a real
+  // flight poll. Disclosure must be visible in EVERY phase: the roster is
+  // mistaken for crew answers whether or not a round is open.
+  it('marks the panel as REHEARSAL on every phase of the round', () => {
+    render(<GoNoGoPoll consoles={ROSTER_3} label="LEOP" />);
+    expect(screen.getByTestId('poll-rehearsal'), 'IDLE: the rehearsal marker is missing').toBeTruthy();
+
+    openRound();
+    expect(screen.getByTestId('poll-rehearsal'), 'POLLING: the rehearsal marker is missing').toBeTruthy();
+
+    driveToScriptedNogo();
+    stopPoll();
+    expect(screen.getByTestId('poll-rehearsal'), 'ABORTED: the rehearsal marker is missing').toBeTruthy();
+  });
+
+  it('states the poll is SIMULATED in the panel header, not only in a tooltip', () => {
+    render(<GoNoGoPoll consoles={ROSTER_3} label="LEOP" />);
+    const header = screen.getByTestId('gonogo-poll').querySelector('header') as HTMLElement;
+    expect(header).toBeTruthy();
+    // Visible text in the header: a screenshot can carry it off the page even
+    // when no title attribute can.
+    expect(header.textContent).toContain('REHEARSAL');
+    // The marker must carry a SIMULATED claim too (accessible name and title),
+    // so the status-poll is unmistakably a rehearsal to AT and on hover.
+    const marker = screen.getByTestId('poll-rehearsal');
+    expect(marker.getAttribute('aria-label') ?? '').toMatch(/simulat/i);
+    expect(marker.getAttribute('title') ?? '').toMatch(/simulat/i);
+    // Compact: the header is a 375 px surface, so no sentence of prose here.
+    expect((marker.textContent ?? '').trim().length).toBeLessThanOrEqual(24);
+  });
+
+  it('an all-GO roll is annunciated as SIMULATED, never as a bare ALL GO', () => {
+    // The aggregate chip is the one string an AAR reads as the poll result.
+    // A green ALL GO beside simulated answers is the defect class this test
+    // exists for; the phase tag must qualify the claim.
+    const onComplete = roundCompleteSpy();
+    render(<GoNoGoPoll consoles={ROSTER_2} label="LIFTOFF" onRoundComplete={onComplete} />);
+    openRound();
+    driveTo(R1_GNC_MS + TICK_MS);
+    expect(snapshot().phase).toBe('COMPLETE');
+    expect(phaseText()).toBe('ALL GO · SIMULATED');
+  });
+
+  it('the non-all-GO aggregate also qualifies itself as SIMULATED', () => {
+    const onComplete = roundCompleteSpy();
+    render(<GoNoGoPoll consoles={ROSTER_3} label="LIFTOFF" onRoundComplete={onComplete} />);
+    driveToScriptedNogo();
+    fireEvent.click(row('eps')); // hold cleared to STANDBY → round complete
+    expect(snapshot().phase).toBe('COMPLETE');
+    expect(phaseText()).toBe('COMPLETE · SIMULATED');
+  });
+});
+
 // ── not started ──────────────────────────────────────────────────────────────
 
 describe('not started (IDLE)', () => {
@@ -385,7 +445,7 @@ describe('simulated poll (seeded round 1: GO, GO, NOGO, GO, GO, STANDBY)', () =>
     expect(progressText()).toBe('6/6');
     expect(snapshot().phase).toBe('COMPLETE');
     // EPS and SCI both answered STANDBY, so the aggregate is COMPLETE, not ALL GO.
-    expect(phaseText()).toBe('COMPLETE');
+    expect(phaseText()).toBe('COMPLETE · SIMULATED');
     expect(rows().every((r) => r.disabled)).toBe(true);
     expect(isDisabled('poll-stop-btn')).toBe(true);
     expect(isDisabled('poll-begin-btn')).toBe(false);
@@ -410,7 +470,9 @@ describe('simulated poll (seeded round 1: GO, GO, NOGO, GO, GO, STANDBY)', () =>
     expect(chipText('gnc')).toBe('GO');
     expect(chipText('eps')).toBe('GO');
     expect(progressText()).toBe('3/3');
-    expect(phaseText()).toBe('ALL GO');
+    // Simulated answers are disclosed in the aggregate (see the rehearsal
+    // disclosure block); the all-GO claim itself is unchanged.
+    expect(phaseText()).toBe('ALL GO · SIMULATED');
     expect(bannerText()).toBe(null);
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(true);
@@ -461,7 +523,7 @@ describe('manual override cycle (GO → NOGO → STANDBY)', () => {
     // GNC answered STANDBY, so this round is COMPLETE but NOT all-GO. The green
     // ALL GO chip is reserved for a board where every console answered GO.
     expect(chipText('gnc')).toBe('STANDBY');
-    expect(phaseText()).toBe('COMPLETE');
+    expect(phaseText()).toBe('COMPLETE · SIMULATED');
   });
 
   it('lists every held console in one alert and clears it console by console', () => {
@@ -567,7 +629,7 @@ describe('aggregate indication and onRoundComplete contract', () => {
     expect(onComplete).toHaveBeenCalledTimes(0);
     driveTo(R1_GNC_MS + TICK_MS);
     expect(progressText()).toBe('2/2');
-    expect(phaseText()).toBe('ALL GO');
+    expect(phaseText()).toBe('ALL GO · SIMULATED');
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(true);
   });
@@ -643,7 +705,7 @@ describe('aggregate indication and onRoundComplete contract', () => {
     // The round completes visibly (retained) AND is announced — the silent drop.
     driveTo(round2Start + R1_GNC_MS + TICK_MS);
     expect(snapshot().phase).toBe('COMPLETE');
-    expect(phaseText()).toBe('ALL GO');
+    expect(phaseText()).toBe('ALL GO · SIMULATED');
     expect(progressText()).toBe('2/2');
     expect(onComplete).toHaveBeenCalledTimes(2); // was pinned at 1
     expect(onComplete).toHaveBeenLastCalledWith(true);
@@ -679,7 +741,7 @@ describe('aggregate indication and onRoundComplete contract', () => {
     expect(progressText()).toBe('0/0');
     beginPoll();
     expect(snapshot().phase).toBe('COMPLETE');
-    expect(phaseText()).toBe('COMPLETE');
+    expect(phaseText()).toBe('COMPLETE · SIMULATED');
     expect(progressText()).toBe('0/0');
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(true);
@@ -696,7 +758,7 @@ describe('aggregate indication and onRoundComplete contract', () => {
     expect(snapshot().phase).toBe('COMPLETE');
     expect(chipText('eps')).toBe('STANDBY');
     expect(chip('eps').classList.contains('border-mcc-caution')).toBe(true);
-    expect(phaseText()).toBe('COMPLETE');
+    expect(phaseText()).toBe('COMPLETE · SIMULATED');
     expect(onComplete).toHaveBeenCalledWith(true);
   });
 });

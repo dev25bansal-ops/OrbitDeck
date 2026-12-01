@@ -40,6 +40,17 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   const satX = projectLongitudeX(state.longitudeDeg);
   const satY = Number.isFinite(state.latitudeDeg) ? ((90 - state.latitudeDeg) / 180) * 60 : 30;
 
+  // HONESTY (audit): a lost position fix must paint NO marker.
+  // `projectLongitudeX` substitutes x = 50 for a non-finite longitude and `satY`
+  // substitutes y = 30 for a non-finite latitude, so a frame with no fix at all
+  // rendered a confident dot at (50, 30) — the map asserting a position the
+  // telemetry does not carry, while the coordinate badge below printed NO DATA.
+  // A half-lost fix is no fix: painting the surviving half against a substituted
+  // partner invents the other coordinate just the same. Require BOTH finite;
+  // otherwise the track is drawn and the current-position marker is omitted.
+  const hasPositionFix =
+    Number.isFinite(state.latitudeDeg) && Number.isFinite(state.longitudeDeg);
+
   // Audit Med-5: dynamic accessible label for the live ground-track SVG.
   // The old static "2D orbital ground track and ground station pass map"
   // never reflected the live satellite position, so a screen-reader user
@@ -244,29 +255,36 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
 
           {/* Live Sub-Satellite Point & Footprint — W59: cy is `satY` directly. The
               marker used to be computed as (lat+180-style) * 100 and then rescaled by
-              60/100 at every call site, a two-step derivation of the same number. */}
-          <circle
-            cx={satX}
-            cy={satY}
-            r="7.5"
-            fill="rgba(225, 29, 72, 0.12)"
-            stroke="#e11d48"
-            strokeWidth="0.4"
-            strokeDasharray="1 0.5"
-          />
-          <circle
-            cx={satX}
-            cy={satY}
-            r="1.5"
-            fill="#e11d48"
-            className="animate-ping"
-          />
-          <circle
-            cx={satX}
-            cy={satY}
-            r="1.1"
-            fill="#be123c"
-          />
+              60/100 at every call site, a two-step derivation of the same number.
+              HONESTY: rendered only with a complete position fix — see
+              `hasPositionFix`. Without one the map keeps the ground track but paints
+              no current-position dot, matching the NO DATA badge below. */}
+          {hasPositionFix && (
+            <g data-testid="satellite-marker">
+              <circle
+                cx={satX}
+                cy={satY}
+                r="7.5"
+                fill="rgba(225, 29, 72, 0.12)"
+                stroke="#e11d48"
+                strokeWidth="0.4"
+                strokeDasharray="1 0.5"
+              />
+              <circle
+                cx={satX}
+                cy={satY}
+                r="1.5"
+                fill="#e11d48"
+                className="animate-ping"
+              />
+              <circle
+                cx={satX}
+                cy={satY}
+                r="1.1"
+                fill="#be123c"
+              />
+            </g>
+          )}
         </svg>
 
         {/* Floating Sub-Satellite Coordinates Badge */}

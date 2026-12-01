@@ -35,6 +35,16 @@ import { MasterAlarmPanel } from './MasterAlarmPanel';
 const H = vi.hoisted(() => {
   const snapshotListeners = new Set<(snap: { alarms: AlarmItem[] }) => void>();
   const muteListeners = new Set<(muted: boolean) => void>();
+  /**
+   * Mission clock double. The panel gates its annunciator on the SAME
+   * `useMissionClock().running` flag ConsoleLayout uses for
+   * "CONSOLE LIVE — DATA 1 Hz" / "CONSOLE STANDBY — NO DOWNLINK". The hook is
+   * MOCKED here (not left real) because the real singleton starts a 1 Hz
+   * driver and its cold state is `running: false` — tests that exercise the
+   * alarm-lamp machine do so on a live feed by default, and the downlink-gate
+   * cases flip this fixture instead of poking module state.
+   */
+  const clock = { running: true };
   const twinStore = {
     alarms: [] as AlarmItem[],
     getSnapshot: (): { alarms: AlarmItem[] } => ({ alarms: twinStore.alarms }),
@@ -76,17 +86,24 @@ const H = vi.hoisted(() => {
     twinStore.alarms = [];
     snapshotListeners.clear();
     muteListeners.clear();
+    clock.running = true;
     twinStore.acknowledgeAlarm.mockReset();
     mccTones.acquire.mockReset();
     mccTones.release.mockReset();
     mccTones.toggleMute.mockReset();
     mccTones.muted = false;
   };
-  return { twinStore, mccTones, reset };
+  return { twinStore, mccTones, clock, reset };
 });
 
 vi.mock('../../state/twinStore', () => ({ twinStore: H.twinStore }));
 vi.mock('../../utils/mccTones', () => ({ mccTones: H.mccTones }));
+vi.mock('../../hooks/useMissionClock', () => ({
+  // Only `running` is read by the panel; the rest of MissionClockView is
+  // irrelevant to it. Same module-boundary double shape ConsoleLayout.test.tsx
+  // uses for the same hook.
+  useMissionClock: () => H.clock,
+}));
 
 const BASE = 1_700_000_000_000; // fixed fake epoch — no wall-clock dependence
 
@@ -154,7 +171,11 @@ afterEach(() => {
 
 // ── lamps ────────────────────────────────────────────────────────────────────
 describe('lamp rendering per severity and ack state', () => {
-  it('a clean board: NOMINAL steady, red + amber dark, list reads ALL SYSTEMS NOMINAL', () => {
+  it('a clean board on a LIVE console: NOMINAL steady, red + amber dark, list reads ALL SYSTEMS NOMINAL', () => {
+    // The live-console arm is unchanged: a running console with an empty,
+    // RECEIVED alarm list is a legitimate all-clear. The downlink-gate cases
+    // below pin the other half — an empty list on a STOPPED console is not
+    // evidence of anything and must not light the green lamp.
     render(<MasterAlarmPanel />);
     expect(lampState('lamp-critical')).toBe('OFF');
     expect(lampState('lamp-caution')).toBe('OFF');
@@ -162,6 +183,44 @@ describe('lamp rendering per severity and ack state', () => {
     expect(lampFace('lamp-nominal').classList.contains('bg-mcc-nominal')).toBe(true);
     expect(lampFace('lamp-critical').classList.contains('bg-mcc-panel2')).toBe(true);
     expect(screen.getByTestId('alarm-list').textContent).toContain('ALL SYSTEMS NOMINAL');
+    // A live console must NOT be labelled stale.
+    expect(screen.getByTestId('alarm-list').textContent).not.toContain('NO DOWNLINK');
+    expect(screen.queryByTestId('alarm-feed-status')).toBeNull();
+  });
+
+  it('HONESTY: with no downlink an EMPTY alarm list does not light the green NOMINAL lamp', () => {
+    // The defect: `panel.nominal = activeCount === 0`, and the twin seeds
+    // `alarms: []` at cold start. Before the clock runs, an empty list is not a
+    // measurement — no alarm feed has been received. ConsoleLayout already
+    // gates "CONSOLE LIVE — DATA 1 Hz" on `clock.running`; this panel must gate
+    // its annunciator on the same flag. A stopped console has no alarm feed,
+    // and the lamp must say so.
+    H.clock.running = false;
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-nominal')).toBe('OFF');
+    expect(lampFace('lamp-nominal').classList.contains('bg-mcc-nominal')).toBe(false);
+    const list = screen.getByTestId('alarm-list').textContent ?? '';
+    expect(list).not.toContain('ALL SYSTEMS NOMINAL');
+    expect(list).toContain('NO DOWNLINK');
+    expect(list).toContain('ALARM FEED UNAVAILABLE');
+    // The explicit stale state has its own home, so it cannot be mistaken for
+    // an alarm row.
+    const status = screen.getByTestId('alarm-feed-status');
+    expect(status.textContent).toContain('NO DOWNLINK — ALARM FEED UNAVAILABLE');
+  });
+
+  it('HONESTY: the downlink gate overrides even a non-empty alarm list', () => {
+    // While stopped, the stored alarms are last-known values, not a live feed;
+    // neither the green lamp nor a fresh all-clear claim may be painted from
+    // them. The panel keeps showing the rows (they are still information) but
+    // the annunciator is dark and the feed is labelled unavailable.
+    H.clock.running = false;
+    seed([alarm({ id: 'W-1', severity: 'warning', title: 'Bay warm' })]);
+    render(<MasterAlarmPanel />);
+    expect(lampState('lamp-nominal')).toBe('OFF');
+    expect(screen.getByTestId('alarm-feed-status').textContent).toContain(
+      'NO DOWNLINK — ALARM FEED UNAVAILABLE',
+    );
   });
 
   it('an unacknowledged critical flashes the red lamp (pulse on face and label)', () => {

@@ -121,6 +121,72 @@ describe('OrbitGroundTrackMap — coordinate badge formatting', () => {
     }
   });
 
+  it('HONESTY: with no position fix the map paints NO current-position marker (no fabricated (50, 30) dot)', () => {
+    // The badge below the map already prints NO DATA for a lost fix, but the
+    // marker was still painted at a fixed plausible point: `projectLongitudeX`
+    // substitutes x = 50 for a non-finite longitude and `satY` substitutes
+    // y = 30 for a non-finite latitude. The result was a confident dot at
+    // (50, 30) — the map asserting a position the telemetry does not carry,
+    // while the badge beside it said NO DATA. The map must show the track but
+    // no current-position dot.
+    const nanState = {
+      ...baseState,
+      latitudeDeg: Number.NaN,
+      longitudeDeg: Number.NaN,
+    };
+    const { container } = render(<OrbitGroundTrackMap state={nanState} />);
+
+    const paintedAtFabricatedPoint = [...container.querySelectorAll('circle')].filter(
+      (c) => c.getAttribute('cx') === '50' && c.getAttribute('cy') === '30',
+    );
+    expect(
+      paintedAtFabricatedPoint.length,
+      'the map still fabricates a sub-satellite marker at the fixed (50, 30) fallback point while the badge reads NO DATA',
+    ).toBe(0);
+    // The marker is a GROUP, so a whole group disappearing is also a pin.
+    expect(container.querySelector('[data-testid="satellite-marker"]')).toBeNull();
+    // The ground track (not a position claim) must still be drawn.
+    expect(container.querySelectorAll('polyline').length).toBeGreaterThan(0);
+  });
+
+  it('HONESTY: a half-lost fix (one coordinate non-finite) also suppresses the marker', () => {
+    // Either half missing means there is no position fix at all; the badge
+    // prints NO DATA in precisely that half. Painting the other half's
+    // coordinate against a fabricated partner is the same invention. Pre-fix
+    // the dot still existed (r="1.1" at a substituted partner coordinate), so
+    // the assertion is on the painted geometry, not on a wrapper that only
+    // exists after the fix.
+    for (const partial of [
+      { latitudeDeg: Number.NaN, longitudeDeg: 77.59 },
+      { latitudeDeg: 12.97, longitudeDeg: Number.NaN },
+    ]) {
+      const { container, unmount } = render(
+        <OrbitGroundTrackMap state={{ ...baseState, ...partial }} />,
+      );
+      const satDot = container.querySelector('circle[r="1.1"]');
+      expect(
+        satDot,
+        `a half-lost fix (${JSON.stringify(partial)}) still paints the sub-satellite dot at a substituted partner coordinate`,
+      ).toBeNull();
+      expect(container.querySelector('[data-testid="satellite-marker"]')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('still paints the live marker when a finite fix exists, at the projected point', () => {
+    // The over-correction guard: dropping the marker for EVERY frame would pass
+    // the two tests above and leave the map with no current position at all.
+    const { container } = render(<OrbitGroundTrackMap state={baseState} />);
+    const marker = container.querySelector('[data-testid="satellite-marker"]');
+    expect(marker).not.toBeNull();
+    const dot = marker!.querySelector('circle[r="1.1"]');
+    expect(dot).not.toBeNull();
+    // Bengaluru 77.59°E → ((77.59 + 180) / 360) * 100 = 71.553; lat 12.97 →
+    // ((90 - 12.97) / 180) * 60 = 25.677. Not the (50, 30) fallback.
+    expect(Number(dot!.getAttribute('cx'))).toBeCloseTo(71.553, 2);
+    expect(Number(dot!.getAttribute('cy'))).toBeCloseTo(25.677, 2);
+  });
+
   it('renders pass time without a spurious negative sign for upcoming passes', () => {
     render(<OrbitGroundTrackMap state={baseState} />);
     // Pass is in 600s = 10m; must render "Pass in ~10m" (not "Pass in -10m")

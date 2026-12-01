@@ -187,9 +187,12 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
         const everyGo =
           snap.consoles.length > 0 &&
           snap.consoles.every((c) => snap.responses[c.id] === 'GO');
+        // HONESTY: the answers are produced by the seeded simulator, so the
+        // aggregate is qualified as SIMULATED. A screenshot or AAR capture of a
+        // green ALL GO must never read as a real flight poll.
         return everyGo
-          ? { text: 'ALL GO', cls: 'text-mcc-nominal border-mcc-nominal/50' }
-          : { text: 'COMPLETE', cls: 'text-mcc-info border-mcc-info/50' };
+          ? { text: 'ALL GO · SIMULATED', cls: 'text-mcc-nominal border-mcc-nominal/50' }
+          : { text: 'COMPLETE · SIMULATED', cls: 'text-mcc-info border-mcc-info/50' };
       }
       case 'ABORTED':
         return { text: 'ABORTED', cls: 'text-mcc-critical border-mcc-critical/50' };
@@ -204,11 +207,25 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
       aria-label="Go/No-Go status poll"
       className={`flex flex-col gap-2 p-2 border border-mcc-line bg-mcc-panel font-mono ${className}`}
     >
-      {/* Header: title + round progress + phase tag */}
+      {/* Header: title + rehearsal disclosure + round progress + phase tag */}
       <header className="flex items-center justify-between gap-2">
-        <h3 className="text-[11px] font-bold tracking-widest text-mcc-text uppercase">
-          Status Poll — {snap.phase !== 'IDLE' ? snap.roundLabel : label}
-        </h3>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <h3 className="text-[11px] font-bold tracking-widest text-mcc-text uppercase truncate">
+            Status Poll — {snap.phase !== 'IDLE' ? snap.roundLabel : label}
+          </h3>
+          {/* HONESTY: the answers come from the seeded simulator, not crew.
+              Without this marker a screenshot of per-console GO chips read as a
+              real flight poll. Kept compact (short token, no prose) for the
+              375 px surface; present in every phase. */}
+          <span
+            data-testid="poll-rehearsal"
+            title="Simulated poll — answers are rehearsed, not crew responses"
+            aria-label="Rehearsal: poll is simulated, not crew responses"
+            className="shrink-0 px-1 py-0.5 rounded border border-mcc-caution/60 bg-mcc-caution/10 text-mcc-caution text-[9px] font-bold tracking-widest"
+          >
+            REHEARSAL
+          </span>
+        </div>
         <div className="flex items-center gap-2 shrink-0">
           {/* A04 m6: progress is a live status; the phase chip announces. */}
           <span
