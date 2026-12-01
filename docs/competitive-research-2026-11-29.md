@@ -2119,3 +2119,99 @@ the first because no test walked a checklist to completion through the console,
 the second because every fixture used round numbers. The screenshot was the only
 thing that found the rounding bug, and it only appeared because the score fix
 made me re-run the flow and look at the result.
+
+---
+
+## Round 40 — NASA's own operations literature describes the cycle, as practice rather than product
+
+**Date**: 2026-12-01 · **Method**: WebSearch returned empty result sets for every
+query this session (tool limitation, not absence of coverage), so every claim
+below comes from a page fetched directly via WebFetch/curl, with two PDFs text-
+extracted locally with pdftotext. Sources listed at the end.
+
+**The finding that matters for positioning.** NASA's State-of-the-Art (SoA)
+report, Chapter 11 §11.6, describes the exact rehearsal cycle OrbitDeck
+productises: before launch, "rehearsals are conducted with all personnel at
+their stations," "using simulated telemetry with inserted anomalies to test the
+team," and command plans are exercised by having "the team generate command
+plans, simulate satellite response to verify those plans." The NASA Fault
+Management Handbook (NASA-HDBK-1002, Draft 2 — a DRAFT, labelled as such)
+mandates exercising fault management before launch through "realistic scenarios
+performed at the highest level of integration," with fault-injection test
+requirements broken down by FMEA failure modes and formal FM test/launch
+readiness reviews.
+
+So the *practice* is institutional for large missions. What the public record
+does not show is a *product*: CubeSat 101's full text contains zero matches for
+FDIR, fault detection/management, rehearsal, training, or drill — its
+operations-preparation advice is "get practice using the ground station," and
+its verification content is DITL testing of timers/inhibits, not fault
+response. The SSRI Knowledge Base's commissioning topic advises teams to
+"plan and practice commissioning procedures, including response plans for any
+potential anomalies" — advice, with no tool. A 2020 Politecnico di Torino
+paper (Stesina & Corpino, Aerospace 7(4):38) records that CubeSats "often
+[poor] or no FDIR functions" and investigates anomalies by ground verification
+*after the fact*.
+
+**The honest reading.** OrbitDeck's niche is "the practice the SoA describes,
+packaged for a team that cannot convene a 20-person mission control room." It
+is not inventing a new discipline and must not claim to — the same discipline
+is mandated in NASA handbooks. The gap it fills is between the *practice
+described for large missions* and the *advice given to small ones*: small
+teams are told to rehearse; nothing shipped gives them a rehearsal environment.
+
+**What remains unverified.** (a) No public NASA/university *curriculum* for
+FDIR rehearsal of small satellites was found — the closest artifacts are the
+SoA's process description, the FM Handbook's V&V requirements, and the SSRI's
+commissioning advice; a dedicated course page may exist behind the one S3VI
+resources page that would not load ("socket hang up" on repeated attempts).
+(b) ESA Academy's Fly Your Satellite! programme includes a "CubeSat Hands-On
+Training Week" and hands-on test campaigns per its programme page, but no
+dedicated course page could be fetched (several 404s), and the current ESA
+Academy course index lists no open CubeSat course — so whether any ESA training
+includes an operations-rehearsal exercise is unverified, not refuted.
+
+**Correction discipline.** Round 28's withdrawn claim ("no public literature on
+satellite operator training") stays withdrawn; this round both adds literature
+that exists (NASA handbook/SoA process content) and records what could not be
+reached, rather than generalising from one fetch.
+
+Sources:
+- [SST SoA Ch. 11 — Ground Data Systems and Mission Operations](https://www.nasa.gov/smallsat-institute/sst-soa/ground-data-systems-and-mission-operations)
+- [NASA CubeSat 101 (PDF, full-text grep)](https://www.nasa.gov/wp-content/uploads/2017/03/nasa_csli_cubesat_101_508.pdf)
+- [SSRI On-Orbit Fault Recovery](https://s3vi.ndc.nasa.gov/ssri-kb/topics/55/) · [SSRI Commissioning](https://s3vi.ndc.nasa.gov/ssri-kb/topics/54/)
+- [NASA Fault Management Handbook NASA-HDBK-1002 Draft 2 (PDF)](https://s3vi.ndc.nasa.gov/ssri-kb/static/resources/636372main_NASA-HDBK-1002_Draft.pdf)
+- [Stesina & Corpino 2020, Aerospace 7(4):38](https://s3vi.ndc.nasa.gov/ssri-kb/static/resources/aerospace-07-00038-v2.pdf)
+- [ESA Fly Your Satellite!](https://education.esa.int/Educational_Satellites/About_Fly_Your_Satellite)
+
+---
+
+## Round 42 — the failure-mode claim now has a primary-source number, and the one we cite had none
+
+**Date**: 2026-12-01 · **Method**: WebSearch returned empty sets for these queries this session, so every claim below comes from a page or PDF fetched directly and, where marked, text-extracted locally with pdftotext and re-checked against the downloaded bytes.
+
+**The gap this round closed.** OrbitDeck's builder-facing argument rests on "small-satellite teams lack fault-response rehearsal, and that gap is where missions die." Two research rounds had already found the *practice* (NASA's SoA and FM handbook prescribe rehearsals) and the *absence of a product*. But the quantified claim — how often CubeSat missions actually fail on the kind of fault the platform rehearses — had no primary-source figure in the docs. A round of search for one produced a verified original paper and a correction to be careful with.
+
+**Verified: Swartwout 2013, "The First One Hundred CubeSats".** Journal of Small Satellites, Vol. 2, No. 2, pp. 213–233 (PDF fetched and text-extracted from jossonline.com). Verbatim from the extracted text:
+- "a third of all failed missions were never contacted after launch."
+- "two-thirds of CubeSat mission failures are failures in functional integration."
+- "a configuration or interface failure between communications hardware (27%), the power subsystem (14%) and the flight processor (6%)."
+
+That is the category OrbitDeck rehearses: interface and configuration faults between comms, power and processor — the exact faults the shipped packs model (comms dropout, power-rail brownout, sensor-rail). The pitch stops being an assertion and becomes a citation.
+
+**Verified supporting figure.** Swartwout & Jayne 2016, SmallSat abstract page: "Given the 40% failure rate of university missions." University-built missions are the platform's beachhead audience.
+
+**Training-duration benchmark (verified, ESA).** ESA Academy's Ladybird Guide to Spacecraft Communications course page states a 5-day workshop ("1 to 5 February 2027") that includes simulated operations: "students will be tasked to simulate operations and communications with their own spacecraft." A 5-day residential course is the comparator for "rehearsal is taught as a live cohort event," which is what OrbitDeck makes repeatable between cohorts.
+
+**Could NOT verify, and will not claim:**
+- Any NASA-stated flight-controller training duration. Eight candidate NASA URLs returned 404 or contained no duration; Wikipedia's article states none. The "~2 years to certify a flight controller" figure circulates widely and I could not reach a primary page that says it — do not put a number on this.
+- Langer & Bouwmeester 2016's subsystem failure percentages. The SmallSat abstract page is reachable (sample of 178 CubeSats) but the PDF is Cloudflare-blocked to direct fetch, so only the sample-size claim is verified; the percentage breakdown from secondary summaries is not reproduced here.
+- Any dollar/euro cost of a small-sat launch delay or on-orbit anomaly. Surveyed pages (Marsh, Bryce Tech SmallSat report, insurance trade press) state no plain per-delay/per-anomaly figure; financial-pitch decks that quote one will need to source it themselves.
+
+**Correction discipline.** A widely-circulated "41% of CubeSat failures are power subsystem" claim traces to secondary summaries of Langer & Bouwmeester; the closest *primary* figures verified this round are Swartwout's (two-thirds functional integration; 27/14/6 split within it). Use Swartwout, cite the PDF page, and state its sample (first 100 CubeSats, 1999–2012) rather than a bare percentage.
+
+Sources:
+- [Swartwout 2013, The First One Hundred CubeSats (PDF)](https://jossonline.com/storage/2021/08/0202-Swartwout-The-First-One-Hundred-Cubesats.pdf)
+- [Swartwout & Jayne 2016, University-Class Spacecraft by the Numbers (SmallSat abstract)](https://digitalcommons.usu.edu/smallsat/2016/TS13Education/1)
+- [Langer & Bouwmeester 2016, Reliability of CubeSats (SmallSat abstract)](https://digitalcommons.usu.edu/smallsat/2016/TS10AdvTech2/4)
+- [ESA Academy, Ladybird Guide to Spacecraft Communications 2027](https://education.esa.int/apply_for_the_ladybird_guide_to_spacecraft_communications_2027/)

@@ -29,6 +29,12 @@ import {
 } from '../../services/socketService';
 import { ReactionWheelSparkline } from './ReactionWheelSparkline';
 import type { ChartPoint } from './ReactionWheelChart';
+// MISSION-TIME-AXIS (audit): the strip chart's x-axis must speak mission time (T+), the
+// same domain every other console surface uses — NEVER the wall clock. During a mission-clock
+// HOLD the twin keeps ticking while mission time freezes, so a wall-clock stamp on the axis
+// advanced on a different domain than the data it labelled. The single-sourced formatter owns
+// the T+HH:MM:SS layout (missionClockFormat.ts's anti-divergence convention, NEW-TCLK-1).
+import { CLOCK_3H, formatMissionClock } from '../mcc/missionClockFormat';
 
 /** Quick-uplink literals typed against the shared vocabulary (compile-time membership). */
 const CMD_PURGE_VALVE: FlightCommand = 'PROPULSION_PURGE_VALVE';
@@ -45,6 +51,15 @@ const CMD_ENTER_SAFE_HOLD: FlightCommand = 'ADCS_ENTER_SAFE_HOLD';
 const ALARM_SAMPLE_MIN_INTERVAL_MS = 250;
 
 /**
+ * ALARM-EMPTY (audit 2026-12-01): the flt-health warnLow band, copied from the single-sourced
+ * channel catalog (`src/data/channelCatalog.ts:66`, `{ warnLow: 70, redlineLow: 40 }`). Green
+ * on the annunciator banner requires globalHealth at or above this band — a real, healthy
+ * measurement — not merely that the alarm LIST is empty. The catalog is a data module; this
+ * leaf pins the same value so green cannot be claimed for an unhealthy fleet.
+ */
+const FEED_HEALTHY_WARN_LOW = 70;
+
+/**
  * HIGH (audit 2026-09-30): a missing RW-2 reading must render as
  * unavailable, not throw. `state.reactionWheels[1]?.currentDrawAmps.toFixed(3)`
  * only optional-chained the ARRAY INDEX, so a frame that carries the RW-2 node
@@ -58,6 +73,19 @@ const ALARM_SAMPLE_MIN_INTERVAL_MS = 250;
  */
 function readTelemetry(value: number | undefined, digits: number): string {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : 'NO DATA';
+}
+
+/**
+ * ABSENT-SAMPLE (audit 2026-12-01): a strip-chart sample must carry an ABSENT reading as
+ * absence, not as a plausible zero. The pre-fix accumulator did `(x ?? 0).toFixed(n)`, so a
+ * dropped frame plotted a flat 0 A / 0 V / 0 Bar line — indistinguishable from a real zero —
+ * directly beside a tile that renders `NO DATA` for the same missing node (readTelemetry above).
+ * `NaN` is the project's in-band "not a measurement" marker: `Number.isFinite` already rejects
+ * it everywhere a sample is read, and the charts break their line on it rather than drawing a
+ * fabricated zero. A genuine `0` reading stays `0` — this only fires for undefined/null/NaN.
+ */
+function absentOr(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : Number.NaN;
 }
 
 // PERF-01 (2026-09-13): recharts used to be imported statically here, dragging
@@ -79,11 +107,11 @@ interface TelemetryDashboardProps {
 }
 
 interface TelemetryPoint extends ChartPoint {
-  rw2_temp: number;
-  bat_soc: number;
-  pitch_rate: number;
-  bus_v: number;
-  tank_pressure: number;
+  rw2_temp: number | null;
+  bat_soc: number | null;
+  pitch_rate: number | null;
+  bus_v: number | null;
+  tank_pressure: number | null;
 }
 
 export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
@@ -107,11 +135,15 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
   // entry therefore carries a monotonic id minted once at creation; the key is that
   // id, never the position. The counter lives in a ref so the id is stable across
   // re-renders and is never reset by a re-rendered list.
-  const nextLogIdRef = useRef(2);
-  const [commandLogs, setCommandLogs] = useState<{ id: number; time: string; text: string; success: boolean }[]>([
-    { id: 1, time: 'T-00:02:15', text: 'CCSDS TM/TC SYNC OK — 100 Hz PHYSICS / 10 Hz TELEMETRY', success: true },
-    { id: 2, time: 'T-00:01:40', text: 'DOWNLINK CARRIER LOCKED (2.048 Mbps) — ISTRAC GS-1', success: true },
-  ]);
+  // SEED-LOG (audit 2026-12-01): this list used to be seeded with two FABRICATED success
+  // events at first paint — "CCSDS TM/TC SYNC OK — 100 Hz PHYSICS / 10 Hz TELEMETRY" and
+  // "DOWNLINK CARRIER LOCKED … — ISTRAC GS-1", stamped with invented T- times as if they had
+  // happened this run (and the "100 Hz PHYSICS" rate was unbacked: the transport tick is
+  // 100 ms / 10 Hz). A cold terminal must read cold, not as a run that already succeeded.
+  // The log now starts empty; every row is minted by a real uplink (pushLog, below). The id
+  // counter starts past the (now absent) seeds so the monotonic-id contract is unchanged.
+  const nextLogIdRef = useRef(0);
+  const [commandLogs, setCommandLogs] = useState<{ id: number; time: string; text: string; success: boolean }[]>([]);
 
   // B06 (A07 MAJOR-1): seat truth from the room socket (same minimal pattern
   // the TCC console uses). No room → null role → SOLO → full vocabulary, so
@@ -180,21 +212,30 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
     lastSampleSecondRef.current = curSec;
     if (hasAlarm) lastAlarmSampleAtRef.current = Date.now();
 
-    const rw1 = state.reactionWheels.find((w) => w.id === 1)?.currentDrawAmps || 0;
-    const rw2Amps = rw2?.currentDrawAmps || 0;
-    const rw3 = state.reactionWheels.find((w) => w.id === 3)?.currentDrawAmps || 0;
-    const rw2Temp = rw2?.temperatureC || 0;
+    const rw1 = state.reactionWheels.find((w) => w.id === 1)?.currentDrawAmps;
+    const rw2Amps = rw2?.currentDrawAmps;
+    const rw3 = state.reactionWheels.find((w) => w.id === 3)?.currentDrawAmps;
+    const rw2Temp = rw2?.temperatureC;
 
+    // ABSENT-SAMPLE (audit 2026-12-01): an absent reading is NOT a zero. The chart and the
+    // tile must agree: tiles render NO DATA via readTelemetry (below); the strip chart carries
+    // absence through as a non-finite marker (absentOr) so the line BREAKS rather than drawing
+    // a fabricated 0 A / 0 V / 0 Bar line over a tile that says NO DATA. A genuine 0 is preserved.
+    //
+    // MISSION-TIME-AXIS (audit 2026-12-01): the x-axis speaks mission time (T+), not the wall
+    // clock. `toLocaleTimeString` advanced even when mission time was held (a HOLD freezes MET
+    // while the twin keeps ticking), so the strip's x-domain disagreed with the rest of the
+    // console. The mission clock is single-sourced through formatMissionClock (CLOCK_3H).
     const newPt: TelemetryPoint = {
-      time: new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      rw1_amps: parseFloat(rw1.toFixed(3)),
-      rw2_amps: parseFloat(rw2Amps.toFixed(3)),
-      rw3_amps: parseFloat(rw3.toFixed(3)),
-      rw2_temp: parseFloat(rw2Temp.toFixed(1)),
-      bat_soc: parseFloat((state.battery?.stateOfChargePct ?? 0).toFixed(1)),
-      pitch_rate: parseFloat((state.attitude?.ratesDegS?.[1] ?? 0).toFixed(4)),
-      bus_v: parseFloat((state.battery?.busVoltageV ?? 0).toFixed(2)),
-      tank_pressure: parseFloat((state.propulsion?.tankPressureBar ?? 0).toFixed(1)),
+      time: formatMissionClock(state.missionTimeSeconds, CLOCK_3H),
+      rw1_amps: absentOr(rw1),
+      rw2_amps: absentOr(rw2Amps),
+      rw3_amps: absentOr(rw3),
+      rw2_temp: absentOr(rw2Temp),
+      bat_soc: absentOr(state.battery?.stateOfChargePct),
+      pitch_rate: absentOr(state.attitude?.ratesDegS?.[1]),
+      bus_v: absentOr(state.battery?.busVoltageV),
+      tank_pressure: absentOr(state.propulsion?.tankPressureBar),
     };
 
     setHistory((prev) => {
@@ -217,8 +258,15 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
   const cmdBusyRef = useRef(false);
 
   const pushLog = (text: string, success: boolean) => {
-    const nowStr = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setCommandLogs(prev => [{ id: ++nextLogIdRef.current, time: nowStr, text, success }, ...prev.slice(0, 15)]);
+    // MISSION-TIME-AXIS (audit 2026-12-01): this terminal stamps its scrollback with the
+    // WALL clock (`new Date().toLocaleTimeString`), while the sibling CommandConsole — same
+    // uplink surface, same twin clock — stamps each entry with mission time T+ (derived from
+    // `useMissionClock().metSeconds`; CommandConsole.tsx:189-201). On a console where every
+    // other surface speaks T+, a wall-clock stamp here advances on a different domain than the
+    // twin data it reports (and keeps advancing through a mission-clock HOLD). Aligned to the
+    // SAME single-sourced mission clock the strip x-axis now uses.
+    const stamp = formatMissionClock(state.missionTimeSeconds, CLOCK_3H);
+    setCommandLogs(prev => [{ id: ++nextLogIdRef.current, time: stamp, text, success }, ...prev.slice(0, 15)]);
   };
 
   const handleSendCommand = async (cmdToRun?: string) => {
@@ -261,6 +309,15 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
     }
   };
 
+  // ALARM-EMPTY: a defensive view of the alarm feed. The prop is `AlarmItem[]`, but a real
+  // caller can hand us `undefined` across a not-yet-connected socket boundary (WorkspaceGrid
+  // passes `alarms ?? []`; ConsoleLayout passes useTwinAlarms()'s live list). `feedPresent`
+  // distinguishes a LIVE, evaluated feed (an array — even an empty one means "no active
+  // alarms") from an ABSENT feed (undefined — we were told nothing). Green requires BOTH a
+  // present feed AND a healthy real reading; absence of either is not evidence of health.
+  const feedPresent = Array.isArray(alarms);
+  const feed = alarms ?? [];
+
   return (
     <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden shadow-lg">
       <h1 className="sr-only">Telemetry Dashboard</h1>
@@ -277,16 +334,31 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             <span className="hidden sm:inline">ANNUNCIATOR:</span>
           </span>
 
-          {alarms.length === 0 ? (
-            <span className="text-xs font-mono text-mcc-nominal font-bold flex items-center space-x-1 min-w-0">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              {/* min-w-0 + truncate: without them this could not shrink, so at
-                  narrow widths it spilled out of the annunciator bar and read
-                  over the tabs below. */}
-              <span className="truncate">ALL SUBSYSTEMS NOMINAL (GREEN)</span>
-            </span>
+          {/* ALARM-EMPTY (audit 2026-12-01): the pre-fix banner keyed GREEN on LIST EMPTINESS
+              (`alarms.length === 0`), so an absent OR empty alarm feed rendered "ALL SUBSYSTEMS
+              NOMINAL (GREEN)". An empty feed is NOT a healthy reading — it is the absence of a
+              reading, and announcing GREEN there asserts a health the console was never told
+              (an empty list is also what a dead/stalled feed delivers). Two fixes: `(alarms ?? [])`
+              so an undefined feed cannot throw on `.length`, and green now requires a POSITIVE
+              health signal — a PRESENT feed (`feedPresent`) AND a REAL, healthy measurement from
+              the SAME state (globalHealth finite and ≥ the single-sourced flt-health warnLow,
+              channelCatalog.ts:66). Absence of the feed, or of a healthy reading, reads ALARM
+              FEED — NO DATA. NOTHING here pairs "empty" with "green"; the no-item state is
+              neutral, never green by default. */}
+          {!feedPresent || feed.length === 0 ? (
+            feedPresent && Number.isFinite(state.globalHealth) && state.globalHealth >= FEED_HEALTHY_WARN_LOW ? (
+              <span className="text-xs font-mono text-mcc-nominal font-bold flex items-center space-x-1 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">ALL SUBSYSTEMS NOMINAL (GREEN)</span>
+              </span>
+            ) : (
+              <span className="text-xs font-mono text-mcc-caution font-bold flex items-center space-x-1 min-w-0">
+                <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">ALARM FEED — NO DATA</span>
+              </span>
+            )
           ) : (
-            alarms.slice(0, 2).map(alarm => (
+            feed.slice(0, 2).map(alarm => (
               <button
                 key={alarm.id}
                 type="button"
@@ -377,7 +449,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[12px] leading-tight font-bold">ATTITUDE MODE</div>
                 <div className="text-sm font-extrabold text-mcc-info mt-0.5">{state.attitude.mode}</div>
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Rates: {state.attitude.ratesDegS.map(r => r.toFixed(3)).join(', ')} °/s</div>
+                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Rates: {state.attitude.ratesDegS.map(r => readTelemetry(r, 3)).join(', ')} °/s</div>
               </div>
 
               <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
@@ -448,7 +520,19 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[12px] leading-tight font-bold">SOLAR GENERATION</div>
                 <div className="text-sm font-extrabold text-mcc-caution mt-0.5">
-                  {((state.solarArrays[0]?.powerWatts ?? 0) + (state.solarArrays[1]?.powerWatts ?? 0)).toFixed(1)} W
+                  {(() => {
+                    // SOLAR-ABSENT (audit 2026-12-01): a missing array is NOT 0 W. The pre-fix
+                    // expression `(a ?? 0) + (b ?? 0)` silently contributed 0 for an absent wing,
+                    // so one missing array reported half the real total as if it were the whole,
+                    // and both missing rendered a confident "0.0 W". Both are absent data dressed
+                    // as a measurement. readTelemetry is the established "no measurement" path
+                    // every sibling tile uses; the total is only shown when BOTH wings report.
+                    const p0 = state.solarArrays[0]?.powerWatts;
+                    const p1 = state.solarArrays[1]?.powerWatts;
+                    const ok0 = typeof p0 === 'number' && Number.isFinite(p0);
+                    const ok1 = typeof p1 === 'number' && Number.isFinite(p1);
+                    return ok0 && ok1 ? `${(p0 + p1).toFixed(1)} W` : 'NO DATA W';
+                  })()}
                 </div>
                 <div className="text-[12px] leading-tight text-mcc-dim mt-1">Port + Starboard</div>
               </div>

@@ -60,6 +60,7 @@ function mount(overrides: Partial<ColdEntryBannerProps> = {}) {
     onOpenLimits: noop,
     onOpenSampleAar: noop,
     onOpenPricing: noop,
+    onOpenPilot: noop,
     ...overrides,
   };
   return render(<ColdEntryBanner {...props} />);

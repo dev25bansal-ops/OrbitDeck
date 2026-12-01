@@ -115,3 +115,56 @@ describe('ReactionWheelSparkline — the fallback domain auto-extends like the r
     expect(ys[1]).toBeLessThan(ys[0]);
   });
 });
+
+/**
+ * RATE-CAPTION (audit) — the header claimed "10 Hz Telemetry Streaming", but this strip is
+ * fed by an accumulator that samples once per MISSION second into a 30-point window
+ * (TelemetryDashboard.tsx:167-205, cap 30). The stale literal overstated the streaming rate
+ * by 10x. The caption must state the real cadence, or the header lies about the data.
+ *
+ * Red-on-revert: restoring the "10 Hz Telemetry Streaming" literal makes both assertions below
+ * fail (the /10\s*Hz/ match succeeds again).
+ */
+describe('RATE-CAPTION — the header states the real sampling cadence, not 10 Hz', () => {
+  it('does not claim 10 Hz telemetry when history is sampled at 1 Hz', () => {
+    const { container } = render(<ReactionWheelSparkline history={[pt(0, 0.4), pt(1, 0.4)]} />);
+    const header = container.textContent ?? '';
+    // RED on the pre-fix "10 Hz Telemetry Streaming" literal.
+    expect(header).not.toMatch(/10\s*Hz/);
+    // It states the real rate and window instead.
+    expect(header).toMatch(/1\s*Hz/);
+    expect(header).toMatch(/30/);
+  });
+});
+
+/**
+ * ABSENT-SAMPLE (audit) — the sparkline must BREAK its line at an absent (non-finite) sample
+ * instead of emitting "NaN" into the SVG path (which corrupts the path / draws a bogus segment
+ * over a dropped frame). It does this by re-issuing a fresh 'M' (a new subpath) after the gap.
+ *
+ * Red-on-revert: the pre-fix `history.map(...)` emitted `y(NaN)` = "NaN" in the `d`, so the RW-2
+ * path contained no clean break (and the text contained "NaN"). Skipping non-finite samples and
+ * restarting the subpath yields TWO 'M' commands around one absent middle sample.
+ */
+describe('ABSENT-SAMPLE — the sparkline breaks its line at an absent reading', () => {
+  it('splits the RW-2 path into two subpaths across a NaN sample, never "NaN"', () => {
+    const { container } = render(
+      <ReactionWheelSparkline history={[pt(0, 0.4), pt(1, Number.NaN), pt(2, 0.4)]} />,
+    );
+    const path = container.querySelector('path[stroke="#dc2626"]') as SVGPathElement | null;
+    expect(path).not.toBeNull();
+    const d = path!.getAttribute('d') ?? '';
+    // RED on the pre-fix y(NaN).toFixed(1) -> "NaN" in the path.
+    expect(d).not.toContain('NaN');
+    // A gap restarts the subpath: two 'M' commands (M… M…) instead of one continuous run.
+    expect((d.match(/M/g) ?? []).length).toBe(2);
+  });
+
+  it('keeps a real zero sample on one continuous subpath (no false gap)', () => {
+    const { container } = render(
+      <ReactionWheelSparkline history={[pt(0, 0.4), pt(1, 0), pt(2, 0.4)]} />,
+    );
+    const d = (container.querySelector('path[stroke="#dc2626"]') as SVGPathElement).getAttribute('d') ?? '';
+    expect((d.match(/M/g) ?? []).length).toBe(1);
+  });
+});

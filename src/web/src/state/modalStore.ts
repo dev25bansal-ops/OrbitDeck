@@ -39,7 +39,11 @@ export type ModalId =
   // The pricing surface existed, with its own 380-line test suite, and nothing
   // imported it — a complete price list with no door. See modalRegistry's
   // 'pricing' def for the wiring and ColdEntryBanner for the entry point.
-  | 'pricing';
+  | 'pricing'
+  // The pilot report and its owner-scoped AAR reader shipped fully tested and
+  // mounted nowhere. This id is its door (see modalRegistry's 'pilot' def and
+  // the banner / adoption-guide entry points).
+  | 'pilot';
 
 /** Flag-driven modals only; 'aar' rides on aarRecord presence (see header). */
 type OpenMap = Partial<Record<ModalId, boolean>>;

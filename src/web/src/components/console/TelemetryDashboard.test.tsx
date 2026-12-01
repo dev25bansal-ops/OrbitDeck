@@ -59,6 +59,10 @@ import { TelemetryDashboard } from './TelemetryDashboard';
 // The single-sourced "something is clearly wrong" trip point the RW-2 tile annunciates
 // on — imported, not restated, so the test cannot drift from the value the tile uses.
 import { ADCS_FAULT_TRIP_CURRENT_AMPS, FOD_THRESHOLDS, isFodBatteryWarning } from '@shared/fodThresholds';
+// MISSION-TIME-AXIS (finding 6): the strip chart's x-axis must speak mission time, the
+// same T+ domain every other console surface uses. The expectation is built from the
+// shared formatter, not a hand-typed literal, so the test cannot drift from the contract.
+import { CLOCK_3H, formatMissionClock } from '../mcc/missionClockFormat';
 
 const wheel = (id: number, currentDrawAmps: number, temperatureC: number): ReactionWheelState => ({
   id,
@@ -247,6 +251,8 @@ vi.mock('../../utils/audioManager', () => ({
 
 // Root element + header labels copied from ReactionWheelChart.tsx:36-45 so the probe cannot
 // disarm a structural assertion; the data-* attributes are read-only probes over `history`.
+// ABSENT-SAMPLE (finding 1): the probe exposes every channel raw, so an absent reading must
+// arrive as a non-finite number and the test can assert it never became a plotted zero.
 vi.mock('./ReactionWheelChart', () => ({
   ReactionWheelChart: ({ history = [] }: { history?: ChartPoint[] }) => (
     <div className="bg-mcc-panel p-3 rounded-xl border border-mcc-line shadow-sm">
@@ -254,14 +260,33 @@ vi.mock('./ReactionWheelChart', () => ({
         <span className="text-xs font-mono font-bold text-mcc-text">
           REACTION WHEEL MOTOR CURRENT STRIP CHART (AMPS)
         </span>
-        <span className="text-[10px] font-mono text-mcc-dim">10 Hz Telemetry Streaming</span>
+        <span className="text-[10px] font-mono text-mcc-dim">1 Hz · 30-sample window</span>
       </div>
       <div data-testid="rw-chart-probe" data-points={String(history.length)}>
-        {history.map((p, i) => (
-          <span key={`${p.time}-${i}`} data-testid={`rw-pt-${i}`}>
-            {p.rw2_amps.toFixed(3)}
-          </span>
-        ))}
+        {history.map((p, i) => {
+          const pt = p as ChartPoint & {
+            bat_soc?: number | null;
+            pitch_rate?: number | null;
+            bus_v?: number | null;
+            tank_pressure?: number | null;
+          };
+          return (
+            <span
+              key={`${p.time}-${i}`}
+              data-testid={`rw-pt-${i}`}
+              data-time={p.time}
+              data-rw1={String(p.rw1_amps)}
+              data-rw2={String(p.rw2_amps)}
+              data-rw3={String(p.rw3_amps)}
+              data-bat-soc={String(pt.bat_soc)}
+              data-pitch-rate={String(pt.pitch_rate)}
+              data-bus-v={String(pt.bus_v)}
+              data-tank-pressure={String(pt.tank_pressure)}
+            >
+              {p.rw2_amps.toFixed(3)}
+            </span>
+          );
+        })}
       </div>
     </div>
   ),
@@ -292,6 +317,40 @@ function latestChartRw2Amps(container: HTMLElement): string | null {
   if (n === 0) return null;
   const last = container.querySelector(`[data-testid="rw-pt-${n - 1}"]`);
   return last ? (last.textContent ?? '').trim() : null;
+}
+
+/** Raw string of the `data-{key}` probe on the most recent history point. */
+function latestChannelRaw(container: HTMLElement, key: 'rw1' | 'rw2' | 'rw3'): string {
+  const probe = container.querySelector('[data-testid="rw-chart-probe"]');
+  if (!probe) throw new Error('lazy chart subtree never rendered');
+  const n = Number(probe.getAttribute('data-points'));
+  if (n === 0) throw new Error('no history point sampled');
+  const last = container.querySelector(`[data-testid="rw-pt-${n - 1}"]`);
+  if (!last) throw new Error('most recent chart point not found');
+  return last.getAttribute(`data-${key}`) ?? '';
+}
+
+/** Raw string of an extra per-sample channel (`bat_soc`, `bus_v`, …) on the latest point. */
+function latestAuxRaw(
+  container: HTMLElement,
+  key: 'bat-soc' | 'pitch-rate' | 'bus-v' | 'tank-pressure',
+): string {
+  const probe = container.querySelector('[data-testid="rw-chart-probe"]');
+  if (!probe) throw new Error('lazy chart subtree never rendered');
+  const n = Number(probe.getAttribute('data-points'));
+  if (n === 0) throw new Error('no history point sampled');
+  const last = container.querySelector(`[data-testid="rw-pt-${n - 1}"]`);
+  if (!last) throw new Error('most recent chart point not found');
+  return last.getAttribute(`data-${key}`) ?? '';
+}
+
+/** The x-axis `time` stamp on every point already in history. */
+function chartTimes(container: HTMLElement): string[] {
+  const probe = container.querySelector('[data-testid="rw-chart-probe"]');
+  if (!probe) throw new Error('lazy chart subtree never rendered');
+  return Array.from(probe.querySelectorAll('[data-testid^="rw-pt-"]')).map(
+    (el) => el.getAttribute('data-time') ?? '',
+  );
 }
 
 /** Renders the lazy chart chunk (React.lazy resolves in a microtask, not a timer). */
@@ -377,7 +436,12 @@ describe('K4-30 — RW-2 resolved by identity, so tile and chart cannot disagree
     expect(tileValue(container, 'RW-2 MOTOR CURRENT').text).toBe('NO DATA A');
     expect(tileValue(container, 'RW-2 TEMPERATURE').text).toBe('NO DATA °C');
     expect(tileValue(container, 'RW-2 MOTOR CURRENT').className).not.toContain('text-mcc-critical');
-    expect(latestChartRw2Amps(container)).toBe('0.000');
+    // ABSENT-SAMPLE (finding 1): the chart series for a missing wheel must NOT carry a
+    // plausible 0.000 A — that plots as a flat, real-looking zero line beside a tile that
+    // says NO DATA. The absent reading now arrives as a non-finite marker the chart can
+    // break the line on. (This assertion was `0.000` before the fix: it pinned exactly the
+    // defect the audit found — a dropped frame coalesced to a zero.)
+    expect(Number.isFinite(Number(latestChannelRaw(container, 'rw2')))).toBe(false);
   });
 });
 
@@ -444,25 +508,30 @@ describe('K4-48 — prepended command log keyed by monotonic id, never by positi
       />,
     );
 
+    // SEED-LOG (audit 2026-12-01): the terminal now starts COLD — the two fabricated seed
+    // rows ("CCSDS TM/TC SYNC OK …"/"DOWNLINK CARRIER LOCKED …") were removed. This test
+    // previously anchored its identity assertion on those seeds; it now anchors on the FIRST
+    // REAL row (the first REJECT) and proves the same monotonic-id property against the real
+    // list: after a second prepend, the first row's DOM node is reused for the first entry
+    // under `key={idx}`, but must carry its own text under `key={log.id}`.
     const before = logRows(container);
-    expect(before).toHaveLength(2);
-    const seedNode = before[0]; // "CCSDS TM/TC SYNC OK ..."
-    const secondSeedNode = before[1]; // "DOWNLINK CARRIER LOCKED ..."
+    expect(before).toHaveLength(0);
 
     submitTerminal(container, 'ZZZ_NOT_A_FLIGHT_COMMAND');
+    const firstRow = logRows(container)[0];
+    expect(firstRow.textContent).toContain('ZZZ_NOT_A_FLIGHT_COMMAND');
+
     submitTerminal(container, 'ALSO_NOT_A_FLIGHT_COMMAND');
 
     const after = logRows(container);
-    expect(after).toHaveLength(4);
+    expect(after).toHaveLength(2);
     expect(after[0].textContent).toContain('ALSO_NOT_A_FLIGHT_COMMAND');
     expect(after[1].textContent).toContain('ZZZ_NOT_A_FLIGHT_COMMAND');
     // RED on the pre-fix `key={idx}`: position 0 is re-bound to the newest entry, so the node
-    // that held the CCSDS line survives at index 0 with the REJECT text inside it, and the
-    // CCSDS text migrates onto the DOWNLINK node. Identity + text must travel together.
-    expect(after[2]).toBe(seedNode);
-    expect(after[2].textContent).toContain('CCSDS TM/TC SYNC OK');
-    expect(after[3]).toBe(secondSeedNode);
-    expect(after[3].textContent).toContain('DOWNLINK CARRIER LOCKED');
+    // that held the ZZZ line survives at index 0 with the REJECT-2 text inside it, and the ZZZ
+    // text migrates onto the next node. Identity + text must travel together.
+    expect(after[1]).toBe(firstRow);
+    expect(after[1].textContent).toContain('ZZZ_NOT_A_FLIGHT_COMMAND');
     // A broken id mint (constant id) surfaces as React's duplicate-key warning.
     expect(errorSpy).not.toHaveBeenCalledWith(
       expect.stringContaining('same key'),
@@ -1212,5 +1281,332 @@ describe('RW2-CURRENT-TIER — the RW-2 current tile trips on the single-sourced
     );
     await flushLazyChart();
     expect(tileValue(container, 'RW-2 MOTOR CURRENT').className).not.toContain('text-mcc-critical');
+  });
+});
+
+/**
+ * ABSENT-SAMPLE (audit) — the strip-chart history accumulator coalesced an ABSENT reading to
+ * 0 (TelemetryDashboard.tsx:183-198: `rw1_amps … || 0`, `bat_soc: … ?? 0`, `pitch_rate: …
+ * ?? 0`, `bus_v: … ?? 0`, `tank_pressure: … ?? 0`). The tiles beside the chart render
+ * `NO DATA` for exactly this case (readTelemetry, :59); the chart path bypassed it. A dropped
+ * frame therefore plotted a flat 0 A / 0 V / 0 Bar line — indistinguishable from a real zero —
+ * under a tile that says NO DATA. The fix carries the absence through as a non-finite marker
+ * (NaN) so the line can BREAK at the gap.
+ *
+ * Red-on-revert: revert any field to `?? 0`/`|| 0` and its sample becomes a finite 0, so the
+ * matching `Number.isFinite(...) === false` assertion below fails with "... expected false,
+ * received true".
+ */
+describe('ABSENT-SAMPLE — an absent reading is carried as absence, not a plotted zero', () => {
+  /** Number of finite samples among the RW channels that a missing wheel would zero. */
+  function finiteCount(container: HTMLElement): number {
+    const probe = container.querySelector('[data-testid="rw-chart-probe"]');
+    if (!probe) throw new Error('lazy chart subtree never rendered');
+    return Array.from(probe.querySelectorAll('[data-testid^="rw-pt-"]')).reduce((n, el) => {
+      return (
+        n +
+        (['data-rw1', 'data-rw2', 'data-rw3'].filter((a) =>
+          Number.isFinite(Number(el.getAttribute(a))),
+        ).length > 0
+          ? 1
+          : 0)
+      );
+    }, 0);
+  }
+
+  it('carries an absent wheel current through as non-finite, never 0 A', async () => {
+    const missingAll: SatelliteState = { ...BASE, reactionWheels: [] };
+    const { container } = render(
+      <TelemetryDashboard
+        state={missingAll}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    // RED on `|| 0`: each absent wheel rendered a finite 0.000 A.
+    for (const key of ['rw1', 'rw2', 'rw3'] as const) {
+      expect(Number.isFinite(Number(latestChannelRaw(container, key))), `${key} was coalesced`).toBe(false);
+    }
+    // The whole sample is absent — there is no finite series value to plot.
+    expect(finiteCount(container)).toBe(0);
+  });
+
+  it('carries absent bus voltage / SoC / pitch rate / tank pressure through as non-finite', async () => {
+    const missing: SatelliteState = {
+      ...BASE,
+      battery: { ...BASE.battery, busVoltageV: null as unknown as number, stateOfChargePct: null as unknown as number },
+      attitude: { ...BASE.attitude, ratesDegS: [0.001, null as unknown as number, 0.001] },
+      propulsion: { ...BASE.propulsion, tankPressureBar: null as unknown as number },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={missing}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    // RED on `?? 0`: every one of these plotted a plausible 0.
+    expect(Number.isFinite(Number(latestAuxRaw(container, 'bat-soc')))).toBe(false);
+    expect(Number.isFinite(Number(latestAuxRaw(container, 'pitch-rate')))).toBe(false);
+    expect(Number.isFinite(Number(latestAuxRaw(container, 'bus-v')))).toBe(false);
+    expect(Number.isFinite(Number(latestAuxRaw(container, 'tank-pressure')))).toBe(false);
+  });
+
+  it('still plots a REAL zero reading as a finite 0, not as absence (control)', async () => {
+    // The falsy-vs-absent trap: a genuine 0 A wheel / 0 Bar tank is telemetry and must plot.
+    const zeroed: SatelliteState = {
+      ...BASE,
+      reactionWheels: [wheel(1, 0, 24), wheel(2, 0, 30), wheel(3, 0, 22.5)],
+      propulsion: { ...BASE.propulsion, tankPressureBar: 0 },
+    };
+    const { container } = render(
+      <TelemetryDashboard
+        state={zeroed}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    expect(latestChannelRaw(container, 'rw2')).toBe('0');
+    expect(latestChannelRaw(container, 'rw1')).toBe('0');
+    expect(latestAuxRaw(container, 'tank-pressure')).toBe('0');
+  });
+});
+
+/**
+ * SOLAR-ABSENT (audit) — the SOLAR GENERATION tile summed `(solarArrays[0]?.powerWatts ?? 0) +
+ * (solarArrays[1]?.powerWatts ?? 0)` (TelemetryDashboard.tsx:451). A missing array silently
+ * contributed 0, so one missing → half the real total shown as if it were the whole, both
+ * missing → a confident "0.0 W". Both are absent data dressed as a measurement. Every sibling
+ * tile routes through readTelemetry; this one did not.
+ */
+describe('SOLAR-ABSENT — the solar tile never fabricates a total from missing arrays', () => {
+  it('renders NO DATA when BOTH arrays are missing (was "0.0 W")', () => {
+    const noSolar: SatelliteState = { ...BASE, solarArrays: [] };
+    const { container } = render(
+      <TelemetryDashboard
+        state={noSolar}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+    // RED on the pre-fix expression: both `?? 0` → "0.0 W".
+    expect(tileValue(container, 'SOLAR GENERATION').text).toBe('NO DATA W');
+  });
+
+  it('renders NO DATA, not half the total, when ONE array is missing', () => {
+    // Port present (160 W), starboard absent. The pre-fix sum yields "160.0 W" — which
+    // reads as the FULL generation while the starboard wing is simply not reported.
+    const oneWing: SatelliteState = { ...BASE, solarArrays: [solar('Port', 160)] };
+    const { container } = render(
+      <TelemetryDashboard
+        state={oneWing}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+    expect(tileValue(container, 'SOLAR GENERATION').text).toBe('NO DATA W');
+  });
+
+  it('still renders the real total when both arrays report (control)', () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    openEpsTab(container);
+    // BASE: Port 160 + Starboard 158 = 318.0 W.
+    expect(tileValue(container, 'SOLAR GENERATION').text).toBe('318.0 W');
+  });
+});
+
+/**
+ * ALARM-EMPTY (audit) — the annunciator keyed GREEN on LIST EMPTINESS (TelemetryDashboard.tsx:
+ * 280-286: `alarms.length === 0 ? <span>ALL SUBSYSTEMS NOMINAL (GREEN)</span>`). An empty or
+ * absent alarm FEED is not, by itself, a healthy reading — it is the absence of a reading.
+ * Claiming "ALL SUBSYSTEMS NOMINAL (GREEN)" there asserts a health the console has not been told.
+ * GREEN now requires a POSITIVE health signal: a present feed AND a healthy real measurement
+ * (globalHealth finite and ≥ the flt-health warnLow band, channelCatalog.ts:66 = 70).
+ */
+describe('ALARM-EMPTY — green requires a healthy reading, not merely an empty list', () => {
+  it('does NOT claim ALL SUBSYSTEMS NOMINAL on an empty feed with no healthy reading', () => {
+    // The unevaluated/cold case: an empty list AND no health measurement in state.
+    const noHealth = { ...BASE, globalHealth: Number.NaN };
+    const { container } = render(
+      <TelemetryDashboard
+        state={noHealth}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    // RED on `alarms.length === 0`: an empty list alone announced GREEN.
+    expect(container.textContent).not.toContain('ALL SUBSYSTEMS NOMINAL');
+    expect(container.textContent).toContain('ALARM FEED — NO DATA');
+  });
+
+  it('does NOT claim ALL SUBSYSTEMS NOMINAL when global health is below the warnLow band', () => {
+    // 60% is under the flt-health warnLow (70) — an unhealthy real reading. The pre-fix banner
+    // ignored health entirely and went green on the empty list.
+    const unhealthy = { ...BASE, globalHealth: 60 };
+    const { container } = render(
+      <TelemetryDashboard
+        state={unhealthy}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    expect(container.textContent).not.toContain('ALL SUBSYSTEMS NOMINAL');
+    expect(container.textContent).toContain('ALARM FEED — NO DATA');
+  });
+
+  it('does not throw and does not claim GREEN on an ABSENT (undefined) alarm feed', () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={undefined as unknown as AlarmItem[]}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    // RED on `alarms.length`: an absent feed threw on `.length` before the fix and also
+    // asserted GREEN.
+    expect(container.textContent).not.toContain('ALL SUBSYSTEMS NOMINAL');
+    expect(container.textContent).toContain('ALARM FEED — NO DATA');
+  });
+
+  it('DOES claim ALL SUBSYSTEMS NOMINAL when the feed is present and the reading is healthy (control)', () => {
+    // A live, evaluated feed with no active alarms AND a healthy globalHealth (96 ≥ 70) is a
+    // positive health signal, so GREEN is honest here.
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE /* globalHealth: 96 */}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    expect(container.textContent).toContain('ALL SUBSYSTEMS NOMINAL');
+  });
+
+  it('still annunciates a real active alarm (control)', () => {
+    const active: AlarmItem[] = [
+      {
+        id: 'e1',
+        timestamp: 0,
+        subsystem: 'adcs',
+        component: 'RW-2',
+        severity: 'critical',
+        title: 'RW2 overcurrent',
+        message: 'RW2 overcurrent',
+        acknowledged: false,
+        cleared: false,
+      },
+    ];
+    const { container } = render(
+      <TelemetryDashboard
+        state={{ ...BASE, activeAlarmsCount: 1 }}
+        alarms={active}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    expect(container.textContent).toContain('RW2 overcurrent');
+  });
+});
+
+/**
+ * SEED-LOG (audit) — two HARDCODED uplink-terminal entries were seeded at first paint
+ * (TelemetryDashboard.tsx:111-114):
+ *   "CCSDS TM/TC SYNC OK — 100 Hz PHYSICS / 10 Hz TELEMETRY" at T-00:02:15
+ *   "DOWNLINK CARRIER LOCKED (2.048 Mbps) — ISTRAC GS-1"        at T-00:01:40
+ * They are fabricated success events, stamped with fabricated T- times, as if they occurred
+ * this run — and "100 Hz PHYSICS" restates a rate this transport does not run (the tick is
+ * 100 ms / 10 Hz). A cold terminal must read cold, not as a run that already succeeded.
+ */
+describe('SEED-LOG — the terminal is cold at first paint, with no fabricated run events', () => {
+  it('starts with no fabricated command-log entries', () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    // RED on the seed array: two rows are present before any command is sent.
+    expect(logRows(container)).toHaveLength(0);
+    expect(container.textContent).not.toContain('CCSDS TM/TC SYNC OK');
+    expect(container.textContent).not.toContain('DOWNLINK CARRIER LOCKED');
+    // And the unbacked rate claim is gone with it.
+    expect(container.textContent).not.toContain('100 Hz PHYSICS');
+  });
+
+  it('stamps a real uplink log line with mission time (T+), not the wall clock', () => {
+    // MISSION-TIME-AXIS (finding 6, surfacing on the terminal): the same wall-clock domain
+    // drift the strip x-axis carried. CommandConsole (the sibling uplink surface) stamps T+;
+    // this terminal used `new Date().toLocaleTimeString` → "HH:MM:SS", a different domain.
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE /* missionTimeSeconds: 42.4 */}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    submitTerminal(container, 'ZZZ_NOT_A_FLIGHT_COMMAND');
+    const row = logRows(container)[0]?.textContent ?? '';
+    const stampMatch = row.match(/^\[([^\]]+)\]/);
+    expect(stampMatch, `no [stamp] on log row: ${row}`).not.toBeNull();
+    // RED on the wall-clock stamp: renders "HH:MM:SS" with no T+ prefix.
+    expect(stampMatch![1]).toMatch(/^T\+\d{3}:\d{2}:\d{2}$/);
+    expect(stampMatch![1]).toBe(formatMissionClock(BASE.missionTimeSeconds, CLOCK_3H));
+  });
+});
+
+/**
+ * MISSION-TIME-AXIS (audit) — the strip chart stamped each sample with
+ * `new Date().toLocaleTimeString('en-US', …)` (TelemetryDashboard.tsx:189): WALL clock, on a
+ * console where every other surface speaks mission time (T+). During a mission-clock HOLD the
+ * twin keeps ticking while mission time freezes, so the strip's x-axis advanced on a different
+ * domain than the data it labelled.
+ */
+describe('MISSION-TIME-AXIS — the strip chart x-axis is mission time, not wall clock', () => {
+  it('stamps each sample with a T+ mission-clock label', async () => {
+    const { container } = render(
+      <TelemetryDashboard
+        state={BASE /* missionTimeSeconds: 42.4 */}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    const times = chartTimes(container);
+    expect(times.length).toBeGreaterThan(0);
+    for (const t of times) {
+      // Mission-clock shape: T+HH:MM:SS. RED on the wall-clock toLocaleTimeString stamp,
+      // which renders "HH:MM:SS" with no T+ prefix.
+      expect(t).toMatch(/^T\+\d{3}:\d{2}:\d{2}$/);
+    }
+    // And it carries the actual mission-elapsed value, via the shared formatter.
+    expect(times[times.length - 1]).toBe(formatMissionClock(BASE.missionTimeSeconds, CLOCK_3H));
   });
 });

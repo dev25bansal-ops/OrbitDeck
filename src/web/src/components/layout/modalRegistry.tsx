@@ -133,6 +133,11 @@ const CampaignRunner = React.lazy(() => import('../campaign/CampaignRunner').the
 const FmecaMappingModal = React.lazy(() => import('../adoption/FmecaMappingModal').then(m => ({ default: m.FmecaMappingModal })));
 // C06: post-scenario alarm history review timeline.
 const AlarmHistoryModal = React.lazy(() => import('../mcc/AlarmHistoryModal').then(m => ({ default: m.AlarmHistoryModal })));
+// The pilot report and its owner-scoped AAR reader (services/aarHistory) shipped
+// fully tested and imported by nothing — a customer-facing trajectory report with
+// no door. This is that door (banner + adoption guide open it). Lazy like every
+// other modal so its fetch/AAR graph stays off the entry chunk.
+const PilotReportModal = React.lazy(() => import('../pilot/PilotReportModal').then(m => ({ default: m.PilotReportModal })));
 
 // ── the registry ─────────────────────────────────────────────────────────────
 // escapeOrder mirrors the historical M-5 chain exactly (cert first, alarm
@@ -458,6 +463,14 @@ export const MODAL_DEFS: readonly ModalDef[] = [
       title: 'Alarm History — Mission Timeline Review',
     },
     render: (_ctx, close) => <AlarmHistoryModal onClose={close} />,
+  },
+  {
+    id: 'pilot',
+    storeId: 'pilot',
+    title: 'Pilot Report — your stored rehearsals',
+    routeName: '/modal:pilot',
+    escapeOrder: 19,
+    render: (_ctx, close) => <PilotReportModal onClose={close} />,
   },
 ];
 

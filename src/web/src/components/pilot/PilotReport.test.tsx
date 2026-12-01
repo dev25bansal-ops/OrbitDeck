@@ -1,0 +1,331 @@
+/**
+ * PilotReport — the pilot report renders ONLY what the store returned.
+ *
+ * WHAT THIS PINS, and the failure each pin replaces:
+ *
+ *   1. ROWS COME FROM THE DATA (not from a literal). A fixture with two
+ *      stored runs must produce exactly two rows, and each row's scenario
+ *      title, status, score, duration and stored id must be the fixture's.
+ *      The regression: a report that ships its own sample table looks
+ *      identical to a working one until a customer reads it.
+ *
+ *   2. THE THREE HEADLINE FIGURES EQUAL THE FIXTURE'S OWN ARITHMETIC. The
+ *      expected first-run date, best score and mean duration are computed
+ *      here from the SAME fixture (never typed in), so the assertion cannot
+ *      drift from the data and cannot pass for a hardcoded panel.
+ *
+ *   3. AN EMPTY STORE SAYS SO PLAINLY — and a store that could not be READ
+ *      says THAT, with no numbers and no "no runs yet" wording. Turning
+ *      "cannot read" into "no runs" fabricates a customer's history; the
+ *      fixture-free assertions below measure the absence of `pilot-first-run`
+ *      / `pilot-best-score` / `pilot-mean-duration` and of any digit-bearing
+ *      figure tile in both states.
+ *
+ *   4. THE BASELINE CARRIES ITS BASIS QUALIFIER (W59/ISS-14) on every row
+ *      that shows an expert comparison — the 95 s / 165 s figures are
+ *      planning estimates, and this panel is customer-facing.
+ *
+ * House rules: ZERO jest-dom matchers (plain `expect(...).toBe/not.toBe`
+ * over `textContent` and queries), complete record literals, `fetch` stubbed
+ * at the global boundary as the sibling service suites do
+ * (commercialService.test.ts, apiAuth.test.ts), and an injected clock-free
+ * path: `storedAt` values are fixed ISO strings, never `new Date()`.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { PilotReport } from './PilotReport';
+import type { StoredAarRecord } from '../../services/aarHistory';
+
+vi.mock('../../services/apiAuth', () => ({
+  getApiToken: vi.fn().mockResolvedValue('test-token'),
+  clearApiToken: vi.fn(),
+}));
+
+import { getApiToken } from '../../services/apiAuth';
+
+/**
+ * One complete stored record literal. Every field the report can render is
+ * present, so a row assertion below is measuring the panel rather than a
+ * fallback path.
+ */
+const storedRecord = (overrides: Partial<StoredAarRecord> = {}): StoredAarRecord => ({
+  id: 'rec-001',
+  scenarioId: 'SCN-RW2-01',
+  scenarioTitle: 'RW-2 Bearing Friction — Separation Tip-Off',
+  startTime: 1_760_000_000_000,
+  endTime: 1_760_000_090_000,
+  durationSeconds: 90,
+  stepsCompleted: 4,
+  totalSteps: 4,
+  status: 'Recovered',
+  score: 91,
+  reactionTimeSeconds: 8,
+  hesitationCount: 1,
+  mistakes: [],
+  seniorBaselineComparison: {
+    expertTimeSeconds: 95,
+    averageOperatorTimeSeconds: 165,
+    userTimeSeconds: 90,
+    basis: 'planning_estimate',
+  },
+  telemetryLogCount: 512,
+  subsystemIntegrityPcts: { adcs: 100, eps: 96, thermal: 98, comms: 100 },
+  ...overrides,
+});
+
+interface FixtureEntry {
+  id: string;
+  storedAt: string;
+  record: StoredAarRecord;
+}
+
+/**
+ * The fixture: three runs, deliberately unordered by date and with a mix of
+ * scores/durations so best/max is not the first row and the mean is not an
+ * integer.
+ */
+const FIXTURE: FixtureEntry[] = [
+  {
+    id: 'rec-b',
+    storedAt: '2026-11-04T09:30:00.000Z',
+    record: storedRecord({ id: 'rec-b', scenarioTitle: 'EPS Load Shed', score: 74, durationSeconds: 120 }),
+  },
+  {
+    id: 'rec-a',
+    storedAt: '2026-11-02T07:15:00.000Z',
+    record: storedRecord({ id: 'rec-a', scenarioTitle: 'RW-2 Bearing Friction', score: 91, durationSeconds: 90 }),
+  },
+  {
+    id: 'rec-c',
+    storedAt: '2026-11-06T18:45:00.000Z',
+    record: storedRecord({ id: 'rec-c', scenarioTitle: 'Thermal Runaway Drill', score: 88, durationSeconds: 105 }),
+  },
+];
+
+/** The expected headline figures, computed from the SAME fixture the panel gets. */
+function expectedFromFixture(entries: FixtureEntry[]) {
+  const timestamps = entries.map((e) => Date.parse(e.storedAt));
+  const scores = entries.map((e) => e.record.score as number);
+  const durations = entries.map((e) => e.record.durationSeconds as number);
+  return {
+    firstStoredRun: new Date(Math.min(...timestamps)).toISOString().slice(0, 10),
+    bestScore: Math.max(...scores),
+    meanDuration: durations.reduce((s, d) => s + d, 0) / durations.length,
+  };
+}
+
+function stubFetchOk(body: unknown): ReturnType<typeof vi.fn> {
+  const mock = vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => body,
+  }));
+  vi.stubGlobal('fetch', mock);
+  return mock as unknown as ReturnType<typeof vi.fn>;
+}
+
+beforeEach(() => {
+  vi.mocked(getApiToken).mockReset().mockResolvedValue('test-token');
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Whole-panel text, whitespace-collapsed — for presence/absence claims. */
+const panelText = (): string => (document.body.textContent ?? '').replace(/\s+/g, ' ');
+
+describe('PilotReport — the table is the stored data', () => {
+  it('renders one row per stored entry, with the fixture\'s own values', async () => {
+    stubFetchOk({ aars: FIXTURE, total: FIXTURE.length, returned: FIXTURE.length, limit: 50, offset: 0 });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-table')).not.toBeNull();
+    });
+
+    const rows = document.querySelectorAll('[data-testid^="pilot-row-"]');
+    expect(rows.length).toBe(FIXTURE.length);
+
+    // Every id, title, status, score and stored-id appears; each row's cells
+    // carry the record they came from (not a shared literal).
+    for (const entry of FIXTURE) {
+      const row = screen.getByTestId(`pilot-row-${entry.id}`);
+      const text = (row.textContent ?? '').replace(/\s+/g, ' ');
+      expect(text).toContain(entry.record.scenarioTitle);
+      expect(text).toContain(String(entry.record.status));
+      expect(text).toContain(String(entry.record.score));
+      expect(text).toContain(entry.id);
+    }
+
+    // The request went to the owner-scoped history route, with the bearer token.
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/aar?limit=50');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-token');
+  });
+
+  it('qualifies the expert baseline on every row that compares against it (W59)', async () => {
+    stubFetchOk({ aars: FIXTURE });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-table')).not.toBeNull();
+    });
+
+    for (const entry of FIXTURE) {
+      const text = (screen.getByTestId(`pilot-row-${entry.id}`).textContent ?? '').replace(/\s+/g, ' ');
+      expect(text).toContain('vs expert 95 s');
+      expect(text).toContain('planning estimate');
+    }
+    // No institutional attribution, as on the debrief panel.
+    expect(panelText()).not.toMatch(/istrac|nasa|esa|ntrs|sfrm|ecss/i);
+  });
+});
+
+describe('PilotReport — the three headline figures are computed from the data', () => {
+  it('shows first stored run, best score and mean duration equal to the fixture arithmetic', async () => {
+    stubFetchOk({ aars: FIXTURE });
+    render(<PilotReport />);
+
+    const expected = expectedFromFixture(FIXTURE);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-first-run')).not.toBeNull();
+    });
+
+    expect(screen.getByTestId('pilot-first-run').textContent).toBe(expected.firstStoredRun);
+    expect(screen.getByTestId('pilot-best-score').textContent).toBe(String(expected.bestScore));
+    // 315 / 3 = 105 exactly — assert against the fixture's own division, in
+    // the same integer-aware formatting the panel uses.
+    const mean = expected.meanDuration;
+    const expectedMeanText = `${Number.isInteger(mean) ? String(mean) : mean.toFixed(1)} s`;
+    expect(screen.getByTestId('pilot-mean-duration').textContent).toBe(expectedMeanText);
+
+    // And the figures are NOT the fallback constants a fabricated panel would
+    // plausibly ship (0 / 100 / first-row values differ from these).
+    expect(screen.getByTestId('pilot-best-score').textContent).not.toBe('0');
+    expect(screen.getByTestId('pilot-first-run').textContent).not.toBe(
+      FIXTURE[0].storedAt.slice(0, 10),
+    ); // the FIRST ROW is not the earliest run — 11-04 vs 11-02
+  });
+
+  it('omits a figure no record can supply, and says which one — never a placeholder', async () => {
+    // No score on any record: best score is not computable; the other two are.
+    // `score` is OPTIONAL on StoredAarRecord (the server's loose schema treats
+    // it as optional), so the field is omitted — never cast to undefined.
+    const noScores: FixtureEntry[] = FIXTURE.map((e) => {
+      const { score: _score, ...recordWithoutScore } = e.record;
+      return { ...e, record: recordWithoutScore };
+    });
+    stubFetchOk({ aars: noScores });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-table')).not.toBeNull();
+    });
+
+    expect(screen.queryByTestId('pilot-best-score')).toBeNull();
+    expect(screen.getByTestId('pilot-first-run')).not.toBeNull();
+    expect(screen.getByTestId('pilot-mean-duration')).not.toBeNull();
+    expect(screen.getByTestId('pilot-missing').textContent).toContain('best score');
+    // The score column says "not recorded", not "0".
+    const firstRow = screen.getByTestId('pilot-row-rec-b');
+    expect(firstRow.textContent).toContain('not recorded');
+    expect(firstRow.textContent).not.toContain(' 0 ');
+  });
+});
+
+describe('PilotReport — empty and failed reads are different, and both are honest', () => {
+  it('a successful read with zero records says there are no stored runs yet', async () => {
+    stubFetchOk({ aars: [], total: 0, returned: 0, limit: 50, offset: 0 });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-empty')).not.toBeNull();
+    });
+
+    const text = panelText();
+    expect(text).toContain('No stored runs yet');
+    // It is a statement about the STORE, not a capability claim about the product.
+    expect(text).not.toMatch(/cannot|unable|unsupported|coming soon|not available/i);
+    // No figures, no table, no fabricated numbers anywhere.
+    expect(screen.queryByTestId('pilot-best-score')).toBeNull();
+    expect(screen.queryByTestId('pilot-first-run')).toBeNull();
+    expect(screen.queryByTestId('pilot-mean-duration')).toBeNull();
+    expect(screen.queryByTestId('pilot-table')).toBeNull();
+    expect(text).not.toMatch(/\d+(\.\d+)? ?s vs expert/);
+  });
+
+  it('a missing token renders "not signed in" and NO numbers — never "no runs"', async () => {
+    vi.mocked(getApiToken).mockResolvedValue(null);
+    const fetchMock = stubFetchOk({ aars: FIXTURE });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-failure')).not.toBeNull();
+    });
+
+    const text = panelText();
+    expect(text).toContain('Not signed in');
+    // The decisive claim: a failed read must NOT be reported as an empty store.
+    expect(text).not.toContain('No stored runs yet');
+    expect(screen.queryByTestId('pilot-best-score')).toBeNull();
+    expect(screen.queryByTestId('pilot-first-run')).toBeNull();
+    expect(screen.queryByTestId('pilot-table')).toBeNull();
+    // No request was even attempted without a token.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('an HTTP error renders the status and no numbers', async () => {
+    const mock = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ error: 'unavailable' }) }));
+    vi.stubGlobal('fetch', mock);
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-failure')).not.toBeNull();
+    });
+
+    const text = panelText();
+    expect(text).toContain('HTTP 503');
+    expect(text).not.toContain('No stored runs yet');
+    expect(screen.queryByTestId('pilot-best-score')).toBeNull();
+    expect(screen.queryByTestId('pilot-table')).toBeNull();
+  });
+
+  it('a network failure renders unreachable and no numbers', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('Failed to fetch');
+      }),
+    );
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-failure')).not.toBeNull();
+    });
+
+    const text = panelText();
+    expect(text).toContain('could not be reached');
+    expect(text).not.toContain('No stored runs yet');
+    expect(screen.queryByTestId('pilot-best-score')).toBeNull();
+    expect(screen.queryByTestId('pilot-table')).toBeNull();
+  });
+
+  it('a response that is not the documented envelope is a failed read, not an empty one', async () => {
+    stubFetchOk({ somethingElse: true });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-failure')).not.toBeNull();
+    });
+
+    expect(panelText()).not.toContain('No stored runs yet');
+    expect(screen.queryByTestId('pilot-best-score')).toBeNull();
+  });
+});

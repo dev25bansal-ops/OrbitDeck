@@ -34,10 +34,32 @@ export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ hi
   const x = (i: number) => (n <= 1 ? pad : pad + (i * (w - 2 * pad)) / (n - 1));
   const y = (v: number) => h - pad - Math.min(1, Math.max(0, v / maxAmps)) * (h - 2 * pad);
 
-  const line = (key: 'rw1_amps' | 'rw2_amps' | 'rw3_amps') =>
-    history.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+  // ABSENT-SAMPLE (audit 2026-12-01): an absent reading arrives as a non-finite marker (NaN).
+  // A raw `y(NaN)` would emit "NaN" into the SVG path `d`, collapsing/corrupting the line and
+  // drawing a bogus segment over a dropped frame. Skip non-finite samples and restart the
+  // subpath after the gap (the `started` flag re-issues 'M') so the line BREAKS — a visible gap,
+  // never a fabricated zero. A genuine 0 is finite and still draws at the baseline.
+  const line = (key: 'rw1_amps' | 'rw2_amps' | 'rw3_amps') => {
+    let started = false;
+    return history
+      .map((p, i) => {
+        const v = p[key];
+        if (!Number.isFinite(v)) {
+          started = false;
+          return '';
+        }
+        const d = `${started ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+        started = true;
+        return d;
+      })
+      .filter(Boolean)
+      .join(' ');
+  };
 
-  const rw2Latest = history.length ? history[history.length - 1].rw2_amps : null;
+  const lastIdx = history.length - 1;
+  const rw2Latest = lastIdx >= 0 && Number.isFinite(history[lastIdx].rw2_amps)
+    ? history[lastIdx].rw2_amps
+    : null;
 
   // A07 MAJOR-6: dark MCC conversion mirroring ReactionWheelChart (same
   // panel surface, same header labels — the Suspense fallback must be
@@ -49,7 +71,11 @@ export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ hi
           <Activity className="w-3.5 h-3.5 text-mcc-info" />
           <span>REACTION WHEEL MOTOR CURRENT STRIP CHART (AMPS)</span>
         </span>
-        <span className="text-[10px] font-mono text-mcc-dim">10 Hz Telemetry Streaming</span>
+        {/* RATE-CAPTION (audit 2026-12-01): this header claimed "10 Hz Telemetry Streaming",
+            but `history` is sampled once per MISSION second into a 30-point window
+            (TelemetryDashboard.tsx:167-205, cap 30) — the claim overstated the true rate by
+            10x. It now states the real cadence and window. */}
+        <span className="text-[10px] font-mono text-mcc-dim">1 Hz · 30-sample window</span>
       </div>
       <div className="h-44 w-full flex items-center justify-center">
         {n === 0 ? (

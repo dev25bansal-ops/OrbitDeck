@@ -43,10 +43,15 @@ vi.mock('../../hooks/useMissionClock', () => ({
   useMissionClock: () => ({
     phase: 'T-',
     tMinusSeconds: null,
-    metSeconds: 0,
+    metSeconds: 10,
     running: false,
     tMinusDisplay: null,
-    metDisplay: 'T+00:00:00',
+    // MISSION-TIME-AXIS (finding 6): the dashboard's strip-chart x-axis now speaks mission
+    // time (T+), derived from the SAME metSeconds the hero clock reads. The mock used to hand
+    // back a metSeconds of 0 with a non-zero metDisplay — an internally inconsistent clock
+    // that only "worked" while the axis was a wall-clock stamp. metSeconds = state
+    // .missionTimeSeconds = 10 so metDisplay is what formatMissionClock(10, CLOCK_3H) yields.
+    metDisplay: 'T+000:00:10',
   }),
 }));
 vi.mock('../../utils/audioManager', () => ({

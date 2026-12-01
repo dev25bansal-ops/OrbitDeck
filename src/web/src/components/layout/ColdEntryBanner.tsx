@@ -77,9 +77,15 @@ export interface ColdEntryBannerProps {
    * the product commercially had no way to see what it costs.
    */
   onOpenPricing: () => void;
+  /**
+   * Open the pilot report: the visitor's own stored runs, scored and durable.
+   * The report and its owner-scoped AAR reader shipped fully tested and
+   * imported by nothing — this entry point (with the registry def) is its door.
+   */
+  onOpenPilot: () => void;
 }
 
-export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing }) => {
+export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing, onOpenPilot }) => {
   // Decide ONCE on mount. This is deliberately not reactive to the URL: the App
   // rewrites `?view=` with replaceState as the user moves around, and a banner
   // that popped back in mid-session would be worse than no banner.
@@ -180,6 +186,15 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, on
               className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
             >
               Plans &amp; pricing <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+            {/* The retrospective half of the product: a pilot reads their own
+                stored runs back. The report existed with nothing opening it. */}
+            <button
+              type="button"
+              onClick={onOpenPilot}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
+            >
+              Your pilot report <ArrowRight className="w-3 h-3" aria-hidden="true" />
             </button>
             {/* The strongest first-contact asset: an honest gap list against
                 the visitor's own FMECA, produced before any sales call. See

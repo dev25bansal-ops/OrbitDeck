@@ -316,6 +316,7 @@ export function App() {
           // takes rather than a parallel demo renderer that could drift.
           onOpenSampleAar={() => setAarRecord(SAMPLE_AAR_RECORD)}
           onOpenPricing={() => openModalId('pricing')}
+          onOpenPilot={() => openModalId('pilot')}
         />
       )}
       {viewMode === 'landing' ? (
