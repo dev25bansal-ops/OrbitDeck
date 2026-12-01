@@ -110,8 +110,11 @@ const SessionExpiryChip: React.FC = () => {
 
 interface MissionHeaderProps {
   satelliteState: SatelliteState;
-  viewMode: '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt';
-  setViewMode: (m: '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt') => void;
+  // `landing` is the front-door view: the header still renders on it (the
+  // e2e ground-track spec enters bare `/` and clicks "Switch to ground-track
+  // map view"), but no segment is active because no button maps to it.
+  viewMode: 'landing' | '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt';
+  setViewMode: (m: 'landing' | '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt') => void;
   isAudioMuted: boolean;
   onToggleAudio: () => void;
   onSelectSpacecraft: (m: SpacecraftModel) => void;

@@ -45,7 +45,7 @@ async function advance(ms: number): Promise<void> {
 
 /** History length as the console sees it. */
 function historyLength(): number {
-  return twinStore.snap.history.length;
+  return twinStore.getSnapshot().history.length;
 }
 
 beforeEach(() => {
@@ -80,7 +80,7 @@ describe('the tick chain: a started ticker produces frames the store records', (
   it('frames carry a real telemetry state, not a placeholder', async () => {
     twinStore.startTicker();
     await advance(3000);
-    const frames = twinStore.snap.history;
+    const frames = twinStore.getSnapshot().history;
     expect(frames.length).toBeGreaterThan(0);
     const last = frames[frames.length - 1];
     // A live twin always reports a positive bus voltage; this distinguishes a

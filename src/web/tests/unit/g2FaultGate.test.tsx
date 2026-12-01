@@ -33,6 +33,7 @@ import { resolve } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
+import type { ConnectionHandler, ErrorHandler, SessionStateHandler } from '../../src/services/socketService';
 
 // The instructor path renders the real dialog with the gateway mocked (the same
 // harness shape as MultiplayerRoomModal.test.tsx): no socket is opened and every
@@ -46,10 +47,19 @@ const socket = vi.hoisted(() => ({
   joinRoom: vi.fn(),
   configureRoomRole: vi.fn(),
   disconnectFromRoom: vi.fn(),
-  getRoomConnection: vi.fn(() => true),
-  onRoomConnectionChange: vi.fn(() => () => {}),
-  onSessionState: vi.fn(() => () => {}),
-  onRoomError: vi.fn(() => () => {}),
+  getRoomConnection: vi.fn(),
+  onRoomConnectionChange: vi.fn((cb: ConnectionHandler) => {
+    void cb;
+    return () => {};
+  }),
+  onSessionState: vi.fn((cb: SessionStateHandler) => {
+    void cb;
+    return () => {};
+  }),
+  onRoomError: vi.fn((cb: ErrorHandler) => {
+    void cb;
+    return () => {};
+  }),
 }));
 vi.mock('../../src/services/socketService', () => socket);
 vi.mock('../../src/state/twinStore', () => ({
@@ -217,22 +227,22 @@ describe('G2 gate — the shipped default profile enables all four, so nothing c
  */
 describe('G2 gate — the instructor inject path', () => {
   // Captured listeners, exactly like the sibling suite's socket mock.
-  const connectionListeners = new Set<(value: boolean) => void>();
-  const sessionListeners = new Set<(s: unknown) => void>();
-  const errorListeners = new Set<(e: unknown) => void>();
+  const connectionListeners = new Set<ConnectionHandler>();
+  const sessionListeners = new Set<SessionStateHandler>();
+  const errorListeners = new Set<ErrorHandler>();
 
   // The module-level `vi.mock` above returns plain fns; the sibling suite wires
   // listener capture at declaration time. Re-wire here before each render.
   beforeEach(() => {
-    socket.onRoomConnectionChange.mockImplementation((cb: (v: boolean) => void) => {
+    socket.onRoomConnectionChange.mockImplementation((cb: ConnectionHandler) => {
       connectionListeners.add(cb);
       return () => connectionListeners.delete(cb);
     });
-    socket.onSessionState.mockImplementation((cb: (s: unknown) => void) => {
+    socket.onSessionState.mockImplementation((cb: SessionStateHandler) => {
       sessionListeners.add(cb);
       return () => sessionListeners.delete(cb);
     });
-    socket.onRoomError.mockImplementation((cb: (e: unknown) => void) => {
+    socket.onRoomError.mockImplementation((cb: ErrorHandler) => {
       errorListeners.add(cb);
       return () => errorListeners.delete(cb);
     });

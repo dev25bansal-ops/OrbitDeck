@@ -196,6 +196,9 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
               key={p.id}
               role="tab"
               aria-selected={selected}
+              // A11Y: the tabpanel's aria-labelledby names this id. Without it
+              // that relation dangled and the tabpanel had an empty name.
+              id={`console-tab-${p.id}`}
               // Roving tabindex: the selected tab is the only tabbable tab.
               tabIndex={selected ? 0 : -1}
               // A02 MINOR-5: point each tab at its ConsoleLayout panel id;
@@ -287,11 +290,13 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
       ) : (
         <div className="flex-1 min-h-0 flex flex-col gap-3">
           <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
-            {/* tabpanel: owns the id the selected tab's aria-controls names,
-                and carries the heading that names the panel for AT. */}
+            {/* tabpanel: named by its tab via aria-labelledby. It does NOT own
+                the `mcc-console-<id>` id — ConsoleLayout's docked <section>
+                owns that landmark (see ConsoleLayout.tsx:591 and the e2e specs
+                that probe #mcc-console-FLIGHT), so the selected tab's
+                aria-controls resolves to exactly one element, never two. */}
             <section
               className="col-span-12 xl:col-span-8 min-h-0"
-              id={`mcc-console-${position}`}
               role="tabpanel"
               aria-labelledby={`console-tab-${position}`}
             >

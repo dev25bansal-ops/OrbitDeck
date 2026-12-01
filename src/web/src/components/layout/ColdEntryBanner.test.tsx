@@ -1,0 +1,238 @@
+/**
+ * ColdEntryBanner — first real-render suite for the cold `/` front door.
+ *
+ * WHY THIS FILE EXISTS. The banner is reachable on every cold `/` visit and is
+ * the surface most likely to regress when a landing view takes over bare `/`
+ * (the banner component stays; App.tsx is what changes). A dead front door —
+ * banner gone, control gone, callback miswired, a price claim leaking into
+ * first contact — would be invisible to the suite without these pins. A
+ * sibling suite (tests/unit/coldEntryBanner.test.tsx) covers the visibility
+ * basics; this file pins what it cannot see:
+ *
+ *   1. THE GATE. Renders on an empty search, renders NOTHING with any query
+ *      param (`?perf=1` harnesses especially) and renders NOTHING once the
+ *      dismissal key is set. The positive case is the control for the two
+ *      negatives: same helper, same file, so a broken mount cannot pass the
+ *      negatives vacuously.
+ *   2. THE DISMISSAL CONTRACT. The click must BOTH hide the banner and write
+ *      `orbitdeck.coldEntry.dismissed = '1'` — and the written key must be the
+ *      one the mount gate reads (proven by a fresh mount after unmount).
+ *   3. CALLBACK ISOLATION. Each of the five callbacks fires exactly once from
+ *      its own real control, with the right argument — a click that fires two
+ *      callbacks is a wiring defect the per-callback count matrix catches.
+ *   4. COPY HONESTY. The rendered copy states what the product is, states what
+ *      it is NOT ("not a mission control system, and not connected to any real
+ *      vehicle"), surfaces the limits statement — and carries no `$` or `%`
+ *      claim. The corpus is measured before any negative claim about it.
+ *   5. NAV TARGETS. Every view handed to `onNavigate` is one of the views the
+ *      component's prop type declares ('mcc' | 'adopt' | 'wall'); the banner
+ *      offers exactly 'mcc' and 'adopt' (its two navigation controls).
+ *
+ * House rules: zero jest-dom matchers, literal fixtures, cleanup after each,
+ * localStorage cleared before each — matching AfterActionReviewModal.test.tsx.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ColdEntryBanner, type ColdEntryBannerProps } from './ColdEntryBanner';
+
+/** Literal copy of the component's storage key (`ColdEntryBanner.tsx:35`). If
+ *  the key is renamed, this suite goes red — a returning operator must never
+ *  be re-onboarded, and a silent rename is exactly how that regresses. */
+const DISMISS_KEY = 'orbitdeck.coldEntry.dismissed';
+
+/** The views `ColdEntryBannerProps['onNavigate']` declares. 'wall' is in the
+ *  prop type but the banner renders no control for it — pinned in PIN 5. */
+const DECLARED_VIEWS = ['mcc', 'adopt', 'wall'] as const;
+
+/** jsdom gives every test the same URL; set it explicitly per case. */
+function setUrl(search: string): void {
+  window.history.replaceState(null, '', `/${search}`);
+}
+
+const noop = () => undefined;
+
+/** Mount with every callback wired (overridable) so a missing prop in a test
+ *  body cannot throw for the wrong reason. */
+function mount(overrides: Partial<ColdEntryBannerProps> = {}) {
+  const props: ColdEntryBannerProps = {
+    onNavigate: () => undefined,
+    onOpenFmeca: noop,
+    onOpenLimits: noop,
+    onOpenSampleAar: noop,
+    onOpenPricing: noop,
+    ...overrides,
+  };
+  return render(<ColdEntryBanner {...props} />);
+}
+
+/** Whole-render text, whitespace-collapsed — the corpus for copy assertions.
+ *  `document.body.textContent` (not a leaf walk) so a claim spliced between
+ *  element children cannot hide from the scan. */
+const renderedText = (): string => (document.body.textContent ?? '').replace(/\s+/g, ' ');
+
+beforeEach(() => {
+  window.localStorage.clear();
+  setUrl('');
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
+
+// ─── PIN 1 · the banner renders only on a genuine cold entry ───────────────────
+describe('PIN 1 · the banner renders only on a genuine cold entry', () => {
+  it('renders on a cold entry (empty search) and states what the product is', () => {
+    mount();
+    const banner = screen.getByTestId('cold-entry-banner');
+    expect(banner).toBeDefined();
+    expect(banner.textContent ?? '').toMatch(/rehearses satellite faults/i);
+    // The same element is the labelled region a screen reader hears.
+    expect(screen.getByRole('region', { name: 'About OrbitDeck' })).toBe(banner);
+  });
+
+  it('renders NOTHING when a previous visit dismissed it (localStorage flag set)', () => {
+    // The positive case above is this negative's control — same helper, same
+    // file. If mounting broke, that test fails and this one is not mistaken
+    // for a working suppression.
+    window.localStorage.setItem(DISMISS_KEY, '1');
+    mount();
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+  });
+
+  it.each(['?perf=1', '?view=mcc', '?view=adopt&section=__limits__'])(
+    'renders NOTHING when the URL carries any query parameter (%s)',
+    (search) => {
+      setUrl(search);
+      mount();
+      expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+    },
+  );
+});
+
+// ─── PIN 2 · dismissal hides the banner AND persists the key ──────────────────
+describe('PIN 2 · dismissal hides the banner AND persists the key', () => {
+  it('the dismiss control sets orbitdeck.coldEntry.dismissed and removes the banner', () => {
+    const { unmount } = mount();
+
+    // Measured pre-state: the key must be absent BEFORE the click, or the
+    // persistence assertion could pass on a value something else wrote.
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss the OrbitDeck introduction' }));
+
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBe('1');
+
+    // The written key is the one the mount gate reads: a fresh mount (what a
+    // reload does) stays hidden.
+    unmount();
+    mount();
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+  });
+});
+
+// ─── PIN 3 · each callback fires exactly once from its own real control ──────
+describe('PIN 3 · each callback fires exactly once from its own real control', () => {
+  it('routes every control to exactly one callback, with the right argument', () => {
+    const onNavigate = vi.fn<ColdEntryBannerProps['onNavigate']>();
+    const onOpenFmeca = vi.fn();
+    const onOpenLimits = vi.fn();
+    const onOpenSampleAar = vi.fn();
+    const onOpenPricing = vi.fn();
+    mount({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing });
+
+    // Counts in mount order: [navigate, fmeca, limits, sampleAar, pricing].
+    const counts = () =>
+      [onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing].map((f) => f.mock.calls.length);
+
+    // 1. "Open the MCC console" -> onNavigate('mcc')
+    fireEvent.click(screen.getByRole('button', { name: /open the mcc console/i }));
+    expect(counts()).toEqual([1, 0, 0, 0, 0]);
+    expect(onNavigate).toHaveBeenLastCalledWith('mcc');
+
+    // 2. "How a team adopts it" -> onNavigate('adopt')
+    fireEvent.click(screen.getByRole('button', { name: /how a team adopts it/i }));
+    expect(counts()).toEqual([2, 0, 0, 0, 0]);
+    expect(onNavigate).toHaveBeenLastCalledWith('adopt');
+
+    // 3. "See a worked after-action record" -> onOpenSampleAar
+    fireEvent.click(screen.getByRole('button', { name: /see a worked after-action record/i }));
+    expect(counts()).toEqual([2, 0, 0, 1, 0]);
+
+    // 4. "Plans & pricing" -> onOpenPricing
+    fireEvent.click(screen.getByRole('button', { name: /plans & pricing/i }));
+    expect(counts()).toEqual([2, 0, 0, 1, 1]);
+
+    // 5. "Map your FMECA" -> onOpenFmeca
+    fireEvent.click(screen.getByRole('button', { name: /map your fmeca/i }));
+    expect(counts()).toEqual([2, 1, 0, 1, 1]);
+
+    // 6. "What it cannot do" -> onOpenLimits
+    fireEvent.click(screen.getByRole('button', { name: /what it cannot do/i }));
+    expect(counts()).toEqual([2, 1, 1, 1, 1]);
+  });
+});
+
+// ─── PIN 4 · the copy is honest about what the product is and is not ──────────
+describe('PIN 4 · the copy is honest about what the product is and is not', () => {
+  it('states the product, the negation and the limits — with no price or percentage claim', () => {
+    mount();
+    const text = renderedText();
+
+    // Measure the corpus first: every claim below (positive or negative) is
+    // vacuous over an empty or partial render.
+    expect(text.length).toBeGreaterThan(300);
+    const lower = text.toLowerCase();
+
+    // What it is, and who it is for.
+    expect(lower).toContain('orbitdeck rehearses satellite faults');
+    expect(lower).toContain('for the team building the spacecraft, before launch');
+
+    // The negation: it is not a mission control system and not wired to a
+    // vehicle.
+    expect(lower).toContain('not a mission control system');
+    expect(lower).toContain('not connected to any real vehicle');
+
+    // The limits statement in the copy, and the door to the full register.
+    expect(lower).toContain('nothing here is flight data');
+    expect(screen.getByRole('button', { name: /what it cannot do/i })).toBeDefined();
+
+    // No commercial or precision claim on first contact: the price list is
+    // behind a door, not in the copy.
+    expect(text).not.toContain('$');
+    expect(text).not.toContain('%');
+  });
+});
+
+// ─── PIN 5 · navigation targets are confined to the declared views ────────────
+describe('PIN 5 · navigation targets are confined to the declared views', () => {
+  it("every target handed to onNavigate is one of the component's offered views", () => {
+    const onNavigate = vi.fn<ColdEntryBannerProps['onNavigate']>();
+    mount({ onNavigate });
+
+    // Click every control the banner actually renders (the dismissal control
+    // does not navigate and is excluded).
+    for (const name of [
+      /open the mcc console/i,
+      /how a team adopts it/i,
+      /see a worked after-action record/i,
+      /plans & pricing/i,
+      /map your fmeca/i,
+      /what it cannot do/i,
+    ]) {
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+
+    const targets = onNavigate.mock.calls.map((call) => call[0]);
+    // Measured first: a scan over zero calls proves nothing.
+    expect(targets.length).toBe(2);
+    const declared: readonly string[] = DECLARED_VIEWS;
+    for (const target of targets) {
+      expect(declared).toContain(target);
+    }
+    // The banner offers exactly these two of the three declared views; 'wall'
+    // is in the prop type but has no control here.
+    expect([...new Set(targets)].sort()).toEqual(['adopt', 'mcc']);
+  });
+});

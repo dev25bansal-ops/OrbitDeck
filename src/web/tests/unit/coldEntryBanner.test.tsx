@@ -96,7 +96,7 @@ describe('ColdEntryBanner', () => {
   it('surfaces the limits register on first contact', () => {
     setUrl('');
     const onOpenLimits = vi.fn();
-    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={onOpenLimits} />);
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={onOpenLimits} onOpenSampleAar={() => {}} onOpenPricing={() => {}} />);
     fireEvent.click(screen.getByText(/what it cannot do/i));
     expect(onOpenLimits).toHaveBeenCalledTimes(1);
   });
@@ -135,7 +135,7 @@ describe('ColdEntryBanner', () => {
   it('offers the worked after-action record, so the output is visible before a full run', () => {
     setUrl('');
     const onOpenSampleAar = vi.fn();
-    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} onOpenSampleAar={onOpenSampleAar} />);
+    render(<ColdEntryBanner onNavigate={() => {}} onOpenFmeca={() => {}} onOpenLimits={() => {}} onOpenSampleAar={onOpenSampleAar} onOpenPricing={() => {}} />);
 
     fireEvent.click(screen.getByText(/worked after-action record/i));
     expect(onOpenSampleAar).toHaveBeenCalledTimes(1);
