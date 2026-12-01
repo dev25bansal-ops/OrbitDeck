@@ -20,6 +20,10 @@
  * contract instead of the old broken one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// House idiom (GuidanceVectorsSun / commandEchoPool): read the module as TEXT
+// via Vite's `?raw`. readFileSync(new URL(..., import.meta.url)) does NOT work
+// under Vitest — import.meta.url is an http(s) URL there and node:fs rejects it.
+import passLutTableSrc from './PassLutTable.tsx?raw';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PassLutTable } from './PassLutTable';
 import { computePasses, type GroundTrackSample, type PassRow } from '../../utils/passLut';
@@ -575,5 +579,30 @@ describe('PassLutTable — W59: a non-finite peak elevation never prints "NaN"',
     const row = rowAt(testIdOf(bad));
     expect(row.getAttribute('data-status')).toBe('future');
     expect(cellsOf(row)[0]).not.toBe(''); // station label still resolved
+  });
+});
+
+// GT-09 (dead-code guard): the `onRowActivate` prop was accepted and never
+// invoked, and `LUT_ROW_ACTIVATE_EVENT` was retained with no dispatcher and
+// no listener anywhere in the app — a seam in the prop type that lied, and a
+// dead string constant. Both were deleted. This scan keeps them deleted: a
+// real pass-seek consumer must add a caller (and remove this guard) together.
+describe('PassLutTable — GT-09 dead-seam guard', () => {
+  // Strip comments first: this file and the component header both quote the
+  // removed names while explaining WHY they went, so a raw scan would match
+  // the explanation and report the symbol as present.
+  const stripComments = (s: string): string =>
+    s
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '')
+      .replace(/\r\n/g, '\n');
+  const code = stripComments(passLutTableSrc);
+
+  it('does not declare or accept onRowActivate, nor retain the dead event constant', () => {
+    // Self-test: the strip did not eat the module.
+    expect(code).toContain('export const PassLutTable');
+    for (const name of ['onRowActivate', 'LUT_ROW_ACTIVATE_EVENT', 'orbitdeck:pass-lut-row-activate']) {
+      expect(code, `PassLutTable.tsx still contains ${name}`).not.toContain(name);
+    }
   });
 });

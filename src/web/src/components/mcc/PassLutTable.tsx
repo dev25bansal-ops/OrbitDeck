@@ -16,17 +16,19 @@
  * carries a labelled role="img" dot, other rows carry PAST/UPCOMING as
  * sr-only text.
  *
- * INTERACTIVITY (decided): focusable, activating rows were removed. Each row
- * previously dispatched 'orbitdeck:pass-lut-row-activate' on click/Enter/Space
- * but no component in the app listened for that event — an attractive nuisance:
- * a tab stop that announced itself yet did nothing. Rather than invent a
- * consumer (no tab panel, replay transport, or map in scope claims pass seeks
- * through this table), rows are now plain role="row" elements: still readable
- * by screen readers as table rows, no longer announced as controls, no
- * keyboard activation, no dead event broadcast. If a future pass-seek feature
- * lands, rows should become real buttons (role="button"/native <button>) wired
- * to that consumer rather than reviving the listener-less CustomEvent. The
- * `onRowActivate` prop is the seam for that future.
+ * INTERACTIVITY (decided, GT-09): focusable, activating rows were removed.
+ * Each row previously dispatched 'orbitdeck:pass-lut-row-activate' on
+ * click/Enter/Space but no component in the app listened for that event — an
+ * attractive nuisance: a tab stop that announced itself yet did nothing.
+ * Rather than invent a consumer (no tab panel, replay transport, or map in
+ * scope claims pass seeks through this table), rows are now plain role="row"
+ * elements: still readable by screen readers as table rows, no longer
+ * announced as controls, no keyboard activation, no dead event broadcast.
+ * GT-09 also deleted the never-invoked `onRowActivate` prop and the orphaned
+ * event-name constant — a prop nobody passes and an event nobody dispatches
+ * or listens for are lies in the type surface. If a future pass-seek feature
+ * lands, add the callback AND render rows as real buttons (role="button"/
+ * native <button>) wired to that consumer in the same change.
  */
 import React, { useMemo } from 'react';
 import { GROUND_STATIONS, type GroundStation } from '../../data/groundStations';
@@ -62,26 +64,9 @@ export interface PassLutTableProps {
    */
   trackAvailable?: boolean;
 
-  /**
-   * Optional pass-seek callback. When omitted (the default, and every current
-   * caller), rows are non-interactive plain rows. A future owner that adds a
-   * real seek consumer should pass this AND render rows as buttons; passing
-   * it alone only documents the seam — rows do not dispatch CustomEvents.
-   */
-  onRowActivate?: (stationId: string, aosMs: number) => void;
-
   /** Wrapper sizing/placement classes. */
   className?: string;
 }
-
-/**
- * @deprecated Kept for the source-compat contract: rows no longer dispatch
- * this event (there is no listener anywhere in the app). Retained so any
- * external listener or test referencing the constant still resolves; new
- * code must not dispatch or listen for it — use `onRowActivate` if a real
- * seek consumer lands.
- */
-const LUT_ROW_ACTIVATE_EVENT = 'orbitdeck:pass-lut-row-activate';
 
 const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) => {
   const isNow = row.status === 'now';

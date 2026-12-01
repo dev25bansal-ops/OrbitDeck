@@ -9,7 +9,9 @@
  * TLE must yield ≥10 samples anchored on the frame clock with sane
  * lat/lon bounds, a model without TLE keeps producing the legacy 46-sample
  * circular track, and a garbage TLE must fall back to the model without
- * throwing. sgp4TrackAvailable/getTrackSource label the source.
+ * throwing. (The sgp4TrackAvailable/getTrackSource label helpers were
+ * removed in GT-08 — no production consumer; the guard at the bottom keeps
+ * them gone.)
  *
  * Covered: sample count for the default span/step (±45 min @ 2 min → 46) and
  * custom windows, longitude normalisation to [-180, 180], strictly monotonic
@@ -18,8 +20,12 @@
  * phase the model uses (loose epsilon).
  */
 import { describe, expect, it } from 'vitest';
+// House idiom (GuidanceVectorsSun / commandEchoPool): read the module as TEXT
+// via Vite's `?raw`. readFileSync(new URL(..., import.meta.url)) does NOT work
+// under Vitest — import.meta.url is an http(s) URL there and node:fs rejects it.
+import mccTrackSrc from './mccTrack.ts?raw';
 import type { SatelliteState } from '../types/satellite';
-import { deriveTrackSamples, getTrackSource, sgp4TrackAvailable } from './mccTrack';
+import { deriveTrackSamples } from './mccTrack';
 import { groundTrackLatitudeDeg } from './groundTrack';
 
 /** Minimal orbit-bearing state — only the fields deriveTrackSamples reads. */
@@ -267,11 +273,6 @@ describe('deriveTrackSamples — W4D SGP4 path', () => {
       spacecraftModel: tleModel(`1 ${ISS_LINE1}`, ISS_LINE2),
     });
 
-  it('sgp4TrackAvailable / getTrackSource report SGP4 for a real TLE', () => {
-    expect(sgp4TrackAvailable(issState())).toBe(true);
-    expect(getTrackSource(issState())).toBe('SGP4');
-  });
-
   it('yields ≥10 samples bounded by sane lat/lon with monotonic tMs', () => {
     const s = deriveTrackSamples(issState());
     expect(s.length).toBeGreaterThanOrEqual(10);
@@ -302,43 +303,18 @@ describe('deriveTrackSamples — W4D SGP4 path', () => {
     const s = orbitState({
       spacecraftModel: { id: 'no-tle', name: 'No TLE Sat' } as unknown as SatelliteState['spacecraftModel'],
     });
-    expect(sgp4TrackAvailable(s)).toBe(false);
-    expect(getTrackSource(s)).toBe('MODEL');
     expect(deriveTrackSamples(s)).toHaveLength(46);
   });
 
   it('a garbage TLE falls back to the model path without throwing', () => {
     const s = orbitState({ spacecraftModel: tleModel('1 GARBAGE', '2 GARBAGE') });
     expect(() => deriveTrackSamples(s)).not.toThrow();
-    expect(sgp4TrackAvailable(s)).toBe(false);
-    expect(getTrackSource(s)).toBe('MODEL');
     const track = deriveTrackSamples(s);
     expect(track).toHaveLength(46);
     for (const x of track) {
       expect(Number.isFinite(x.latDeg)).toBe(true);
       expect(Number.isFinite(x.lonDeg)).toBe(true);
     }
-  });
-
-  // A06 N5: sgp4TrackAvailable is no longer a single-point probe — it runs
-  // the same ≥10-valid-sample gate deriveTrackSamples applies on a cheap
-  // 12-point @15-min window, so the "SGP4 / MODEL" label cannot lie about a
-  // TLE the track derivation would actually reject.
-  it('label and track agree: SGP4 label ⟺ deriveTrackSamples kept the SGP4 grid', () => {
-    const good = orbitState({
-      timestamp: 1_221_912_000_000, // 2008-09-20T12:00:00Z, near the ISS fixture epoch
-      spacecraftModel: tleModel(
-        '1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927',
-        '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.4981554441302',
-      ),
-    });
-    expect(sgp4TrackAvailable(good)).toBe(true);
-    expect(getTrackSource(good)).toBe('SGP4');
-    expect(deriveTrackSamples(good).length).toBeGreaterThanOrEqual(10);
-    // The probe window (±82.5 min) is wider than the default derivation span
-    // (±45 min): a TLE that passes the probe also yields the full 46-point
-    // SGP4 grid here — the two views of the same TLE never disagree.
-    expect(deriveTrackSamples(good)).toHaveLength(46);
   });
 });
 
@@ -351,5 +327,39 @@ describe('deriveTrackSamples — step guard (A06 T1)', () => {
     expect(() => deriveTrackSamples(orbitState(), 45, Number.NaN)).toThrow(TypeError);
     // Positive steps still fine.
     expect(() => deriveTrackSamples(orbitState(), 10, 5)).not.toThrow();
+  });
+});
+
+// GT-08 (dead-code guard): getTrackSource / sgp4TrackAvailable had no
+// non-test consumers — the type comment claimed tiles surface "SGP4 / MODEL"
+// but no tile imported the label, and the older standalone `TrackSource`
+// alias plus `default` export were equally orphaned. Rather than invent a
+// provenance signal the call sites never computed, the helpers were deleted.
+// This scan keeps them deleted: if a future tile genuinely needs the label,
+// it will add a real caller AND delete this guard in the same diff.
+describe('mccTrack — GT-08 dead-symbol guard', () => {
+  // Scan the CODE, not the comments: the deletion note above (and the older
+  // fix notes in the module header) quote the removed names on purpose, so a
+  // raw-substring scan would match the explanation and report the symbol as
+  // still present. Strip comments first, then assert the identifiers are gone.
+  const stripComments = (s: string): string =>
+    s
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '')
+      .replace(/\r\n/g, '\n');
+  const code = stripComments(mccTrackSrc);
+
+  it('declares neither removed helper, nor the orphaned TrackSource alias/default export', () => {
+    // Self-test: the strip did not eat the whole module (a degenerate regex
+    // that swallowed everything would make the assertions below vacuous).
+    expect(code).toContain('export function deriveTrackSamples');
+    for (const name of [
+      'sgp4TrackAvailable',
+      'getTrackSource',
+      "type TrackSource",
+      'export default',
+    ]) {
+      expect(code, `mccTrack.ts still declares ${name}`).not.toContain(name);
+    }
   });
 });

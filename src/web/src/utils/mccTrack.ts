@@ -22,9 +22,6 @@ import { OrbitPropagator } from '../sim/orbitPropagator';
 import type { GroundTrackSample } from './passLut';
 import { groundTrackLatitudeDeg } from './groundTrack';
 
-/** Which derivation produced the track — surfaced by tiles as "SGP4 / MODEL". */
-export type TrackSource = 'SGP4' | 'MODEL';
-
 /** Minimum valid SGP4 points across the window before we trust the track. */
 const SGP4_MIN_SAMPLES = 10;
 
@@ -153,32 +150,3 @@ export function deriveTrackSamples(
   }
   return sgp4TrackSamples(state, spanMin, stepMin) ?? modelTrackSamples(state, spanMin, stepMin);
 }
-
-/**
- * A06 N5 probe geometry: 12 points at 15-minute intervals (±82.5 min around
- * the frame clock). The window is WIDER than the default derivation span, so
- * a TLE that clears this gate also clears deriveTrackSamples' — the tile
- * label can no longer claim "SGP4" on a single lucky point while the actual
- * polyline fell back to the model.
- */
-const PROBE_SPAN_MIN = 82.5;
-const PROBE_STEP_MIN = 15;
-
-/**
- * True when a SGP4 track is available for this state: the model carries a
- * non-empty TLE pair AND the propagator passes the SAME ≥ SGP4_MIN_SAMPLES
- * validity gate deriveTrackSamples applies — evaluated on a cheap 12-point
- * probe. Note: this re-parses the TLE (twoline2satrec) and runs 12
- * propagations (~sub-ms), so it is probe-only — call it on state changes /
- * label refresh, never per animation frame.
- */
-export function sgp4TrackAvailable(state: SatelliteState): boolean {
-  return sgp4TrackSamples(state, PROBE_SPAN_MIN, PROBE_STEP_MIN) !== null;
-}
-
-/** Companion to deriveTrackSamples: which source its output came from. */
-export function getTrackSource(state: SatelliteState): TrackSource {
-  return sgp4TrackAvailable(state) ? 'SGP4' : 'MODEL';
-}
-
-export default deriveTrackSamples;
