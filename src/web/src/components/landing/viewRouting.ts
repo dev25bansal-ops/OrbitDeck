@@ -18,8 +18,11 @@
  *     (perf.spec.ts:102, remount-soak.spec.ts:128) — the 3D dashboard.
  *  4. Truly bare `/` — no query at all — is the landing front door. This
  *     matches ColdEntryBanner's definition of a cold entry.
- *  5. Anything else (utm/analytics-ish queries with no view/perf) keeps the
- *     historical 3D default.
+ *  5. Any OTHER query with no `?view=` (utm/analytics tags on a marketing
+ *     link, `?quality=` overrides) is still the front door. A newsletter link
+ *     must land a visitor on the landing page, not in the running cockpit;
+ *     only an explicit `?view=` (rule 1/2) or the perf harness's `?perf=1`
+ *     (rule 3) leaves it. (I1: previously these fell back to `3d`.)
  *
  * REGRESSION THIS PREVENTS: App used to omit `view` for BOTH `landing` and
  * `3d`, so landing → "3D Twin" wrote no query and a reload re-opened the
@@ -41,6 +44,55 @@ export function viewParamFor(mode: AppViewMode): string {
   return mode === 'landing' ? '' : mode;
 }
 
+/**
+ * The console views — the views where the cold-entry onboarding strip belongs
+ * on a session's FIRST console entry (I2). `landing` is excluded because the
+ * landing page IS the onboarding; `wall` and `adopt` are deliberate
+ * destinations that keep their exclusion (a strip under them is noise).
+ */
+export function isConsoleView(mode: AppViewMode): boolean {
+  return mode === '3d' || mode === 'groundtrack' || mode === 'mcc';
+}
+
+/**
+ * The cold-entry banner's placement contract (I2).
+ *
+ * THE DEFECT THIS REPLACES. The banner used to decide visibility from
+ * `window.location.search` at its own mount time: "no query at all". After the
+ * landing page took over bare `/`, that gate could never open on a console
+ * view — App's URL-sync writes `?view=` the moment the visitor enters one — so
+ * a true cold entry that walked landing → console got no onboarding strip at
+ * all, and the embedded pricing/FMECA/pilot doors went with it.
+ *
+ * THE CONTRACT NOW. The strip shows when BOTH hold:
+ *   1. The session STARTED at the front door — the INITIAL search (captured
+ *      before URL-sync rewrote it) resolves to `landing`. That covers bare
+ *      `/`, `?view=landing`, and marketing links (`?utm_…`, which I1 also
+ *      resolves to landing). A deep link straight into a console view
+ *      (`?view=mcc`, `?view=3d`, `?perf=1`) is a deliberate destination and
+ *      never gets the strip.
+ *   2. The live view is a console view, and the strip has not been retired
+ *      for this session. Retirement is App's latch: once the visitor leaves
+ *      the console views (or the strip is dismissed — the component's own
+ *      localStorage flag), it never pops back mid-session. A banner that
+ *      reappeared after a detour would be worse than no banner.
+ *
+ * Pure and unit-tested so the placement cannot silently regress with App
+ * (which mounts the twin store + worker transport and is not unit-mounted).
+ */
+export function shouldShowColdEntryBanner(args: {
+  /** `window.location.search` as captured at App mount, before URL-sync. */
+  initialSearch: string;
+  /** The live view mode. */
+  currentView: AppViewMode;
+  /** True once this session has left the console views (App's latch). */
+  consoleOnboardingRetired: boolean;
+}): boolean {
+  if (args.consoleOnboardingRetired) return false;
+  if (!isConsoleView(args.currentView)) return false;
+  return resolveInitialView(args.initialSearch) === 'landing';
+}
+
 export function resolveInitialView(search: string): AppViewMode {
   try {
     const params = new URLSearchParams(search);
@@ -52,11 +104,12 @@ export function resolveInitialView(search: string): AppViewMode {
     if (v !== null) return '3d';
     // A bare `/` with `?perf=1` is the perf harness's deliberate destination.
     if (params.get('perf') === '1') return '3d';
-    // Truly bare `/` — no routing query at all — is the front door.
-    if (params.toString() === '') return 'landing';
-    return '3d';
+    // Any other query with no explicit view/perf (utm tags, quality overrides)
+    // is a marketing/helper link to the front door, not a console deep link.
+    return 'landing';
   } catch {
-    // Malformed query — the historical default.
-    return '3d';
+    // Malformed query — the front door (I1: was the historical 3D default,
+    // which dropped malformed-link visitors into the running cockpit).
+    return 'landing';
   }
 }

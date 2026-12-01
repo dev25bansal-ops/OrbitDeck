@@ -23,7 +23,7 @@
  * mounting WebGL/recharts would measure the wrong thing.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import type { SatelliteState } from '../../types/satellite';
 import { MissionHeader } from './MissionHeader';
@@ -207,10 +207,96 @@ describe('MissionHeader — registry nav buttons', () => {
     fireEvent.click(toggle);
     expect(useModalStore.getState().open.instructor).toBe(true);
   });
+
+  /**
+   * I4 — THE PILOT REPORT NEEDS A DURABLE DOOR.
+   *
+   * Its only entry used to be the cold-entry banner, which (a) is dismissed
+   * permanently after one click of its X and (b) never rendered for a deep
+   * link. The report is the retrospective half of the product — a pilot reads
+   * their own stored, scored runs back — so it belongs in the always-present
+   * tools menu, not behind a dismissible strip.
+   *
+   * Non-vacuity: with the nav entry removed, the menuitem query throws.
+   */
+  it('offers the pilot report from the tools menu (I4: not banner-dependent)', () => {
+    renderHeader();
+    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open pilot report' }));
+    expect(useModalStore.getState().open.pilot).toBe(true);
+  });
 });
 
-describe('MissionHeader — audio mute control', () => {
-  it('offers unmute and reports muted state', () => {
+describe('MissionHeader — wall clock only ticks where it can be seen (I7)', () => {
+  /** Install a matchMedia stub reporting the given min-width:1536px answer. */
+  function stubMatchMediaWide(wide: boolean): void {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        // Only the 2xl gate query matters to the header; anything else is false.
+        matches: query.includes('1536px') ? wide : false,
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+  }
+
+  afterEach(() => {
+    delete (window as { matchMedia?: unknown }).matchMedia;
+    // The spy wraps window.setInterval for the WHOLE suite; restore it so one
+    // case's counted calls cannot leak into the next case's count.
+    vi.restoreAllMocks();
+  });
+
+  it('arms NO 1 Hz interval while the clock cluster is display-hidden (narrow viewport)', () => {
+    // The defect: the UTC/IST interval ran unconditionally while the cluster
+    // is `hidden 2xl:flex` — a wake-up every second for spans no one can see
+    // (and that the browser never paints). Under a narrow viewport the
+    // interval must not be armed at all.
+    stubMatchMediaWide(false);
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    renderHeader();
+
+    // The header really rendered (non-vacuity: a broken mount would also have
+    // zero intervals).
+    expect(screen.getByRole('button', { name: 'OrbitDeck home' })).toBeTruthy();
+    const oneHzIntervals = setIntervalSpy.mock.calls.filter(([, delay]) => delay === 1000);
+    expect(oneHzIntervals.length).toBe(0);
+  });
+
+  it('still arms the 1 Hz interval on a wide viewport where the clocks render', () => {
+    // The positive control: same spy, same component — the gate must not be a
+    // dead switch that removes the clock everywhere.
+    stubMatchMediaWide(true);
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    renderHeader();
+    const oneHzIntervals = setIntervalSpy.mock.calls.filter(([, delay]) => delay === 1000);
+    expect(oneHzIntervals.length).toBe(1);
+  });
+
+  it('ticks the UTC readout on a wide viewport (fake timers, real render path)', () => {
+    stubMatchMediaWide(true);
+    vi.useFakeTimers();
+    try {
+      renderHeader();
+      // First tick after one second paints a UTC clock string into the strip.
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByText(/\d{2}:\d{2}:\d{2} UTC/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('MissionHeader — audio mute control', () => {  it('offers unmute and reports muted state', () => {
     renderHeader({ isAudioMuted: true });
     const btn = screen.getByRole('button', { name: 'Unmute audio cues' });
     expect(btn.getAttribute('aria-pressed')).toBe('true');

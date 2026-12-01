@@ -19,7 +19,7 @@ import { isConsolePositionId, type ConsolePositionId } from './types/console';
 import { useModalStore } from './state/modalStore';
 import { openModalId } from './state/modalStore';
 import { downloadTelemetryCsv } from './services/telemetryExport';
-import { resolveInitialView, viewParamFor, type AppViewMode } from './components/landing/viewRouting';
+import { resolveInitialView, viewParamFor, isConsoleView, shouldShowColdEntryBanner, type AppViewMode } from './components/landing/viewRouting';
 
 // M10: MCC-mode shells lazy-loaded so the classic entry chunk keeps its
 // 700 KB budget (ConsoleLayout/VideoWall pull the strip charts + sequencer).
@@ -116,6 +116,23 @@ export function App() {
   const [viewMode, setViewMode] = useState<AppViewMode>(() =>
     resolveInitialView(window.location.search),
   );
+  // I2: capture the search ONCE, before the URL-sync effect below rewrites it.
+  // The cold-entry banner's placement keys on where the session STARTED (bare
+  // `/` / marketing link → the front door), not on the live URL, which by the
+  // time the banner renders already says `?view=<console>`.
+  const [initialSearch] = useState(() => window.location.search);
+  // I2: once the visitor has been in a console view and leaves it again, the
+  // onboarding strip is retired for the session — it must never pop back in
+  // mid-session (the banner component's own comments argue this).
+  const [consoleOnboardingRetired, setConsoleOnboardingRetired] = useState(false);
+  const enteredConsoleRef = React.useRef(false);
+  useEffect(() => {
+    if (isConsoleView(viewMode)) {
+      enteredConsoleRef.current = true;
+    } else if (enteredConsoleRef.current) {
+      setConsoleOnboardingRetired(true);
+    }
+  }, [viewMode]);
   const [consolePosition, setConsolePosition] = useState<ConsolePositionId>(() => {
     try {
       const c = (new URLSearchParams(window.location.search).get('console') || '').toUpperCase();
@@ -284,15 +301,18 @@ export function App() {
       />
       {/* Startup front door: a cold visitor at bare `/` met a running cockpit with
           no statement of what this is. The banner says it in three lines and
-          routes to the console or the adoption guide. It renders ONLY on the
-          console view — the wall and adopt views are deliberate destinations and
-          must not carry an onboarding strip. See the component for the full
-          rationale and copy provenance. */}
-      {/* The banner is a console-view onboarding strip. The landing view IS the
-          onboarding now, so the banner must not stack under it; `wall` and
-          `adopt` are deliberate destinations and keep their existing exclusion. */}
-      {(viewMode === '3d' || viewMode === 'groundtrack') && (
+          routes to the console or the adoption guide. */}
+      {/* I2 placement: the landing view IS the onboarding, so the strip renders
+          only once the visitor has ENTERED a console view in a session that
+          started at the front door (bare `/`, `?view=landing`, or a marketing
+          `?utm_…` link — I1 resolves those to landing). A deep link straight to
+          a console (`?view=mcc`, `?view=3d`, `?perf=1`) is a deliberate
+          destination and never carries it; `wall` and `adopt` stay excluded;
+          and once the session leaves the console the strip stays retired. The
+          decision is the pure, unit-tested shouldShowColdEntryBanner(). */}
+      {shouldShowColdEntryBanner({ initialSearch, currentView: viewMode, consoleOnboardingRetired }) && (
         <ColdEntryBanner
+          placement={true}
           onNavigate={(v) => setViewMode(v)}
           onOpenFmeca={() => openModalId('fmeca')}
           onOpenLimits={() => {

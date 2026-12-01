@@ -138,17 +138,59 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
   // A02 MINOR-6: the 1 Hz UTC/IST wall clock is owned here (its only consumer)
   // instead of being prop-drilled from App — App no longer re-renders once per
   // second just to repaint these two header spans. Cleaned up on unmount.
+  // I7: the cluster renders `hidden 2xl:flex` (min-width: 1536px), so on any
+  // narrower viewport the interval was a per-second wake-up painting spans the
+  // browser never shows. Gate it on the same media query as the CSS; when the
+  // viewport crosses 1536px the interval arms and one immediate tick fills the
+  // spans, and it disarms again on the way back down. No matchMedia support
+  // (jsdom, ancient browsers) degrades to always ticking — the spans still
+  // exist and the try/catch pattern matches prefersReducedMotion elsewhere.
   const [missionClockUtc, setMissionClockUtc] = useState('');
   const [missionClockIst, setMissionClockIst] = useState('');
   useEffect(() => {
-    const id = setInterval(() => {
+    const tick = () => {
       const now = new Date();
       setMissionClockUtc(now.toUTCString().slice(17, 25) + ' UTC');
       setMissionClockIst(
         now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST',
       );
-    }, 1000);
-    return () => clearInterval(id);
+    };
+    let mql: MediaQueryList | null = null;
+    try {
+      mql = window.matchMedia?.('(min-width: 1536px)') ?? null;
+    } catch {
+      mql = null;
+    }
+    if (!mql) {
+      tick();
+      const id = setInterval(tick, 1000);
+      return () => clearInterval(id);
+    }
+    let id: ReturnType<typeof setInterval> | null = null;
+    const sync = () => {
+      if (mql!.matches && id === null) {
+        tick(); // fill the spans immediately — no blank second on entry
+        id = setInterval(tick, 1000);
+      } else if (!mql!.matches && id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+    };
+    sync();
+    try {
+      mql.addEventListener('change', sync);
+      return () => {
+        mql!.removeEventListener('change', sync);
+        if (id !== null) clearInterval(id);
+      };
+    } catch {
+      // Older Safari spell it addListener; still a valid gate, still cleaned up.
+      mql.addListener(sync);
+      return () => {
+        mql!.removeListener(sync);
+        if (id !== null) clearInterval(id);
+      };
+    }
   }, []);
   const isLanding = viewMode === 'landing';
   return (

@@ -10,15 +10,25 @@
  * Literal fixtures: the query strings are written out, not generated.
  */
 import { describe, expect, it } from 'vitest';
-import { resolveInitialView, viewParamFor } from './viewRouting';
+import {
+  resolveInitialView,
+  viewParamFor,
+  isConsoleView,
+  shouldShowColdEntryBanner,
+} from './viewRouting';
 
 describe('resolveInitialView', () => {
   it('bare "/" (empty search) is the landing front door', () => {
     expect(resolveInitialView('')).toBe('landing');
   });
 
-  it('a no-`view`, no-`perf` query (utm/analytics) keeps the 3D default', () => {
-    expect(resolveInitialView('?utm_source=newsletter')).toBe('3d');
+  // DOCUMENTED CONTRACT CHANGE (I1): this assertion previously pinned
+  // `?utm_source=newsletter` → '3d', which dropped a marketing link's visitor
+  // straight into the running cockpit. An unknown/absent view now resolves to
+  // the landing front door; only an explicit console `?view=` (or the perf
+  // harness's `?perf=1`) leaves it.
+  it('a no-`view`, no-`perf` query (utm/analytics) resolves to the landing front door', () => {
+    expect(resolveInitialView('?utm_source=newsletter')).toBe('landing');
   });
 
   it('?perf=1 (no view) is the perf harness 3D destination', () => {
@@ -37,8 +47,12 @@ describe('resolveInitialView', () => {
     expect(resolveInitialView('?view=mcc')).toBe('mcc');
   });
 
-  it('?quality=full (no view) is the 3D console', () => {
-    expect(resolveInitialView('?quality=full')).toBe('3d');
+  // DOCUMENTED CONTRACT CHANGE (I1): previously pinned '3d'. A quality override
+  // with no view/perf is not a destination — it resolves to landing like any
+  // other helper query (the visual-regression harness always sends `?perf=1`
+  // alongside it, which still resolves to 3d).
+  it('?quality=full (no view) resolves to the landing front door', () => {
+    expect(resolveInitialView('?quality=full')).toBe('landing');
   });
 
   it('the other console deep links resolve to themselves', () => {
@@ -74,5 +88,82 @@ describe('viewParamFor — the URL-shaping half of the round-trip', () => {
       const qs = `?view=${viewParamFor(mode)}`;
       expect(resolveInitialView(qs)).toBe(mode);
     }
+  });
+});
+
+// ─── I2 · cold-entry banner placement ─────────────────────────────────────────
+// The banner used to key on the URL at its own mount time, so a visitor who
+// arrived at bare `/` (now resolving to the landing page, which is itself the
+// onboarding) never saw it on the console: App renders the banner while the
+// URL already says `?view=mcc`, and the "no query at all" gate hid it. The
+// placement contract is now: a session that STARTED at the front door gets the
+// strip on its FIRST entry to a console view; a deep link straight to a console
+// is a deliberate destination and never gets it.
+
+describe('isConsoleView — the views that carry the onboarding strip (I2)', () => {
+  it('3d, groundtrack and mcc are console views', () => {
+    expect(isConsoleView('3d')).toBe(true);
+    expect(isConsoleView('groundtrack')).toBe(true);
+    expect(isConsoleView('mcc')).toBe(true);
+  });
+
+  it('landing, wall and adopt are not (landing IS the onboarding; the others are deliberate destinations)', () => {
+    expect(isConsoleView('landing')).toBe(false);
+    expect(isConsoleView('wall')).toBe(false);
+    expect(isConsoleView('adopt')).toBe(false);
+  });
+});
+
+describe('shouldShowColdEntryBanner — first console entry after the front door (I2)', () => {
+  const base = { consoleOnboardingRetired: false } as const;
+
+  it('shows on the first console entry when the session STARTED at the front door', () => {
+    // The live URL says ?view=3d by the time App renders the strip (URL sync);
+    // the INITIAL search is what decides, and bare `/` resolves to landing.
+    expect(
+      shouldShowColdEntryBanner({ initialSearch: '', currentView: '3d', ...base }),
+    ).toBe(true);
+    // The landing page's primary CTA goes to the MCC workspace.
+    expect(
+      shouldShowColdEntryBanner({ initialSearch: '', currentView: 'mcc', ...base }),
+    ).toBe(true);
+  });
+
+  it('shows for a marketing link, because I1 resolves unknown queries to the front door', () => {
+    expect(
+      shouldShowColdEntryBanner({
+        initialSearch: '?utm_source=newsletter',
+        currentView: 'groundtrack',
+        ...base,
+      }),
+    ).toBe(true);
+  });
+
+  it('NEVER shows for a deep link — a deliberate destination gets no onboarding', () => {
+    for (const initialSearch of ['?view=mcc', '?view=3d', '?view=groundtrack', '?perf=1']) {
+      expect(
+        shouldShowColdEntryBanner({ initialSearch, currentView: '3d', ...base }),
+        `deep link ${initialSearch} must not carry the strip`,
+      ).toBe(false);
+    }
+  });
+
+  it('never shows outside the console views', () => {
+    for (const currentView of ['landing', 'wall', 'adopt'] as const) {
+      expect(
+        shouldShowColdEntryBanner({ initialSearch: '', currentView, ...base }),
+        `${currentView} must not carry the strip`,
+      ).toBe(false);
+    }
+  });
+
+  it('stays retired once the user has left the console — it never pops back mid-session', () => {
+    expect(
+      shouldShowColdEntryBanner({
+        initialSearch: '',
+        currentView: '3d',
+        consoleOnboardingRetired: true,
+      }),
+    ).toBe(false);
   });
 });

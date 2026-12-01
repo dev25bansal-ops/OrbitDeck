@@ -16,11 +16,17 @@
  * three things the cockpit cannot say for itself: what this is, who it is for,
  * and where to go to evaluate it properly.
  *
- * WHEN IT SHOWS. Only on a genuine cold entry with no routing query at all. A
- * deep link (`?view=mcc`, `?view=adopt`, `?perf=1`, …) is a deliberate
- * destination — someone who typed it does not want a banner eating vertical
- * space. Dismissal persists in localStorage so a returning operator never sees
- * it twice.
+ * WHEN IT SHOWS. (I2: placement now lives with the caller — App renders the
+ * strip on the visitor's FIRST entry to a console view when the session
+ * started at the front door, via viewRouting's shouldShowColdEntryBanner; see
+ * the `placement` prop. The original rule — "a genuine cold entry with no
+ * routing query at all", applied when mounted directly without `placement` —
+ * is kept below for legacy/direct mounts.) A deep link (`?view=mcc`,
+ * `?view=adopt`, `?perf=1`, …) is a deliberate destination — someone who typed
+ * it does not want a banner eating vertical space. Dismissal persists in
+ * localStorage so a returning operator never sees it twice. Escape dismisses
+ * only when no dialog is layered above (I3: the modal registry is consulted
+ * per keypress), so closing an opened modal never eats the onboarding.
  *
  * COPY PROVENANCE. Every number below is a build fact, not a marketing claim:
  * seven faults and ten scenarios are the shipped `SUPPORTED_FAULT_TYPES` and
@@ -31,6 +37,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { X, ArrowRight, ShieldAlert } from 'lucide-react';
+import { isAnyModalOpen } from '../../state/modalStore';
 
 const DISMISS_KEY = 'orbitdeck.coldEntry.dismissed';
 
@@ -58,6 +65,16 @@ function wasDismissed(): boolean {
 }
 
 export interface ColdEntryBannerProps {
+  /**
+   * I2: the caller's placement decision. App owns the placement contract
+   * (shouldShowColdEntryBanner — "first console entry in a session that
+   * started at the front door"), because the banner can no longer infer a
+   * cold entry from the live URL: App's URL-sync writes `?view=<console>` by
+   * the time the strip mounts. When provided, this decides visibility
+   * (dismissal still applies). When omitted — direct mounts, legacy callers —
+   * the original "no query at all" gate applies.
+   */
+  placement?: boolean;
   /** Navigate to a named view. Supplied by App so the banner holds no routing. */
   onNavigate: (view: 'mcc' | 'adopt' | 'wall') => void;
   /** Open the FMECA intake — the product's strongest first-contact asset. */
@@ -85,11 +102,14 @@ export interface ColdEntryBannerProps {
   onOpenPilot: () => void;
 }
 
-export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing, onOpenPilot }) => {
+export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ placement, onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing, onOpenPilot }) => {
   // Decide ONCE on mount. This is deliberately not reactive to the URL: the App
   // rewrites `?view=` with replaceState as the user moves around, and a banner
   // that popped back in mid-session would be worse than no banner.
-  const [visible, setVisible] = useState<boolean>(() => isColdEntry() && !wasDismissed());
+  const [visible, setVisible] = useState<boolean>(() => {
+    const eligible = placement === undefined ? isColdEntry() : placement;
+    return eligible && !wasDismissed();
+  });
 
   const dismiss = () => {
     setVisible(false);
@@ -100,11 +120,21 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, on
     }
   };
 
-  // Esc dismisses, matching the modal-stack convention elsewhere in the app.
+  // Esc dismisses, matching the modal-stack convention elsewhere in the app —
+  // but ONLY when no dialog is layered above. Opening a modal from this banner
+  // (pricing, FMECA, …) layers it over the strip; an Escape meant to close
+  // THAT dialog must not also dismiss the banner forever (dismissal persists
+  // in localStorage, so the visitor's next visit would lose the onboarding).
+  // The modal registry is the single source of truth for open overlays; read
+  // it per keypress (not at mount) so a modal opened mid-session is honoured.
   useEffect(() => {
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismiss();
+      if (e.key !== 'Escape') return;
+      // Read per keypress (not at mount) so a modal opened mid-session is
+      // honoured; the store is the single source of truth for open overlays.
+      if (isAnyModalOpen()) return;
+      dismiss();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

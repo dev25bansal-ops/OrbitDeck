@@ -553,6 +553,80 @@ describe('replay — keyboard shortcuts (W59/ISS-31)', () => {
     expect(onSeek).not.toHaveBeenCalled();
     input.remove();
   });
+
+  // F2 (MCC review, HEAD 27407bf0): the replay bar's window-level Space/←/→/R
+  // handler excluded INPUT/TEXTAREA/SELECT/contentEditable but NOT buttons or
+  // tabs. `e.preventDefault()` on Space suppresses native button activation
+  // app-wide: focus an ACK button in MasterAlarmPanel, press Space, and the
+  // replay toggles while ACK never fires. The handler must stand down for any
+  // activatable element (button/[role=button], tab/[role=tab], links).
+  it('F2: a focused button keeps Space for native activation — replay does not toggle', () => {
+    // isLive:true so the Space control below reads onToggleLive (Space from
+    // live arms replay via onToggleLive(false)); the guard itself is
+    // independent of transport state.
+    const { onToggleLive } = renderBar({ isLive: true, playbackIndex: 4 });
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'ACK';
+    let nativeClicks = 0;
+    button.addEventListener('click', () => { nativeClicks += 1; });
+    document.body.appendChild(button);
+    button.focus();
+    expect(document.activeElement).toBe(button);
+
+    // jsdom does not synthesise a click from Space, so the contract we can
+    // assert is the handler's own: it must NOT preventDefault and must NOT
+    // drive the transport. A keydown whose defaultPrevented stays false is one
+    // the browser would still turn into a native button activation.
+    const ev = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    act(() => { window.dispatchEvent(ev); });
+    expect(ev.defaultPrevented).toBe(false);
+    expect(onToggleLive).not.toHaveBeenCalled();
+    expect(nativeClicks).toBe(0); // nothing suppressed it; jsdom just has no UA
+
+    // Control: the same Space OUTSIDE a button still toggles replay.
+    button.blur();
+    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
+    expect(onToggleLive).toHaveBeenCalledWith(false);
+    button.remove();
+  });
+
+  it('F2: arrow keys on a focused [role=tab] do not double-act as replay seeks', () => {
+    const { onSeek, onToggleLive } = renderBar({ isLive: false, playbackIndex: 2 });
+    const tab = document.createElement('div');
+    tab.setAttribute('role', 'tab');
+    tab.tabIndex = 0;
+    document.body.appendChild(tab);
+    tab.focus();
+    expect(document.activeElement).toBe(tab);
+
+    act(() => { fireEvent.keyDown(tab, { key: 'ArrowRight' }); });
+    // A tablist owns ←/→ for tab switching; the replay bar must not also seek.
+    expect(onSeek).not.toHaveBeenCalled();
+    expect(onToggleLive).not.toHaveBeenCalled();
+    tab.remove();
+  });
+
+  it('F2: [role=button] and anchor elements are also activatable targets', () => {
+    const { onToggleLive, onSeek } = renderBar({ isLive: false, playbackIndex: 0 });
+    const roleButton = document.createElement('div');
+    roleButton.setAttribute('role', 'button');
+    roleButton.tabIndex = 0;
+    document.body.appendChild(roleButton);
+    roleButton.focus();
+    act(() => { fireEvent.keyDown(roleButton, { key: ' ' }); });
+    expect(onToggleLive).not.toHaveBeenCalled();
+    roleButton.remove();
+
+    const link = document.createElement('a');
+    link.href = '#ack';
+    link.textContent = 'ACK';
+    document.body.appendChild(link);
+    link.focus();
+    act(() => { fireEvent.keyDown(link, { key: 'ArrowLeft' }); });
+    expect(onSeek).not.toHaveBeenCalled();
+    link.remove();
+  });
 });
 
 describe('replay — bookmark markers are real buttons (W59/ISS-32)', () => {

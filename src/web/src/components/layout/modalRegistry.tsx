@@ -470,6 +470,18 @@ export const MODAL_DEFS: readonly ModalDef[] = [
     title: 'Pilot Report — your stored rehearsals',
     routeName: '/modal:pilot',
     escapeOrder: 19,
+    // I4: the banner (its original only door) persists dismissal and never
+    // rendered for deep links, so the report was unreachable for anyone who
+    // closed the strip. A durable door belongs in the tools menu that every
+    // console view already carries.
+    nav: {
+      label: 'Pilot Report',
+      icon: BookOpen,
+      iconClass: 'text-mcc-info',
+      className: 'flex items-center space-x-1 px-2 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line transition text-[11px] font-bold shadow-sm',
+      ariaLabel: 'Open pilot report',
+      title: 'Pilot Report — your stored, scored rehearsal runs',
+    },
     render: (_ctx, close) => <PilotReportModal onClose={close} />,
   },
 ];
@@ -521,6 +533,10 @@ export function getModalDef(id: ModalId | 'aar'): ModalDef {
 export const NAV_HEADER: readonly ModalId[] = [
   'aicopilot', 'ml', 'realdata', 'campaign', 'alarmHistory', 'spaceweather',
   'rulebook', 'ccsds', 'simulink', 'room', 'theater', 'instructor',
+  // I4: durable door for the pilot report — the cold-entry banner persists
+  // dismissal and never rendered on deep links, which left the report with no
+  // reliable entry at all.
+  'pilot',
 ];
 
 /** Kept for compatibility with callers that still split the two groups. */

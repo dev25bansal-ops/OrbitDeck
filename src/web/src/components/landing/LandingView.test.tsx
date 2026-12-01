@@ -29,7 +29,7 @@
  *  9. Both clips carry `preload="none"` and a poster (PERF-01 as a test).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import { SCENARIO_LIBRARY } from '../../scenarios/scenarioLibrary';
@@ -83,12 +83,58 @@ function stubMediaPlayback(): void {
   vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
 }
 
+/**
+ * jsdom does NOT implement IntersectionObserver — by default the act-2 latch
+ * therefore degrades to the eager source (a dead black monitor is worse than a
+ * download). The I5 tests install this controllable stub to pin the DEFERRED
+ * path a real browser takes; `fire()` reports the observed element entering
+ * the viewport.
+ */
+function stubIntersectionObserver(): { fire: () => void; observed: Element[] } {
+  const observed: Element[] = [];
+  const callbacks: IntersectionObserverCallback[] = [];
+  class IOStub {
+    constructor(cb: IntersectionObserverCallback) {
+      callbacks.push(cb);
+    }
+    observe(el: Element) {
+      observed.push(el);
+    }
+    disconnect() {
+      /* no-op */
+    }
+    unobserve() {
+      /* no-op */
+    }
+    takeRecords() {
+      return [];
+    }
+    readonly root = null;
+    readonly rootMargin = '';
+    readonly thresholds = [];
+  }
+  Object.defineProperty(window, 'IntersectionObserver', {
+    configurable: true,
+    writable: true,
+    value: IOStub,
+  });
+  return {
+    observed,
+    fire: () => {
+      for (const cb of callbacks) {
+        cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+      }
+    },
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   // Remove the stub so later suites see jsdom's default (no matchMedia → the
   // component's try/catch treats it as "no preference", same as the AAR guard).
   delete (window as { matchMedia?: unknown }).matchMedia;
+  delete (window as { IntersectionObserver?: unknown }).IntersectionObserver;
 });
 
 describe('LandingView', () => {
@@ -287,5 +333,92 @@ describe('LandingView', () => {
       expect(clip.getAttribute('preload')).toBe('none');
       expect(clip.muted).toBe(true);
     }
+  });
+
+  // ── I5: act 2 must not fetch its ~17 MB B-roll before it is near the viewport ──
+  it('act 2 (17 MB B-roll) ships NO <source> until the monitor nears the viewport (I5)', () => {
+    stubMatchMedia(false);
+    const io = stubIntersectionObserver();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+
+    // Non-vacuity: the clip rendered and something was observed before the
+    // absence assertions.
+    expect(clip.tagName).toBe('VIDEO');
+    expect(io.observed.length).toBe(1);
+    expect(io.observed[0]).toBe(clip);
+
+    // THE OUTCOME: no src and no nested <source> — the 17 MB cannot start.
+    // `preload="none"` alone does not stop buffering on a src-bearing video,
+    // which is the defect this pins.
+    expect(clip.getAttribute('src')).toBeNull();
+    expect(clip.querySelectorAll('source').length).toBe(0);
+    expect(clip.autoplay).toBe(false);
+    // The 29 KB poster is the eager placeholder.
+    expect(clip.getAttribute('poster')).toBe(ACT_TWO_MEDIA.poster);
+  });
+
+  it('act 2 loads its source once it enters the viewport, and stays loaded (I5 latch)', async () => {
+    stubMatchMedia(false);
+    stubIntersectionObserver();
+    const io2 = stubIntersectionObserver(); // replaces the stub; capture this one
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+    expect(clip.querySelectorAll('source').length).toBe(0);
+
+    // The monitor scrolls into range.
+    act(() => {
+      io2.fire();
+    });
+
+    await waitFor(() => {
+      expect(clip.querySelectorAll('source').length).toBe(1);
+    });
+    const source = clip.querySelector('source')!;
+    expect(source.getAttribute('src')).toBe(ACT_TWO_MEDIA.src);
+    expect(clip.autoplay).toBe(true); // motion allowed → it runs now that it may load
+
+    // Latch: a SECOND batch of observer entries (or a re-observe) must not
+    // unload the playing clip — once loadable, stay loadable.
+    act(() => {
+      io2.fire();
+    });
+    expect(clip.querySelectorAll('source').length).toBe(1);
+  });
+
+  // ── I6: under reduced motion the control must tell the truth ──
+  it('under reduced motion the toggle reads "Play" and its press PLAYS (I6)', async () => {
+    stubMatchMedia(true);
+    stubMediaPlayback();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+
+    // The defect: the button used to claim "Pause background footage" while
+    // reduced motion guaranteed nothing was playing, and pressing it called
+    // pause() then re-labelled to "Play" — a control that never started the clip.
+    const resting = screen.getByTestId('landing-act2-toggle');
+    expect(resting.getAttribute('aria-label')).toBe('Play background footage');
+    expect(resting.textContent ?? '').toContain('Play');
+    expect(clip.autoplay, 'reduced motion must not autoplay').toBe(false);
+
+    fireEvent.click(resting);
+
+    // THE OUTCOME: a deliberate press is an opt-in PLAY. The component defers
+    // play() by one tick (setTimeout 0), so wait for the element to record it.
+    await waitFor(() => {
+      expect((clip as HTMLVideoElement & { __played?: boolean }).__played).toBe(true);
+    });
+    const nowPlaying = screen.getByTestId('landing-act2-toggle');
+    expect(nowPlaying.getAttribute('aria-label')).toBe('Pause background footage');
+    // The autoplay ATTRIBUTE stays off — the visitor chose to play, the browser
+    // was never asked to start it on load; the explicit play() call above is
+    // the one that started it.
+    expect(clip.autoplay).toBe(false);
+
+    // And the same control then pauses, honestly labelled.
+    fireEvent.click(nowPlaying);
+    expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe(
+      'Play background footage',
+    );
   });
 });

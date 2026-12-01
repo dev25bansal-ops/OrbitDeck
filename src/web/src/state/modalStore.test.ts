@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   closeModalId,
+  isAnyModalOpen,
   isModalOpen,
   openModalId,
   useModalStore,
@@ -198,8 +199,29 @@ describe('W59 modalStore: debrief fork (ADV-01)', () => {
   });
 });
 
-describe('W59 modalStore: isolation from the audit (no leaked state)', () => {
-  afterEach(() => {
+describe('W59 modalStore: isAnyModalOpen (I11 — isModalOpen gains a real consumer)', () => {
+  beforeEach(reset);
+  afterEach(reset);
+
+  it('is false with every overlay closed and true once any flag is set', () => {
+    expect(isAnyModalOpen()).toBe(false);
+    openModalId('pricing');
+    expect(isAnyModalOpen()).toBe(true);
+    closeModalId('pricing');
+    expect(isAnyModalOpen()).toBe(false);
+  });
+
+  it('inherits isModalOpen strictness (a stray truthy value is not "open")', () => {
+    // Banner's Escape gate delegates here; a loose `Object.values().some(v => v)`
+    // implementation would let `ml: 1` swallow Escape meant for the banner.
+    useModalStore.setState({ open: { ml: 1 as unknown as boolean } });
+    expect(isAnyModalOpen()).toBe(false);
+    useModalStore.setState({ open: { ml: true, theater: false } });
+    expect(isAnyModalOpen()).toBe(true);
+  });
+});
+
+describe('W59 modalStore: isolation from the audit (no leaked state)', () => {  afterEach(() => {
     reset();
     vi.restoreAllMocks();
   });

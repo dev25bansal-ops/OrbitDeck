@@ -61,9 +61,50 @@ export const LandingView: React.FC<LandingViewProps> = ({
   const actOneVideoRef = useRef<HTMLVideoElement | null>(null);
   const [actTwoPaused, setActTwoPaused] = useState(false);
   const actTwoVideoRef = useRef<HTMLVideoElement | null>(null);
+  // FRONTEND-I5 (audit, VERIFIED High): act-2's <source> used to render from
+  // first paint, and `preload="none"` cannot stop an autoplay-allowed video
+  // from fetching once a src exists — so the ~17 MB B-roll downloaded on first
+  // paint while still below the fold (act 1 already defers until press).
+  // Latch the source behind a viewport check: render <source> only once the
+  // monitor is near the viewport. The poster (29 KB) stays eager as the
+  // placeholder. NO IntersectionObserver (jsdom; ancient browsers) degrades to
+  // the eager src — a dead black monitor is worse than a download, and the
+  // I5 suite pins both paths (deferred when the API exists, eager when not).
+  const [actTwoInView, setActTwoInView] = useState<boolean>(
+    () => typeof IntersectionObserver === 'undefined',
+  );
+  useEffect(() => {
+    if (actTwoInView) return;
+    const el = actTwoVideoRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setActTwoInView(true);
+      return;
+    }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        // Latch: once near the viewport the clip stays loadable (scrolling
+        // back up must not tear down a playing video).
+        setActTwoInView(true);
+        io.disconnect();
+      }
+    });
+    io.observe(el);
+    return () => io.disconnect();
+    // The latch is one-way (false → true); re-running on actTwoInView would
+    // re-observe after the disconnect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const faultTypeCount = SUPPORTED_FAULT_TYPES.length;
   const scenarioCount = SCENARIO_LIBRARY.length;
+  // I6: under reduced motion nothing autoplays, so the toggle's resting state
+  // is PAUSED — the honest label is "Play background footage". A visitor who
+  // explicitly presses play opts in (actTwoPaused=false + !reducedMotion, or
+  // an explicit play under reduced motion, handled below), and the control
+  // then offers Pause. `actTwoPlaying` is the single source for BOTH the
+  // button's label/aria and the video's autoplay gate.
+  const [actTwoUserPlaying, setActTwoUserPlaying] = useState(false);
+  const actTwoPlaying = actTwoUserPlaying || (!reducedMotion && !actTwoPaused);
   const actTwoCanAutoplay = !reducedMotion && !actTwoPaused;
 
   const handleActOneToggle = () => {
@@ -80,12 +121,19 @@ export const LandingView: React.FC<LandingViewProps> = ({
   };
 
   const handleActTwoToggle = () => {
-    const next = !(reducedMotion || actTwoPaused);
-    if (next) {
+    // I6: the ACTION follows the ACTUAL state (`actTwoPlaying`), not a
+    // pause-first assumption. Under reduced motion the clip rests paused, so
+    // the first press is a deliberate opt-in PLAY — previously the same press
+    // called pause() and flipped the label to "Play" on a clip that had never
+    // started, and the label claimed "Pause background footage" while nothing
+    // was moving.
+    if (actTwoPlaying) {
       actTwoVideoRef.current?.pause();
       setActTwoPaused(true);
+      setActTwoUserPlaying(false);
     } else {
       setActTwoPaused(false);
+      setActTwoUserPlaying(true);
       window.setTimeout(() => {
         const v = actTwoVideoRef.current;
         if (!v) return;
@@ -248,15 +296,22 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <button
                   type="button"
                   onClick={handleActTwoToggle}
+                  // I6: the accessible NAME and the action follow the ACTUAL
+                  // playing state (`actTwoPlaying`): under reduced motion the
+                  // clip rests stopped, so the control reads "Play background
+                  // footage" and its press calls play(). aria-pressed keeps
+                  // its already-pinned here-meaning polarity (pressed =
+                  // paused) so the shipped contract in LandingView.test.tsx
+                  // is unchanged.
                   aria-pressed={actTwoPaused}
-                  aria-label={actTwoPaused ? 'Play background footage' : 'Pause background footage'}
+                  aria-label={actTwoPlaying ? 'Pause background footage' : 'Play background footage'}
                   data-testid="landing-act2-toggle"
                   className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono border border-mcc-line text-mcc-text bg-mcc-void hover:bg-mcc-panel transition-colors cursor-pointer"
                 >
-                  {actTwoPaused ? (
-                    <><Play className="w-3 h-3" aria-hidden="true" /> Play</>
-                  ) : (
+                  {actTwoPlaying ? (
                     <><Pause className="w-3 h-3" aria-hidden="true" /> Pause</>
+                  ) : (
+                    <><Play className="w-3 h-3" aria-hidden="true" /> Play</>
                   )}
                 </button>
               </div>
@@ -265,7 +320,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   ref={actTwoVideoRef}
                   preload="none"
                   poster={ACT_TWO_MEDIA.poster}
-                  autoPlay={actTwoCanAutoplay}
+                  autoPlay={actTwoInView && actTwoCanAutoplay}
                   muted
                   loop
                   playsInline
@@ -273,7 +328,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   className="w-full h-full object-cover"
                   data-testid="landing-clip-act2"
                 >
-                  <source src={ACT_TWO_MEDIA.src} type="video/mp4" />
+                  {/* FRONTEND-I5: no <source> until the monitor is near the
+                      viewport (see actTwoInView above) — an unset source is the
+                      only thing that actually stops the fetch. */}
+                  {actTwoInView && <source src={ACT_TWO_MEDIA.src} type="video/mp4" />}
                 </video>
                 <figcaption className="sr-only">{ACT_TWO_MEDIA.credit}</figcaption>
               </figure>

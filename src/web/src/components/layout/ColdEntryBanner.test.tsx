@@ -34,6 +34,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ColdEntryBanner, type ColdEntryBannerProps } from './ColdEntryBanner';
+import { openModalId, useModalStore } from '../../state/modalStore';
 
 /** Literal copy of the component's storage key (`ColdEntryBanner.tsx:35`). If
  *  the key is renamed, this suite goes red — a returning operator must never
@@ -74,11 +75,15 @@ const renderedText = (): string => (document.body.textContent ?? '').replace(/\s
 beforeEach(() => {
   window.localStorage.clear();
   setUrl('');
+  // The modal store is a module-level singleton shared across suites; reset so
+  // one case's open flags cannot leak into the Escape-layering cases below.
+  useModalStore.setState({ open: {}, debriefForkTimeSec: undefined });
 });
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  useModalStore.setState({ open: {}, debriefForkTimeSec: undefined });
 });
 
 // ─── PIN 1 · the banner renders only on a genuine cold entry ───────────────────
@@ -235,5 +240,72 @@ describe('PIN 5 · navigation targets are confined to the declared views', () =>
     // The banner offers exactly these two of the three declared views; 'wall'
     // is in the prop type but has no control here.
     expect([...new Set(targets)].sort()).toEqual(['adopt', 'mcc']);
+  });
+});
+
+// ─── PIN 7 · caller-owned placement (I2) ─────────────────────────────────────
+describe('PIN 7 · the caller decides placement (I2: App owns the contract)', () => {
+  it('placement=true renders even with a `?view=` query in the live URL', () => {
+    // THE DEFECT THIS PINS: App must render the strip on a visitor's first
+    // console entry (its own URL-sync has already written `?view=3d`), which
+    // the legacy no-query-at-all gate would suppress forever.
+    setUrl('?view=3d');
+    mount({ placement: true });
+    expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
+  });
+
+  it('placement=false renders nothing even on a bare "/"', () => {
+    mount({ placement: false });
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+  });
+
+  it('placement never overrides a persisted dismissal', () => {
+    window.localStorage.setItem(DISMISS_KEY, '1');
+    mount({ placement: true });
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+  });
+});
+
+// ─── PIN 6 · Escape layering: the banner yields to an open dialog (I3) ───────
+describe('PIN 6 · Escape does not dismiss the banner while a dialog is layered above it', () => {
+  it('Escape with a registry modal open closes nothing here and keeps the banner', () => {
+    // The scenario: the visitor opened a dialog (e.g. plans & pricing) from the
+    // banner, then pressed Escape meaning "close the dialog". Both listeners
+    // fire on window; the banner must NOT treat that keypress as its dismissal
+    // and persist `dismissed = 1` forever. Before the fix the banner hid and
+    // wrote localStorage on ANY Escape — a revisited page lost its onboarding
+    // because the visitor closed the pricing dialog.
+    openModalId('pricing');
+    mount();
+
+    // The banner was visible before the keypress (non-vacuity: a banner that
+    // never rendered would pass the "still visible" assertion below silently).
+    expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBeNull();
+  });
+
+  it('Escape with NO modal open still dismisses and persists (the layering gate is not a dead switch)', () => {
+    // The positive control for the negative above: same helper, same key,
+    // same storage read — without a modal, Escape is genuinely meant for the
+    // banner and must keep its old behaviour.
+    mount();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBe('1');
+  });
+
+  it('the gate is read per keypress, not captured at mount (a modal opened mid-session is honoured)', () => {
+    mount();
+    // Open a modal AFTER the banner mounted — a stale capture of the open map
+    // at mount time would still dismiss here.
+    openModalId('fmeca');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBeNull();
   });
 });

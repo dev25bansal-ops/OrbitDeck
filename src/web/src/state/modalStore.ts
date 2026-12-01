@@ -79,3 +79,12 @@ export const useModalStore = create<ModalStoreState>((set) => ({
 export const isModalOpen = (id: ModalId): boolean => useModalStore.getState().open[id] === true;
 export const closeModalId = (id: ModalId): void => useModalStore.getState().closeModal(id);
 export const openModalId = (id: ModalId): void => useModalStore.getState().openModal(id);
+
+/**
+ * True when ANY flag-driven overlay is open. The cold-entry banner's Escape
+ * listener consults it so a keypress meant to close an opened dialog is never
+ * also taken as the banner's dismissal (I3). Delegates to isModalOpen so the
+ * strict `=== true` semantics have exactly one definition.
+ */
+export const isAnyModalOpen = (): boolean =>
+  Object.keys(useModalStore.getState().open).some((id) => isModalOpen(id as ModalId));
