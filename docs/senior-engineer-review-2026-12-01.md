@@ -28,7 +28,7 @@ number in the area's own catalog.
 | F2 | `deploy/nginx.conf:75,105,123,250` vs `server.ts:239-256` | **H** | P1 | OPEN — two CSPs; the enforced nginx policy lacks `media-src` for the landing video and blocks inline `style=`. `cspMediaSrc.test.ts` only pins the server constant. |
 | F3 | `server.ts:2864-2889`; `persistence.ts:291-313` | **H** | P1 | **FIXED** `4928c0a7` — index-served reads under a conservative proof (withdrawn on append), `stored_at DESC, rowid DESC` tie order, per-op `aarReadRateLimiter` 120/min. Red: file-deleted perf test passed no records. |
 | F4 | `ci.yml` server job vs `vitest.config.ts` coverage floors | **M** | P2 | **FIXED** `4928c0a7` — CI server job runs the suite under `--coverage`. |
-| F5 | `server.ts:2349` vs `auth.ts:258-261` | **L** | P3 | OPEN — token mint re-derives the signing key inline instead of `signMissionToken()`; sign/verify drift risk. |
+| F5 | `server.ts:2349` vs `auth.ts:258-261` | **L** | P3 | **FIXED** `9335feb7` — token mint re-derives the signing key inline instead of `signMissionToken()`; sign/verify drift risk. |
 | F6 | `docs/continuous-build/health.json` | **M** | P2 | **FIXED** `1e7c1bd2` (first regen `8af424ad`) — regenerated from same-day evidence each wave; `--check` passes. |
 | F7 | `auth.ts:263-285` | **L** | P2 | OPEN by design — JWT revocation is in-memory; a revoked jti is valid after restart for ≤90 min. |
 | F8 | `persistence.ts:147,186,248-261` | **L** | P3 | SUSPECTED — index trims to 10k while the file compacts at 32 MB; needs a measured repro. |
@@ -37,7 +37,7 @@ number in the area's own catalog.
 
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
-| GT-01 | `passLut.ts:167-190`, `mccTrack.ts:132-133` | **M** | P1 | OPEN — pass times quantized to the 2-min sample; LOS biases late ≤120 s. |
+| GT-01 | `passLut.ts:167-190`, `mccTrack.ts:132-133` | **M** | P1 | **FIXED** `a6c39a6e` — pass times quantized to the 2-min sample; LOS biases late ≤120 s. |
 | GT-02 | `groundTrackPolyline.ts:148-156,106-113` | **M** | P1 | **FIXED** `b9aae3b5` — red: fabricated `50.0,39.5 …` polyline rendered onto `''; NaN longitude now draws nothing. |
 | GT-03 | `GroundTrackWall.tsx:196-201` + callers | **M** | P1 | **FIXED** `b9aae3b5` — both callers pass `nowMs={state.timestamp}`; terminator phase-consistent in replay. |
 | GT-04 | `PassLutTable.tsx:100-102,178-180` | **L** | P2 | **FIXED** `b9aae3b5` — 8ch track; 3720 s pass renders `01:02:00`. |
@@ -55,9 +55,9 @@ number in the area's own catalog.
 |---|---|---|---|---|
 | F1 | `WorkspaceGrid.tsx:116`, `App.tsx:98`, `TelemetryDashboard.tsx:301` | **H** | P1 | **FIXED** `af4f9fd1` — dashboard uplinks route through `decideUplinkRoute` with the console's ACK/reject contract; red: follower seat `true:ACK` with 0 gateway sends. |
 | F2 | `TelemetryReplayBar.tsx:120-152` | **H** | P1 | **FIXED** `b4259e93` — shared isEditableOrActivatable() guards the window handler; red: Space over a focused button had defaultPrevented=true. |
-| F3 | `MasterAlarmPanel.tsx:153-154,415,496-504` | **M** | P2 | OPEN — "NO DOWNLINK" is keyed to countdown state while the twin (and boot fault) run independently; pre-countdown crit alarm rings while the panel says the feed is unavailable. |
-| F4 | `ConsoleLayout.tsx:96-118` vs `panelSampling.ts:98-127` | **M** | P2 | OPEN — two byte-equivalent sampling folds; `recordingExtractor`/`sampleAt`/`setRecordingClock` have no production caller. |
-| F5 | `trendRecorder.ts:36` | **M** | P2 | OPEN — loaded recordings render on strips but trend windows show simulator data. |
+| F3 | `MasterAlarmPanel.tsx:153-154,415,496-504` | **M** | P2 | **FIXED** `fcc6a86e` — "NO DOWNLINK" is keyed to countdown state while the twin (and boot fault) run independently; pre-countdown crit alarm rings while the panel says the feed is unavailable. |
+| F4 | `ConsoleLayout.tsx:96-118` vs `panelSampling.ts:98-127` | **M** | P2 | **FIXED** `fcc6a86e` — two byte-equivalent sampling folds; `recordingExtractor`/`sampleAt`/`setRecordingClock` have no production caller. |
+| F5 | `trendRecorder.ts:36` | **M** | P2 | **FIXED** `fcc6a86e` — loaded recordings render on strips but trend windows show simulator data. |
 | F6 | `WindowManagerShell.tsx:471-478` vs `windowUiMath.ts:255-262` | **L** | P3 | **FIXED** `b4259e93` — same predicate guards WM hotkeys; red: Ctrl+Alt+W closed the window under a focused select. |
 | F7 | `TelemetryReplayBar.tsx:218-331`; `TelemetryDashboard.tsx:376-576`; `FDIRChecklistPanel.tsx:391-444`; `AlarmHistoryModal.tsx:135` | **L** | P2 | **FIXED** `b4259e93` — raw palette classes replaced by the mcc token ladder; fenced by mccPaletteContract.test.ts. |
 | F8 | `MasterAlarmPanel.tsx:80,87,433`; `GoNoGoPoll.tsx:254,282`; `LaunchSequencer.tsx:83-84,357` | **L** | P3 | **FIXED** `b4259e93` — motion-reduce:animate-none on all 16 animate-pulse sites; enforced by mccReactHygiene scan. |
@@ -78,10 +78,10 @@ Documented debt (not new): alarms never clear after recovery (`alarmLogic.ts:282
 | I6 | `LandingView.tsx:82-96,248-261` | **M** | P2 | **FIXED** `7359819f` — reduced-motion act-2 label/action follow actual playing state. |
 | I7 | `MissionHeader.tsx:143-152` vs `212-213` | **M** | P2 | **FIXED** `7359819f` — 1 Hz clock interval gated on matchMedia(>=1536px) with a listener. |
 | I8 | `AfterActionReviewModal.tsx:155-160,269` | **M** | P2 | OPEN — AAR modal still slate/emerald + rounded, contradicting the cockpit-palette commit (DOC-01 class). |
-| I9 | `FaultRehearsalPreview.tsx:157-177` | **M** | P3 | OPEN — `role="tablist"` without arrow-key nav or `tabpanel`. |
-| I10 | `App.tsx:197-207` | **L** | P3 | OPEN — 5 s telemetry poll never pauses on `document.hidden`. |
+| I9 | `FaultRehearsalPreview.tsx:157-177` | **M** | P3 | **FIXED** `849cdadc` — `role="tablist"` without arrow-key nav or `tabpanel`. |
+| I10 | `App.tsx:197-207` | **L** | P3 | **FIXED** `849cdadc` — 5 s telemetry poll never pauses on `document.hidden`. |
 | I11 | `modalStore.ts:78-79` | **L** | P3 | **FIXED** `7359819f` — used, not deleted: isAnyModalOpen() is the banner I3 gate. |
-| I12 | `ModalChrome.tsx:48-53`; `ModalLayer.tsx:61-72` | **L** | P3 | OPEN — Escape with Tools open closes both the menu and the top modal. |
+| I12 | `ModalChrome.tsx:48-53`; `ModalLayer.tsx:61-72` | **L** | P3 | **FIXED** `849cdadc` — Escape with Tools open closes both the menu and the top modal. |
 | I13 | `MissionHeader.tsx:280` vs `281-294` | **L** | P3 | OPEN — landing renders the full flight Tools menu with no `aria-pressed` nav state. |
 
 Clean areas: `modalFocusTrap.ts`, `Modal.tsx`, `markdown.tsx`, `PilotReport.tsx`,
