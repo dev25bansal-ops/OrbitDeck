@@ -27,6 +27,10 @@ const GRADE_CLASS: Record<Grade, string> = {
   nominal: 'text-mcc-nominal border-mcc-nominal/40',
   caution: 'text-mcc-caution border-mcc-caution/50',
   critical: 'text-mcc-critical border-mcc-critical/60',
+  // W7: partial (some channels dark, none failing) reads as unverified, not a
+  // pass — the same faint tier the header already uses for NO DATA, so the
+  // difference is in the WORD, not a colour that would overclaim.
+  partial: 'text-mcc-faint border-mcc-line',
   nodata: 'text-mcc-faint border-mcc-line',
 };
 
@@ -34,6 +38,7 @@ const GRADE_TEXT: Record<Grade, string> = {
   nominal: 'NOMINAL',
   caution: 'CAUTION',
   critical: 'CRITICAL',
+  partial: 'PARTIAL',
   nodata: 'NO DATA',
 };
 
@@ -86,14 +91,14 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
       data-testid="subsystem-strip"
     >
       <header className="mcc-tile-head mcc-label flex items-baseline justify-between gap-2 px-2.5 py-1.5 shrink-0">
-        <span className="text-[9px] font-semibold tracking-[0.14em] text-mcc-dim">SUBSYSTEMS</span>
+        <span className="text-[11px] font-semibold tracking-[0.14em] text-mcc-dim">SUBSYSTEMS</span>
         <span
-          className={`text-[9px] font-bold tabular-nums ${
+          className={`text-[12px] font-bold tabular-nums ${
             overall === 'critical'
               ? 'text-mcc-critical'
               : overall === 'caution'
                 ? 'text-mcc-caution'
-                : overall === 'nodata'
+                : overall === 'nodata' || overall === 'partial'
                   ? 'text-mcc-faint'
                   : 'text-mcc-nominal'
           }`}
@@ -113,15 +118,15 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
               r.grade === 'critical' ? 'bg-mcc-critical'
                 : r.grade === 'caution' ? 'bg-mcc-caution'
-                  : r.grade === 'nodata' ? 'bg-mcc-line'
+                  : r.grade === 'nodata' || r.grade === 'partial' ? 'bg-mcc-line'
                     : 'bg-mcc-nominal'
             }`} aria-hidden />
-            <span className="text-[10px] font-mono text-mcc-dim truncate flex-1">{r.label}</span>
-            <span className="text-[10px] font-mono tabular-nums text-mcc-text shrink-0">
+            <span className="text-[11px] font-mono text-mcc-dim truncate flex-1">{r.label}</span>
+            <span className="text-[11px] font-mono tabular-nums text-mcc-text shrink-0">
               {r.value === null ? '—' : `${r.value.toFixed(r.unit === 'V' || r.unit === 'A' ? 2 : 1)}`}
               <span className="text-mcc-faint ml-0.5">{r.unit}</span>
             </span>
-            <span className={`text-[8px] font-bold tracking-wider shrink-0 px-1 border ${GRADE_CLASS[r.grade]}`}>
+            <span className={`text-[12px] font-bold tracking-wider shrink-0 px-1 border ${GRADE_CLASS[r.grade]}`}>
               {GRADE_TEXT[r.grade]}
             </span>
           </li>

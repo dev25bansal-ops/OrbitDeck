@@ -117,4 +117,29 @@ describe('ConstellationFleetView — a NaN channel renders "—", never a litera
     // The card above the table and the row cell must agree: neither prints NaN.
     expect(body).not.toContain('NaN');
   });
+
+  it('renders the altitude em-dash for a NaN altitudeKm, not "NaNkm" (W5)', () => {
+    // The identification line interpolated `{sat.altitudeKm}km` with no guard,
+    // so a failed-integration altitude printed "Alt: NaNkm" beside the NORAD id.
+    render(
+      <ConstellationFleetView
+        onSelectSatellite={vi.fn()}
+        onClose={vi.fn()}
+        fleet={[nanSat({ altitudeKm: Number.NaN })]}
+      />,
+    );
+    const body = document.body.textContent ?? '';
+    expect(body).not.toContain('NaNkm');
+    expect(body).toContain('Alt: —km');
+    // A finite altitude still reads its value.
+    cleanup();
+    render(
+      <ConstellationFleetView
+        onSelectSatellite={vi.fn()}
+        onClose={vi.fn()}
+        fleet={[nanSat({ id: 'alt-ok', altitudeKm: 512.7 })]}
+      />,
+    );
+    expect(document.body.textContent ?? '').toContain('Alt: 512.7km');
+  });
 });

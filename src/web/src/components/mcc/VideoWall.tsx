@@ -3,18 +3,23 @@
  *
  * Full-bleed grid for the back wall of the MCC: a mission-clock hero strip,
  * the ground-track wall, the master alarm panel, the launch sequencer and a
- * slowly rotating ground-station list. Tiles cycle a focus ring so the wall
- * reads "alive" on a projector with nobody touching it.
+ * subsystem-health strip. Tiles cycle a focus ring so the wall reads "alive" on
+ * a projector with nobody touching it.
  *
  * M10 integration: the concurrent-build guard is retired — GroundTrackWall
  * (with a live model-derived track + pass LUT) and the compact LaunchSequencer
  * are docked directly.
  *
- * Timers: both rotation intervals are registered in a single effect and
- * cleared on unmount — the wall is pause-safe under StrictMode remounts.
+ * Timers: the focus-rotation interval is registered in a single effect and
+ * cleared on unmount — the wall is pause-safe under StrictMode remounts. It
+ * never starts when the viewer asked for reduced motion
+ * (`prefers-reduced-motion: reduce`), and the wall-chrome control can pause or
+ * resume it at any time (WCAG 2.2.2 Pause, Stop, Hide): an automatically
+ * advancing focus ring is exactly the movement that rule covers.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMissionClock } from '../../hooks/useMissionClock';
+import { selectKp, useTelemetryStore } from '../../state/telemetryStore';
 import { MasterAlarmPanel } from './MasterAlarmPanel';
 // M10 integration: the concurrent-build window is closed — both sibling
 // modules shipped (798f558), so the wall docks them directly with LIVE data.
@@ -36,14 +41,12 @@ export interface VideoWallProps {
 /** Ground-track wall tile: coastlines + footprint + station visibility with
  *  the computed pass LUT underneath. Track recomputed per 10 s window.
  *
- *  Audit Med (K3R-53): the wall re-renders every tileFocus tick (every 8 s)
- *  and every stationFocus tick (every 2.5 s), and `WallGroundTrack` is the
- *  expensive one — it renders `GroundTrackWall` (a full map) and
- *  `PassLutTable`. Wrapping it in `React.memo` is what stops the focus ring
- *  from re-rendering a map the operator never interacts with, twice a cycle,
- *  forever. The wrapper divs carry the ring class and are NOT memoized, so
- *  the ring still moves. `ClockHero` keeps its own state
- *  sources and are memoized below for the same reason. */
+ *  Audit Med (K3R-53): the wall re-renders every 8 s focus tick, and
+ *  `WallGroundTrack` is the expensive one — it renders `GroundTrackWall` (a
+ *  full map) and `PassLutTable`. Wrapping it in `React.memo` is what stops the
+ *  focus ring from re-rendering a map the operator never interacts with, twice
+ *  a cycle, forever. The wrapper divs carry the ring class and are NOT
+ *  memoized, so the ring still moves. */
 const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function WallGroundTrack({ className = '' }) {
   // M11 MINOR-3 fix: signature-cached slice throttled to ~1 Hz (one render
   // per whole-second bucket of the physics timestamp) instead of the full
@@ -75,6 +78,19 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
     () => computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm }),
     [samples, state.altitudeKm],
   );
+  // C09 (W3): Kp storm watch. Mirrors ConsoleLayout's map tile EXACTLY — the
+  // same selectKp slice and the same memo shape — so the wall's ground track and
+  // the console's ground track cannot disagree about the storm overlay. Before
+  // this wiring the wall silently omitted the overlay the director's view had.
+  const kp = useTelemetryStore(selectKp);
+  const kpReading = useMemo(() => {
+    if (kp == null) return undefined;
+    return {
+      kp: kp.latest?.kp ?? null,
+      timestampMs: kp.latest?.timestamp ? Date.parse(kp.latest.timestamp) : null,
+      fetchedAtMs: kp.fetchedAt ? Date.parse(kp.fetchedAt) : null,
+    };
+  }, [kp]);
   return (
     <div
       data-testid="videowall-groundtrack"
@@ -86,6 +102,7 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
           scLat={state.latitudeDeg}
           scLon={state.longitudeDeg}
           altitudeKm={state.altitudeKm}
+          kpReading={kpReading}
           compact
           className="h-full"
         />
@@ -144,13 +161,30 @@ const MemoLaunchSequencer = React.memo(LaunchSequencer, () => true);
 // ── wall ─────────────────────────────────────────────────────────────────────
 
 const FOCUS_CYCLE_MS = 8000;
-const TILE_COUNT = 4; // ground wall · alarms · sequencer · stations
+const TILE_COUNT = 4; // ground wall · alarms · sequencer · subsystems
+
+/** Reduced-motion guard (same pattern as LandingView.tsx). jsdom (and any
+ *  browser without matchMedia) is treated as "no preference" — the try/catch
+ *  keeps a missing/stubbed API from taking the wall down. */
+function prefersReducedMotion(): boolean {
+  try {
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
+}
 
 export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
   const [tileFocus, setTileFocus] = useState(0);
+  // W1: an automatically advancing focus ring is exactly the movement WCAG
+  // 2.2.2 covers. Start paused when the viewer asked for reduced motion; the
+  // chrome button still lets them opt back in (a user-initiated animation is
+  // permitted).
+  const [rotating, setRotating] = useState(() => !prefersReducedMotion());
 
-  // Pause-safe rotation: one effect, both timers cleared on unmount.
+  // Pause-safe rotation: one effect, cleared on unmount AND whenever paused.
   useEffect(() => {
+    if (!rotating) return undefined;
     const tileTimer = window.setInterval(
       () => setTileFocus((i) => (i + 1) % TILE_COUNT),
       FOCUS_CYCLE_MS,
@@ -158,7 +192,7 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
     return () => {
       window.clearInterval(tileTimer);
     };
-  }, []);
+  }, [rotating]);
 
   const ring = (idx: number): string =>
     tileFocus === idx ? 'ring-1 ring-mcc-accent' : 'ring-0 ring-transparent';
@@ -173,8 +207,21 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       className={`bg-mcc-void border border-mcc-line p-2 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 xl:grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
     >
       <h1 className="sr-only">Mission Control Video Wall</h1>
-      <div className="col-span-1 md:col-span-2 xl:col-span-4 min-h-0">
-        <ClockHero />
+      <div className="col-span-1 md:col-span-2 xl:col-span-4 min-h-0 flex gap-2">
+        <div className="flex-1 min-w-0">
+          <ClockHero />
+        </div>
+        {/* WCAG 2.2.2 Pause, Stop, Hide: the focus rotation is decorative
+            motion; an operator must be able to stop it without leaving the wall. */}
+        <button
+          type="button"
+          data-testid="videowall-rotation-toggle"
+          aria-pressed={!rotating}
+          onClick={() => setRotating((r) => !r)}
+          className="mcc-label shrink-0 px-2.5 text-[11px] font-bold border border-mcc-line text-mcc-dim hover:text-mcc-text hover:border-mcc-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+        >
+          {rotating ? 'PAUSE ROTATION' : 'RESUME ROTATION'}
+        </button>
       </div>
       <div className={`col-span-1 md:col-span-2 xl:col-span-2 xl:row-span-2 min-h-0 ${ring(0)}`}>
         <WallGroundTrack />

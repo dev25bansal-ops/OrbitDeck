@@ -3,15 +3,16 @@
  *
  * VideoWall is the unattended back-wall display: a mission-clock hero strip,
  * the ground-track wall, the master alarm panel, the launch sequencer and a
- * rotating ground-station list. It had NO test of its own.
+ * rotating focus ring. It had NO test of its own.
  *
  * WHAT THIS SUITE COVERS, and why only this: the wall's own logic is the
- * rotation. Four tiles cycle a focus ring on one timer and the station list
- * rotates on a second, and both timers are registered in a single effect
- * cleared on unmount — the pause-safety contract the header claims. Getting
- * either wrong is visible on a projector nobody is touching: a frozen focus
- * ring, a frozen station roster, or (worse) a leaked interval firing setState
- * on an unmounted wall for as long as the console is open.
+ * rotation — four tiles cycle a focus ring on one timer, registered in a single
+ * effect cleared on unmount and on pause. Getting it wrong is visible on a
+ * projector nobody is touching: a frozen focus ring, or (worse) a leaked
+ * interval firing setState on an unmounted wall for as long as the console is
+ * open. It also covers the two contracts the senior review filed against this
+ * file: reduced-motion must stop the rotation, and the ground-track tile must
+ * receive the Kp reading the console's map tile receives.
  *
  * The child tiles are MOCKED, following StackedStripPanel.test.tsx: each one
  * subscribes to stores and (for the ground track) to a 10 Hz physics path, so
@@ -21,7 +22,7 @@
  * House style: plain DOM assertions only, NO jest-dom matchers.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { VideoWall } from './VideoWall';
 
 /* ── fixtures the mocked children read ──────────────────────────────────── */
@@ -48,6 +49,10 @@ const h = vi.hoisted(() => ({
       spacecraftModel: { id: 'leo550' },
     },
   },
+  /** The Kp telemetry slice (selectKp() result) the ground-track tile reads. */
+  kp: undefined as { latest?: { kp?: number; timestamp?: string }; fetchedAt?: string } | undefined,
+  /** Props the ground-track tile received on its last render (W3 wiring pin). */
+  groundTrackProps: {} as { kpReading?: unknown },
   /** Pass rows the LUT renders. */
   passes: [] as unknown[],
   stations: [
@@ -67,6 +72,14 @@ vi.mock('../../state/twinStoreHooks', () => ({
   useTwinSlice: (sel: (s: unknown) => unknown) => sel(h.twin),
 }));
 
+// The Kp overlay source: mirrors ConsoleLayout's map tile wiring. The wall must
+// read selectKp off the telemetry store and forward it; the mock returns the
+// hoisted slice so a test can flip the reading on.
+vi.mock('../../state/telemetryStore', () => ({
+  selectKp: (snap: { snapshot: { kp?: unknown } }) => snap.snapshot.kp,
+  useTelemetryStore: (get: (snap: unknown) => unknown) => get({ snapshot: { kp: h.kp } }),
+}));
+
 vi.mock('../../utils/mccTrack', () => ({
   deriveTrackSamples: () => [],
 }));
@@ -81,8 +94,13 @@ vi.mock('../../data/groundStations', () => ({
 
 /* ── the four docked tiles, stubbed to markers ──────────────────────────── */
 
+// GroundTrackWall additionally records the props the wall forwarded, so the
+// Kp-wiring test (W3) can assert the tile actually RECEIVED the reading.
 vi.mock('./GroundTrackWall', () => ({
-  GroundTrackWall: () => <div data-testid="tile-groundtrack" />,
+  GroundTrackWall: (props: { kpReading?: unknown }) => {
+    h.groundTrackProps = props;
+    return <div data-testid="tile-groundtrack" />;
+  },
 }));
 vi.mock('./MasterAlarmPanel', () => ({
   MasterAlarmPanel: () => <div data-testid="tile-alarms" />,
@@ -100,10 +118,6 @@ vi.mock('./PassLutTable', () => ({
 const ringedTiles = (): HTMLElement[] =>
   Array.from(document.querySelectorAll('.ring-1')) as HTMLElement[];
 
-/** The station row the rotation currently highlights. */
-const focusedStation = (): string | null =>
-  document.querySelector('[data-focused="1"]')?.getAttribute('data-station') ?? null;
-
 /** Advance fake timers and let React flush the resulting state updates. */
 const tick = (ms: number): void => {
   act(() => {
@@ -111,14 +125,38 @@ const tick = (ms: number): void => {
   });
 };
 
+/** Install a matchMedia stub that reports the given reduced-motion preference
+ *  (same pattern as LandingView.test.tsx). */
+function stubMatchMedia(reducedMotion: boolean): void {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: reducedMotion && query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
+  h.kp = undefined;
+  h.groundTrackProps = {};
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  // Remove the stub so later cases see jsdom's default (no matchMedia → no
+  // preference), same as the LandingView suite.
+  delete (window as { matchMedia?: unknown }).matchMedia;
 });
 
 describe('VideoWall — structure', () => {
@@ -196,6 +234,67 @@ describe('VideoWall — tile focus rotation', () => {
   });
 });
 
+describe('VideoWall — reduced motion (W1, WCAG 2.2.2)', () => {
+  it('does NOT advance the focus ring when prefers-reduced-motion is set', () => {
+    stubMatchMedia(true);
+    render(<VideoWall />);
+    const first = ringedTiles()[0];
+    expect(first, 'the wall must still open with one focused tile').toBeTruthy();
+
+    // Four full cycles' worth of ticking — if the interval were running, the
+    // ring would have returned to tile 0 at least once. It must never move.
+    for (let i = 0; i < 4; i++) {
+      tick(8000);
+      expect(ringedTiles()[0], `after ${(i + 1) * 8}s`).toBe(first);
+      expect(ringedTiles()).toHaveLength(1);
+    }
+  });
+
+  it('still rotates when reduced motion is NOT set (control)', () => {
+    stubMatchMedia(false);
+    render(<VideoWall />);
+    const first = ringedTiles()[0];
+    tick(8000);
+    expect(ringedTiles()[0]).not.toBe(first);
+  });
+
+  it('exposes a visible pause/resume control that stops and restarts the rotation', () => {
+    render(<VideoWall />);
+    const toggle = screen.getByTestId('videowall-rotation-toggle') as HTMLButtonElement;
+    // A visible, *named* control — WCAG 2.2.2 needs a pause affordance a
+    // viewer can find, not just a preference the browser may report.
+    expect(toggle.textContent).toBe('PAUSE ROTATION');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    const first = ringedTiles()[0];
+    fireEvent.click(toggle);
+    expect(toggle.textContent).toBe('RESUME ROTATION');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    tick(24_000);
+    expect(ringedTiles()[0], 'a paused wall must not advance').toBe(first);
+
+    // And resuming works: the ring moves again on the 8 s cadence.
+    fireEvent.click(toggle);
+    expect(toggle.textContent).toBe('PAUSE ROTATION');
+    tick(8000);
+    expect(ringedTiles()[0]).not.toBe(first);
+  });
+
+  it('starts PAUSED (with an opt-in control) under reduced motion', () => {
+    stubMatchMedia(true);
+    render(<VideoWall />);
+    const toggle = screen.getByTestId('videowall-rotation-toggle') as HTMLButtonElement;
+    // The control announces the paused state, and pressing it is a user
+    // action, which may re-enable the motion.
+    expect(toggle.textContent).toBe('RESUME ROTATION');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    const first = ringedTiles()[0];
+    fireEvent.click(toggle);
+    tick(8000);
+    expect(ringedTiles()[0]).not.toBe(first);
+  });
+});
+
 describe('VideoWall — subsystem tile (replaces the station roster)', () => {
   // The fourth quadrant used to repeat the ground-station roster, which the
   // ground-track tile beside it already carries. It now shows subsystem health
@@ -212,7 +311,7 @@ describe('VideoWall — subsystem tile (replaces the station roster)', () => {
     }
   });
 
-  it('grades a dark channel NO DATA rather than nominal', () => {
+  it('grades every row with a known grade; partial darkness is its own state (W7)', () => {
     // Honesty contract: absence is a state, not a pass.
     render(<VideoWall />);
     const strip = screen.getByTestId('subsystem-strip');
@@ -220,8 +319,32 @@ describe('VideoWall — subsystem tile (replaces the station roster)', () => {
       r.getAttribute('data-grade'),
     );
     expect(grades.length).toBeGreaterThan(0);
-    // Whatever the data, every grade is one of the four known states.
-    for (const g of grades) expect(['nominal', 'caution', 'critical', 'nodata']).toContain(g);
+    // Whatever the data, every grade is one of the five known states —
+    // including `partial`, which W7 added so a half-dark subsystem is neither
+    // a green NOMINAL nor a full NO DATA.
+    for (const g of grades) expect(['nominal', 'caution', 'critical', 'partial', 'nodata']).toContain(g);
+  });
+});
+
+describe('VideoWall — Kp storm-watch wiring (W3)', () => {
+  // ConsoleLayout's map tile passes kpReading into GroundTrackWall so the
+  // storm overlay renders. The wall's own ground-track tile omitted it, so the
+  // same map on the big screen silently hid the overlay the console showed.
+  it('forwards the selectKp reading to the ground-track tile', () => {
+    h.kp = { latest: { kp: 6.3, timestamp: '2026-11-30T12:00:00Z' }, fetchedAt: '2026-11-30T12:01:00Z' };
+    render(<VideoWall />);
+    expect(h.groundTrackProps.kpReading).toEqual({
+      kp: 6.3,
+      timestampMs: Date.parse('2026-11-30T12:00:00Z'),
+      fetchedAtMs: Date.parse('2026-11-30T12:01:00Z'),
+    });
+  });
+
+  it('passes undefined when the telemetry store has no Kp slice (overlay hidden)', () => {
+    h.kp = undefined;
+    render(<VideoWall />);
+    // Same contract GroundTrackWall documents: omitted reading => overlay hidden.
+    expect(h.groundTrackProps.kpReading).toBeUndefined();
   });
 });
 

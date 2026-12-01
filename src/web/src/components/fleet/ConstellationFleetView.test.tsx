@@ -44,6 +44,24 @@ describe('ConstellationFleetView — telemetry status mapping and fallback state
     expect(badge.className).toContain('bg-mcc-caution');
   });
 
+  it('styles the Eclipse pill with the MCC crew token, not raw indigo (W6)', () => {
+    // The eclipse status pill used `text-indigo-300` / `border-indigo-400`,
+    // colours that are not in the MCC token set — the one place the fleet modal
+    // broke the console palette. Eclipse now maps to the crew (cyan) token.
+    const fleet: FleetSatellite[] = [sampleSat({ id: 'ecl-01', status: 'Eclipse', solarWatts: 0 })];
+    render(
+      <ConstellationFleetView
+        onSelectSatellite={vi.fn()}
+        onClose={vi.fn()}
+        fleet={fleet}
+      />,
+    );
+    const badge = screen.getByText('Eclipse');
+    expect(badge.className).toContain('text-mcc-crew');
+    expect(badge.className).toContain('border-mcc-crew/50');
+    expect(badge.className).not.toContain('indigo');
+  });
+
   it('renders fallback values when telemetry metrics are null or undefined without throwing', () => {
     const partialSat = sampleSat({
       id: 'partial-01',

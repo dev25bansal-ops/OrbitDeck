@@ -229,8 +229,12 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
           </div>
         </div>
 
-        {/* Metric Summary Cards */}
-        <div className="bg-mcc-panel2/60 p-4 border-b border-mcc-line grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
+        {/* Scrollable body: summary strip + row list share one scroll region so
+            the rows stay reachable at 375px (four stacked summary cards plus a
+            fixed header and footer previously left the list a ~60px sliver). */}
+        <div className="flex-1 min-h-0 overflow-y-auto bg-mcc-void">
+          {/* Metric Summary Cards */}
+          <div className="bg-mcc-panel2/60 p-4 border-b border-mcc-line grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-3 bg-mcc-panel border border-mcc-line">
             <div className="text-mcc-dim text-[10px] font-bold">TOTAL IN-ORBIT ASSETS</div>
             <div className="text-xl font-bold text-mcc-info mt-0.5">{fleetData.length} Satellites</div>
@@ -271,10 +275,10 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                 : 'No conjunction watch items'}
             </div>
           </div>
-        </div>
+          </div>
 
         {/* Main Satellite Grid */}
-        <div className="flex-1 min-h-0 p-4 sm:p-5 overflow-y-auto space-y-3 bg-mcc-void">
+        <div className="p-4 sm:p-5 space-y-3">
           {/* W59: the filter can legitimately match nothing; the old code left
               the grid silently blank with no explanation. */}
           {filtered.length === 0 && (
@@ -312,7 +316,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                           mis-bound) model object, so this line named the wrong
                           satellite's bus class. Prints an em-dash when the
                           satellite has no twin rather than inventing one. */}
-                      NORAD #{sat.noradId} · {sat.model?.category ?? 'No twin model'} · Alt: {sat.altitudeKm}km
+                      NORAD #{sat.noradId} · {sat.model?.category ?? 'No twin model'} · Alt: {Number.isFinite(sat.altitudeKm) ? `${sat.altitudeKm}km` : '—km'}
                     </div>
                   </div>
                 </div>
@@ -324,7 +328,12 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                     <span className={`inline-block mt-0.5 px-2 py-0.5 text-[10px] font-bold uppercase ${
                       sat.status === 'Anomaly Active' ? 'bg-mcc-critical/10 text-mcc-critical border border-mcc-critical/60 animate-pulse' :
                       sat.status === 'Safe Mode' ? 'bg-mcc-caution/15 text-mcc-caution border border-mcc-caution/50' :
-                      sat.status === 'Eclipse' ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-400/40' :
+                      // W6: the eclipse pill used raw indigo, a colour that is
+                      // not in the MCC token set at all. Eclipse maps to the crew
+                      // (cyan) token — the same "illumination state" meaning the
+                      // console gives crew-tagged items — so the fleet modal and
+                      // the console speak one palette.
+                      sat.status === 'Eclipse' ? 'bg-mcc-crew/15 text-mcc-crew border border-mcc-crew/50' :
                       sat.status === 'In Pass' ? 'bg-mcc-info/15 text-mcc-info border border-mcc-info/40' :
                       sat.status === 'Nominal' ? 'bg-mcc-nominal/15 text-mcc-nominal border border-mcc-nominal/40' :
                       'bg-mcc-panel2 text-mcc-dim border border-mcc-line'
@@ -405,6 +414,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
               </div>
             );
           })}
+        </div>
         </div>
 
         {/* Footer — FEAT-10: integration claim reworded honestly; no live CelesTrak/NORAD feed exists yet. */}

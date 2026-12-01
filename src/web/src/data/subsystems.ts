@@ -74,7 +74,16 @@ export function getSubsystem(id: string): SubsystemDef | undefined {
 /**
  * How a single reading is graded. Four states: an absence is its own state.
  */
-export type Grade = 'nominal' | 'caution' | 'critical' | 'nodata';
+export type ChannelGrade = 'nominal' | 'caution' | 'critical' | 'nodata';
+
+/**
+ * A roll-up adds a fifth state: `partial` — some channels dark, none critical
+ * or caution. A subsystem with two of six channels reporting nominal and four
+ * dark is neither NOMINAL (the dark four are unverified) nor NO DATA (two real
+ * readings exist); collapsing either way would contradict this file's honesty
+ * rule. `partial` names that middle state instead of letting the majority win.
+ */
+export type Grade = ChannelGrade | 'partial';
 
 /**
  * Grade ONE channel from its own published limits — the same rule the operator's
@@ -96,7 +105,7 @@ export type Grade = 'nominal' | 'caution' | 'critical' | 'nodata';
  * channel's declared range rather than an invented threshold, so the rule stays
  * traceable to the catalog.
  */
-export function gradeChannel(id: string, value: number | null | undefined): Grade {
+export function gradeChannel(id: string, value: number | null | undefined): ChannelGrade {
   if (value === null || value === undefined || !Number.isFinite(value)) return 'nodata';
   if (!isChannelTelemetered(id)) return 'nodata';
   const def = getChannel(id);
@@ -138,10 +147,23 @@ export function gradeChannel(id: string, value: number | null | undefined): Grad
  * A subsystem is only as healthy as its WORST channel. Deliberately not an
  * average: an average lets one critical channel hide behind four nominal ones,
  * which is exactly the failure this surface exists to catch.
+ *
+ * HONESTY (W7): partial darkness is its own state. The old rule returned
+ * 'nominal' whenever any channel carried a reading and none was critical or
+ * caution — five nominal channels and four dark ones rolled up green, which is
+ * the "absent reading is a pass" claim this file's header forbids. Now:
+ *   - critical/caution win outright (they are measured defects);
+ *   - every channel dark → 'nodata';
+ *   - some dark, some reporting → 'partial' (unverified, not a pass);
+ *   - all reporting and in limits → 'nominal'.
+ * A `partial` child (a nested roll-up) is treated as partial darkness too, so
+ * a strip of rows cannot hide one partial row behind nominal ones.
  */
 export function worstGrade(grades: readonly Grade[]): Grade {
   if (grades.some((g) => g === 'critical')) return 'critical';
   if (grades.some((g) => g === 'caution')) return 'caution';
+  if (grades.length === 0) return 'nodata';
   if (grades.every((g) => g === 'nodata')) return 'nodata';
+  if (grades.some((g) => g === 'nodata' || g === 'partial')) return 'partial';
   return 'nominal';
 }
