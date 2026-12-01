@@ -87,6 +87,25 @@ function nextEvent<T = unknown>(sock: ClientSocket, event: string, timeoutMs = 1
 }
 
 /**
+ * Poll a synchronous predicate until true, or fail after the deadline.
+ *
+ * WHY THIS EXISTS (SRV-M1 ghost-trainee flake). The room-A GC runs on the
+ * trainee's `join_room` path, but the `session_state_update` the test awaits is
+ * emitted BEFORE the GC completes. Under parallel suite load the assertion ran
+ * before the handler finished and failed ~half the time (`activeSessions.has(
+ * 'ROOM-M1-A')` expected false, got true) — the property is real, the test was
+ * asserting on event ORDER the server does not guarantee. Poll instead.
+ */
+async function waitUntil(cond: () => boolean, timeoutMs = 2000, label = 'condition'): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`timeout waiting for ${label}`);
+}
+
+/**
  * Pre-create a room via POST /api/rooms so the S-04 canJoinRoom gate passes
  * (rooms are no longer auto-created on socket join — instructor must issue
  * the room first via the HTTP endpoint).
@@ -578,7 +597,9 @@ describe('SRV-M1: ghost trainees on room re-join', () => {
     trainee.emit('join_room', { roomId: 'ROOM-M1-B' });
     await tJoinedB;
 
-    expect(srvMod.__test__.activeSessions.has('ROOM-M1-A')).toBe(false); // emptied → GC'd
+    // Room A emptied and must be GC'd via the re-join path. Poll: the awaited
+    // state event precedes the GC, so a synchronous read races the handler.
+    await waitUntil(() => !srvMod.__test__.activeSessions.has('ROOM-M1-A'), 4000, 'room A GC');
     expect(srvMod.__test__.activeSessions.get('ROOM-M1-B')!.traineeSocketIds).toContain(trainee.id);
 
     // Disconnecting now must clean only room B (A is already gone and must

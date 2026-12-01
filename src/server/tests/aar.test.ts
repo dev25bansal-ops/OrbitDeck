@@ -482,3 +482,75 @@ describe('W54: GET /api/aar/:id/verify', () => {
     );
   });
 });
+
+/**
+ * S2 (defect audit) — GET /api/aar must page the CALLER's records, not page the
+ * whole store and then drop other owners' rows in the handler.
+ *
+ * THE DEFECT. The handler called `listAars(limit, offset)`, which pages the
+ * entire file newest-first, THEN filtered `ownerOperatorId === claims.operatorId`.
+ * With more than `limit` records from OTHER operators, the caller's newest page
+ * was entirely other people's records, so the post-filter list came back EMPTY
+ * while `total` (the store-wide count) implied the caller had more — a silent
+ * truncation that the client (fetchAarHistory) cannot even page around.
+ *
+ * THE SEED DELIBERATELY PUTS THE CALLER'S RECORDS OLDEST. Owner A writes 6
+ * records FIRST, then 100 records from a different operator are appended on
+ * top. The newest-50 page is therefore 100% owner B; only a store that filters
+ * by owner BEFORE paging returns A's complete set.
+ */
+describe('S2: GET /api/aar pages the caller\'s records before the owner filter', () => {
+  const ownerA = 'FC-AAR-OWNER-A';
+  const ownerB = 'FC-AAR-OTHER';
+
+  function signOwner(operatorId: string): string {
+    const key = HAS_RS256 ? process.env.JWT_PRIVATE_KEY! : process.env.JWT_SECRET!;
+    const algo = HAS_RS256 ? 'RS256' : 'HS256';
+    return jwt.sign(
+      { operatorId, role: 'trainee', callsign: 'AAR-OWNER' },
+      key,
+      { algorithm: algo as 'HS256' | 'RS256', expiresIn: '90m', issuer: 'orbitdeck-server', audience: 'orbitdeck-client' },
+    );
+  }
+
+  it('returns owner A\'s COMPLETE newest-first page and total == A\'s count when B floods the store', async () => {
+    // Seed through the real persistence path (no HTTP/limiter noise): owner A's
+    // 6 records are the OLDEST, then 100 records from another operator on top.
+    const { appendAar } = await import('../src/persistence.js');
+    for (let i = 0; i < 6; i++) {
+      await appendAar({ id: `OWNER-A-${i}`, ownerOperatorId: ownerA, scenarioTitle: `A run ${i}`, durationSeconds: 1 });
+    }
+    for (let i = 0; i < 100; i++) {
+      await appendAar({ id: `OWNER-B-${i}`, ownerOperatorId: ownerB, scenarioTitle: `B run ${i}`, durationSeconds: 1 });
+    }
+
+    // The defect's own request shape: the client sends limit but never offset.
+    const res = await request(app)
+      .get('/api/aar?limit=50&offset=0')
+      .set('authorization', `Bearer ${signOwner(ownerA)}`);
+    expect(res.status).toBe(200);
+    // Post-fix: `total` is the caller's own count (6), not the store-wide 106.
+    // Pre-fix this was 106 and the page was empty — both halves of the defect.
+    expect(res.body.total).toBe(6);
+    expect(res.body.returned).toBe(6);
+    expect(res.body.aars).toHaveLength(6);
+    // Newest-first within the caller's OWN records (A-5 was appended last).
+    expect(res.body.aars.map((a: { id: string }) => a.id))
+      .toEqual(['OWNER-A-5', 'OWNER-A-4', 'OWNER-A-3', 'OWNER-A-2', 'OWNER-A-1', 'OWNER-A-0']);
+    // No other operator's record leaks into A's list.
+    for (const a of res.body.aars as Array<{ record: { ownerOperatorId: string } }>) {
+      expect(a.record.ownerOperatorId).toBe(ownerA);
+    }
+
+    // A different owner's read is likewise scoped to itself, and an honest page
+    // ceiling: 100 records, first page of 50.
+    const resB = await request(app)
+      .get('/api/aar?limit=50&offset=0')
+      .set('authorization', `Bearer ${signOwner(ownerB)}`);
+    expect(resB.status).toBe(200);
+    expect(resB.body.total).toBe(100);
+    expect(resB.body.aars).toHaveLength(50);
+    expect((resB.body.aars as Array<{ record: { ownerOperatorId: string } }>)
+      .every((a) => a.record.ownerOperatorId === ownerB)).toBe(true);
+  });
+});

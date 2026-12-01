@@ -496,6 +496,16 @@ function sealJournalHead(session: RoomSession): void {
       if (outcome.status !== 'signed' || !outcome.signature) return; // unsigned is honest
       // Drop a stale result: the chain moved on while we were signing.
       if (session.journal.chainHead !== head) return;
+      // W59/ISS-19b — LIVENESS GATE for the async seal. `journalRoomEvent` gates
+      // its own persistSession on `activeSessions.get(roomId) === session`, but
+      // this promise resolves OFF the critical path, so a seal queued before a
+      // `deleteSession(roomId)` used to persistSession() the deleted room back
+      // into the store as an empty husk (present, trainees [], no instructor,
+      // original createdAt) — the exact resurrection the sync gate above
+      // documents, through the one path it did not cover. Identity check, same
+      // as the sync gate: rejects both a deleted room and a re-created one
+      // whose new session object must not receive the stale signature.
+      if (activeSessions.get(session.roomId) !== session) return;
       session.journal.chainHeadSig = outcome.signature;
       session.journal.chainHeadSigAlgorithm = 'RS256';
       persistSession(session);

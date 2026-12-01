@@ -350,3 +350,74 @@ describe('K6R-02 POST /api/ml/federated/roundContribution — role gate', () => 
     }
   });
 });
+
+/**
+ * SEC (defect audit): the 422 body for a rejected aggregation leaked the raw
+ * `aggregateRound` exception message, which names the offending seat
+ * (`operatorId`) and the internal expected width. A caller who closes the round
+ * can be a DIFFERENT seat — the instructor — so the message disclosed another
+ * operator's identity and internal state. The fix returns a fixed string and
+ * logs the detail server-side; this test pins that the body carries none of it.
+ *
+ * REACHING THE FAILURE. The HTTP contribution route validates width 6 and the
+ * unit-norm bound, so a bad contribution cannot be POSTed through it. The state
+ * it guards against is reachable in-process — a future caller, a hydrated
+ * round, or a client that bypasses validation — so the round's contribution map
+ * is seeded DIRECTLY with a width-mismatched delta, exactly the input
+ * `aggregateRound` throws on (FED-1).
+ */
+describe('SEC closeRound 422 must not leak the aggregation exception text', () => {
+  const ROOM = 'fed-round-room-sec';
+
+  it('returns 422 with a fixed error and NO operatorId/width detail in the body', async () => {
+    const instructorToken = mintToken({ operatorId: 'SEC-INSTR', role: 'instructor', callsign: 'i' });
+    await createRoom(ROOM, instructorToken);
+    const sock = await connect(instructorToken);
+    try {
+      const joined = nextEvent(sock, 'session_state_update', 3000);
+      sock.emit('join_room', { roomId: ROOM });
+      await joined;
+
+      // Seed the open round with two contributions of DIFFERENT widths. The
+      // round object is reachable through the shared federated contract the
+      // server keeps per room; get it via a normal contribution then inject.
+      const seeded = await api('POST', '/api/ml/federated/roundContribution', instructorToken, {
+        roomId: ROOM, subsystem: 'adcs', weightDelta: [0.2, 0, 0, 0, 0, 0], samples: 10,
+      });
+      expect(seeded.status).toBe(202);
+
+      const { __test__ } = await import('../src/server.js');
+      const { openRounds } = __test__ as unknown as {
+        openRounds: Map<string, { contributions: Map<string, { operatorId: string; samples: number; subsystem: string; weightDelta: number[]; receivedAt: number }> }>;
+      };
+      const round = openRounds.get(ROOM);
+      expect(round).toBeDefined();
+      // A second seat's contribution whose delta is a DIFFERENT width — the
+      // FED-1 mismatch aggregateRound throws on. operatorId is the sensitive
+      // string the old 422 echoed back.
+      round!.contributions.set('SEC-OFFENDING-SEAT', {
+        operatorId: 'SEC-OFFENDING-SEAT',
+        samples: 10,
+        subsystem: 'adcs',
+        weightDelta: [0.1, 0.2, 0.3],
+        receivedAt: Date.now(),
+      });
+
+      const closed = await api('POST', `/api/ml/federated/closeRound/${ROOM}`, instructorToken);
+      expect(closed.status).toBe(422);
+      // The leak the fix removed — pinned FIRST so its absence is the headline.
+      const serialized = JSON.stringify(closed.body);
+      expect(serialized).not.toContain('SEC-OFFENDING-SEAT');
+      expect(serialized).not.toContain('width mismatch');
+      expect(serialized).not.toContain('aggregateRound:');
+      expect(serialized).not.toContain('got 3');
+      // No `detail` key at all — the field the leak lived in.
+      expect(closed.body).not.toHaveProperty('detail');
+      // The fixed error is present instead.
+      expect(closed.body.error).toBeTypeOf('string');
+      expect(closed.body.error).toMatch(/aggregation failed/i);
+    } finally {
+      sock.disconnect();
+    }
+  });
+});
