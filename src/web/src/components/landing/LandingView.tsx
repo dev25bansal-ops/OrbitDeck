@@ -147,7 +147,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           the film never loads until the visitor asks for it. */}
       <section
         aria-label="The problem"
-        className="relative min-h-[420px] flex flex-col justify-center overflow-hidden"
+        className="relative min-h-[480px] md:min-h-[560px] flex flex-col justify-center overflow-hidden"
       >
         <figure className="absolute inset-0 m-0">
           <video
@@ -165,37 +165,39 @@ export const LandingView: React.FC<LandingViewProps> = ({
             data-testid="landing-clip-act1"
             onEnded={() => setActOnePlaying(false)}
           />
-          {/* The footage credit, visible, not buried in a footer. */}
-          <figcaption className="absolute bottom-2 left-3 z-10 text-[10px] font-mono text-white/70 bg-black/40 px-1.5 py-0.5">
-            {ACT_ONE_MEDIA.credit}
-          </figcaption>
-          {/* The explicit control: the video is an opt-in, never an autoplay. */}
-          <button
-            type="button"
-            onClick={handleActOneToggle}
-            aria-pressed={actOnePlaying}
-            className="absolute bottom-2 right-3 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-white/50 text-white bg-black/50 hover:bg-white/20 transition-colors"
-          >
-            {actOnePlaying ? (
-              <>
-                <Pause className="w-3.5 h-3.5" aria-hidden="true" /> Stop NASA footage
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5" aria-hidden="true" /> Play NASA footage
-              </>
-            )}
-          </button>
+          <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/20" aria-hidden />
+          {/* Single flex footer inside figure: credit + opt-in play control wrap
+              cleanly at 375px instead of colliding across bottom corners. */}
+          <div className="absolute inset-x-0 bottom-3 z-20 flex flex-wrap items-center justify-between gap-2 px-6 md:px-12">
+            <figcaption className="text-[10px] font-mono text-white/85 bg-black/65 px-2 py-1">
+              {ACT_ONE_MEDIA.credit}
+            </figcaption>
+            <button
+              type="button"
+              onClick={handleActOneToggle}
+              aria-pressed={actOnePlaying}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-white/60 text-white bg-black/65 hover:bg-white/20 transition-colors"
+            >
+              {actOnePlaying ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" aria-hidden="true" /> Stop NASA footage
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" /> Play NASA footage
+                </>
+              )}
+            </button>
+          </div>
         </figure>
-        <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/20" aria-hidden />
-        <div className="relative z-10 max-w-2xl px-6 py-10 md:px-12 space-y-4">
-          <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-mcc-info">
-            OrbitDeck · satellite fault rehearsal
+        <div className="relative z-10 max-w-2xl px-6 pt-10 pb-24 sm:pb-20 md:px-12 space-y-4">
+          <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-white/80 border border-white/25 px-2 py-0.5 inline-block bg-black/45">
+            OrbitDeck — satellite fault rehearsal
           </p>
           <h1 className="text-2xl md:text-4xl font-bold leading-tight text-white">
             A fault arrives faster than the procedure for it.
           </h1>
-          <p className="text-sm md:text-base leading-relaxed text-white/85 max-w-xl">
+          <p className="text-sm md:text-base leading-relaxed text-white/90 max-w-[62ch]">
             You cannot inject a fault into flying hardware on demand. A flatsat campaign costs
             weeks the team does not have, and it arrives too late to change the design it was
             meant to test.
@@ -203,7 +205,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           {/* The VISIBLE disclaimer the brief requires: this footage illustrates
               the class of problem — it is not a recording of OrbitDeck, and not a
               recording of these missions using it. */}
-          <p className="text-[11px] leading-relaxed text-white/70 border-l-2 border-white/30 pl-3">
+          <p className="text-[11px] leading-relaxed text-white/85 bg-black/60 border-l-2 border-white/40 pl-3 pr-2 py-1.5 max-w-[64ch]">
             The footage above is NASA archival film, shown to illustrate the class of problem — a
             fault that arrives faster than the team's procedure for it. It is not a recording of
             OrbitDeck, and not a recording of these missions using it.
@@ -212,7 +214,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
             <button
               type="button"
               onClick={onOpenConsole}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold font-mono bg-mcc-accent text-white hover:bg-mcc-info transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold font-mono bg-mcc-info text-mcc-void hover:bg-white transition-colors"
             >
               Open the console <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -221,13 +223,18 @@ export const LandingView: React.FC<LandingViewProps> = ({
               onClick={onOpenAdoption}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-white/40 text-white hover:bg-white/10 transition-colors"
             >
-              How a team adopts it <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              How a team adopts it
             </button>
           </div>
         </div>
       </section>
 
-      {/* ACT 2 — what it does. */}
+      {/* ACT 2 — what it does. Asymmetric on purpose: the left half is an
+          instrument board (what the run produces, in its own units — no
+          invented numbers), the right half is the procedure as a numbered
+          rail because "inject → work → keep" genuinely is a sequence. The
+          three identical rounded cards this replaces read as a SaaS template
+          and buried the counts inside prose. */}
       <section
         aria-label="What OrbitDeck does"
         className="relative"
@@ -254,7 +261,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               {ACT_TWO_MEDIA.credit}
             </figcaption>
           </figure>
-          <div className="absolute inset-0 bg-mcc-void/85" />
+          <div className="absolute inset-0 bg-mcc-void/92" />
         </div>
         {/* WCAG 2.2.2: a page-level control to stop the auto-starting B-roll.
             Deliberately OUTSIDE the aria-hidden media wrapper above — a control
@@ -275,52 +282,93 @@ export const LandingView: React.FC<LandingViewProps> = ({
             <><Pause className="w-3 h-3" aria-hidden="true" /> Pause background</>
           )}
         </button>
-        <div className="relative z-10 px-6 py-10 md:px-12 space-y-6">
-          <h2 className="text-lg md:text-2xl font-bold">Three steps, end to end.</h2>
-          <ol className="grid gap-4 md:grid-cols-3">
-            <li className="border border-mcc-line bg-mcc-panel/80 p-4 space-y-2">
-              <FlaskConical className="w-5 h-5 text-mcc-info" aria-hidden="true" />
-              <h3 className="text-sm font-bold">1 · Inject a declared fault</h3>
-              <p className="text-xs leading-relaxed text-mcc-dim">
+
+        <div className="relative z-10 px-6 py-10 md:px-12 md:py-12 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:gap-12">
+          {/* Left: the instrument board — what a finished run hands you. */}
+          <div className="space-y-4 min-w-0">
+            <h2 className="text-lg md:text-2xl font-bold max-w-[30ch]">
+              A run that ends in evidence, not a memory.
+            </h2>
+            <div className="border border-mcc-line bg-mcc-void/80 font-mono">
+              <div className="mcc-tile-head px-3 py-1.5 flex items-center justify-between">
+                <span className="mcc-label">AFTER-ACTION RECORD — ONE RUN</span>
+                <span className="text-[10px] text-mcc-dim tabular-nums">STORED · SIGNED</span>
+              </div>
+              <dl className="divide-y divide-mcc-line/60">
+                <div className="flex items-baseline justify-between px-3 py-2 gap-3">
+                  <dt className="text-[11px] text-mcc-dim">Fault models available to inject</dt>
+                  <dd className="mcc-readout text-xl font-bold text-mcc-text tabular-nums">{faultTypeCount}</dd>
+                </div>
+                <div className="flex items-baseline justify-between px-3 py-2 gap-3">
+                  <dt className="text-[11px] text-mcc-dim">Bundled scenarios a team can run</dt>
+                  <dd className="mcc-readout text-xl font-bold text-mcc-text tabular-nums">{scenarioCount}</dd>
+                </div>
+                <div className="flex items-baseline justify-between px-3 py-2 gap-3">
+                  <dt className="text-[11px] text-mcc-dim">What the record carries</dt>
+                  <dd className="text-[11px] text-mcc-text text-right">score · timeline · mistakes · baseline</dd>
+                </div>
+                <div className="flex items-baseline justify-between px-3 py-2 gap-3">
+                  <dt className="text-[11px] text-mcc-dim">How a reviewer checks it</dt>
+                  <dd className="text-[11px] text-mcc-text text-right">RS256 bundle — no account needed</dd>
+                </div>
+              </dl>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={onOpenPricing}
+                className="inline-flex items-center px-3 py-1.5 text-xs font-mono border border-mcc-line text-mcc-text hover:bg-mcc-panel2 transition-colors"
+              >
+                Plans &amp; pricing
+              </button>
+              <button
+                type="button"
+                onClick={onOpenFmeca}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-mcc-line text-mcc-text hover:bg-mcc-panel2 transition-colors"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                Map your FMECA
+              </button>
+            </div>
+          </div>
+
+          {/* Right: the procedure rail — a real sequence, numbered. */}
+          <ol className="space-y-0 border-l-2 border-mcc-line min-w-0">
+            <li className="relative pl-5 pb-6">
+              <span className="absolute -left-[9px] top-0 w-4 h-4 border-2 border-mcc-info bg-mcc-void" aria-hidden="true" />
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <FlaskConical className="w-4 h-4 text-mcc-info" aria-hidden="true" />
+                Inject a declared fault
+              </h3>
+              <p className="text-xs leading-relaxed text-mcc-dim mt-1 max-w-[52ch]">
                 Pick one of {faultTypeCount} modelled fault types and drop it into the digital
-                twin of the spacecraft. Deterministic, repeatable, no hardware on the bench.
+                twin. Deterministic and repeatable — no hardware on the bench.
               </p>
             </li>
-            <li className="border border-mcc-line bg-mcc-panel/80 p-4 space-y-2">
-              <MonitorPlay className="w-5 h-5 text-mcc-info" aria-hidden="true" />
-              <h3 className="text-sm font-bold">2 · Work the procedure</h3>
-              <p className="text-xs leading-relaxed text-mcc-dim">
+            <li className="relative pl-5 pb-6">
+              <span className="absolute -left-[9px] top-0 w-4 h-4 border-2 border-mcc-info bg-mcc-void" aria-hidden="true" />
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <MonitorPlay className="w-4 h-4 text-mcc-info" aria-hidden="true" />
+                Work the procedure
+              </h3>
+              <p className="text-xs leading-relaxed text-mcc-dim mt-1 max-w-[52ch]">
                 The team runs the response at a mission-control console against one of{' '}
                 {scenarioCount} bundled scenarios — the same steps, alarms and decision points as
                 the real procedure.
               </p>
             </li>
-            <li className="border border-mcc-line bg-mcc-panel/80 p-4 space-y-2">
-              <FileCheck2 className="w-5 h-5 text-mcc-info" aria-hidden="true" />
-              <h3 className="text-sm font-bold">3 · Keep the record</h3>
-              <p className="text-xs leading-relaxed text-mcc-dim">
+            <li className="relative pl-5">
+              <span className="absolute -left-[9px] top-0 w-4 h-4 border-2 border-mcc-nominal bg-mcc-void" aria-hidden="true" />
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <FileCheck2 className="w-4 h-4 text-mcc-nominal" aria-hidden="true" />
+                Keep the record
+              </h3>
+              <p className="text-xs leading-relaxed text-mcc-dim mt-1 max-w-[52ch]">
                 Every run ends with a scored, server-stored after-action record — a durable,
                 cryptographically verifiable artifact a reviewer can re-check, not a slide deck.
               </p>
             </li>
           </ol>
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onOpenPricing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-mcc-line text-mcc-text hover:bg-mcc-panel2 transition-colors"
-            >
-              Plans &amp; pricing <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenFmeca}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-mcc-line text-mcc-text hover:bg-mcc-panel2 transition-colors"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
-              Map your FMECA <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
         </div>
       </section>
 

@@ -21,7 +21,8 @@ import { closeModalDef, getModalDef, NAV_HEADER } from './modalRegistry';
 const MENU_ROW =
   'w-full flex items-center gap-2.5 px-3 py-2 min-h-[34px] text-left text-[12px] ' +
   'text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel2 transition-colors ' +
-  'focus-visible:outline-none focus-visible:bg-mcc-panel2 focus-visible:text-mcc-text';
+  'focus-visible:bg-mcc-panel2 focus-visible:text-mcc-text ' +
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent';
 
 /**
  * Header tool menu — one quiet trigger, then every tool as a menu row.
@@ -35,8 +36,12 @@ export const HeaderToolMenu: React.FC = () => {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
 
+  const menuRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (!open) return;
+    // Opening moves focus to the first tool (the trigger is a menu button; a
+    // menu that opens with focus still on the trigger strands keyboard users).
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const onDocDown = (e: MouseEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -44,7 +49,29 @@ export const HeaderToolMenu: React.FC = () => {
       if (e.key === 'Escape') {
         setOpen(false);
         triggerRef.current?.focus();
+        return;
       }
+      // Tab leaves the menu entirely (a menu is not a tab stop region).
+      if (e.key === 'Tab') {
+        setOpen(false);
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+      );
+      if (items.length === 0) return;
+      e.preventDefault();
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      const next =
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+          ? items.length - 1
+          : e.key === 'ArrowDown'
+          ? (current + 1) % items.length
+          : (current - 1 + items.length) % items.length;
+      items[next].focus();
     };
     document.addEventListener('mousedown', onDocDown);
     document.addEventListener('keydown', onKey);
@@ -71,6 +98,7 @@ export const HeaderToolMenu: React.FC = () => {
       </button>
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           aria-label="Tools"
           className="absolute right-0 top-[calc(100%+6px)] z-50 w-64 bg-mcc-panel border border-mcc-line-strong py-1 shadow-xl shadow-black/60"

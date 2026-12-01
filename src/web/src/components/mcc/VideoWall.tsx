@@ -133,6 +133,14 @@ const ClockHero: React.FC = React.memo(function ClockHero() {
   );
 });
 
+// K3R-53: the alarm panel and the sequencer are store-subscribing panels, not
+// children of the wall's focus state. Each is memoized at MODULE scope (it was
+// built inside VideoWall's render body, so every 8 s focus tick minted new
+// component types and React remounted both panels, flickering the wall). With
+// the wrappers hoisted, a focus tick rebuilds four divs, not four panels.
+const MemoMasterAlarmPanel = React.memo(MasterAlarmPanel, () => true);
+const MemoLaunchSequencer = React.memo(LaunchSequencer, () => true);
+
 // ── wall ─────────────────────────────────────────────────────────────────────
 
 const FOCUS_CYCLE_MS = 8000;
@@ -155,15 +163,6 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
   const ring = (idx: number): string =>
     tileFocus === idx ? 'ring-1 ring-mcc-accent' : 'ring-0 ring-transparent';
 
-  // K3R-53: the alarm panel and the sequencer are store-subscribing panels, not
-  // children of the wall's focus state. Each of them is memoized at its own
-  // boundary (they already re-render only when their store slices change), so
-  // the wall's 8 s / 2.5 s focus rotations do not re-render them: the tile
-  // wrappers below are the only nodes rebuilt on a focus change. `WallGroundTrack`
-  // and `ClockHero` are already memoized above; these two complete the set so
-  // a focus tick rebuilds four divs, not four panels.
-  const MemoMasterAlarmPanel = React.memo(MasterAlarmPanel, (_prev, _next) => true);
-  const MemoLaunchSequencer = React.memo(LaunchSequencer, (_prev, _next) => true);
 
   return (
     <main

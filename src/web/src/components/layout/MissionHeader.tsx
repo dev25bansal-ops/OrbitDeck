@@ -161,7 +161,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           model name ("Pixxel Firefly-01 (EO-Hyperspectral) (16U CubeSat)")
           used to squeeze the right cluster until its buttons wrapped to two
           lines inside the fixed h-12 bar. */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 overflow-hidden">
         <div className="flex items-center gap-2 shrink-0">
           <div className="w-6 h-6 border border-mcc-line-strong flex items-center justify-center bg-mcc-panel2">
             <Orbit className="w-3.5 h-3.5 text-mcc-info" aria-hidden />
@@ -180,12 +180,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
             const m = SPACECRAFT_MODELS.find((x) => x.id === e.target.value);
             if (m) onSelectSpacecraft(m);
           }}
-          // shrink-0: min-w-0 let the flex parent squeeze this below its own
-          // width — at 768 px it collapsed to 34 px (≈2 characters) and at
-          // 375 px the same. It holds 10.5rem and grows to xl only once there
-          // is room for the clocks cluster. Narrow screens wrap the header to
-          // two rows instead of stealing width from the select.
-          className="bg-transparent border border-mcc-line text-mcc-text pl-2 pr-6 h-8 rounded-none text-[12px] leading-tight font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer w-[10.5rem] shrink-0 xl:w-[19rem] truncate"
+          className="bg-transparent border border-mcc-line text-mcc-text pl-2 pr-6 h-8 rounded-none text-[12px] leading-tight font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer min-w-0 flex-1 max-w-[10.5rem] xl:max-w-[19rem] truncate"
         >
           {SPACECRAFT_MODELS.map((model) => (
             <option key={model.id} value={model.id} className="bg-mcc-panel2 text-mcc-text">
@@ -206,10 +201,10 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         </button>
       </div>
 
-      {/* xl (was lg): the UTC/IST/MET/pass pill is ~400px wide — showing it
-          from 1024px squeezed the tool buttons into two-line wraps. Below xl
-          the clocks live on the MCC console itself, so hiding is honest. */}
-      <div className="hidden xl:flex items-center space-x-4 bg-mcc-void px-4 py-1 border border-mcc-line shrink-0">
+      {/* 2xl (was xl): the UTC/IST/MET/pass cluster is ~420px wide — showing it
+          at 1280px alongside the 19rem select and view labels exceeded 1280px
+          and squeezed the left cluster until Fleet overlapped 3D Twin. */}
+      <div className="hidden 2xl:flex items-center space-x-4 bg-mcc-void px-4 py-1 border border-mcc-line shrink-0">
         <div className="flex items-center space-x-1.5 text-mcc-text font-semibold">
           <Clock className="w-3.5 h-3.5 text-mcc-info" />
           {/* A02 MAJOR-4 (supersedes W35): NO aria-live on the wall clocks — a
@@ -272,7 +267,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" aria-hidden />
-                <span className="hidden md:inline">{label}</span>
+                <span className="hidden lg:inline">{label}</span>
               </button>
             );
           })}

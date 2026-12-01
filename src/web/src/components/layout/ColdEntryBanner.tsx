@@ -194,7 +194,7 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ onNavigate, on
               onClick={onOpenPilot}
               className="inline-flex items-center gap-1 text-[11px] font-mono text-mcc-info hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-mcc-info"
             >
-              Your pilot report <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              Your pilot report
             </button>
             {/* The strongest first-contact asset: an honest gap list against
                 the visitor's own FMECA, produced before any sales call. See

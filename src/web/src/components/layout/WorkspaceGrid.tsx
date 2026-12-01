@@ -70,7 +70,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
       id="main-content"
       tabIndex={-1}
       aria-label="Mission Console Workspace"
-      className="flex-1 p-3 grid grid-cols-12 gap-3 min-h-0 overflow-hidden outline-none"
+      className="flex-1 p-3 grid grid-cols-12 gap-3 min-h-0 overflow-y-auto lg:overflow-hidden outline-none"
     >
       <h1 className="sr-only">Mission Console Workspace</h1>
       <section

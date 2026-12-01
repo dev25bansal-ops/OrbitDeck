@@ -2215,3 +2215,41 @@ Sources:
 - [Swartwout & Jayne 2016, University-Class Spacecraft by the Numbers (SmallSat abstract)](https://digitalcommons.usu.edu/smallsat/2016/TS13Education/1)
 - [Langer & Bouwmeester 2016, Reliability of CubeSats (SmallSat abstract)](https://digitalcommons.usu.edu/smallsat/2016/TS10AdvTech2/4)
 - [ESA Academy, Ladybird Guide to Spacecraft Communications 2027](https://education.esa.int/apply_for_the_ladybird_guide_to_spacecraft_communications_2027/)
+
+---
+
+## Round 43 — global HMI standards, space-tech web design, and mandatory ops training records
+
+**Date**: 2026-12-01 · **Method**: Five parallel research passes fetching primary standards PDFs (NTRS, ECSS, eCFR API), Open MCT source CSS, 15 commercial/institutional space sites across US/EU/India/Japan, and community/operator discussions (GitHub API, HN Algolia, StackExchange, Reddit archive).
+
+**1. Space standards explicitly require rehearsal and per-operator training records (EU + US).**
+- **ECSS-E-ST-70C §5.5.2** (fetched `ECSS-E-ST-70C31July2008.pdf`): *"Training records shall be maintained for each team member"* and §5.5.2(e): *"theoretical and practical training including realistic simulations, rehearsals of operational scenarios and contingency cases."* That matches OrbitDeck's AAR + signed certificate directly in the European standard's own vocabulary.
+- **FAA 14 CFR §450.149** (fetched via `ecfr.gov` API): operators must *"ensure safety-critical personnel are trained, qualified, and capable … and that their training is current"* and §450.149(b)(3): *"Describe the process for tracking training currency."*
+- **NASA-STD-8719.13C** (`standards.nasa.gov`): requires *"General software safety training and any unique qualifications or training required for or about the specific system"* — validating G1 per-spacecraft configuration rather than generic-only drills.
+- **Commercial price anchor (US):** Space Training Institute (`tsti.net/courses/space-mission-operations/`) publishes `"$599.00"` for a single course (`"Conduct simulated operations using a representative CubeSat system."`).
+- **Global university ops labs verified:** TU Berlin SatOps (`tu.berlin`) trains *"in Live-Übungen am EQM (Engineering Qualification Model) des BEESAT-9"*; TU Delft (`tudelft.nl`) cites cleanroom and ground-station scarcity; ISAE Space Defence Academy (`isae-supaero.fr`) frames *"mastery of space operations"*; Kyutech BIRDS (`birds1.birds-project.com`) trains students to *"design, develop and operate 5units of identical 1U CubeSats"*; IIST (`iist.ac.in`) and IIT Bombay SatLab (`aero.iitb.ac.in`) highlight indigenous ground stations and student satellites.
+
+**2. Aerospace HMI & operator-community rules (what separates a flight console from SaaS).**
+- **Dark Cockpit rule (Douglas MD-11, NTRS 19910001626):** *"This 'Dark Cockpit' immediately confirms to the crew that the panels are correctly configured and that no abnormalities are present."* Nominal indicators stay quiet; glow and saturation belong exclusively to abnormal states.
+- **Fixed semantics & contrast (NASA-STD-3001 Vol 2 Rev E, NTRS 20250004555):** §F.5.10 *"Color must be used to convey meaning, and not for decoration or aesthetic purposes"*; *"Contrast between characters and background must be 6:1 or greater (10:1 preferred)"*; §F.5.1(d) *"A fixed-width font must be used on numerical and tabular data."*
+- **Alarm queue over alarm walls:** Shuttle C&W upgrade (NTRS 20110014702) notes original displays *"often becomes cluttered with extraneous messages"* and restricts text to root causes; Open MCT issue #5052 flags mixing current and historical alarms as *"a lot of visual noise"*; Open MCT #8200 warns stale data must never read as live.
+- **Operator verdict on narrow laptops:** Open MCT #169 documents layout breakage at `1366x768`, and HN feedback (#25955026) flags clipped right-side menu text.
+
+**3. Global space startup frontend patterns (15 sites fetched: Loft, Kayhan, Turion, Cesium, Apex, Muon, OpenCosmos, EnduroSat, Bright Ascension, Pixxel, Digantara, Dhruva, Axelspace, Astroscale, OpenC3).**
+- **Numbered editorial rhythm & hard proof bars over SaaS card grids:** Turion (`"001"`–`"006"`), Kayhan (`"00: Intro"`–`"03: Metrics"`), Astroscale (`"43,800 hours"` in-flight ops), OpenC3 (`"Built by engineers who've actually been on console at T-minus"`), and operational verb CTAs (`"Configure Now"`, `"DESIGN YOUR MISSION"`).
+- **Applied directly to OrbitDeck's frontend:** `LandingView.tsx` replaced the generic 3-card SaaS grid with an asymmetric After-Action Record specification board + procedural rail, fixed the `2.58:1` white-on-info CTA contrast failure (`7.60:1` inverse void-on-info), resolved `MissionHeader` overlap across `768px–1280px`, unified `FmecaMappingModal` onto the dark MCC palette, added arrow-key roving focus to `HeaderToolMenu`, eliminated `Satellite3DViewerR3F` HUD overlap, and dimmed nominal lamp glow in `MasterAlarmPanel`.
+
+**Could NOT verify (recorded honestly):**
+- `yamcs.org` timed out on all fetches; `iso.org` / `sae.org` / `iaqg.org` blocked clause text behind 403/bot-challenges (ISO 9001:2015 confirmed superseded by 9001:2026); `polito.it` CubeSat ops pages returned 404/DNS errors; NASA NTRS `20100024943` and `standards.nasa.gov` 3001 Vol 2 pages returned 404 (content retrieved via NTRS `20250004555` Rev E PDF instead).
+
+Sources:
+- [ECSS-E-ST-70C Ground Systems and Operations](https://ecss.nl/standard/ecss-e-st-70c-ground-systems-and-operations/)
+- [FAA 14 CFR §450.149 (Cornell LII)](https://www.law.cornell.edu/cfr/text/14/450.149)
+- [NASA-STD-3001 Vol 2 Rev E (NTRS 20250004555)](https://ntrs.nasa.gov/api/citations/20250004555/downloads/NASA-STD-3001%20Vol%202%20Rev%20E%20FINAL_05022025.pdf)
+- [Douglas MD-11 Dark Cockpit (NTRS 19910001626)](https://ntrs.nasa.gov/api/citations/19910001626/downloads/19910001626.pdf)
+- [Shuttle C&W Root-Cause Display (NTRS 20110014702)](https://ntrs.nasa.gov/api/citations/20110014702)
+- [NASA Open MCT Darkmatter Tokens](https://raw.githubusercontent.com/nasa/openmct/master/src/styles/_constants-darkmatter.scss)
+- [Open MCT Issue #5052](https://github.com/nasa/openmct/issues/5052) · [Open MCT Issue #8200](https://github.com/nasa/openmct/issues/8200) · [Open MCT Issue #169](https://github.com/nasa/openmct/issues/169)
+- [TSTI Space Mission Operations](https://tsti.net/courses/space-mission-operations/)
+- [TU Berlin SatOps](https://www.tu.berlin/en/raumfahrttechnik/teaching/satops) · [ISAE Space Defence Academy](https://www.isae-supaero.fr/en/isae-supaero/our-ecosystem/space-defence-academy/) · [Kyutech BIRDS](https://birds1.birds-project.com/) · [IIST Space Research](https://www.iist.ac.in/space-research)
+- [OpenC3 COSMOS](https://openc3.com/) · [Astroscale](https://astroscale.com/) · [Turion Space](https://www.turionspace.com/) · [Kayhan Space](https://www.kayhan.space/)

@@ -445,7 +445,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
         {/* TAB 1: ADCS */}
         {activeTab === 'adcs' && (
           <div className="space-y-3">
-            <div className="grid grid-cols-4 gap-2.5 text-xs font-mono">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
               <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[12px] leading-tight font-bold">ATTITUDE MODE</div>
                 <div className="text-sm font-extrabold text-mcc-info mt-0.5">{state.attitude.mode}</div>
@@ -506,7 +506,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
         {/* TAB 2: EPS POWER */}
         {activeTab === 'eps' && (
           <div className="space-y-3">
-            <div className="grid grid-cols-4 gap-2.5 text-xs font-mono">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
               <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
                 <div className="text-mcc-dim text-[12px] leading-tight font-bold">BUS VOLTAGE</div>
                 <div className="text-sm font-extrabold text-mcc-info mt-0.5">{readTelemetry(state.battery?.busVoltageV, 2)} V</div>
@@ -570,7 +570,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             {/* Battery Cells Matrix */}
             <div className="bg-mcc-panel p-3.5 border border-mcc-line shadow-sm">
               <span className="text-xs font-mono font-bold text-mcc-text mb-2 block">BATTERY CELL HEALTH & VOLTAGE DISTRIBUTION</span>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {state.battery.cells.map(cell => (
                   <div key={cell.id} className={`p-2.5 border text-xs font-mono ${
                     cell.status === 'critical' ? 'bg-mcc-critical/15 border-mcc-critical/50 text-rose-300' :
@@ -630,7 +630,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
         {activeTab === 'comms' && (
           <div className="bg-mcc-panel p-3.5 border border-mcc-line shadow-sm text-xs font-mono space-y-2">
             <span className="font-bold text-mcc-text block">S-BAND LINK BUDGET & DOWNLINK TELEMETRY</span>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
                 <div className="text-mcc-dim text-[12px] leading-tight font-bold">CARRIER FREQUENCY</div>
                 <div className="text-mcc-info font-extrabold text-sm mt-0.5">{state.rf?.frequencyMhz ?? 'NO DATA'} MHz</div>
@@ -655,7 +655,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
         {activeTab === 'propulsion' && (
           <div className="bg-mcc-panel p-3.5 border border-mcc-line shadow-sm text-xs font-mono space-y-3">
             <span className="font-bold text-mcc-text block">COLD-GAS RCS PROPULSION TELEMETRY</span>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
                 <div className="text-mcc-dim text-[12px] leading-tight font-bold">TANK PRESSURE</div>
                 <div className="text-mcc-info font-extrabold text-sm mt-0.5">{readTelemetry(state.propulsion?.tankPressureBar, 1)} Bar</div>

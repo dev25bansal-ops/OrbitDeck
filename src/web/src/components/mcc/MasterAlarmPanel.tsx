@@ -73,9 +73,11 @@ const Lamp: React.FC<LampProps> = ({ label, state, litClass, textClass, testId }
       <span
         className={`w-8 h-8 rounded-full border-2 transition-colors duration-150 ${
           lit
-            ? `${litClass} border-white/30 shadow-[0_0_14px_2px_rgba(255,255,255,0.15)] ${
-                state === 'FLASH' ? 'animate-pulse' : ''
-              }`
+            ? `${litClass} border-white/30 ${
+                testId === 'lamp-nominal'
+                  ? 'opacity-75'
+                  : 'shadow-[0_0_14px_2px_rgba(255,255,255,0.15)]'
+              } ${state === 'FLASH' ? 'animate-pulse' : ''}`
             : 'bg-mcc-panel2 border-mcc-line opacity-40'
         }`}
       />
@@ -426,7 +428,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
           onClick={ackAll}
           disabled={!hasUnacked}
           aria-label="Master alarm: acknowledge all and silence tones"
-          className={`flex-1 px-2 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors ${
+          className={`flex-1 px-2 py-1.5 border text-[11px] font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
             hasUnacked
               ? 'border-mcc-critical bg-mcc-critical/20 text-mcc-critical hover:bg-mcc-critical/30 animate-pulse'
               : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
@@ -440,7 +442,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
           onClick={ackOne}
           disabled={!hasUnacked}
           aria-label="Acknowledge next alarm (highest severity, oldest first)"
-          className={`flex-1 px-2 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors ${
+          className={`flex-1 px-2 py-1.5 border text-[11px] font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
             hasUnacked
               ? 'border-mcc-info bg-mcc-info/10 text-mcc-info hover:bg-mcc-info/20'
               : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
@@ -454,7 +456,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
           onClick={() => mccTones.toggleMute()}
           aria-label={muted ? 'Unmute aural annunciator' : 'Mute aural annunciator'}
           title={muted ? 'Bells OFF' : 'Bells ON'}
-          className={`px-2.5 rounded border transition-colors ${
+          className={`px-2.5 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
             muted
               ? 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
               : 'border-mcc-info/50 bg-mcc-info/10 text-mcc-info'

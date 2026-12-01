@@ -129,7 +129,7 @@ export const AdoptionWorkspace: React.FC = () => {
   return (
     <main className="flex-1 min-h-0 flex flex-col bg-mcc-void" id="main-content">
       {/* ── audience switch ────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-mcc-line bg-mcc-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-mcc-line bg-mcc-panel">
         <div className="flex items-center space-x-2">
           <span className="text-[12px] leading-tight uppercase tracking-wider text-mcc-dim font-bold">Adopt OrbitDeck</span>
           <div className="flex bg-mcc-void rounded-lg p-0.5 border border-mcc-line">
@@ -216,7 +216,7 @@ export const AdoptionWorkspace: React.FC = () => {
         {/* ── body ────────────────────────────────────────────────────── */}
         <section className="flex-1 min-w-0 flex flex-col min-h-0">
           <div className="flex-1 overflow-y-auto p-6 min-w-0">
-            <div className="max-w-3xl mx-auto overflow-x-auto">
+            <div className="max-w-prose mx-auto">
               {!showLimits && active && (
                 <>
                   <header className="mb-4 pb-3 border-b border-mcc-line">

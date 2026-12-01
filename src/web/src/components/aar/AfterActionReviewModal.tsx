@@ -328,7 +328,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
                   as "—" rather than as a number.
                 </p>
               )}
-              <div className="grid grid-cols-4 gap-2 text-center text-[10px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[10px]">
                 <div className="p-2 bg-slate-900 rounded border border-slate-800">
                   <span className="text-slate-400 block">ADCS</span>
                   <span className="text-sm font-bold text-emerald-400">{fmtPct(record.subsystemIntegrityPcts.adcs)}</span>

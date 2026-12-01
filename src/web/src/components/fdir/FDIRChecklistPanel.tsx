@@ -302,7 +302,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
             reset button. With min-w-0 the title truncates and the timer stays. */}
         <div className="min-w-0">
           <div className="flex items-center space-x-2">
-            <span className="bg-mcc-critical text-white font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm shrink-0">
+            <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 shadow-sm shrink-0 ${currentBand !== 'nominal' ? 'bg-mcc-critical text-white' : 'bg-mcc-panel text-mcc-dim border border-mcc-line'}`}>
               {scenario.code}
             </span>
             <span className="text-xs font-mono font-bold text-mcc-text truncate">

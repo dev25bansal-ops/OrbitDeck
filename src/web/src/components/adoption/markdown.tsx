@@ -90,7 +90,7 @@ function renderBlock(b: Block, k: string): React.ReactNode {
     }
     case 'paragraph':
       return (
-        <p key={k} className="text-[11.5px] leading-relaxed text-mcc-dim">
+        <p key={k} className="text-[13px] leading-relaxed text-mcc-dim">
           {renderInline(b.text, k)}
         </p>
       );
@@ -110,14 +110,14 @@ function renderBlock(b: Block, k: string): React.ReactNode {
         </li>
       ));
       return b.ordered ? (
-        <ol key={k} className="list-decimal list-inside space-y-1 text-[11.5px] text-mcc-dim">{items}</ol>
+        <ol key={k} className="list-decimal list-inside space-y-1 text-[13px] text-mcc-dim">{items}</ol>
       ) : (
-        <ul key={k} className="list-disc list-inside space-y-1 text-[11.5px] text-mcc-dim">{items}</ul>
+        <ul key={k} className="list-disc list-inside space-y-1 text-[13px] text-mcc-dim">{items}</ul>
       );
     }
     case 'quote':
       return (
-        <blockquote key={k} className="border-l-2 border-mcc-caution pl-3 text-[11.5px] text-amber-200/90">
+        <blockquote key={k} className="border-l-2 border-mcc-caution pl-3 text-[13px] text-amber-200/90">
           {renderInline(b.text, k)}
         </blockquote>
       );

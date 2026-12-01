@@ -45,7 +45,7 @@
 
 @layer base {
   body {
-    @apply bg-mcc-void text-mcc-text antialiased overflow-hidden select-none;
+    @apply bg-mcc-void text-mcc-text antialiased overflow-hidden;
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     font-feature-settings: "tnum" 1;
   }
@@ -73,14 +73,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(11, 18, 32, 0.9);
+  background: var(--color-mcc-void);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(46, 69, 104, 0.9);
-  border-radius: 3px;
+  background: var(--color-mcc-line-strong);
+  border-radius: 0;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(159, 177, 200, 1);
+  background: var(--color-mcc-dim);
 }
 
 /* MCC console primitives.

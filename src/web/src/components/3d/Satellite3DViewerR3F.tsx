@@ -371,7 +371,7 @@ const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React
       : 'NOMINAL';
   const statusLabel = (status: string | null): string => statusText(status);
   return (
-    <div className="absolute top-24 left-3 z-10 space-y-1.5 pointer-events-auto" role="group" aria-label="Telemetry hotspot pins">
+    <div className="absolute top-[8.5rem] left-3 z-10 space-y-1.5 pointer-events-auto" role="group" aria-label="Telemetry hotspot pins">
       <button
         onClick={() => onSelectComponent('RW-2')}
         aria-label={`RW-2 hotspot, ${statusText(rw2.status)}: ${rw2.currentDrawAmps === null || rw2.temperatureC === null ? 'no data' : `${rw2.currentDrawAmps.toFixed(2)} amps ${rw2.temperatureC.toFixed(1)} degrees`}`}

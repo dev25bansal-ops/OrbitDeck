@@ -174,9 +174,9 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     // the document grew to 650 px inside a 375 px viewport and the whole MCC
     // page gained a horizontal scroll). Each cluster takes its own line; the
     // metrics cluster wraps internally. From md up this is the original row.
-    <div className="bg-mcc-panel/95 backdrop-blur-md border-t border-mcc-line px-4 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-y-1.5 font-mono text-xs z-30 shrink-0 select-none shadow-md">
+    <div className="bg-mcc-panel/95 backdrop-blur-md border-t border-mcc-line px-4 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-y-1.5 font-mono text-xs z-30 shrink-0 select-none shadow-md">
       {/* Playback Controls */}
-      <div className="flex items-center space-x-2 w-64 shrink-0 basis-full md:basis-auto justify-center md:justify-start">
+      <div className="flex items-center space-x-2 w-64 shrink-0 basis-full lg:basis-auto justify-center lg:justify-start">
         {/* W59/ISS-32: icon-only controls need accessible names. Play/Pause
             and the speed chips announced as bare "button"/"1x" with no state.
             The e2e suite keys off the SCRUBBER label, so these additions are
@@ -244,7 +244,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
 
       {/* Center Timeline Scrubber — own line below md, min-w-0 so the slider
           yields instead of forcing the row wider than the viewport. */}
-      <div className="basis-full md:basis-auto md:flex-1 md:mx-6 min-w-0 flex items-center space-x-3">
+      <div className="basis-full lg:basis-auto lg:flex-1 lg:mx-6 min-w-0 flex items-center space-x-3">
         {/* A07 MINOR-2: the T+ label shows the PLAYHEAD position (what the
             operator is looking at), not the buffer length; MINOR-3:
             slate-400 for the 10px label contrast. */}
@@ -316,7 +316,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
       </div>
 
       {/* Telemetry Metrics & Export Actions */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0 text-[10px] basis-full md:basis-auto md:shrink-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0 text-[10px] basis-full lg:basis-auto lg:shrink-0">
         {/* A07 MINOR-4: slate-400 for the 10px metric label contrast. */}
         <div className="text-slate-400 font-semibold">
           {history.length === 0 ? (

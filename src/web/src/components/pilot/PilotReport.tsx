@@ -205,11 +205,16 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
           data-testid="pilot-failure"
           data-reason={view.reason}
           role={view.reason === 'http' ? 'alert' : undefined}
-          className={`py-6 text-center tracking-wide ${
+          className={`py-6 text-center tracking-wide space-y-1.5 ${
             view.reason === 'http' ? 'text-mcc-critical' : 'text-mcc-dim'
           }`}
         >
-          {failureMessage(view.reason, view.status)}
+          <p>{failureMessage(view.reason, view.status)}</p>
+          {view.reason === 'no-token' && (
+            <p className="text-[11px] text-mcc-faint">
+              Run a local rehearsal in the console to inspect a debrief right away, or join a server room to persist runs across sessions.
+            </p>
+          )}
         </div>
       )}
 

@@ -377,7 +377,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="certificate-print-root bg-white border border-slate-300 rounded-2xl max-w-3xl w-full flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
+      <div className="certificate-print-root bg-white border border-slate-300 rounded-2xl max-w-3xl w-full flex flex-col overflow-hidden shadow-2xl font-mono text-xs max-h-[92vh] overflow-y-auto">
         {/* Top Action Toolbar */}
         <div className="bg-slate-50 px-6 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center space-x-2 text-slate-800">
@@ -469,7 +469,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
           </div>
 
           {/* Quantitative Performance Score Grid */}
-          <div className="grid grid-cols-4 gap-3 text-left">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
             <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
               <span className="text-[9px] text-slate-500 font-bold block">EVALUATION SCORE</span>
               <span className="text-xl font-black text-emerald-700">{scoreText} / 100</span>
@@ -503,7 +503,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
 
           {/* Verification Signatures & Digital Hashes */}
           <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-left text-[10px] text-slate-600">
-            <div className="max-w-[60%]">
+            <div className="max-w-[78%] sm:max-w-[60%]">
               <div>Issued: <strong className="text-slate-900">{issueDate}</strong></div>
               {/* FEAT-4: real SHA-256 over the canonical record JSON (WebCrypto); "unavailable"
                   when crypto.subtle is missing — never a fabricated hash like the old

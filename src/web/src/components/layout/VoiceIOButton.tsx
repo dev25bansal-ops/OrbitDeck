@@ -266,7 +266,7 @@ export const VoiceIOButton: React.FC = () => {
         onClick={toggleAnnunciation}
         aria-label={annunciation ? 'Disable spoken alarm callouts' : 'Enable spoken alarm callouts'}
         aria-pressed={annunciation}
-        className="p-1.5 bg-mcc-panel2 hover:bg-mcc-line rounded-lg border border-mcc-line transition shadow-sm"
+        className="p-1.5 bg-mcc-panel2 hover:bg-mcc-line border border-mcc-line transition shadow-sm"
       >
         <Volume2 className={`w-3.5 h-3.5 ${annunciation ? 'text-mcc-nominal' : 'text-mcc-dim'}`} />
       </button>
@@ -287,7 +287,7 @@ export const VoiceIOButton: React.FC = () => {
           aria-keyshortcuts="Shift+V"
           aria-label={listening ? 'Listening — release to stop' : 'Hold to talk: uplink a flight command (hold the button, or press and hold Shift plus V)'}
           aria-pressed={listening}
-          className={`ml-1 p-1.5 rounded-lg border transition shadow-sm ${
+          className={`ml-1 p-1.5 border transition shadow-sm ${
             listening
               ? 'bg-mcc-critical/20 border-mcc-critical/60 animate-pulse'
               : 'bg-mcc-panel2 border-mcc-line hover:bg-mcc-line'
@@ -303,7 +303,7 @@ export const VoiceIOButton: React.FC = () => {
         <span
           role="img"
           aria-label="Speech recognition is not available in this browser — push-to-talk disabled; spoken alarm callouts remain available"
-          className="ml-1 p-1.5 rounded-lg border border-mcc-line bg-mcc-panel2"
+          className="ml-1 p-1.5 border border-mcc-line bg-mcc-panel2"
           title="Speech recognition is not available in this browser"
         >
           <MicOff className="w-3.5 h-3.5 text-mcc-dim" />
@@ -311,7 +311,7 @@ export const VoiceIOButton: React.FC = () => {
       )}
       {pendingConfirm && (
         <span
-          className="ml-2 px-2 py-0.5 text-[11px] font-bold rounded-lg border border-mcc-caution/60 bg-mcc-caution/15 text-amber-300 animate-pulse"
+          className="ml-2 px-2 py-0.5 text-[11px] font-bold border border-mcc-caution/60 bg-mcc-caution/15 text-amber-300 animate-pulse"
           role="status"
         >
           Say “confirm” to uplink {pendingConfirm.command.replace(/_/g, ' ')} — or say anything else to cancel

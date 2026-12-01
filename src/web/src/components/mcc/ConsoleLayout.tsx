@@ -481,19 +481,40 @@ const IdentityColumn: React.FC<{ callsign: string; title: string; blurb: string 
     // self-start: the tiles column next to this one is taller than the
     // viewport, and a stretched aside painted ~700 px of empty panel below
     // the last card. The identity cards take their natural height instead.
+    // At 1024-1279 px this is the only view in the app: the docked console and
+    // this rail are the whole workspace, and that width has the least vertical
+    // room. Below xl the identity panel therefore collapses to a single quiet
+    // status line (callsign + clock preserved, the blurb and duplicate clock
+    // suppressed) so the instruments below it are not pushed off screen. One
+    // DOM node at every width keeps the test-id contract unchanged.
     <aside className="col-span-12 xl:col-span-3 flex flex-col gap-3 min-h-0 self-start">
-      <div className="mcc-panel p-3">
-        <div className="mcc-label text-[9px]">CONSOLE POSITION</div>
-        <div
-          data-testid="console-callsign"
-          className="mcc-readout text-3xl font-bold tracking-[0.2em] text-mcc-accent mt-1"
-        >
-          {callsign}
+      <div className="mcc-panel p-2.5 xl:p-3">
+        <div className="mcc-label text-[9px] hidden xl:block">CONSOLE POSITION</div>
+        <div className="flex items-baseline justify-between gap-2 xl:block">
+          <div
+            data-testid="console-callsign"
+            className="mcc-readout text-[13px] xl:text-3xl font-bold tracking-[0.18em] xl:tracking-[0.2em] text-mcc-accent xl:mt-1"
+          >
+            {callsign}
+          </div>
+          <span
+            className={`mcc-readout text-[13px] tabular-nums font-bold xl:hidden ${
+              clock.tMinusDisplay !== null ? 'text-mcc-caution' : 'text-mcc-info'
+            }`}
+          >
+            {clock.tMinusDisplay ?? clock.metDisplay}
+          </span>
         </div>
-        <div className="text-[11px] font-mono text-mcc-text mt-0.5">{title}</div>
-        <p className="text-[10px] font-mono text-mcc-dim leading-relaxed mt-2">{blurb}</p>
+        <div className="text-[10px] xl:text-[11px] font-mono text-mcc-text mt-0.5">
+          {title}
+          <span className="xl:hidden text-mcc-dim">
+            {' · '}
+            {clock.running ? 'LIVE — 1 Hz' : 'STANDBY — NO DOWNLINK'}
+          </span>
+        </div>
+        <p className="hidden xl:block text-[10px] font-mono text-mcc-dim leading-relaxed mt-2">{blurb}</p>
       </div>
-      <div className="mcc-panel p-3 flex flex-col gap-2">
+      <div className="mcc-panel p-3 flex-col gap-2 hidden xl:flex">
         <div className="mcc-label text-[9px]">MISSION CLOCK</div>
         {/* The one thing on a quiet console that should carry weight: the
             primary readout at display size, tabular, no decoration. Its colour
@@ -597,7 +618,7 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
     >
       <div className="grid grid-cols-12 gap-3">
         <IdentityColumn callsign={pos.callsign} title={pos.title} blurb={pos.blurb} />
-        <div className="col-span-12 xl:col-span-9 grid grid-cols-1 2xl:grid-cols-2 gap-3 content-start auto-rows-min">
+        <div className="col-span-12 xl:col-span-9 grid grid-cols-1 lg:grid-cols-2 gap-3 content-start auto-rows-min">
           {(() => {
             const keyFor = panelKey(pos.panels);
             return pos.panels.map((panel) => {
