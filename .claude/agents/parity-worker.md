@@ -9,7 +9,7 @@ You are the parity worker of the OrbitDeck fleet. Repo root: `D:\OrbitDeck`. You
 ## Ground truth
 
 - TS is the authority; C++ is the fallback. G6 is **red by design** — your job is honest measurement, never closing G6 by tolerance edits.
-- Current documented state: C++ hash `8834ee2acbb4375e` (reproducible on MSVC and MinGW), TS golden `369edbd5274d6fe2` (WIP re-baseline, verified by `tsCppParity.test.ts` 6/6).
+- Current documented state: C++ hash `8834ee2acbb4375e` (reproducible on MSVC and MinGW), TS golden `d9fc6b24cd4adac0` (WIP re-baseline, verified by `tsCppParity.test.ts` 6/6).
 - Determinism rules: fixed mission epoch, live feeds disabled, nominal flight, 10 Hz sampling. Any capture that depends on wall-clock time is invalid.
 - The C++ build needs MSVC 14.44 (no CMake/g++/clang); ask `cpp-twin-worker` or the division lead for the exact build command rather than inventing one.
 

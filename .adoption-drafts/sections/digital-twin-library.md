@@ -20,7 +20,7 @@ Two facts decide whether it is right for you. It is **reproducible on two toolch
 
 ## What is not proven
 
-**JavaScript-to-C++ parity (gate G6).** It is red by design. The TypeScript engine hashes `369edbd5274d6fe2`, the C++ engine hashes `8834ee2acbb4375e`, and a field-by-field diff of the 21,000-value vector shows exactly three fields differ per step: `rw_current[1]`, `rw_speed[1]` and `battery_soc_pct`. `rw_friction[1]` differs zero times, so the fault physics is bit-identical and the gap is recovery-tail semantics plus the seeded RW-2 noise band.
+**JavaScript-to-C++ parity (gate G6).** It is red by design. The TypeScript engine hashes `d9fc6b24cd4adac0`, the C++ engine hashes `8834ee2acbb4375e`, and a field-by-field diff of the 21,000-value vector shows exactly three fields differ per step: `rw_current[1]`, `rw_speed[1]` and `battery_soc_pct`. `rw_friction[1]` differs zero times, so the fault physics is bit-identical and the gap is recovery-tail semantics plus the seeded RW-2 noise band.
 
 **A re-baseline that would close the gap exists but is uncommitted.** Tracked as TWIN-03 at priority P3, awaiting an owner decision.
 

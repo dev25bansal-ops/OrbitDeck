@@ -24,7 +24,7 @@ The commander's brief gives objective, scope, deliverable, success condition, ru
 ## Toolchain facts (verified 2026-10-17)
 
 - C++ builds with **MSVC 14.44** (VS 2022 BuildTools). There is **no CMake, no g++/clang**. The audit records a working build script at `tmp-unity/msvc-build.bat` — verify it exists before relying on it, and capture the exact command you used.
-- C++ hash `8834ee2acbb4375e` is reproducible across MSVC and MinGW; the TS golden is `369edbd5274d6fe2` (WIP re-baseline). **G6 stays red by design** — never "fix" G6 by changing tolerances.
+- C++ hash `8834ee2acbb4375e` is reproducible across MSVC and MinGW; the TS golden is `d9fc6b24cd4adac0` (WIP re-baseline). **G6 stays red by design** — never "fix" G6 by changing tolerances.
 - This repo is huge: never `find .` from the shell (it exceeds the 2-minute timeout). Use Grep/Glob.
 
 ## Gates
