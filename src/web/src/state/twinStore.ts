@@ -1168,7 +1168,7 @@ class TwinStore {
           )
         : null;
 
-    const record: AARRecord & { successAssessment?: string } = {
+    const record: AARRecord = {
       scenarioId: this.activeScenario.id,
       scenarioTitle: this.activeScenario.title,
       startTime: Date.now() - elapsed * 1000,
@@ -1181,6 +1181,12 @@ class TwinStore {
       totalSteps,
       hesitationCount: rejected,
       mistakes: rejected > 0 ? [`${rejected} telecommand${rejected > 1 ? 's' : ''} rejected during procedure`] : [],
+      // The certificate number is minted HERE, at completion, and carried on the
+      // record that is persisted — the same format the modal renders
+      // (`OD-CERT-<last 6 digits of now>-TN26`). The modal prefers this value over
+      // minting its own, so the PDF, the signed export and the stored record all
+      // hash the SAME number instead of three different inputs.
+      certNumber: `OD-CERT-${String(Date.now()).slice(-6)}-TN26`,
       seniorBaselineComparison: {
         expertTimeSeconds: expert,
         averageOperatorTimeSeconds: avgOperator,

@@ -26,13 +26,15 @@
  * actually stored.
  *
  * WHAT IT COVERS. The same field set the certificate hash covers, plus the
- * non-hashed descriptive fields. `certNumber` is deliberately NOT minted here:
- * the certificate modal mints a display number, and inventing a second one on
- * the server would let the PDF and the stored record disagree. A record stored
- * without a `certNumber` is still hash-verifiable (the key is omitted, exactly
- * as the canonicalization documents for a missing field); a certificate that
- * wants the printed number covered must include it in the record it posts,
- * which is a later step, not this one.
+ * non-hashed descriptive fields. That now includes `certNumber` and
+ * `successAssessment` when the record carries them: both are inside the canonical
+ * hash, and the projection used to drop them, so the PDF printed over a different
+ * input than the server recomputed (the three-digest defect the agreement test in
+ * tests/unit/certificateHashAgreement.test.ts pins). `certNumber` is still NOT
+ * minted here — `twinStore.handleScenarioComplete` mints it into the record at
+ * completion, so the stored record and the certificate display the same number.
+ * A record stored without either field projects to the exact historical bytes
+ * (the key is omitted, not nulled), so every already-issued hash stays verifiable.
  */
 import type { AARRecord } from '../types/satellite';
 import { getApiToken } from './apiAuth';
@@ -55,6 +57,15 @@ export interface PersistedAarBody {
   seniorBaselineComparison?: AARRecord['seniorBaselineComparison'];
   telemetryLogCount?: number;
   subsystemIntegrityPcts?: AARRecord['subsystemIntegrityPcts'];
+  /**
+   * The certificate number minted at completion (see AARRecord.certNumber) and the
+   * machine success assessment. BOTH are inside the canonical certificate hash, so
+   * they MUST ride into the stored record: dropping either made the server recompute
+   * a different digest than the PDF printed. Optional and omitted-when-absent, so a
+   * record that carries neither projects to the exact pre-change bytes.
+   */
+  certNumber?: string;
+  successAssessment?: AARRecord['successAssessment'];
 }
 
 /**
@@ -109,6 +120,12 @@ export function toPersistedAarBody(record: AARRecord, id: string): PersistedAarB
   }
   if (record.telemetryLogCount !== undefined) body.telemetryLogCount = record.telemetryLogCount;
   if (record.subsystemIntegrityPcts !== undefined) body.subsystemIntegrityPcts = record.subsystemIntegrityPcts;
+  // The two hash-covered fields that used to be dropped. Both are copied on the same
+  // present-and-defined rule as every field above: a record produced before they
+  // existed carries neither, so neither key appears and the stored bytes are
+  // unchanged — every historical certificate hash stays verifiable.
+  if (record.certNumber !== undefined) body.certNumber = record.certNumber;
+  if (record.successAssessment !== undefined) body.successAssessment = record.successAssessment;
   return body;
 }
 

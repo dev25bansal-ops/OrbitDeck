@@ -32,8 +32,11 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   operatorName = 'Flight Controller Trainee (DPIIT Pilot Cohort)',
   onClose,
 }) => {
-  // I12 fix: Date.now in render is impure — move to lazy initializer + memoize formatted date
-  const [certNumber] = useState(() => `OD-CERT-${Date.now().toString().slice(-6)}-TN26`);
+  // I12 fix: Date.now in render is impure — move to lazy initializer + memoize formatted date.
+  // Prefer the number minted at completion (record.certNumber), so the PDF, the stored
+  // record and the signed export all hash the SAME bytes; only a legacy record without
+  // one mints a display number here, exactly as before.
+  const [certNumber] = useState(() => record.certNumber ?? `OD-CERT-${Date.now().toString().slice(-6)}-TN26`);
   // FEAT-4: verification hash is a real SHA-256 over the canonical record JSON. Starts as
   // null (rendered "unavailable") until the async digest resolves — never a fabricated value.
   const [verificationHash, setVerificationHash] = useState<string | null>(null);

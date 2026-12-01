@@ -83,18 +83,36 @@ describe('toPersistedAarBody', () => {
   });
 
   it('omits a field the record does not carry, rather than sending null', () => {
-    // `successAssessment` is not copied at all; a record missing an optional
-    // field must produce a body with that key ABSENT, matching the
-    // canonicalization rule that an absent key is not a null key.
+    // HISTORICAL-SAFETY CONTRACT (unchanged): a record missing an optional field
+    // must produce a body with that key ABSENT, matching the canonicalization rule
+    // that an absent key is not a null key. This is what keeps a record stored
+    // before successAssessment/certNumber existed byte-identical — every already-
+    // issued certificate hash stays verifiable.
     const body = toPersistedAarBody(record(), 'rec-2');
     expect('successAssessment' in body).toBe(false);
+    expect('certNumber' in body).toBe(false);
     expect(Object.values(body)).not.toContain(null);
   });
 
-  it('never invents a certNumber — the certificate modal mints the display number', () => {
+  // DELIBERATE CONTRACT CHANGE (audited; see tests/unit/certificateHashAgreement.test.ts).
+  // `successAssessment` and `certNumber` are BOTH inside the canonical certificate
+  // hash. Dropping them here was the defect: the server recomputed a digest over a
+  // stored record missing these fields, so the PDF's hash could never match. A
+  // record that CARRIES them must now project them.
+  it('carries successAssessment and certNumber when the record does', () => {
+    const body = toPersistedAarBody(
+      record({ certNumber: 'OD-CERT-123456-TN26', successAssessment: '{"outcome":"verified"}' }),
+      'rec-2b',
+    );
+    expect(body.certNumber).toBe('OD-CERT-123456-TN26');
+    expect(body.successAssessment).toBe('{"outcome":"verified"}');
+  });
+
+  it('never invents a certNumber — one is carried when the record has it, otherwise absent', () => {
+    // The record now mints its certNumber at completion (twinStore), so the
+    // projection carries it; but a record WITHOUT one must not have a value
+    // fabricated here — the key is simply absent.
     const body = toPersistedAarBody(record(), 'rec-3');
-    // `certNumber` is not part of the input record and must not appear as a
-    // fabricated value; the key is simply absent.
     expect((body as unknown as Record<string, unknown>).certNumber).toBeUndefined();
   });
 });

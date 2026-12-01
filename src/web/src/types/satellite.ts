@@ -372,6 +372,24 @@ export interface AARRecord {
     thermal: number;
     comms: number;
   };
+  /**
+   * The certificate number, minted ONCE at scenario completion by
+   * `twinStore.handleScenarioComplete` (`OD-CERT-<6 digits>-TN26`, the same format
+   * the certificate modal renders). It is part of the canonical certificate hash,
+   * so carrying it on the record — rather than minting a second number in the modal
+   * — is what lets the stored record, the signed export and the printed PDF hash the
+   * same bytes. Optional: a record built by an older client, or before completion,
+   * carries none, and the canonicalization omits the key (historical bytes intact).
+   */
+  certNumber?: string;
+  /**
+   * S1 (W56): the canonical mission-success assessment string produced by
+   * `canonicalAssessment()`, and one of the fields the certificate hash covers.
+   * OPTIONAL and absent when a pack stated no evaluable criteria; the canonical
+   * form omits it then, so a criteria-free record hashes exactly as it did before
+   * this field existed.
+   */
+  successAssessment?: string;
   /** ARCH-03: True when the AAR was synthesized without live operator checklist interactions. */
   isSynthetic?: boolean;
 }
