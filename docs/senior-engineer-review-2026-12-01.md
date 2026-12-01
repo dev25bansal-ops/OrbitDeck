@@ -26,8 +26,8 @@ number in the area's own catalog.
 |---|---|---|---|---|
 | F1 | `aarIndex.ts:64-65`, `Dockerfile:36-70`, `ci.yml:33` | **C** | **P0** | **FIXED** `75ae7823` |
 | F2 | `deploy/nginx.conf:75,105,123,250` vs `server.ts:239-256` | **H** | P1 | OPEN — two CSPs; the enforced nginx policy lacks `media-src` for the landing video and blocks inline `style=`. `cspMediaSrc.test.ts` only pins the server constant. |
-| F3 | `server.ts:2864-2889`; `persistence.ts:291-313` | **H** | P1 | OPEN — `GET /api/aar` has no limiter and `JSON.parse`s the whole ≤32 MB `aar.jsonl` per call; `pageIndexedAars` exists but has zero call sites. CVSS 6.5. |
-| F4 | `ci.yml` server job vs `vitest.config.ts` coverage floors | **M** | P2 | OPEN — server coverage gate exists but CI never runs `--coverage` for it. |
+| F3 | `server.ts:2864-2889`; `persistence.ts:291-313` | **H** | P1 | **FIXED** `4928c0a7` — index-served reads under a conservative proof (withdrawn on append), `stored_at DESC, rowid DESC` tie order, per-op `aarReadRateLimiter` 120/min. Red: file-deleted perf test passed no records. |
+| F4 | `ci.yml` server job vs `vitest.config.ts` coverage floors | **M** | P2 | **FIXED** `4928c0a7` — CI server job runs the suite under `--coverage`. |
 | F5 | `server.ts:2349` vs `auth.ts:258-261` | **L** | P3 | OPEN — token mint re-derives the signing key inline instead of `signMissionToken()`; sign/verify drift risk. |
 | F6 | `docs/continuous-build/health.json` | **M** | P2 | OPEN — stale: `serverTsLines 3970` vs 4116, `testFilesCollected 80` vs 87, generated at `1ba6032f`. |
 | F7 | `auth.ts:263-285` | **L** | P2 | OPEN by design — JWT revocation is in-memory; a revoked jti is valid after restart for ≤90 min. |
@@ -54,15 +54,15 @@ number in the area's own catalog.
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
 | F1 | `WorkspaceGrid.tsx:116`, `App.tsx:98`, `TelemetryDashboard.tsx:301` | **H** | P1 | **FIXED** `af4f9fd1` — dashboard uplinks route through `decideUplinkRoute` with the console's ACK/reject contract; red: follower seat `true:ACK` with 0 gateway sends. |
-| F2 | `TelemetryReplayBar.tsx:120-152` | **H** | P1 | OPEN — global Space/arrow handler swallows button activation app-wide; Space on a focused ACK toggles replay instead of firing the ACK. |
+| F2 | `TelemetryReplayBar.tsx:120-152` | **H** | P1 | **FIXED** `b4259e93` — shared isEditableOrActivatable() guards the window handler; red: Space over a focused button had defaultPrevented=true. |
 | F3 | `MasterAlarmPanel.tsx:153-154,415,496-504` | **M** | P2 | OPEN — "NO DOWNLINK" is keyed to countdown state while the twin (and boot fault) run independently; pre-countdown crit alarm rings while the panel says the feed is unavailable. |
 | F4 | `ConsoleLayout.tsx:96-118` vs `panelSampling.ts:98-127` | **M** | P2 | OPEN — two byte-equivalent sampling folds; `recordingExtractor`/`sampleAt`/`setRecordingClock` have no production caller. |
 | F5 | `trendRecorder.ts:36` | **M** | P2 | OPEN — loaded recordings render on strips but trend windows show simulator data. |
-| F6 | `WindowManagerShell.tsx:471-478` vs `windowUiMath.ts:255-262` | **L** | P3 | OPEN — hotkey guard omits SELECT; Ctrl+Alt+W/M/G fires inside a focused `<select>`. |
-| F7 | `TelemetryReplayBar.tsx:218-331`; `TelemetryDashboard.tsx:376-576`; `FDIRChecklistPanel.tsx:391-444`; `AlarmHistoryModal.tsx:135` | **L** | P2 | OPEN — residual raw palette classes alongside `mcc-*` tokens. |
-| F8 | `MasterAlarmPanel.tsx:80,87,433`; `GoNoGoPoll.tsx:254,282`; `LaunchSequencer.tsx:83-84,357` | **L** | P3 | OPEN — `animate-pulse` annunciators lack `motion-reduce:animate-none`. |
+| F6 | `WindowManagerShell.tsx:471-478` vs `windowUiMath.ts:255-262` | **L** | P3 | **FIXED** `b4259e93` — same predicate guards WM hotkeys; red: Ctrl+Alt+W closed the window under a focused select. |
+| F7 | `TelemetryReplayBar.tsx:218-331`; `TelemetryDashboard.tsx:376-576`; `FDIRChecklistPanel.tsx:391-444`; `AlarmHistoryModal.tsx:135` | **L** | P2 | **FIXED** `b4259e93` — raw palette classes replaced by the mcc token ladder; fenced by mccPaletteContract.test.ts. |
+| F8 | `MasterAlarmPanel.tsx:80,87,433`; `GoNoGoPoll.tsx:254,282`; `LaunchSequencer.tsx:83-84,357` | **L** | P3 | **FIXED** `b4259e93` — motion-reduce:animate-none on all 16 animate-pulse sites; enforced by mccReactHygiene scan. |
 | F9 | `CommandConsole.tsx:330-339`; `commandConsoleLogic.ts:628-639` | **L** | P3 | SUSPECTED — any room error settles the in-flight uplink as GATEWAY REJ; needs server nonce correlation. |
-| F10 | `FDIRChecklistPanel.tsx:159 vs 163` | **L** | P3 | OPEN — completion timestamps mix render state and a ref that can differ by one commit. |
+| F10 | `FDIRChecklistPanel.tsx:159 vs 163` | **L** | P3 | **FIXED** `b4259e93` — completedAt reads elapsedRef.current, the same clock the AAR receives; red: expected +0 to be 4. |
 
 Documented debt (not new): alarms never clear after recovery (`alarmLogic.ts:282-296`).
 
@@ -70,17 +70,17 @@ Documented debt (not new): alarms never clear after recovery (`alarmLogic.ts:282
 
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
-| I1 | `viewRouting.ts:55-57`; `ColdEntryBanner.tsx:38-47` | **H** | P1 | OPEN — any non-`view`/`perf` query (e.g. `?utm_source=`) resolves to `'3d'`; marketing traffic lands in the cockpit and never sees the landing page. |
-| I2 | `App.tsx:294-321`; `ColdEntryBanner.tsx:92` | **H** | P1 | OPEN — banner renders only for `3d`/`groundtrack`, but bare `/` resolves to `landing`, where the banner never renders; true cold entry gets no onboarding. |
-| I3 | `ColdEntryBanner.tsx:104-111`; `ModalLayer.tsx:61-72` | **H** | P1 | OPEN — banner's Escape listener dismisses permanently even when Escape was closing an open dialog. |
-| I4 | `App.tsx:319`; `modalRegistry.tsx:467-474`; `AdoptionWorkspace.tsx:162-168` | **H** | P1 | OPEN — PilotReportModal's only door is the banner; with I2 it is unreachable. |
-| I5 | `LandingView.tsx:264-277`; `landingMedia.ts:28-32` | **H** | P1 | IN FLIGHT `w-frontend-entry` (same-file merge with I6) — IntersectionObserver latch implemented by the uplink wave; red: `expected 1 to be +0` src before intersection. Commits with the frontend wave. |
-| I6 | `LandingView.tsx:82-96,248-261` | **M** | P2 | OPEN — under reduced motion the button says "Pause" but calls `play()`. |
-| I7 | `MissionHeader.tsx:143-152` vs `212-213` | **M** | P2 | OPEN — 1 Hz clock interval runs regardless of the `hidden 2xl:flex` cluster. |
+| I1 | `viewRouting.ts:55-57`; `ColdEntryBanner.tsx:38-47` | **H** | P1 | **FIXED** `7359819f` — unknown queries land on landing; documented contract change in viewRouting.test.ts. |
+| I2 | `App.tsx:294-321`; `ColdEntryBanner.tsx:92` | **H** | P1 | **FIXED** `7359819f` — shouldShowColdEntryBanner(): first console entry from the front door; deep links never. |
+| I3 | `ColdEntryBanner.tsx:104-111`; `ModalLayer.tsx:61-72` | **H** | P1 | **FIXED** `7359819f` — banner Escape ignores overlays (isAnyModalOpen); red: localStorage written with pricing open. |
+| I4 | `App.tsx:319`; `modalRegistry.tsx:467-474`; `AdoptionWorkspace.tsx:162-168` | **H** | P1 | **FIXED** `7359819f` — 'pilot' carries nav metadata; PilotReportModal now has a durable Tools-menu door. |
+| I5 | `LandingView.tsx:264-277`; `landingMedia.ts:28-32` | **H** | P1 | **FIXED** `7359819f` — IntersectionObserver latch gates the act-2 source; red: `expected 1 to be +0` before intersection. |
+| I6 | `LandingView.tsx:82-96,248-261` | **M** | P2 | **FIXED** `7359819f` — reduced-motion act-2 label/action follow actual playing state. |
+| I7 | `MissionHeader.tsx:143-152` vs `212-213` | **M** | P2 | **FIXED** `7359819f` — 1 Hz clock interval gated on matchMedia(>=1536px) with a listener. |
 | I8 | `AfterActionReviewModal.tsx:155-160,269` | **M** | P2 | OPEN — AAR modal still slate/emerald + rounded, contradicting the cockpit-palette commit (DOC-01 class). |
 | I9 | `FaultRehearsalPreview.tsx:157-177` | **M** | P3 | OPEN — `role="tablist"` without arrow-key nav or `tabpanel`. |
 | I10 | `App.tsx:197-207` | **L** | P3 | OPEN — 5 s telemetry poll never pauses on `document.hidden`. |
-| I11 | `modalStore.ts:78-79` | **L** | P3 | OPEN — `isModalOpen` exported, zero consumers. |
+| I11 | `modalStore.ts:78-79` | **L** | P3 | **FIXED** `7359819f` — used, not deleted: isAnyModalOpen() is the banner I3 gate. |
 | I12 | `ModalChrome.tsx:48-53`; `ModalLayer.tsx:61-72` | **L** | P3 | OPEN — Escape with Tools open closes both the menu and the top modal. |
 | I13 | `MissionHeader.tsx:280` vs `281-294` | **L** | P3 | OPEN — landing renders the full flight Tools menu with no `aria-pressed` nav state. |
 
