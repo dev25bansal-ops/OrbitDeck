@@ -26,6 +26,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { closeAarIndex as __closeAarIndex } from '../src/aarIndex.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitdeck-durability-'));
 process.env.ORBITDECK_DATA_DIR = dataDir;
@@ -87,6 +88,19 @@ beforeEach(() => {
   fs.rmSync(path.join(dataDir, 'credentials.json.tmp'), { force: true });
   fs.rmSync(path.join(dataDir, 'aar.jsonl'), { force: true });
   fs.rmSync(path.join(dataDir, 'aar.jsonl.tmp'), { force: true });
+  // F3: the SQLite accelerator must reset with the file. These tests delete
+  // aar.jsonl directly, so an index left over from the previous test would
+  // (once the read path serves it) describe records the file no longer has.
+  // Closing also clears the module's verification proof (process-lifetime by
+  // design). closeAarIndex is idempotent and sync; the afterAll's dynamic
+  // import is unnecessary here.
+  __closeAarIndex();
+  // ...and the index FILE goes with it: closing a handle does not delete the
+  // rows, so a later read would rebuild its proof over stale rows the deleted
+  // JSONL never had.
+  for (const f of ['aar-index.db', 'aar-index.db-journal', 'aar-index.db-wal']) {
+    fs.rmSync(path.join(dataDir, f), { force: true });
+  }
 });
 
 describe('K6R-07 saveFederatedStore durability', () => {

@@ -160,6 +160,13 @@ export const saraswatiRateLimiter = new RateLimiter({ cap: 6, windowMs: 60_000, 
  * K6R-09: per-operator budget for POST /api/aar. Sizing rationale at the route.
  */
 export const aarPostRateLimiter = new RateLimiter({ cap: 30, windowMs: 60_000, maxKeys: 5000 });
+/**
+ * F3: per-operator budget for GET /api/aar. Reads are cheaper than writes but
+ * still hit the store; without a limiter a free anonymous trainee token at the
+ * global IP budget could saturate the event loop. Sized 4x the POST budget
+ * because listing is a normal, frequent operation (dashboard + review boards).
+ */
+export const aarReadRateLimiter = new RateLimiter({ cap: 120, windowMs: 60_000, maxKeys: 5000 });
 // D-19: the prune sweep derives its limiter list from this array, and the
 // sec08 test iterates the SAME exported list — adding a limiter and forgetting
 // to prune it is now impossible (the old hand-written sweep covered 6 of 9).
@@ -176,6 +183,7 @@ export const PRUNED_RATE_LIMITERS = [
   tokenMintRateLimiter,
   saraswatiRateLimiter,
   aarPostRateLimiter,
+  aarReadRateLimiter,
   telemetryRateLimiter,
 ] as const;
 // Periodic prune — 60s cadence, unref so it doesn't block shutdown.

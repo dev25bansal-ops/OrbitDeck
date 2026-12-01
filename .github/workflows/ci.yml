@@ -54,6 +54,13 @@ jobs:
       - name: Unit tests (vitest run --no-file-parallelism, + JSON reporter)
         run: npm run test:json
 
+      # F4: the server vitest config carries coverage floors but CI never
+      # evaluated them — the gate failed open by omission. Run the same suite
+      # under --coverage AFTER the reporting pass so the artifact above is
+      # untouched; a floor breach reds the job here.
+      - name: Coverage (floors enforced)
+        run: npx vitest run --no-file-parallelism --coverage
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

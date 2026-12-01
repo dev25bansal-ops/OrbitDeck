@@ -99,7 +99,7 @@ import {
   PRUNED_RATE_LIMITERS,
   joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter,
   hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter,
-  tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter,
+  tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter,
   telemetryRateLimiter, tleRateLimiter, federatedUpdateRateLimiter, TOKEN_MINT_WINDOW_MS,
 } from './rateLimiting.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
@@ -2864,6 +2864,12 @@ app.post('/api/aar', (req, res) => {
 app.get('/api/aar', (req, res) => {
   const claims = verifyAuthHeader(qStr(req.headers.authorization));
   if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
+  // F3: per-operator read budget, charged AFTER auth so the key is a verified
+  // operatorId. The store page is index-backed (persistence.listAars), so this
+  // bounds a client that would otherwise re-read the whole log repeatedly.
+  if (!aarReadRateLimiter.hit(claims.operatorId)) {
+    return res.status(429).json({ error: 'Too many AAR reads; retry shortly' });
+  }
   // W47: newest first, hard cap limit ≤ 100 so one caller can't drain the file.
   const limit = Math.min(100, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 50));
   const offset = Math.max(0, parseInt(qStr(req.query.offset) ?? '') || 0);
@@ -3953,7 +3959,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 /**
  * W59/ISS-04: restore sessions from the last-good checkpoint at boot.

@@ -148,12 +148,14 @@ describe('SEC-08 limiter prune coverage', () => {
     // Pin the measured value so a later ADD that forgets the sweep is red.
     //
     // W59/ISS-07 bumped this 12 → 13 when `telemetryRateLimiter` was added for
-    // the anonymous dataset routes. The pin is doing its job: the sweep and the
-    // declaration list already agreed (lines 117-119 passed), and this line is
-    // what forces a human to acknowledge the new limiter rather than letting it
-    // appear silently. Keep it in step with `declaredRateLimiters()` above.
-    expect(declared).toHaveLength(13);
+    // the anonymous dataset routes. F3 bumped 13 → 14 when
+    // `aarReadRateLimiter` was added for GET /api/aar (per-operator read
+    // budget; the sweep and declaration list agreed at lines 117-119 and this
+    // pin is the human acknowledgment). Keep in step with
+    // `declaredRateLimiters()` above.
+    expect(declared).toHaveLength(14);
     expect(swept).toContain('telemetryRateLimiter');
+    expect(swept).toContain('aarReadRateLimiter');
     expect(swept).toContain('hostReleaseRateLimiter');
 
     // And the exported runtime array matches the source list.

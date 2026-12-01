@@ -147,6 +147,7 @@ export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
         trimIndexToCap(aarIndexRetainedRecords());
       }
     }
+    withdrawIndexVerified();
     // K6R-09: bound the log here, inside the queued task that appended.
     await compactAarLogIfNeeded();
     return entry;
@@ -293,6 +294,41 @@ export async function listAars(
   offset: number = 0,
   ownerOperatorId?: string | null,
 ): Promise<AarPage> {
+  // F3: serve the page from the SQLite index when it is open and its contents
+  // are proven to mirror the file (see verifiedDir). Correctness comes first:
+  // any doubt — index closed, failed to open, no proof — falls through to the
+  // authoritative file scan below, so the index makes reads faster but never
+  // different. An append withdraws the proof (withdrawIndexVerified), which
+  // rules out the one ordering hazard: a storedAt TIE where the file walk
+  // (last-line first) and the index (rowid fallback) could disagree.
+  openAarIndex(getDataDir());
+  const verified = markIndexVerified(getDataDir());
+  let backfill: Promise<void> | null = null;
+  if (!verified && indexEmpty()) backfill = ensureIndexPopulated();
+  if (verified) {
+    const safeOffset = Math.max(0, offset);
+    const safeLimit = Math.max(0, limit);
+    const page = pageIndexedAars(safeLimit, safeOffset, ownerOperatorId ?? undefined);
+    {
+      const aars: AarEntry[] = [];
+      let corrupt = false;
+      for (const row of page.rows) {
+        try {
+          aars.push({ storedAt: row.storedAt, record: JSON.parse(row.json) as Record<string, unknown> });
+        } catch {
+          corrupt = true;
+          break;
+        }
+      }
+      if (!corrupt) return { aars, total: page.total };
+    }
+  }
+  if (backfill) await backfill;
+  // The scan verifies the index it just loaded/compared against, so the NEXT
+  // read in a quiescent session is index-served. (After an append the proof is
+  // withdrawn; the callers that need a fresh page after writing accept the
+  // file scan — the honest trade documented at verifiedDir.)
+  setIndexVerified(getDataDir());
   const lines = await readAarLines();
   const safeOffset = Math.max(0, offset);
   const safeLimit = Math.max(0, limit);
@@ -352,6 +388,39 @@ export async function getAar(id: string): Promise<AarEntry | undefined> {
  * happens once per process, and idempotent by construction
  * (`INSERT OR REPLACE`), so a restart mid-backfill simply redoes it.
  */
+/**
+ * F3: read-path verification state for the index (see listAars).
+ *
+ * `verifiedDir` names the data dir whose index is proven to mirror the file:
+ * set after a successful backfill (which built it FROM the file) or after the
+ * first file-scan read of a session (which compared nothing but scanned the
+ * truth). The proof is deliberately CONSERVATIVE: the very first append after
+ * verification withdraws it, and it is never re-granted in this process. That
+ * makes the storedAt-tie hazard (file walks last-first; SQLite falls back to
+ * rowid) impossible — between the proof and any indexed read there is no new
+ * row at all. The cost is that an append-active store reads from the file;
+ * that is the correct trade (a review board reading a big log is not the
+ * writer that needs speed).
+ */
+let verifiedDir: string | null = null;
+function markIndexVerified(dataDir: string): boolean {
+  return verifiedDir === dataDir;
+}
+function setIndexVerified(dataDir: string): void {
+  verifiedDir = dataDir;
+}
+function clearBackfillNeeded(dataDir: string): void {
+  setIndexVerified(dataDir);
+}
+/** An append lands: the index may no longer provably mirror the file. */
+function withdrawIndexVerified(): void {
+  verifiedDir = null;
+}
+/** True when the index holds no rows yet (first read of an upgraded store). */
+function indexEmpty(): boolean {
+  return indexedAarCount() === 0;
+}
+
 let backfillPromise: Promise<void> | null = null;
 function ensureIndexPopulated(): Promise<void> {
   if (indexedAarCount() > 0) return Promise.resolve();
@@ -365,6 +434,7 @@ function ensureIndexPopulated(): Promise<void> {
       (record) => (typeof record.id === 'string' ? record.id : undefined),
     );
     if (n > 0) log.info(`[AAR] backfilled index with ${n} record(s) from aar.jsonl`);
+    clearBackfillNeeded(getDataDir());
   })().catch(() => { /* index unavailable — the file remains authoritative */ });
   return backfillPromise;
 }

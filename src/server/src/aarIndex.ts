@@ -218,8 +218,14 @@ export function pageIndexedAars(
     const where = ownerOperatorId ? 'WHERE owner = ?' : '';
     const args: (string | number)[] = ownerOperatorId ? [ownerOperatorId] : [];
     const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM aar ${where}`).get(...args) as { n: number };
+    // ROWID IS LOAD-BEARING FOR EQUIVALENCE. The file scan walks lines
+    // newest-first, so two records sharing a stored_at (same millisecond)
+    // come out in REVERSE INSERTION order; an unordered SQL tie falls back to
+    // ascending rowid, i.e. insertion order, which would disagree. DESC rowid
+    // reproduces the file scan exactly; it is also the natural order for
+    // equal timestamps in a monotonically-appended log.
     const rows = db
-      .prepare(`SELECT id, stored_at, owner, json FROM aar ${where} ORDER BY stored_at DESC LIMIT ? OFFSET ?`)
+      .prepare(`SELECT id, stored_at, owner, json FROM aar ${where} ORDER BY stored_at DESC, rowid DESC LIMIT ? OFFSET ?`)
       .all(...args, Math.max(0, limit), Math.max(0, offset)) as Array<{
         id: string; stored_at: string; owner: string | null; json: string;
       }>;
