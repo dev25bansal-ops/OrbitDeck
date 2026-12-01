@@ -4,7 +4,9 @@ OrbitDeck is a browser-based satellite operations rehearsal platform for FDIR
 (Fault Detection, Isolation and Recovery) training. Trainees work at a mission-control
 console in front of an interactive 3D satellite twin; an instructor injects faults from
 a second seat, the trainee must detect, isolate and recover against a scenario
-checklist, and an after-action review scores the run against the scenario rubric.
+checklist, and an after-action review scores the run against the scenario rubric —
+written to a durable store and exportable as an RS256-signed certificate a reviewer
+can verify without an account (`GET /api/aar/verify-signed`).
 It is built by OrbitDeck Aerospace Technologies Pvt. Ltd. (pre-incorporation,
 DPIIT registration in process), Tamil Nadu, India.
 
@@ -15,9 +17,55 @@ no cheap, safe way to rehearse failure response: flying hardware cannot be fault
 demand, and classical flight-controller training is a long classroom process. Human
 error accounted for 38% of the 1,580 Incident Surprise Anomaly (ISA) reports
 across JPL's Voyager and Magellan missions, 1977–1991 (Bruno et al. 1993,
-NTRS 19940007062). OrbitDeck addresses the
-rehearsal gap: scenario drills run in a browser, faults are injected safely in
-software, and every run is measured and reviewed.
+NTRS 19940007062).
+
+The failures are quantifiable and they are integration failures. In the first 100
+CubeSats (1999–2012), **two-thirds of mission failures were failures in functional
+integration** — a configuration or interface failure between communications hardware
+(27%), the power subsystem (14%) and the flight processor (6%); a third of failed
+missions were never contacted after launch (Swartwout 2013, *Journal of Small
+Satellites* 2(2), [PDF](https://jossonline.com/storage/2021/08/0202-Swartwout-The-First-One-Hundred-Cubesats.pdf)).
+Those are the exact faults OrbitDeck ships packs for — comms dropout, power-rail
+brownout, sensor-rail loss — and university-led missions are where the gap is widest
+(40% mission-failure rate vs under 20% industry-led, Swartwout & Jayne 2016).
+
+The *practice* of rehearsing fault response before launch is institutional for large
+missions: NASA's Fault Management Handbook (NASA-HDBK-1002) mandates exercising fault
+management through "realistic scenarios performed at the highest level of
+integration," and the NASA State-of-the-Art report describes pre-launch rehearsals
+"with all personnel at their stations" using "simulated telemetry with inserted
+anomalies." What the public record does not show is a *product*: NASA's CubeSat 101
+contains no FDIR rehearsal content at all, and peer review records CubeSats with "poor
+or no FDIR functions" (Stesina & Corpino 2020). OrbitDeck is that product: scenario
+drills run in a browser, faults are injected safely in software, and every run is
+measured, reviewed, and accountably recorded.
+
+## Where OrbitDeck sits
+
+OrbitDeck is **not** a flight-software simulator and does not claim to out-simulate
+one. NASA's [NOS3](https://nos3.readthedocs.io/en/latest/) runs real cFS/F´ flight
+software against hardware-bus simulators and ships COSMOS/YAMCS ground software out
+of the box — it simulates more of the vehicle. But NOS3's docs contain no instructor
+role, no gated procedure execution for a trainee, and no scored after-action record
+(its operator SOP section is "TBD"). The category difference is the product: NOS3 is a
+developer/V&V tool; OrbitDeck is the training-and-accountability layer on top of the
+same class of rehearsal.
+
+Honest limits, stated up front (the full register is in-app at `?view=adopt`):
+
+- **Seven modelled faults, not your FMECA.** Coverage is real but partial, and the
+  first pilot deliverable is the honest list of which of *your* lines are unmapped.
+- **No telemetry ingest yet.** CCSDS support is a synthetic frame generator and
+  inspector, not a parser of your downlink.
+- **The AAR store is durable but evictable** (10,000 records / 32 MiB, oldest first) —
+  export what a review board must keep. Journals are in-memory: a gateway restart
+  clears them.
+- **The certificate proves integrity and issuance, not that the underlying claims are
+  true.** The senior baseline is a self-reported planning estimate, not a measured
+  standard.
+- **The physics model is self-consistent, not flight-validated.** No gate compares it
+  against measured flight telemetry.
+
 
 ## What is in the box (verified)
 
