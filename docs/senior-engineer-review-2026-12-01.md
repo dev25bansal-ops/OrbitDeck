@@ -38,22 +38,22 @@ number in the area's own catalog.
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
 | GT-01 | `passLut.ts:167-190`, `mccTrack.ts:132-133` | **M** | P1 | OPEN — pass times quantized to the 2-min sample; LOS biases late ≤120 s. |
-| GT-02 | `groundTrackPolyline.ts:148-156,106-113` | **M** | P1 | OPEN — `projectLongitudeX(NaN)` returns 50 (prime meridian), so NaN longitude draws a fabricated vertical track while the badge says NO DATA. |
-| GT-03 | `GroundTrackWall.tsx:196-201` + callers | **M** | P1 | OPEN — terminator anchored to `Date.now()`; replay of another date draws sun line at today. |
-| GT-04 | `PassLutTable.tsx:100-102,178-180` | **L** | P2 | OPEN — Dur column fixed at `5ch` clips `HH:MM:SS` for passes ≥1 h (high-altitude/DSN configs). |
-| GT-05 | `mccTrack.ts:104` | **M** | P2 | OPEN — `orbitalPeriodMin || 95.2` re-introduces the invented-measurement fallback the console path removed. |
-| GT-06 | `OrbitGroundTrackMap.tsx:250,359`; `groundStations.ts:54-199` | **L** | P2 | OPEN — four station names begin "ISTRAC"; all four render the same label. |
-| GT-07 | `PassLutTable.tsx:195-200` | **L** | P2 | OPEN — "NO PASSES COMPUTED" conflates empty sky with no track data. |
+| GT-02 | `groundTrackPolyline.ts:148-156,106-113` | **M** | P1 | **FIXED** `b9aae3b5` — red: fabricated `50.0,39.5 …` polyline rendered onto `''; NaN longitude now draws nothing. |
+| GT-03 | `GroundTrackWall.tsx:196-201` + callers | **M** | P1 | **FIXED** `b9aae3b5` — both callers pass `nowMs={state.timestamp}`; terminator phase-consistent in replay. |
+| GT-04 | `PassLutTable.tsx:100-102,178-180` | **L** | P2 | **FIXED** `b9aae3b5` — 8ch track; 3720 s pass renders `01:02:00`. |
+| GT-05 | `mccTrack.ts:104` | **M** | P2 | **FIXED** `b9aae3b5` — 0/NaN/Infinity/−95.2 period → no track; 95.2 control unchanged. |
+| GT-06 | `OrbitGroundTrackMap.tsx:250,359`; `groundStations.ts:54-199` | **L** | P2 | **FIXED** `b9aae3b5` — optional `shortCode` on the runtime type; BLR1/PBL/HQBL/BIAK with name-split fallback. |
+| GT-07 | `PassLutTable.tsx:195-200` | **L** | P2 | **FIXED** `b9aae3b5` — `trackAvailable` prop: NO PASSES IN WINDOW vs NO TRACK DATA vs neutral omitted. |
 | GT-08 | `mccTrack.ts:161-168` | **L** | P3 | OPEN — `getTrackSource` has no non-test consumer; dead public API. |
 | GT-09 | `PassLutTable.tsx:60,73` | **L** | P3 | OPEN — `onRowActivate` accepted, never invoked; inert seam. |
 | GT-10 | `OrbitGroundTrackMap.tsx:220-227,264-272` | **L** | P3 | SUSPECTED — footprint rings are fixed radii, not altitude/min-elevation derived. |
-| GT-11 | `PassLutTable.tsx:52-60` + callers | **L** | P2 | OPEN — no caller passes `nowMs`; NOW marker lags AOS ≤10 s. |
+| GT-11 | `PassLutTable.tsx:52-60` + callers | **L** | P2 | **FIXED** `b9aae3b5` — both callers pass `nowMs={state.timestamp}`; instant re-status. |
 
 ### MCC console ergonomics (`components/mcc`, `components/console`, `replay`, `fdir`, `state`)
 
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
-| F1 | `WorkspaceGrid.tsx:116`, `App.tsx:98`, `TelemetryDashboard.tsx:301` | **H** | P1 | IN FLIGHT `w-mcc-uplink` — dashboard quick-uplinks bypass `decideUplinkRoute`; a follower seat prints ACK while the host twin is unchanged (A07 BLOCKER-1 re-opened on the dashboard surface). |
+| F1 | `WorkspaceGrid.tsx:116`, `App.tsx:98`, `TelemetryDashboard.tsx:301` | **H** | P1 | **FIXED** `af4f9fd1` — dashboard uplinks route through `decideUplinkRoute` with the console's ACK/reject contract; red: follower seat `true:ACK` with 0 gateway sends. |
 | F2 | `TelemetryReplayBar.tsx:120-152` | **H** | P1 | OPEN — global Space/arrow handler swallows button activation app-wide; Space on a focused ACK toggles replay instead of firing the ACK. |
 | F3 | `MasterAlarmPanel.tsx:153-154,415,496-504` | **M** | P2 | OPEN — "NO DOWNLINK" is keyed to countdown state while the twin (and boot fault) run independently; pre-countdown crit alarm rings while the panel says the feed is unavailable. |
 | F4 | `ConsoleLayout.tsx:96-118` vs `panelSampling.ts:98-127` | **M** | P2 | OPEN — two byte-equivalent sampling folds; `recordingExtractor`/`sampleAt`/`setRecordingClock` have no production caller. |
@@ -74,7 +74,7 @@ Documented debt (not new): alarms never clear after recovery (`alarmLogic.ts:282
 | I2 | `App.tsx:294-321`; `ColdEntryBanner.tsx:92` | **H** | P1 | OPEN — banner renders only for `3d`/`groundtrack`, but bare `/` resolves to `landing`, where the banner never renders; true cold entry gets no onboarding. |
 | I3 | `ColdEntryBanner.tsx:104-111`; `ModalLayer.tsx:61-72` | **H** | P1 | OPEN — banner's Escape listener dismisses permanently even when Escape was closing an open dialog. |
 | I4 | `App.tsx:319`; `modalRegistry.tsx:467-474`; `AdoptionWorkspace.tsx:162-168` | **H** | P1 | OPEN — PilotReportModal's only door is the banner; with I2 it is unreachable. |
-| I5 | `LandingView.tsx:264-277`; `landingMedia.ts:28-32` | **H** | P1 | IN FLIGHT `w-mcc-uplink` — act-2 autoplay defeats `preload="none"`; ~17.8 MB fetches on first paint (impact SUSPECTED until measured). |
+| I5 | `LandingView.tsx:264-277`; `landingMedia.ts:28-32` | **H** | P1 | IN FLIGHT `w-frontend-entry` (same-file merge with I6) — IntersectionObserver latch implemented by the uplink wave; red: `expected 1 to be +0` src before intersection. Commits with the frontend wave. |
 | I6 | `LandingView.tsx:82-96,248-261` | **M** | P2 | OPEN — under reduced motion the button says "Pause" but calls `play()`. |
 | I7 | `MissionHeader.tsx:143-152` vs `212-213` | **M** | P2 | OPEN — 1 Hz clock interval runs regardless of the `hidden 2xl:flex` cluster. |
 | I8 | `AfterActionReviewModal.tsx:155-160,269` | **M** | P2 | OPEN — AAR modal still slate/emerald + rounded, contradicting the cockpit-palette commit (DOC-01 class). |
