@@ -128,7 +128,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   return (
     <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden font-mono text-xs shadow-lg">
       {/* Header */}
-      <div className="bg-mcc-panel2 p-3 border-b border-mcc-line flex items-center justify-between">
+      <div className="bg-mcc-panel2 p-3 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center space-x-2">
           <Globe2 className="w-3.5 h-3.5 text-mcc-info" />
           <span className="font-bold text-mcc-text uppercase tracking-wider">
@@ -176,12 +176,12 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
             stroke="#3d5a85"
             strokeWidth="0.4"
           />
-          {/* India Subcontinent Focus */}
+          {/* India Subcontinent Focus (muted so the cyan ground track dominates) */}
           <path
             d="M 68 24 Q 72 26 73 32 Q 70 38 67 33 Q 66 28 68 24 Z"
-            fill="rgba(34, 211, 238, 0.12)"
-            stroke="#22d3ee"
-            strokeWidth="0.6"
+            fill="rgba(56, 189, 248, 0.08)"
+            stroke="rgba(56, 189, 248, 0.45)"
+            strokeWidth="0.45"
           />
           {/* Australia */}
           <path
@@ -285,6 +285,18 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
               />
             </g>
           )}
+          {!hasPositionFix && (
+            <text
+              x="50"
+              y="31"
+              textAnchor="middle"
+              fill="#93a5bd"
+              fontSize="2.8"
+              fontFamily="monospace"
+            >
+              NO POSITION FIX
+            </text>
+          )}
         </svg>
 
         {/* Floating Sub-Satellite Coordinates Badge */}
@@ -334,7 +346,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
           markers. Pass predictions and network status are unavailable.
         </div>
       ) : (
-        <div className="bg-mcc-panel2 p-2.5 border-t border-mcc-line grid grid-cols-5 gap-2 text-[10px]">
+        <div className="bg-mcc-panel2 p-2.5 border-t border-mcc-line grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 text-[10px]">
           {(state.groundStations ?? []).map(gs => (
             <div
               key={gs.id}

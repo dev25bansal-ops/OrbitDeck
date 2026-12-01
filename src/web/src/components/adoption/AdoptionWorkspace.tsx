@@ -179,7 +179,7 @@ export const AdoptionWorkspace: React.FC = () => {
         {/* ── left rail: the path ─────────────────────────────────────── */}
         <nav
           aria-label="Adoption guide sections"
-          className="w-full md:w-72 shrink-0 border-b md:border-b-0 md:border-r border-mcc-line bg-mcc-panel/50 overflow-y-auto p-3 space-y-4 max-h-64 md:max-h-none"
+          className="w-full md:w-72 shrink-0 border-b md:border-b-0 md:border-r border-mcc-line bg-mcc-panel/50 overflow-y-auto p-3 space-y-4 max-h-40 md:max-h-none"
         >
           {ADOPTION_GROUPS.map((group) => {
             const items = path.filter((s) => s.group === group.id);
@@ -224,8 +224,8 @@ export const AdoptionWorkspace: React.FC = () => {
                       <AudienceIcon audience={active.audience} className="w-3.5 h-3.5 text-mcc-accent" />
                       <span>{ADOPTION_GROUPS.find((g) => g.id === active.group)?.title ?? active.group}</span>
                     </div>
-                    <h1 className="text-lg font-bold text-mcc-text mt-1">{active.title}</h1>
-                    <p className="text-[11.5px] text-mcc-dim mt-1">{active.summary}</p>
+                    <h1 className="font-display text-xl font-bold text-mcc-text mt-1">{active.title}</h1>
+                    <p className="text-xs text-mcc-dim mt-1">{active.summary}</p>
                   </header>
     <footer className="sr-only">Adoption guide</footer>
                   <RouteErrorBoundary routeName={`/adopt/${active.slug}`}>
@@ -261,7 +261,7 @@ export const AdoptionWorkspace: React.FC = () => {
         {/* ── right rail: what you get, and the evidence ──────────────── */}
         <aside
           aria-label="Section evidence"
-          className="w-full md:w-64 shrink-0 border-t md:border-t-0 md:border-l border-mcc-line bg-mcc-panel/50 overflow-y-auto p-3 space-y-4 max-h-64 md:max-h-none"
+          className="w-full md:w-64 shrink-0 border-t md:border-t-0 md:border-l border-mcc-line bg-mcc-panel/50 overflow-y-auto p-3 space-y-4 max-h-40 md:max-h-none"
         >
           <div>
             <div className="text-[12px] leading-tight uppercase tracking-wider font-bold text-mcc-dim mb-1">

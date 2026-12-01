@@ -78,6 +78,14 @@ optical imagery tiles from ESA Kelvins ("The OPS-SAT case") carry an unresolved
 CC BY-NC-SA 4.0 non-commercial licence conflict and are strictly excluded from
 commercial use in this product. Only verified CC BY 4.0 telemetry is consumed.
 
+## Fonts (self-hosted in `src/web/public/fonts/`)
+
+| Typeface | Licence | Source |
+|---|---|---|
+| Space Grotesk | SIL Open Font License 1.1 | `@fontsource-variable/space-grotesk` 5.2.5 (`space-grotesk-latin-wght-normal.woff2`) |
+| Plus Jakarta Sans | SIL Open Font License 1.1 | `@fontsource-variable/plus-jakarta-sans` 5.2.5 (`plus-jakarta-sans-latin-wght-normal.woff2`) |
+| JetBrains Mono | SIL Open Font License 1.1 | `@fontsource-variable/jetbrains-mono` 5.2.5 (`jetbrains-mono-latin-wght-normal.woff2`) |
+
 ## Repository application code licence (TD-07, resolved 2026-09-09)
 
 The application code in this repository is released under the **MIT License** —

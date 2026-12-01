@@ -139,9 +139,10 @@ describe('LandingView', () => {
     renderLanding();
     const text = screen.getByTestId('landing-view').textContent ?? '';
     // Literal expected credits written out here, plus the exported constants —
-    // a swap of either source URL/credit must update both places or go red.
-    expect(text).toContain('NASA — Apollo 13 splashdown and recovery (1970)');
-    expect(text).toContain('NASA — Apollo Mission Control media B-roll (2019)');
+    // upgraded 2026-12-01 from 4:3 1970 footage (baked-in pillarbox bars) to
+    // native 16:9 NASA media; a swap of either source must update both places.
+    expect(text).toContain('NASA GSFC — Dellingr CubeSat deployment in low Earth orbit (2017)');
+    expect(text).toContain('NASA JSC — Orion Mission Evaluation Room B-roll (2025)');
     expect(text).toContain(ACT_ONE_MEDIA.credit);
     expect(text).toContain(ACT_TWO_MEDIA.credit);
     expect(text).toContain('NASA');

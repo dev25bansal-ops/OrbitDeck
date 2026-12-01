@@ -193,7 +193,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
         {/* Content Body */}
         <div className="p-5 space-y-4 overflow-y-auto max-h-[75vh]">
           {/* Top Score Banner */}
-          <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 flex items-center justify-between">
+          <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 flex flex-wrap items-center justify-between gap-4">
             <div>
               <span className="text-[10px] text-slate-400 uppercase tracking-wider">
                 Operator Readiness Score

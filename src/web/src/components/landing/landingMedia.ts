@@ -1,40 +1,34 @@
 /**
- * The two NASA media sources the landing page renders, split from
- * LandingView.tsx for `react/only-export-components` — the same reason
- * aarEvaluatorObservations.ts sits beside AfterActionReviewModal.tsx.
+ * The two NASA public-domain media sources the landing page renders, split
+ * from LandingView.tsx for `react/only-export-components`.
  *
- * Every URL below was verified to return HTTP 200 on 2026-12-01, with the
- * size measured from the response Content-Length:
- *   - Apollo 13 poster      200
- *   - B-roll poster         200
- *   - Apollo 13 `~mobile`   200 · 158,621,377 B (~159 MB)
- *   - B-roll `~mobile`      200 · 13,020,418 B (~13 MB)
+ * Upgraded 2026-12-01 from 4:3 1970 archival transfers (which carried baked-in
+ * black pillarbox bars inside 800x450 JPEGs) to native 16:9 HD/4K NASA media
+ * verified via NASA's Images & Video API (`collection.json` + `metadata.json`
+ * + `curl -sI` HTTP 200 checks):
+ *   - Act 1 (`GSFC_20170802_m12602_Dellingr_deploymentphotoseq`, 1920x1080 16:9):
+ *       poster `~large.jpg`   200 OK ·     43,512 B (800x450, zero pillarboxes)
+ *       video  `~medium.mp4`  200 OK ·  3,008,489 B (~2.9 MB)
+ *   - Act 2 (`jsc2025m000832` Orion Mission Evaluation Room, 3840x2160 16:9):
+ *       poster `~large.jpg`   200 OK ·     29,058 B (800x450, zero pillarboxes)
+ *       video  `~medium.mp4`  200 OK · 17,827,731 B (~17.0 MB)
  *
- * The Apollo 13 FILM is a 62-minute documentary. Even the smaller `~mobile`
- * rendition is ~159 MB, so the video element ships NO `src` at all until the
- * visitor presses the visible "Play NASA footage" control in LandingView —
- * `preload="none"` alone is NOT a download guard: an autoplaying (or even
- * merely `src`-bearing) element ignores it and starts buffering. Only the
- * poster is fetched on page load.
- *
- * Act 2 is short B-roll (~13 MB mobile rendition). It may autoplay when the
- * visitor has not asked for reduced motion, behind a visible pause control
- * (WCAG 2.2.2); it also carries `preload="none"` + poster.
- *
- * The `~mobile.mp4` renditions were chosen over `~preview.mp4` after measuring
- * both (2026-12-01): Apollo 13 preview 296,892,596 B vs mobile 158,621,377 B;
- * B-roll preview 24,447,315 B vs mobile 13,020,418 B. Same film, less wire.
+ * PERF-01 CONTRACT: Act 1 ships NO `src` attribute on `<video>` until the
+ * visitor clicks "Play NASA footage" (`preload="none"` alone does not stop
+ * buffering on a `src`-bearing video). Only the 43 KB poster loads on first
+ * paint. Act 2 may autoplay when `prefers-reduced-motion: reduce` is false,
+ * behind an always-reachable pause control (WCAG 2.2.2).
  */
 export const ACT_ONE_MEDIA = {
-  src: 'https://images-assets.nasa.gov/video/KSC-19700417-MH-NAS01-0001-Apollo_13_Splashdown_and_Recovery_B_1373/KSC-19700417-MH-NAS01-0001-Apollo_13_Splashdown_and_Recovery_B_1373~mobile.mp4',
-  poster: 'https://images-assets.nasa.gov/video/KSC-19700417-MH-NAS01-0001-Apollo_13_Splashdown_and_Recovery_B_1373/KSC-19700417-MH-NAS01-0001-Apollo_13_Splashdown_and_Recovery_B_1373~large.jpg',
-  credit: 'NASA — Apollo 13 splashdown and recovery (1970)',
+  src: 'https://images-assets.nasa.gov/video/GSFC_20170802_m12602_Dellingr_deploymentphotoseq/GSFC_20170802_m12602_Dellingr_deploymentphotoseq~medium.mp4',
+  poster: 'https://images-assets.nasa.gov/video/GSFC_20170802_m12602_Dellingr_deploymentphotoseq/GSFC_20170802_m12602_Dellingr_deploymentphotoseq~large.jpg',
+  credit: 'NASA GSFC — Dellingr CubeSat deployment in low Earth orbit (2017)',
 } as const;
 
 export const ACT_TWO_MEDIA = {
-  src: 'https://images-assets.nasa.gov/video/jsc2019m000563_Apollo_MissionControl_Media_B_roll/jsc2019m000563_Apollo_MissionControl_Media_B_roll~mobile.mp4',
-  poster: 'https://images-assets.nasa.gov/video/jsc2019m000563_Apollo_MissionControl_Media_B_roll/jsc2019m000563_Apollo_MissionControl_Media_B_roll~large.jpg',
-  credit: 'NASA — Apollo Mission Control media B-roll (2019)',
+  src: 'https://images-assets.nasa.gov/video/jsc2025m000832/jsc2025m000832~medium.mp4',
+  poster: 'https://images-assets.nasa.gov/video/jsc2025m000832/jsc2025m000832~large.jpg',
+  credit: 'NASA JSC — Orion Mission Evaluation Room B-roll (2025)',
 } as const;
 
 export type NasaMedia = { src: string; poster: string; credit: string };

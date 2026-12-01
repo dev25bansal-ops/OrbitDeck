@@ -485,10 +485,10 @@ export const PricingModal: React.FC<PricingModalProps> = ({ onClose }) => {
             </div>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <span className="text-sm font-bold text-mcc-text">{training.name}</span>
-              <span className={`mcc-readout text-xs ${training.available ? 'text-mcc-text' : 'text-mcc-dim opacity-60 line-through'}`}>
+              <span className={`mcc-readout text-xs ${training.available ? 'text-mcc-text' : 'text-mcc-faint line-through'}`}>
                 {inr(training.priceInr)} / {training.unit}
               </span>
-              <span className={`mcc-readout text-[10px] ${training.available ? 'text-mcc-dim' : 'text-mcc-dim opacity-60 line-through'}`}>
+              <span className={`mcc-readout text-[10px] ${training.available ? 'text-mcc-dim' : 'text-mcc-faint line-through'}`}>
                 {usd(training.priceUsd)} / {training.unit}
               </span>
               {training.available ? null : (

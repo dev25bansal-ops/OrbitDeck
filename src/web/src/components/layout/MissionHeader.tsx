@@ -150,61 +150,67 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
     }, 1000);
     return () => clearInterval(id);
   }, []);
+  const isLanding = viewMode === 'landing';
   return (
     // Below md the header takes two rows (brand+select+fleet, then the
-    // view switch and controls right-aligned). One row cannot hold this
-    // content set at 375 px — the natural widths total ~650 px against
-    // ~350 px available, and squeezing made the satellite select collapse
-    // to 34 px (two characters). From md up this is the original 48 px bar.
-    <header className="min-h-12 bg-mcc-void border-b border-mcc-line text-mcc-text px-3 py-1.5 md:py-0 flex flex-col md:flex-row md:flex-nowrap md:items-center justify-between gap-y-1.5 md:gap-y-0 md:gap-x-3 shrink-0 font-mono text-xs z-20">
-      {/* min-w-0 + capped select width: at preview/narrow widths the full
-          model name ("Pixxel Firefly-01 (EO-Hyperspectral) (16U CubeSat)")
-          used to squeeze the right cluster until its buttons wrapped to two
-          lines inside the fixed h-12 bar. */}
+    // view switch and controls right-aligned). On the landing view, spacecraft
+    // controls stay hidden so a first-time visitor meets a calm startup bar
+    // while keeping every primary view route accessible.
+    <header className="min-h-12 bg-mcc-void border-b border-mcc-line text-mcc-text px-3 md:px-6 py-1.5 md:py-0 flex flex-col md:flex-row md:flex-nowrap md:items-center justify-between gap-y-1.5 md:gap-y-0 md:gap-x-3 shrink-0 font-mono text-xs z-20">
       <div className="flex items-center gap-2 sm:gap-3 min-w-0 overflow-hidden">
-        <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setViewMode('landing')}
+          aria-label="OrbitDeck home"
+          className="flex items-center gap-2 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer"
+        >
           <div className="w-6 h-6 border border-mcc-line-strong flex items-center justify-center bg-mcc-panel2">
             <Orbit className="w-3.5 h-3.5 text-mcc-info" aria-hidden />
           </div>
           <span className="font-bold text-[13px] tracking-[0.14em] text-mcc-text">
             ORBIT<span className="text-mcc-dim">DECK</span>
           </span>
-        </div>
-        <span className="w-px h-5 bg-mcc-line shrink-0" aria-hidden />
-        <select
-          value={satelliteState?.spacecraftModel?.id ?? ''}
-          // A11y (audit): the only name this control had was its visual
-          // position in the bar — screen readers announced a bare combobox.
-          aria-label="Select spacecraft model"
-          onChange={(e) => {
-            const m = SPACECRAFT_MODELS.find((x) => x.id === e.target.value);
-            if (m) onSelectSpacecraft(m);
-          }}
-          className="bg-transparent border border-mcc-line text-mcc-text pl-2 pr-6 h-8 rounded-none text-[12px] leading-tight font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer min-w-0 flex-1 max-w-[10.5rem] xl:max-w-[19rem] truncate"
-        >
-          {SPACECRAFT_MODELS.map((model) => (
-            <option key={model.id} value={model.id} className="bg-mcc-panel2 text-mcc-text">
-              {model.name} ({model.category})
-            </option>
-          ))}
-        </select>
-        <button
-          onClick={() => openModalId('fleet')}
-          aria-label="Open constellation fleet overview"
-          className="px-2 h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent text-mcc-dim hover:text-mcc-text border border-mcc-line hover:border-mcc-line-strong text-[12px] leading-tight flex items-center gap-1.5 transition-colors shrink-0"
-        >
-          <Satellite className="w-3.5 h-3.5" aria-hidden />
-          {/* Label collapses to the count on narrow widths so the bar never
-              overflows into the view switch (the collision the pills caused). */}
-          <span className="hidden lg:inline">Fleet</span>
-          <span className="tabular-nums">{SPACECRAFT_MODELS.length}</span>
         </button>
+        {!isLanding && (
+          <>
+            <span className="w-px h-5 bg-mcc-line shrink-0" aria-hidden />
+            <select
+              value={satelliteState?.spacecraftModel?.id ?? ''}
+              // A11y (audit): the only name this control had was its visual
+              // position in the bar — screen readers announced a bare combobox.
+              aria-label="Select spacecraft model"
+              onChange={(e) => {
+                const m = SPACECRAFT_MODELS.find((x) => x.id === e.target.value);
+                if (m) onSelectSpacecraft(m);
+              }}
+              className="bg-transparent border border-mcc-line text-mcc-text pl-2 pr-6 h-8 rounded-none text-[12px] leading-tight font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer min-w-0 flex-1 max-w-[10.5rem] xl:max-w-[19rem] truncate"
+            >
+              {SPACECRAFT_MODELS.map((model) => (
+                <option key={model.id} value={model.id} className="bg-mcc-panel2 text-mcc-text">
+                  {model.name} ({model.category})
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => openModalId('fleet')}
+              aria-label="Open constellation fleet overview"
+              className="px-2 h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent text-mcc-dim hover:text-mcc-text border border-mcc-line hover:border-mcc-line-strong text-[12px] leading-tight flex items-center gap-1.5 transition-colors shrink-0"
+            >
+              <Satellite className="w-3.5 h-3.5" aria-hidden />
+              {/* Label collapses to the count on narrow widths so the bar never
+                  overflows into the view switch (the collision the pills caused). */}
+              <span className="hidden lg:inline">Fleet</span>
+              <span className="tabular-nums">{SPACECRAFT_MODELS.length}</span>
+            </button>
+          </>
+        )}
       </div>
 
       {/* 2xl (was xl): the UTC/IST/MET/pass cluster is ~420px wide — showing it
           at 1280px alongside the 19rem select and view labels exceeded 1280px
           and squeezed the left cluster until Fleet overlapped 3D Twin. */}
-      <div className="hidden 2xl:flex items-center space-x-4 bg-mcc-void px-4 py-1 border border-mcc-line shrink-0">
+      {!isLanding && (
+        <div className="hidden 2xl:flex items-center space-x-4 bg-mcc-void px-4 py-1 border border-mcc-line shrink-0">
         <div className="flex items-center space-x-1.5 text-mcc-text font-semibold">
           <Clock className="w-3.5 h-3.5 text-mcc-info" />
           {/* A02 MAJOR-4 (supersedes W35): NO aria-live on the wall clocks — a
@@ -235,14 +241,13 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           )}
         </div>
       </div>
+      )}
 
-      {/* Right cluster: view switch + tools menu + audio.
-          REDESIGN: fourteen coloured tool pills are gone. The view switch is a
-          segmented control, every tool lives behind one "Tools" menu
-          (<HeaderToolMenu>), and the session/audio controls are icon-only.
-          Nothing in this bar is saturated unless it is a live state. */}
+      {/* Right cluster: view switch + tools menu + (on operational views) audio/voice.
+          When viewMode === 'landing', hide cockpit-only audio/voice/session controls
+          so a first-time visitor meets a clean startup navigation bar. */}
       <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
-        <SessionExpiryChip />
+        {!isLanding && <SessionExpiryChip />}
         <nav
           aria-label="Primary views"
           className="flex items-center border border-mcc-line shrink-0"
@@ -273,16 +278,20 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           })}
         </nav>
         <HeaderToolMenu />
-        <button
-          onClick={onToggleAudio}
-          aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
-          aria-pressed={isAudioMuted}
-          className="h-8 w-8 flex items-center justify-center border border-mcc-line text-mcc-dim hover:text-mcc-text hover:border-mcc-line-strong transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent shrink-0"
-          title={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
-        >
-          {!isAudioMuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-        </button>
-        <VoiceIOButton />
+        {!isLanding && (
+          <>
+            <button
+              onClick={onToggleAudio}
+              aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+              aria-pressed={isAudioMuted}
+              className="h-8 w-8 flex items-center justify-center border border-mcc-line text-mcc-dim hover:text-mcc-text hover:border-mcc-line-strong transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent shrink-0"
+              title={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+            >
+              {!isAudioMuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            </button>
+            <VoiceIOButton />
+          </>
+        )}
       </div>
       <footer className="sr-only">Mission header</footer>
     </header>

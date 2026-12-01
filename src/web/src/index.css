@@ -1,5 +1,29 @@
 @import "tailwindcss";
 
+/* Self-hosted variable typefaces (SIL OFL-1.1, public/fonts/*.woff2) — zero
+   external font requests, CSP 'self' compliant, identical metrics across OSes. */
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/space-grotesk-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/plus-jakarta-sans-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+
 /* M01 — MCC (mission-control-center) dark theme token layer.
    Tailwind v4 @theme: each --color-mcc-* token generates the matching
    utility classes (bg-mcc-void, text-mcc-text, border-mcc-line, …).
@@ -46,14 +70,17 @@
 @layer base {
   body {
     @apply bg-mcc-void text-mcc-text antialiased overflow-hidden;
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     font-feature-settings: "tnum" 1;
+  }
+  .font-display {
+    font-family: "Space Grotesk", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   }
   /* Instrument-grade console type: mono + tabular everywhere digits read. */
   .mcc-readout,
   .mcc-label,
   .font-mono {
-    font-family: "Consolas", "SF Mono", ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", monospace;
+    font-family: "JetBrains Mono", "Consolas", "SF Mono", ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", monospace;
   }
   /* A `.sr-only` TABLE keeps display:table, and table box sizing ignores the
      1px sr-only width — the table lays out at its CONTENT width (measured:
