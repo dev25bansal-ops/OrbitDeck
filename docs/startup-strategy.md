@@ -300,6 +300,70 @@ Ordered, each scoped to a division the fleet already has:
 
 Do not start G3/G5 until a real pilot has produced the §6 evidence.
 
+## 10. Category difference: NOS3 is a V&V tool; OrbitDeck is rehearsal with accountability
+
+§3's defensible claim names the competition only obliquely ("a free competitor
+exists"). The nearest adjacent tool is explicit: **NASA's NOS3** (NASA
+Operational Simulator for Small Satellites). It has to be stated precisely,
+because the lazy framing — "it is a simulator, OrbitDeck is a simulator" —
+misreads both products and would make OrbitDeck look like a weaker clone of a
+free NASA tool. It is not that. It is a different category of product.
+
+**What NOS3 is.** Its README calls it "a suite of tools … to aid in areas such
+as software development, integration & test (I&T), mission operations/training,
+verification and validation (V&V), and software systems check-out", including
+"an operator interface/ground station, dynamics and environment simulations,
+and software-based models of spacecraft hardware." It is a **flight-software
+integration and V&V environment**: real cFS / F´ flight software run against
+hardware-bus simulators, with COSMOS/YAMCS ground software out of the box, and
+fault-injection "back doors for testing various fault scenarios"
+([README](https://raw.githubusercontent.com/nasa/nos3/main/README.md),
+[docs](https://nos3.readthedocs.io/en/latest/)). (The `nasagov.github.io/nos3`
+site returns 404; the live documentation is readthedocs.)
+
+**Where NOS3 is ahead of OrbitDeck — say it plainly.** On vehicle simulation,
+NOS3 simulates **more of the spacecraft than OrbitDeck does**, and against real
+flight software rather than a TypeScript model. This document does not claim
+otherwise. A builder who needs flight-software-in-the-loop integration or V&V
+sign-off should use NOS3, full stop.
+
+**The category difference.** OrbitDeck is not an integration-and-test
+environment; it is a **training-and-accountability layer around a rehearsal**.
+Three things define it, and none appears anywhere in NOS3's own documentation:
+
+1. **A guided procedure engine that gates an operator step by step.** The
+   console only offers the commands the seat's role is permitted — the same
+   `TRAINEE_ALLOWED_COMMANDS` set the server's RBAC enforces —
+   `src/web/src/components/mcc/commandConsoleLogic.ts:356`, `:378` — and a run
+   is scored against the scenario's own declared steps and success criteria,
+   not a global formula (`src/web/src/scenarios/scoring.ts`; the record's shape
+   is described in `assessment-grading.md`).
+2. **An explicit instructor role that runs the exercise**, distinct from the
+   trainee executing it (`src/web/src/components/instructor/InstructorControlPanel.tsx`;
+   observer seats are read-only and uplink-locked, `commandConsoleLogic.ts:406`).
+3. **A scored, downloadable, and signed after-action record.** Every run
+   produces an `AARRecord` with a score, status and decision timeline, and a
+   completed stored run exports as an RS256-signed bundle that a reviewer with
+   no account verifies at a public endpoint (§2 and `assessment-grading.md`).
+
+NOS3's documentation uses none of the role/feature terms that define this
+layer — no "instructor", "evaluator", "trainee", "after-action", "debrief",
+"scoring", "grade", or "checklist" as a role or feature appears in its README
+or its 52 indexed doc pages, and its operator-procedure section is a stub
+(`STF_QuickLook`: "Standard Operating Procedures … TBD"). A TBD is not a
+permanent absence, so this is a snapshot claim, not a guarantee. But the claim
+that matters is **category difference, not feature parity**: one product
+simulates a vehicle for V&V; the other produces an accountable record of an
+operator executing a procedure. A builder could use both — NOS3 for
+integration, OrbitDeck for training and the audit trail.
+
+**The falsifier for this framing.** If a builder says "we already get operator
+procedures and scoring out of NOS3/COSMOS", then NOS3 has shipped the
+differentiator and this section is wrong. Re-check NOS3's SOP section before
+making the category claim in a sales conversation; if it has shipped, §3's
+"defensible claim" is no longer defensible on this axis and the strategy
+revises on that evidence.
+
 ---
 
 *This document is a strategy spine, not a claim of revenue. Every capability
