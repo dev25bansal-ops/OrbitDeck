@@ -403,10 +403,11 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
             scLon={state.longitudeDeg}
             altitudeKm={state.altitudeKm}
             kpReading={kpReading}
+            nowMs={state.timestamp}
             compact
           />
         </div>
-        <PassLutTable passes={passes} />
+        <PassLutTable passes={passes} nowMs={state.timestamp} trackAvailable={samples.length > 0} />
       </div>
     </TileFrame>
   );

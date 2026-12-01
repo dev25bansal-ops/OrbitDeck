@@ -249,6 +249,32 @@ describe('buildGroundTrackPolylinePoints — the track stays on the map', () => 
     expect(nanPeriod).not.toBe(nominal);
   });
 
+  it('GT-02: a state with a finite period but NaN longitude draws NO track', () => {
+    // GT-02 (senior ground-track review): `projectLongitudeX(NaN)` substitutes
+    // x = 50 (the prime meridian), so a state that kept a finite period and
+    // inclination but LOST its longitude fix drew a fabricated vertical track
+    // at 0° longitude across the full latitude span — while the coordinate
+    // badge beside it printed "LNG: NO DATA". That is the same invented-
+    // measurement class as the PERIOD-ZERO `|| 95.2` fallback above: geometry
+    // no telemetry ever produced, indistinguishable on screen from a real
+    // 0°-meridian pass. A state with no longitude has no ground track; the
+    // honest answer is the empty polyline the component already renders as
+    // "no track".
+    const nanLon = buildGroundTrackPolylinePoints(
+      orbitState({ longitudeDeg: Number.NaN }),
+      null,
+    );
+    expect(nanLon, 'a NaN longitude must not fabricate a 0°-meridian track').toBe('');
+    // The finite CONTROL: a real fix still renders a track, so a fix that
+    // simply returned '' for everything cannot pass this test vacuously.
+    const control = buildGroundTrackPolylinePoints(
+      orbitState({ longitudeDeg: 13.5 }),
+      null,
+    );
+    expect(control.length).toBeGreaterThan(0);
+    expect(control.split(' ').length).toBe(46);
+  });
+
   it('honours a real, small positive period rather than overwriting it with a default', () => {
     // The other half of the falsy-vs-absent fix, and the guard against over-correcting:
     // a genuine 92.4-minute orbit must still drive the geometry. A fix that rejected

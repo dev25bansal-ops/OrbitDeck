@@ -103,6 +103,7 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
           scLon={state.longitudeDeg}
           altitudeKm={state.altitudeKm}
           kpReading={kpReading}
+          nowMs={state.timestamp}
           compact
           className="h-full"
         />
@@ -110,7 +111,7 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
       {/* Cap the table so the map keeps a usable floor at wall distance;
           uncapped it crushed the map to a sliver on short rows. */}
       <div className="shrink-0 max-h-[38%] overflow-y-auto">
-        <PassLutTable passes={passes} />
+        <PassLutTable passes={passes} nowMs={state.timestamp} trackAvailable={samples.length > 0} />
       </div>
     </div>
   );

@@ -89,13 +89,44 @@ describe('deriveTrackSamples — invariants', () => {
     }
   });
 
-  it('falls back to a 95.2 min period when orbitalPeriodMin is 0', () => {
-    // Model guard: period 0 would divide by zero — the fallback keeps lat/lon finite.
-    const s = deriveTrackSamples(orbitState({ orbitalPeriodMin: 0 }));
-    for (const x of s) {
+  it('GT-05: a degenerate PERIOD yields NO track, exactly like the console polyline path', () => {
+    // GT-05 (senior ground-track review): `state.orbitalPeriodMin || 95.2`
+    // re-introduced the invented-measurement fallback the console path
+    // (groundTrackPolyline.ts PERIOD-ZERO guard) removed. The `||` substitutes
+    // BEFORE the divide, so a period of 0 or NaN produced a clean, finite,
+    // plausible 46-sample 95.2-minute track — a ground track drawn from an
+    // orbit period no telemetry ever produced, indistinguishable on the wall
+    // from a real one. The two surfaces must give the SAME answer for the same
+    // frame: with no usable period there is no track to draw, and the honest
+    // answer is the empty array the wall renders as "AWAITING TRACK" and the
+    // pass LUT renders as its empty face.
+    for (const period of [0, Number.NaN, -95.2, Number.POSITIVE_INFINITY]) {
+      expect(
+        deriveTrackSamples(orbitState({ orbitalPeriodMin: period })),
+        `period ${String(period)} must not fabricate a 95.2-minute track`,
+      ).toEqual([]);
+    }
+    // The finite CONTROL: a real period still samples the full window, so a
+    // fix that simply returned [] for everything cannot pass vacuously.
+    const control = deriveTrackSamples(orbitState({ orbitalPeriodMin: 95.2 }));
+    expect(control).toHaveLength(46);
+    for (const x of control) {
       expect(Number.isFinite(x.latDeg)).toBe(true);
       expect(Number.isFinite(x.lonDeg)).toBe(true);
     }
+  });
+
+  it('a 0 or NaN period no longer falls back to 95.2 — it yields NO track (GT-05)', () => {
+    // GT-05 (contract change, documented): this test used to pin the OPPOSITE
+    // — that `orbitalPeriodMin || 95.2` kept lat/lon finite for period 0. That
+    // `||` substituted 95.2 BEFORE the divide, so period 0 / NaN produced a
+    // clean fabricated 95.2-minute track rather than a guard. The honest
+    // contract (matching groundTrackPolyline.ts PERIOD-ZERO, and the console
+    // path the MCC wall runs beside) is that an unusable period means no
+    // ground track at all — the wall renders "AWAITING TRACK", the pass LUT
+    // its empty face. The full matrix (0, NaN, negative, Infinity) is pinned
+    // in the GT-05 test above; this keeps the original 0 case named.
+    expect(deriveTrackSamples(orbitState({ orbitalPeriodMin: 0 }))).toEqual([]);
   });
 
   // W59 (2026-10-05): the model path used to push every sample
@@ -124,27 +155,20 @@ describe('deriveTrackSamples — invariants', () => {
     }
   });
 
-  it('a non-finite PERIOD is masked by the 95.2 fallback, an infinite one is not', () => {
-    // `state.orbitalPeriodMin || 95.2` is falsy-rescue, so NaN and 0 BOTH fall
-    // back to a real period and yield a valid track — pinned so nobody later
-    // "fixes" the `||` and silently changes the period-zero contract.
-    for (const period of [Number.NaN, 0]) {
-      const s = deriveTrackSamples(orbitState({ orbitalPeriodMin: period }));
-      expect(s).toHaveLength(46);
-      for (const x of s) {
-        expect(Number.isFinite(x.latDeg)).toBe(true);
-      }
-    }
-    // Infinity is truthy, so it SURVIVES the fallback: satSpeedDegPerSec → 0
-    // and the orbital phase collapses to 0. That is not a NaN leak, but it IS
-    // a fabricated flat track pinned at lat 0 — pinned deliberately so a
-    // finiteness change to the period fallback is a conscious decision.
-    // (Real SGP4 never reports an infinite period.)
-    const inf = deriveTrackSamples(orbitState({ orbitalPeriodMin: Number.POSITIVE_INFINITY }));
-    expect(inf).toHaveLength(46);
-    for (const x of inf) {
-      expect(x.latDeg).toBeCloseTo(0, 12);
-      expect(Number.isFinite(x.lonDeg)).toBe(true);
+  it('a non-finite or infinite PERIOD yields no track at all (GT-05 contract)', () => {
+    // GT-05 (contract change, documented): this test used to pin the `||`
+    // fallback — NaN and 0 "masked" to a real 95.2 period, and Infinity
+    // (truthy, so it survived the `||`) collapsed the phase to a fabricated
+    // flat track pinned at lat 0. Both were geometry from a period no
+    // telemetry produced. The fix refuses every period that cannot describe
+    // an orbit: non-finite OR non-positive. Real SGP4 never reports either,
+    // and the model path's answer is now the same empty track the console
+    // polyline path returns for the same frame.
+    for (const period of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0]) {
+      expect(
+        deriveTrackSamples(orbitState({ orbitalPeriodMin: period })),
+        `period ${String(period)} must not fabricate a track`,
+      ).toEqual([]);
     }
   });
 

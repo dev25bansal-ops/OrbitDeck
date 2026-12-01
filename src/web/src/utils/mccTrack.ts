@@ -101,7 +101,21 @@ function modelTrackSamples(
   stepMin: number,
 ): GroundTrackSample[] {
   const out: GroundTrackSample[] = [];
-  const periodMin = state.orbitalPeriodMin || 95.2;
+  // GT-05: was `state.orbitalPeriodMin || 95.2`. That `||` re-introduced the
+  // invented-measurement fallback the console path removed (see
+  // groundTrackPolyline.ts PERIOD-ZERO): a zero or NaN period was substituted
+  // BEFORE the divide, so it produced a clean, finite, plausible 95.2-minute
+  // track — a ground track drawn from an orbit period no telemetry ever
+  // produced, indistinguishable on the wall from a real one. With no usable
+  // period there IS no ground track to draw: the honest answer is an empty
+  // track, which every consumer already renders as its no-data face
+  // (GroundTrackWall "AWAITING TRACK", the pass LUT's empty state). This is
+  // the same contract as the console polyline path, so the two surfaces give
+  // the same answer for the same frame.
+  const periodMin = state.orbitalPeriodMin;
+  const usablePeriod =
+    typeof periodMin === 'number' && Number.isFinite(periodMin) && periodMin > 0;
+  if (!usablePeriod) return [];
   // A06 T8 (documented simplification): Earth rotation uses the 86 400 s
   // SOLAR day, not the 86 164 s sidereal day — a ~0.27 % nodal-drift rate
   // error, far below the model's circular-orbit approximation. Kept for

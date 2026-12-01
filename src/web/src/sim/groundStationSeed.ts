@@ -95,6 +95,10 @@ export function buildInitialGroundStations(): GroundStation[] {
     return {
       id: reg.id,
       name: reg.name,
+      // GT-06: distinct label for the console surfaces (the twins' five names
+      // do not collide on their first token, but the registry-wide ISTRAC
+      // entries do — carry the field so every consumer can prefer it).
+      shortCode: reg.shortCode,
       country: d.country,
       latitude: reg.latDeg,
       longitude: reg.lonDeg,

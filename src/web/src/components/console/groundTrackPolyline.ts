@@ -93,6 +93,14 @@ export function buildGroundTrackPolylinePoints(
   const periodMin = state.orbitalPeriodMin;
   const usablePeriod = typeof periodMin === 'number' && Number.isFinite(periodMin) && periodMin > 0;
   if (!usablePeriod) return '';
+  // GT-02: a lost longitude fix is the same invented-measurement class as a
+  // degenerate period. `projectLongitudeX` substitutes x = 50 (the prime
+  // meridian) for a non-finite longitude — correct for keeping NaN out of an
+  // SVG attribute, but fatal HERE: with a finite period and inclination the
+  // model painted a full 46-point VERTICAL track at 0° longitude while the
+  // coordinate badge said "LNG: NO DATA". A state with no longitude has no
+  // ground track; return the same empty polyline the period guard above does.
+  if (!Number.isFinite(state.longitudeDeg)) return '';
   for (let offsetMin = -45; offsetMin <= 45; offsetMin += 2) {
     const timeSec = state.missionTimeSeconds + offsetMin * 60;
     const earthRotDegPerSec = 360 / 86400;

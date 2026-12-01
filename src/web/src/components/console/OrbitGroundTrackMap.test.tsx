@@ -80,6 +80,82 @@ const baseState: SatelliteState = {
   globalHealth: 100,
 } as unknown as SatelliteState;
 
+describe('OrbitGroundTrackMap — GT-06 station labels', () => {
+  /** Runtime station carrying an optional registry shortCode. */
+  const rtStation = (
+    id: string,
+    name: string,
+    over: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    id,
+    name,
+    country: 'IN',
+    latitude: 12.97,
+    longitude: 77.59,
+    elevationM: 920,
+    frequencyBand: 'S-Band',
+    minElevationDeg: 5,
+    isInPass: false,
+    azimuthDeg: 45,
+    elevationDeg: 30,
+    slantRangeKm: 800,
+    nextPassInSeconds: 600,
+    passDurationSeconds: 480,
+    maxElevationDeg: 75,
+    ...over,
+  });
+
+  it('labels four ISTRAC stations distinctly via shortCode, not name.split(" ")[0]', () => {
+    // GT-06 (senior ground-track review): the label was `name.split(' ')[0]`
+    // and four registry names begin "ISTRAC" — so four stations rendered the
+    // identical label "ISTRAC" on the map and in the network table, and an
+    // operator could not tell Bengaluru from Port Blair from the HQ from Biak.
+    // The registry already carries a distinct shortCode per station; the
+    // runtime type did not, so the component could not read it. Prefer the
+    // shortCode, keep the old split as the fallback for a frame that has none.
+    const istr = (id: string, name: string, shortCode: string) =>
+      rtStation(id, name, { shortCode });
+    const stations = [
+      istr('istrac-blr', 'ISTRAC Bengaluru GS-1', 'BLR1'),
+      istr('port-blair', 'ISTRAC Port Blair Downrange', 'PBL'),
+      istr('istrac-hq-blr', 'ISTRAC Headquarters, Bangalore', 'HQBL'),
+      istr('biak', 'ISRO Biak Station (Indonesia)', 'BIAK'),
+    ];
+    const { container } = render(
+      <OrbitGroundTrackMap
+        state={{ ...baseState, groundStations: stations as unknown as SatelliteState['groundStations'] }}
+      />,
+    );
+    // The network table below the map renders one label div per station.
+    const labels = new Set<string>();
+    for (const st of container.querySelectorAll('.truncate.font-bold')) {
+      labels.add((st.textContent ?? '').trim());
+    }
+    expect(labels.has('BLR1')).toBe(true);
+    expect(labels.has('PBL')).toBe(true);
+    expect(labels.has('HQBL')).toBe(true);
+    expect(labels.has('BIAK')).toBe(true);
+    // The defect's fingerprint — four identical "ISTRAC" labels — is gone.
+    expect(labels.has('ISTRAC')).toBe(false);
+    expect(labels.size).toBe(4);
+  });
+
+  it('falls back to the first name token when a frame carries no shortCode', () => {
+    // The old frames (and every fixture built before this change) have no
+    // shortCode field; the component must still label them, exactly as before.
+    const stations = [rtStation('svalbard-norway', 'Svalbard Polar Ground Station')];
+    const { container } = render(
+      <OrbitGroundTrackMap
+        state={{ ...baseState, groundStations: stations as unknown as SatelliteState['groundStations'] }}
+      />,
+    );
+    const labels = [...container.querySelectorAll('.truncate.font-bold')].map(
+      (el) => (el.textContent ?? '').trim(),
+    );
+    expect(labels).toEqual(['Svalbard']);
+  });
+});
+
 describe('OrbitGroundTrackMap — coordinate badge formatting', () => {
   it('formats eastern hemisphere coordinates as °E', () => {
     render(<OrbitGroundTrackMap state={baseState} />);
@@ -145,8 +221,30 @@ describe('OrbitGroundTrackMap — coordinate badge formatting', () => {
     ).toBe(0);
     // The marker is a GROUP, so a whole group disappearing is also a pin.
     expect(container.querySelector('[data-testid="satellite-marker"]')).toBeNull();
-    // The ground track (not a position claim) must still be drawn.
+    // GT-02 (contract change, documented): this used to assert the ground
+    // track "must still be drawn". That assertion pinned the FABRICATION: the
+    // 46-point polyline existed only because projectLongitudeX(NaN)
+    // substitutes x = 50 and the model painted it as a vertical track on the
+    // prime meridian — while the badge below said "LNG: NO DATA". With the
+    // fix, a state that has lost its longitude fix has no track to draw at
+    // all (the period guard's honesty contract, extended). The map therefore
+    // shows neither a marker nor a track for a fully-lost fix — just the
+    // station markers and the NO POSITION FIX announcement.
+    expect(container.querySelectorAll('polyline')).toHaveLength(0);
+    // ...and the honest empty-state word is present instead of geometry.
+    expect(container.textContent).toContain('NO POSITION FIX');
+  });
+
+  it('GT-02: a NaN LATITUDE alone keeps the model track (latitude is not a track input)', () => {
+    // Guards the fix against over-reach: the wire model track is derived from
+    // longitude + period + inclination + mission time — state.latitudeDeg is
+    // NOT read by it. Only the longitude is load-bearing, so a frame that lost
+    // its latitude still legitimately shows the track (with no marker dot).
+    const { container } = render(
+      <OrbitGroundTrackMap state={{ ...baseState, latitudeDeg: Number.NaN }} />,
+    );
     expect(container.querySelectorAll('polyline').length).toBeGreaterThan(0);
+    expect(container.querySelector('[data-testid="satellite-marker"]')).toBeNull();
   });
 
   it('HONESTY: a half-lost fix (one coordinate non-finite) also suppresses the marker', () => {

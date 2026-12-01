@@ -12,7 +12,7 @@
  * subSatPoint and (b) the actual rendered markup via renderToStaticMarkup
  * (no interaction, no timers) so the projection itself is covered.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GroundTrackWall } from './GroundTrackWall';
 import { subSatPoint } from './subSatPoint';
@@ -151,6 +151,59 @@ describe('GroundTrackWall altitude header (F1 — the wall half)', () => {
       <GroundTrackWall compact trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={412} />,
     );
     expect(m, 'compact mode must not render the ALT header').not.toContain('FP-R');
+  });
+});
+
+describe('GroundTrackWall terminator clock (GT-03)', () => {
+  // GT-03 (senior ground-track review): the terminator defaulted to
+  // Date.now() and NO caller passed nowMs, so replaying a recording from
+  // another date drew the SUN LINE for today — the track was anchored to the
+  // recorded mission time but the day/night boundary was not, and the two
+  // disagreed about the time of day for the whole session. The fix threads
+  // the mission/replay clock from the two live callers; the wall's half is
+  // that the injected clock is the ONLY epoch the terminator reads, and an
+  // omitted prop still falls back to Date.now() (default-compatible: the
+  // prop name and fallback stay stable for embedders that have no clock).
+  const TERMINATOR_TAG = /<polyline[^>]*data-testid="day-night-terminator"[^>]*>/g;
+
+  /** Every terminator segment's `points` attribute, in render order. */
+  const terminatorPoints = (nowMs?: number): string[] => {
+    const markup = renderToStaticMarkup(
+      <GroundTrackWall compact trackSamples={[]} nowMs={nowMs} />,
+    );
+    return [...markup.matchAll(TERMINATOR_TAG)].map(
+      (m) => /points="([^"]*)"/.exec(m[0])?.[1] ?? '',
+    );
+  };
+
+  it('draws the sun line for the INJECTED mission epoch, not for today', () => {
+    // Two epochs half a solar day apart put the subsolar point on opposite
+    // meridians — the terminator geometry cannot coincide.
+    const A = Date.UTC(2026, 0, 15, 0, 0, 0);
+    const B = A + 12 * 3_600_000;
+    const atA = terminatorPoints(A);
+    const atB = terminatorPoints(B);
+    expect(atA.length).toBeGreaterThan(0);
+    expect(atA).not.toEqual(atB);
+    // And the injected value is what drew it: a wall fed A must not match
+    // the geometry a wall-clock-anchored render would produce today. (The
+    // real Date.now() of this run is years away from the fixture epoch.)
+    expect(terminatorPoints(Date.now())).not.toEqual(atA);
+  });
+
+  it('stays default-compatible: omitting nowMs falls back to Date.now()', () => {
+    // The prop must remain OPTIONAL with the same name and fallback, so a
+    // wall embedded without a clock (fixtures, previews) behaves exactly as
+    // before GT-03. Pinning it with a frozen system clock keeps the equality
+    // deterministic.
+    const A = Date.UTC(2026, 0, 15, 0, 0, 0);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(A);
+      expect(terminatorPoints(undefined)).toEqual(terminatorPoints(A));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -52,6 +52,17 @@ export interface PassLutTableProps {
   nowMs?: number;
 
   /**
+   * GT-07: whether the caller had a usable ground track to compute over.
+   * Distinguishes the two empty faces — "computed, empty sky" (true: the
+   * planner ran over a track and found no passes in the window) from "no
+   * usable track" (false: nothing to compute over — a cold or degenerate
+   * frame, the same empty-track face GT-05 gives the wall). Omitted =
+   * unknown, which reads as the neutral "NO PASSES COMPUTED" (the pre-GT-07
+   * wording, still true when the caller does not say why).
+   */
+  trackAvailable?: boolean;
+
+  /**
    * Optional pass-seek callback. When omitted (the default, and every current
    * caller), rows are non-interactive plain rows. A future owner that adds a
    * real seek consumer should pass this AND render rows as buttons; passing
@@ -95,10 +106,12 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
         // minmax(0,1fr) for the station column: a fixed 5.5ch could not
         // shrink, so on a narrow wall tile the row overflowed its cell and
         // the station code was clipped. The time columns stay fixed because
-        // they are fixed-width by nature.
+        // they are fixed-width by nature. GT-04: Dur is 8ch, not 5ch —
+        // formatDurationHms emits MM:SS below an hour but HH:MM:SS (8 chars)
+        // for a pass >= 1 h, which a 5ch track clipped.
         gridTemplateColumns: showMet
-          ? 'minmax(0,1fr) 9ch 9ch 5ch 5ch 3ch'
-          : 'minmax(0,1fr) 9ch 5ch 5ch 3ch',
+          ? 'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch'
+          : 'minmax(0,1fr) 9ch 8ch 5ch 3ch',
       }}
     >
       <span role="cell" className="font-bold tracking-wide">
@@ -140,6 +153,7 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
   stations,
   metEpochMs,
   nowMs,
+  trackAvailable,
   className = '',
 }) => {
   const stationLabels = useMemo(() => {
@@ -174,10 +188,10 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
           // minmax(0,1fr) for the station column: a fixed 5.5ch could not
         // shrink, so on a narrow wall tile the row overflowed its cell and
         // the station code was clipped. The time columns stay fixed because
-        // they are fixed-width by nature.
+        // they are fixed-width by nature. GT-04: Dur is 8ch (HH:MM:SS).
         gridTemplateColumns: showMet
-          ? 'minmax(0,1fr) 9ch 9ch 5ch 5ch 3ch'
-          : 'minmax(0,1fr) 9ch 5ch 5ch 3ch',
+          ? 'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch'
+          : 'minmax(0,1fr) 9ch 8ch 5ch 3ch',
         }}
       >
         <span role="columnheader">Station</span>
@@ -194,9 +208,18 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
 
       {rows.length === 0 ? (
         /* Not a data row — no cells — so it stays a plain labelled block
-           inside the table rather than a role="row" AT would try to map. */
+           inside the table rather than a role="row" AT would try to map.
+           GT-07: the two empty facts read differently. A caller that had a
+           usable track computed an EMPTY SKY over it; a caller with no
+           usable track (cold/degenerate frame — the GT-05 empty-track face)
+           has nothing to compute over at all. The third wording is for a
+           caller that did not say which (the pre-GT-07 neutral text). */
         <div className="px-2 py-3 font-mono text-[10px] text-mcc-dim" data-testid="lut-empty">
-          NO PASSES COMPUTED
+          {trackAvailable === undefined
+            ? 'NO PASSES COMPUTED'
+            : trackAvailable
+              ? 'NO PASSES IN WINDOW'
+              : 'NO TRACK DATA'}
         </div>
       ) : (
         <div

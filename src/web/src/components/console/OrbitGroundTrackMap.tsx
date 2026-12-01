@@ -247,7 +247,10 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   paintOrder="stroke"
                   strokeLinejoin="round"
                 >
-                  {gs.name.split(' ')[0]}
+                  {/* GT-06: prefer the registry shortCode; four names begin
+                      "ISTRAC", so the old split produced four identical
+                      labels. Split kept as the fallback for old frames. */}
+                  {gs.shortCode ?? gs.name.split(' ')[0]}
                 </text>
               </g>
             );
@@ -356,7 +359,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   : 'bg-mcc-panel border-mcc-line text-mcc-text'
               }`}
             >
-              <div className="truncate font-bold">{gs.name.split(' ')[0]}</div>
+              <div className="truncate font-bold">{gs.shortCode ?? gs.name.split(' ')[0]}</div>
               <div className="text-[9px] text-mcc-dim truncate">{gs.country} ({gs.frequencyBand})</div>
               <div className="text-[9px] mt-0.5">
                 {gs.isInPass ? (

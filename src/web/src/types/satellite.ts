@@ -162,6 +162,15 @@ export interface PropulsionState {
 export interface GroundStation {
   id: string;
   name: string;
+  /**
+   * GT-06: distinct console label from the static registry
+   * (data/groundStations.ts GroundStation.shortCode, <= 6 chars — e.g. BLR1,
+   * PBL, HQBL, BIAK). Optional because four registry names begin "ISTRAC", so
+   * `name.split(' ')[0]` rendered four identical labels; consumers must prefer
+   * this field and keep the name-split only as the fallback for frames that
+   * predate it (kept additive for compat: fixtures need not supply it).
+   */
+  shortCode?: string;
   country: string;
   latitude: number;
   longitude: number;

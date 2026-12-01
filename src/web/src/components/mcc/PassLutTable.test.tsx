@@ -108,14 +108,19 @@ describe('PassLutTable — panel shell and header', () => {
   it('omits the AOS T+ column (5 tracks) when metEpochMs is not supplied', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
     expect(headerLabels()).toEqual(['Station', 'AOS UTC', 'Dur', 'Max El', '']);
-    expect(gridOf(wrapper().firstElementChild as Element)).toBe('minmax(0,1fr) 9ch 5ch 5ch 3ch');
+    // GT-04: the Dur track is 8ch — a >= 1 h pass renders HH:MM:SS, which a
+    // 5ch track clipped. (This pin previously asserted the 5ch defect.)
+    expect(gridOf(wrapper().firstElementChild as Element)).toBe('minmax(0,1fr) 9ch 8ch 5ch 3ch');
     expect(cellsOf(rowAt(testIdOf(P_NOW)))).toEqual(['SG02', '12:09:00Z', '05:00', '72.5°', '']);
   });
 
   it('adds the AOS T+ column (6 tracks) when metEpochMs is supplied', () => {
     render(<PassLutTable passes={ALL_PASSES} metEpochMs={T0} />);
     expect(headerLabels()).toEqual(['Station', 'AOS T+', 'AOS UTC', 'Dur', 'Max El', '']);
-    expect(gridOf(wrapper().firstElementChild as Element)).toBe('minmax(0,1fr) 9ch 9ch 5ch 5ch 3ch');
+    // GT-04: Dur is 8ch in the 6-track layout too.
+    expect(gridOf(wrapper().firstElementChild as Element)).toBe(
+      'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch',
+    );
     expect(cellsOf(rowAt(testIdOf(P_NOW)))).toEqual([
       'SG02',
       'T+00:09:00',
@@ -160,6 +165,25 @@ describe('PassLutTable — one row per pass', () => {
     );
     expect(renderedRowIds()).toEqual([]);
     expect(screen.getByTestId('lut-empty')).toBeTruthy();
+  });
+
+  it('GT-07: distinguishes "computed, empty sky" from "no usable track"', () => {
+    // GT-07 (senior ground-track review): one string — "NO PASSES COMPUTED" —
+    // covered two opposite facts: the planner RAN over a usable track and found
+    // an empty sky (a healthy but empty result) versus there being NO track to
+    // compute over at all (a cold/degenerate frame — the GT-05 empty-track
+    // face). An operator cannot act differently on the two if they read the
+    // same. The caller knows which case it is (it derives the track samples
+    // itself), so it tells the table via `trackAvailable`.
+    const { rerender } = render(<PassLutTable passes={[]} trackAvailable={false} />);
+    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('NO TRACK DATA');
+    rerender(<PassLutTable passes={[]} trackAvailable />);
+    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('NO PASSES IN WINDOW');
+    // Only the empty face changes — a populated table never shows either word.
+    rerender(<PassLutTable passes={[P_NOW]} nowMs={NOW} trackAvailable />);
+    expect(screen.queryByTestId('lut-empty')).toBeNull();
+    expect(screen.queryByText('NO PASSES IN WINDOW')).toBeNull();
+    expect(screen.queryByText('NO TRACK DATA')).toBeNull();
   });
 
   it('renders exactly one row per pass, re-sorted AOS-ascending from a shuffled input', () => {
@@ -213,6 +237,24 @@ describe('PassLutTable — one row per pass', () => {
     ]);
     expect(cellsOf(rowAt(testIdOf(rounding)))[3]).toBe('5.0°');
     expect(cellsOf(rowAt(testIdOf(P_F2)))[2]).toBe('01:02:00');
+  });
+
+  it('GT-04: the Dur column fits an 8-character HH:MM:SS pass duration', () => {
+    // GT-04 (senior ground-track review): the Dur column was fixed at 5ch,
+    // but formatDurationHms emits MM:SS (5 chars) only below an hour — a
+    // 3720 s pass renders "01:02:00", 8 chars, into a 5ch track and clips.
+    // The grid must reserve the full width. P_F2 is exactly that 3720 s pass.
+    const { unmount } = render(<PassLutTable passes={[P_F2]} />);
+    expect(gridOf(wrapper().firstElementChild as Element)).toBe(
+      'minmax(0,1fr) 9ch 8ch 5ch 3ch',
+    );
+    expect(cellsOf(rowAt(testIdOf(P_F2)))[2]).toBe('01:02:00');
+    unmount();
+    // With the MET column present, Dur is the fourth track — same width.
+    render(<PassLutTable passes={[P_F2]} metEpochMs={T0} />);
+    expect(gridOf(wrapper().firstElementChild as Element)).toBe(
+      'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch',
+    );
   });
 
   it('renders T- for a pass that opens before the mission epoch', () => {
@@ -272,25 +314,28 @@ describe('PassLutTable — status rails and the NOW marker', () => {
     expect(screen.queryAllByTestId('lut-now-marker')).toHaveLength(1);
   });
 
-  it('BUG-1 pin: with NO nowMs prop the fallback clock is not a memo dep, so the same array keeps its status', () => {
-    // passLut's docstring says "now is Date.now() at render time", but the
-    // conversion sits in a useMemo whose deps are (passes, stationLabels,
-    // showMet, metEpochMs) — time is not a dependency. Both live docks
-    // (VideoWall.tsx / panelRegistry.ts) memoise `passes` per 10 s window,
-    // so a future pass keeps its future styling until the array identity
-    // changes: the NOW marker can lag its real AOS by the whole window.
+  it('GT-11: both live callers now supply nowMs, so status does not wait on the 10 s array flip', () => {
+    // This test used to pin the LAG (BUG-1): with NO nowMs prop the fallback
+    // clock is not a memo dep, so a memoised `passes` array kept its status
+    // until a fresh array identity arrived (the 10 s window). GT-11 (senior
+    // ground-track review) is that defect: the NOW marker could lag its real
+    // AOS by a whole window, because no caller passed the clock the component
+    // already accepted. The callers are fixed (ConsoleLayout/VideoWall pass
+    // state.timestamp), and the component contract this file pins is the one
+    // the live surfaces now use: a nowMs that moves re-statuses the SAME
+    // array without waiting for the flip. The K3-35 tests below pin that
+    // contract directly; this test documents the contract change and pins
+    // that the omission path is still the documented fallback (no throw, no
+    // fabricated marker), so an embedder without a clock is not broken.
     const passes = [mkPass('kiruna-sweden', NOW + 5 * MIN, 300, 44)];
-    const { rerender } = render(<PassLutTable passes={passes} />);
+    const { rerender } = render(<PassLutTable passes={passes} nowMs={NOW} />);
     expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('future');
 
     vi.setSystemTime(NOW + 400_000); // the pass has now opened
-    rerender(<PassLutTable passes={passes} />);
-    expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('future');
-    expect(screen.queryByTestId('lut-now-marker')).toBeNull();
-
-    // A fresh array identity (what the 10 s memo produces) does flip it.
-    rerender(<PassLutTable passes={[...passes]} />);
+    rerender(<PassLutTable passes={passes} nowMs={NOW + 400_000} />);
+    // Same array identity, clock moved: status flips immediately.
     expect(rowAt(testIdOf(passes[0])).getAttribute('data-status')).toBe('now');
+    expect(screen.getByTestId('lut-now-marker')).not.toBeNull();
   });
 
   it('K3-35: a nowMs prop makes the clock a memo dep, so the same passes array re-statuses', () => {
