@@ -40,7 +40,8 @@ describe('ConstellationFleetView — telemetry status mapping and fallback state
 
     const badge = screen.getByText('Safe Mode');
     expect(badge.className).not.toContain('bg-emerald-100');
-    expect(badge.className).toContain('bg-amber-100');
+    expect(badge.className).not.toContain('bg-mcc-nominal');
+    expect(badge.className).toContain('bg-mcc-caution');
   });
 
   it('renders fallback values when telemetry metrics are null or undefined without throwing', () => {
@@ -126,5 +127,27 @@ describe('ConstellationFleetView — telemetry status mapping and fallback state
     );
 
     expect(document.body.textContent ?? '').toContain('IN PASS NOW');
+  });
+
+  it('uses the dark MCC palette, responsive layout, and focus-visible rings with no light-mode classes', () => {
+    const { container } = render(
+      <ConstellationFleetView
+        onSelectSatellite={vi.fn()}
+        onClose={vi.fn()}
+        fleet={[sampleSat({ id: 'dark-01' })]}
+      />,
+    );
+
+    const html = container.innerHTML;
+    for (const forbidden of ['bg-white', 'bg-slate-50', 'bg-slate-100', 'text-slate-900', 'bg-sky-600', 'rounded-2xl']) {
+      expect(html).not.toContain(forbidden);
+    }
+
+    const activeFilter = screen.getByRole('button', { name: 'ALL' });
+    expect(activeFilter.className).toContain('bg-mcc-info');
+    expect(activeFilter.className).toContain('text-mcc-void');
+    expect(activeFilter.className).toContain('focus-visible:ring-mcc-accent');
+
+    expect(container.querySelector('.grid-cols-1.sm\\:grid-cols-2.lg\\:grid-cols-4')).not.toBeNull();
   });
 });

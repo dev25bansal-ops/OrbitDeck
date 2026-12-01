@@ -153,3 +153,25 @@ describe('GroundTrackWall altitude header (F1 — the wall half)', () => {
     expect(m, 'compact mode must not render the ALT header').not.toContain('FP-R');
   });
 });
+
+describe('GroundTrackWall minimum typography scale', () => {
+  it('uses text-[10px] rather than sub-10px text-[9px] on the Kp badge and legend strip', () => {
+    const markup = renderToStaticMarkup(
+      <GroundTrackWall
+        compact
+        trackSamples={[]}
+        kpReading={{ kp: 5.5, timestampMs: 1_700_000_000_000, fetchedAtMs: 1_700_000_000_000 }}
+        nowMs={1_700_000_060_000}
+      />,
+    );
+    const badgeMatch = markup.match(/data-testid="kp-storm-badge" class="([^"]+)"/);
+    expect(badgeMatch).not.toBeNull();
+    expect(badgeMatch![1]).toContain('text-[10px]');
+    expect(badgeMatch![1]).not.toContain('text-[9px]');
+
+    const fullMarkup = renderToStaticMarkup(<GroundTrackWall trackSamples={[]} />);
+    expect(fullMarkup).toContain('STATIONS');
+    expect(fullMarkup).not.toContain('text-[9px]');
+  });
+});
+

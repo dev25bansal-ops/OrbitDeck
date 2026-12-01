@@ -334,116 +334,117 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-mcc-panel text-mcc-text border border-mcc-line-strong max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
-        <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-indigo-100 border border-indigo-300 rounded-xl text-indigo-700 shadow-sm">
+            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info">
               <FileCode className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
-                <h2 id={headingId} className="text-sm font-bold text-slate-900">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id={headingId} className="text-sm font-bold text-mcc-text">
                   FDIR SCENARIO AUTHORING STUDIO & YAML COMPILER
                 </h2>
-                <span className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                <span className="bg-mcc-info/15 text-mcc-info border border-mcc-info/40 text-[10px] px-2 py-0.5 font-bold">
                   Canonical DSL
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-[11px] text-mcc-dim mt-0.5">
                 Author Custom Failure Modes · Stochastic Physics Curves · scenario.schema.json Validation (shared vocabulary)
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close scenario authoring studio"
             title="Close scenario authoring studio"
-            className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
+            className="text-mcc-dim hover:text-mcc-text p-1.5 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Studio Content Grid */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
           {/* Left Column: Metadata mirrored from the YAML (single source of truth) */}
-          <div className="w-5/12 border-r border-slate-200 p-5 space-y-3.5 overflow-y-auto bg-slate-50/50">
-            <span className="text-[11px] font-bold text-sky-800 uppercase block">
+          <div className="w-full md:w-5/12 md:border-r border-b md:border-b-0 border-mcc-line p-4 sm:p-5 space-y-3.5 md:overflow-y-auto bg-mcc-panel">
+            <span className="text-[11px] font-bold text-mcc-info uppercase block">
               Scenario Metadata (mirrored from YAML)
             </span>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-[10px] text-mcc-dim">
               The YAML document is the single source of truth — edit it in the editor on the
               right. These fields reflect the parsed document and are validated against the
               canonical scenario schema shared with the server.
             </p>
 
             <div className="space-y-1">
-              <label className="text-[10px] text-slate-600 font-bold">Scenario ID / Code</label>
+              <label className="text-[10px] text-mcc-dim font-bold">Scenario ID / Code</label>
               <input
                 type="text"
                 readOnly
                 value={`${metaField('scenario_id')} / ${metaField('code')}`}
-                className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 cursor-default"
+                className="w-full mcc-inset px-3 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-[10px] text-slate-600 font-bold">Scenario Title</label>
+              <label className="text-[10px] text-mcc-dim font-bold">Scenario Title</label>
               <input
                 type="text"
                 readOnly
                 value={metaField('title')}
-                className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 cursor-default"
+                className="w-full mcc-inset px-3 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className="text-[10px] text-slate-600 font-bold">Subsystem Target</label>
+                <label className="text-[10px] text-mcc-dim font-bold">Subsystem Target</label>
                 <input
                   type="text"
                   readOnly
                   value={metaField('subsystem')}
-                  className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 cursor-default"
+                  className="w-full mcc-inset px-2.5 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] text-slate-600 font-bold">Difficulty Grade</label>
+                <label className="text-[10px] text-mcc-dim font-bold">Difficulty Grade</label>
                 <input
                   type="text"
                   readOnly
                   value={metaField('difficulty')}
-                  className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 cursor-default"
+                  className="w-full mcc-inset px-2.5 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[10px] text-slate-600 font-bold">Historical Space Mission Analog</label>
+              <label className="text-[10px] text-mcc-dim font-bold">Historical Space Mission Analog</label>
               <input
                 type="text"
                 readOnly
                 value={metaField('historical_analog')}
-                className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 cursor-default"
+                className="w-full mcc-inset px-3 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-[10px] text-slate-600 font-bold">Anomaly Physical Summary</label>
+              <label className="text-[10px] text-mcc-dim font-bold">Anomaly Physical Summary</label>
               <textarea
                 rows={3}
                 readOnly
                 value={metaField('summary')}
-                className="w-full bg-slate-100 border border-slate-200 rounded-lg p-2.5 text-slate-700 text-[11px] resize-none cursor-default"
+                className="w-full mcc-inset p-2.5 text-mcc-text text-[11px] resize-none cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               />
             </div>
 
-            <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1 text-[10px] text-slate-600 shadow-sm">
-              <div className="flex items-center space-x-1.5 text-emerald-700 font-bold">
+            <div className="p-3 bg-mcc-nominal/15 border border-mcc-nominal/40 space-y-1 text-[10px] text-mcc-dim">
+              <div className="flex items-center space-x-1.5 text-mcc-nominal font-bold">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>Simulink Parameter Mapping Compatible</span>
               </div>
@@ -452,13 +453,14 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
           </div>
 
           {/* Right Column: Interactive YAML Code Editor */}
-          <div className="w-7/12 p-5 flex flex-col space-y-3 bg-white">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-amber-800 uppercase flex items-center space-x-1.5">
+          <div className="w-full md:w-7/12 p-4 sm:p-5 flex flex-col space-y-3 bg-mcc-panel min-h-[260px] md:min-h-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-mcc-caution uppercase flex items-center space-x-1.5">
                 <Code className="w-3.5 h-3.5" />
                 <span>YAML Scenario Definition DSL (canonical)</span>
               </span>
               <button
+                type="button"
                 onClick={() => {
                   // HONEST-COPY: `writeText` is async — the old handler fired the
                   // "copied" success toast WITHOUT awaiting it, so a rejected write
@@ -476,7 +478,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
                     }
                   })();
                 }}
-                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] flex items-center space-x-1 border border-slate-300 font-bold transition shadow-sm"
+                className="px-2.5 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text text-[10px] flex items-center space-x-1 border border-mcc-line-strong font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               >
                 <Copy className="w-3 h-3" />
                 <span>Copy YAML</span>
@@ -486,27 +488,27 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
             <textarea
               value={yamlCode}
               onChange={(e) => setYamlCode(e.target.value)}
-              className="flex-1 w-full bg-slate-900 p-3.5 rounded-xl border border-slate-800 text-emerald-400 font-mono text-[11px] leading-relaxed resize-none focus:outline-none focus:border-indigo-500 shadow-inner"
+              className="flex-1 w-full min-h-[220px] mcc-inset p-3.5 text-mcc-nominal font-mono text-[11px] leading-relaxed resize-none focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent focus:border-mcc-accent"
               spellCheck={false}
             />
           </div>
         </div>
 
         {/* Footer */}
-        <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex items-center justify-between text-[11px]">
-          <div className={`text-[11px] flex items-center space-x-1.5 ${yamlValidation.valid ? 'text-emerald-700' : 'text-rose-700'}`}>
+        <div className="bg-mcc-panel2 px-4 sm:px-6 py-3.5 border-t border-mcc-line flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+          <div className={`text-[11px] flex items-center space-x-1.5 ${yamlValidation.valid ? 'text-mcc-nominal' : 'text-mcc-critical'}`}>
             {yamlValidation.valid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
             <span>Schema Check: <strong className="font-bold">{yamlValidation.valid ? 'PASS (YAML + canonical scenario schema + supported fault)' : yamlValidation.error}</strong></span>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             {serverErrors.length > 0 && (
-              <span className="text-[10px] text-rose-700 font-bold max-w-[280px] truncate" title={serverErrors.join('\n')}>
+              <span className="text-[10px] text-mcc-critical font-bold max-w-[280px] truncate" title={serverErrors.join('\n')}>
                 Server: {serverErrors[0]}{serverErrors.length > 1 ? ` (+${serverErrors.length - 1} more)` : ''}
               </span>
             )}
             {flightTest.status && (
-              <span className="text-[10px] text-sky-700 font-bold max-w-[320px] truncate">{flightTest.status}</span>
+              <span className="text-[10px] text-mcc-info font-bold max-w-[320px] truncate">{flightTest.status}</span>
             )}
             {flightTest.report && (
               // W59: the badge is a claim ABOUT THE CURRENT DOCUMENT, so it is gated on
@@ -517,7 +519,7 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
               // operator needs to know WHY the verdict stopped applying.
               <span
                 className={`text-[10px] font-bold max-w-[340px] truncate ${
-                  testedYaml !== yamlCode ? 'text-amber-700' : flightTest.report.pass ? 'text-emerald-700' : 'text-rose-700'
+                  testedYaml !== yamlCode ? 'text-mcc-caution' : flightTest.report.pass ? 'text-mcc-nominal' : 'text-mcc-critical'
                 }`}
                 title={flightTest.report.verdict +
                   (flightTest.report.alarmTimings.length ? `\nFirst alarm: ${flightTest.report.alarmTimings[0].subsystem}/${flightTest.report.alarmTimings[0].severity} at T+${Number.isFinite(flightTest.report.alarmTimings[0].firedAt) ? flightTest.report.alarmTimings[0].firedAt.toFixed(0) : '—'}s` : '\nNo alarms fired') +
@@ -530,18 +532,20 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
               </span>
             )}
             <button
+              type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 font-bold shadow-sm"
+              className="px-3.5 py-1.5 bg-mcc-panel hover:bg-mcc-line text-mcc-text border border-mcc-line-strong font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={handleFlightTestButton}
               disabled={!yamlValidation.valid || flightTest.running || isPublishing}
-              className={`px-4 py-1.5 rounded-lg font-bold flex items-center space-x-1.5 shadow-md transition ${
+              className={`px-4 py-1.5 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
                 yamlValidation.valid && !flightTest.running && !isPublishing
-                  ? 'bg-sky-100 hover:bg-sky-200 text-sky-800 border border-sky-300'
-                  : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                  ? 'bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/50'
+                  : 'bg-mcc-panel text-mcc-faint border border-mcc-line cursor-not-allowed'
               }`}
               title="ADV-06: simulate this pack on the headless twin — fault ramp + step replay — before you publish"
             >
@@ -549,12 +553,13 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
               <span>{flightTest.running ? 'Flight-testing…' : 'Flight Test'}</span>
             </button>
             <button
+              type="button"
               onClick={handlePublishToServer}
               disabled={!yamlValidation.valid || isPublishing}
-              className={`px-4 py-1.5 rounded-lg font-bold flex items-center space-x-1.5 shadow-md transition ${
+              className={`px-4 py-1.5 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
                 yamlValidation.valid && !isPublishing
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                  ? 'bg-mcc-nominal hover:bg-mcc-nominal/90 text-mcc-void'
+                  : 'bg-mcc-panel text-mcc-faint border border-mcc-line cursor-not-allowed'
               }`}
               title="Publish this scenario to the server (instructor JWT) and hot-reload the library — flight-tested first (ADV-06)"
             >
@@ -562,12 +567,13 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
               <span>{isPublishing ? 'Publishing…' : 'Save to Server'}</span>
             </button>
             <button
+              type="button"
               onClick={handleSaveScenario}
               disabled={!yamlValidation.valid}
-              className={`px-4 py-1.5 rounded-lg font-bold flex items-center space-x-1.5 shadow-md ${
+              className={`px-4 py-1.5 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
                 yamlValidation.valid
-                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                  : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                  ? 'bg-mcc-info hover:bg-mcc-info/90 text-mcc-void'
+                  : 'bg-mcc-panel text-mcc-faint border border-mcc-line cursor-not-allowed'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />

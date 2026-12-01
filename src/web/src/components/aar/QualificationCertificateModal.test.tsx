@@ -873,6 +873,39 @@ describe('W59 · certificate modal chrome', () => {
     fireEvent.click(screen.getByLabelText('Close qualification certificate'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('darkens modal outer chrome & CTAs while keeping certificate-print-body paper-white and footer responsive', async () => {
+    const { container } = await mountCertificate(record());
+    const printRoot = container.querySelector('.certificate-print-root') as HTMLElement;
+    expect(printRoot.classList.contains('bg-mcc-panel')).toBe(true);
+    expect(printRoot.classList.contains('border-mcc-line-strong')).toBe(true);
+    expect(printRoot.classList.contains('text-mcc-text')).toBe(true);
+    expect(printRoot.classList.contains('bg-white')).toBe(false);
+    expect(printRoot.classList.contains('rounded-2xl')).toBe(false);
+
+    const toolbar = printRoot.firstElementChild as HTMLElement;
+    expect(toolbar.classList.contains('bg-mcc-panel2')).toBe(true);
+    expect(toolbar.classList.contains('flex-wrap')).toBe(true);
+    expect(toolbar.classList.contains('gap-2')).toBe(true);
+
+    const exportBtn = screen.getByLabelText('Download qualification certificate');
+    expect(exportBtn.classList.contains('bg-mcc-info')).toBe(true);
+    expect(exportBtn.classList.contains('text-mcc-void')).toBe(true);
+    expect(exportBtn.classList.contains('focus-visible:ring-2')).toBe(true);
+
+    const signedBtn = screen.getByLabelText('Download RS256-signed verification bundle');
+    expect(signedBtn.classList.contains('bg-mcc-nominal')).toBe(true);
+    expect(signedBtn.classList.contains('text-mcc-void')).toBe(true);
+
+    const printBody = container.querySelector('.certificate-print-body') as HTMLElement;
+    expect(printBody.classList.contains('bg-gradient-to-b')).toBe(true);
+    expect(printBody.classList.contains('text-slate-800')).toBe(true);
+
+    const footer = printBody.lastElementChild as HTMLElement;
+    expect(footer.classList.contains('flex-col')).toBe(true);
+    expect(footer.classList.contains('sm:flex-row')).toBe(true);
+    expect(footer.classList.contains('gap-4')).toBe(true);
+  });
 });
 // ─── signed export — the artefact a review board verifies ────────────────────
 //

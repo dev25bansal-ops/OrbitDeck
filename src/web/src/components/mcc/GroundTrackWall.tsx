@@ -466,7 +466,7 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
       {kpInfo && (
         <div
           data-testid="kp-storm-badge"
-          className={`absolute top-1.5 right-1.5 z-10 flex flex-col items-end gap-0.5 rounded-sm border px-1.5 py-0.5 font-mono text-[9px] leading-tight pointer-events-none ${
+          className={`absolute top-1.5 right-1.5 z-10 flex flex-col items-end gap-0.5 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] leading-tight pointer-events-none ${
             kpInfo.stale || kpInfo.noData
               ? 'border-mcc-line bg-mcc-panel/85 text-mcc-dim'
               : kpInfo.band === 'SEVERE' || kpInfo.band === 'STORM'
@@ -477,7 +477,7 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
                 : kpInfo.band === 'UNSETTLED'
                   ? 'border-mcc-caution/60 bg-mcc-panel/85 text-mcc-caution'
                   : 'border-mcc-line bg-mcc-panel/85 text-mcc-nominal'
-          } ${compact ? '' : 'text-[10px]'}`}
+          }`}
         >
           <span data-testid="kp-band-label" className="flex items-center gap-1">
             {/* W50: availability dot — amber for stale/offline, red for no
@@ -498,7 +498,7 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
       )}
 
       {!compact && (
-        <div className="flex items-center gap-4 px-2.5 py-1.5 border-t border-mcc-line text-[9px] font-mono text-mcc-dim">
+        <div className="flex items-center gap-4 px-2.5 py-1.5 border-t border-mcc-line text-[10px] font-mono text-mcc-dim">
           <span className="flex items-center gap-1.5">
             <span className="inline-block w-4 h-0.5 bg-mcc-info" /> TRACK
           </span>

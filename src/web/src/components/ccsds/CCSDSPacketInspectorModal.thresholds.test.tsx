@@ -262,11 +262,11 @@ describe('W60 (CCS-THRESH) RW-2 bearing temperature uses the REACTION-WHEEL tier
       makeState({ reactionWheels: [wheel({ temperatureC: HOT })] }),
       ADCS_ROLL,
     );
-    expect(valueClass('RW-2 Bearing Temp:')).toContain('text-emerald-700');
+    expect(valueClass('RW-2 Bearing Temp:')).toContain('text-mcc-nominal');
   });
 
   /**
-   * The term is still enforced. A wheel above its own 45 °C tier must still render red —
+   * The term is still enforced. A wheel above its own critical tier must still render critical —
    * without this, simply deleting the temperature term would satisfy the test above.
    */
   it('still faults a wheel above its own critical tier', () => {
@@ -274,7 +274,7 @@ describe('W60 (CCS-THRESH) RW-2 bearing temperature uses the REACTION-WHEEL tier
       makeState({ reactionWheels: [wheel({ temperatureC: THRESHOLDS.rw2Temp.critC + 1 })] }),
       ADCS_ROLL,
     );
-    expect(valueClass('RW-2 Bearing Temp:')).toContain('text-rose-600');
+    expect(valueClass('RW-2 Bearing Temp:')).toContain('text-mcc-critical');
   });
 });
 
@@ -293,16 +293,16 @@ describe('W60 (CCS-THRESH) RW-2 current draw reads the shared trip constant', ()
       makeState({ reactionWheels: [wheel({ currentDrawAmps: justOverTrip })] }),
       ADCS_ROLL,
     );
-    expect(valueClass('RW-2 Current Draw:')).toContain('text-rose-600');
+    expect(valueClass('RW-2 Current Draw:')).toContain('text-mcc-critical');
   });
 
-  /** The healthy control — without it, "always red" would satisfy the test above. */
+  /** The healthy control — without it, "always critical" would satisfy the test above. */
   it('leaves a nominal wheel green', () => {
     const { valueClass } = probe(
       makeState({ reactionWheels: [wheel({ currentDrawAmps: 0.38 })] }),
       ADCS_ROLL,
     );
-    expect(valueClass('RW-2 Current Draw:')).toContain('text-emerald-700');
+    expect(valueClass('RW-2 Current Draw:')).toContain('text-mcc-nominal');
   });
 });
 

@@ -509,12 +509,14 @@ describe('W59 (AUDIT-3) · campaign scenario progression and terminal state', ()
     const rows = list!.querySelectorAll(':scope > div');
     expect(rows).toHaveLength(campaignJson.scenarios.length);
 
-    // Terminal row (index 9)
+    // Terminal row (index 9). The dark MCC palette expresses "completed" with the
+    // nominal-status tint/border pair (the light `bg-emerald-50 border-emerald-300`
+    // this assertion originally read), and "running" with the info pair.
     const lastRow = rows[rows.length - 1];
-    expect(lastRow.className).toContain('bg-emerald-50');
-    expect(lastRow.className).toContain('border-emerald-300');
-    expect(lastRow.className).not.toContain('bg-sky-50');
-    expect(lastRow.className).not.toContain('ring-sky-300');
+    expect(lastRow.className).toContain('bg-mcc-nominal/10');
+    expect(lastRow.className).toContain('border-mcc-nominal/40');
+    expect(lastRow.className).not.toContain('bg-mcc-info/15');
+    expect(lastRow.className).not.toContain('ring-mcc-info/40');
 
     // Badge shows status, not RUNNING
     const badge = lastRow.querySelector('span.rounded');

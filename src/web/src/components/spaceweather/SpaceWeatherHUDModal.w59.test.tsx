@@ -330,3 +330,22 @@ describe('W59 — derived classifications follow the live values', () => {
 function spaceWaterInSAA() {
   return spaceWeather({ isInSaaRegion: true, seuRiskLevel: 'HIGH' });
 }
+
+describe('SpaceWeatherHUDModal — dark MCC surface, focus rings, and responsive layout', () => {
+  it('renders on the dark MCC palette with zero light-mode classes, focus rings, and responsive grids', () => {
+    const { container } = renderHud(spaceWaterInSAA());
+    const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog).toBeTruthy();
+    expect(dialog.className).toContain('bg-black/70');
+    expect(dialog.innerHTML).not.toMatch(/\b(bg-white|bg-slate-50|bg-slate-100|bg-slate-200|rounded-2xl)\b/);
+    expect(dialog.querySelector('.bg-mcc-panel')).toBeTruthy();
+
+    const closeBtn = dialog.querySelector('button[aria-label="Close space weather monitor"]') as HTMLButtonElement;
+    expect(closeBtn).toBeTruthy();
+    expect(closeBtn.className).toContain('focus-visible:ring-2');
+    expect(closeBtn.className).toContain('focus-visible:ring-mcc-accent');
+
+    const kpiGrid = dialog.querySelector('.grid.grid-cols-1.sm\\:grid-cols-2');
+    expect(kpiGrid).toBeTruthy();
+  });
+});

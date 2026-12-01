@@ -96,13 +96,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
     <div
       role="region"
       aria-label="Instructor Injection Deck"
-      className="flex flex-col h-full bg-white border border-slate-300 rounded-2xl overflow-hidden shadow-2xl font-mono text-xs"
+      className="flex flex-col h-full bg-mcc-panel border border-mcc-line-strong overflow-hidden shadow-2xl font-mono text-xs"
     >
       {/* Header */}
-      <div className="bg-slate-50 p-3.5 border-b border-slate-200 flex items-center justify-between">
+      <div className="bg-mcc-panel2 p-3.5 border-b border-mcc-line flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center space-x-2">
-          <Sliders className="w-4 h-4 text-amber-600" />
-          <span className="font-bold text-slate-900 uppercase tracking-wider">
+          <Sliders className="w-4 h-4 text-mcc-caution shrink-0" />
+          <span className="font-bold text-mcc-text uppercase tracking-wider">
             INSTRUCTOR INJECTION DECK
           </span>
         </div>
@@ -110,18 +110,18 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
           type="button"
           onClick={onClearAllFaults}
           aria-label="Reset nominal telemetry and clear all faults"
-          className="px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg border border-emerald-300 transition flex items-center space-x-1 font-bold shadow-sm"
+          className="px-3 py-1 bg-mcc-nominal/15 hover:bg-mcc-nominal/25 text-mcc-nominal border border-mcc-nominal/40 transition flex items-center space-x-1 font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
         >
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+          <ShieldCheck className="w-3.5 h-3.5 text-mcc-nominal" />
           <span>Reset Nominal</span>
         </button>
       </div>
 
-      <div className="p-4 flex-1 overflow-y-auto space-y-4 bg-slate-50/50">
+      <div className="p-4 flex-1 overflow-y-auto space-y-4 bg-mcc-void">
         {/* Scenario Selection & Authoring Studio Trigger */}
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-slate-600 uppercase">
+          <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
+            <span className="text-[11px] font-bold text-mcc-dim uppercase">
               Curated FDIR Scenarios ({scenarios?.length ?? 0})
             </span>
             {onOpenAuthoringStudio && (
@@ -129,9 +129,9 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 type="button"
                 onClick={onOpenAuthoringStudio}
                 aria-label="Author YAML in scenario authoring studio"
-                className="px-2.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-md border border-indigo-300 transition text-[10px] flex items-center space-x-1 font-bold shadow-sm"
+                className="px-2.5 py-0.5 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/40 transition text-[10px] flex items-center space-x-1 font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               >
-                <PlusCircle className="w-3 h-3 text-indigo-600" />
+                <PlusCircle className="w-3 h-3 text-mcc-info" />
                 <span>Author YAML</span>
               </button>
             )}
@@ -147,24 +147,24 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                   onClick={() => onSelectScenario?.(sc)}
                   aria-pressed={isSelected}
                   aria-label={`Select scenario ${sc.code}: ${sc.title ?? 'Untitled'}`}
-                  className={`w-full text-left p-3 rounded-xl border transition shadow-sm flex items-center justify-between ${
+                  className={`w-full text-left p-3 border transition flex items-center justify-between gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
                     isSelected
-                      ? 'bg-sky-50 border-sky-500 text-sky-900 ring-2 ring-sky-400/20'
-                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      ? 'bg-mcc-info/15 border-mcc-info text-mcc-text ring-1 ring-mcc-info/40'
+                      : 'bg-mcc-panel border-mcc-line text-mcc-dim hover:border-mcc-line-strong hover:bg-mcc-panel2 hover:text-mcc-text'
                   }`}
                 >
                   <div>
-                    <div className="flex items-center space-x-2">
-                      <span className="bg-slate-100 text-slate-800 px-1.5 py-0.2 rounded font-bold text-[10px] border border-slate-200">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="bg-mcc-panel2 text-mcc-text px-1.5 py-0.5 font-bold text-[10px] border border-mcc-line-strong">
                         {sc.code}
                       </span>
-                      <span className="font-bold">{sc.title}</span>
+                      <span className="font-bold text-mcc-text">{sc.title}</span>
                     </div>
-                    <p className="text-[10px] text-slate-500 mt-1 line-clamp-1">
+                    <p className="text-[10px] text-mcc-faint mt-1 line-clamp-1">
                       {sc.summary}
                     </p>
                   </div>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${isSelected ? 'text-sky-600' : 'text-slate-400'}`} />
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${isSelected ? 'text-mcc-info' : 'text-mcc-faint'}`} />
                 </button>
               );
             })}
@@ -173,13 +173,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
 
         {/* Manual Subsystem Fault Injection */}
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-slate-600 uppercase">
+          <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
+            <span className="text-[11px] font-bold text-mcc-dim uppercase">
               Manual Subsystem Injections
             </span>
-            <div className="flex items-center space-x-1 text-[10px] text-slate-500 font-semibold">
+            <div className="flex items-center space-x-1 text-[10px] text-mcc-dim font-semibold">
               <label htmlFor="fault-intensity">Severity:</label>
-              <output htmlFor="fault-intensity" className="text-amber-700 font-bold">
+              <output htmlFor="fault-intensity" className="text-mcc-caution font-bold">
                 {(Number.isFinite(intensity) ? intensity : 1.0).toFixed(1)}x
               </output>
             </div>
@@ -196,23 +196,23 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                 const v = Number(event.target.value);
                 setIntensity(Number.isFinite(v) ? v : 1.0);
               }}
-              className="flex-1 accent-amber-600"
+              className="flex-1 accent-mcc-caution focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             />
-            <span className="text-[9px] text-slate-400">{INTENSITY_MIN.toFixed(1)}×–{INTENSITY_MAX.toFixed(1)}×</span>
+            <span className="text-[9px] text-mcc-faint">{INTENSITY_MIN.toFixed(1)}×–{INTENSITY_MAX.toFixed(1)}×</span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {admitsFault('RW2_BEARING_DEGRADATION') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('RW2_BEARING_DEGRADATION', intensity)}
-              className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
+              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-rose-700 font-bold">
-                <Activity className="w-3.5 h-3.5 text-rose-600" />
+              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+                <Activity className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>ADCS: RW-2 Friction</span>
               </div>
-              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
                 Ramps bearing friction to {rw2FrictionCeiling} (saturates ~{rw2FrictionSaturationSec}s)
               </p>
             </button>
@@ -222,13 +222,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('BATTERY_CELL2_THERMAL_RUNAWAY', intensity)}
-              className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
+              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-rose-700 font-bold">
-                <Flame className="w-3.5 h-3.5 text-rose-600" />
+              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+                <Flame className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>EPS: Cell #2 Excursion</span>
               </div>
-              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
                 Triggers battery short &gt;{EPS_CELL.emergencyTempC}°C
               </p>
             </button>
@@ -238,13 +238,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('STAR_TRACKER_LOCK_LOSS', intensity)}
-              className="p-2.5 bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl text-left transition group shadow-sm"
+              className="p-2.5 bg-mcc-panel hover:bg-mcc-caution/15 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-amber-800 font-bold">
-                <Radio className="w-3.5 h-3.5 text-amber-600" />
+              <div className="flex items-center space-x-1.5 text-mcc-caution font-bold">
+                <Radio className="w-3.5 h-3.5 text-mcc-caution" />
                 <span>ADCS: ST-1 Lock Loss</span>
               </div>
-              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
                 Corrupts star pattern FPGA
               </p>
             </button>
@@ -260,13 +260,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('PROPULSION_OVERPRESSURE', intensity)}
-              className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
+              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-rose-700 font-bold">
-                <Flame className="w-3.5 h-3.5 text-rose-600" />
+              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+                <Flame className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>PROP: Tank Overpressure</span>
               </div>
-              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
                 Ramps tank pressure toward burst; vents via PROPULSION_PURGE_VALVE
               </p>
             </button>
@@ -276,13 +276,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('COMMS_LINK_LOSS', intensity)}
-              className="p-2.5 bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl text-left transition group shadow-sm"
+              className="p-2.5 bg-mcc-panel hover:bg-mcc-caution/15 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-amber-800 font-bold">
-                <Antenna className="w-3.5 h-3.5 text-amber-600" />
+              <div className="flex items-center space-x-1.5 text-mcc-caution font-bold">
+                <Antenna className="w-3.5 h-3.5 text-mcc-caution" />
                 <span>TTC: Transponder Power Loss</span>
               </div>
-              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
                 TX power collapses; downlink drops during a pass (watch TX POWER)
               </p>
             </button>
@@ -292,13 +292,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('POWER_RAIL_FAILURE', intensity)}
-              className="p-2.5 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-400 rounded-xl text-left transition group shadow-sm"
+              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-rose-700 font-bold">
-                <Zap className="w-3.5 h-3.5 text-rose-600" />
+              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+                <Zap className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>EPS: Bus Rail Collapse</span>
               </div>
-              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
                 Drags the regulated bus below its 24 V redline
               </p>
             </button>
@@ -308,13 +308,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('SENSOR_RAIL_DROPOUT', intensity)}
-              className="p-2.5 bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl text-left transition group shadow-sm"
+              className="p-2.5 bg-mcc-panel hover:bg-mcc-caution/15 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-amber-800 font-bold">
-                <Thermometer className="w-3.5 h-3.5 text-amber-600" />
+              <div className="flex items-center space-x-1.5 text-mcc-caution font-bold">
+                <Thermometer className="w-3.5 h-3.5 text-mcc-caution" />
                 <span>EPS: Sensor Rail Dead</span>
               </div>
-              <p className="text-[10px] text-slate-500 group-hover:text-slate-600 mt-0.5">
+              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
                 Cell-1 thermistor reads open-circuit while the bus stays nominal
               </p>
             </button>

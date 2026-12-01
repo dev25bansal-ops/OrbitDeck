@@ -26,8 +26,9 @@
  * AICoPilotModal.test.tsx — no `as unknown as`). The local send path needs no
  * gateway: `getApiToken` returns null (no server in jsdom), so the component
  * streams the deterministic local keyword router; the CRITICAL hazard bubble is
- * the `.bg-rose-50.rounded-bl-none` node, same DOM signal the W62 battery test
- * reads.
+ * the `[data-hazard-level="CRITICAL"].rounded-bl-none` node, same DOM signal
+ * the W62 battery test reads (the explicit hazard attribute on the bubble,
+ * which the dark MCC palette renders as `bg-mcc-critical/15`).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -143,7 +144,7 @@ async function ask(query: string): Promise<void> {
 }
 
 function criticalBubbleCount(): number {
-  return Array.from(document.querySelectorAll('.bg-rose-50')).filter((el) =>
+  return Array.from(document.querySelectorAll('[data-hazard-level="CRITICAL"]')).filter((el) =>
     el.classList.contains('rounded-bl-none'),
   ).length;
 }

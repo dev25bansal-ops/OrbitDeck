@@ -409,23 +409,23 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-50 text-slate-700 border border-slate-300 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
-        <div className="p-6 space-y-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-mcc-panel text-mcc-text border border-mcc-line-strong max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl font-mono text-xs">
+        <div className="p-4 sm:p-6 space-y-4">
       {/* status row */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-mcc-line">
         <div className="flex items-center space-x-2">
-          {connected ? <Wifi className="w-4 h-4 text-emerald-600" /> : <WifiOff className="w-4 h-4 text-slate-400" />}
-          <span className="text-[11px] font-bold text-slate-600">
+          {connected ? <Wifi className="w-4 h-4 text-mcc-nominal" /> : <WifiOff className="w-4 h-4 text-mcc-faint" />}
+          <span className="text-[11px] font-bold text-mcc-text">
             {connected ? `GATEWAY LINKED · SEAT: ${role.toUpperCase()}` : 'NOT CONNECTED'}
           </span>
         </div>
-        <span id={headingId} className="text-[10px] text-slate-400 font-mono">room: {roomId}</span>
+        <span id={headingId} className="text-[10px] text-mcc-dim font-mono">room: {roomId}</span>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close multiplayer training room"
-          className="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition"
+          className="text-mcc-dim hover:text-mcc-text p-1 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
         >
           <X className="w-4 h-4" />
         </button>
@@ -439,7 +439,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       {(lastError ?? gatewayError) && (
         <div
           role="alert"
-          className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-rose-700 flex items-start space-x-2"
+          className="p-3 bg-mcc-critical/15 border border-mcc-critical/50 text-mcc-critical flex items-start space-x-2"
         >
           <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
           <span className="text-[11px]">{lastError ?? gatewayError}</span>
@@ -450,15 +450,18 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       {phase === 'setup' && (
         <div className="space-y-3">
           <div>
-            <label className="block text-[10px] font-bold text-slate-500 mb-1">SEAT ROLE</label>
-            <div className="grid grid-cols-3 gap-2">
+            <label className="block text-[10px] font-bold text-mcc-dim mb-1">SEAT ROLE</label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {ROLES.map((r) => (
                 <button
+                  type="button"
                   key={r}
                   onClick={() => setRole(r)}
                   aria-pressed={role === r}
-                  className={`px-3 py-2 rounded-xl border text-[11px] font-bold transition ${
-                    role === r ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                  className={`px-3 py-2 border text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
+                    role === r
+                      ? 'bg-mcc-info text-mcc-void border-mcc-info'
+                      : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:text-mcc-text hover:border-mcc-line-strong'
                   }`}
                 >
                   {r.toUpperCase()}
@@ -469,8 +472,8 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
 
           {role !== 'trainee' && (
             <div>
-              <label htmlFor="multiplayer-secret-input" className="block text-[10px] font-bold text-slate-500 mb-1">
-                REGISTRATION SECRET <span className="text-slate-400 font-normal">(server TOKEN_REGISTRATION_SECRET — privileged roles are secret-gated)</span>
+              <label htmlFor="multiplayer-secret-input" className="block text-[10px] font-bold text-mcc-dim mb-1">
+                REGISTRATION SECRET <span className="text-mcc-faint font-normal">(server TOKEN_REGISTRATION_SECRET — privileged roles are secret-gated)</span>
               </label>
               <input
                 id="multiplayer-secret-input"
@@ -478,26 +481,27 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
                 placeholder="server's TOKEN_REGISTRATION_SECRET"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                className="w-full px-3 py-2 mcc-inset text-mcc-text placeholder:text-mcc-faint text-[11px] font-mono focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent focus:border-mcc-accent"
               />
             </div>
           )}
 
           <div>
-            <label htmlFor="multiplayer-room-id-input" className="block text-[10px] font-bold text-slate-500 mb-1">ROOM ID</label>
+            <label htmlFor="multiplayer-room-id-input" className="block text-[10px] font-bold text-mcc-dim mb-1">ROOM ID</label>
             <input
               id="multiplayer-room-id-input"
               value={roomId}
               onChange={(e) => setRoomId(e.target.value.trim())}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              className="w-full px-3 py-2 mcc-inset text-mcc-text placeholder:text-mcc-faint text-[11px] font-mono focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent focus:border-mcc-accent"
             />
-            <p className="text-[10px] text-slate-400 mt-1">Letters, digits, dash, underscore — max 64 chars.</p>
+            <p className="text-[10px] text-mcc-faint mt-1">Letters, digits, dash, underscore — max 64 chars.</p>
           </div>
 
           <button
+            type="button"
             onClick={handleConnect}
             disabled={busy || roomId.length === 0}
-            className="w-full px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition"
+            className="w-full px-4 py-2.5 bg-mcc-info hover:bg-mcc-info/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
             {busy ? 'CONNECTING…' : `CONNECT AS ${role.toUpperCase()}`}
           </button>
@@ -507,22 +511,24 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       {/* connected: create/join */}
       {phase === 'connected' && (
         <div className="space-y-3">
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[11px] text-mcc-dim">
             Gateway linked. {role === 'instructor' ? 'Open a room, then join it.' : "Join the instructor's room."}
           </p>
           {role === 'instructor' && (
             <button
+              type="button"
               onClick={handleCreateRoom}
               disabled={busy}
-              className="w-full px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition"
+              className="w-full px-4 py-2.5 bg-mcc-nominal hover:bg-mcc-nominal/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               {busy ? 'CREATING…' : 'CREATE + JOIN ROOM'}
             </button>
           )}
           <button
+            type="button"
             onClick={handleJoin}
             disabled={busy}
-            className="w-full px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition"
+            className="w-full px-4 py-2.5 bg-mcc-info hover:bg-mcc-info/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
             {busy ? 'JOINING…' : 'JOIN ROOM'}
           </button>
@@ -536,20 +542,20 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       {phase === 'joined' && (
         <div className="space-y-4">
           {session && (
-            <div className="p-3 bg-white border border-slate-300 rounded-xl space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+            <div className="p-3 bg-mcc-panel2 border border-mcc-line space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-mcc-text">
                 <span className="flex items-center space-x-1.5"><Users className="w-3.5 h-3.5" /> SESSION</span>
-                <span className="font-mono text-[10px] text-slate-400">{session.roomId}</span>
+                <span className="font-mono text-[10px] text-mcc-dim">{session.roomId}</span>
               </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-slate-500 font-mono">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-mcc-dim font-mono">
                 <span>scenario: {session.scenarioId}</span>
                 <span>spacecraft: {session.spacecraftId}</span>
                 <span>trainees: {session.traineeCount}</span>
                 <span>instructor: {session.instructorPresent ? 'present' : 'absent'}</span>
                 {/* S1 m-1: the gateway derives hosting from the host seat's
                     presence in the broadcast — surfaced here honestly. */}
-                <span className="col-span-2">host: {session.hostedBy ? `hosted by ${session.hostedBy}` : 'unclaimed'}</span>
-                <span className="col-span-2">active faults: {session.activeFaults.length ? session.activeFaults.join(', ') : 'none'}</span>
+                <span className="sm:col-span-2">host: {session.hostedBy ? `hosted by ${session.hostedBy}` : 'unclaimed'}</span>
+                <span className="sm:col-span-2">active faults: {session.activeFaults.length ? session.activeFaults.join(', ') : 'none'}</span>
               </div>
             </div>
           )}
@@ -557,7 +563,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
           {!session && (
             <div
               role="status"
-              className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-[11px] text-amber-800 space-y-1"
+              className="p-3 bg-mcc-caution/15 border border-mcc-caution/50 text-[11px] text-mcc-caution space-y-1"
             >
               <p className="font-bold">Waiting for the room&rsquo;s session broadcast&hellip;</p>
               <p>
@@ -567,41 +573,47 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
+              type="button"
               onClick={handleToggleHost}
               aria-pressed={hosting}
-              className={`px-3 py-2.5 rounded-xl border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 ${
-                hosting ? 'bg-amber-500 text-white border-amber-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+              className={`px-3 py-2.5 border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
+                hosting
+                  ? 'bg-mcc-caution text-mcc-void border-mcc-caution'
+                  : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:text-mcc-text hover:border-mcc-line-strong'
               }`}
             >
               <MonitorPlay className="w-4 h-4" />
               <span>{hosting ? 'HOSTING PHYSICS (ON)' : 'HOST PHYSICS'}</span>
             </button>
             <button
+              type="button"
               onClick={handleToggleFollow}
               aria-pressed={following}
-              className={`px-3 py-2.5 rounded-xl border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 ${
-                following ? 'bg-sky-500 text-white border-sky-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+              className={`px-3 py-2.5 border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
+                following
+                  ? 'bg-mcc-info text-mcc-void border-mcc-info'
+                  : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:text-mcc-text hover:border-mcc-line-strong'
               }`}
             >
               <Eye className="w-4 h-4" />
               <span>{following ? 'FOLLOWING HOST (ON)' : 'FOLLOW HOST'}</span>
             </button>
           </div>
-          <p className="text-[10px] text-slate-400">
+          <p className="text-[10px] text-mcc-faint">
             Exactly one seat should HOST PHYSICS (it owns the twin — single-writer). Other seats FOLLOW.
           </p>
 
-          <div className="p-3 bg-white border border-slate-300 rounded-xl space-y-2">
-            <div className="text-[10px] font-bold text-slate-500">REMOTE FAULT INJECTION (to the host twin)</div>
-            <div className="flex space-x-2">
+          <div className="p-3 bg-mcc-panel2 border border-mcc-line space-y-2">
+            <div className="text-[10px] font-bold text-mcc-dim">REMOTE FAULT INJECTION (to the host twin)</div>
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
               <select
                 value={selectedFault}
                 onChange={(e) => setSelectedFault(e.target.value)}
                 aria-label="Remote fault type to inject"
                 disabled={!canInject}
-                className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white disabled:opacity-50"
+                className="flex-1 min-w-0 px-2 py-1.5 mcc-inset text-mcc-text text-[11px] font-mono disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               >
                 {canInject ? (
                   selectableFaults.map((f) => (
@@ -612,20 +624,21 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
                 )}
               </select>
               <button
+                type="button"
                 onClick={() => { if (canInject) injectRemote(selectedFault); }}
                 disabled={!canInject}
-                className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold transition"
+                className="px-3 py-1.5 bg-mcc-critical hover:bg-mcc-critical/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               >
                 INJECT
               </button>
             </div>
-            <div className="flex space-x-2">
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
               <select
                 value={selectedCommand}
                 onChange={(e) => setSelectedCommand(e.target.value)}
                 aria-label="Remote flight command to uplink"
                 disabled={!canUplink}
-                className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-[11px] font-mono bg-white disabled:opacity-50"
+                className="flex-1 min-w-0 px-2 py-1.5 mcc-inset text-mcc-text text-[11px] font-mono disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               >
                 {canUplink ? (
                   uplinkableCommands.map((c) => (
@@ -639,25 +652,28 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
                 )}
               </select>
               <button
+                type="button"
                 onClick={() => uplinkableCommands.length > 0 && uplinkRemote(selectedCommand)}
                 disabled={!canUplink}
-                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold transition"
+                className="px-3 py-1.5 bg-mcc-info hover:bg-mcc-info/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
               >
                 UPLINK
               </button>
             </div>
             <button
+              type="button"
               onClick={() => { if (canInject) clearRemote(); }}
               disabled={!canInject}
-              className="w-full px-3 py-1.5 bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 rounded-lg text-[11px] font-bold transition"
+              className="w-full px-3 py-1.5 bg-mcc-panel hover:bg-mcc-line disabled:opacity-50 disabled:cursor-not-allowed text-mcc-text border border-mcc-line-strong text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               CLEAR ALL FAULTS
             </button>
           </div>
 
           <button
+            type="button"
             onClick={teardown}
-            className="w-full px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-[11px] font-bold transition flex items-center justify-center space-x-1.5"
+            className="w-full px-3 py-2 bg-mcc-panel2 hover:bg-mcc-line text-mcc-dim hover:text-mcc-text border border-mcc-line text-[11px] font-bold transition flex items-center justify-center space-x-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>LEAVE ROOM</span>

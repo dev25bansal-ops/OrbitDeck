@@ -103,7 +103,7 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
       return {
         text: 'DATASETS NOT INSTALLED',
         title: 'The public datasets (OPSSAT-AD / Telemanom) are not installed on the server, so live telemetry is unavailable. See docs/installation.md §5.',
-        className: 'bg-amber-50 text-amber-900 border-amber-400',
+        className: 'bg-mcc-caution/15 text-mcc-caution border-mcc-caution/50',
       };
     }
     // LANE-4 (web-spaceweather) defect 4: a SUCCESSFUL POLL IS NOT A LIVE
@@ -133,14 +133,14 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
       return {
         text: `STALE FEED — ${names.toUpperCase()}`,
         title: `These feeds are past their freshness window but the gateway is still serving them (${ages}). The reading is real but no longer current — do not reason about a storm scenario from it.`,
-        className: 'bg-amber-50 text-amber-900 border-amber-400',
+        className: 'bg-mcc-caution/15 text-mcc-caution border-mcc-caution/50',
       };
     }
     if (feed.stale) {
       return {
         text: 'FEED STALE',
         title: `Live telemetry is not updating${feed.lastSuccessAt ? ` (last successful poll ${feed.lastSuccessAt})` : ''}. Values shown may be out of date.`,
-        className: 'bg-amber-50 text-amber-900 border-amber-400',
+        className: 'bg-mcc-caution/15 text-mcc-caution border-mcc-caution/50',
       };
     }
     if (feed.live) {
@@ -154,61 +154,62 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
           `Last successful poll ${feed.lastSuccessAt ?? 'unknown'}.` +
           // Say how fresh, so "Live Sync" is a claim the badge can back up.
           (oldest === undefined ? '' : ` Oldest feed is ${Math.round(oldest / 60000)} min old.`),
-        className: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+        className: 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/50',
       };
     }
     return {
       text: 'CONNECTING…',
       title: 'Waiting for the first successful live telemetry poll.',
-      className: 'bg-slate-100 text-slate-600 border-slate-300',
+      className: 'bg-mcc-panel text-mcc-dim border-mcc-line',
     };
   })();
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-300 rounded-2xl max-w-4xl w-full h-[84vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-mcc-panel text-mcc-text border border-mcc-line-strong max-w-4xl w-full h-[84vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
-        <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-amber-100 border border-amber-300 rounded-xl text-amber-700 shadow-sm">
+            <div className="p-2.5 bg-mcc-caution/15 border border-mcc-caution/40 text-mcc-caution">
               <SunMedium className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
-                <h2 id={headingId} className="text-sm font-bold text-slate-900">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id={headingId} className="text-sm font-bold text-mcc-text">
                   SPACE WEATHER & ORBITAL RADIATION ENVIRONMENT (SWPC FEED)
                 </h2>
-                <span className={`border text-[10px] px-2 py-0.5 rounded-full font-bold ${feedBadge.className}`} title={feedBadge.title}>
+                <span className={`border text-[10px] px-2 py-0.5 font-bold ${feedBadge.className}`} title={feedBadge.title}>
                   {feedBadge.text}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-[11px] text-mcc-dim mt-0.5">
                 Solar X-Ray Flares · Kp Geomagnetic Index · South Atlantic Anomaly (SAA) Radiation Belt Intercept
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close space weather monitor"
             title="Close space weather monitor"
-            className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
+            className="text-mcc-dim hover:text-mcc-text p-1.5 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Space Weather Environmental Matrix Grid */}
-        <div className="p-6 flex-1 overflow-y-auto space-y-4 bg-slate-50/50 text-slate-700">
+        <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto space-y-4 bg-mcc-void text-mcc-text">
           {/* Top Key Environmental Cards */}
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {/* Solar X-Ray Flux */}
-            <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-500 text-[10px] font-semibold">
+            <div className="p-4 bg-mcc-panel border border-mcc-line">
+              <div className="flex items-center justify-between text-mcc-dim text-[10px] font-semibold">
                 <span>SOLAR X-RAY FLUX</span>
-                <span className="bg-slate-100 px-1 py-0.2 rounded text-slate-600">1-8 Å</span>
+                <span className="bg-mcc-panel2 border border-mcc-line px-1.5 py-0.5 text-mcc-dim">1-8 Å</span>
               </div>
-              <div className="text-2xl font-bold text-amber-700 mt-1 flex items-baseline space-x-1.5">
+              <div className="text-2xl font-bold text-mcc-caution mt-1 flex flex-wrap items-baseline gap-x-1.5">
                 <span>{sw.solarXrayFlux}-Class</span>
                 {/* SW-NONFINITE: the magnitude was the ONE reading in this top grid left
                     ungated — every sibling (`kpIndex`, `protonFluxPfu`, `density`,
@@ -219,54 +220,54 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
                     is a number method), taking the modal to the root ErrorBoundary. The
                     class letter is a separate string field and is preserved — only the
                     unreadable magnitude is replaced by the shared absence marker. */}
-                <span className="text-xs text-slate-400 font-normal">
+                <span className="text-xs text-mcc-faint font-normal">
                   ({isReportable(sw.solarXrayMagnitude) ? `${sw.solarXrayMagnitude.toExponential(1)} W/m²` : ABSENT_READING})
                 </span>
               </div>
-              <div className="text-[10px] text-slate-500 mt-1">{xrayStatusText(sw.solarXrayFlux)}</div>
+              <div className="text-[10px] text-mcc-dim mt-1">{xrayStatusText(sw.solarXrayFlux)}</div>
             </div>
 
             {/* Planetary Kp Index */}
-            <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-500 text-[10px] font-semibold">
+            <div className="p-4 bg-mcc-panel border border-mcc-line">
+              <div className="flex items-center justify-between text-mcc-dim text-[10px] font-semibold">
                 <span>GEOMAGNETIC KP INDEX</span>
-                <span className="bg-slate-100 px-1 py-0.2 rounded text-slate-600">0 - 9</span>
+                <span className="bg-mcc-panel2 border border-mcc-line px-1.5 py-0.5 text-mcc-dim">0 - 9</span>
               </div>
-              <div className="text-2xl font-bold text-sky-700 mt-1">
+              <div className="text-2xl font-bold text-mcc-info mt-1">
                 {isReportable(sw.kpIndex) ? `Kp ${sw.kpIndex.toFixed(1)}` : ABSENT_READING}
               </div>
               {/* SW-NONFINITE: no band is claimed when the index itself is unreadable —
                   "G0 (No Storm Activity)" is a statement about the Earth, not about a NaN. */}
-              <div className="text-[10px] text-slate-500 mt-1">
+              <div className="text-[10px] text-mcc-dim mt-1">
                 {isReportable(sw.kpIndex)
                   ? kpStormText(sw.kpIndex)
                   : 'index unavailable — storm level not assessed'}
               </div>
             </div>
 
-            <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-500 text-[10px] font-semibold">
+            <div className="p-4 bg-mcc-panel border border-mcc-line">
+              <div className="flex items-center justify-between text-mcc-dim text-[10px] font-semibold">
                 <span>SOLAR WIND SPEED</span>
-                <span className="bg-slate-100 px-1 py-0.2 rounded text-slate-600">LIVE FEED</span>
+                <span className="bg-mcc-panel2 border border-mcc-line px-1.5 py-0.5 text-mcc-dim">LIVE FEED</span>
               </div>
-              <div className="text-2xl font-bold text-emerald-700 mt-1">
+              <div className="text-2xl font-bold text-mcc-nominal mt-1">
                 {isReportable(solarWindSpeed ?? NaN)
-                  ? <>{solarWindSpeed} <span className="text-xs font-normal text-slate-400">km/s</span></>
+                  ? <>{solarWindSpeed} <span className="text-xs font-normal text-mcc-faint">km/s</span></>
                   : ABSENT_READING}
               </div>
-              <div className="text-[10px] text-slate-500 mt-1">
+              <div className="text-[10px] text-mcc-dim mt-1">
                 Proton Flux: {isReportable(protonFlux) ? `${protonFlux.toFixed(1)} pfu · simulated` : ABSENT_READING}
               </div>
             </div>
 
             {/* Single Event Upset (SEU) Risk */}
-            <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-500 text-[10px] font-semibold">
+            <div className="p-4 bg-mcc-panel border border-mcc-line">
+              <div className="flex items-center justify-between text-mcc-dim text-[10px] font-semibold">
                 <span>SEU PROBABILITY</span>
-                <span className="bg-slate-100 px-1 py-0.2 rounded text-slate-600">FPGA / RAM</span>
+                <span className="bg-mcc-panel2 border border-mcc-line px-1.5 py-0.5 text-mcc-dim">FPGA / RAM</span>
               </div>
               <div className={`text-2xl font-bold mt-1 ${
-                sw.seuRiskLevel === 'NOMINAL' ? 'text-emerald-700' : 'text-rose-700'
+                sw.seuRiskLevel === 'NOMINAL' ? 'text-mcc-nominal' : 'text-mcc-critical'
               }`}>
                 {sw.seuRiskLevel}
               </div>
@@ -280,76 +281,78 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
                   decay rate both render "—" with "not available from current feed"), and this
                   cell now matches them. `seuRiskLevel` above IS computed — it arrives on
                   state — so the value an operator can act on is preserved. */}
-              <div className="text-[10px] text-slate-500 mt-1">Shielding: not modelled</div>
+              <div className="text-[10px] text-mcc-dim mt-1">Shielding: not modelled</div>
             </div>
           </div>
 
           {/* SAA Traversal Warning Banner */}
-          <div className={`p-4 rounded-xl border flex items-center justify-between shadow-sm ${
+          <div className={`p-4 border flex flex-wrap items-center justify-between gap-3 ${
             sw.isInSaaRegion
-              ? 'bg-rose-50 border-rose-400 text-rose-900 animate-pulse'
-              : 'bg-white border-slate-200 text-slate-800'
+              ? 'bg-mcc-critical/15 border-mcc-critical text-mcc-text animate-pulse'
+              : 'bg-mcc-panel border-mcc-line text-mcc-text'
           }`}>
             <div className="flex items-center space-x-3.5">
-              <ShieldAlert className={`w-6 h-6 ${sw.isInSaaRegion ? 'text-rose-600' : 'text-emerald-600'}`} />
+              <ShieldAlert className={`w-6 h-6 shrink-0 ${sw.isInSaaRegion ? 'text-mcc-critical' : 'text-mcc-nominal'}`} />
               <div>
                 <div className="font-bold text-xs">
                   {sw.isInSaaRegion ? 'CAUTION: SATELLITE INSIDE SOUTH ATLANTIC ANOMALY (SAA)' : 'SAA STATUS: OUTSIDE RADIATION BELT BOUNDARY'}
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-[11px] text-mcc-dim mt-0.5">
                   Van Allen inner radiation belt dips to 200–500 km between 0°–50°S latitude and 90°W–40°E longitude. Single-Event Upset (SEU) rate increases ~100× in optical and FPGA payload components.
                 </p>
               </div>
             </div>
 
-            <span className={`px-3 py-1 rounded-md text-[10px] font-bold uppercase shrink-0 ${
-              sw.isInSaaRegion ? 'bg-rose-100 text-rose-800 border border-rose-400' : 'bg-slate-100 text-emerald-800 border border-slate-300'
+            <span className={`px-3 py-1 text-[10px] font-bold uppercase shrink-0 border ${
+              sw.isInSaaRegion
+                ? 'bg-mcc-critical/15 text-mcc-critical border-mcc-critical'
+                : 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40'
             }`}>
               {sw.isInSaaRegion ? 'RADIATION INTERCEPT' : 'CLEAR TRAJECTORY'}
             </span>
           </div>
 
           {/* Atmospheric Density & Orbital Drag Model */}
-          <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2 shadow-sm">
-            <span className="font-bold text-sky-800 block text-xs">
+          <div className="p-4 bg-mcc-panel border border-mcc-line space-y-2">
+            <span className="font-bold text-mcc-info block text-xs">
               Jacchia-Bowman 2008 / NRLMSISE-00 Thermospheric Density Model
             </span>
-            <div className="grid grid-cols-3 gap-3 text-[11px] pt-1">
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                <span className="text-slate-500 text-[10px] block font-semibold">ATMOSPHERIC DENSITY</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[11px] pt-1">
+              <div className="p-3 mcc-inset">
+                <span className="text-mcc-dim text-[10px] block font-semibold">ATMOSPHERIC DENSITY</span>
                 {/* SW-NONFINITE: density feeds the ML thermal vector, so a NaN here would also
                     mis-detect upstream; render the absence rather than "NaN kg/m³". */}
-                <span className="font-bold text-slate-800 mt-0.5 block">
+                <span className="font-bold text-mcc-text mt-0.5 block">
                   {isReportable(sw.atmosphericDensityKgM3)
                     ? `${sw.atmosphericDensityKgM3.toExponential(3)} kg/m³`
                     : ABSENT_READING}
                 </span>
               </div>
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                <span className="text-slate-500 text-[10px] block font-semibold">SOLAR RADIO FLUX (F10.7)</span>
+              <div className="p-3 mcc-inset">
+                <span className="text-mcc-dim text-[10px] block font-semibold">SOLAR RADIO FLUX (F10.7)</span>
                 {typeof f107Flux === 'number' && Number.isFinite(f107Flux) ? (
-                  <span className="font-bold text-slate-800 mt-0.5 block">{f107Flux.toFixed(1)} sfu</span>
+                  <span className="font-bold text-mcc-text mt-0.5 block">{f107Flux.toFixed(1)} sfu</span>
                 ) : (
                   // FEAT-12: feed absent (cache warming / NOAA down) — no fake number.
-                  <span className="font-bold text-slate-400 mt-0.5 block">—</span>
+                  <span className="font-bold text-mcc-faint mt-0.5 block">—</span>
                 )}
                 {f107Flux === null && (
-                  <span className="text-[10px] text-slate-400 block">not available from current feed</span>
+                  <span className="text-[10px] text-mcc-faint block">not available from current feed</span>
                 )}
               </div>
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                <span className="text-slate-500 text-[10px] block font-semibold">ORBITAL DECAY RATE</span>
+              <div className="p-3 mcc-inset">
+                <span className="text-mcc-dim text-[10px] block font-semibold">ORBITAL DECAY RATE</span>
                 {/* FEAT-12: decay rate is not part of SpaceWeatherState or any
                     live feed — show an honest absence, keep the grid cell. */}
-                <span className="font-bold text-slate-400 mt-0.5 block">—</span>
-                <span className="text-[10px] text-slate-400 block">not available from current feed</span>
+                <span className="font-bold text-mcc-faint mt-0.5 block">—</span>
+                <span className="text-[10px] text-mcc-faint block">not available from current feed</span>
               </div>
             </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
+        <div className="bg-mcc-panel2 px-4 sm:px-6 py-3.5 border-t border-mcc-line flex flex-wrap items-center justify-between gap-2 text-[10px] text-mcc-dim shrink-0">
           <span>Space Environment Center / NOAA Space Weather Prediction Center Interface</span>
           {/* W59: this span read "Automatic Solar Radiation Pressure (SRP) Dynamic
               Compensation Active". There is no SRP implementation anywhere in this app —

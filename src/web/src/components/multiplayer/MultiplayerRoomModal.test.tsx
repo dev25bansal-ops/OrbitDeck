@@ -359,3 +359,34 @@ describe('MultiplayerRoomModal — the unmount effect is not re-created per rend
     expect(socketMock.connectionListeners.size).toBe(0);
   });
 });
+
+describe('MultiplayerRoomModal — dark MCC theme, contrast, focus rings, and responsive layout', () => {
+  it('renders on the dark MCC palette with zero light-mode utility classes and responsive grids', async () => {
+    await driveToJoined(true);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('bg-black/70');
+    const html = dialog.innerHTML;
+    expect(html).not.toMatch(/\b(bg-white|bg-slate-50|bg-slate-100|bg-slate-200|rounded-2xl)\b/);
+    expect(dialog.querySelector('.bg-mcc-panel')).toBeTruthy();
+
+    const leaveBtn = screen.getByRole('button', { name: /leave room/i });
+    expect(leaveBtn.className).toContain('focus-visible:ring-2');
+    expect(leaveBtn.className).toContain('focus-visible:ring-mcc-accent');
+
+    const closeBtn = screen.getByRole('button', { name: /close multiplayer training room/i });
+    expect(closeBtn.className).toContain('focus-visible:ring-2');
+    expect(closeBtn.className).toContain('focus-visible:ring-mcc-accent');
+
+    const hostBtn = screen.getByRole('button', { name: /^host physics$/i });
+    expect(hostBtn.parentElement?.className).toContain('grid-cols-1');
+  });
+
+  it('uses high-contrast void text on saturated CTA buttons', () => {
+    renderModal();
+    const connectBtn = screen.getByRole('button', { name: /^connect as trainee$/i });
+    expect(connectBtn.className).toContain('bg-mcc-info');
+    expect(connectBtn.className).toContain('text-mcc-void');
+    expect(connectBtn.className).toContain('focus-visible:ring-mcc-accent');
+  });
+});
+

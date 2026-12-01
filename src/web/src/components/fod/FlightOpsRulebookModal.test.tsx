@@ -28,9 +28,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { FOD_THRESHOLDS, isFodBatteryEmergency } from '@shared/fodThresholds';
 import { FlightOpsRulebookModal } from './FlightOpsRulebookModal';
 
-/** Closest card wrapper of a rule id chip (the chip is `rounded-md`, the card `rounded-xl`). */
+/** Closest card wrapper of a rule id chip. */
 function cardOf(ruleId: string): HTMLElement {
-  const card = screen.getByText(ruleId).closest('div[class*="rounded-xl"]');
+  const card = screen.getByText(ruleId).closest('div[data-testid="rulebook-card"]');
   if (!(card instanceof HTMLElement)) {
     throw new Error(`no rulebook card rendered for ${ruleId}`);
   }
@@ -47,7 +47,7 @@ function triggerOf(ruleId: string): string {
 }
 
 function renderedCardCount(): number {
-  return document.querySelectorAll('div[class*="rounded-xl"][class*="space-y-2"]').length;
+  return document.querySelectorAll('div[data-testid="rulebook-card"]').length;
 }
 
 afterEach(cleanup);
@@ -189,5 +189,24 @@ describe('Rulebook behaviour (first coverage for an untested modal)', () => {
     }
     fireEvent.click(closeButton);
     expect(closed).toBe(1);
+  });
+
+  it('uses the dark MCC palette, responsive card grid, and focus-visible rings with no light-mode classes', () => {
+    const { container } = render(<FlightOpsRulebookModal onClose={() => undefined} />);
+
+    const html = container.innerHTML;
+    for (const forbidden of ['bg-white', 'bg-slate-50', 'bg-slate-100', 'text-slate-900', 'bg-sky-600', 'rounded-2xl']) {
+      expect(html).not.toContain(forbidden);
+    }
+
+    const activeFilter = screen.getByRole('button', { name: /Filter by ALL subsystem/i });
+    expect(activeFilter.className).toContain('bg-mcc-info');
+    expect(activeFilter.className).toContain('text-mcc-void');
+    expect(activeFilter.className).toContain('focus-visible:ring-mcc-accent');
+
+    const search = screen.getByPlaceholderText('Search malfunction rules...');
+    expect(search.className).toContain('focus-visible:ring-mcc-accent');
+
+    expect(container.querySelector('.grid-cols-1.md\\:grid-cols-2')).not.toBeNull();
   });
 });

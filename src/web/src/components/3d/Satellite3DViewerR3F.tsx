@@ -1135,7 +1135,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
         </div>
 
         {/* Viewport Navigation Bar (Row 2: Camera Presets on Left, Frame & Speed on Right) */}
-        <div className="absolute top-12 left-3 right-3 z-10 flex items-center justify-between pointer-events-none gap-2">
+        <div className="absolute top-12 left-3 right-3 z-10 flex flex-wrap items-center justify-between pointer-events-none gap-2 gap-y-1">
           {/* Camera Presets Segmented Group */}
           <div className="flex items-center bg-mcc-panel/92 backdrop-blur-md  border border-mcc-line shadow text-xs pointer-events-auto" role="group" aria-label="Camera presets">
             <button
@@ -1144,8 +1144,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               aria-label="Camera: Free Orbit Preset"
               className={`px-2 py-1 rounded-l-lg flex items-center space-x-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'default' && shadingMode !== 'wireframe'
-                  ? 'bg-sky-600 text-white font-bold'
-                  : 'text-mcc-text hover:text-sky-600'
+                  ? 'bg-mcc-info text-mcc-void font-bold'
+                  : 'text-mcc-text hover:text-mcc-info'
               }`}
               title="Camera: Free Orbit Preset"
             >
@@ -1158,8 +1158,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               aria-label="Camera: Nadir Earth-Facing Payload"
               className={`px-2 py-1 flex items-center space-x-1 border-l border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'nadir' && shadingMode !== 'wireframe'
-                  ? 'bg-sky-600 text-white font-bold'
-                  : 'text-mcc-text hover:text-sky-600'
+                  ? 'bg-mcc-info text-mcc-void font-bold'
+                  : 'text-mcc-text hover:text-mcc-info'
               }`}
               title="Camera: Nadir Earth-Facing Payload"
             >
@@ -1172,8 +1172,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               aria-label="Camera: Solar Array Wings"
               className={`px-2 py-1 flex items-center space-x-1 border-l border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'solar' && shadingMode !== 'wireframe'
-                  ? 'bg-sky-600 text-white font-bold'
-                  : 'text-mcc-text hover:text-sky-600'
+                  ? 'bg-mcc-info text-mcc-void font-bold'
+                  : 'text-mcc-text hover:text-mcc-info'
               }`}
               title="Camera: Solar Array Wings"
             >
@@ -1186,8 +1186,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               aria-label="Camera: ADCS Reaction Wheel Bay"
               className={`px-2 py-1 rounded-r-lg flex items-center space-x-1 border-l border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 activePreset === 'adcs' && shadingMode !== 'wireframe'
-                  ? 'bg-sky-600 text-white font-bold'
-                  : 'text-mcc-text hover:text-sky-600'
+                  ? 'bg-mcc-info text-mcc-void font-bold'
+                  : 'text-mcc-text hover:text-mcc-info'
               }`}
               title="Camera: ADCS Reaction Wheel Bay"
             >
@@ -1239,7 +1239,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
                 aria-pressed={followSatellite}
                 className={`px-2 py-1  border text-xs shadow transition font-bold flex items-center space-x-1 ${
                   followSatellite
-                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    ? 'bg-mcc-nominal text-mcc-void font-bold border-mcc-nominal'
                     : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
                 }`}
                 title="Follow the satellite with the camera target (ECI only)"
@@ -1261,7 +1261,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             aria-label="Toggle orbital guidance vectors"
             aria-pressed={showVectors}
             className={`p-1.5  border text-xs shadow transition ${
-              showVectors ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
+              showVectors ? 'bg-mcc-info text-mcc-void border-mcc-info font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
             }`}
             title="Toggle Orbital Guidance Vectors (Sun / Nadir / Velocity)"
           >
@@ -1274,7 +1274,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             aria-label="Toggle telemetry hotspot pins"
             aria-pressed={showHotspots}
             className={`p-1.5  border text-xs shadow transition ${
-              showHotspots ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
+              showHotspots ? 'bg-mcc-info text-mcc-void border-mcc-info font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
             }`}
             title="Toggle 3D Live Component Telemetry Hotspot Pins"
           >
@@ -1300,7 +1300,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
             aria-label="Toggle CAD wireframe shading"
             aria-pressed={shadingMode === 'wireframe'}
             className={`p-1.5  border text-xs shadow transition ${
-              shadingMode === 'wireframe' ? 'bg-sky-600 text-white border-sky-600 font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
+              shadingMode === 'wireframe' ? 'bg-mcc-info text-mcc-void border-mcc-info font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
             }`}
             title="Toggle Structural CAD Wireframe Mode"
           >

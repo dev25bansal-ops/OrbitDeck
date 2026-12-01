@@ -99,6 +99,10 @@ describe('PassLutTable — panel shell and header', () => {
     expect(w.classList.contains('mcc-panel')).toBe(true);
     expect(w.classList.contains('h-full')).toBe(true);
     expect(w.classList.contains('w-64')).toBe(true);
+    expect(w.classList.contains('overflow-x-auto')).toBe(true);
+    expect(w.classList.contains('overflow-hidden')).toBe(false);
+    const header = w.firstElementChild as HTMLElement;
+    expect(header.classList.contains('min-w-[35ch]')).toBe(true);
   });
 
   it('omits the AOS T+ column (5 tracks) when metEpochMs is not supplied', () => {

@@ -376,28 +376,28 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="certificate-print-root bg-white border border-slate-300 rounded-2xl max-w-3xl w-full flex flex-col overflow-hidden shadow-2xl font-mono text-xs max-h-[92vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-mcc-void/80 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="certificate-print-root bg-mcc-panel border border-mcc-line-strong text-mcc-text max-w-3xl w-full flex flex-col overflow-hidden shadow-2xl font-mono text-xs max-h-[92vh] overflow-y-auto">
         {/* Top Action Toolbar */}
-        <div className="bg-slate-50 px-6 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <div className="flex items-center space-x-2 text-slate-800">
-            <Award className="w-5 h-5 text-emerald-600" />
+        <div className="bg-mcc-panel2 px-6 py-3.5 border-b border-mcc-line-strong flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 text-mcc-text">
+            <Award className="w-5 h-5 text-mcc-nominal" />
             <span className="font-bold text-sm">SPACE OPERATIONS QUALIFICATION RECORD</span>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={printCertificate}
               aria-label="Print qualification certificate"
-              className="print-hidden px-3 py-1 bg-white hover:bg-slate-100 text-slate-700 rounded-lg border border-slate-300 flex items-center space-x-1.5 transition font-bold shadow-sm"
+              className="print-hidden px-3 py-1 bg-mcc-panel hover:bg-mcc-panel2 text-mcc-text border border-mcc-line-strong flex items-center space-x-1.5 transition font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <Printer className="w-3.5 h-3.5 text-slate-600" />
+              <Printer className="w-3.5 h-3.5 text-mcc-dim" />
               <span>Print</span>
             </button>
             <button
               onClick={exportCertificate}
               aria-label="Download qualification certificate"
-              className="print-hidden px-3.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold flex items-center space-x-1.5 transition shadow"
+              className="print-hidden px-3.5 py-1 bg-mcc-info hover:brightness-110 text-mcc-void font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export PDF</span>
@@ -406,7 +406,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
               onClick={exportSignedCertificate}
               disabled={signing}
               aria-label="Download RS256-signed verification bundle"
-              className="print-hidden px-3.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-lg font-bold flex items-center space-x-1.5 transition shadow"
+              className="print-hidden px-3.5 py-1 bg-mcc-nominal hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed text-mcc-void font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>{signing ? 'Signing…' : 'Signed export'}</span>
@@ -414,7 +414,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
             <button
               onClick={onClose}
               aria-label="Close qualification certificate"
-              className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
+              className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <X className="w-5 h-5" />
             </button>
@@ -502,8 +502,8 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
           )}
 
           {/* Verification Signatures & Digital Hashes */}
-          <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-left text-[10px] text-slate-600">
-            <div className="max-w-[78%] sm:max-w-[60%]">
+          <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-left text-[10px] text-slate-600">
+            <div className="sm:max-w-[60%]">
               <div>Issued: <strong className="text-slate-900">{issueDate}</strong></div>
               {/* FEAT-4: real SHA-256 over the canonical record JSON (WebCrypto); "unavailable"
                   when crypto.subtle is missing — never a fabricated hash like the old

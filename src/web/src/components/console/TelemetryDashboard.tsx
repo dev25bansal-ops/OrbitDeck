@@ -689,7 +689,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
       {/* Bottom Command Uplink Console */}
       <div className="bg-mcc-panel2 p-3 border-t border-mcc-line">
-        <div className="flex items-center justify-between mb-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
           <span className="text-[12px] leading-tight font-mono font-bold text-mcc-dim flex items-center space-x-1">
             <Terminal className="w-3 h-3 text-mcc-info" />
             <span>COMMAND UPLINK TERMINAL</span>
@@ -748,7 +748,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
           />
           <button
             type="submit"
-            className="bg-mcc-accent hover:bg-sky-700 text-mcc-void px-3.5 py-1 text-xs font-mono flex items-center space-x-1 transition font-bold shadow"
+            className="bg-mcc-accent hover:bg-white text-mcc-void px-3.5 py-1 text-xs font-mono flex items-center space-x-1 transition font-bold shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           >
             <span>Uplink</span>
             <Send className="w-3 h-3" />

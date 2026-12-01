@@ -474,17 +474,17 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-300 rounded-2xl max-w-4xl w-full h-[86vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-mcc-panel border border-mcc-line-strong max-w-4xl w-full h-[86vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Header */}
-        <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-indigo-100 border border-indigo-300 rounded-xl text-indigo-700 shadow-sm">
+        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info shrink-0">
               <Brain className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-900">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-mcc-text">
                   SARASWATI — AI FLIGHT CONTROLLER CO-PILOT
                 </h2>
                 {/* K4-25: was the literal `SpaceOps LLM Reasoning Active` on every render.
@@ -493,30 +493,30 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                     region and screen readers hear it change. */}
                 <span
                   role="status"
-                  className="bg-indigo-50 text-indigo-800 border border-indigo-300 text-[10px] px-2 py-0.5 rounded-full font-bold"
+                  className="bg-mcc-info/15 text-mcc-info border border-mcc-info/40 text-[10px] px-2 py-0.5 rounded-full font-bold"
                 >
                   {REASONING_BADGE_CAPTION[reasoningSource]}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-[11px] text-mcc-dim mt-0.5">
                 Autonomous Root-Cause Synthesis · FOD Rulebook Interlocks · Telecommand Guidance
               </p>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleRunDiagnostic}
               disabled={isAnalyzing}
-              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-lg border border-indigo-300 font-bold flex items-center space-x-1.5 transition shadow-sm"
+              className="px-3 py-1.5 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/40 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+              <Sparkles className="w-3.5 h-3.5 text-mcc-info" />
               <span>{isAnalyzing ? 'Analyzing Streams...' : 'Run Diagnostics'}</span>
             </button>
             <button
               onClick={onClose}
               aria-label="Close AI flight controller co-pilot"
-              className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
+              className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <X className="w-5 h-5" />
             </button>
@@ -524,7 +524,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         </div>
 
         {/* Chat Message Stream — auto-scrolls on new replies; aria-live announces them politely without interrupting per-token streaming */}
-        <div ref={scrollRef} className="flex-1 p-6 overflow-y-auto space-y-4 bg-slate-50/50" aria-live="polite" aria-label="SARASWATI replies">
+        <div ref={scrollRef} className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-mcc-void/60" aria-live="polite" aria-label="SARASWATI replies">
           {messages.map(msg => (
             <div
               key={msg.id}
@@ -532,8 +532,8 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                 msg.sender === 'OPERATOR' ? 'items-end' : 'items-start'
               }`}
             >
-              <div className="flex items-center space-x-1.5 text-[10px] text-slate-400">
-                <span className="font-bold text-slate-600">{msg.sender}</span>
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-mcc-faint">
+                <span className="font-bold text-mcc-dim">{msg.sender}</span>
                 <span>•</span>
                 <span>{msg.timestamp}</span>
                 {/* NEW-AIC-BADGE-LAST: the engine that produced THIS bubble, beside its
@@ -546,18 +546,20 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                 )}
               </div>
 
-              <div className={`p-4 rounded-2xl max-w-2xl leading-relaxed shadow-sm ${
-                msg.sender === 'OPERATOR'
-                  ? 'bg-sky-600 text-white font-sans text-[13px] rounded-br-none'
-                  : msg.hazardLevel === 'CRITICAL'
-                  ? 'bg-rose-50 border border-rose-400 text-rose-950 font-mono text-xs rounded-bl-none'
-                  : 'bg-white border border-slate-200 text-slate-800 font-mono text-xs rounded-bl-none'
-              }`}>
+              <div
+                data-hazard-level={msg.hazardLevel}
+                className={`p-4 max-w-2xl leading-relaxed ${
+                  msg.sender === 'OPERATOR'
+                    ? 'bg-mcc-panel2 border border-mcc-info/50 text-mcc-text font-sans text-[13px] rounded-br-none'
+                    : msg.hazardLevel === 'CRITICAL'
+                    ? 'bg-mcc-critical/15 border border-mcc-critical/50 text-mcc-text font-mono text-xs rounded-bl-none'
+                    : 'bg-mcc-panel border border-mcc-line text-mcc-text font-mono text-xs rounded-bl-none'
+                }`}>
                 <p>{msg.text}</p>
 
                 {msg.suggestedCommand && (
-                  <div className="mt-3 pt-2.5 border-t border-rose-200 flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-slate-500">Suggested Action:</span>
+                  <div className="mt-3 pt-2.5 border-t border-mcc-critical/30 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold text-mcc-dim">Suggested Action:</span>
                     <button
                       onClick={async () => {
                         // SECURITY (authorization bypass fix): this button called
@@ -586,7 +588,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                         const res = await onExecuteCommand(command);
                         showToast(res.success ? `Command [${command}] executed via SARASWATI interlock.` : res.message, res.success ? 'success' : 'error');
                       }}
-                      className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-md text-[11px] font-bold flex items-center space-x-1.5 transition shadow"
+                      className="px-3 py-1 bg-mcc-critical hover:bg-mcc-critical/90 text-mcc-void text-[11px] font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
                     >
                       <Terminal className="w-3 h-3" />
                       <span>Uplink: {msg.suggestedCommand}</span>
@@ -603,14 +605,14 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         {gatewayNotice && (
           <div
             role="status"
-            className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"
+            className="mx-4 mt-2 flex items-center justify-between gap-2 border border-mcc-caution/40 bg-mcc-caution/15 px-3 py-2 text-[11px] text-mcc-caution"
           >
             <span>{gatewayNotice}</span>
             <button
               type="button"
               onClick={() => setGatewayNotice(null)}
               aria-label="Dismiss gateway notice"
-              className="font-bold text-amber-700 hover:text-amber-950"
+              className="font-bold text-mcc-caution hover:text-mcc-text px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               ✕
             </button>
@@ -620,7 +622,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         {/* Input Footer */}
         <form
           onSubmit={handleSendMessage}
-          className="bg-white p-4 border-t border-slate-200 flex items-center space-x-3"
+          className="bg-mcc-panel2 p-4 border-t border-mcc-line flex flex-wrap items-center gap-2 sm:gap-3"
         >
           <input
             type="text"
@@ -634,12 +636,12 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             // labelling the input does not require removing it.
             aria-label="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures"
             placeholder="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures..."
-            className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shadow-sm"
+            className="flex-1 min-w-[200px] mcc-inset px-4 py-2.5 text-xs text-mcc-text placeholder:text-mcc-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
           />
           <button
             type="submit"
             disabled={isAnalyzing}
-            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold flex items-center space-x-1.5 transition shadow disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-4 py-2.5 bg-mcc-info hover:bg-mcc-info/90 text-mcc-void font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent disabled:bg-mcc-panel disabled:text-mcc-faint disabled:border disabled:border-mcc-line disabled:cursor-not-allowed"
           >
             <span>Ask Co-Pilot</span>
             <Send className="w-3.5 h-3.5" />

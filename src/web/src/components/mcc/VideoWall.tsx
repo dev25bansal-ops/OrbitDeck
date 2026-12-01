@@ -170,16 +170,16 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       tabIndex={-1}
       data-testid="video-wall"
       aria-label="Mission control video wall"
-      className={`bg-mcc-void border border-mcc-line p-2 grid grid-cols-4 grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
+      className={`bg-mcc-void border border-mcc-line p-2 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 xl:grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
     >
       <h1 className="sr-only">Mission Control Video Wall</h1>
-      <div className="col-span-4 min-h-0">
+      <div className="col-span-1 md:col-span-2 xl:col-span-4 min-h-0">
         <ClockHero />
       </div>
-      <div className={`col-span-2 row-span-2 min-h-0 ${ring(0)}`}>
+      <div className={`col-span-1 md:col-span-2 xl:col-span-2 xl:row-span-2 min-h-0 ${ring(0)}`}>
         <WallGroundTrack />
       </div>
-      <div className={`col-span-2 min-h-0 overflow-hidden ${ring(1)}`}>
+      <div className={`col-span-1 md:col-span-2 xl:col-span-2 min-h-0 overflow-hidden ${ring(1)}`}>
         <MemoMasterAlarmPanel className="h-full" />
       </div>
       <div className={`col-span-1 min-h-0 ${ring(2)}`}>

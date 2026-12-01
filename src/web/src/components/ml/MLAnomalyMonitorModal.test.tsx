@@ -600,19 +600,21 @@ describe('K4-46 the 400 ms detection tick reads the latest committed state', () 
 describe('ENH-08 slider moves the z-score fallback decision line, not the model verdict', () => {
   const scoreCell = () => screen.getByText('50.0%');
 
-  it('paints the score rose once it crosses the operator line and emerald below it', async () => {
+  it('paints the score critical once it crosses the operator line and nominal below it', async () => {
     svc.evaluateTelemetryVectorsBatch.mockImplementation(batchReturning('z-score'));
     mountModal();
     await tick(400);
-    // Default line 0.55 > score 0.50 -> below threshold.
-    expect(scoreCell().className).toContain('text-emerald-700');
+    // Default line 0.55 > score 0.50 -> below threshold. The dark MCC palette
+    // expresses the below/above pair as mcc-nominal / mcc-critical (the light
+    // text-emerald-700 / text-rose-600 tokens this assertion used to read).
+    expect(scoreCell().className).toContain('text-mcc-nominal');
     fireEvent.change(screen.getByLabelText('Anomaly detection threshold (z-score fallback mode)'), {
       target: { value: '0.45' },
     });
     // The component must push the new line into the service, not merely re-paint itself.
     expect(svc.setFallbackThreshold).toHaveBeenCalledWith(0.45);
     await tick(400);
-    expect(scoreCell().className).toContain('text-rose-600');
+    expect(scoreCell().className).toContain('text-mcc-critical');
     // ...while the model verdict badge stays NOMINAL: colour follows the operator line,
     // the badge follows isAnomaly. RED if either is hardwired to the other.
     expect(screen.getAllByText('NOMINAL').length).toBe(3);
@@ -891,10 +893,14 @@ describe('W59 · an unreadable detector reading is reported as absent, not inven
     return own;
   };
 
-  /** The bar TRACK elements belonging to `card` itself. */
+  /**
+   * The bar TRACK elements belonging to `card` itself. The dark MCC palette draws
+   * the recessed track in `bg-mcc-void` (the light `bg-slate-100` this locator
+   * originally read); `overflow-hidden` remains the clipping marker.
+   */
   const tracksOwnedBy = (card: HTMLElement): HTMLElement[] =>
     Array.from(card.querySelectorAll<HTMLElement>('div')).filter(
-      (d) => d.className.includes('bg-slate-100') && d.className.includes('overflow-hidden'),
+      (d) => d.className.includes('bg-mcc-void') && d.className.includes('overflow-hidden'),
     );
 
   it('renders "—" and a neutral bar for a detector that has not produced a reading', () => {

@@ -130,6 +130,32 @@ describe('VideoWall — structure', () => {
     }
   });
 
+  it('uses responsive grid breakpoints so narrow viewports do not crush col-span-1 tiles', () => {
+    render(<VideoWall />);
+    const wall = screen.getByTestId('video-wall');
+    const classes = wall.className.split(/\s+/);
+    expect(classes).toContain('grid-cols-1');
+    expect(classes).toContain('md:grid-cols-2');
+    expect(classes).toContain('xl:grid-cols-4');
+    expect(classes).toContain('xl:grid-rows-[auto_1fr_1fr]');
+    expect(classes).not.toContain('grid-cols-4');
+
+    const clockWrap = screen.getByTestId('videowall-clock').closest('.col-span-1');
+    expect(clockWrap?.className).toContain('md:col-span-2');
+    expect(clockWrap?.className).toContain('xl:col-span-4');
+
+    const trackWrap = screen.getByTestId('videowall-groundtrack').parentElement;
+    expect(trackWrap?.className).toContain('col-span-1');
+    expect(trackWrap?.className).toContain('md:col-span-2');
+    expect(trackWrap?.className).toContain('xl:col-span-2');
+    expect(trackWrap?.className).toContain('xl:row-span-2');
+
+    const alarmWrap = screen.getByTestId('tile-alarms').parentElement;
+    expect(alarmWrap?.className).toContain('col-span-1');
+    expect(alarmWrap?.className).toContain('md:col-span-2');
+    expect(alarmWrap?.className).toContain('xl:col-span-2');
+  });
+
   it('starts with the ground-track tile focused', () => {
     render(<VideoWall />);
     // The ring is the only affordance marking the "current" tile on a wall

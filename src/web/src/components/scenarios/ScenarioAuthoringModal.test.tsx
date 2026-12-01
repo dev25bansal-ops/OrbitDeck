@@ -201,4 +201,25 @@ describe('ScenarioAuthoringModal — publish vs refresh outcomes (NEW-SAM-1)', (
     expect(publishMock).not.toHaveBeenCalled();
     expect(refreshMock).not.toHaveBeenCalled();
   });
+
+  it('renders on the dark MCC palette with high-contrast CTAs, focus rings, and responsive layout', () => {
+    render(<ScenarioAuthoringModal onAddCustomScenario={() => undefined} onClose={() => undefined} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('bg-black/70');
+    expect(dialog.innerHTML).not.toMatch(/\b(bg-white|bg-slate-50|bg-slate-100|bg-slate-200|rounded-2xl)\b/);
+    expect(dialog.querySelector('.bg-mcc-panel')).toBeTruthy();
+
+    const saveBtn = screen.getByRole('button', { name: /save to server/i });
+    expect(saveBtn.className).toContain('bg-mcc-nominal');
+    expect(saveBtn.className).toContain('text-mcc-void');
+    expect(saveBtn.className).toContain('focus-visible:ring-mcc-accent');
+
+    const compileBtn = screen.getByRole('button', { name: /compile & load to simulator/i });
+    expect(compileBtn.className).toContain('bg-mcc-info');
+    expect(compileBtn.className).toContain('text-mcc-void');
+    expect(compileBtn.className).toContain('focus-visible:ring-mcc-accent');
+
+    expect(saveBtn.parentElement?.className).toContain('flex-wrap');
+    expect(saveBtn.parentElement?.className).toContain('gap-2');
+  });
 });

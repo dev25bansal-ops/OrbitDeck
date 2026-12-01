@@ -33,24 +33,24 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
   const headingId = useId();
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
+    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-mcc-panel border border-mcc-line-strong max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Modal Header */}
-        <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-rose-100 border border-rose-300 rounded-xl text-rose-700 shadow-sm">
+        <div className="bg-mcc-panel2 px-6 py-4 border-b border-mcc-line flex items-center justify-between flex-wrap gap-2 shrink-0">
+          <div className="flex items-center space-x-3 min-w-0">
+            <div className="p-2.5 bg-mcc-critical/15 border border-mcc-critical/40 text-mcc-critical shrink-0">
               <Cpu className="w-5 h-5" aria-hidden="true" />
             </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h2 id={headingId} className="text-sm font-bold text-slate-900">
+            <div className="min-w-0">
+              <div className="flex items-center flex-wrap gap-2">
+                <h2 id={headingId} className="text-sm font-bold text-mcc-text">
                   MATLAB / SIMULINK AEROSPACE BLOCKSET &amp; DIGITAL TWIN ARCHITECTURE
                 </h2>
-                <span className="bg-rose-50 text-rose-800 border border-rose-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                <span className="bg-mcc-critical/15 text-mcc-critical border border-mcc-critical/40 text-[10px] px-2 py-0.5 rounded-full font-bold">
                   MATLAB R2024b
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-[11px] text-mcc-dim mt-0.5">
                 Aerospace Blockset 6DOF Orbit Propagator · Simscape Electrical/Thermal · 100 Hz Physics Solver
               </p>
             </div>
@@ -61,7 +61,7 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
             type="button"
             onClick={onClose}
             aria-label="Close Simulink architecture viewer"
-            className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
+            className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -77,7 +77,7 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
         <div
           role="tablist"
           aria-label="Simulink model sections"
-          className="bg-slate-100/70 px-6 border-b border-slate-200 flex space-x-2 text-[11px]"
+          className="bg-mcc-void px-6 border-b border-mcc-line flex flex-wrap gap-2 text-[11px] shrink-0"
           onKeyDown={(e) => {
             const currentIndex = SIMULINK_TABS.findIndex((t) => t.id === activeTab);
             if (currentIndex < 0) return;
@@ -105,10 +105,10 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                 aria-controls={`${tabIdBase}-panel-${tab.id}`}
                 tabIndex={isSelected ? 0 : -1}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center space-x-1.5 px-3.5 py-2.5 border-b-2 font-bold transition ${
+                className={`flex items-center space-x-1.5 px-3.5 py-2.5 border-b-2 font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
                   isSelected
-                    ? 'border-rose-600 text-rose-800 bg-white shadow-sm'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                    ? 'border-mcc-accent text-mcc-text bg-mcc-panel2'
+                    : 'border-transparent text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -129,24 +129,24 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
           id={`${tabIdBase}-panel-${activeTab}`}
           aria-labelledby={`${tabIdBase}-tab-${activeTab}`}
           tabIndex={0}
-          className="flex-1 p-6 overflow-y-auto space-y-4 leading-relaxed text-slate-700 bg-slate-50/50"
+          className="flex-1 min-h-0 p-6 overflow-y-auto space-y-4 leading-relaxed text-mcc-dim bg-mcc-void focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent"
         >
           {/* TAB 1: BLOCK DIAGRAM */}
           {activeTab === 'architecture' && (
             <div className="space-y-4">
-              <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-                <span className="font-bold text-sky-800 block mb-2.5 text-xs uppercase tracking-wider">
+              <div className="p-4 bg-mcc-panel border border-mcc-line">
+                <span className="font-bold text-mcc-info block mb-2.5 text-xs uppercase tracking-wider">
                   Real-Time Simulink Subsystem Hierarchy (100 Hz Loop)
                 </span>
 
                 {/* Graphical Block Diagram */}
-                <div className="grid grid-cols-3 gap-3.5 text-[11px]">
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-rose-700 font-bold flex items-center space-x-1.5 mb-2">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-[11px]">
+                  <div className="p-3.5 mcc-inset">
+                    <div className="text-mcc-critical font-bold flex items-center space-x-1.5 mb-2">
                       <Activity className="w-3.5 h-3.5" />
                       <span>Orbit & 6DOF Dynamics</span>
                     </div>
-                    <ul className="space-y-1 text-slate-600 text-[10px]">
+                    <ul className="space-y-1 text-mcc-dim text-[10px]">
                       <li>• Two-Body Keplerian + J2 Oblateness</li>
                       <li>• Jacchia-Bowman 2008 Atmospheric Drag</li>
                       <li>• Solar Radiation Pressure (SRP)</li>
@@ -154,12 +154,12 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                     </ul>
                   </div>
 
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-amber-800 font-bold flex items-center space-x-1.5 mb-2">
+                  <div className="p-3.5 mcc-inset">
+                    <div className="text-mcc-caution font-bold flex items-center space-x-1.5 mb-2">
                       <Sliders className="w-3.5 h-3.5" />
                       <span>ADCS Actuator Models</span>
                     </div>
-                    <ul className="space-y-1 text-slate-600 text-[10px]">
+                    <ul className="space-y-1 text-mcc-dim text-[10px]">
                       <li>• 4x Reaction Wheel Rotational Dynamics</li>
                       <li>• Coulomb + Viscous Friction Curve</li>
                       <li>• 3-Axis Magnetorquer B-Dot Law</li>
@@ -167,12 +167,12 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                     </ul>
                   </div>
 
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-emerald-800 font-bold flex items-center space-x-1.5 mb-2">
+                  <div className="p-3.5 mcc-inset">
+                    <div className="text-mcc-nominal font-bold flex items-center space-x-1.5 mb-2">
                       <Zap className="w-3.5 h-3.5" />
                       <span>Simscape Power & Thermal</span>
                     </div>
-                    <ul className="space-y-1 text-slate-600 text-[10px]">
+                    <ul className="space-y-1 text-mcc-dim text-[10px]">
                       <li>• Port/Stbd Solar Array I-V Curve</li>
                       <li>• Li-Ion 4S Battery Electrochemical</li>
                       <li>• 5-Node Thermal Heat Diffusion</li>
@@ -183,15 +183,15 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
               </div>
 
               {/* Data Ingest & WebSocket Bridge Flow */}
-              <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2 shadow-sm">
-                <span className="font-bold text-slate-900 block text-xs">
+              <div className="p-4 bg-mcc-panel border border-mcc-line space-y-2">
+                <span className="font-bold text-mcc-text block text-xs">
                   Architecture Roadmap: MATLAB Production Server &lt;--&gt; Web Client Transport Bridge
                 </span>
-                <p className="text-[11px] text-slate-600">
-                  Roadmap (not built): a MATLAB Production Server bridge would run a 100 Hz solver on AWS Mumbai (ap-south-1), decimated to 10 Hz for binary CCSDS telemetry streaming to the React Three Fiber browser engine. What actually runs in the browser today is the in-browser physics engine (<code>src/sim</code>). The C++17 twin under <code>src/models/twin</code> is a standalone shared library exercised only by its own native harness &#8212; it has no JavaScript consumer &#8212; and it uses a fixed-step explicit Euler integrator at 100 Hz, not ODE4/Runge-Kutta.
+                <p className="text-[11px] text-mcc-dim">
+                  Roadmap (not built): a MATLAB Production Server bridge would run a 100 Hz solver on AWS Mumbai (ap-south-1), decimated to 10 Hz for binary CCSDS telemetry streaming to the React Three Fiber browser engine. What actually runs in the browser today is the in-browser physics engine (<code className="text-mcc-text">src/sim</code>). The C++17 twin under <code className="text-mcc-text">src/models/twin</code> is a standalone shared library exercised only by its own native harness &#8212; it has no JavaScript consumer &#8212; and it uses a fixed-step explicit Euler integrator at 100 Hz, not ODE4/Runge-Kutta.
                 </p>
-                <div className="flex items-center space-x-2 text-[10px] text-sky-800 font-bold pt-1">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <div className="flex items-center space-x-2 text-[10px] text-mcc-info font-bold pt-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-mcc-nominal shrink-0" />
                   <span>Roadmap target (unimplemented): &lt;18ms round-trip over AWS Mumbai Direct Connect / low-latency WebSockets</span>
                 </div>
               </div>
@@ -201,11 +201,11 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
           {/* TAB 2: SPACECRAFT BUS PARAMETERS */}
           {activeTab === 'parameters' && (
             <div className="space-y-3">
-              <span className="font-bold text-slate-900 block text-xs">
+              <span className="font-bold text-mcc-text block text-xs">
                 Active Bus Parameter Set (Parameter Swapping Without Recompilation)
               </span>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+              <div className="bg-mcc-panel border border-mcc-line overflow-x-auto">
                 {/*
                   W60 (SIMU-PARAM): every threshold that has a counterpart in the model is
                   rendered FROM it. Three had drifted, undetectably, because this table had
@@ -232,7 +232,7 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                   belongs there.
                 */}
                 <table className="w-full text-left text-[11px]">
-                  <thead className="bg-slate-100/80 text-slate-700 border-b border-slate-200">
+                  <thead className="bg-mcc-panel2 text-mcc-dim border-b border-mcc-line">
                     <tr>
                       <th className="p-3">Subsystem</th>
                       <th className="p-3">Parameter Symbol</th>
@@ -241,41 +241,41 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                       <th className="p-3">Physics Block Reference</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-mcc-line">
                     <tr>
-                      <td className="p-3 font-bold text-sky-700">ADCS</td>
-                      <td className="p-3">I_RW_motor (Current)</td>
-                      <td className="p-3">0.38 - 0.45 A</td>
-                      <td className="p-3 text-rose-600 font-bold">&gt; {THRESHOLDS.rw2Current.critAmps.toFixed(2)} A</td>
-                      <td className="p-3 text-slate-500">Simscape/Rotational/Friction</td>
+                      <td className="p-3 font-bold text-mcc-info">ADCS</td>
+                      <td className="p-3 text-mcc-text">I_RW_motor (Current)</td>
+                      <td className="p-3 text-mcc-text">0.38 - 0.45 A</td>
+                      <td className="p-3 text-mcc-critical font-bold">&gt; {THRESHOLDS.rw2Current.critAmps.toFixed(2)} A</td>
+                      <td className="p-3 text-mcc-faint">Simscape/Rotational/Friction</td>
                     </tr>
                     <tr>
-                      <td className="p-3 font-bold text-sky-700">ADCS</td>
-                      <td className="p-3">mu_bearing (Friction Coeff)</td>
-                      <td className="p-3">0.011</td>
-                      <td className="p-3 text-rose-600 font-bold">&gt; 0.050 (Stall)</td>
-                      <td className="p-3 text-slate-500">Weibull Mechanical Aging Block</td>
+                      <td className="p-3 font-bold text-mcc-info">ADCS</td>
+                      <td className="p-3 text-mcc-text">mu_bearing (Friction Coeff)</td>
+                      <td className="p-3 text-mcc-text">0.011</td>
+                      <td className="p-3 text-mcc-critical font-bold">&gt; 0.050 (Stall)</td>
+                      <td className="p-3 text-mcc-faint">Weibull Mechanical Aging Block</td>
                     </tr>
                     <tr>
-                      <td className="p-3 font-bold text-emerald-700">EPS</td>
-                      <td className="p-3">T_battery_cell (Temp)</td>
-                      <td className="p-3">{FOD_THRESHOLDS.eps.batteryCell.nominalMinC.toFixed(1)} - {FOD_THRESHOLDS.eps.batteryCell.nominalMaxC.toFixed(1)} °C</td>
-                      <td className="p-3 text-rose-600 font-bold">&gt; {FOD_THRESHOLDS.eps.batteryCell.emergencyTempC.toFixed(1)} °C</td>
-                      <td className="p-3 text-slate-500">Simscape/Electrical/Battery</td>
+                      <td className="p-3 font-bold text-mcc-nominal">EPS</td>
+                      <td className="p-3 text-mcc-text">T_battery_cell (Temp)</td>
+                      <td className="p-3 text-mcc-text">{FOD_THRESHOLDS.eps.batteryCell.nominalMinC.toFixed(1)} - {FOD_THRESHOLDS.eps.batteryCell.nominalMaxC.toFixed(1)} °C</td>
+                      <td className="p-3 text-mcc-critical font-bold">&gt; {FOD_THRESHOLDS.eps.batteryCell.emergencyTempC.toFixed(1)} °C</td>
+                      <td className="p-3 text-mcc-faint">Simscape/Electrical/Battery</td>
                     </tr>
                     <tr>
-                      <td className="p-3 font-bold text-emerald-700">EPS</td>
-                      <td className="p-3">V_bus (Regulated Bus)</td>
-                      <td className="p-3">28.0 ± 0.5 V</td>
-                      <td className="p-3 text-rose-600 font-bold">&lt; {FOD_THRESHOLDS.eps.bus.criticalV.toFixed(1)} V (Undervoltage)</td>
-                      <td className="p-3 text-slate-500">Simscape/Electrical/PDU</td>
+                      <td className="p-3 font-bold text-mcc-nominal">EPS</td>
+                      <td className="p-3 text-mcc-text">V_bus (Regulated Bus)</td>
+                      <td className="p-3 text-mcc-text">28.0 ± 0.5 V</td>
+                      <td className="p-3 text-mcc-critical font-bold">&lt; {FOD_THRESHOLDS.eps.bus.criticalV.toFixed(1)} V (Undervoltage)</td>
+                      <td className="p-3 text-mcc-faint">Simscape/Electrical/PDU</td>
                     </tr>
                     <tr>
-                      <td className="p-3 font-bold text-amber-800">Comms</td>
-                      <td className="p-3">P_tx_sband (RF Power)</td>
-                      <td className="p-3">30.0 dBm (1.0 W)</td>
-                      <td className="p-3 text-rose-600 font-bold">&lt; 20.0 dBm (Degraded)</td>
-                      <td className="p-3 text-slate-500">Communications Toolbox/Friis</td>
+                      <td className="p-3 font-bold text-mcc-caution">Comms</td>
+                      <td className="p-3 text-mcc-text">P_tx_sband (RF Power)</td>
+                      <td className="p-3 text-mcc-text">30.0 dBm (1.0 W)</td>
+                      <td className="p-3 text-mcc-critical font-bold">&lt; 20.0 dBm (Degraded)</td>
+                      <td className="p-3 text-mcc-faint">Communications Toolbox/Friis</td>
                     </tr>
                   </tbody>
                 </table>
@@ -286,26 +286,26 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
           {/* TAB 3: GOVERNING EQUATIONS */}
           {activeTab === 'equations' && (
             <div className="space-y-3.5">
-              <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2 shadow-sm">
-                <span className="font-bold text-sky-800 block text-xs">
+              <div className="p-4 bg-mcc-panel border border-mcc-line space-y-2">
+                <span className="font-bold text-mcc-info block text-xs">
                   1. Reaction Wheel Friction & Stagger Torque Equation
                 </span>
-                <code className="text-amber-900 font-bold block bg-amber-50 p-2.5 rounded-lg border border-amber-200 text-[11px]">
+                <code className="text-mcc-caution font-bold block bg-mcc-caution/15 p-2.5 border border-mcc-caution/40 text-[11px] overflow-x-auto">
                   T_motor = J_rw * d(omega)/dt + mu_viscous * omega + T_coulomb * sgn(omega) + T_anomaly(t)
                 </code>
-                <p className="text-slate-500 text-[10px]">
+                <p className="text-mcc-dim text-[10px]">
                   Where T_anomaly(t) models the exponential bearing degradation ramp causing motor current I_m = T_motor / K_t to surge.
                 </p>
               </div>
 
-              <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2 shadow-sm">
-                <span className="font-bold text-emerald-800 block text-xs">
+              <div className="p-4 bg-mcc-panel border border-mcc-line space-y-2">
+                <span className="font-bold text-mcc-nominal block text-xs">
                   2. Li-Ion Electrochemical Thermal Runaway Diffusion
                 </span>
-                <code className="text-amber-900 font-bold block bg-amber-50 p-2.5 rounded-lg border border-amber-200 text-[11px]">
+                <code className="text-mcc-caution font-bold block bg-mcc-caution/15 p-2.5 border border-mcc-caution/40 text-[11px] overflow-x-auto">
                   m_cell * C_p * dT/dt = I^2 * R_int + Q_exothermic(T) - h_rad * A * (T^4 - T_space^4)
                 </code>
-                <p className="text-slate-500 text-[10px]">
+                <p className="text-mcc-dim text-[10px]">
                   Models internal cell short-circuit where Q_exothermic triggers Arrhenius-law exponential heat generation unless bypassed via SSR.
                 </p>
               </div>
@@ -315,8 +315,8 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
           {/* TAB 4: SIMULINK CODER */}
           {activeTab === 'codegen' && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-900 text-xs">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="font-bold text-mcc-text text-xs">
                   Auto-Generated C++ Standalone Dynamic Library (liborbitdeck_twin.so)
                 </span>
                 <button
@@ -348,25 +348,25 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
                   aria-disabled="true"
                   title="No SLX artifact is generated in this build — download unavailable"
                   onClick={() => showToast('Simulink Model Export Package: no artifact is generated in this build (the C++ twin is a standalone library with no browser consumer) — nothing to download.', 'info')}
-                  className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg flex items-center space-x-1 text-[11px] border border-slate-300 font-bold shadow-sm"
+                  className="px-3 py-1 bg-mcc-panel2 text-mcc-faint flex items-center space-x-1 text-[11px] border border-mcc-line font-bold cursor-not-allowed opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>SLX Bundle (unavailable — no artifact in this build)</span>
                 </button>
               </div>
 
-              <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 font-mono text-[10px] text-emerald-400 overflow-x-auto space-y-1 shadow-inner">
+              <div className="mcc-inset p-4 font-mono text-[10px] text-mcc-nominal overflow-x-auto space-y-1">
                 <div>// OrbitDeck Aerospace Blockset Auto-Generated Model Header</div>
                 <div>#include "orbitdeck_twin_model.h"</div>
                 <div>#include "simscape_electrical_runtime.h"</div>
                 <br />
-                <div className="text-slate-400">void OrbitDeckTwin_Step(const InputVector* u, StateVector* y) &#123;</div>
-                <div className="text-slate-300 pl-4">// 100 Hz Numerical Integration Step &#8212; fixed-step explicit Euler (NOT ODE4/Runge-Kutta)</div>
+                <div className="text-mcc-dim">void OrbitDeckTwin_Step(const InputVector* u, StateVector* y) &#123;</div>
+                <div className="text-mcc-faint pl-4">// 100 Hz Numerical Integration Step &#8212; fixed-step explicit Euler (NOT ODE4/Runge-Kutta)</div>
                 <div className="pl-4">PropagateOrbitalDynamics(u-&gt;dt, &amp;y-&gt;position, &amp;y-&gt;velocity);</div>
                 <div className="pl-4">ComputeADCSAttitude(u-&gt;rw_commands, &amp;y-&gt;quaternion, &amp;y-&gt;body_rates);</div>
                 <div className="pl-4">EvaluateSimscapeThermalNodes(u-&gt;solar_flux, &amp;y-&gt;thermal_state);</div>
                 <div className="pl-4">EncodeCCSDSTelemetryFrame(y, &amp;y-&gt;downlink_packet);</div>
-                <div className="text-slate-400">&#125;</div>
+                <div className="text-mcc-dim">&#125;</div>
               </div>
             </div>
           )}

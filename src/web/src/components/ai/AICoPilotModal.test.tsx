@@ -262,9 +262,12 @@ const runDiagnostics = async (reactionWheels: ReactionWheelState[]) => {
     fireEvent.click(trigger);
   });
 
-  // `hazardLevel: 'CRITICAL'` renders the bubble with `bg-rose-50 border-rose-400`;
-  // 'NOMINAL' renders the white one. Class assertion is the only DOM signal for it.
-  const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+  // `hazardLevel: 'CRITICAL'` renders the bubble with
+  // `data-hazard-level="CRITICAL" bg-mcc-critical/15 border-mcc-critical/50`;
+  // 'NOMINAL' renders the neutral mcc-panel one. The bubble's own hazard attribute is
+  // the DOM signal (the dark MCC palette replaced the light `bg-rose-50` class this
+  // suite originally read — the attribute is the explicit form of the same contract).
+  const criticalBubbles = Array.from(document.querySelectorAll('[data-hazard-level="CRITICAL"]')).filter(
     (el) => el.classList.contains('rounded-bl-none'),
   );
   return {
@@ -835,7 +838,7 @@ describe('bat-fault verdict honours cell identity (NEW-POSCELL)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Run Diagnostics' }));
       for (let i = 0; i < 40; i += 1) await Promise.resolve();
     });
-    const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+    const criticalBubbles = Array.from(document.querySelectorAll('[data-hazard-level="CRITICAL"]')).filter(
       (el) => el.classList.contains('rounded-bl-none'),
     );
     // Pre-fix: cells[1] was the hot cell-1 → CRITICAL bubble, 1.
@@ -927,7 +930,8 @@ describe('W59 (A11Y-1) · co-pilot controls carry accessible names', () => {
  * W62 (AI-HAZARD-1) — the streamed answer's hazard verdict must consider the BATTERY.
  *
  * The co-pilot stamps each answer bubble with a hazard level, which the render turns into
- * either a rose `bg-rose-50` critical bubble or a neutral one. Two paths compute it:
+ * either a critical bubble (`data-hazard-level="CRITICAL"`, `bg-mcc-critical/15`) or a
+ * neutral one. Two paths compute it:
  *
  *   handleRunDiagnostic  →  `isRw2Fault(rw2) || isBatFault`          (correct)
  *   handleSendMessage    →  `isRw2Fault(rw2)`                        (battery omitted)
@@ -940,7 +944,7 @@ describe('W59 (A11Y-1) · co-pilot controls carry accessible names', () => {
  * `isBatFault` is already computed at component scope for the diagnostic path, so this is
  * an omission rather than a missing input. Cell identity is by declared id (NEW-POSCELL).
  *
- * RED against the pre-fix bytes: the streamed bubble carries no `bg-rose-50`.
+ * RED against the pre-fix bytes: the streamed bubble carries no CRITICAL hazard marker.
  */
 describe('W62 (AI-HAZARD-1) · the streamed answer reports the battery runaway too', () => {
   afterEach(() => {
@@ -970,9 +974,9 @@ describe('W62 (AI-HAZARD-1) · the streamed answer reports the battery runaway t
 
     await askCoPilot('what is the battery state');
 
-    // The hazard bubble is the streamed SARASWATI answer (rounded-bl-none), styled rose
-    // only when hazardLevel === 'CRITICAL' (AICoPilotModal.tsx:521-522).
-    const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+    // The hazard bubble is the streamed SARASWATI answer (rounded-bl-none), marked
+    // `data-hazard-level="CRITICAL"` only when hazardLevel === 'CRITICAL'.
+    const criticalBubbles = Array.from(document.querySelectorAll('[data-hazard-level="CRITICAL"]')).filter(
       (el) => el.classList.contains('rounded-bl-none'),
     );
     expect(
@@ -992,7 +996,7 @@ describe('W62 (AI-HAZARD-1) · the streamed answer reports the battery runaway t
 
     await askCoPilot('what is the battery state');
 
-    const criticalBubbles = Array.from(document.querySelectorAll('.bg-rose-50')).filter(
+    const criticalBubbles = Array.from(document.querySelectorAll('[data-hazard-level="CRITICAL"]')).filter(
       (el) => el.classList.contains('rounded-bl-none'),
     );
     expect(criticalBubbles.length).toBe(0);

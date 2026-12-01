@@ -89,6 +89,13 @@ describe('small muted text is not placed on a light surface', () => {
    * Positive-direction guard: the fix must remain visible. If someone deletes
    * the attribution lines entirely this passes trivially — so assert the
    * component still SHOWS those attributions, in a legible class.
+   *
+   * CONTRACT UPDATE (2026-12-01): the Real Ingest modal was dark-themed, so the
+   * old `text-[8px] text-slate-600` pairing (legible on light emerald-50, but
+   * ~2:1 on the dark panel) is now WRONG on the surface it sits on. The muted
+   * tier on this surface is `text-mcc-faint` (#8296ae), the token index.css
+   * documents as clearing WCAG AA on every surface incl. panel2 (5.08:1 worst
+   * case). This still fails if someone regresses to slate-400-on-light.
    */
   it('the Real Ingest attributions still render, in a legible class', () => {
     const src = readFileSync(
@@ -99,8 +106,9 @@ describe('small muted text is not placed on a light surface', () => {
     for (const source of ['NOAA SWPC', 'GOES-18', 'NASA WIND RTSW', 'CelesTrak GP']) {
       expect(src, `attribution "${source}" disappeared`).toContain(source);
     }
-    // And they are in slate-600 (7.19:1 on emerald-50), not slate-400.
-    expect(src).toContain('text-[8px] text-slate-600');
+    // Dark-surface contract: the muted tier on mcc-panel is text-mcc-faint.
+    expect(src).toContain('text-[8px] text-mcc-faint');
     expect(src).not.toContain('text-[8px] text-slate-400');
+    expect(src).not.toContain('text-[8px] text-slate-600');
   });
 });

@@ -256,3 +256,27 @@ describe('CCSDS demo packet ADCS anomaly gate (NEW-CCS-1)', () => {
     expect(row).not.toContain('ANOMALY');
   });
 });
+
+describe('CCSDS inspector — dark MCC palette and responsive layout', () => {
+  it('renders with no light-mode classes, a responsive split, and focus-visible rings', () => {
+    const { container } = render(<CCSDSPacketInspectorModal state={BASE} onClose={() => undefined} />);
+
+    const html = container.innerHTML;
+    for (const forbidden of ['bg-white', 'bg-slate-50', 'bg-slate-100', 'text-slate-900', 'bg-sky-600', 'rounded-2xl']) {
+      expect(html).not.toContain(forbidden);
+    }
+
+    // No sky/rose/emerald hard-coded palette survives; semantics come from the token layer.
+    expect(html).not.toContain('text-sky-800');
+    expect(html).not.toContain('bg-slate-900 ');
+
+    const select = screen.getByLabelText('APID Filter:');
+    expect(select.className).toContain('focus-visible:ring-mcc-accent');
+    expect(select.className).not.toContain('focus:outline-none');
+
+    // The side-by-side columns collapse to one column below lg.
+    expect(container.querySelector('.flex-col.lg\\:flex-row')).not.toBeNull();
+    expect(container.querySelector('.w-full.lg\\:w-7\\/12')).not.toBeNull();
+    expect(container.querySelector('.w-full.lg\\:w-5\\/12')).not.toBeNull();
+  });
+});

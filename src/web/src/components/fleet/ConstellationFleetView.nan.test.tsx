@@ -87,7 +87,7 @@ describe('ConstellationFleetView — a NaN channel renders "—", never a litera
     );
     const cell = screen.getByText('45%') as HTMLElement;
     expect(cell).toBeTruthy();
-    expect(cell.className).toContain('text-rose-700');
+    expect(cell.className).toContain('text-mcc-critical');
   });
 
   it('renders the pass-timing em-dash for a NaN nextPassInMin, not "In NaNm"', () => {

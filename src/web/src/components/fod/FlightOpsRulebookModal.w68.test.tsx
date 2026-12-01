@@ -34,9 +34,9 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { FOD_THRESHOLDS, isFodAdcsWarning, isFodPropulsionWarning, ADCS_FAULT_TRIP_CURRENT_AMPS } from '@shared/fodThresholds';
 import { FlightOpsRulebookModal } from './FlightOpsRulebookModal';
 
-/** Closest card wrapper of a rule id chip (chip is `rounded-md`, card `rounded-xl`). */
+/** Closest card wrapper of a rule id chip. */
 function cardOf(ruleId: string): HTMLElement {
-  const card = screen.getByText(ruleId).closest('div[class*="rounded-xl"]');
+  const card = screen.getByText(ruleId).closest('div[data-testid="rulebook-card"]');
   if (!(card instanceof HTMLElement)) throw new Error(`no rulebook card for ${ruleId}`);
   return card;
 }

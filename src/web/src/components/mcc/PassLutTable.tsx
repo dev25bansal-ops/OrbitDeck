@@ -82,7 +82,7 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
       data-testid={`lut-row-${row.stationId}-${row.aosMs}`}
       data-status={row.status}
       role="row"
-      className={`grid items-center gap-2 px-2 py-1 font-mono text-[10px] tabular-nums border-l-2 ${
+      className={`grid min-w-[35ch] items-center gap-2 px-2 py-1 font-mono text-[10px] tabular-nums border-l-2 ${
         isNow
           ? 'bg-mcc-panel2 border-l-mcc-nominal text-mcc-text'
           : isPast
@@ -165,11 +165,11 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
       data-testid="pass-lut-table"
       role="table"
       aria-label="Ground station pass look-up table"
-      className={`mcc-panel overflow-hidden ${className}`}
+      className={`mcc-panel overflow-x-auto ${className}`}
     >
       <div
         role="row"
-        className="grid items-center gap-2 px-2 py-1 border-b border-mcc-line mcc-label"
+        className="grid min-w-[35ch] items-center gap-2 px-2 py-1 border-b border-mcc-line mcc-label"
         style={{
           // minmax(0,1fr) for the station column: a fixed 5.5ch could not
         // shrink, so on a narrow wall tile the row overflowed its cell and
@@ -201,7 +201,7 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
       ) : (
         <div
           role="rowgroup"
-          className="max-h-56 overflow-y-auto divide-y divide-mcc-line/40"
+          className="min-w-[35ch] max-h-56 overflow-y-auto divide-y divide-mcc-line/40"
         >
           {rows.map((row) => (
             <LutLine key={`${row.stationId}-${row.aosMs}`} row={row} showMet={showMet} />

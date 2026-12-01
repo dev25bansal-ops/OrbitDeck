@@ -167,31 +167,31 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
   const firstWatch = conjunctions[0];
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-300 rounded-2xl max-w-6xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-mcc-panel border border-mcc-line-strong text-mcc-text max-w-6xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
         {/* Top Header */}
-        <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-sky-100 border border-sky-300 rounded-xl text-sky-700 shadow-sm">
+        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info shrink-0">
               <Satellite className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-bold text-slate-900">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-mcc-text">
                   CONSTELLATION &amp; FLEET OPERATIONS OVERVIEW
                 </h2>
-                <span className="bg-sky-50 text-sky-800 border border-sky-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                <span className="bg-mcc-info/15 text-mcc-info border border-mcc-info/40 text-[10px] px-2 py-0.5 font-bold">
                   {fleetData.length} In-Orbit Assets
                 </span>
               </div>
               {/* FEAT-10: honest labeling — this is a static demo snapshot, not a live matrix. */}
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-[11px] text-mcc-dim mt-0.5">
                 Multi-Mission Fleet Health · Autonomous Conjunction Assessment (SSA) · Sample Fleet Snapshot (demo data)
               </p>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {/* W59: role="group" + aria-pressed. This is a toggle group — three
                 buttons that swap the visible rows — but it announced as three
                 unrelated buttons with no selected state, so a screen-reader
@@ -199,7 +199,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
             <div
               role="group"
               aria-label="Filter fleet by status"
-              className="bg-slate-100 rounded-lg p-0.5 border border-slate-300 flex items-center text-[10px]"
+              className="mcc-inset p-0.5 flex items-center text-[10px]"
             >
               {FLEET_FILTERS.map((f) => (
                 <button
@@ -207,8 +207,8 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                   type="button"
                   onClick={() => setFilter(f)}
                   aria-pressed={filter === f}
-                  className={`px-3 py-1 rounded-md transition font-bold ${
-                    filter === f ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  className={`px-3 py-1 transition font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
+                    filter === f ? 'bg-mcc-info text-mcc-void' : 'text-mcc-dim hover:text-mcc-text'
                   }`}
                 >
                   {f}
@@ -222,7 +222,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Constellation &amp; Fleet Operations Overview"
-              className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg transition"
+              className="text-mcc-dim hover:text-mcc-text p-1.5 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -230,42 +230,42 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
         </div>
 
         {/* Metric Summary Cards */}
-        <div className="bg-slate-50/50 p-4 border-b border-slate-200 grid grid-cols-4 gap-3">
-          <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-            <div className="text-slate-500 text-[10px] font-bold">TOTAL IN-ORBIT ASSETS</div>
-            <div className="text-xl font-bold text-sky-700 mt-0.5">{fleetData.length} Satellites</div>
-            <div className="text-[10px] text-slate-400 mt-1">Tracking {gsCount} ground stations</div>
+        <div className="bg-mcc-panel2/60 p-4 border-b border-mcc-line grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
+          <div className="p-3 bg-mcc-panel border border-mcc-line">
+            <div className="text-mcc-dim text-[10px] font-bold">TOTAL IN-ORBIT ASSETS</div>
+            <div className="text-xl font-bold text-mcc-info mt-0.5">{fleetData.length} Satellites</div>
+            <div className="text-[10px] text-mcc-faint mt-1">Tracking {gsCount} ground stations</div>
           </div>
 
-          <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-            <div className="text-slate-500 text-[10px] font-bold">FLEET INTEGRITY INDEX</div>
+          <div className="p-3 bg-mcc-panel border border-mcc-line">
+            <div className="text-mcc-dim text-[10px] font-bold">FLEET INTEGRITY INDEX</div>
             {/* W59: derived, not the hard-coded 93.1 the snapshot never produced. */}
-            <div className="text-xl font-bold text-emerald-700 mt-0.5">
+            <div className="text-xl font-bold text-mcc-nominal mt-0.5">
               {integrityPct === null ? '—' : `${integrityPct.toFixed(1)}% Average`}
             </div>
-            <div className="text-[10px] text-slate-400 mt-1">
+            <div className="text-[10px] text-mcc-faint mt-1">
               {fleetData.length - faultedCount} Nominal / {faultedCount} Active Anomaly
             </div>
           </div>
 
-          <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-            <div className="text-slate-500 text-[10px] font-bold">ACTIVE GROUND PASSES</div>
-            <div className="text-xl font-bold text-amber-700 mt-0.5">
+          <div className="p-3 bg-mcc-panel border border-mcc-line">
+            <div className="text-mcc-dim text-[10px] font-bold">ACTIVE GROUND PASSES</div>
+            <div className="text-xl font-bold text-mcc-caution mt-0.5">
               {passes.length} Pass{passes.length === 1 ? '' : 'es'} Active
             </div>
-            <div className="text-[10px] text-slate-400 mt-1">
+            <div className="text-[10px] text-mcc-faint mt-1">
               {passes.length === 0
                 ? 'No passes in progress'
                 : `${passes.map((p) => p.nextPassGs).join(', ')} (AOS)`}
             </div>
           </div>
 
-          <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-            <div className="text-slate-500 text-[10px] font-bold">SPACE TRAFFIC / CONJUNCTIONS</div>
-            <div className="text-xl font-bold text-emerald-700 mt-0.5">
+          <div className="p-3 bg-mcc-panel border border-mcc-line">
+            <div className="text-mcc-dim text-[10px] font-bold">SPACE TRAFFIC / CONJUNCTIONS</div>
+            <div className="text-xl font-bold text-mcc-nominal mt-0.5">
               {fleetData.filter((s) => s.conjunctionRisk === 'HIGH').length} High Risk
             </div>
-            <div className="text-[10px] text-slate-400 mt-1">
+            <div className="text-[10px] text-mcc-faint mt-1">
               {firstWatch
                 ? `${conjunctions.length} Watch${conjunctions.length === 1 ? '' : 'es'}: ${firstWatch.name}${Number.isFinite(firstWatch.missDistanceKm) ? ` (${firstWatch.missDistanceKm.toFixed(1)}km Debris Dist)` : ''}`
                 : 'No conjunction watch items'}
@@ -274,11 +274,11 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
         </div>
 
         {/* Main Satellite Grid */}
-        <div className="flex-1 p-5 overflow-y-auto space-y-3 bg-slate-100/50">
+        <div className="flex-1 min-h-0 p-4 sm:p-5 overflow-y-auto space-y-3 bg-mcc-void">
           {/* W59: the filter can legitimately match nothing; the old code left
               the grid silently blank with no explanation. */}
           {filtered.length === 0 && (
-            <p role="status" className="p-6 text-center text-slate-500 text-xs">
+            <p role="status" className="p-6 text-center text-mcc-dim text-xs bg-mcc-panel border border-dashed border-mcc-line-strong">
               No satellites match the {filter} filter.
             </p>
           )}
@@ -288,26 +288,26 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
             return (
               <div
                 key={sat.id}
-                className={`p-4 rounded-xl border transition flex items-center justify-between shadow-sm ${
+                className={`p-4 border transition flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
                   faulted
-                    ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-300'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
+                    ? 'bg-mcc-critical/10 border-mcc-critical/70 ring-1 ring-mcc-critical/50'
+                    : 'bg-mcc-panel border-mcc-line hover:border-mcc-line-strong'
                 }`}
               >
                 {/* Spacecraft Identification */}
-                <div className="flex items-center space-x-3.5 w-72 shrink-0">
-                  <div className={`p-2.5 rounded-xl border shadow-sm ${
+                <div className="flex items-center gap-3.5 min-w-0 lg:w-72 lg:shrink-0">
+                  <div className={`p-2.5 border shrink-0 ${
                     faulted
-                      ? 'bg-rose-100 border-rose-400 text-rose-700 animate-pulse'
-                      : 'bg-slate-50 border-slate-200 text-sky-700'
+                      ? 'bg-mcc-critical/10 border-mcc-critical/60 text-mcc-critical animate-pulse'
+                      : 'bg-mcc-panel2 border-mcc-line text-mcc-info'
                   }`}>
                     <Satellite className="w-5 h-5" aria-hidden="true" />
                   </div>
-                  <div>
-                    <div className="flex items-center space-x-2">
-                      <span className="font-bold text-slate-900">{sat.name}</span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-mcc-text break-words">{sat.name}</span>
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
+                    <div className="text-[10px] text-mcc-dim mt-0.5">
                       {/* W59: the bus category came from the (previously
                           mis-bound) model object, so this line named the wrong
                           satellite's bus class. Prints an em-dash when the
@@ -318,23 +318,23 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                 </div>
 
                 {/* Subsystem Health & Status Badge */}
-                <div className="flex items-center space-x-4">
-                  <div className="text-center w-28">
-                    <span className="text-[10px] text-slate-500 block font-semibold">STATUS</span>
-                    <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase shadow-sm ${
-                      sat.status === 'Anomaly Active' ? 'bg-rose-100 text-rose-800 border border-rose-400 animate-pulse' :
-                      sat.status === 'Safe Mode' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
-                      sat.status === 'Eclipse' ? 'bg-indigo-100 text-indigo-800 border border-indigo-300' :
-                      sat.status === 'In Pass' ? 'bg-sky-100 text-sky-800 border border-sky-300' :
-                      sat.status === 'Nominal' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
-                      'bg-slate-100 text-slate-700 border border-slate-300'
+                <div className="flex flex-wrap items-center gap-3 flex-1">
+                  <div className="text-left sm:text-center min-w-[6.5rem]">
+                    <span className="text-[10px] text-mcc-dim block font-semibold">STATUS</span>
+                    <span className={`inline-block mt-0.5 px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      sat.status === 'Anomaly Active' ? 'bg-mcc-critical/10 text-mcc-critical border border-mcc-critical/60 animate-pulse' :
+                      sat.status === 'Safe Mode' ? 'bg-mcc-caution/15 text-mcc-caution border border-mcc-caution/50' :
+                      sat.status === 'Eclipse' ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-400/40' :
+                      sat.status === 'In Pass' ? 'bg-mcc-info/15 text-mcc-info border border-mcc-info/40' :
+                      sat.status === 'Nominal' ? 'bg-mcc-nominal/15 text-mcc-nominal border border-mcc-nominal/40' :
+                      'bg-mcc-panel2 text-mcc-dim border border-mcc-line'
                     }`}>
                       {sat.status ?? 'UNKNOWN'}
                     </span>
                   </div>
 
-                  <div className="text-center w-24">
-                    <span className="text-[10px] text-slate-500 block font-semibold">BUS HEALTH</span>
+                  <div className="text-left sm:text-center min-w-[5.5rem]">
+                    <span className="text-[10px] text-mcc-dim block font-semibold">BUS HEALTH</span>
                     {/* W-FL-HEALTH (audit): a NaN/missing bus health is an UNREADABLE reading,
                         not a measurement — `!= null` admits NaN, which would render a literal
                         "NaN%". Number.isFinite (the same test the integrity card applies in
@@ -342,38 +342,38 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                     <span className={`font-extrabold text-sm ${
                       Number.isFinite(sat.healthPct)
                         ? sat.healthPct > 85
-                          ? 'text-emerald-700'
+                          ? 'text-mcc-nominal'
                           : sat.healthPct > 60
-                          ? 'text-amber-700'
-                          : 'text-rose-700'
-                        : 'text-slate-400'
+                          ? 'text-mcc-caution'
+                          : 'text-mcc-critical'
+                        : 'text-mcc-faint'
                     }`}>
                       {Number.isFinite(sat.healthPct) ? `${sat.healthPct}%` : '—'}
                     </span>
                   </div>
 
-                  <div className="text-center w-24">
-                    <span className="text-[10px] text-slate-500 block font-semibold">BATTERY SOC</span>
-                    <span className="text-slate-800 font-bold">{Number.isFinite(sat.batterySocPct) ? `${sat.batterySocPct.toFixed(1)}%` : '—'}</span>
+                  <div className="text-left sm:text-center min-w-[5.5rem]">
+                    <span className="text-[10px] text-mcc-dim block font-semibold">BATTERY SOC</span>
+                    <span className="text-mcc-text font-bold">{Number.isFinite(sat.batterySocPct) ? `${sat.batterySocPct.toFixed(1)}%` : '—'}</span>
                   </div>
 
-                  <div className="text-center w-24">
-                    <span className="text-[10px] text-slate-500 block font-semibold">SOLAR PWR</span>
-                    <span className="text-amber-700 font-bold">{Number.isFinite(sat.solarWatts) ? `${sat.solarWatts.toFixed(0)} W` : '—'}</span>
+                  <div className="text-left sm:text-center min-w-[5.5rem]">
+                    <span className="text-[10px] text-mcc-dim block font-semibold">SOLAR PWR</span>
+                    <span className="text-mcc-caution font-bold">{Number.isFinite(sat.solarWatts) ? `${sat.solarWatts.toFixed(0)} W` : '—'}</span>
                   </div>
 
-                  <div className="text-center w-36">
-                    <span className="text-[10px] text-slate-500 block font-semibold">NEXT GROUND PASS</span>
-                    <span className="text-sky-700 font-bold">
+                  <div className="text-left sm:text-center min-w-[8rem] max-w-full">
+                    <span className="text-[10px] text-mcc-dim block font-semibold">NEXT GROUND PASS</span>
+                    <span className="text-mcc-info font-bold">
                       {Number.isFinite(sat.nextPassInMin) ? (sat.nextPassInMin === 0 ? 'IN PASS NOW' : `In ${sat.nextPassInMin}m`) : '—'}
                     </span>
-                    <span className="text-[9px] text-slate-400 block truncate" title={sat.nextPassGs ?? '—'}>{sat.nextPassGs ?? '—'}</span>
+                    <span className="text-[9px] text-mcc-faint block truncate" title={sat.nextPassGs ?? '—'}>{sat.nextPassGs ?? '—'}</span>
                   </div>
 
-                  <div className="text-center w-28">
-                    <span className="text-[10px] text-slate-500 block font-semibold">CONJUNCTION</span>
+                  <div className="text-left sm:text-center min-w-[6.5rem]">
+                    <span className="text-[10px] text-mcc-dim block font-semibold">CONJUNCTION</span>
                     <span className={`text-[10px] font-bold ${
-                      sat.conjunctionRisk === 'HIGH' ? 'text-rose-600' : sat.conjunctionRisk === 'MED' ? 'text-amber-600' : 'text-emerald-700'
+                      sat.conjunctionRisk === 'HIGH' ? 'text-mcc-critical' : sat.conjunctionRisk === 'MED' ? 'text-mcc-caution' : 'text-mcc-nominal'
                     }`}>
                       {sat.conjunctionRisk ?? 'UNKNOWN'}{Number.isFinite(sat.missDistanceKm) ? ` (${sat.missDistanceKm.toFixed(1)}km)` : ''}
                     </span>
@@ -397,7 +397,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
                     onSelectSatellite(sat.model);
                     onClose();
                   }}
-                  className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs flex items-center space-x-1.5 transition shadow"
+                  className="px-3.5 py-1.5 bg-mcc-info hover:bg-mcc-info/90 disabled:bg-mcc-panel2 disabled:text-mcc-faint disabled:border disabled:border-mcc-line disabled:cursor-not-allowed text-mcc-void font-bold text-xs flex items-center justify-center gap-1.5 transition shrink-0 self-start lg:self-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
                 >
                   <span>Attach Console</span>
                   <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -408,10 +408,10 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
         </div>
 
         {/* Footer — FEAT-10: integration claim reworded honestly; no live CelesTrak/NORAD feed exists yet. */}
-        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+        <div className="bg-mcc-panel2 px-4 sm:px-6 py-3 border-t border-mcc-line flex flex-wrap items-center justify-between gap-2 text-[11px] text-mcc-dim shrink-0">
           <span>CCSDS Standard Space-Ground Telemetry Transport Protocol</span>
           <span>Fleet definitions adapted from public constellation specifications</span>
-          <span className="text-[10px] text-slate-400 italic">
+          <span className="text-[10px] text-mcc-faint italic">
             Static demo dataset — live fleet telemetry is on the roadmap
           </span>
         </div>

@@ -309,4 +309,23 @@ describe('Satellite3DViewerR3F — keyboard dispatch is actually bound', () => {
     expect(() => press('F5')).not.toThrow();
     expect(pressed('Toggle thermal infrared shading')).toBe(false);
   });
+
+  it('uses high-contrast mcc-info/mcc-void active pills and wraps Row 2 toolbar on narrow viewports', () => {
+    render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
+    const freeBtn = screen.getByRole('button', FREE_PRESET);
+    expect(freeBtn.classList.contains('bg-mcc-info')).toBe(true);
+    expect(freeBtn.classList.contains('text-mcc-void')).toBe(true);
+    expect(freeBtn.classList.contains('font-bold')).toBe(true);
+    expect(freeBtn.classList.contains('bg-sky-600')).toBe(false);
+
+    const row2 = freeBtn.closest('[role="group"]')?.parentElement as HTMLElement;
+    expect(row2.classList.contains('flex-wrap')).toBe(true);
+    expect(row2.classList.contains('gap-y-1')).toBe(true);
+
+    press('w');
+    const wireBtn = screen.getByRole('button', { name: 'Toggle CAD wireframe shading' });
+    expect(wireBtn.classList.contains('bg-mcc-info')).toBe(true);
+    expect(wireBtn.classList.contains('text-mcc-void')).toBe(true);
+    expect(wireBtn.classList.contains('bg-sky-600')).toBe(false);
+  });
 });

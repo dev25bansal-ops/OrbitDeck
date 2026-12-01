@@ -364,7 +364,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-950 px-5 py-3.5 border-t border-slate-800 flex items-center justify-between">
+        <div className="bg-slate-950 px-5 py-3.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <button
             onClick={() => {
               if (onOpenCertificate) {
@@ -407,7 +407,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
             </button>
             <button
               onClick={onClose}
-              className="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded text-xs font-bold transition shadow-lg"
+              className="px-4 py-1.5 bg-mcc-info hover:bg-white text-mcc-void text-xs font-bold transition shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               Return to Console
             </button>

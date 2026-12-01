@@ -423,7 +423,7 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
                       </span>
                       <button
                         onClick={() => handleStepComplete(idx)}
-                        className="px-3.5 py-1.5 bg-mcc-accent hover:bg-sky-700 text-mcc-void font-mono text-xs font-bold shadow-md flex items-center space-x-1.5 transition active:scale-95"
+                        className="px-3.5 py-1.5 bg-mcc-accent hover:bg-white text-mcc-void font-mono text-xs font-bold shadow-md flex items-center space-x-1.5 transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
                       >
                         <span>{step.commandSnippet ? 'Uplink Recovery CMD' : 'Confirm & Proceed'}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
