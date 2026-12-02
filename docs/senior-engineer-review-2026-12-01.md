@@ -234,10 +234,10 @@ modes the loop does not model.
 | S1-2 free trainee token freezes a room's evidence journal: join/leave churn (per-socket limiter reset on disconnect, unlimited identity mints) fills MAX_JOURNAL_EVENTS; later evidence silently dropped; journalReaders grows unpruned | `server.ts:3262-3266,3353,3765,3801,406,554` | **H** | P1 | **FIXED** `f39b7e00` |
 | S1-3 journal is count-bounded not byte-bounded (16 KiB x 10k = ~160 MB per room heap; GET serialises it whole, unpaginated) | `server.ts:412,554,2742-2776` | M | P2 | **FIXED** `a95b10a3` |
 | S1-4 telecommand_uplink parameters unbounded (values `z.unknown()`), broadcast room-wide despite the D-20 comment claiming rejection; host_command has the correct caps | `server.ts:956-969` vs `1105-1146`, relay `3493` | M | P2 | **FIXED** `f39b7e00` |
-| S1-5 anonymous disk-I/O amplification: ESA_ADB index cache 32 vs ~76 channels, 378-510 MB scan per eviction, channel attacker-chosen | `routes/telemetry.ts:469,498-589,826-835` | M | P2 | OPEN |
+| S1-5 anonymous disk-I/O amplification: ESA_ADB index cache 32 vs ~76 channels, 378-510 MB scan per eviction, channel attacker-chosen | `routes/telemetry.ts:469,498-589,826-835` | M | P2 | **FIXED** `82f37739` |
 | S1-6 public pack listing re-validates every stored pack per request (YAML parse per pack), count unbounded | `server.ts:3063-3125` | M | P2 | **FIXED** `a95b10a3` |
 | S1-7 public pack listing can emit absolute server paths via `unreadable: err.message` | `persistence.ts:656`; `server.ts:3063` | L | P3 | **FIXED** `f39b7e00` |
-| S1-8 commercial audit ledger returned unpaginated with whole-file parse per request | `routes/commercial.ts:484`; `commercial/accounts.ts:912-916` | L | P3 | OPEN |
+| S1-8 commercial audit ledger returned unpaginated with whole-file parse per request | `routes/commercial.ts:484`; `commercial/accounts.ts:912-916` | L | P3 | **FIXED** `82f37739` |
 
 Clean negatives: all 29 route registrations auth-checked; error handler allowlists;
 body-size guards present except S1-4; docker restart policies/health deps correct.
