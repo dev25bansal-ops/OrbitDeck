@@ -189,3 +189,36 @@ describe('W59 (THEATER-3) · an unverifiable session is not reported as an alter
     expect(body()).toMatch(/has been altered/i);
   });
 });
+
+describe('S1-3 · a truncated journal window is not accused as altered', () => {
+  // The route pages (newest-first, max 1000). A truncated window cannot re-derive
+  // the whole-chain head, so a whole-chain verdict over it would be a false
+  // accusation — the panel must say exactly that instead.
+  it('reports the window honestly when the server truncates', async () => {
+    const journal = await sealedJournal();
+    stubFetch({ ...journal, total: 4321, eventsTruncated: true }, 'ok');
+    render(<MissionTheaterModal onClose={() => undefined} initialRoomId="room-theater3" />);
+    fireEvent.click(screen.getByRole('button', { name: 'LOAD JOURNAL' }));
+    // The truncation guard returns BEFORE the chart renders — wait for the copy.
+    await waitFor(() => expect(body()).toMatch(/newest 2 of 4321 events/));
+    expect(body()).not.toMatch(/has been altered/);
+  });
+
+  it('requests the max page so untruncated journals stay verifiable', async () => {
+    const journal = await sealedJournal();
+    const calls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes('/.well-known/jwks.json')) {
+        return new Response(JSON.stringify(GW_JWKS), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/journal')) {
+        return new Response(JSON.stringify(journal), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    await mountAndLoad();
+    expect(calls.some((u) => u.includes('/journal?limit=1000'))).toBe(true);
+  });
+});

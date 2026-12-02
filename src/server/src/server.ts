@@ -27,7 +27,7 @@ import { parse as parseYaml } from 'yaml';
 // the whole validation body now lives in validateScenarioDocument, so the
 // server imports it directly instead of re-declaring the rule list.
 import { validateScenarioDocument } from '../../shared/scenarioSchema.js';
-import { journalEntryCanonical, sampleChannels, signJournalHeadSignature, signJournalHeadSignatureOutcome, type JournalEvent, type JournalMirrorSample, type RoomJournal } from '../../shared/missionJournal.js';
+import { journalEntryCanonical, sampleChannels, signJournalHeadSignature, signJournalHeadSignatureOutcome, verifyJournalChain, type JournalEvent, type JournalMirrorSample, type RoomJournal } from '../../shared/missionJournal.js';
 import {
   aggregateRound,
   FEDERATED_SUBSYSTEMS,
@@ -105,7 +105,7 @@ import {
 } from './rateLimiting.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
 // canonicalization mirrored from the client (see ./persistence.js).
-import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, publishScenarioPackAsOwner, listScenarioPacks, deleteScenarioPackAsOwner, getScenarioPackOwnership, loadFederatedStore, saveFederatedStore, loadOperatorCredentials, saveOperatorCredentials, saveSessionCheckpoint, loadSessionCheckpoint, type OperatorCredential } from './persistence.js';
+import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, publishScenarioPackAsOwner, listScenarioPacks, countScenarioPacksOwnedBy, deleteScenarioPackAsOwner, getScenarioPackOwnership, loadFederatedStore, saveFederatedStore, loadOperatorCredentials, saveOperatorCredentials, saveSessionCheckpoint, loadSessionCheckpoint, type OperatorCredential } from './persistence.js';
 
 dotenv.config();
 
@@ -405,6 +405,17 @@ export interface SocketAuth {
  *  parameter blobs (the gateway relays up to ~1 MB socket frames; a hostile
  *  member must not be able to OOM the room's evidence record). */
 const MAX_JOURNAL_EVENTS = 10_000;
+// S1-3 (server sweep, Medium P2): the event COUNT cap alone does not bound the
+// journal's size. With the per-event parameter ceiling at
+// MAX_JOURNAL_PARAM_TOTAL_BYTES (16 KiB), 10 000 events can hold ~160 MB of
+// parameter blobs in one room's heap (and the mirrors ride on top), so a member
+// at the global budget could force multi-second JSON.stringify blocks of the
+// event loop on every journal read — eight rooms per operator reaches ~1 GB.
+// This per-room BYTE ceiling bounds the journal body itself: an append that
+// would push the journal past it is REFUSED (dropped, chain stops advancing),
+// mirroring the MAX_JOURNAL_EVENTS contract exactly — never a head-eviction,
+// which would fork the chain the verifier re-derives from the stored events.
+const MAX_JOURNAL_TOTAL_BYTES = 8 * 1024 * 1024;
 // S1-2 (server sweep, High): membership churn must not consume the evidence
 // budget. Any free trainee token could previously freeze a room's journal:
 // join_room journals a seat event and disconnect journals the departure, the
@@ -559,6 +570,47 @@ function pendingJournalSealCount(): number {
   return pendingJournalSeals;
 }
 
+// S1-3: default/max page sizes for GET /api/rooms/:roomId/journal.
+const JOURNAL_PAGE_DEFAULT_LIMIT = 200;
+const JOURNAL_PAGE_MAX_LIMIT = 1000;
+
+/** S1-3: serialized size of the room journal as the READ path must ship it.
+ *  `JSON.stringify(journal).length` — exact for the non-ASCII/UTF-16 cases that
+ *  matter here (the route's own response is built by the same stringify), and
+ *  bounded in cost because the write path refuses appends past the ceiling. */
+function journalBodyBytes(journal: RoomJournal): number {
+  return JSON.stringify(journal).length;
+}
+
+/** S1-3: running byte accounting for the append paths.
+ *
+ *  Recomputing journalBodyBytes() on EVERY append would itself be O(journal)
+ *  serialisation per entry (the hot path is the 1 Hz mirror sampler and the
+ *  inject/command relays). Instead the first append on a session DERIVES the
+ *  size once, and each accepted append adds its own serialized entry (+1 for
+ *  the comma separator; the first-entry case over-counts by one byte, which is
+ *  the safe direction). The WeakMap keys on the session OBJECT: a hydrated
+ *  session (Redis hydrate / checkpoint restore) is a fresh object and derives
+ *  its size on first use. `recordChurnRollup` mutates an entry in place and
+ *  invalidates this cache, so the next append re-derives (that path already
+ *  costs O(journal) in rebuildChainHead, so no new asymptote).
+ *
+ *  Every accepted append keeps the ENTIRE serialized journal — envelope,
+ *  events AND mirrors — at or under MAX_JOURNAL_TOTAL_BYTES; that is the
+ *  property the S1-3 store test pins. */
+const journalBytesCache = new WeakMap<RoomSession, number>();
+/** Slack for JSON punctuation between entries and the envelope's array
+ *  brackets — absorbed so the ceiling is never exceeded by an off-by-a-few. */
+const JOURNAL_BYTES_SLACK = 16;
+
+/** S1-3: would appending `entry` push the whole journal body past the ceiling?
+ *  Pure so both append paths (events and mirror samples) share one rule. */
+function journalAppendFits(session: RoomSession, entrySerializedBytes: number): { fits: boolean; bytesAfter: number } {
+  const current = journalBytesCache.get(session) ?? journalBodyBytes(session.journal);
+  const bytesAfter = current + entrySerializedBytes + 1;
+  return { fits: bytesAfter + JOURNAL_BYTES_SLACK <= MAX_JOURNAL_TOTAL_BYTES, bytesAfter };
+}
+
 /** Record an event in the room's session journal and reseal the hash chain.
  *  Never throws into the caller: a journaling failure must not fail the
  *  command that produced the event. When the event cap is reached the entry
@@ -609,13 +661,26 @@ function journalRoomEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | '
 function writeJournalEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | 'ts'> & { ts?: number }): void {
   if (activeSessions.get(session.roomId) !== session) return;
   if (session.journal.events.length >= MAX_JOURNAL_EVENTS) return;
-    const entry: JournalEvent = {
+    const candidate: JournalEvent = {
       ...ev,
       parameters: journalSafeParameters(ev.parameters),
-      seq: ++session.journalSeq,
+      seq: session.journalSeq + 1,
       ts: ev.ts ?? Date.now(),
     };
+    // S1-3: per-room journal BYTE ceiling. Same contract as the count cap
+    // above — a refused append is DROPPED, the chain stops advancing, and the
+    // per-room seq is NOT consumed (refusal happens before the increment), so
+    // a gapless counter keeps the verifier's seq merge honest. Never a
+    // head-eviction: the verifier re-derives the chain from the STORED
+    // events, so dropping the oldest would fork it. The size test runs on the
+    // entry AFTER parameter shrinking, so a hostile blob that the shrinker
+    // already bounded does not count against the room's budget.
+    const fit = journalAppendFits(session, JSON.stringify(candidate).length);
+    if (!fit.fits) return;
+    session.journalSeq += 1;
+    const entry: JournalEvent = { ...candidate, seq: session.journalSeq };
     session.journal.events.push(entry);
+    journalBytesCache.set(session, fit.bytesAfter);
     session.journal.lastActivityAt = entry.ts;
     session.journal.chainHead = createHash('sha256')
       .update(journalEntryCanonical(entry, 'event', session.journal.chainHead))
@@ -629,6 +694,46 @@ function writeJournalEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | 
     // mirror path would be async work in a synchronous socket handler and two
     // racing reseals could publish a stale signature.
     persistSession(session); // D-01: re-persist the mutated session
+}
+
+/** S1-3: the mirror-sample append, extracted from the host_state handler so the
+ *  byte ceiling is exercised at BOTH journal write paths. Contract is the
+ *  pre-extraction handler body verbatim: samples are never trimmed and simply
+ *  stop at MAX_MIRROR_SAMPLES, so the chain always covers exactly the retained
+ *  entries; each sample draws its seq from the SAME per-room counter as events;
+ *  a sample that advances the chain is sealed for durability (W56). */
+function appendMirrorSampleForTest(
+  session: RoomSession,
+  missionTime: number,
+  nowMs: number,
+  state: Record<string, unknown>,
+  alarmCount: number,
+): boolean {
+  if (session.journal.mirrors.length >= MAX_MIRROR_SAMPLES) return false;
+  const sample: JournalMirrorSample = {
+    seq: session.journalSeq + 1,
+    t: missionTime,
+    wallClockMs: nowMs,
+    channels: sampleChannels(state),
+    alarms: alarmCount,
+  };
+  // S1-3: the mirror stream pays into the SAME per-room byte ceiling as
+  // events — a sample is a chain entry like any other. Refused (not trimmed):
+  // recording simply stops at the ceiling, exactly as it stops at
+  // MAX_MIRROR_SAMPLES, so the chain always covers the retained entries.
+  const fit = journalAppendFits(session, JSON.stringify(sample).length);
+  if (!fit.fits) return false;
+  session.journalSeq += 1;
+  session.journal.mirrors.push(sample);
+  journalBytesCache.set(session, fit.bytesAfter);
+  session.journal.lastActivityAt = nowMs;
+  session.journal.chainHead = createHash('sha256')
+    .update(journalEntryCanonical(sample, 'mirror', session.journal.chainHead))
+    .digest('hex');
+  // W56 (audit item 3): same durable seal as the event path — a mirror
+  // sample also advances the chain, so it must also carry a signature.
+  sealJournalHead(session);
+  return true;
 }
 
 /** S1-2: is this a MEMBERSHIP churn event — a seat join or leave? Only those
@@ -717,6 +822,10 @@ function recordChurnRollup(session: RoomSession, ev: Omit<JournalEvent, 'seq' | 
   if (rollUp) {
     const prior = typeof rollUp.parameters?.rolledUp === 'number' ? rollUp.parameters.rolledUp : 0;
     rollUp.parameters = { rolledUp: prior + 1 };
+    // S1-3: the in-place payload edit changes the body's size; invalidate the
+    // running byte accounting so the next append re-derives it (this path
+    // already costs O(journal) in rebuildChainHead below, so no new asymptote).
+    journalBytesCache.delete(session);
     session.journal.lastActivityAt = Date.now();
     // The roll-up payload is inside the chain, so changing the count re-derives
     // every digest from it onward. Pruning keeps events PERMANENTLY bound only
@@ -2938,6 +3047,55 @@ app.post('/api/rooms/:roomId/handover', (req, res) => {
 // journals are mission evidence, not public recordings.
 const MAX_MIRROR_SAMPLES = 7200; // 2 h at 1 Hz
 const MIRROR_SAMPLE_EVERY_MS = 1000;
+
+/** Parse one non-negative integer paging query parameter.
+ *  Absent → undefined; present but not a plain non-negative integer → null
+ *  (the caller answers 400 — silently clamping 'abc' to the default would make
+ *  a mistyped page look like a real one). */
+function parsePagingInt(value: string | undefined): number | undefined | null {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/**
+ * GET /api/rooms/:roomId/journal — membership-gated, PAGINATED journal read.
+ *
+ * S1-3(b) (server sweep): this route used to serialise the WHOLE journal —
+ * every event plus every mirror sample, up to 10 000 events and 2 h of 1 Hz
+ * samples — in one JSON.stringify + one socket write, with no pagination. Any
+ * seat could repeat the read and pin the event loop for seconds per request.
+ *
+ * CONTRACT (the events window is in FILE / true append order):
+ *   • no params      → the LAST `JOURNAL_PAGE_DEFAULT_LIMIT` (200) events —
+ *                      the newest tail a debrief opens on. Backward compatible:
+ *                      the body is still the RoomJournal shape the web client
+ *                      (MissionTheaterModal) parses — `events` remains an
+ *                      array under the same key — PLUS page metadata.
+ *   • `?limit=N`     → page size; clamped to [1, JOURNAL_PAGE_MAX_LIMIT (1000)].
+ *   • `?before=<seq>`→ only events with seq STRICTLY below `seq` (walk newest
+ *                      to oldest without repeats at page boundaries).
+ *   • `?offset=N`    → file-order offset into the event array (mutually
+ *                      exclusive with `before`).
+ *   • malformed numeric params → 400.
+ *
+ * RESPONSE: the journal identity fields + the whole (bounded: 2 h) mirror
+ * stream + the paged `events` window, and:
+ *   total            — TOTAL events in the stored journal (not the page size)
+ *   returned         — events in this page
+ *   eventsOffset     — file-order offset of the window's first event
+ *   eventsLimit      — resolved page size
+ *   eventsTruncated  — true when the response holds less than `total`
+ *   chain            — { ok, reason? } verdict over the WHOLE stored journal
+ *                      (events + mirrors, merged on seq), so a truncated page
+ *                      still states honestly whether the recording verifies.
+ *                      It is the chain-only verdict: a forged head over a
+ *                      recomputed chain needs the RS256 signature, which the
+ *                      signature fields on the body carry for clients that
+ *                      check it (Mission Theater does, via verifySignedJournal
+ *                      when the gateway key is fetchable).
+ */
 app.get('/api/rooms/:roomId/journal', async (req, res) => {
   const claims = verifyAuthHeader(qStr(req.headers.authorization));
   if (!claims) return res.status(401).json({ error: 'Authentication required: missing or invalid mission token' });
@@ -2950,6 +3108,46 @@ app.get('/api/rooms/:roomId/journal', async (req, res) => {
   if (!allowedReaders.has(claims.operatorId)) {
     return res.status(403).json({ error: 'Journal access denied: not a seat of this mission' });
   }
+  // S1-3(b): resolve the paging window BEFORE the signature work, so a
+  // malformed request never costs an RSA op.
+  const limitParam = parsePagingInt(qStr(req.query.limit));
+  const beforeParam = parsePagingInt(qStr(req.query.before));
+  const offsetParam = parsePagingInt(qStr(req.query.offset));
+  if (limitParam === null || beforeParam === null || offsetParam === null) {
+    return res.status(400).json({ error: 'limit, before and offset must be non-negative integers' });
+  }
+  if (beforeParam !== undefined && offsetParam !== undefined) {
+    return res.status(400).json({ error: 'before and offset are mutually exclusive' });
+  }
+  const limit = Math.min(JOURNAL_PAGE_MAX_LIMIT, Math.max(1, limitParam ?? JOURNAL_PAGE_DEFAULT_LIMIT));
+  const allEvents = journal.events;
+  const total = allEvents.length;
+  // `before` names a seq boundary; translate it to a file-order position
+  // (events are append-ordered, so the first event with seq >= before starts
+  // the older-than window). A before= smaller than every seq yields an empty
+  // page rather than an error — the walk simply ends.
+  let end: number;
+  if (beforeParam !== undefined) {
+    end = allEvents.findIndex((e) => e.seq >= beforeParam);
+    if (end === -1) end = total; // every event is older than the boundary
+  } else {
+    end = total; // the newest tail (or offset, clamped below)
+  }
+  let start: number;
+  if (offsetParam !== undefined) {
+    start = Math.min(offsetParam, end);
+  } else {
+    start = Math.max(0, end - limit);
+  }
+  const pageEnd = Math.min(end, start + limit);
+  const page = allEvents.slice(start, pageEnd);
+  // Chain verdict over the WHOLE stored journal — CHAIN-ONLY by construction:
+  // only events/mirrors/chainHead are handed to the verifier, so the signature
+  // is never fed a head it is not checked against here (the client owns the
+  // RS256 check via the JWKS + verifySignedJournal; a server-side chain-only
+  // verdict that failed closed on a signature it did not check would report
+  // every signed journal as unverifiable).
+  const verdict = await verifyJournalChain({ events: journal.events, mirrors: journal.mirrors, chainHead: journal.chainHead });
   // W53 (audit S1) signed the head on export; W56 (audit item 3) seals it at
   // seal time so the SIGNATURE ITSELF is durable (survives the persistence
   // round-trip, not just the export). The export still re-signs, for two
@@ -2964,14 +3162,27 @@ app.get('/api/rooms/:roomId/journal', async (req, res) => {
   //      exported archive always carries a signature for ITS head.
   // A signature over a DIFFERENT head is never trusted here: it is recomputed
   // from `journal.chainHead` at export time, never read back off the object.
+  let chainHeadSig = journal.chainHeadSig;
+  let chainHeadSigAlgorithm = journal.chainHeadSigAlgorithm;
   if (JWT_ALGO === 'RS256' && JWT_PRIVATE_KEY) {
     const sig = await signJournalHeadSignature(journal.chainHead, JWT_PRIVATE_KEY);
     if (sig) {
-      res.json({ ...journal, chainHeadSig: sig, chainHeadSigAlgorithm: 'RS256' });
-      return;
+      chainHeadSig = sig;
+      chainHeadSigAlgorithm = 'RS256';
     }
   }
-  res.json(journal);
+  res.json({
+    ...journal,
+    events: page,
+    chainHeadSig,
+    chainHeadSigAlgorithm,
+    total,
+    returned: page.length,
+    eventsOffset: start,
+    eventsLimit: limit,
+    eventsTruncated: page.length < total,
+    chain: verdict,
+  });
 });
 
 // ─── W47/W54: after-action review (AAR) persistence ───
@@ -3247,6 +3458,92 @@ function validateScenarioPack(rawYaml: string): string[] {
   return validateScenarioDocument(raw);
 }
 
+/** S1-6(a): per-pack validation cache.
+ *
+ *  GET /api/scenarios/packs is PUBLIC and used to YAML-parse + schema-validate
+ *  EVERY stored pack on EVERY request; with N packs of up to 64 KB each, one
+ *  anonymous caller repeating the listing is O(N × 64 KB) of CPU-bound parse
+ *  work per request. The cache keys on the pack's STAT IDENTITY — a listing
+ *  stat()s each file anyway (for storedAt), so an unchanged pack costs a map
+ *  lookup, and a modified one (mtimeMs OR size changed) re-validates exactly
+ *  once. Entries are dropped on publish and delete (see the routes) and pruned
+ *  to the current listing, so a pack removed out-of-band cannot be served
+ *  from a stale entry. */
+const scenarioPackValidationCache = new Map<string, { mtimeMs: number; sizeBytes: number; errors: string[] }>();
+
+/** S1-6(a): validation errors for one listed pack, re-validating only when
+ *  the packed file's identity changed since the cached run. Validation goes
+ *  through the `packValidators` indirection so tests can observe (and count)
+ *  every real invocation. An entry with no stat identity (unreadable body —
+ *  it already carries its own error list) is never cached. */
+function cachedPackValidationErrors(pack: { id: string; yaml: string; errors: string[]; mtimeMs?: number; sizeBytes?: number }): string[] {
+  if (pack.errors.length > 0) return pack.errors;
+  if (pack.mtimeMs === undefined || pack.sizeBytes === undefined) {
+    return packValidators.validateScenarioPack(pack.yaml);
+  }
+  const cached = scenarioPackValidationCache.get(pack.id);
+  if (cached && cached.mtimeMs === pack.mtimeMs && cached.sizeBytes === pack.sizeBytes) {
+    return cached.errors;
+  }
+  const errors = packValidators.validateScenarioPack(pack.yaml);
+  scenarioPackValidationCache.set(pack.id, { mtimeMs: pack.mtimeMs, sizeBytes: pack.sizeBytes, errors });
+  return errors;
+}
+
+/** S1-6: the INDIRECTION the validation cache calls through.
+ *
+ *  The cache's contract — "a cached entry means the validator was NOT invoked"
+ *  — must be provable by a test that spies on the validator itself, and a
+ *  module-internal call inside the same file is not interceptable. Every
+ *  production caller (the GET listing's cache miss path and the POST publish
+ *  pre-check) invokes THIS binding, never `validateScenarioPack` directly, so
+ *  `vi.spyOn(server.__test__.packValidators, 'validateScenarioPack')` observes
+ *  every real validation. A JS object property is deliberate: an ESM namespace
+ *  import is frozen and cannot be spied on. */
+const packValidators = { validateScenarioPack };
+
+/** S1-6: per-operator scenario-pack quota.
+ *
+ *  Pack COUNT and per-request listing cost were unbounded: POST had no quota,
+ *  and GET re-parsed every stored pack's YAML on every (unauthenticated)
+ *  request. The count check is per-operator (the .owner sidecar decides which
+ *  packs an operator already holds; an overwrite of one's OWN pack does not
+ *  spend quota), so one instructor cannot fill the disk at another's expense.
+ *  50 is far above a real authoring studio's working set. */
+const MAX_PACKS_PER_OPERATOR = 50;
+
+/** S1-6: decide whether a publish may proceed, ahead of `publishScenarioPackAsOwner`.
+ *
+ *  `exists`/`ownerOf` are the store's ownership read and `ownedCount` the
+ *  caller's current pack count (both supplied by the route; this helper stays
+ *  pure so every branch is unit-testable without fs). Policy:
+ *    • new pack, owner under quota            → 'allowed' (publish)
+ *    • new pack, owner AT quota               → 'quota' (route answers 429 PACK_QUOTA)
+ *    • existing pack owned by the caller      → 'allowed' (an overwrite: a
+ *      rewrite of their own pack; the count is unchanged, so no charge)
+ *    • existing pack owned by someone else    → 'conflict' (the existing 409
+ *      path decides the response; the store re-checks atomically on publish)
+ *    • existing unowned pack                  → quota-checked like a new pack
+ *      (claiming a leftover file is how out-of-band packs enter ownership)
+ */
+type PackQuotaDecision =
+  | { outcome: 'allowed' }
+  | { outcome: 'conflict' }
+  | { outcome: 'quota'; limit: number; owned: number };
+
+function reservePackPublishQuota(
+  exists: boolean,
+  ownerOf: string | null,
+  caller: string,
+  ownedCount: number,
+): PackQuotaDecision {
+  const limit = MAX_PACKS_PER_OPERATOR;
+  if (exists && ownerOf !== null && ownerOf !== caller) return { outcome: 'conflict' };
+  if (exists && ownerOf === caller) return { outcome: 'allowed' }; // overwrite of own pack
+  if (ownedCount >= limit) return { outcome: 'quota', limit, owned: ownedCount };
+  return { outcome: 'allowed' };
+}
+
 /** GET /api/scenarios/packs — list every persisted pack with validation status.
  *
  * INTENTIONALLY PUBLIC (read-only catalog), matching the other boot-time GETs
@@ -3262,13 +3559,22 @@ function validateScenarioPack(rawYaml: string): string[] {
 app.get('/api/scenarios/packs', (_req, res) => {
   listScenarioPacks()
     .then((packs) => {
+      // S1-6(a): validation is CACHED by (mtimeMs, size) — an unchanged pack
+      // is not re-parsed on every request; a modified/deleted one re-validates
+      // (or leaves the listing) because the stat identity changed or the pack
+      // is gone. Prune cache entries for packs no longer listed so the map is
+      // bounded by the store, not by every id ever seen.
+      const liveIds = new Set(packs.map((p) => p.id));
+      for (const id of scenarioPackValidationCache.keys()) {
+        if (!liveIds.has(id)) scenarioPackValidationCache.delete(id);
+      }
       // Raw YAML is included so the client compiles with its own shared
       // fault-routing gate (resolveScenarioFault stays the single compile gate).
       res.json({
         total: packs.length,
-        packs: packs.map(({ createdBy: _owner, ...rest }) => ({
+        packs: packs.map(({ createdBy: _owner, mtimeMs: _mtime, sizeBytes: _size, ...rest }) => ({
           ...rest,
-          errors: rest.errors.length ? rest.errors : validateScenarioPack(rest.yaml),
+          errors: rest.errors.length ? rest.errors : cachedPackValidationErrors({ id: rest.id, yaml: rest.yaml, errors: rest.errors, mtimeMs: _mtime, sizeBytes: _size }),
         })),
       });
     })
@@ -3297,28 +3603,57 @@ app.post('/api/scenarios/packs', (req, res) => {
   }
   // ENH-04: validate BEFORE persist — an invalid pack is rejected up front with
   // its full error list so the authoring modal can display inline errors.
-  const errors = validateScenarioPack(parsed.data.yaml);
+  const errors = packValidators.validateScenarioPack(parsed.data.yaml);
   if (errors.length) {
     return res.status(422).json({ error: 'Scenario YAML failed schema validation', errors });
   }
-  publishScenarioPackAsOwner(safeId, parsed.data.yaml, claims.operatorId)
-    .then((result) => {
-      if (result.outcome === 'conflict') {
-        // D-49 sibling: the overwrite is owner-guarded, mirroring DELETE. A
-        // different instructor may not clobber another seat's pack (which
-        // would also hand them delete rights, because the .owner sidecar was
-        // rewritten unconditionally).
+  // S1-6(b): per-operator pack quota. The ownership read and the owned-count
+  // are queued store reads; the decision itself is the pure
+  // reservePackPublishQuota (see its contract). The store's publish re-checks
+  // ownership atomically, so a race here can only under- or over-admit within
+  // one request's gap — the durable guard against clobbering stays
+  // publishScenarioPackAsOwner's.
+  Promise.all([getScenarioPackOwnership(safeId), countScenarioPacksOwnedBy(claims.operatorId)])
+    .then(([ownership, ownedCount]) => {
+      const decision = reservePackPublishQuota(ownership.exists, ownership.createdBy, claims.operatorId, ownedCount);
+      if (decision.outcome === 'conflict') {
         return res.status(409).json({
           error: `Scenario pack ${safeId} is owned by another instructor`,
-          owner: result.createdBy,
+          owner: ownership.createdBy,
         });
       }
-      const pack = result.pack;
-      log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Published ${safeId} by ${claims.operatorId}`);
-      res.status(201).json({ id: pack.id, storedAt: pack.storedAt, errors: [] });
+      if (decision.outcome === 'quota') {
+        return res.status(429).json({
+          error: `Pack quota exceeded: max ${decision.limit} packs per instructor`,
+          code: 'PACK_QUOTA',
+        });
+      }
+      return publishScenarioPackAsOwner(safeId, parsed.data.yaml, claims.operatorId)
+        .then((result) => {
+          if (result.outcome === 'conflict') {
+            // D-49 sibling: the overwrite is owner-guarded, mirroring DELETE. A
+            // different instructor may not clobber another seat's pack (which
+            // would also hand them delete rights, because the .owner sidecar was
+            // rewritten unconditionally).
+            return res.status(409).json({
+              error: `Scenario pack ${safeId} is owned by another instructor`,
+              owner: result.createdBy,
+            });
+          }
+          // S1-6(a): the body changed on disk, so the cached validation of the
+          // OLD content must never be served for the new one.
+          scenarioPackValidationCache.delete(safeId);
+          const pack = result.pack;
+          log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Published ${safeId} by ${claims.operatorId}`);
+          res.status(201).json({ id: pack.id, storedAt: pack.storedAt, errors: [] });
+        })
+        .catch((err: unknown) => {
+          log.error({ err, id: safeId }, '[ScenarioPack] Failed to persist');
+          res.status(500).json({ error: 'Failed to persist scenario pack' });
+        });
     })
     .catch((err: unknown) => {
-      log.error({ err, id: safeId }, '[ScenarioPack] Failed to persist');
+      log.error({ err, id: safeId }, '[ScenarioPack] Failed to check quota');
       res.status(500).json({ error: 'Failed to persist scenario pack' });
     });
 });
@@ -3346,6 +3681,8 @@ app.delete('/api/scenarios/packs/:id', (req, res) => {
       if (result.outcome === 'forbidden') {
         return res.status(403).json({ error: 'Only the publishing instructor may delete this scenario pack' });
       }
+      // S1-6(a): the pack is gone — its cached validation must not outlive it.
+      scenarioPackValidationCache.delete(safeId);
       log.info({ id: safeId, operatorId: claims.operatorId }, `[ScenarioPack] Deleted ${safeId}`);
       res.status(204).end();
     })
@@ -3801,23 +4138,7 @@ io.on('connection', (socket) => {
     const nowMs = Date.now();
     if (nowMs - (session.lastMirrorSampleAtMs ?? 0) >= MIRROR_SAMPLE_EVERY_MS) {
       session.lastMirrorSampleAtMs = nowMs;
-      if (session.journal.mirrors.length < MAX_MIRROR_SAMPLES) {
-        const sample: JournalMirrorSample = {
-          seq: ++session.journalSeq,
-          t: missionTime,
-          wallClockMs: nowMs,
-          channels: sampleChannels(state as Record<string, unknown>),
-          alarms: alarms.length,
-        };
-        session.journal.mirrors.push(sample);
-        session.journal.lastActivityAt = nowMs;
-        session.journal.chainHead = createHash('sha256')
-          .update(journalEntryCanonical(sample, 'mirror', session.journal.chainHead))
-          .digest('hex');
-        // W56 (audit item 3): same durable seal as the event path — a mirror
-        // sample also advances the chain, so it must also carry a signature.
-        sealJournalHead(session);
-      }
+      appendMirrorSampleForTest(session, missionTime, nowMs, state as Record<string, unknown>, alarms.length);
       persistSession(session); // D-01: mirror samples + sample clock mutate the session
     }
   });
@@ -4183,7 +4504,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, operatorJoinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, MAX_JOURNAL_EVENTS, JOIN_CHURN_JOURNAL_BUDGET, journalReadersPrunedTotalForTest: () => journalReadersPrunedTotal, pruneJournalReadersForTest: pruneJournalReaders, shouldRollUpMembershipForTest: shouldRollUpMembership, recordChurnRollupForTest: recordChurnRollup, isMembershipChurnEventForTest: isMembershipChurnEvent, CHURN_ROLLUP_ACTOR_FOR_TEST: CHURN_ROLLUP_ACTOR, TelecommandSchemaForTest: TelecommandSchema, reconnectRoomForTest: (roomId: string) => { const existing = activeSessions.get(roomId); if (existing) activeSessions.set(roomId, existing); }, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, operatorJoinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, MAX_JOURNAL_EVENTS, MAX_JOURNAL_TOTAL_BYTES, journalBodyBytes, JOURNAL_PAGE_DEFAULT_LIMIT, JOURNAL_PAGE_MAX_LIMIT, MAX_MIRROR_SAMPLES, packValidators, reservePackPublishQuota, MAX_PACKS_PER_OPERATOR, appendMirrorSampleForTest, JOIN_CHURN_JOURNAL_BUDGET, journalReadersPrunedTotalForTest: () => journalReadersPrunedTotal, pruneJournalReadersForTest: pruneJournalReaders, shouldRollUpMembershipForTest: shouldRollUpMembership, recordChurnRollupForTest: recordChurnRollup, isMembershipChurnEventForTest: isMembershipChurnEvent, CHURN_ROLLUP_ACTOR_FOR_TEST: CHURN_ROLLUP_ACTOR, TelecommandSchemaForTest: TelecommandSchema, reconnectRoomForTest: (roomId: string) => { const existing = activeSessions.get(roomId); if (existing) activeSessions.set(roomId, existing); }, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 /**
  * W59/ISS-04: restore sessions from the last-good checkpoint at boot.

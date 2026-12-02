@@ -75,6 +75,9 @@ const CHANNELS: Array<{ key: string; label: string; color: string }> = [
 const UNCHECKABLE_REASONS: ReadonlySet<string> = new Set([
   'gateway-key-unavailable',
   'webcrypto-unavailable',
+  // S1-3: a paginated window cannot re-derive the whole-chain head — the chain
+  // was not CHECKED, which must never be reported as ALTERED.
+  'events-truncated',
 ]);
 
 const verdictConsequence = (reason: string | null): string =>
@@ -213,7 +216,12 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
       // operatorId this console joined the room with.
       const token = await getRoomScopedApiToken();
       if (stale()) return;
-      const res = await fetch(`/api/rooms/${encodeURIComponent(roomId.trim())}/journal`, {
+      // S1-3 pagination: the route pages (default 200, max 1000) and a
+      // TRUNCATED window cannot re-derive the full-chain head — the verifier
+      // would accuse an intact journal. Request the max page and, if the
+      // server still reports truncation, present that honestly instead of
+      // running a whole-chain check on a window.
+      const res = await fetch(`/api/rooms/${encodeURIComponent(roomId.trim())}/journal?limit=1000`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: ctrl.signal,
       });
@@ -226,9 +234,27 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
             : detail
         );
       }
-      const data = (await res.json()) as RoomJournal;
+      const data = (await res.json()) as RoomJournal & {
+        total?: number;
+        eventsTruncated?: boolean;
+      };
       if (!Array.isArray(data.mirrors) || !Array.isArray(data.events)) {
         throw new Error('Journal payload is malformed: missing mirrors or events arrays.');
+      }
+      // S1-3: a truncated page is a WINDOW of the journal; the chain head it
+      // carries cannot be re-derived from the window, so a whole-chain
+      // verdict would be a false "tampered" accusation. Say what is true.
+      if (data.eventsTruncated === true) {
+        // The banner renders only alongside a loaded journal; store the window
+        // so the operator sees the data AND the honest verdict together.
+        setJournal(data);
+        setChainOk(false);
+        setChainReasonCode('events-truncated');
+        setChainReason(
+          `this view shows the newest ${data.events.length} of ${data.total ?? '?'} events — ` +
+          'the chain head cannot be verified from a partial window',
+        );
+        return;
       }
       // JOURNAL-1: the old code routed on the PRESENCE of `chainHeadSig`:
       //   signed   -> verifySignedJournal(data, key ?? '')

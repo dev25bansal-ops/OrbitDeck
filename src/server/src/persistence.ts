@@ -530,6 +530,14 @@ export interface ScenarioPackFile {
    * unowned and lets any instructor remove them.
    */
   createdBy?: string;
+  /**
+   * S1-6: stat identity of the pack body — the cache key the listing route
+   * uses so an unchanged pack's YAML is not re-parsed on every request.
+   * Undefined on unreadable entries (there is no body to stat).
+   */
+  mtimeMs?: number;
+  /** S1-6: file size in bytes, the second half of the cache key. */
+  sizeBytes?: number;
 }
 
 function getScenarioPacksDir(): string {
@@ -657,6 +665,38 @@ export function listScenarioPacks(): Promise<ScenarioPackFile[]> {
   return enqueueStoreTask(readAllScenarioPacks);
 }
 
+/**
+ * S1-6: count the packs owned by `operatorId`.
+ *
+ * POST /api/scenarios/packs had no per-operator quota, so one instructor could
+ * fill the store (each pack up to 64 KB, and every public GET re-validates the
+ * lot). The count is derived from the `.owner` sidecars — the same ownership
+ * record publish and delete already enforce — rather than a separate counter
+ * that could drift from the files. Queued with every other pack operation so a
+ * concurrent publish cannot be missed. Packs persisted out-of-band (no
+ * sidecar) count toward nobody.
+ */
+export function countScenarioPacksOwnedBy(operatorId: string): Promise<number> {
+  return enqueueStoreTask(async () => {
+    let files: string[];
+    try {
+      files = await fs.promises.readdir(getScenarioPacksDir());
+    } catch {
+      return 0; // directory not created yet
+    }
+    let owned = 0;
+    for (const file of files) {
+      if (!file.endsWith('.yaml')) continue;
+      const id = file.slice(0, -5);
+      try {
+        const owner = (await fs.promises.readFile(packOwnerPath(id), 'utf8')).trim();
+        if (owner === operatorId) owned += 1;
+      } catch { /* no sidecar — unowned, counts toward nobody */ }
+    }
+    return owned;
+  });
+}
+
 async function readAllScenarioPacks(): Promise<ScenarioPackFile[]> {
   let files: string[];
   try {
@@ -678,7 +718,7 @@ async function readAllScenarioPacks(): Promise<ScenarioPackFile[]> {
         const owner = (await fs.promises.readFile(packOwnerPath(id), 'utf8')).trim();
         if (owner) createdBy = owner;
       } catch { /* no sidecar — unowned */ }
-      packs.push({ id, yaml, errors: [], storedAt: stat.mtime.toISOString(), createdBy });
+      packs.push({ id, yaml, errors: [], storedAt: stat.mtime.toISOString(), createdBy, mtimeMs: stat.mtimeMs, sizeBytes: stat.size });
     } catch (err) {
       // S1-7: this listing is served by GET /api/scenarios/packs, which is
       // deliberately PUBLIC (the logged-out client fetches it at app start).
