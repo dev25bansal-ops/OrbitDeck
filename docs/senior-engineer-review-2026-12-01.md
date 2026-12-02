@@ -93,8 +93,8 @@ Clean areas: `modalFocusTrap.ts`, `Modal.tsx`, `markdown.tsx`, `PilotReport.tsx`
 |---|---|---|---|
 | I1 docs fiction — customer-facing adoption docs cite TS hash `369edbd5274d6fe2`, which exists nowhere; goldens hold `d9fc6b24cd4adac0` | **H** | P1 | **FIXED** `27407bf0` — docs and agent defs cite the goldens' hash; parityHashTruth.test.ts fences every 16-hex token against the goldens. |
 | I2 triple state clone per physics tick | **M** | P2 | **FIXED** `adbacefe` — one copy/tick; tsHash d9fc6b24cd4adac0 identical before/after. |
-| I4 checkpoint boundary continuity | **M** | P2 | OPEN |
-| I5 checkpoint versioning | **M** | P2 | OPEN |
+| I4 checkpoint boundary continuity | **M** | P2 | **RULED OUT at current HEAD** — a restored checkpoint continues the identical 21-double trajectory for 100 steps A/B (zero divergence), alarms/fault registry survive; the standalone defect does not reproduce. Residual: the transport failover path (TwinCheckpointSeed -> restoreCheckpoint) needs the same A/B harness before the area closes — listed under verification. |
+| I5 checkpoint versioning | **M** | P2 | **FIXED** `CHECKPOINT_VERSION` stamped in exportCheckpointShell; restoreCheckpoint throws a "checkpoint version" error on mismatch. Red: version absent + 999-version restore silently accepted. |
 | I7 (`tsCppParity.test.ts` cwd-dependent golden path) | **M** | P2 | **FIXED** `69b6d209` — CONFIRMED: from repo-root cwd it resolved `D:\models\twin` and the golden compare silently no-opped; now anchored on `__dirname`, guarded by a source test |
 | Worker boot fallback — 8000 ms silent timeout → main-thread twin (`twinTransport.ts:55,825`) | **M** | P2 | OPEN — observed live; worker boot is flaky on this machine. |
 

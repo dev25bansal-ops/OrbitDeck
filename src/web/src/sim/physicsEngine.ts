@@ -1820,6 +1820,7 @@ export class SatelliteDigitalTwin {
    *  variants cannot drift apart. */
   private exportCheckpointShell(state: SatelliteState): TwinCheckpoint {
     return {
+      version: CHECKPOINT_VERSION,
       state,
       activeFaults: [...this.activeFaults.values()].map((f) => ({ ...f })),
       alarmSequenceId: this.alarmSequenceId,
@@ -1839,6 +1840,17 @@ export class SatelliteDigitalTwin {
    * vehicle the run actually flew, not whatever model the constructor seeded.
    */
   public restoreCheckpoint(cp: TwinCheckpoint): void {
+    // 3D-I5: refuse a payload from a schema we do not understand. Defaulting
+    // fields across a version boundary yields a wrong-but-plausible twin;
+    // a loud refusal at the boundary is the honest failure. An ABSENT version
+    // is accepted as v1 (checkpoints written before versioning existed are
+    // the shape v1 describes) — only an explicitly different version fails.
+    if (cp.version !== undefined && cp.version !== CHECKPOINT_VERSION) {
+      throw new Error(
+        `checkpoint version ${cp.version} is not supported (engine requires ${CHECKPOINT_VERSION}); ` +
+        'this checkpoint was written by a different engine schema and cannot be restored faithfully',
+      );
+    }
     this.state = structuredClone(cp.state);
     this.activeFaults = new Map(cp.activeFaults.map((f) => [f.type, { ...f, params: { ...(f.params ?? {}) } }]));
     // DETERMINISM-1: a latched alarm is part of the twin's observable state, so a
@@ -1970,8 +1982,21 @@ export class SatelliteDigitalTwin {
 }
 
 /** ADV-01: serializable full-state checkpoint of the digital twin. */
+/**
+ * 3D-I5: schema version of TwinCheckpoint. Bump whenever a field is added,
+ * removed, or changes meaning. restoreCheckpoint refuses a checkpoint whose
+ * version it does not understand — silently defaulting fields across a schema
+ * change yields a wrong-but-plausible twin, which is worse than a refusal.
+ */
+export const CHECKPOINT_VERSION = 2;
+
 export interface TwinCheckpoint {
   state: SatelliteState;
+  /** 3D-I5: schema version of this payload. Bumped whenever a field is added,
+   *  removed or changes meaning; restoreCheckpoint refuses anything it does
+   *  not understand rather than silently defaulting fields into a
+   *  wrong-but-plausible twin. */
+  version?: number;
   /** Active faults verbatim — including original startMissionTime so ramps
    *  continue from their real phase (a branch seeded mid-fault keeps the
    *  same ramp slope, not a restart). */
