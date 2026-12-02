@@ -74,21 +74,21 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
  * re-measured 2026-11-26 (wave 13, after the G2 SENSOR_RAIL_DROPOUT arm landed).
- * The twin DOES take a params argument: physicsEngine.ts:555
+ * The twin DOES take a params argument: physicsEngine.ts:587
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
  * and :562 stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
  * 10 of the 23 keys below are read today, each at the line cited:
- *   friction_rate_per_sec          -> physicsEngine.ts:1265
- *   tracked_stars_drop_to          -> physicsEngine.ts:1363
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1383
- *   terminal_pressure_bar          -> physicsEngine.ts:1384
- *   drop_rate_db_per_sec           -> physicsEngine.ts:1411
- *   link_down_to_db                -> physicsEngine.ts:1412
- *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1450
- *   bus_voltage_floor_v            -> physicsEngine.ts:1451
- *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1488
- *   sensor_temp_floor_c            -> physicsEngine.ts:1489
+ *   friction_rate_per_sec          -> physicsEngine.ts:1338
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1440
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1461
+ *   terminal_pressure_bar          -> physicsEngine.ts:1462
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1490
+ *   link_down_to_db                -> physicsEngine.ts:1491
+ *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1530
+ *   bus_voltage_floor_v            -> physicsEngine.ts:1531
+ *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1569
+ *   sensor_temp_floor_c            -> physicsEngine.ts:1570
  * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
  * twin, and no arm reads them, so a pack that configures one looks configured and is
  * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
