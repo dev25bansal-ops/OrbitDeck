@@ -212,7 +212,7 @@ items excluded); each cites file:line actually opened by the sweeping lead.
 
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
-| T2-1 failover restores state but not the mission epoch — SGP4 track teleports ~76 deg, eclipse phase flips, marker slides off its own drawn track; silent | `twinTransport.ts:684-692,846-857`; `physicsEngine.ts:250,1841-1868` | **H** | P1 | IN FLIGHT `w-epoch-fix` (VERIFIED at source; the residual of 3D-I4) |
+| T2-1 failover restores state but not the mission epoch — SGP4 track teleports ~76 deg, eclipse phase flips, marker slides off its own drawn track; silent | `twinTransport.ts:684-692,846-857`; `physicsEngine.ts:250,1841-1868` | **H** | P1 | **FIXED** `2f3ff432` |
 | T2-2 restoreCheckpoint synthesizes 4 catalog recovery tails but scheduleRecoveryTailForFault defines 7 (+rw4 spin-up) — a checkpoint mid-tail restores FROZEN degraded telemetry (comms tx, bus V divided by, cell-1 sub-redline forever) | `physicsEngine.ts:1869-1897` vs `662-823` | **M** | P2 | OPEN |
 | T2-3 healthPenaltyForFault charges the fault TYPE max, not the paid amount — clearing a warn-only fault drops health 85→50, clearAllFaults pins the floor; recovery reads as worse than the fault | `physicsEngine.ts:585,609-638,1622-1624`; `twinStore.ts:1115-1118` | **M** | P2 | OPEN |
 | T2-4 groundPassPlanner null-run diagnostic can never fire (continue at 119-122 skips the check at 123) — "no passes" vs "no data" indistinguishable exactly where the block claims to fix it | `groundPassPlanner.ts:107-131` | L | P3 | OPEN |
