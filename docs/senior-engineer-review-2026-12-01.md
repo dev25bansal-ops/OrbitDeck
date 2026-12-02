@@ -244,6 +244,26 @@ body-size guards present except S1-4; docker restart policies/health deps correc
 Beyond: N2YO key in URL query (SUSPECTED, low); nginx no IPv6 listener (nit);
 compose redis profile has no requirepass (demo-acceptable).
 
+### Frontend sweep (r-fe-sweep2)
+
+| ID | file:line | Sev | Pri | Status |
+|---|---|---|---|---|
+| N1 FMECA door opens the STUCK section (initialSlug reads ?section= on mount; adoption URL-sync never clears it) — landed via I4 but content behind it non-deterministic | `AdoptionWorkspace.tsx:54-67,76-100,110`; `modalRegistry.tsx:212-221` | **H** | P1 | IN FLIGHT `w-fe-n1n2` (note: the sweep's "delivers landing" line is WRONG — onNavigateView's union includes 'adopt' correctly; the real mechanism is the sticky ?section=) |
+| N2 adoption cross-section links render as PLAIN TEXT (SAFE_HREF allows only http(s)/#//-absolute; 48 bare-slug + 10 .md targets); the test pins resolution, never that an <a> renders | `markdown.tsx:17,57-71`; `adoptionProgramme.test.tsx:51-67` | **H** | P2 | IN FLIGHT `w-fe-n1n2` |
+| N3 banner hardcodes "seven fault models, ten scenarios" while LandingView computes from imports | `ColdEntryBanner.tsx:167-170` | M | P2 | IN FLIGHT `w-fe-n1n2` |
+| N4 ?section= never cleared by App URL-sync — limits register sticks across navigation (mechanism behind N1) | `App.tsx:319-333`; `AdoptionWorkspace.tsx:76-110` | M | P2 | IN FLIGHT `w-fe-n1n2` |
+| N5 preview shows fixed "Sample AAR score: 94/100 in 44 s" cast as sample-AAR output; real sampleAarRecord differs and carries baseline/step fields the preview omits | `FaultRehearsalPreview.tsx:64,85,106,379` | M | P2 | OPEN |
+| N6 landing board states "RS256 verifiable" unconditionally; default deployment has no RSA pair (export answers 501) | `LandingView.tsx:345`; `auth.ts:137`; `server.ts:2933-2946` | M | P3 | OPEN |
+| N7 "Purchase: Self-serve" but no checkout UI/endpoint exists; licensing-costs.md itself says no self-service upgrade | `PricingModal.tsx:280`; `commercial.ts:483` vs `:325-329` | M | P2 | OPEN |
+| N8 PASS chip labelled as duration though passDurationSeconds is REMAINING time (producer decrements); colour-only link status; animate-pulse lacks motion-reduce outside mcc/ | `MissionHeader.tsx:272,277-283` | M | P2 | OPEN |
+| N9 pilot report: 3 headline tiles computed from a 50-record page presented as full history; server `total` discarded; no retry on failure | `PilotReport.tsx:194-231`; `aarHistory.ts` | M | P3 | OPEN |
+| N10 BEGIN COUNTDOWN hint names a FLIGHT-desk-only control with no path guidance | `ColdEntryBanner.tsx:193-195`; `MccWorkspace.tsx:308-320` | L | P3 | OPEN |
+| N11 palette outliers: PilotReportModal overlay, ModalLayer Suspense fallback, WorkspaceGrid 3D fallback (scans fence components/mcc only) | `PilotReportModal.tsx:50`; `ModalLayer.tsx:86`; `WorkspaceGrid.tsx:225,247-250` | L | P3 | OPEN |
+
+Beyond: ModalNavButton/OpenNavButton/ToggleNavButton dead exports (nav.className tier
+dead data); landing has no test pinning the RS256 claim against key presence;
+MissionHeader fleet openModalId unpinned; adoption link test asserts the wrong half.
+
 ## 6. Beyond the brief
 
 - **Two competing onboarding surfaces**: ColdEntryBanner and LandingView
