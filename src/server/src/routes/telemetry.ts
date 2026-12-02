@@ -466,7 +466,17 @@ interface EsaAdbIndex { offsets: number[]; lineCount: number; fileSize: number }
 export const esaAdbIndexCache: Map<string, EsaAdbIndex> = new Map();
 // D-21: the index cache was an uncapped Map of byte-offset arrays per channel
 // (every other cache in this file is bounded). FIFO cap on insertion order.
-const ESA_ADB_INDEX_CACHE_CAP = 32;
+// S1-5: the cap of 32 was BELOW the channel universe — the Mission 1
+// conversion ships 76 channels (datasets/raw/esa_adb/csv/manifest.json), so
+// warming a 33rd channel silently evicted an earlier one, and the anonymous
+// /api/telemetry/esaadb/:channel route accepts an attacker-chosen (but real)
+// channel name — cycling names forced a fresh full scan of a 129-510 MB CSV
+// per request. Size the cache ABOVE the universe so one warm pass sticks;
+// each entry is tiny (the largest channel, 19.3M rows, records
+// ceil(19.3M / 50_000) + 1 ≈ 387 offsets ≈ a few KB, so the whole universe
+// is well under 1 MB). Eviction is LRU (see getEsaAdbIndex) so a sweep of
+// cold channels cannot evict a hot one.
+export const ESA_ADB_INDEX_CACHE_CAP = 128;
 // W55 (PERF-01): in-flight dedup — concurrent first requests for the same
 // channel share ONE build instead of each running its own full pass over the
 // file. The slot is removed on settle (success or failure) so a failed build
@@ -557,6 +567,11 @@ export function getEsaAdbIndex(
 ): Promise<EsaAdbIndex | null> {
   const cached = esaAdbIndexCache.get(channel);
   if (cached) {
+    // S1-5: LRU — a hit refreshes recency, so a sweep of cold channels cannot
+    // evict a channel that is actively being read. (Map iteration order is
+    // insertion order; re-inserting moves the entry to the youngest slot.)
+    esaAdbIndexCache.delete(channel);
+    esaAdbIndexCache.set(channel, cached);
     recordEsaAdbIndexLookup(true); // ENH-05: index cache hit
     return Promise.resolve(cached);
   }
@@ -567,6 +582,9 @@ export function getEsaAdbIndex(
     .then((entry) => {
       if (entry) {
         if (!esaAdbIndexCache.has(channel)) {
+          // S1-5: LRU eviction — the FIRST key of the Map is the least
+          // recently used (hits and insertions both move an entry to the
+          // tail), not merely the first inserted.
           while (esaAdbIndexCache.size >= ESA_ADB_INDEX_CACHE_CAP) {
             const oldest = esaAdbIndexCache.keys().next().value;
             if (oldest === undefined) break;

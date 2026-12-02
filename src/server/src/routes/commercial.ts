@@ -299,6 +299,31 @@ function optionalString(body: unknown, field: string): string | undefined {
   return value;
 }
 
+// ─── Audit paging (S1-8) ─────────────────────────────────────────────────────
+
+/**
+ * Page bounds for GET /api/commercial/audit.
+ *
+ * Follows the AAR page contract (server.ts GET /api/aar): default limit 100,
+ * hard ceiling 500 so one caller cannot drain a long ledger per request, and a
+ * non-positive/unparseable value falls back to the default rather than
+ * answering nothing.
+ */
+const AUDIT_PAGE_DEFAULT_LIMIT = 100;
+const AUDIT_PAGE_MAX_LIMIT = 500;
+
+function auditLimit(req: Request): number {
+  const parsed = parseInt(qStr(req.query.limit) ?? '', 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return AUDIT_PAGE_DEFAULT_LIMIT;
+  return Math.min(AUDIT_PAGE_MAX_LIMIT, parsed);
+}
+
+function auditOffset(req: Request): number {
+  const parsed = parseInt(qStr(req.query.offset) ?? '', 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return parsed;
+}
+
 // ─── The registrar ───────────────────────────────────────────────────────────
 
 /**
@@ -475,22 +500,35 @@ export function registerCommercialRoutes(app: Express, deps: CommercialRouteDeps
       if (!requireFeature(res, entitlements, 'auditExport')) return;
 
       if (entitlements.trial || !claims.accountId) {
-        res.json({ events: [] });
+        res.json({ events: [], total: 0, returned: 0, limit: auditLimit(req), offset: auditOffset(req) });
         return;
       }
 
+      // S1-8: the ledger is paged. It used to be returned whole, so a mature
+      // organisation's export grew without bound and every request serialised
+      // and mapped its entire history. Field names follow the AAR page
+      // contract (server.ts GET /api/aar): `total`/`returned`/`limit`/`offset`,
+      // so a client can tell "page ended" from "ledger ended".
+      //
       // The ledger is the account's OWN history. It is read by account id,
       // never by operator id, so one organisation can never read another's.
+      const limit = auditLimit(req);
+      const offset = auditOffset(req);
       const events = await store.listLedgerEvents(claims.accountId);
+      const page = events.slice(offset, offset + limit);
       res.json({
         accountId: claims.accountId,
-        events: events.map((event) => ({
+        events: page.map((event) => ({
           id: event.id,
           at: event.at,
           kind: event.kind,
           accountId: event.accountId,
           detail: event.detail,
         })),
+        total: events.length,
+        returned: page.length,
+        limit,
+        offset,
       });
     });
   });
