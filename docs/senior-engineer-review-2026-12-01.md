@@ -181,11 +181,11 @@ pinned with a red-first test. Statuses:
 
 | ID | Area | file:line | Sev | Status |
 |---|---|---|---|---|
-| R-F3-H2 | server | persistence.ts listAars scan path | H | **FIXED**  — verified is now a provable equality (index open AND row count == parseable count); a driver-less read no longer grants a proof over nothing |
-| R-F3-H1 | server | persistence.ts verified grant | H | **FIXED**  — partial backfill (retention cap) fails the equality; history never disappears |
-| R-F3-H3 | server | aarIndex.ts pageIndexedAars | M | **FIXED**  — offset now counts RAW rows first, owner filter on the window (file == index) |
+| R-F3-H2 | server | persistence.ts listAars scan path | H | **FIXED** `187f59ef` — verified is now a provable equality (index open AND row count == parseable count); a driver-less read no longer grants a proof over nothing |
+| R-F3-H1 | server | persistence.ts verified grant | H | **FIXED** `187f59ef` — partial backfill (retention cap) fails the equality; history never disappears |
+| R-F3-H3 | server | aarIndex.ts pageIndexedAars | M | **FIXED** `187f59ef` — offset now counts RAW rows first, owner filter on the window (file == index) |
 | R-F3-M4 | server | aarIndex.ts trimIndexToCap | M | OPEN — retention subquery ties resolve ASC rowid vs page DESC; verified-path defused by append-withdraw, not by trim |
-| R-F3-M5 | server | persistence.ts listAars offset | M | **FIXED**  (same change as H3) |
+| R-F3-M5 | server | persistence.ts listAars offset | M | **FIXED** `187f59ef` (same change as H3) |
 | R-F3-M6 | CI | ci.yml server job | M | SUSPECTED — doubled suite run may approach the 15 min cap; no breach observed |
 | R-F3-L7 | server | aarIndex.ts comments | L | OPEN — prose still says Node 20/24; both are 22 now |
 | R-ESC-1 | web | ColdEntryBanner + ModalLayer | M | IN FLIGHT  — modal-close consumed the Escape, banner then dismissed forever |
