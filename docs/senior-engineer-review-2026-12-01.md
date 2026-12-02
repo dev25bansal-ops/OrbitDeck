@@ -264,6 +264,16 @@ Beyond: ModalNavButton/OpenNavButton/ToggleNavButton dead exports (nav.className
 dead data); landing has no test pinning the RS256 claim against key presence;
 MissionHeader fleet openModalId unpinned; adoption link test asserts the wrong half.
 
+## 9. Decision-gated items (surface, do not guess)
+
+Two findings cannot be fixed by a code sweep because the honest fix is a DEPLOYMENT
+decision. They stay OPEN by design with their options spelled out:
+
+| ID | What | Options | Owner |
+|---|---|---|---|
+| F7 | JWT revocation is in-memory; a revoked jti is valid again after any restart for the rest of its 90-minute life () | (a) shared store (Redis profile already in compose, or Postgres) for the revocation registry; (b) persist revocations to the data volume alongside the AAR store; (c) restrict revocation to the signed-export path and document the restart window | needs the deployment choice |
+| Worker boot | 8000 ms silent grace before main-thread failover () is deliberate; the observed live flake is this machine's known 3 MB-free RAM constraint | (a) keep as is (documented); (b) tighten the grace with a boot-progress ping from the worker so a hung-but-alive worker fails over sooner | needs a decision on the failure budget |
+
 ## 6. Beyond the brief
 
 - **Two competing onboarding surfaces**: ColdEntryBanner and LandingView
