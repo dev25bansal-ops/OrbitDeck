@@ -16,13 +16,26 @@
  *  2. Any OTHER explicit `?view=` (e.g. `?view=3d`) means the 3D console.
  *  3. `?perf=1` with no `?view=` is the perf harness's deliberate destination
  *     (perf.spec.ts:102, remount-soak.spec.ts:128) — the 3D dashboard.
- *  4. Truly bare `/` — no query at all — is the landing front door. This
+ *  4. A non-empty `?profile=<name>` with no `?view=` is an explicit console
+ *     deep link — the G1 verification flow. The shipped adoption guide
+ *     (data/adoption/content/connect-your-telemetry.md) and
+ *     public/profiles/example-cubesat.yaml both instruct the operator to
+ *     "open the console with ?profile=<name>", so that URL must reach a
+ *     console in one step (R-WEB-6), not the marketing front door. The
+ *     destination is 'mcc' — the same view the landing page's "Open the
+ *     console" CTA opens (App.tsx) and the view whose strips render the
+ *     profile's channels (ConsoleLayout → StackedStripPanel). Explicit
+ *     `?view=` (rule 1/2) and the perf harness (rule 3) still win, and an
+ *     EMPTY `?profile=` is an absent request, not an intent (profileLoader's
+ *     own contract), so it falls through to rule 6.
+ *  5. Truly bare `/` — no query at all — is the landing front door. This
  *     matches ColdEntryBanner's definition of a cold entry.
- *  5. Any OTHER query with no `?view=` (utm/analytics tags on a marketing
+ *  6. Any OTHER query with no `?view=` (utm/analytics tags on a marketing
  *     link, `?quality=` overrides) is still the front door. A newsletter link
  *     must land a visitor on the landing page, not in the running cockpit;
- *     only an explicit `?view=` (rule 1/2) or the perf harness's `?perf=1`
- *     (rule 3) leaves it. (I1: previously these fell back to `3d`.)
+ *     only an explicit `?view=` (rule 1/2), the perf harness's `?perf=1`
+ *     (rule 3) or an explicit `?profile=` (rule 4) leaves it. (I1: previously
+ *     these fell back to `3d`.)
  *
  * REGRESSION THIS PREVENTS: App used to omit `view` for BOTH `landing` and
  * `3d`, so landing → "3D Twin" wrote no query and a reload re-opened the
@@ -69,8 +82,9 @@ export function isConsoleView(mode: AppViewMode): boolean {
  *      before URL-sync rewrote it) resolves to `landing`. That covers bare
  *      `/`, `?view=landing`, and marketing links (`?utm_…`, which I1 also
  *      resolves to landing). A deep link straight into a console view
- *      (`?view=mcc`, `?view=3d`, `?perf=1`) is a deliberate destination and
- *      never gets the strip.
+ *      (`?view=mcc`, `?view=3d`, `?perf=1`, `?profile=<name>` — the G1
+ *      verification flow) is a deliberate destination and never gets the
+ *      strip.
  *   2. The live view is a console view, and the strip has not been retired
  *      for this session. Retirement is App's latch: once the visitor leaves
  *      the console views (or the strip is dismissed — the component's own
@@ -104,8 +118,15 @@ export function resolveInitialView(search: string): AppViewMode {
     if (v !== null) return '3d';
     // A bare `/` with `?perf=1` is the perf harness's deliberate destination.
     if (params.get('perf') === '1') return '3d';
-    // Any other query with no explicit view/perf (utm tags, quality overrides)
-    // is a marketing/helper link to the front door, not a console deep link.
+    // A NON-EMPTY `?profile=<name>` is an explicit console deep link (R-WEB-6):
+    // the G1 verification flow documented in the adoption guide. 'mcc' is the
+    // landing page's own console destination and the view that renders the
+    // profile's channel strips. An empty profile is an absent request
+    // (profileLoader.readRequestedName) and falls through to the front door.
+    if ((params.get('profile') ?? '') !== '') return 'mcc';
+    // Any other query with no explicit view/perf/profile (utm tags, quality
+    // overrides) is a marketing/helper link to the front door, not a console
+    // deep link.
     return 'landing';
   } catch {
     // Malformed query — the front door (I1: was the historical 3D default,

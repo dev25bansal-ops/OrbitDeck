@@ -35,6 +35,35 @@ describe('resolveInitialView', () => {
     expect(resolveInitialView('?perf=1')).toBe('3d');
   });
 
+  // R-WEB-6: the shipped adoption guide (connect-your-telemetry.md) and
+  // example-cubesat.yaml instruct operators to "open the console with
+  // ?profile=<name>". That is an EXPLICIT console intent — the same destination
+  // the landing page's "Open the console" CTA reaches ('mcc', App.tsx) — so it
+  // must deep-link to the console in one step, not drop the operator on the
+  // marketing front door. An operator verifying a per-spacecraft profile.
+  it('?profile=<name> (no view) is an explicit console deep link — the G1 verification flow', () => {
+    expect(resolveInitialView('?profile=example-cubesat')).toBe('mcc');
+  });
+
+  it('a profile deep link survives marketing tags riding along', () => {
+    expect(resolveInitialView('?profile=example-cubesat&utm_source=newsletter')).toBe('mcc');
+  });
+
+  it('an explicit ?view= still wins over ?profile=', () => {
+    expect(resolveInitialView('?view=groundtrack&profile=example-cubesat')).toBe('groundtrack');
+  });
+
+  it('the perf harness destination wins over ?profile= (the harness rides ?perf=1)', () => {
+    expect(resolveInitialView('?perf=1&profile=example-cubesat')).toBe('3d');
+  });
+
+  // The loader's own contract (profileLoader.ts: "empty `?profile=` is an
+  // absent request, not an unsafe name") — so an empty profile is not an
+  // explicit console intent and resolves like any other helper query.
+  it('an empty ?profile= is not an explicit console intent', () => {
+    expect(resolveInitialView('?profile=')).toBe('landing');
+  });
+
   it('?view=3d is the 3D console (the landing → 3D deep link)', () => {
     expect(resolveInitialView('?view=3d')).toBe('3d');
   });
@@ -146,6 +175,16 @@ describe('shouldShowColdEntryBanner — first console entry after the front door
         `deep link ${initialSearch} must not carry the strip`,
       ).toBe(false);
     }
+  });
+
+  it('NEVER shows for a profile deep link — the G1 verification flow is a destination (R-WEB-6)', () => {
+    expect(
+      shouldShowColdEntryBanner({
+        initialSearch: '?profile=example-cubesat',
+        currentView: 'mcc',
+        ...base,
+      }),
+    ).toBe(false);
   });
 
   it('never shows outside the console views', () => {
