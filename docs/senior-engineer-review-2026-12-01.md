@@ -199,7 +199,7 @@ pinned with a red-first test. Statuses:
 
 Clean negative results (scout-judged, no action): poll-vs-clock divergence is
 intended; no ?room= invite links exist (I1 routes only the documented
-?profile= flow, R-WEB-6 OPEN-L — adoption guide still says the console opens
+?profile= flow, (fixed `44daaddc`: ?profile= resolves to mcc)
 with ?profile=); passLut fractional ms tolerated by every consumer; no
 snap.state mutation outside sim/; mint delegation loses no registry.
 
