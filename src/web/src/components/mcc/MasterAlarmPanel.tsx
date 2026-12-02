@@ -44,6 +44,7 @@ import { buildAnnouncement, type AlarmAnnouncement } from './alarmAnnounce';
 import { SeverityChip } from '../ui/SeverityChip';
 import { getRoomRole, isRoomConnected } from '../../services/socketService';
 import { consoleAccess } from './commandConsoleLogic';
+import { isEditableTarget } from './windowUiMath';
 
 export interface MasterAlarmPanelProps {
   /** Optional wrapper classes (sizing/placement is the integrator's call). */
@@ -388,12 +389,9 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
       // acknowledgement the operator could not see happen and could not undo.
       // windowUiMath.keymapFor makes the same omission (K3-61); this is the
       // panel-local copy of the rule.
-      if (
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT' ||
-        target?.isContentEditable
-      ) {
+      // R-HK-5: the hand-rolled 4-tag copy is gone — one shared rule
+      // (windowUiMath.isEditableTarget: chords are editable-only).
+      if (isEditableTarget(target)) {
         return;
       }
       event.preventDefault();

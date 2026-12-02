@@ -191,6 +191,23 @@ describe('D-40 focusin wiring (windowed shell)', () => {
     select.remove();
   });
 
+  it('R-HK-4: chords still act from a focused BUTTON (the post-click icon case)', () => {
+    // The regression: isEditableOrActivatable exempted every button, and in the
+    // MCC a click leaves focus on one — so Ctrl+Alt+W/G were silently dead
+    // after any interaction. Chords are not native button keys; only editable
+    // targets may swallow them.
+    const { front } = mountWithTwoWindows();
+    const btn = document.createElement('button');
+    btn.textContent = 'SPLIT';
+    document.body.appendChild(btn);
+    btn.focus();
+    expect(document.activeElement).toBe(btn);
+
+    fireEvent.keyDown(btn, { key: 'w', ctrlKey: true, altKey: true });
+    expect(windowManager.getSnapshot().windows.map((w) => w.id)).not.toContain(front);
+    btn.remove();
+  });
+
   it('F6: Ctrl+Alt+G (desktop-wide tiling) is inert from inside a <select> too', () => {
     const { back } = mountWithTwoWindows();
     const before = windowManager

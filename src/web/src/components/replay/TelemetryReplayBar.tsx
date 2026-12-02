@@ -7,7 +7,7 @@ import type { TelemetrySnapshot } from '../../types/replay';
 // activatable controls (buttons, tabs, links). The pre-fix local guard listed
 // only INPUT/TEXTAREA/SELECT/contentEditable, so Space on a focused ACK button
 // was preventDefault'd and toggled the replay transport instead of activating.
-import { isEditableOrActivatable } from '../mcc/windowUiMath';
+import { isEditableOrActivatable, isEditableTarget } from '../mcc/windowUiMath';
 import { RecordingImportButton } from './RecordingImportButton';
 // R-TR-1 (2026-12-02): the ONE playback time on the console is this bar's
 // playhead. Feed it to the imported-recording store so point-in-time readers
@@ -128,7 +128,19 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
     // must stay the button's (F2: preventDefault here suppressed native
     // activation app-wide). Focus is read from activeElement so focus inside a
     // panel reaches the right decision; the event target is the fallback.
-    if (isEditableOrActivatable(document.activeElement ?? (e.target as Element | null))) {
+    // R-HK-4: keys a focused control NATIVELY consumes keep the full exemption
+    // (F2): Space/Enter anywhere, and arrows on the ARIA widgets that own them
+    // (tab/tablist/radio/slider — the WAI-ARIA keyboard pattern). Chords and
+    // plain letters (R) are not native button keys: editable-only, or every
+    // shortcut would die on the button a click leaves focused.
+    const subject = document.activeElement ?? (e.target as Element | null);
+    const nativeKey =
+      e.key === ' ' || e.key === 'Enter' ||
+      (e.key.startsWith('Arrow') &&
+        subject instanceof Element &&
+        subject.closest('[role="tab"],[role="tablist"],[role="radio"],[role="slider"],a[href]') !== null);
+    const exempt = nativeKey ? isEditableOrActivatable(subject) : isEditableTarget(subject);
+    if (exempt) {
       return;
     }
 

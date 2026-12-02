@@ -229,12 +229,23 @@ export function cycleTileIndex(presses: number, count: number): number {
  * containers. `[contenteditable="false"]` is deliberately NOT matched — it is
  * not editable.
  */
-const KEYSTROKE_OWNER_SELECTOR = [
-  // editable (the 4-tag rule)
+/**
+ * R-HK-4: the split. KEYS A CONTROL NATIVELY CONSUMES (Space, Enter, arrows on
+ * tabs/radios — the F2 fix) get the FULL exemption below, including activatable
+ * widgets. CHORDS and PLAIN LETTERS (Ctrl+Alt+W/M/G, R, Shift+V) are not
+ * natively consumed by a button or link, so exempting those targets silenced
+ * every MCC shortcut after any click (the regression this fixes). Chord/letter
+ * paths therefore use isEditableTarget — the original 4-tag rule only.
+ */
+const EDITABLE_SELECTOR = [
   'input',
   'textarea',
   'select',
   '[contenteditable]:not([contenteditable="false"])',
+].join(', ');
+
+const KEYSTROKE_OWNER_SELECTOR = [
+  EDITABLE_SELECTOR,
   // natively activatable
   'button',
   'a[href]',
@@ -261,6 +272,19 @@ const KEYSTROKE_OWNER_SELECTOR = [
  * landed INSIDE the document (a window-level `fireEvent.keyDown(window, …)`
  * targets the Window). Non-Element targets are never exempt.
  */
+/**
+ * R-HK-4: true only for EDITABLE targets — the guard every chord/letter hotkey
+ * uses. A focused button must not swallow Ctrl+Alt+G; a focused input must
+ * still own every key. Space/Enter consumers keep isEditableOrActivatable.
+ */
+export function isEditableTarget(node: EventTarget | null | undefined): boolean {
+  if (node === null || node === undefined) return false;
+  if (typeof (node as Element).closest !== 'function') return false;
+  const el = node as Element;
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  return el.closest(EDITABLE_SELECTOR) !== null;
+}
+
 export function isEditableOrActivatable(node: EventTarget | null | undefined): boolean {
   if (node === null || node === undefined) return false;
   if (typeof (node as Element).closest !== 'function') return false; // Window, Document, …: not an element

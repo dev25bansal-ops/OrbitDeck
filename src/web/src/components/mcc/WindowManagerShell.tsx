@@ -46,7 +46,7 @@ import { useTwinTicker } from '../../state/twinStoreHooks';
 import { WindowFrame } from './WindowFrame';
 import {
   cycleTileIndex,
-  isEditableOrActivatable,
+  isEditableTarget,
   keymapFor,
   orderWindowsByZ,
   topmostWindowId,
@@ -471,7 +471,9 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
   // stored focus first, then the DOM ancestor, then z-order — never by z.
   useEffect(() => {
     const onKeydown = (e: KeyboardEvent): void => {
-      if (isEditableOrActivatable(e.target as Element | null)) {
+      // R-HK-4: chords (Ctrl+Alt+…) are not natively consumed by buttons —
+      // exempt only EDITABLE targets or every shortcut dies on a focused icon.
+      if (isEditableTarget(e.target as Element | null)) {
         return;
       }
       const binding = keymapFor(e);

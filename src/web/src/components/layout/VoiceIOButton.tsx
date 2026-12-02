@@ -21,6 +21,7 @@ import { voiceIO, PushToTalkSession, type VoiceMatch } from '../../services/voic
 import { getRoomRole, isRoomConnected } from '../../services/socketService';
 import { consoleAccess } from '../mcc/commandConsoleLogic';
 import { showToast } from '../../utils/toast';
+import { isEditableTarget } from '../mcc/windowUiMath';
 
 const CONFIRM_TIMEOUT_MS = 15_000;
 
@@ -200,7 +201,8 @@ export const VoiceIOButton: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      // R-HK-5: shared chord rule (editable-only) instead of a third copy.
+      if (isEditableTarget(target)) return;
       if (e.code === 'KeyV' && e.shiftKey) {
         e.preventDefault();
         startSession();

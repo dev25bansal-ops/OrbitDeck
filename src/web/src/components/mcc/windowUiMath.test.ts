@@ -19,8 +19,7 @@ import {
   type UiSize,
   type WmKeyAction,
   type WmKeyBinding,
-  type WmKeyInput,
-} from './windowUiMath';
+  type WmKeyInput, isEditableTarget } from './windowUiMath';
 // W59: the snap-preview/commit parity test compares the PURE preview against
 // the store's REAL action, so it imports the kernel rather than a copy of it.
 import { applySnap, emptyLayout, windowManager } from '../../state/windowManager';
@@ -477,5 +476,45 @@ describe('isEditableOrActivatable — the shared shortcut-exclusion predicate', 
     // A disabled input is still a form field: it does not consume the key, but
     // the shortcut conservatism is deliberate — do not "improve" this to false.
     expect(isEditableOrActivatable(el('<input disabled />'))).toBe(true);
+  });
+});
+
+/**
+ * R-HK-4 (regression re-review): the split. Space/Enter keep the full
+ * activatable exemption (F2); chords and plain letters are editable-only —
+ * otherwise every MCC shortcut goes dead on the focused button a click leaves
+ * behind ('click SPLIT, press Ctrl+Alt+G -> nothing').
+ */
+describe('isEditableTarget — the chord/letter guard (R-HK-4)', () => {
+  const el = (html: string): HTMLElement => {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    return host.firstElementChild as HTMLElement;
+  };
+
+  it('a focused button does NOT own chords (was: whole activatable set exempt)', () => {
+    expect(isEditableTarget(el('<button>ACK</button>'))).toBe(false);
+    expect(isEditableTarget(el('<a href="#">link</a>'))).toBe(false);
+    expect(isEditableTarget(el('<div role="tab">tab</div>'))).toBe(false);
+  });
+
+  it('editable targets still own EVERY key', () => {
+    expect(isEditableTarget(el('<input />'))).toBe(true);
+    expect(isEditableTarget(el('<textarea></textarea>'))).toBe(true);
+    expect(isEditableTarget(el('<select></select>'))).toBe(true);
+    expect(isEditableTarget(el('<div contenteditable="true">x</div>'))).toBe(true);
+  });
+
+  it('nested nodes resolve through closest(), and non-elements are never exempt', () => {
+    const btn = el('<button><span class="inner">x</span></button>');
+    const inner = btn.querySelector('.inner')!;
+    expect(isEditableTarget(inner)).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
+    expect(isEditableTarget(window)).toBe(false);
+  });
+
+  it('the full predicate still exempts buttons for the Space/Enter path (F2 control)', () => {
+    expect(isEditableOrActivatable(el('<button>ACK</button>'))).toBe(true);
+    expect(isEditableOrActivatable(el('<input />'))).toBe(true);
   });
 });
