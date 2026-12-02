@@ -215,20 +215,34 @@ export function pageIndexedAars(
 ): { rows: AarIndexRow[]; total: number } {
   if (!db) return { rows: [], total: 0 };
   try {
-    const where = ownerOperatorId ? 'WHERE owner = ?' : '';
-    const args: (string | number)[] = ownerOperatorId ? [ownerOperatorId] : [];
-    const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM aar ${where}`).get(...args) as { n: number };
+    // OFFSET IS MEASURED IN RAW ROWS, newest first — the documented paging
+    // contract (tests/persistenceDurability.test.ts pins listAars(10, 1)
+    // skipping one raw line, torn write and all). The index therefore pages
+    // over ALL rows first and applies the owner filter to the WINDOW, exactly
+    // as the file scan does; filtering before OFFSET would silently count a
+    // different set (F3 regression H3, reproduced: file a2,a0 vs index a0).
+    //
     // ROWID IS LOAD-BEARING FOR EQUIVALENCE. The file scan walks lines
     // newest-first, so two records sharing a stored_at (same millisecond)
     // come out in REVERSE INSERTION order; an unordered SQL tie falls back to
     // ascending rowid, i.e. insertion order, which would disagree. DESC rowid
     // reproduces the file scan exactly; it is also the natural order for
     // equal timestamps in a monotonically-appended log.
-    const rows = db
-      .prepare(`SELECT id, stored_at, owner, json FROM aar ${where} ORDER BY stored_at DESC, rowid DESC LIMIT ? OFFSET ?`)
-      .all(...args, Math.max(0, limit), Math.max(0, offset)) as Array<{
+    const where = ownerOperatorId ? 'WHERE owner = ?' : '';
+    const args: (string | number)[] = ownerOperatorId ? [ownerOperatorId] : [];
+    const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM aar ${where}`).get(...args) as { n: number };
+    const window = db
+      .prepare('SELECT id, stored_at, owner, json FROM aar ORDER BY stored_at DESC, rowid DESC LIMIT ? OFFSET ?')
+      .all(Math.max(0, limit + Math.max(0, offset)), 0) as Array<{
         id: string; stored_at: string; owner: string | null; json: string;
       }>;
+    // Skip `offset` RAW rows (malformed-at-insert excluded already — the index
+    // only holds parseable records), then owner-filter, then materialise up to
+    // `limit` — the same order of operations as the file scan.
+    const rows = window
+      .slice(Math.max(0, offset))
+      .filter((r) => !ownerOperatorId || r.owner === ownerOperatorId)
+      .slice(0, Math.max(0, limit));
     return {
       rows: rows.map((r) => ({ id: r.id, storedAt: r.stored_at, ownerOperatorId: r.owner, json: r.json })),
       total: totalRow.n,

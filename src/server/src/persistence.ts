@@ -301,10 +301,21 @@ export async function listAars(
   // different. An append withdraws the proof (withdrawIndexVerified), which
   // rules out the one ordering hazard: a storedAt TIE where the file walk
   // (last-line first) and the index (rowid fallback) could disagree.
-  openAarIndex(getDataDir());
-  const verified = markIndexVerified(getDataDir());
+  //
+  // F3 REGRESSION (H1/H2, found by a regression scout hours after shipping):
+  // the proof used to be granted UNCONDITIONALLY after a scan. That was wrong
+  // in two reproduced ways — with the index unopenable it granted a proof
+  // over a null driver (every later read answered empty), and a store
+  // backfilled only to the retention cap was treated as fully indexed (the
+  // untouched history vanished on the second read). The proof is now granted
+  // ONLY at the end of the scan and ONLY on a PROVABLE EQUALITY: the index is
+  // open and its row count equals the parseable record count the scan just
+  // measured. A partial backfill, a driver-less runtime, or a backfill/append
+  // race cannot fake that equality; on any mismatch the next read rescans.
+  const indexOpen = openAarIndex(getDataDir()) !== null;
+  const verified = indexOpen && markIndexVerified(getDataDir());
   let backfill: Promise<void> | null = null;
-  if (!verified && indexEmpty()) backfill = ensureIndexPopulated();
+  if (indexOpen && !verified && indexEmpty()) backfill = ensureIndexPopulated();
   if (verified) {
     const safeOffset = Math.max(0, offset);
     const safeLimit = Math.max(0, limit);
@@ -324,11 +335,6 @@ export async function listAars(
     }
   }
   if (backfill) await backfill;
-  // The scan verifies the index it just loaded/compared against, so the NEXT
-  // read in a quiescent session is index-served. (After an append the proof is
-  // withdrawn; the callers that need a fresh page after writing accept the
-  // file scan — the honest trade documented at verifiedDir.)
-  setIndexVerified(getDataDir());
   const lines = await readAarLines();
   const safeOffset = Math.max(0, offset);
   const safeLimit = Math.max(0, limit);
@@ -345,6 +351,15 @@ export async function listAars(
     if (ownerOperatorId && parsed.record.ownerOperatorId !== ownerOperatorId) continue;
     total++;
     if (i < end && aars.length < safeLimit) aars.push(parsed);
+  }
+  // F3 regression fix: grant the index proof only when it is PROVABLE from
+  // this scan — the index is open and holds exactly the parseable records the
+  // file holds. A partial backfill (H1) or a closed/unopenable index (H2)
+  // fails the equality and the next read simply rescans.
+  if (indexOpen && indexedAarCount() === total) {
+    setIndexVerified(getDataDir());
+  } else {
+    withdrawIndexVerified();
   }
   return { aars, total };
 }
