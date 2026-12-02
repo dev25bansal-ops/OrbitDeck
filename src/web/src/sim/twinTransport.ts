@@ -127,6 +127,10 @@ export function TwinCheckpointSeed(
       // checkpoint from an older build may lack the field, so prefer the
       // checkpoint's own stamp and fall back to the snapshot.
       missionStartMs: sourceCheckpoint?.missionStartMs ?? snapshot.missionStartMs,
+      // T2-3 completeness: the per-fault paid-penalty ledger must cross the
+      // failover boundary too, or a clear in the same tick as a failover
+      // charges 0 instead of what the fault actually paid.
+      faultPaidHealthPenalty: sourceCheckpoint?.faultPaidHealthPenalty,
     },
     missionStartMs: snapshot.missionStartMs,
     alarms: structuredClone(snapshot.alarms),

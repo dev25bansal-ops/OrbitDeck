@@ -50,6 +50,22 @@ export const THRESHOLDS = Object.freeze({
 // nominal value at the end of the tail, so readings never freeze at faulted levels.
 const RECOVERY_TAIL_TAU_SEC = 2.5;
 const RECOVERY_TAIL_DURATION_SEC = 10;
+/** T2-2: every recovery-tail slot the engine knows. The TWO paths that schedule
+ *  tails — `scheduleRecoveryTailForFault` on a clear and
+ *  `synthesizeTailsForDegradedState` on a checkpoint restore — both go through
+ *  the ONE factory `buildRecoveryTail(key)`, so the tail set and their behaviour
+ *  cannot drift apart again (the restore path used to synthesize only 4 of the 7
+ *  fault tails plus neither switch transient). */
+type RecoveryTailKey =
+  | 'rw2_recovery'
+  | 'cell2_recovery'
+  | 'prop_recovery'
+  | 'st_recovery'
+  | 'comms_recovery'
+  | 'bus_recovery'
+  | 'sensor_recovery'
+  | 'rw4_spinup';
+type RecoveryTail = (dtSeconds: number) => boolean;
 /** Nominal ST-1 star count — the getInitialNominalState seed. The
  *  star-tracker recovery tail's target, matching how the other tails decay to
  *  their seed nominal (friction 0.011, cell-2 temp 24.5, …). The distinct 16 the
@@ -223,6 +239,13 @@ export class SatelliteDigitalTwin {
   // health-penalty it contributed is moved here and decays over ~20s so the global health
   // gauge recovers gradually instead of snapping to 100.
   private staleHealthPenalty = 0;
+  // T2-3: the health penalty EACH active fault contributed on the PREVIOUS tick, keyed
+  // by fault type — written fresh every update() from the tier each arm actually
+  // reached (warning vs critical), read by clearFault/clearAllFaults to snapshot what
+  // the run was really paying. Charging the type MAXIMUM on clear (the old
+  // healthPenaltyForFault constants) made a warn-only RW-2 clear read 35 points WORSE
+  // than the fault it recovered from, and a two-fault clearAll floor the gauge at 5.
+  private faultPaidHealthPenalty: Map<string, number> = new Map();
   // DETERMINISM-1: FOD persistence window for the RW-2 current warning — the count
   // of CONSECUTIVE frames RW-2 has been above the warning current. Checkpointed so a
   // restored twin does not have to re-accumulate the window before the warning latches.
@@ -412,6 +435,9 @@ export class SatelliteDigitalTwin {
     this.loadSheddingActive = false;
     this.propulsionPurgeReliefBar = 0;
     this.staleHealthPenalty = 0;
+    // T2-3: the per-fault paid-penalty ledger describes the OLD vehicle's faults;
+    // vehicle B must not carry it into its own first clear.
+    this.faultPaidHealthPenalty.clear();
     this.recoveryTails.clear();
     // DEFECT-1: same class as the clearFault re-arm. This method rebuilds every
     // other piece of per-vehicle fault state and clears activeFaults, but the
@@ -579,11 +605,15 @@ export class SatelliteDigitalTwin {
     // threshold, so the first purge of a healthy spacecraft drove globalHealth 100 -> 55
     // and flipped the AAR verdict to "Mission Impaired".
     if (!this.activeFaults.has(faultType)) return;
-    // Snapshot the penalty that was already paid so the gauge climbs back gradually
-    // (decaying) instead of snapping to 100. For the rest of this tick's update() the
-    // fault is gone, so the live increment of healthPenalty is 0.
-    this.staleHealthPenalty += this.healthPenaltyForFault(faultType);
+    // T2-3: snapshot the penalty the fault was ACTUALLY contributing on the last tick —
+    // its own tier's delta against the nominal baseline — not the type's maximum. The
+    // old `healthPenaltyForFault` constants (RW-2 -> 50, cell-2 -> 65, …) over-charged
+    // every recovery: a warn-only RW-2 run at health 85 cleared to 50 on the next tick,
+    // and a two-fault clearAll floored the gauge at 5. Charging the paid amount keeps
+    // the gauge continuous across a clear (the stale bucket then decays toward 100).
+    this.staleHealthPenalty += this.faultPaidHealthPenalty.get(faultType) ?? 0;
     this.activeFaults.delete(faultType);
+    this.faultPaidHealthPenalty.delete(faultType);
     if (faultType === 'PROPULSION_OVERPRESSURE') {
       this.propulsionPurgeReliefBar = 0;
     }
@@ -603,28 +633,19 @@ export class SatelliteDigitalTwin {
     this.scheduleRecoveryTailForFault(faultType);
   }
 
-  // Sum the maximum penalty that this fault type can contribute to globalHealth. Used to
-  // snapshot the "stale" health penalty when a fault is cleared so the gauge climbs
-  // gracefully instead of jumping to 100.
-  private healthPenaltyForFault(faultType: string): number {
-    switch (faultType) {
-      case 'RW2_BEARING_DEGRADATION': return 50; // 35 (critical) + 15 (warning)
-      case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 65; // 45 (critical) + 20 (warning)
-      case 'STAR_TRACKER_LOCK_LOSS': return 25;
-      case 'PROPULSION_OVERPRESSURE': return 20; // warning tier only; no critical branch
-      case 'COMMS_LINK_LOSS': return 30; // transponder dead -> carrier-lock critical tier
-      case 'POWER_RAIL_FAILURE': return 35; // bus undervoltage emergency tier
-      case 'SENSOR_RAIL_DROPOUT': return 30; // sensor rail dead -> thermistor reads OPEN/rail-low
-      default: return 0;
-    }
-  }
+  // T2-3: which health penalty a fault type is ACTUALLY paying is recorded per tick
+  // in faultPaidHealthPenalty by update() — the delta between its own contribution to
+  // healthPenalty and the nominal baseline. The old per-type MAXIMUM table that lived
+  // here over-charged every recovery (see clearFault). A fault cleared before it ever
+  // ticked contributed nothing, so there is no table: the map is the truth.
 
   public clearAllFaults(): void {
     // WEB-B2: every cleared fault gets the same treatment as a single clearFault —
     // stale health penalty snapshot plus a telemetry recovery tail (SCN instructor
     // "clear all" and campaign restarts previously froze degraded telemetry too).
     for (const faultType of this.activeFaults.keys()) {
-      this.staleHealthPenalty += this.healthPenaltyForFault(faultType);
+      // T2-3: same truthful charge as clearFault — the paid amount, not the type max.
+      this.staleHealthPenalty += this.faultPaidHealthPenalty.get(faultType) ?? 0;
       this.scheduleRecoveryTailForFault(faultType);
       // DEFECT-1: same re-arm as clearFault — "clear all" must not leave the
       // RW-2 window part-accumulated for the next episode.
@@ -632,13 +653,14 @@ export class SatelliteDigitalTwin {
         this.rw2CurrentWarningFrames = 0;
       }
     }
+    this.faultPaidHealthPenalty.clear();
     this.propulsionPurgeReliefBar = 0;
     this.activeFaults.clear();
     this.alarms = [];
   }
 
   // WEB-B2: which recovery-tail slot a fault type owns (null = no telemetry tail).
-  private static recoveryTailKeyForFault(faultType: string): string | null {
+  private static recoveryTailKeyForFault(faultType: string): RecoveryTailKey | null {
     switch (faultType) {
       case 'RW2_BEARING_DEGRADATION': return 'rw2_recovery';
       case 'BATTERY_CELL2_THERMAL_RUNAWAY': return 'cell2_recovery';
@@ -660,9 +682,34 @@ export class SatelliteDigitalTwin {
   // WEB-B2: map a cleared fault to the telemetry it degraded and schedule a recovery
   // tail that decays those readings back to nominal over ~10s inside update().
   private scheduleRecoveryTailForFault(faultType: string): void {
-    if (faultType === 'RW2_BEARING_DEGRADATION') {
+    const key = SatelliteDigitalTwin.recoveryTailKeyForFault(faultType);
+    if (!key) return;
+    const tail = this.buildRecoveryTail(key);
+    if (tail) this.recoveryTails.set(key, tail);
+  }
+
+  /**
+   * T2-2: THE one recovery-tail factory. Every path that schedules a tail — the
+   * clear path (`scheduleRecoveryTailForFault`), the restore path
+   * (`synthesizeTailsForDegradedState`), and the RW-4 spare-switch transient
+   * (`ADCS_SWITCH_WHEEL_SPARE`) — builds it here, so the tail set and their
+   * decay behaviour cannot drift apart again. The restore path used to carry a
+   * hand-copied second implementation (`synthesizeRecoveryTail`) covering only
+   * 4 of the 7 fault tails, and a checkpoint captured mid-tail restored the
+   * other three (comms tx power, bus voltage, cell-1 thermistor) and the RW-4
+   * spin-up frozen at their faulted readings forever — the WEB-B2 freeze class
+   * reintroduced through the restore path.
+   *
+   * Each tail is a deterministic pure function of (state, dt): no RNG, no wall
+   * clock. Targets are the same seed nominals each fault arm degrades away
+   * from. Returns null when the state object a tail would drive is absent
+   * (a checkpoint from a different vehicle shape), matching the old
+   * `if (!rw2) return;` guards.
+   */
+  private buildRecoveryTail(key: RecoveryTailKey): RecoveryTail | null {
+    if (key === 'rw2_recovery') {
       const rw2 = this.state.reactionWheels.find(w => w.id === 2);
-      if (!rw2) return;
+      if (!rw2) return null;
       // ADCS_SWITCH_WHEEL_SPARE deselects RW-2 BEFORE clearing the fault, so this one
       // hook covers both cases: repair-in-place (active nominals, spin holds 1800) and
       // spare-switch spin-down (0 A draw, 0 rpm, friction baseline restored).
@@ -670,7 +717,7 @@ export class SatelliteDigitalTwin {
         ? { friction: 0.011, currentAmps: 0.38, tempC: 24.1, speedRpm: rw2.targetSpeedRpm }
         : { friction: 0.011, currentAmps: 0.0, tempC: 24.1, speedRpm: 0 };
       let elapsed = 0;
-      this.recoveryTails.set('rw2_recovery', (dtSeconds) => {
+      return (dtSeconds) => {
         elapsed += dtSeconds;
         rw2.frictionCoeff = SatelliteDigitalTwin.approach(rw2.frictionCoeff, targets.friction, dtSeconds, RECOVERY_TAIL_TAU_SEC);
         rw2.currentDrawAmps = SatelliteDigitalTwin.approach(rw2.currentDrawAmps, targets.currentAmps, dtSeconds, RECOVERY_TAIL_TAU_SEC);
@@ -685,19 +732,18 @@ export class SatelliteDigitalTwin {
           return true;
         }
         return false;
-      });
-      return;
+      };
     }
 
-    if (faultType === 'BATTERY_CELL2_THERMAL_RUNAWAY') {
+    if (key === 'cell2_recovery') {
       const cell2 = this.state.battery.cells.find(c => c.id === 2);
-      if (!cell2) return;
+      if (!cell2) return null;
       // SCN-EPS-02 step 4: after the SSR isolation the cell is 'offline' — only the
       // temperature quench applies; a plain clear (instructor/campaign) also restores
       // voltage/current to nominal.
       const offline = cell2.status === 'offline';
       let elapsed = 0;
-      this.recoveryTails.set('cell2_recovery', (dtSeconds) => {
+      return (dtSeconds) => {
         elapsed += dtSeconds;
         cell2.temperatureC = SatelliteDigitalTwin.approach(cell2.temperatureC, 24.5, dtSeconds, RECOVERY_TAIL_TAU_SEC);
         if (!offline) {
@@ -715,19 +761,18 @@ export class SatelliteDigitalTwin {
           return true;
         }
         return false;
-      });
-      return;
+      };
     }
 
-    if (faultType === 'PROPULSION_OVERPRESSURE') {
+    if (key === 'prop_recovery') {
       const prop = this.state.propulsion;
-      let elapsed = 0;
       // W59/SCN-PROP-04: decay toward 16.5 bar (midpoint of step 3's requested
       // 15.0 to 17.5 bar range, safely inside [14.0, 18.0] nominalMaxBar).
       // Decaying to the 18.2 un-faulted seed left the pressure permanently outside
       // the nominal envelope and failed the criteria.
       const targetPressureBar = 16.5;
-      this.recoveryTails.set('prop_recovery', (dtSeconds) => {
+      let elapsed = 0;
+      return (dtSeconds) => {
         elapsed += dtSeconds;
         prop.tankPressureBar = SatelliteDigitalTwin.approach(prop.tankPressureBar, targetPressureBar, dtSeconds, RECOVERY_TAIL_TAU_SEC);
         prop.chamberTempC = SatelliteDigitalTwin.approach(prop.chamberTempC, 21.0, dtSeconds, RECOVERY_TAIL_TAU_SEC);
@@ -738,20 +783,19 @@ export class SatelliteDigitalTwin {
           return true;
         }
         return false;
-      });
-      return;
+      };
     }
 
-    if (faultType === 'STAR_TRACKER_LOCK_LOSS') {
+    if (key === 'st_recovery') {
       const st1 = this.state.starTrackers.find(s => s.id === 1);
-      if (!st1) return;
+      if (!st1) return null;
       // WEB-B2: the fault handler is the ONLY writer of the tracker's lock/
       // star-rate telemetry, so without a tail a generic clear (clearFault /
       // clearAllFaults) froze it at locked=false, stars=1, status=critical
       // forever. Decay the integer star count (monotone, toward the seed) and
       // snap every field to nominal at the end of the tail.
       let elapsed = 0;
-      this.recoveryTails.set('st_recovery', (dtSeconds) => {
+      return (dtSeconds) => {
         elapsed += dtSeconds;
         st1.trackedStars = Math.round(SatelliteDigitalTwin.approach(st1.trackedStars, STAR_TRACKER_NOMINAL_STARS, dtSeconds, RECOVERY_TAIL_TAU_SEC));
         if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
@@ -762,16 +806,16 @@ export class SatelliteDigitalTwin {
           return true;
         }
         return false;
-      });
+      };
     }
 
-    if (faultType === 'COMMS_LINK_LOSS') {
+    if (key === 'comms_recovery') {
       // G2: the arm is the only writer of txPowerDbm while active; once cleared,
       // nothing else writes it, so the tail restores the transponder's nominal
       // output and the downlink fields deterministically. TX power is the
       // observable the effect suite watches, so it MUST return to nominal.
       let elapsed = 0;
-      this.recoveryTails.set('comms_recovery', (dtSeconds) => {
+      return (dtSeconds) => {
         elapsed += dtSeconds;
         this.state.rf.txPowerDbm = SatelliteDigitalTwin.approach(this.state.rf.txPowerDbm, 30, dtSeconds, RECOVERY_TAIL_TAU_SEC);
         this.state.rf.bitErrorRate = SatelliteDigitalTwin.approach(this.state.rf.bitErrorRate, 1e-7, dtSeconds, RECOVERY_TAIL_TAU_SEC);
@@ -783,15 +827,15 @@ export class SatelliteDigitalTwin {
           return true;
         }
         return false;
-      });
+      };
     }
 
-    if (faultType === 'POWER_RAIL_FAILURE') {
+    if (key === 'bus_recovery') {
       // G2: the arm is the only writer of busVoltageV while active, so the tail
       // must restore regulation or the bus would stay at the faulted floor after
       // a clear. eps-bus-v is the observable the effect suite watches.
       let elapsed = 0;
-      this.recoveryTails.set('bus_recovery', (dtSeconds) => {
+      return (dtSeconds) => {
         elapsed += dtSeconds;
         this.state.battery.busVoltageV = SatelliteDigitalTwin.approach(this.state.battery.busVoltageV, 28.12, dtSeconds, RECOVERY_TAIL_TAU_SEC);
         if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
@@ -799,18 +843,18 @@ export class SatelliteDigitalTwin {
           return true;
         }
         return false;
-      });
+      };
     }
 
-    if (faultType === 'SENSOR_RAIL_DROPOUT') {
+    if (key === 'sensor_recovery') {
       // G2: the arm is the only writer of cell-1 temperature while active (the
       // thermal-relaxation block below does not touch battery cells), so a clear
       // must restore the thermistor reading or it would freeze at the faulted
       // floor forever — the WEB-B2 defect class the other tails exist to prevent.
       const cell1 = this.state.battery.cells.find(c => c.id === 1);
-      if (!cell1) return;
+      if (!cell1) return null;
       let elapsed = 0;
-      this.recoveryTails.set('sensor_recovery', (dtSeconds) => {
+      return (dtSeconds) => {
         elapsed += dtSeconds;
         cell1.temperatureC = SatelliteDigitalTwin.approach(cell1.temperatureC, 21.4, dtSeconds, RECOVERY_TAIL_TAU_SEC);
         if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
@@ -818,8 +862,34 @@ export class SatelliteDigitalTwin {
           return true;
         }
         return false;
-      });
+      };
     }
+
+    // rw4_spinup: the spare switch's spin-up transient. Not a fault tail — the
+    // ADCS_SWITCH_WHEEL_SPARE command schedules it (it survives only if a
+    // checkpoint captures it mid-spin). Same story as the fault tails: the
+    // command is the only writer of rw4.speedRpm, so without a tail a restore
+    // mid-spin freezes the new wheel part-way to its target. Tail-shaped
+    // (deterministic approach over the same window), so it lives in this one
+    // factory rather than a fourth hand-copied implementation.
+    const rw4 = this.state.reactionWheels.find(w => w.id === 4);
+    if (!rw4) return null;
+    let spinElapsed = 0;
+    return (dtSeconds) => {
+      spinElapsed += dtSeconds;
+      rw4.speedRpm = Math.max(0, SatelliteDigitalTwin.approach(rw4.speedRpm, rw4.targetSpeedRpm, dtSeconds, 3.0));
+      rw4.currentDrawAmps = SatelliteDigitalTwin.approach(rw4.currentDrawAmps, 0.40, dtSeconds, RECOVERY_TAIL_TAU_SEC);
+      // Damp angular pitch rate back toward nominal (0.001 deg/s)
+      this.state.attitude.ratesDegS[1] = SatelliteDigitalTwin.approach(this.state.attitude.ratesDegS[1], 0.001, dtSeconds, 1.5);
+      if (spinElapsed >= RECOVERY_TAIL_DURATION_SEC) {
+        rw4.speedRpm = rw4.targetSpeedRpm;
+        rw4.currentDrawAmps = 0.40;
+        rw4.status = 'nominal';
+        this.state.attitude.ratesDegS[1] = 0.001;
+        return true;
+      }
+      return false;
+    };
   }
 
   // WEB-B2: drive pending recovery tails from update(). Returns nothing; settled tails
@@ -849,22 +919,10 @@ export class SatelliteDigitalTwin {
           // WEB-B2: RW-4 spins UP from 0 to its 1800 rpm target over the recovery tail
           // (previously the speed never left 0) and its draw rises to the nominal
           // active-wheel current; RW-2's 0 A spin-down tail was scheduled by clearFault.
-          let spinElapsed = 0;
-          this.recoveryTails.set('rw4_spinup', (dtSeconds) => {
-            spinElapsed += dtSeconds;
-            rw4.speedRpm = Math.max(0, SatelliteDigitalTwin.approach(rw4.speedRpm, rw4.targetSpeedRpm, dtSeconds, 3.0));
-            rw4.currentDrawAmps = SatelliteDigitalTwin.approach(rw4.currentDrawAmps, 0.40, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-            // Damp angular pitch rate back toward nominal (0.001 deg/s)
-            this.state.attitude.ratesDegS[1] = SatelliteDigitalTwin.approach(this.state.attitude.ratesDegS[1], 0.001, dtSeconds, 1.5);
-            if (spinElapsed >= RECOVERY_TAIL_DURATION_SEC) {
-              rw4.speedRpm = rw4.targetSpeedRpm;
-              rw4.currentDrawAmps = 0.40;
-              rw4.status = 'nominal';
-              this.state.attitude.ratesDegS[1] = 0.001;
-              return true;
-            }
-            return false;
-          });
+          // T2-2: the transient comes from the ONE tail factory so a checkpoint taken
+          // mid-spin re-synthesizes the identical closure on restore.
+          const spinup = this.buildRecoveryTail('rw4_spinup');
+          if (spinup) this.recoveryTails.set('rw4_spinup', spinup);
           this.addAlarm('adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Deselected & Spun Down to Safe State');
           this.addAlarm('adcs', 'Reaction Wheel #4 (Spare)', 'warning', 'RW-4 Commanded Active - Speed Tracking Nominal');
           return { success: true, message: 'CMD ACK: RW2 isolated, RW4 (Spare) active. Momentum compensation running.' };
@@ -1248,6 +1306,11 @@ export class SatelliteDigitalTwin {
     // re-injected fault's ramp applied below always owns the telemetry.
     this.applyRecoveryTails(stepSeconds);
     let healthPenalty = 0;
+    // T2-3: per-fault ledger of what each ACTIVE fault charged this tick. Rebuilt
+    // fresh every update so a fault that dropped tier (or whose condition stopped
+    // firing) records its real current contribution, not a historical high-water
+    // mark. clearFault/clearAllFaults read this to snapshot the paid amount.
+    const paidHealthPenalty = new Map<string, number>();
     // WEB-B20: fault-driven power accounting — reset every tick, re-armed by FAULT 2 and
     // consumed by the section-4 battery balance. Locals (not state) so they stay a pure
     // function of the active fault set and the Mulberry32 replay contract holds.
@@ -1272,6 +1335,7 @@ export class SatelliteDigitalTwin {
         if (rw2.currentDrawAmps > THRESHOLDS.rw2Current.critAmps || rw2.temperatureC > THRESHOLDS.rw2Temp.critC) {
           rw2.status = 'critical';
           healthPenalty += 35;
+          paidHealthPenalty.set('RW2_BEARING_DEGRADATION', 35);
           this.triggerAlarmIfNotExists('adcs_rw2_critical', 'adcs', 'Reaction Wheel #2', 'critical', 'RW-2 High Current Spike & Bearing Thermal Anomaly', 'Deselect RW-2 and activate redundant RW-4.');
         } else {
           // DETERMINISM-1: the FOD rule is "N CONSECUTIVE frames" above the warning
@@ -1306,6 +1370,7 @@ export class SatelliteDigitalTwin {
             if (isFodAdcsWarning(rw2.currentDrawAmps, this.rw2CurrentWarningFrames)) {
               rw2.status = 'warning';
               healthPenalty += 15;
+              paidHealthPenalty.set('RW2_BEARING_DEGRADATION', 15);
               this.triggerAlarmIfNotExists('adcs_rw2_warn', 'adcs', 'Reaction Wheel #2', 'warning', 'RW-2 Current Deviation Exceeds Nominal Envelope');
             }
           }
@@ -1341,10 +1406,12 @@ export class SatelliteDigitalTwin {
         if (isFodBatteryEmergency(cell2.temperatureC, cell2.voltageV)) {
           cell2.status = 'critical';
           healthPenalty += 45;
+          paidHealthPenalty.set('BATTERY_CELL2_THERMAL_RUNAWAY', 45);
           this.triggerAlarmIfNotExists('bat_cell2_critical', 'eps', 'Battery Cell #2', 'emergency', 'BAT-CELL-2 Thermal Runaway >55°C - BURST RISK', 'Isolate Cell #2 via SSR and engage load shedding.');
         } else if (isFodBatteryWarning(cell2.temperatureC)) {
           cell2.status = 'warning';
           healthPenalty += 20;
+          paidHealthPenalty.set('BATTERY_CELL2_THERMAL_RUNAWAY', 20);
           // SEVERITY FIX (audit): a WARNING branch raised a CRITICAL alarm —
           // driving the red CRIT annunciator + critical tone while the
           // subsystem status said caution. Severity now matches the branch.
@@ -1364,6 +1431,7 @@ export class SatelliteDigitalTwin {
         st1.validRate = false;
         st1.status = 'critical';
         healthPenalty += 25;
+        paidHealthPenalty.set('STAR_TRACKER_LOCK_LOSS', 25);
         this.triggerAlarmIfNotExists('st1_loss', 'adcs', 'Star Tracker #1', 'critical', 'ST-1 Lost Inertial Star Lock - Pattern Match Failed', 'Switch navigation to ST-2 and reset ST-1 FPGA.');
         this.state.attitude.yawDeg += 0.08 * stepSeconds;
       }
@@ -1393,6 +1461,7 @@ export class SatelliteDigitalTwin {
         // raises no crit alarm — inventing one here contradicted the shared rulebook.
         prop.status = 'warning';
         healthPenalty += 20;
+        paidHealthPenalty.set('PROPULSION_OVERPRESSURE', 20);
         this.triggerAlarmIfNotExists('prop_overpressure_warn', 'propulsion', 'RCS Propellant Manifold', 'warning', 'RCS Manifold Overpressure >21 Bar (Nominal <18)', 'Uplink PROPULSION_PURGE_VALVE to vent through secondary thruster nozzle.');
       }
     }
@@ -1433,6 +1502,7 @@ export class SatelliteDigitalTwin {
 
       if (this.state.rf.txPowerDbm < 20) {
         healthPenalty += 30;
+        paidHealthPenalty.set('COMMS_LINK_LOSS', 30);
         this.triggerAlarmIfNotExists('comms_link_critical', 'comms', 'S-Band Transponder', 'critical', 'TT&C Transponder PA Failure - TX Power Collapsed', 'Uplink COMMS_REACQUIRE_SIGNAL to re-acquire the carrier.');
       }
     }
@@ -1458,6 +1528,7 @@ export class SatelliteDigitalTwin {
       // operator's own strip turns red.
       if (this.state.battery.busVoltageV < 24) {
         healthPenalty += 35;
+        paidHealthPenalty.set('POWER_RAIL_FAILURE', 35);
         this.triggerAlarmIfNotExists('eps_bus_undervoltage', 'eps', 'Power Distribution Unit', 'critical', '28V Bus Undervoltage - Rail Segment Failed', 'Uplink EPS_RESTORE_BUS_SEGMENT to reconnect the failed rail.');
       }
     }
@@ -1499,10 +1570,16 @@ export class SatelliteDigitalTwin {
         // names the RAIL, not a thermal event on the battery.
         if (cell1.temperatureC < -5) {
           healthPenalty += 30;
+          paidHealthPenalty.set('SENSOR_RAIL_DROPOUT', 30);
           this.triggerAlarmIfNotExists('eps_sensor_rail_dropout', 'eps', 'Battery Cell #1 Thermistor', 'critical', 'Cell-1 Thermistor Rail Dead - Reading At Open-Circuit Floor', 'Uplink EPS_CYCLE_SENSOR_RAIL to re-energise the sensor rail.');
         }
       }
     }
+    // T2-3: publish the tick's per-fault ledger. A fault whose arm is active but whose
+    // condition did not fire this tick charged 0 — recorded as 0 so a clear cannot
+    // charge a tier the fault is no longer paying. Retired faults (no longer in
+    // activeFaults) drop out here as well as on their explicit clear.
+    this.faultPaidHealthPenalty = paidHealthPenalty;
     // — a 78 °C RW-2 bearing fault left the FLIR "reaction-wheel bay" node
     // at its 23.5 °C commissioning value, so the thermal view could never
     // show a fault heating its hardware). Each node relaxes toward the
@@ -1828,6 +1905,11 @@ export class SatelliteDigitalTwin {
       loadSheddingActive: this.loadSheddingActive,
       propulsionPurgeReliefBar: this.propulsionPurgeReliefBar,
       rw2CurrentWarningFrames: this.rw2CurrentWarningFrames,
+      // T2-3: the per-fault paid-penalty ledger is part of the health state a
+      // clear consumes. Without it, a branch fork that clears an ACTIVE fault
+      // before its first tick (a clear AT the fork frame) would charge 0 —
+      // snapping the gauge up instead of decaying it from what the run paid.
+      faultPaidHealthPenalty: Object.fromEntries(this.faultPaidHealthPenalty),
       tickIndex: this.tickIndex,
       // 3D-I4: the epoch this state was produced under. Stamped HERE — the one
       // shell both export variants share — so exportCheckpoint and
@@ -1867,6 +1949,11 @@ export class SatelliteDigitalTwin {
     this.loadSheddingActive = cp.loadSheddingActive;
     this.propulsionPurgeReliefBar = cp.propulsionPurgeReliefBar;
     this.rw2CurrentWarningFrames = cp.rw2CurrentWarningFrames ?? 0;
+    // T2-3: restore the paid-penalty ledger so a clear immediately after a
+    // restore charges what the checkpointed run was actually paying (absent in
+    // payloads written before the field existed — those restore with an empty
+    // ledger, and the first tick repopulates it from the active fault arms).
+    this.faultPaidHealthPenalty = new Map(Object.entries(cp.faultPaidHealthPenalty ?? {}));
     this.tickIndex = cp.tickIndex ?? 0;
     // 3D-I4 (remainder): restore the mission epoch the checkpointed state was
     // produced under. SGP4 and the eclipse geometry derive from
@@ -1882,118 +1969,98 @@ export class SatelliteDigitalTwin {
     }
     this.recoveryTails.clear();
     this.initPropagatorForModel(this.state.spacecraftModel);
-    // Synthesize one-shot recovery tails when the checkpointed telemetry is
-    // still degraded (fork within ~10 s of a real clear/spare-switch). Pure
-    // approach() decays — no RNG, no wall clock — so determinism holds.
+    // T2-2: synthesize one-shot recovery tails when the checkpointed telemetry is
+    // still degraded (fork within ~10 s of a real clear/spare-switch). The tail
+    // SET and their decay behaviour come from buildRecoveryTail — the same
+    // factory the clear path uses — so the two paths cannot drift apart again.
+    // (The pre-fix restore path hand-copied only the rw2/cell2/prop/st tails;
+    // a checkpoint captured mid-tail for comms, bus, sensor or the RW-4 spin-up
+    // restored the degraded readings with no tail and no active fault to
+    // re-write them — the WEB-B2 freeze class through the restore path.)
+    this.synthesizeTailsForDegradedState();
+  }
+
+  /**
+   * T2-2: schedule a recovery tail for every subsystem whose checkpointed
+   * telemetry is still degraded and whose fault is NOT active (an active fault
+   * arm re-writes its own telemetry every tick and owns it — a tail here would
+   * be redundant at best and conflicting at worst). Each trigger reads the SAME
+   * degraded readings the owning fault arm writes, mirroring the conditions
+   * restoreCheckpoint always used for its original four tails. Deterministic
+   * pure function of state — no RNG, no wall clock.
+   */
+  private synthesizeTailsForDegradedState(): void {
+    // RW-2: friction / draw / temperature away from the seed nominals. (No
+    // active-fault guard, matching the original restore behaviour: with the
+    // fault live, applyRecoveryTails runs BEFORE the ramp, so the ramp wins.)
     const rw2 = this.state.reactionWheels.find(w => w.id === 2);
     if (rw2 && (
       Math.abs(rw2.frictionCoeff - 0.011) > 0.0015 ||
       Math.abs(rw2.currentDrawAmps - (rw2.isActive ? 0.38 : 0)) > 0.03 ||
       Math.abs(rw2.temperatureC - 24.1) > 0.5
     )) {
-      this.recoveryTails.set('rw2_recovery', this.synthesizeRecoveryTail('rw2_recovery', 'RW2_BEARING_DEGRADATION'));
+      const tail = this.buildRecoveryTail('rw2_recovery');
+      if (tail) this.recoveryTails.set('rw2_recovery', tail);
     }
+    // Cell-2: mid-quench reading (an offline cell only needs the temperature tail,
+    // which buildRecoveryTail already models).
     const cell2 = this.state.battery.cells.find(c => c.id === 2);
     if (cell2 && cell2.status !== 'offline' && Math.abs(cell2.temperatureC - 24.5) > 0.5) {
-      this.recoveryTails.set('cell2_recovery', this.synthesizeRecoveryTail('cell2_recovery', 'BATTERY_CELL2_THERMAL_RUNAWAY'));
+      const tail = this.buildRecoveryTail('cell2_recovery');
+      if (tail) this.recoveryTails.set('cell2_recovery', tail);
     }
+    // Propulsion: pressure/chamber away from the purge-settled nominals.
     const prop = this.state.propulsion;
     if (prop && !this.activeFaults.has('PROPULSION_OVERPRESSURE') && (
       Math.abs(prop.tankPressureBar - 16.5) > 0.05 ||
       Math.abs(prop.chamberTempC - 21.0) > 0.5
     )) {
-      this.recoveryTails.set('prop_recovery', this.synthesizeRecoveryTail('prop_recovery', 'PROPULSION_OVERPRESSURE'));
+      const tail = this.buildRecoveryTail('prop_recovery');
+      if (tail) this.recoveryTails.set('prop_recovery', tail);
     }
+    // Star tracker: unlocked / invalid / below the seed star count.
     const st1 = this.state.starTrackers.find(s => s.id === 1);
     if (st1 && !this.activeFaults.has('STAR_TRACKER_LOCK_LOSS') && (
       !st1.locked || !st1.validRate || st1.status !== 'nominal' ||
       st1.trackedStars < STAR_TRACKER_NOMINAL_STARS
     )) {
-      this.recoveryTails.set('st_recovery', this.synthesizeRecoveryTail('st_recovery', 'STAR_TRACKER_LOCK_LOSS'));
+      const tail = this.buildRecoveryTail('st_recovery');
+      if (tail) this.recoveryTails.set('st_recovery', tail);
     }
-  }
-
-  /** Deterministic fresh recovery tail for restoreCheckpoint: decays the
-   *  CURRENT (checkpointed) readings toward nominal over the standard tail
-   *  duration. Deterministic function of state + dt only. */
-  private synthesizeRecoveryTail(
-    key: 'rw2_recovery' | 'cell2_recovery' | 'prop_recovery' | 'st_recovery',
-    _faultType: 'RW2_BEARING_DEGRADATION' | 'BATTERY_CELL2_THERMAL_RUNAWAY' | 'PROPULSION_OVERPRESSURE' | 'STAR_TRACKER_LOCK_LOSS',
-  ): (dtSeconds: number) => boolean {
-    let elapsed = 0;
-    if (key === 'st_recovery') {
-      const st1 = this.state.starTrackers.find(s => s.id === 1)!;
-      return (dtSeconds: number) => {
-        elapsed += dtSeconds;
-        st1.trackedStars = Math.round(SatelliteDigitalTwin.approach(st1.trackedStars, STAR_TRACKER_NOMINAL_STARS, dtSeconds, RECOVERY_TAIL_TAU_SEC));
-        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
-          st1.trackedStars = STAR_TRACKER_NOMINAL_STARS;
-          st1.locked = true;
-          st1.validRate = true;
-          st1.status = 'nominal';
-          return true;
-        }
-        return false;
-      };
+    // Comms (T2-2): the COMMS_LINK_LOSS arm is the ONLY writer of txPowerDbm
+    // below nominal (grep: physicsEngine.ts txPowerDbm writes are the seed, the
+    // arm, and this tail), so a checkpointed tx power below 30 dBm with no
+    // active fault is a captured mid-tail reading. Guard on the fault: while
+    // active, the arm's ramp owns the field.
+    if (!this.activeFaults.has('COMMS_LINK_LOSS') && this.state.rf.txPowerDbm < 29.5) {
+      const tail = this.buildRecoveryTail('comms_recovery');
+      if (tail) this.recoveryTails.set('comms_recovery', tail);
     }
-    if (key === 'prop_recovery') {
-      const prop = this.state.propulsion;
-      const targetPressureBar = 16.5;
-      return (dtSeconds: number) => {
-        elapsed += dtSeconds;
-        prop.tankPressureBar = SatelliteDigitalTwin.approach(prop.tankPressureBar, targetPressureBar, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-        prop.chamberTempC = SatelliteDigitalTwin.approach(prop.chamberTempC, 21.0, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
-          prop.tankPressureBar = targetPressureBar;
-          prop.chamberTempC = 21.0;
-          prop.status = 'nominal';
-          return true;
-        }
-        return false;
-      };
+    // Bus (T2-2): same argument for busVoltageV — the POWER_RAIL_FAILURE arm is
+    // the only writer away from the regulated 28.12 V seed.
+    if (!this.activeFaults.has('POWER_RAIL_FAILURE') && Math.abs(this.state.battery.busVoltageV - 28.12) > 0.05) {
+      const tail = this.buildRecoveryTail('bus_recovery');
+      if (tail) this.recoveryTails.set('bus_recovery', tail);
     }
-    if (key === 'rw2_recovery') {
-      const rw2 = this.state.reactionWheels.find(w => w.id === 2)!;
-      const targets = rw2.isActive
-        ? { friction: 0.011, currentAmps: 0.38, tempC: 24.1, speedRpm: rw2.targetSpeedRpm }
-        : { friction: 0.011, currentAmps: 0.0, tempC: 24.1, speedRpm: 0 };
-      return (dtSeconds: number) => {
-        elapsed += dtSeconds;
-        rw2.frictionCoeff = SatelliteDigitalTwin.approach(rw2.frictionCoeff, targets.friction, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-        rw2.currentDrawAmps = SatelliteDigitalTwin.approach(rw2.currentDrawAmps, targets.currentAmps, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-        rw2.temperatureC = SatelliteDigitalTwin.approach(rw2.temperatureC, targets.tempC, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-        rw2.speedRpm = Math.max(0, SatelliteDigitalTwin.approach(rw2.speedRpm, targets.speedRpm, dtSeconds, RECOVERY_TAIL_TAU_SEC));
-        if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
-          rw2.frictionCoeff = targets.friction;
-          rw2.currentDrawAmps = targets.currentAmps;
-          rw2.temperatureC = targets.tempC;
-          rw2.speedRpm = targets.speedRpm;
-          rw2.status = 'nominal';
-          return true;
-        }
-        return false;
-      };
+    // Sensor (T2-2): cell-1 thermistor away from its 21.4 °C nominal.
+    const cell1 = this.state.battery.cells.find(c => c.id === 1);
+    if (cell1 && !this.activeFaults.has('SENSOR_RAIL_DROPOUT') && Math.abs(cell1.temperatureC - 21.4) > 0.5) {
+      const tail = this.buildRecoveryTail('sensor_recovery');
+      if (tail) this.recoveryTails.set('sensor_recovery', tail);
     }
-    const cell2 = this.state.battery.cells.find(c => c.id === 2)!;
-    const offline = cell2.status === 'offline';
-    return (dtSeconds: number) => {
-      elapsed += dtSeconds;
-      cell2.temperatureC = SatelliteDigitalTwin.approach(cell2.temperatureC, 24.5, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-      if (!offline) {
-        cell2.voltageV = SatelliteDigitalTwin.approach(cell2.voltageV, 4.11, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-        cell2.currentDrawAmps = SatelliteDigitalTwin.approach(cell2.currentDrawAmps, ORBITDECK_NOMINAL_CELL_DRAW_A, dtSeconds, RECOVERY_TAIL_TAU_SEC);
-      }
-      if (elapsed >= RECOVERY_TAIL_DURATION_SEC) {
-        cell2.temperatureC = 24.5;
-        if (!offline) {
-          cell2.voltageV = 4.11;
-          cell2.currentDrawAmps = ORBITDECK_NOMINAL_CELL_DRAW_A;
-          cell2.status = 'nominal';
-        }
-        return true;
-      }
-      return false;
-    };
+    // RW-4 spin-up (T2-2): a checkpoint captured between ADCS_SWITCH_WHEEL_SPARE
+    // and the end of its ~10 s transient has the spare wheel active (target
+    // 1800 rpm) but not yet AT target. The switch command is the only other
+    // scheduler of this transient; mid-spin it is tail-shaped (deterministic
+    // approach over the same window), so it is mirrored here.
+    const rw4 = this.state.reactionWheels.find(w => w.id === 4);
+    if (rw4 && rw4.isActive && (
+      Math.abs(rw4.speedRpm - rw4.targetSpeedRpm) > 1 ||
+      Math.abs(rw4.currentDrawAmps - 0.40) > 0.02
+    )) {
+      const tail = this.buildRecoveryTail('rw4_spinup');
+      if (tail) this.recoveryTails.set('rw4_spinup', tail);
+    }
   }
 }
 
@@ -2035,6 +2102,13 @@ export interface TwinCheckpoint {
   /** DETERMINISM-1: FOD persistence window for the RW-2 current warning. Carried so
    *  a restored twin does not restart the window and drop a latched warning. */
   rw2CurrentWarningFrames?: number;
+  /** T2-3: the health penalty each ACTIVE fault was contributing on the last
+   *  tick, keyed by fault type. Carried so a clear immediately after a restore
+   *  charges what the run was actually paying instead of the type maximum.
+   *  Optional/additive (absent in v1/v2-prior payloads — the first post-restore
+   *  tick repopulates it from the active fault arms); no version bump, same
+   *  reasoning as `missionStartMs`. */
+  faultPaidHealthPenalty?: Record<string, number>;
   /** DETERMINISM-1: the replay/noise cursor. Carried so a failover twin resumes the
    *  stream at the captured position instead of restarting it at tick 0. */
   tickIndex?: number;
