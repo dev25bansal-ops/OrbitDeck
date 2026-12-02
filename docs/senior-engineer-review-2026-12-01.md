@@ -184,10 +184,10 @@ pinned with a red-first test. Statuses:
 | R-F3-H2 | server | persistence.ts listAars scan path | H | **FIXED** `187f59ef` — verified is now a provable equality (index open AND row count == parseable count); a driver-less read no longer grants a proof over nothing |
 | R-F3-H1 | server | persistence.ts verified grant | H | **FIXED** `187f59ef` — partial backfill (retention cap) fails the equality; history never disappears |
 | R-F3-H3 | server | aarIndex.ts pageIndexedAars | M | **FIXED** `187f59ef` — offset now counts RAW rows first, owner filter on the window (file == index) |
-| R-F3-M4 | server | aarIndex.ts trimIndexToCap | M | OPEN — retention subquery ties resolve ASC rowid vs page DESC; verified-path defused by append-withdraw, not by trim |
+| R-F3-M4 | server | aarIndex.ts trimIndexToCap | M | **FIXED** `6359987d` |
 | R-F3-M5 | server | persistence.ts listAars offset | M | **FIXED** `187f59ef` (same change as H3) |
-| R-F3-M6 | CI | ci.yml server job | M | SUSPECTED — doubled suite run may approach the 15 min cap; no breach observed |
-| R-F3-L7 | server | aarIndex.ts comments | L | OPEN — prose still says Node 20/24; both are 22 now |
+| R-F3-M6 | CI | ci.yml server job | M | **FIXED** `6359987d` |
+| R-F3-L7 | server | aarIndex.ts comments | L | **FIXED** `6359987d` |
 | R-ESC-1 | web | ColdEntryBanner + ModalLayer | M | **FIXED** `72a018bb` — ModalLayer preventDefaults on close; banner skips on defaultPrevented |
 | R-ESC-2 | web | ColdEntryBanner vs Tools menu | M | **FIXED** `72a018bb` — same check, no second mechanism |
 | R-ESC-3 | web | AlarmHistoryModal capture handler | M | **FIXED** `72a018bb` — defers to the registry when another modal is visible |
