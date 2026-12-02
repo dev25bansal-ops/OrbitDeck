@@ -14,7 +14,7 @@
  *      across ALL customers, so one busy organisation can evict another's
  *      records. That is the defect a paying review board actually cares about.
  *
- * WHY SQLITE AND NOT POSTGRES. `node:sqlite` is built into Node 24 — no
+ * WHY SQLITE AND NOT POSTGRES. `node:sqlite` is built into Node 22.5+ — no
  * dependency, which is what made this deferrable work now doable. It gives the
  * two things the JSONL could not: an index on `id` (O(log n) fetch) and a
  * per-owner retention query. It runs in the same process against a file on the
@@ -32,13 +32,14 @@ import * as path from 'node:path';
 /**
  * Minimal local typing for the subset of `node:sqlite` this module uses.
  *
- * WHY DECLARED HERE. `node:sqlite` ships in Node 22+ and the runtime is Node 24
- * (verified: `require('node:sqlite')` works and round-trips a row), but the
- * repo pins `@types/node@20.x`, which predates the module. Dependency policy is
- * owned by renovate, so bumping the types is not this change's call. Declaring
- * the exact surface used — DatabaseSync with exec/prepare/close and a prepared
- * statement with run/get/all — keeps the code type-checked without a new
- * dependency and without `any`,
+ * WHY DECLARED HERE. The shipped image (Dockerfile `node:22-alpine`, >= 22.5)
+ * and every CI job (`node-version: 22`) run Node 22, where `node:sqlite` is
+ * available and round-trips a row, but the repo pins `@types/node@20.x`, which
+ * predates the module. Dependency policy is owned by renovate, so bumping the
+ * types is not this change's call. Declaring the exact surface used —
+ * DatabaseSync with exec/prepare/close and a prepared statement with
+ * run/get/all — keeps the code type-checked without a new dependency and
+ * without `any`,
  *
  * This is intentionally NARROW: it covers only what aarIndex.ts calls. If a
  * future change needs more of the API, widen it here rather than casting.
@@ -61,13 +62,16 @@ interface SqliteDatabase {
 // caught exactly that: "require is not defined in ES module scope"). Use
 // createRequire, which is the ESM way to obtain a synchronous require.
 //
-// WHY THE LOAD IS GUARDED. `node:sqlite` exists only on Node >= 22.5, while the
-// shipped image and every CI job run Node 20. An unguarded top-level require
-// threw ERR_UNKNOWN_BUILTIN_MODULE at IMPORT time — persistence.ts imports this
-// module, server.ts imports persistence — so the server died before any
+// WHY THE LOAD IS GUARDED. `node:sqlite` exists only on Node >= 22.5. The
+// shipped image (Dockerfile `node:22-alpine`) and every CI job
+// (`node-version: 22`) satisfy that today, but the runtime is an operator
+// choice — a downgrade, an older host, or a stripped build without the module
+// must degrade, not crash. An unguarded top-level require throws
+// ERR_UNKNOWN_BUILTIN_MODULE at IMPORT time — persistence.ts imports this
+// module, server.ts imports persistence — so the server would die before any
 // listener opened, and the "an index that fails must not take the store down"
-// contract below was bypassed before the first function ran. Binding null and
-// letting openAarIndex() refuse is the honest degradation: the index is an
+// contract below would be bypassed before the first function ran. Binding null
+// and letting openAarIndex() refuse is the honest degradation: the index is an
 // accelerator, the JSONL is authoritative.
 import { createRequire } from 'node:module';
 
@@ -266,10 +270,13 @@ export function pageIndexedAars(
 export function trimOwner(ownerOperatorId: string, keep: number): number {
   if (!db) return 0;
   try {
+    // Same `stored_at DESC, rowid DESC` order as pageIndexedAars: equal
+    // stored_at values (same millisecond) must keep the NEWEST insertions,
+    // never whichever tie order the query plan happens to produce (R-F3-M4).
     const result = db.prepare(`
       DELETE FROM aar
       WHERE owner = ? AND id NOT IN (
-        SELECT id FROM aar WHERE owner = ? ORDER BY stored_at DESC LIMIT ?
+        SELECT id FROM aar WHERE owner = ? ORDER BY stored_at DESC, rowid DESC LIMIT ?
       )
     `).run(ownerOperatorId, ownerOperatorId, Math.max(0, keep));
     return Number(result.changes ?? 0);
@@ -300,8 +307,19 @@ export function indexedAarCount(): number {
  * can never hold rows the log has already dropped, and a caller paging the
  * newest records never sees an index-only ghost.
  *
- * Ordering is by `stored_at` (the `aar_stored_at` index makes it cheap); the
- * sub-select keeps the newest `keep` ids and the outer DELETE removes the rest.
+ * Ordering is by `stored_at DESC, rowid DESC` — the SAME order pageIndexedAars
+ * uses. The tiebreaker is load-bearing (R-F3-M4): a plain `stored_at DESC`
+ * leaves ties between equal-millisecond records to the query plan — an index
+ * scan happens to yield newest-rowid-first, but a temp B-tree sort yields
+ * ascending rowid, the OPPOSITE of page order. At the 10,000 cap that let the
+ * retained column disagree with the rows the store surfaces (and with what
+ * file compaction keeps). With rowid DESC the trim keeps exactly the rows
+ * pageIndexedAars would return first, under ANY plan. This matches the file
+ * selector in persistence.ts (`selectRetainedAarLines` walks the log
+ * last-line-first, i.e. newest append first — the same order as rowid DESC,
+ * since both appendAar and the backfill process lines in file order). The
+ * `aar_stored_at` index still makes the ordering cheap; the sub-select keeps
+ * the newest `keep` ids and the outer DELETE removes the rest.
  * `NOT IN` with a NULL id can never match (ids are the PRIMARY KEY, non-null),
  * so the trim is total rather than escaping rows.
  */
@@ -314,7 +332,7 @@ export function trimIndexToCap(keep: number): number {
     const result = db.prepare(`
       DELETE FROM aar
       WHERE id NOT IN (
-        SELECT id FROM aar ORDER BY stored_at DESC LIMIT ?
+        SELECT id FROM aar ORDER BY stored_at DESC, rowid DESC LIMIT ?
       )
     `).run(limit);
     return Number(result.changes ?? 0);

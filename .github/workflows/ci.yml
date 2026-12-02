@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # The AAR index uses node:sqlite (Node >= 22.5). The image ships
-          # node:24-alpine (Dockerfile); keep this and Dockerfile in step —
+          # node:22-alpine (Dockerfile); keep this and Dockerfile in step —
           # aarIndexBootGuard.test.ts pins that a driver-less runtime degrades
           # instead of crashing, but the real index only exists on >= 22.5.
           node-version: 22
@@ -48,18 +48,22 @@ jobs:
       - name: Typecheck (tsc --noEmit)
         run: npx tsc --noEmit
 
-      # Task #21 (Wave 40): test:json = the same vitest run PLUS a JSON
-      # reporter artifact in gitignored outputs/health/ — the evidence the
-      # health-report job feeds tools/generate_health.cjs (§6 step 1).
-      - name: Unit tests (vitest run --no-file-parallelism, + JSON reporter)
-        run: npm run test:json
-
-      # F4: the server vitest config carries coverage floors but CI never
-      # evaluated them — the gate failed open by omission. Run the same suite
-      # under --coverage AFTER the reporting pass so the artifact above is
-      # untouched; a floor breach reds the job here.
-      - name: Coverage (floors enforced)
-        run: npx vitest run --no-file-parallelism --coverage
+      # R-F3-M6: ONE suite pass evaluates coverage floors AND writes the JSON
+      # reporter artifact. Before this, the suite ran TWICE back-to-back
+      # (test:json, then a second --coverage run): at the measured ~6 min per
+      # pass, two passes plus npm ci + typecheck + build plausibly approached
+      # the 15-min job timeout on a cold runner. The merged invocation keeps
+      # both guarantees in a single run — vitest evaluates the floors in
+      # vitest.config.ts as part of the run (a breach exits non-zero) and
+      # emits the default reporter output plus the JSON artifact the
+      # health-report job consumes (§6 step 1 of the docs accuracy register).
+      # Verified locally 2026-12-02: 928 tests passed (1 skip), exit 0,
+      # artifact written to outputs/health/server-vitest.json, coverage
+      # summary printed, suite pass in ~96 s.
+      - name: Unit tests + coverage (single pass, floors enforced, + JSON reporter)
+        run: |
+          node ../../tools/ensure_health_dir.cjs
+          npx vitest run --no-file-parallelism --coverage --reporter=default --reporter=json --outputFile.json=../../outputs/health/server-vitest.json
 
       - uses: actions/upload-artifact@v4
         if: always()
