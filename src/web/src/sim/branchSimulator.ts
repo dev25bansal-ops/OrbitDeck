@@ -142,11 +142,18 @@ const PROPULSION_RAMP_BAR_PER_S = 0.12;
  * events (see module doc). Faults injected before the frame and not cleared
  * by it stay active with their ORIGINAL mission-time anchor, so ramps continue
  * from their real phase instead of restarting.
+ *
+ * `missionStartMs` is the recorded run's epoch (the caller derives it from the
+ * frame: `frameState.timestamp - missionTimeSeconds*1000`, or carries it from
+ * the worker request). It is stamped into the checkpoint (3D-I4) so a restored
+ * fork continues on the recording's clock; omitted -> the checkpoint carries
+ * no epoch and restoreCheckpoint keeps the branch twin's own.
  */
 export function reconstructCheckpoint(
   frameState: SatelliteState,
   events: BranchEvent[],
-  atMissionTimeSeconds: number
+  atMissionTimeSeconds: number,
+  missionStartMs?: number,
 ): TwinCheckpoint {
   const active: TwinCheckpoint['activeFaults'] = [];
   let loadSheddingActive = false;
@@ -228,6 +235,14 @@ export function reconstructCheckpoint(
     loadSheddingActive,
     propulsionPurgeReliefBar: purgeRelief,
     rw2CurrentWarningFrames: 0,
+    // 3D-I4 (epoch): the recording's epoch travels with the reconstructed
+    // checkpoint, so a fork continues on the same clock its frame was flown
+    // under — same rule as the engine's own export (physicsEngine
+    // exportCheckpointShell). Optional: absent means "keep the branch twin's".
+    missionStartMs:
+      typeof missionStartMs === 'number' && Number.isFinite(missionStartMs)
+        ? missionStartMs
+        : undefined,
     // Determinism contract: there is no engine-private noise cursor to carry.
     // Every seeded draw goes through `seededRandom`, always seeded with
     // `Math.round(missionTimeSeconds * 1000)` plus a fixed per-subsystem offset
@@ -329,8 +344,8 @@ export interface CounterfactualRequest {
 
 export function runCounterfactual(req: CounterfactualRequest): BranchResult {
   const forkT = req.frameState.missionTimeSeconds;
-  const baselineCp = reconstructCheckpoint(req.frameState, req.baselineEvents, forkT);
-  const branchCp = reconstructCheckpoint(req.frameState, req.branchEvents, forkT);
+  const baselineCp = reconstructCheckpoint(req.frameState, req.baselineEvents, forkT, req.missionStartMs);
+  const branchCp = reconstructCheckpoint(req.frameState, req.branchEvents, forkT, req.missionStartMs);
 
   // Event partition (complete + disjoint with the checkpoint reconstruction):
   //   atMissionTimeSeconds <  forkT → folded into the fork checkpoint

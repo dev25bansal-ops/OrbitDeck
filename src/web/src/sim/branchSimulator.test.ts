@@ -248,3 +248,39 @@ describe('R-TR-3: reconstructCheckpoint stamps the checkpoint schema version', (
     }
   });
 });
+
+// ── 3D-I4 (epoch): the reconstruction carries the recording's clock ─────────
+//
+// The fork frame was flown under the RECORDING's epoch, and the branch twin
+// used to be constructed with that same epoch, which masked the gap. Once the
+// checkpoint carries the epoch (and restoreCheckpoint adopts it), the
+// reconstruction must supply it — otherwise a fork restored into a twin with
+// any other clock re-derives its SGP4 track from the wrong instant. The
+// request already carries it (`missionStartMs`), so the producer stamps it.
+describe('3D-I4: reconstructCheckpoint carries the mission epoch', () => {
+  it('stamps the supplied epoch into the checkpoint', () => {
+    const cp = reconstructCheckpoint(frameAt(10), [], 10, MISSION_START_MS);
+    expect(cp.missionStartMs).toBe(MISSION_START_MS);
+  });
+
+  it('an omitted epoch leaves the field absent (restore keeps the twin clock)', () => {
+    expect(reconstructCheckpoint(frameAt(10), [], 10).missionStartMs).toBeUndefined();
+  });
+
+  it('a fork restored into a drifted twin adopts the recording epoch', () => {
+    // Same consume path runCounterfactual uses (simulateTimeline): construct
+    // with any clock, restore the reconstruction, end on the recording's.
+    const frameState = frameAt(10);
+    const cp = reconstructCheckpoint(frameState, [], 10, MISSION_START_MS);
+    const twin = new SatelliteDigitalTwin(undefined, {
+      missionStartMs: MISSION_START_MS + 20 * 60_000, // drifted construction clock
+      enableLiveFeeds: false,
+    });
+    try {
+      twin.restoreCheckpoint(cp);
+      expect(twin.getMissionStartMs()).toBe(MISSION_START_MS);
+    } finally {
+      twin.destroy();
+    }
+  });
+});

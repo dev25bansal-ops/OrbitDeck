@@ -1829,6 +1829,10 @@ export class SatelliteDigitalTwin {
       propulsionPurgeReliefBar: this.propulsionPurgeReliefBar,
       rw2CurrentWarningFrames: this.rw2CurrentWarningFrames,
       tickIndex: this.tickIndex,
+      // 3D-I4: the epoch this state was produced under. Stamped HERE — the one
+      // shell both export variants share — so exportCheckpoint and
+      // exportCheckpointForPostMessage can never disagree about it.
+      missionStartMs: this.missionStartTime,
     };
   }
 
@@ -1864,6 +1868,18 @@ export class SatelliteDigitalTwin {
     this.propulsionPurgeReliefBar = cp.propulsionPurgeReliefBar;
     this.rw2CurrentWarningFrames = cp.rw2CurrentWarningFrames ?? 0;
     this.tickIndex = cp.tickIndex ?? 0;
+    // 3D-I4 (remainder): restore the mission epoch the checkpointed state was
+    // produced under. SGP4 and the eclipse geometry derive from
+    // `missionStartTime + missionTimeSeconds*1000` (update()), so a twin that
+    // restores state but keeps its OWN construction clock re-derives the
+    // ground track from the wrong instant — the failover teleport (measured:
+    // ~75 deg along-track on the first tick, eclipse phase off by ~21% of an
+    // orbit). Absent field -> keep current: payloads written before the field
+    // existed cannot name their epoch (v1 compat; CHECKPOINT_VERSION stays 2
+    // because the field is additive — see its doc).
+    if (typeof cp.missionStartMs === 'number' && Number.isFinite(cp.missionStartMs)) {
+      this.missionStartTime = cp.missionStartMs;
+    }
     this.recoveryTails.clear();
     this.initPropagatorForModel(this.state.spacecraftModel);
     // Synthesize one-shot recovery tails when the checkpointed telemetry is
@@ -1987,6 +2003,17 @@ export class SatelliteDigitalTwin {
  * removed, or changes meaning. restoreCheckpoint refuses a checkpoint whose
  * version it does not understand — silently defaulting fields across a schema
  * change yields a wrong-but-plausible twin, which is worse than a refusal.
+ *
+ * 3D-I4 (epoch): `missionStartMs` was added WITHOUT bumping this constant.
+ * The field is purely additive and absent-tolerant (restoreCheckpoint keeps
+ * the current epoch when it is missing), so a v2 consumer mis-reads nothing:
+ * pre-field payloads restore exactly as they always did, and a new payload's
+ * extra field is ignored by the version gate, not defaulted into a different
+ * meaning. A bump would instead REFUSE every checkpoint and failover seed
+ * written by any v2 build still in the field (e.g. a persisted room
+ * checkpoint), converting a silent-continuity fix into a loud outage for
+ * payloads the restore path handles correctly. The engine's own reads of the
+ * field are type-guarded, so the bump buys no safety here.
  */
 export const CHECKPOINT_VERSION = 2;
 
@@ -2011,4 +2038,10 @@ export interface TwinCheckpoint {
   /** DETERMINISM-1: the replay/noise cursor. Carried so a failover twin resumes the
    *  stream at the captured position instead of restarting it at tick 0. */
   tickIndex?: number;
+  /** 3D-I4 (epoch): the mission epoch (ms) the state was produced under —
+   *  `missionStartTime` at export. restoreCheckpoint adopts it so SGP4 and the
+   *  eclipse geometry continue from the same instant rather than the
+   *  restoring twin's construction clock. Optional for v1/v2-prior payloads;
+   *  absent means "no opinion — keep the restoring twin's epoch". */
+  missionStartMs?: number;
 }

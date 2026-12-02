@@ -121,6 +121,12 @@ export function TwinCheckpointSeed(
       // or a failover twin resumes the random stream at tick 0 and diverges
       // from the recording it was seeded from.
       tickIndex: sourceCheckpoint?.tickIndex ?? 0,
+      // 3D-I4 (epoch): the epoch the state was produced under belongs to the
+      // checkpoint for the same reason the cursor does. The snapshot's
+      // missionStartMs is the producer's authoritative clock; an engine
+      // checkpoint from an older build may lack the field, so prefer the
+      // checkpoint's own stamp and fall back to the snapshot.
+      missionStartMs: sourceCheckpoint?.missionStartMs ?? snapshot.missionStartMs,
     },
     missionStartMs: snapshot.missionStartMs,
     alarms: structuredClone(snapshot.alarms),
@@ -598,7 +604,6 @@ export class MainThreadTwinTransport implements TwinTransport {
   protected twin: SatelliteDigitalTwin;
   private ticker: ReturnType<typeof setInterval> | null = null;
   private lastTickWallMs = 0;
-  private missionStartMsOverride: number | null = null;
   private listeners = new Set<SnapshotListener>();
 
   constructor(twin?: SatelliteDigitalTwin) {
@@ -682,13 +687,20 @@ export class MainThreadTwinTransport implements TwinTransport {
 
   /** Apply a pure checkpoint seed to this transport's twin. */
   applyCheckpointSeed(seed: TwinCheckpointSeedPayload): void {
+    // 3D-I4 (epoch): a seed persisted before the checkpoint carried an epoch
+    // (e.g. a legacy room checkpoint) still carries it at SEED level. Bridge
+    // it into the checkpoint so the ENGINE restores it — the display-only
+    // override this transport used to keep could not, and the next tick
+    // re-derived the ground track from this twin's construction clock.
+    if (seed.checkpoint.missionStartMs === undefined && typeof seed.missionStartMs === 'number') {
+      seed.checkpoint.missionStartMs = seed.missionStartMs;
+    }
     this.twin.restoreCheckpoint(seed.checkpoint);
     // M2 (failover parity): restoreCheckpoint clears the alarm list, and the
     // old code never fed it back, so a failover twin had NO alarms and every
     // `acknowledgeAlarm` afterward was a silent no-op — the panel could not be
     // cleared for the session. The seed already carries the deep-cloned list.
     this.twin.setAlarms(seed.alarms);
-    this.missionStartMsOverride = seed.missionStartMs;
   }
 
   /** Apply a recorded mutation (failover replay). */
@@ -735,7 +747,15 @@ export class MainThreadTwinTransport implements TwinTransport {
     const msg = {
       state,
       alarms: this.twin.getAlarms(),
-      missionStartMs: this.missionStartMsOverride ?? this.twin.getMissionStartMs(),
+      // 3D-I4 (epoch): the engine's OWN epoch, which restoreCheckpoint now
+      // restores from the checkpoint. The old `missionStartMsOverride` here
+      // was display-only — it made the snapshot agree with the worker while
+      // the physics kept deriving its ground track from this twin's
+      // construction clock, i.e. it HID the failover epoch teleport instead
+      // of preventing it. Every failover seed carries the epoch inside the
+      // checkpoint (TwinCheckpointSeed), and legacy seed-level epochs are
+      // bridged in applyCheckpointSeed, so there is nothing left to override.
+      missionStartMs: this.twin.getMissionStartMs(),
       wallMs,
     };
     notifySnapshotListeners(this.listeners, msg);
