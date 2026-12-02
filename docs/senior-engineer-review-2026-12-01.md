@@ -248,10 +248,10 @@ compose redis profile has no requirepass (demo-acceptable).
 
 | ID | file:line | Sev | Pri | Status |
 |---|---|---|---|---|
-| N1 FMECA door opens the STUCK section (initialSlug reads ?section= on mount; adoption URL-sync never clears it) — landed via I4 but content behind it non-deterministic | `AdoptionWorkspace.tsx:54-67,76-100,110`; `modalRegistry.tsx:212-221` | **H** | P1 | IN FLIGHT `w-fe-n1n2` (note: the sweep's "delivers landing" line is WRONG — onNavigateView's union includes 'adopt' correctly; the real mechanism is the sticky ?section=) |
-| N2 adoption cross-section links render as PLAIN TEXT (SAFE_HREF allows only http(s)/#//-absolute; 48 bare-slug + 10 .md targets); the test pins resolution, never that an <a> renders | `markdown.tsx:17,57-71`; `adoptionProgramme.test.tsx:51-67` | **H** | P2 | IN FLIGHT `w-fe-n1n2` |
-| N3 banner hardcodes "seven fault models, ten scenarios" while LandingView computes from imports | `ColdEntryBanner.tsx:167-170` | M | P2 | IN FLIGHT `w-fe-n1n2` |
-| N4 ?section= never cleared by App URL-sync — limits register sticks across navigation (mechanism behind N1) | `App.tsx:319-333`; `AdoptionWorkspace.tsx:76-110` | M | P2 | IN FLIGHT `w-fe-n1n2` |
+| N1 FMECA door opens the STUCK section (initialSlug reads ?section= on mount; adoption URL-sync never clears it) — landed via I4 but content behind it non-deterministic | `AdoptionWorkspace.tsx:54-67,76-100,110`; `modalRegistry.tsx:212-221` | **H** | P1 | **FIXED** `f823a827` |
+| N2 adoption cross-section links render as PLAIN TEXT (SAFE_HREF allows only http(s)/#//-absolute; 48 bare-slug + 10 .md targets); the test pins resolution, never that an <a> renders | `markdown.tsx:17,57-71`; `adoptionProgramme.test.tsx:51-67` | **H** | P2 | **FIXED** `f823a827` |
+| N3 banner hardcodes "seven fault models, ten scenarios" while LandingView computes from imports | `ColdEntryBanner.tsx:167-170` | M | P2 | **FIXED** `f823a827` |
+| N4 ?section= never cleared by App URL-sync — limits register sticks across navigation (mechanism behind N1) | `App.tsx:319-333`; `AdoptionWorkspace.tsx:76-110` | M | P2 | **FIXED** `f823a827` |
 | N5 preview shows fixed "Sample AAR score: 94/100 in 44 s" cast as sample-AAR output; real sampleAarRecord differs and carries baseline/step fields the preview omits | `FaultRehearsalPreview.tsx:64,85,106,379` | M | P2 | OPEN |
 | N6 landing board states "RS256 verifiable" unconditionally; default deployment has no RSA pair (export answers 501) | `LandingView.tsx:345`; `auth.ts:137`; `server.ts:2933-2946` | M | P3 | OPEN |
 | N7 "Purchase: Self-serve" but no checkout UI/endpoint exists; licensing-costs.md itself says no self-service upgrade | `PricingModal.tsx:280`; `commercial.ts:483` vs `:325-329` | M | P2 | OPEN |
