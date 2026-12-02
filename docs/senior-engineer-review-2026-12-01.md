@@ -274,6 +274,14 @@ decision. They stay OPEN by design with their options spelled out:
 | F7 | JWT revocation is in-memory; a revoked jti is valid again after any restart for the rest of its 90-minute life (auth.ts:263-285)) | (a) shared store (Redis profile already in compose, or Postgres) for the revocation registry; (b) persist revocations to the data volume alongside the AAR store; (c) restrict revocation to the signed-export path and document the restart window | needs the deployment choice |
 | Worker boot | 8000 ms silent grace before main-thread failover () is deliberate; the observed live flake is this machine's known 3 MB-free RAM constraint (twinTransport.ts:55) | (a) keep as is (documented); (b) tighten the grace with a boot-progress ping from the worker so a hung-but-alive worker fails over sooner | needs a decision on the failure budget |
 
+## 10. Second-tier backlog discovered after section 9
+
+| ID | source | finding | Sev | Status |
+|---|---|---|---|---|
+| T2-B1 | twin sweep beyond-the-brief (VERIFIED at 3ca3b9cc) | SET_ATTITUDE_MODE ACKs SunPointing/TargetTracking while the control loop maps every unmodeled mode to the nadir-hold default — the mode string has no modeled effect | M | IN FLIGHT (attitude fixer) |
+| T2-B2 | twin sweep beyond-the-brief | socketService.restoreCheckpoint (room-seed restore, socketService.ts:872) has zero production consumers — the reconnect-replay path is dormant and untested end-to-end | L | OPEN (needs a product decision: wire or delete) |
+| T2-B3 | twin sweep beyond-the-brief | no reaction-wheel saturation model exists by construction (wheel speed only driven by tails; attitude decoupled) — absence, not wrong | L | OPEN (design gap, document in README limits if kept) |
+
 ## 6. Beyond the brief
 
 - **Two competing onboarding surfaces**: ColdEntryBanner and LandingView
