@@ -85,6 +85,21 @@ export function resetCommercialAuthRateLimitForTest(): void {
 // L-4 fix: bounded cleanup — attacker rotating socketIds (rapid connect without disconnect) could grow map unbounded.
 // maxKeys=5000 acts as a soft cap on insertion-order LRU eviction.
 export const joinRateLimiter = new RateLimiter({ cap: 10, windowMs: 60_000, maxKeys: 5000 });
+/**
+ * S1-2(b): per-OPERATOR join budget that survives reconnects.
+ *
+ * The per-socket joinRateLimiter above is reset on disconnect (SEC-08 contract),
+ * and POST /api/auth/token mints unlimited anonymous identities, so a scripted
+ * reconnect loop could join/disconnect forever — each socket got a fresh
+ * 10-join budget — and spend the room's evidence journal on membership churn.
+ * This second bucket is keyed by the VERIFIED operatorId from the handshake and
+ * is deliberately NOT reset on disconnect: it is per-operator, like
+ * tokenMintRateLimiter, so the sweep (PRUNED_RATE_LIMITERS) ages it out, and
+ * a reconnect cannot refill it. Same cap/window as the per-socket bucket —
+ * a benign operator was already bounded at 10 joins/60 s, so this adds no new
+ * denial to honest traffic; it only removes the disconnect-refund.
+ */
+export const operatorJoinRateLimiter = new RateLimiter({ cap: 10, windowMs: 60_000, maxKeys: 5000 });
 export const injectRateLimiter = new RateLimiter({ cap: 5, windowMs: 10_000, maxKeys: 5000 });
 export const clearRateLimiter = new RateLimiter({ cap: 5, windowMs: 10_000, maxKeys: 5000 });
 export const telecommandRateLimiter = new RateLimiter({ cap: 5, windowMs: 10_000, maxKeys: 5000 });
@@ -172,6 +187,7 @@ export const aarReadRateLimiter = new RateLimiter({ cap: 120, windowMs: 60_000, 
 // to prune it is now impossible (the old hand-written sweep covered 6 of 9).
 export const PRUNED_RATE_LIMITERS = [
   joinRateLimiter,
+  operatorJoinRateLimiter,
   injectRateLimiter,
   clearRateLimiter,
   telecommandRateLimiter,
@@ -196,6 +212,12 @@ export const PRUNED_RATE_LIMITERS = [
  */
 export function isJoinRateLimited(socketId: string): boolean {
   return !joinRateLimiter.hit(socketId);
+}
+
+/** S1-2(b): per-operator join gate (survives reconnects — no disconnect reset,
+ *  pruned by the 60s sweep). Call with the VERIFIED operatorId only. */
+export function isOperatorJoinRateLimited(operatorId: string): boolean {
+  return !operatorJoinRateLimiter.hit(operatorId);
 }
 
 export function pruneRateLimiters(now: number = Date.now()): void {

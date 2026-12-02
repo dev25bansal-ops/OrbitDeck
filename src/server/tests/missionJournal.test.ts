@@ -323,7 +323,14 @@ describe('ADV-02 room session journal', () => {
     expect(verdict.ok).toBe(true);
   });
 
-  it('REGRESSION: oversized parameter blobs are not stored verbatim in the journal', async () => {
+  it('REGRESSION: oversized parameter blobs never reach the journal (rejected at the wire since S1-4)', async () => {
+    // S1-4: this case USED to prove the shrinker by uplinking a 5000-char
+    // value and asserting the journaled copy dropped it. The relay now
+    // rejects that payload up front (TelecommandSchema caps values at 256
+    // chars / 16 KiB whole, telecommandParamCaps.test.ts), so the same
+    // intent — an oversized blob is never stored verbatim — is proven one
+    // layer EARLIER and more strictly: VALIDATION_ERROR, no command event,
+    // no journal append. The shrinker remains covered by journalParamCaps.
     const instructorToken = mintToken({ operatorId: 'JT-INSTR8', role: 'instructor', callsign: 'instr' });
     await createRoom('journal-room-8', instructorToken);
     const sock = await connect(instructorToken);
@@ -331,19 +338,30 @@ describe('ADV-02 room session journal', () => {
       const joined = nextEvent(sock, 'session_state_update', 3000);
       sock.emit('join_room', { roomId: 'journal-room-8' });
       await joined;
-      // S1 M-6: telecommand_executed is gated on a LIVE host seat — the
-      // journal test must host before uplinking (mirrors the real console).
+      // S1 M-6: telecommand_executed is gated on a LIVE host seat — host
+      // first, exactly like the shipped console flow, so the rejection below
+      // can only come from the schema.
       sock.emit('host_state', { state: {}, alarms: [], missionTimeSeconds: 0 });
       await new Promise((r) => setTimeout(r, 100));
-      const broadcast = nextEvent(sock, 'telecommand_executed', 2500);
+      const errP = nextEvent<{ code: string }>(sock, 'error', 2500);
       sock.emit('telecommand_uplink', {
         roomId: 'journal-room-8',
         commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM',
         parameters: {
           ok: 'small scalar kept',
-          blob: 'x'.repeat(5000), // oversized → dropped from the evidence record
-          nested: { deep: true },
+          blob: 'x'.repeat(5000), // oversized value → rejected before relay
+          nested: { deep: true }, // non-scalar → rejected before relay
         },
+      });
+      const err = await errP;
+      expect(err.code).toBe('VALIDATION_ERROR');
+      // A VALID uplink after the rejection still lands, so the socket is not
+      // poisoned and the journal keeps working.
+      const broadcast = nextEvent(sock, 'telecommand_executed', 2500);
+      sock.emit('telecommand_uplink', {
+        roomId: 'journal-room-8',
+        commandName: 'TELEMETRY_QUERY_ADCS_SUBSYSTEM',
+        parameters: { ok: 'small scalar kept' },
       });
       await broadcast;
     } finally {
@@ -352,11 +370,11 @@ describe('ADV-02 room session journal', () => {
 
     const { body } = await getJournal('journal-room-8', instructorToken);
     const j = body as RoomJournal;
-    const cmd = j.events.find((e) => e.kind === 'command');
-    expect(cmd).toBeDefined();
-    expect(cmd!.parameters?.ok).toBe('small scalar kept');
-    expect(cmd!.parameters?.blob).toBeUndefined();
-    expect(cmd!.parameters?.nested).toBeUndefined();
+    const cmds = j.events.filter((e) => e.kind === 'command');
+    expect(cmds).toHaveLength(1);
+    expect(cmds[0].parameters?.ok).toBe('small scalar kept');
+    expect(cmds[0].parameters?.blob).toBeUndefined();
+    expect(cmds[0].parameters?.nested).toBeUndefined();
     const verdict = await verifyJournalChain(j, GATEWAY_PUBLIC_KEY);
     expect(verdict.ok).toBe(true);
   });

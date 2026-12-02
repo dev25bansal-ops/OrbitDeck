@@ -80,6 +80,15 @@ services:
       # Empty -> in-memory sessions. With --profile full set e.g.
       # REDIS_URL=redis://redis:6379 so sessions survive server restarts.
       REDIS_URL: ${REDIS_URL:-}
+      # S1-1: persistence MUST target the mounted volume. In the image
+      # __dirname is /app/dist/server/src, so getDataDir()'s repo-root walk
+      # finds no anchor and its legacy fallback lands on "/" — '/data', which
+      # the unprivileged `node` user cannot create (EACCES), NOT the
+      # /repo/data volume below. Without this line every AAR / scenario pack /
+      # credential / checkpoint write failed inside the shipped container.
+      # Keep this value IDENTICAL to the volume mount path or records vanish
+      # on the next container recreate.
+      ORBITDECK_DATA_DIR: /repo/data
     # Persistence: the server writes AARs, scenario packs and account data to
     # <repo-root>/data inside the image (/repo/data; getDataDir() falls back to
     # resolveRepoRoot()/data when ORBITDECK_DATA_DIR is unset). Mounting a named

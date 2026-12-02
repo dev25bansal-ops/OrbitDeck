@@ -151,12 +151,18 @@ describe('SEC-08 limiter prune coverage', () => {
     // the anonymous dataset routes. F3 bumped 13 → 14 when
     // `aarReadRateLimiter` was added for GET /api/aar (per-operator read
     // budget; the sweep and declaration list agreed at lines 117-119 and this
-    // pin is the human acknowledgment). Keep in step with
-    // `declaredRateLimiters()` above.
-    expect(declared).toHaveLength(14);
+    // pin is the human acknowledgment). S1-2 bumped 14 → 15 when
+    // `operatorJoinRateLimiter` was added — the per-OPERATOR join budget that
+    // survives reconnects (the per-socket joinRateLimiter is reset on
+    // disconnect, which let a reconnect loop refill the join budget). It is
+    // registered in the sweep (aged out by prune, never reset on disconnect)
+    // and is NOT in the socket-keyed set below, exactly like the other
+    // identity-keyed limiters. Keep in step with `declaredRateLimiters()`.
+    expect(declared).toHaveLength(15);
     expect(swept).toContain('telemetryRateLimiter');
     expect(swept).toContain('aarReadRateLimiter');
     expect(swept).toContain('hostReleaseRateLimiter');
+    expect(swept).toContain('operatorJoinRateLimiter');
 
     // And the exported runtime array matches the source list.
     expect(srvMod.__test__.rateLimiters).toHaveLength(declared.length);

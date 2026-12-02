@@ -63,10 +63,14 @@ export interface AarPage {
 // Repo-root resolution mirrors telemetry.ts resolveRepoRoot(): walk up from
 // __dirname looking for the datasets/ anchor (dev machines), then for src/
 // (committed, present on CI), else the corrected relative calculation.
-function resolveRepoRoot(): string {
-  const envRoot = process.env.ORBITDECK_REPO_ROOT;
-  if (envRoot) return path.resolve(envRoot);
-  let dir = __dirname;
+//
+// S1-1: the walk itself is the pure, testable `resolveRepoRootFrom(startDir)`.
+// `__dirname` cannot be faked at runtime (and the shipped image's value —
+// /app/dist/server/src — cannot be reproduced on a Windows dev box), so the
+// image-layout arithmetic is pinned by calling the helper with a SYNTHETIC
+// start directory. resolveRepoRoot() is now only the env check + delegation.
+export function resolveRepoRootFrom(startDir: string): string {
+  let dir = startDir;
   for (let i = 0; i < 6; i++) {
     if (fs.existsSync(path.join(dir, 'datasets'))) return dir;
     const parent = path.dirname(dir);
@@ -74,14 +78,37 @@ function resolveRepoRoot(): string {
     dir = parent;
   }
   // datasets/ is gitignored — absent on CI. Walk for src/ (committed) instead.
-  dir = __dirname;
+  dir = startDir;
   for (let i = 0; i < 6; i++) {
     if (fs.existsSync(path.join(dir, 'src', 'server', 'src', 'server.ts'))) return dir;
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
-  return path.resolve(__dirname, '../../../..');
+  // S1-1: the legacy dist-relative fallback is only meaningful when it lands
+  // ON a directory that can plausibly be a repo root. In the shipped image
+  // __dirname is /app/dist/server/src, so four parents up is the filesystem
+  // root — and '<root>/data' is neither the mounted /repo/data volume nor
+  // writable by the unprivileged `node` user (mkdir EACCES). Returning the
+  // root silently turned that into a data-loss bug; fail loudly instead and
+  // name the two documented knobs that fix it. Dev trees never reach this
+  // branch: they carry datasets/ or the committed src/server/src/server.ts
+  // anchor above __dirname and returned from a walk above.
+  const legacyRoot = path.resolve(startDir, '../../../..');
+  if (path.dirname(legacyRoot) === legacyRoot) {
+    throw new Error(
+      `Could not locate the repository root from ${startDir}: the dist-relative fallback `
+      + `resolved to the filesystem root (${legacyRoot}), which cannot hold the data directory. `
+      + 'Set ORBITDECK_DATA_DIR (compose does: /repo/data) or ORBITDECK_REPO_ROOT explicitly.',
+    );
+  }
+  return legacyRoot;
+}
+
+function resolveRepoRoot(): string {
+  const envRoot = process.env.ORBITDECK_REPO_ROOT;
+  if (envRoot) return path.resolve(envRoot);
+  return resolveRepoRootFrom(__dirname);
 }
 
 // Read at CALL time (not module load) so tests can redirect the store per
@@ -653,7 +680,19 @@ async function readAllScenarioPacks(): Promise<ScenarioPackFile[]> {
       } catch { /* no sidecar — unowned */ }
       packs.push({ id, yaml, errors: [], storedAt: stat.mtime.toISOString(), createdBy });
     } catch (err) {
-      packs.push({ id, yaml: '', errors: [`unreadable: ${err instanceof Error ? err.message : String(err)}`], storedAt: '' });
+      // S1-7: this listing is served by GET /api/scenarios/packs, which is
+      // deliberately PUBLIC (the logged-out client fetches it at app start).
+      // The raw fs message embeds the ABSOLUTE PATH of the pack, so an
+      // anonymous caller could harvest the data-directory layout from one
+      // unreadable file. Report the error CODE only (ENOENT/EACCES/EISDIR…)
+      // — the honest, path-free signal — and log the full detail server-side
+      // where an operator can see it. No code on the error (or a non-Error
+      // throw) degrades to a fixed marker, never the message.
+      const code = err instanceof Error && typeof (err as NodeJS.ErrnoException).code === 'string'
+        ? (err as NodeJS.ErrnoException).code
+        : undefined;
+      log.warn({ err, id }, '[ScenarioPack] pack file is unreadable');
+      packs.push({ id, yaml: '', errors: [code ? `unreadable: ${code}` : 'unreadable (no error code)'], storedAt: '' });
     }
   }
   return packs;

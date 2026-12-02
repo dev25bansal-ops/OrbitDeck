@@ -96,6 +96,7 @@ import { RateLimiter } from './rateLimiter.js';
 import {
   installGlobalRateLimit, authRateLimit, resetGlobalRateLimitForTest,
   resetAuthRateLimitForTest, resetCommercialAuthRateLimitForTest, pruneRateLimiters, isJoinRateLimited,
+  isOperatorJoinRateLimited, operatorJoinRateLimiter,
   PRUNED_RATE_LIMITERS,
   joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter,
   hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter,
@@ -404,12 +405,49 @@ export interface SocketAuth {
  *  parameter blobs (the gateway relays up to ~1 MB socket frames; a hostile
  *  member must not be able to OOM the room's evidence record). */
 const MAX_JOURNAL_EVENTS = 10_000;
+// S1-2 (server sweep, High): membership churn must not consume the evidence
+// budget. Any free trainee token could previously freeze a room's journal:
+// join_room journals a seat event and disconnect journals the departure, the
+// append is silently DROPPED at MAX_JOURNAL_EVENTS with the hash chain left
+// nowhere to advance, and the join limiter was per-socket + reset on
+// disconnect while POST /api/auth/token mints unlimited anonymous identities.
+// Scripted join/disconnect churn therefore truncated every later piece of
+// debrief evidence (injects, uplinks, clears).
+//
+// The fix journals the first JOIN_CHURN_JOURNAL_BUDGET *membership* events
+// per room individually (joins AND leaves — a leave is evidence of who was
+// still seated when), then rolls ALL further membership churn into ONE
+// counter event that says how many changes it stands for, then stays quiet:
+//   • a rolled-up count is honest (the journal states exactly what it did not
+//     record individually); a silent drop past 10 000 is what this fixes;
+//   • the constant bounds the ROOM's evidence record, not any operator's
+//     first arrival — a genuine second participant is never starved by an
+//     earlier participant's churn (pinned by journalChurnBudget.test.ts);
+//   • journalReaders entries are AGED OUT (pruneJournalReaders) once their
+//     operator's last journal appearance predates the retention window — the
+//     secondary finding (one reader entry per join, never pruned).
+// Privileged mutations (inject/clear/command/round/session-start) never touch
+// this budget.
+const JOIN_CHURN_JOURNAL_BUDGET = 16;
 const MAX_JOURNAL_PARAM_BYTES = 2048;
 // D-20: per-EVENT key-count and total-payload budgets. The gateway relays up
 // to ~1 MB socket frames, and a hostile member could otherwise grow one
 // journal entry to ~GB of key names across the 10,000-event journal.
 const MAX_JOURNAL_PARAM_KEYS = 64;
 const MAX_JOURNAL_PARAM_TOTAL_BYTES = 16 * 1024;
+// S1 wave (A10 m-7): per-VALUE cap for relayed parameter objects, shared by
+// HostCommandSchema and (S1-4) TelecommandSchema so the two wire caps cannot
+// drift apart.
+const HOST_PARAM_VALUE_MAX_CHARS = 256;
+
+// ─── S1-2: membership-churn budget state ────────────────────────────────────
+// Retention window for journalReaders aging (S1-2(c)): a reader whose last
+// seat/privileged journal event is older than this is pruned.
+const SESSION_CHURN_ACTIVITY_RETENTION_MS = 30 * 60 * 1000;
+/** S1-2: name of the single per-room roll-up event, so it is greppable. */
+const CHURN_ROLLUP_ACTOR = 'room-churn';
+/** Count of journalReaders entries dropped by pruneJournalReaders. */
+let journalReadersPrunedTotal = 0;
 
 /** Shrink a journaled parameters blob: keep small finite scalars verbatim,
  *  drop oversized values and non-scalars (they cannot be evidence anyway).
@@ -529,29 +567,48 @@ function pendingJournalSealCount(): number {
  *  chain that quietly diverges. */
 function journalRoomEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | 'ts'> & { ts?: number }): void {
   try {
-    // W59/ISS-19 — LIVENESS GATE. `session` is a captured object reference, not a
-    // lookup, and `persistSession` ends in `activeSessions.set(session.roomId,
-    // session)`. So a journal append that arrives AFTER `deleteSession(roomId)`
-    // has already run will happily write the room straight back into the store
-    // — resurrecting it as an empty husk that still carries the pre-GC journal.
-    //
-    // Observed exactly this, as a 4-in-6 flake under parallel load:
-    //   ROOM-M1-A reappeared with trainees: [], instructorSocketId: undefined,
-    //   the ORIGINAL createdAt, and 4 stale journal events — i.e. the GC ran and
-    //   a later append undid it. `tests/socketHandlers.test.ts` asserts the room
-    //   is gone; that assertion is correct, and the server was wrong.
-    //
-    // Why the race exists at all: the journal write is reached from several
-    // async paths (the 1 Hz host-mirror sample at ~line 3845, disconnect
-    // journaling, the join/detach broadcast at ~line 3556). Any of them can be
-    // holding a reference across the GC.
-    //
-    // `activeSessions.get(...) === session` is an identity check, not an
-    // equality one: it rejects both a deleted room AND a room id that was
-    // deleted and re-created by a NEW session object (where appending to the
-    // stale object would fork the journal and corrupt the new room's chain).
+    // W59/ISS-19 — LIVENESS GATE (see writeJournalEvent's body). MUST run
+    // before the churn branch too: a rolled-up write must never resurrect a
+    // deleted room any more than an individual append may.
     if (activeSessions.get(session.roomId) !== session) return;
-    if (session.journal.events.length >= MAX_JOURNAL_EVENTS) return;
+    // S1-2: membership churn goes through the per-room/per-operator budget.
+    // The roll-up write below re-enters this function with the roll-up actor,
+    // which is never subject to the churn gate (checked FIRST so it cannot
+    // recurse). Privileged/one-shot events are not membership churn and take
+    // the plain append path.
+    if (isMembershipChurnEvent(ev) && ev.actor !== CHURN_ROLLUP_ACTOR && shouldRollUpMembership(session, ev.actor)) {
+      recordChurnRollup(session, ev);
+      return;
+    }
+    writeJournalEvent(session, ev);
+  } catch {
+    log.warn({ roomId: session.roomId }, 'journal write failed (chain not advanced)');
+  }
+}
+
+/** The actual append. journalRoomEvent owns the liveness gate and the churn
+ *  budget; this function is the raw, guarded write.
+ *
+ *  W59/ISS-19 — LIVENESS GATE (kept from the pre-S1-2 single function).
+ *  `session` is a captured object reference, not a lookup, and
+ *  `persistSession` ends in `activeSessions.set(session.roomId, session)`. A
+ *  journal append that arrives AFTER `deleteSession(roomId)` will happily
+ *  write the room straight back into the store — resurrecting it as an empty
+ *  husk that still carries the pre-GC journal.
+ *
+ *  Observed exactly this, as a 4-in-6 flake under parallel load:
+ *    ROOM-M1-A reappeared with trainees: [], instructorSocketId: undefined,
+ *    the ORIGINAL createdAt, and 4 stale journal events — i.e. the GC ran and
+ *    a later append undid it. `tests/socketHandlers.test.ts` asserts the room
+ *    is gone; that assertion is correct, and the server was wrong.
+ *
+ *  `activeSessions.get(...) === session` is an identity check, not an
+ *  equality one: it rejects both a deleted room AND a room id that was
+ *  deleted and re-created by a NEW session object (where appending to the
+ *  stale object would fork the journal and corrupt the new room's chain). */
+function writeJournalEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | 'ts'> & { ts?: number }): void {
+  if (activeSessions.get(session.roomId) !== session) return;
+  if (session.journal.events.length >= MAX_JOURNAL_EVENTS) return;
     const entry: JournalEvent = {
       ...ev,
       parameters: journalSafeParameters(ev.parameters),
@@ -572,9 +629,132 @@ function journalRoomEvent(session: RoomSession, ev: Omit<JournalEvent, 'seq' | '
     // mirror path would be async work in a synchronous socket handler and two
     // racing reseals could publish a stale signature.
     persistSession(session); // D-01: re-persist the mutated session
-  } catch {
-    log.warn({ roomId: session.roomId }, 'journal write failed (chain not advanced)');
+}
+
+/** S1-2: is this a MEMBERSHIP churn event — a seat join or leave? Only those
+ *  are subject to the room's churn budget; session-start, host handover/
+ *  release, round and other 'session'-kind events are one-shot/privileged
+ *  evidence and always append individually. */
+function isMembershipChurnEvent(ev: { kind: string; label?: string; actor?: string }): boolean {
+  if (ev.actor === CHURN_ROLLUP_ACTOR) return false;
+  return ev.kind === 'session'
+    && (/\bseat joined\b/.test(ev.label ?? '') || /\bseat left\b/.test(ev.label ?? ''));
+}
+
+/** S1-2: resolved churn budget for this room. `total` caps individually
+ *  journaled membership events per room (a hard bound on how much of the
+ *  MAX_JOURNAL_EVENTS evidence budget membership churn can ever consume);
+ *  `perOperator` caps them per operatorId, so one identity cannot spend the
+ *  room's whole budget in a single connect/disconnect burst and a genuine
+ *  second participant is never starved by the first one's churn (pinned by
+ *  journalChurnBudget.test.ts). */
+function churnAppendBudget(): { total: number; perOperator: number } {
+  return {
+    total: JOIN_CHURN_JOURNAL_BUDGET,
+    perOperator: Math.max(2, Math.floor(JOIN_CHURN_JOURNAL_BUDGET / 2)),
+  };
+}
+
+/** S1-2: should this membership event roll up instead of being appended?
+ *  One O(events) scan of the room journal; membership joins/leaves are the
+ *  only callers (never privileged evidential events). */
+function shouldRollUpMembership(session: RoomSession, actor: string): boolean {
+  const budget = churnAppendBudget();
+  let total = 0;
+  let forActor = 0;
+  for (const e of session.journal.events) {
+    if (!isMembershipChurnEvent(e)) continue;
+    total++;
+    if (e.actor === actor) forActor++;
   }
+  return total >= budget.total || forActor >= budget.perOperator;
+}
+
+/** S1-2(c): prune journalReaders for operators whose last seat/privileged
+ *  journal event is older than the retention window. This is AGING ONLY — it
+ *  never rewrites who was granted access by a journaled seat claim, so the
+ *  debrief-reader contract (any journaled seat reads) is preserved; it bounds
+ *  the set for operators who churned and left long ago. The room creator is
+ *  never pruned (debrief identity); a CURRENT seat holder is never pruned.
+ *  Returns the number of entries removed; `nowMs` injectable for store-level
+ *  tests. */
+function pruneJournalReaders(roomId: string, nowMs: number = Date.now()): number {
+  const session = activeSessions.get(roomId);
+  if (!session) return 0;
+  const lastSeen = new Map<string, number>();
+  for (const ev of session.journal.events) {
+    if (!ev.actor) continue;
+    const prev = lastSeen.get(ev.actor) ?? 0;
+    if (ev.ts > prev) lastSeen.set(ev.actor, ev.ts);
+  }
+  const floor = session.journal.startedAt;
+  let pruned = 0;
+  for (const operatorId of [...session.journalReaders]) {
+    if (operatorId === session.createdBy) continue;
+    if (session.instructorOperatorId === operatorId) continue;
+    const seen = lastSeen.get(operatorId) ?? floor;
+    if (nowMs - seen > SESSION_CHURN_ACTIVITY_RETENTION_MS) {
+      session.journalReaders.delete(operatorId);
+      pruned++;
+    }
+  }
+  if (pruned > 0) {
+    journalReadersPrunedTotal += pruned;
+    persistSession(session);
+  }
+  return pruned;
+}
+
+/** S1-2: the single roll-up event. It states how many membership changes it
+ *  stands for — a rolled-up count is an honest record; silently dropping past
+ *  10 000 is what this fixes. It is UPDATED in place while churn continues
+ *  (ONE journal slot for the room's whole lifetime); its `seq`/`ts` stay
+ *  stable and the chain is re-derived deterministically from the stored
+ *  payloads (rebuildChainHead walks the same merged seq order the verifier
+ *  uses — see shared/missionJournal verifyJournalChain). */
+function recordChurnRollup(session: RoomSession, ev: Omit<JournalEvent, 'seq' | 'ts'> & { ts?: number }): void {
+  const rollUp = session.journal.events.find((e) => e.actor === CHURN_ROLLUP_ACTOR);
+  if (rollUp) {
+    const prior = typeof rollUp.parameters?.rolledUp === 'number' ? rollUp.parameters.rolledUp : 0;
+    rollUp.parameters = { rolledUp: prior + 1 };
+    session.journal.lastActivityAt = Date.now();
+    // The roll-up payload is inside the chain, so changing the count re-derives
+    // every digest from it onward. Pruning keeps events PERMANENTLY bound only
+    // to membership, so after this exists the journal is flattened first —
+    // structured appends keep rolling up without an O(journal)-copy per churn
+    // frame, while privileged events and mirrors after the roll-up append
+    // through the normal chain extension (their prevHead is the roll-up head).
+    rebuildChainHead(session);
+    sealJournalHead(session);
+    persistSession(session);
+    return;
+  }
+  writeJournalEvent(session, {
+    kind: 'session',
+    actor: CHURN_ROLLUP_ACTOR,
+    role: 'system',
+    label: 'Membership churn rolled up: further seat joins/leaves are counted here, not individually journaled',
+    parameters: { rolledUp: 1, budget: JOIN_CHURN_JOURNAL_BUDGET },
+    ts: ev.ts,
+  });
+}
+
+/** Recompute journal.chainHead over events+mirrors merged by seq — the exact
+ *  order verifyJournalChain merges on. Only called when the roll-up payload
+ *  changes (see recordChurnRollup). */
+function rebuildChainHead(session: RoomSession): void {
+  const merged: Array<{ seq: number; kind: 'event' | 'mirror'; payload: JournalEvent | JournalMirrorSample }> = [
+    ...session.journal.events.map((e) => ({ seq: e.seq, kind: 'event' as const, payload: e })),
+    ...session.journal.mirrors.map((m) => ({ seq: m.seq, kind: 'mirror' as const, payload: m })),
+  ];
+  merged.sort((a, b) => a.seq - b.seq);
+  let head = 'GENESIS';
+  for (const item of merged) {
+    head = createHash('sha256')
+      .update(journalEntryCanonical(item.payload, item.kind, head))
+      .digest('hex');
+  }
+  session.journal.chainHead = head;
 }
 
 /** Journal the room's creation (the 'session' event that starts the chain). */
@@ -956,15 +1136,35 @@ const ClearFaultsSchema = z.object({
 const TelecommandSchema = z.object({
   roomId: RoomIdSchema,
   commandName: EnumTokenSchema,
-  // D-20: cap the key count at the wire — journalSafeParameters bounds the
-  // journaled copy, but the relay must reject the pathological payload instead
-  // of silently truncating it post-hoc.
+  // S1-4: byte-bound the relay payload, mirroring HostCommandSchema. D-20
+  // capped the key count and key length but left every VALUE as z.unknown(),
+  // so a ~900 KB string (or an arbitrarily large nested object) passed
+  // safeParse and was relayed to the host and broadcast room-wide before
+  // journalSafeParameters ever ran — and that shrinker only bounds the
+  // journaled COPY, so the D-20 claim "the relay must reject the pathological
+  // payload" was true for key floods only. Values are now scalars only, each
+  // <= HOST_PARAM_VALUE_MAX_CHARS (the SAME constant HostCommandSchema uses),
+  // and the whole object is capped at MAX_JOURNAL_PARAM_TOTAL_BYTES (16 KiB).
   parameters: z
-    .record(z.string().max(128), z.unknown())
+    .record(
+      z.string().max(128),
+      z.union([z.number().finite(), z.string().max(HOST_PARAM_VALUE_MAX_CHARS), z.boolean()]),
+    )
     .optional()
     .default({})
     .refine((p) => Object.keys(p).length <= MAX_JOURNAL_PARAM_KEYS, {
       message: `parameter key count exceeds the ${MAX_JOURNAL_PARAM_KEYS}-key cap`,
+    })
+    .refine((p) => {
+      let bytes: number;
+      try {
+        bytes = Buffer.byteLength(JSON.stringify(p), 'utf8');
+      } catch {
+        return false; // unserializable (cycles cannot occur via JSON wire, defensive)
+      }
+      return bytes <= MAX_JOURNAL_PARAM_TOTAL_BYTES;
+    }, {
+      message: `parameter byte count exceeds the ${MAX_JOURNAL_PARAM_TOTAL_BYTES}-byte cap`,
     }),
 });
 // SRV-L10 fix: the trainee telecommand whitelist was re-allocated as an array
@@ -1049,7 +1249,6 @@ function isSocketSeatedInRoom(socketId: string, roomId: string): boolean {
 // per-kind validation with a bounded parameters object (mirrors
 // journalSafeParameters: scalars only, per-value byte cap) so a hostile
 // member cannot relay a pathological blob to the host seat.
-const HOST_PARAM_VALUE_MAX_CHARS = 256;
 /**
  * K6R-05: budgets for the host_state mirror payload. `host_state` fans out with
  * `socket.to(roomId).emit(...)` — a PER-ROOM broadcast to every seat except the
@@ -3260,7 +3459,16 @@ io.on('connection', (socket) => {
   log.info({ operatorId: user?.operatorId || socket.id, role: user?.role, socketId: socket.id, algo: JWT_ALGO }, `[Socket Connected] Operator: ${user?.operatorId || socket.id} Role: ${user?.role} Algo:${JWT_ALGO}`);
 
   socket.on('join_room', (raw: unknown) => {
-    if (isJoinRateLimited(socket.id)) {
+    // S1-2(b): the join budget must survive reconnects. The per-socket bucket
+    // alone is reset on disconnect (SEC-08 contract), so a reconnect loop got
+    // a fresh 10-join budget on every socket. The verified operatorId from
+    // the handshake now also charges a per-operator bucket that is NOT reset
+    // on disconnect (pruned only by the 60s sweep) — and if a socket somehow
+    // has no identity (the auth middleware rejects those), fall back to the
+    // per-socket bucket alone, preserving the old semantics for that case.
+    const joinLimited = isJoinRateLimited(socket.id)
+      || Boolean(user?.operatorId && isOperatorJoinRateLimited(user.operatorId));
+    if (joinLimited) {
       socket.emit('error', { code: 'RATE_LIMITED', message: 'Room join rate limited: max 10 per 60s' });
       return;
     }
@@ -3349,13 +3557,20 @@ io.on('connection', (socket) => {
     }
     // ADV-02: journal the membership change — the evidence bundle must show
     // who was seated when (the debrief audience reads this from the journal).
-    session.journalReaders.add(user.operatorId);
     journalRoomEvent(session, {
       kind: 'session',
       actor: user.operatorId,
       role: effectiveRole,
       label: `${effectiveRole} seat joined${parsed.data.spacecraftId ? ` (spacecraft ${parsed.data.spacecraftId})` : ''}`,
     });
+    // S1-2(c): a joining operator is a reader; the aged-out churn tail is
+    // pruned on the same pass so readers do not accumulate forever. Bounding
+    // the set by the churn budget itself is deliberately NOT done here: read
+    // access is granted by the journaled seat claim, and a rolled-up join is
+    // the evidence loss this whole fix exists to prevent — not a licence to
+    // revoke an already-recorded reader.
+    session.journalReaders.add(user.operatorId);
+    pruneJournalReaders(roomId);
     io.to(roomId).emit('session_state_update', roomSessionBroadcast(session));
     log.info({ socketId: socket.id, operatorId: user.operatorId, roomId, role: effectiveRole }, `[Room Joined] ${socket.id} (${user.operatorId}) entered ${roomId} as ${effectiveRole}`);
   });
@@ -3806,6 +4021,8 @@ io.on('connection', (socket) => {
                 ? `${user?.role ?? 'trainee'} host seat released (disconnect)${wasInstructor ? ' — instructor seat vacated' : ''}`
                 : `${user?.role ?? 'trainee'} seat left (disconnect)`,
             });
+            // S1-2(c): prune stale readers on the path churn actually drives.
+            if (user?.operatorId) pruneJournalReaders(roomId);
             io.to(roomId).emit('session_state_update', roomSessionBroadcast(session));
           }
         }
@@ -3966,7 +4183,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, operatorJoinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, MAX_JOURNAL_EVENTS, JOIN_CHURN_JOURNAL_BUDGET, journalReadersPrunedTotalForTest: () => journalReadersPrunedTotal, pruneJournalReadersForTest: pruneJournalReaders, shouldRollUpMembershipForTest: shouldRollUpMembership, recordChurnRollupForTest: recordChurnRollup, isMembershipChurnEventForTest: isMembershipChurnEvent, CHURN_ROLLUP_ACTOR_FOR_TEST: CHURN_ROLLUP_ACTOR, TelecommandSchemaForTest: TelecommandSchema, reconnectRoomForTest: (roomId: string) => { const existing = activeSessions.get(roomId); if (existing) activeSessions.set(roomId, existing); }, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 /**
  * W59/ISS-04: restore sessions from the last-good checkpoint at boot.
