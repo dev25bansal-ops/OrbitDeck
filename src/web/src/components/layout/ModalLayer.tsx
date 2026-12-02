@@ -83,7 +83,10 @@ export const ModalLayer: React.FC<{ ctx: ModalCtx }> = ({ ctx }) => {
   }, []);
 
   return (
-    <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 text-white font-mono text-xs">Loading module…</div>}>
+    // N11: the fallback overlay uses the mcc token (bg-mcc-void/80, the same
+    // overlay AlarmHistoryModal ships), not the raw bg-slate-900/30 that
+    // escaped the mcc-only palette scan.
+    <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-mcc-void/80 text-mcc-text font-mono text-xs">Loading module…</div>}>
       {MODAL_DEFS.map((def) =>
         modalDefVisible(def, open, ctx) ? <ModalSlot key={def.id} def={def} ctx={ctx} /> : null,
       )}

@@ -269,15 +269,33 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         <MissionClockChip />
         <span className="text-mcc-dim">/</span>
         <div className="flex items-center space-x-1.5 text-mcc-nominal font-bold">
-          <Radio className="w-3.5 h-3.5 text-mcc-nominal animate-pulse" />
+          {/* N8: the pulse respects prefers-reduced-motion (the F8 scan fences
+              components/mcc only, so this outlier needed its own companion
+              class). The text state below, not this colour/pulse, is what
+              carries the "linked" meaning to a screen reader. */}
+          <Radio
+            data-testid="link-state-icon"
+            className="w-3.5 h-3.5 text-mcc-nominal animate-pulse motion-reduce:animate-none"
+            aria-hidden
+          />
           <span>{satelliteState?.activeGroundStation?.name ?? 'No Ground Station'}</span>
-          {/* H-2: honest pass state — while in a pass show remaining time;
-              otherwise show the AOS countdown. The old hardcoded "-Ns" was
-              negative-meaning ("in Ns") but rendered as "-0s" mid-pass. */}
+          {/* N8: text equivalent for the colour+pulse link state, so colour is
+              not the sole carrier. Visually hidden: the station name and the
+              green dot already say "linked" to sighted operators, but a screen
+              reader heard only a station name. */}
+          <span className="sr-only">
+            {satelliteState?.activeGroundStation ? 'LINK LIVE' : 'NO LINK'}
+          </span>
+          {/* N8 + H-2: passDurationSeconds is DECREMENTED by the producer
+              (physicsEngine.updateGroundStations: `passDurationSeconds -=
+              stepSeconds` until LOS) — it is REMAINING pass time, so the chip
+              says LEFT; the bare "(PASS 192s)" read exactly like a duration.
+              Without a station the AOS countdown is meaningless, so no state
+              suffix renders. */}
           {satelliteState?.activeGroundStation && (
             <span className="text-mcc-dim font-normal">
               {satelliteState.activeGroundStation.isInPass
-                ? `(PASS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.passDurationSeconds ?? 0))}s)`
+                ? `PASS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.passDurationSeconds ?? 0))}s LEFT`
                 : `(AOS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.nextPassInSeconds ?? 0))}s)`}
             </span>
           )}

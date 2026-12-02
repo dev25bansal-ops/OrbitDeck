@@ -227,6 +227,24 @@ describe('PIN 9 · the shipped counts come from the same modules LandingView use
   });
 });
 
+// ─── PIN 10 · the start hint says WHERE the control lives (N10) ──────────────
+describe('PIN 10 · the start hint names the desk the countdown control lives on (N10)', () => {
+  it('the BEGIN COUNTDOWN hint names the FLIGHT desk and its rail', () => {
+    // THE DEFECT THIS PINS. The hint said only "press BEGIN COUNTDOWN in the
+    // launch sequence", but that control exists solely on the FLIGHT desk —
+    // MccWorkspace mounts LaunchSequencer in the "Flight director rail" aside
+    // and nowhere else. A visitor who opens the MCC console on GNC/EPS/TTC/…
+    // (the default desk persists per session) reads a hint pointing at a
+    // control that is not on their screen. Pre-fix this corpus has no "FLIGHT"
+    // mention, so the assertion is RED on the shipped copy.
+    mount();
+    const text = renderedText();
+    // Non-vacuity: the hint itself rendered before its destination is asserted.
+    expect(text).toMatch(/BEGIN COUNTDOWN/i);
+    expect(text).toMatch(/FLIGHT desk/i);
+  });
+});
+
 // ─── PIN 4 · the copy is honest about what the product is and is not ──────────
 describe('PIN 4 · the copy is honest about what the product is and is not', () => {  it('states the product, the negation and the limits — with no price or percentage claim', () => {
     mount();

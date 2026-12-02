@@ -239,6 +239,22 @@ describe('LandingView', () => {
     expect(onOpenFmeca).toHaveBeenCalledTimes(1);
   });
 
+  // ── N6: the signed-export claim is conditional on a configured key pair ──
+  it('claims RS256 only conditionally — the badge names the key-pair requirement (N6)', () => {
+    renderLanding();
+    const text = screen.getByTestId('landing-view').textContent ?? '';
+    // Measured corpus first — the absence below is vacuous on an empty render.
+    expect(text.length).toBeGreaterThan(200);
+
+    // THE DEFECT: the spec-board header read "RS256 verifiable" unconditionally,
+    // but the default deployment has no RSA pair (the signed-export route
+    // answers 501 NO_RS256_KEYS) and under an HS256-only deployment the
+    // signature is not publicly verifiable at all. The claim must name its
+    // requirement, not assert the capability flat.
+    expect(text).not.toContain('RS256 verifiable');
+    expect(text).toMatch(/RS256-signed when a key pair is configured/i);
+  });
+
   // ── DEFECT 1a: act 1 never autoplays; it loads only on an explicit press. ──
   it('act 1 (Apollo 13) ships NO src until the visitor presses play (PERF-01)', () => {
     stubMediaPlayback();

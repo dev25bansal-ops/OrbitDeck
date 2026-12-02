@@ -47,7 +47,10 @@ export interface PilotReportModalProps {
 export const PilotReportModal: React.FC<PilotReportModalProps> = ({ onClose }) => (
   <div
     data-testid="pilot-modal"
-    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+    // N11: the overlay uses the same converted-modal backdrop as
+    // AfterActionReviewModal/PricingModal (bg-black/70 + backdrop-blur-sm),
+    // not the raw bg-slate-900/60 that escaped the mcc-only palette scan.
+    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
   >
     <div
       data-testid="pilot-modal-panel"

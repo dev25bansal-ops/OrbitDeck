@@ -50,6 +50,11 @@ import replaySrc from './replay/TelemetryReplayBar.tsx?raw';
 import dashboardSrc from './console/TelemetryDashboard.tsx?raw';
 import fdirSrc from './fdir/FDIRChecklistPanel.tsx?raw';
 import alarmModalSrc from './mcc/AlarmHistoryModal.tsx?raw';
+// N11 — three palette outliers outside components/mcc that the original
+// mcc-only scan could not see. Same token ladder, widened scope.
+import pilotModalSrc from './pilot/PilotReportModal.tsx?raw';
+import modalLayerSrc from './layout/ModalLayer.tsx?raw';
+import workspaceGridSrc from './layout/WorkspaceGrid.tsx?raw';
 
 /** CRLF-normalise: an anchored scan must behave identically on a Windows checkout. */
 const norm = (s: string): string => s.replace(/\r\n/g, '\n');
@@ -59,10 +64,25 @@ const SCOPE: ReadonlyArray<{ rel: string; src: string }> = [
   { rel: 'console/TelemetryDashboard.tsx', src: norm(dashboardSrc) },
   { rel: 'fdir/FDIRChecklistPanel.tsx', src: norm(fdirSrc) },
   { rel: 'mcc/AlarmHistoryModal.tsx', src: norm(alarmModalSrc) },
+  // N11 widening — the offenders measured pre-fix:
+  //   pilot/PilotReportModal.tsx:50   bg-slate-900/60 overlay
+  //   layout/ModalLayer.tsx:86        bg-slate-900/30 Suspense fallback
+  //   layout/WorkspaceGrid.tsx:225    border-slate-300 + text-sky-400 3D fallback
+  //   layout/WorkspaceGrid.tsx:248    text-cyan-200 telemetry fallback
+  { rel: 'pilot/PilotReportModal.tsx', src: norm(pilotModalSrc) },
+  { rel: 'layout/ModalLayer.tsx', src: norm(modalLayerSrc) },
+  { rel: 'layout/WorkspaceGrid.tsx', src: norm(workspaceGridSrc) },
 ];
 
 const RAW_PALETTE =
   /text-(?:rose|amber|emerald|cyan|slate)-300|text-slate-400|hover:bg-rose-\d+|bg-slate-900\//g;
+
+/** N11 widening: the escaped outliers use the same family at other shades —
+ *  bg-slate-900/60, bg-slate-900/30, border-slate-300, text-sky-400,
+ *  text-cyan-200. Scanned only over the three N11 files so the original four
+ *  files' contract stays byte-identical to F7's pin. */
+const N11_RAW_PALETTE =
+  /\b(?:bg|text|border)-(?:slate|sky|cyan|rose|amber|emerald)-\d{2,3}(?:\/\d+)?/g;
 
 describe('F7 — MCC semantic colour goes through the mcc-* token ladder, never the raw palette', () => {
   it('SCAN SELF-TEST: each scoped file loaded and is non-empty', () => {
@@ -73,7 +93,7 @@ describe('F7 — MCC semantic colour goes through the mcc-* token ladder, never 
 
   it('no raw palette class survives in the four F7 files', () => {
     const offenders: string[] = [];
-    for (const { rel, src } of SCOPE) {
+    for (const { rel, src } of SCOPE.slice(0, 4)) {
       src.split('\n').forEach((text, i) => {
         // Comments may quote the pre-fix classes (that is what makes the fix
         // notes readable six months on); only CODE lines are scanned, same
@@ -91,12 +111,36 @@ describe('F7 — MCC semantic colour goes through the mcc-* token ladder, never 
     ).toEqual([]);
   });
 
+  it('N11: no raw palette class survives in PilotReportModal, ModalLayer or WorkspaceGrid', () => {
+    // Pre-fix offenders (measured on the shipped bytes):
+    //   pilot/PilotReportModal.tsx:50 → bg-slate-900/60
+    //   layout/ModalLayer.tsx:86     → bg-slate-900/30
+    //   layout/WorkspaceGrid.tsx:225 → border-slate-300, text-sky-400
+    //   layout/WorkspaceGrid.tsx:248 → text-cyan-200
+    const offenders: string[] = [];
+    for (const { rel, src } of SCOPE.slice(4)) {
+      src.split('\n').forEach((text, i) => {
+        if (/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(text)) return;
+        const matches = text.match(N11_RAW_PALETTE);
+        if (matches) offenders.push(`${rel}:${i + 1} → ${matches.join(' ')}`);
+      });
+    }
+    expect(
+      offenders,
+      `N11: raw palette classes escaped the mcc-only scan: ${offenders.join('; ')}`,
+    ).toEqual([]);
+  });
+
   it('the token-side replacements are present (the ladder half of the contract)', () => {
     const expectations: Array<[string, string[]]> = [
       ['replay/TelemetryReplayBar.tsx', ['text-mcc-nominal', 'text-mcc-faint', 'text-mcc-crew']],
       ['console/TelemetryDashboard.tsx', ['text-mcc-critical', 'text-mcc-caution']],
       ['fdir/FDIRChecklistPanel.tsx', ['text-mcc-nominal', 'text-mcc-caution', 'text-mcc-critical', 'text-mcc-crew']],
       ['mcc/AlarmHistoryModal.tsx', ['bg-mcc-void/80']],
+      // N11 — the destinations the widened scan demands:
+      ['pilot/PilotReportModal.tsx', ['bg-black/70', 'backdrop-blur-sm']],
+      ['layout/ModalLayer.tsx', ['bg-mcc-void/80']],
+      ['layout/WorkspaceGrid.tsx', ['border-mcc-line', 'text-mcc-info', 'bg-mcc-void']],
     ];
     for (const [rel, tokens] of expectations) {
       const src = SCOPE.find((s) => s.rel === rel)!.src;

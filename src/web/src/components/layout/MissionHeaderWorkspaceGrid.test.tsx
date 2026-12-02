@@ -227,6 +227,50 @@ describe('MissionHeader — registry nav buttons', () => {
   });
 });
 
+describe('MissionHeader — the pass/link readout is honest (N8)', () => {
+  // The producer (physicsEngine.updateGroundStations) DECREMENTS
+  // passDurationSeconds each tick — it is REMAINING pass time, not an elapsed
+  // duration. The chip used to render it as a bare "(PASS 192s)", which reads
+  // exactly like a duration and flips meaning once it hits zero.
+  const inPassState = {
+    ...(satelliteState as Partial<SatelliteState>),
+    activeGroundStation: {
+      name: 'ISTRAC Bengaluru GS-1',
+      isInPass: true,
+      passDurationSeconds: 192,
+      nextPassInSeconds: -3,
+    },
+  } as never;
+
+  it('renders passDurationSeconds as REMAINING time, not a bare duration', () => {
+    const { container } = renderHeader({ satelliteState: inPassState });
+    const text = container.textContent ?? '';
+    // Non-vacuity: the station name rendered, so the cluster mounted.
+    expect(text).toContain('ISTRAC Bengaluru GS-1');
+    // Pre-fix this reads "(PASS 192s)" — visually a duration. RED on that string.
+    expect(text).toMatch(/PASS 192s LEFT/);
+    expect(text).not.toMatch(/\(PASS 192s\)/);
+  });
+
+  it('carries a text link state so colour and pulse are not the sole carrier', () => {
+    const { container } = renderHeader({ satelliteState: inPassState });
+    const text = container.textContent ?? '';
+    expect(text).toContain('LINK LIVE');
+  });
+
+  it('the live-link pulse honours prefers-reduced-motion (F8 family)', () => {
+    const { container } = renderHeader({ satelliteState: inPassState });
+    const icon = container.querySelector('[data-testid="link-state-icon"]');
+    // Non-vacuity: the link icon rendered and really carries animate-pulse
+    // before the companion-class contract is asserted (querySelectorAll over
+    // `.animate-pulse` would silently see nothing: the icon is an SVG, whose
+    // className is an SVGAnimatedString, not a string).
+    expect(icon).not.toBeNull();
+    expect(icon!.getAttribute('class')).toContain('animate-pulse');
+    expect(icon!.getAttribute('class')).toContain('motion-reduce:animate-none');
+  });
+});
+
 describe('MissionHeader — wall clock only ticks where it can be seen (I7)', () => {
   /** Install a matchMedia stub reporting the given min-width:1536px answer. */
   function stubMatchMediaWide(wide: boolean): void {

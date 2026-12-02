@@ -222,7 +222,10 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
         {viewMode === '3d' ? (
           <React.Suspense
             fallback={
-              <div className="w-full h-full bg-mcc-void border border-slate-300 rounded-xl flex items-center justify-center font-mono text-xs text-sky-400 animate-pulse">
+              // N11: mcc token ladder (border-mcc-line / text-mcc-info) instead
+              // of the raw border-slate-300 + text-sky-400 that escaped the
+              // mcc-only palette scan.
+              <div className="w-full h-full bg-mcc-void border border-mcc-line rounded-xl flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse motion-reduce:animate-none">
                 Initializing 3D Digital Twin…
               </div>
             }
@@ -245,7 +248,7 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
         <React.Suspense
           fallback={
             <div className="flex-1 min-h-0 flex items-center justify-center border border-white/10 bg-black/30">
-              <span className="font-mono text-[12px] leading-tight uppercase tracking-widest text-cyan-200">
+              <span className="font-mono text-[12px] leading-tight uppercase tracking-widest text-mcc-crew">
                 Loading telemetry…
               </span>
             </div>

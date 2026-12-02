@@ -342,7 +342,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <span className="text-[11px] font-semibold text-mcc-text">
                   After-action output
                 </span>
-                <span className="text-[11px] text-mcc-nominal">RS256 verifiable</span>
+                {/* N6: the claim is conditional, not flat. The signed AAR
+                    export answers 501 NO_RS256_KEYS on a deployment with no
+                    RSA pair, and an HS256-only deployment cannot issue a
+                    publicly verifiable signature at all — the badge names
+                    the requirement instead of asserting the capability. */}
+                <span className="text-[11px] text-mcc-nominal">RS256-signed when a key pair is configured</span>
               </div>
               <dl className="divide-y divide-mcc-line/60 text-xs">
                 <div className="flex items-baseline justify-between px-3.5 py-2.5 gap-3">

@@ -193,9 +193,15 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ placement, onN
                 count") moves it to COUNTDOWN/RUN with T-minus counting and TET
                 advancing. The hint quotes the ON-SCREEN label, because that is
                 what a visitor looks for; quoting the aria-label would send them
-                hunting for words that are not on the screen. */}
+                hunting for words that are not on the screen.
+
+                N10: the control lives ONLY on the FLIGHT desk — MccWorkspace
+                mounts LaunchSequencer in the "Flight director rail" aside and
+                nowhere else, so a visitor whose session defaults to another
+                desk read a hint pointing at a control that was not on their
+                screen. The hint now names the desk path. */}
             <span className="text-[10.5px] font-mono text-mcc-faint">
-              (it starts stopped — press BEGIN COUNTDOWN in the launch sequence to run it)
+              (it starts stopped — on the FLIGHT desk, press BEGIN COUNTDOWN in the launch sequence to run it)
             </span>
             <button
               type="button"
