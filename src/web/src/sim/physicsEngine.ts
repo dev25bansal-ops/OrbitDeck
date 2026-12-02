@@ -15,7 +15,7 @@ import { buildInitialGroundStations, NOMINAL_PASS_DURATION_S } from './groundSta
 // A06 MAJOR-2: shared circular-orbit lat model (utils/groundTrack imports nothing from sim/ — no cycle).
 import { groundTrackLatitudeDeg } from '../utils/groundTrack';
 import { EARTH_RADIUS_KM, lookAngles } from '../utils/orbitalGeometry';
-import { solarBetaRad } from '../utils/sunGeometry';
+import { dayOfYear, solarBetaRad } from '../utils/sunGeometry';
 import { FOD_THRESHOLDS, isFodAdcsWarning, isFodBatteryEmergency, isFodBatteryWarning } from '@shared/fodThresholds';
 
 // WEB-B23: canonical FDIR warn/crit thresholds — single source of truth for the physics
@@ -75,15 +75,19 @@ type RecoveryTail = (dtSeconds: number) => boolean;
 const STAR_TRACKER_NOMINAL_STARS = 18;
 
 // WEB-B20: battery power-balance constants — ONE coherent topology (documented in the
-// section-4 comment of update()): a 4S1P Li-ion pack (cells in SERIES; totalVoltageV is
-// the series cell sum and is telemetry only) feeding a regulated 28 V bus. All power math
-// is LOAD-SIDE in watts; every derived quantity uses exactly one voltage:
+// section-4 comment of update()): FOUR PARALLEL cell strings feeding a regulated 28 V
+// bus. All power math is LOAD-SIDE in watts; every derived quantity uses exactly one
+// voltage:
 //   totalCurrentAmps      = loadDemandWatts / busVoltageV      (28 V bus equation)
 //   per-cell currentDraw  = totalCurrentAmps / active strings  (≈0.93 A each)
-//   SOC integrates netPowerWatts against Wh at the NOMINAL 4S pack voltage (14.8 V).
+//   SOC integrates netPowerWatts against Wh at the NOMINAL 4-string pack voltage (14.8 V).
+// T2-5: totalVoltageV (the ≈16.5 V cell-voltage sum) is display telemetry, NOT a series
+// stack — the cells share the bus current, they do not stack their 4.1 V across it, so
+// totalVoltageV × totalCurrentAmps is not the pack power. The power identity is
+// busVoltageV × totalCurrentAmps = loadDemandWatts (61.5 W vs 105 W if read the series way).
 export const ORBITDECK_BASE_LOAD_W = 105;   // housekeeping + ADCS + comms bus demand (W)
 const ORBITDECK_SHED_SAVINGS_W = 30;        // payload share dropped by emergency shedding (W)
-const ORBITDECK_PACK_NOMINAL_V = 14.8;      // nominal 4S Li-ion pack voltage (Wh math only)
+const ORBITDECK_PACK_NOMINAL_V = 14.8;      // nominal pack voltage, 4 parallel strings (Wh math only)
 const ORBITDECK_NOMINAL_CELL_DRAW_A = 0.93; // ≈ 105 W / 28.12 V bus / 4 active strings
 
 // Invalid orbital periods must not reach the fallback's divisions or phase calculation.
@@ -524,8 +528,10 @@ export class SatelliteDigitalTwin {
       },
 
       // WEB-B20: per-cell draws are bus-demand shares (≈ ORBITDECK_BASE_LOAD_W / 28.12 V /
-      // 4 strings ≈ 0.93 A), NOT independent 1.85 A cell sums; totalCurrentAmps is the
-      // bus-side current. netPowerWatts seeds the sunlight steady state (~130 W array).
+      // 4 parallel strings ≈ 0.93 A), NOT independent 1.85 A cell sums; totalCurrentAmps is
+      // the bus-side current. totalVoltageV is the CELL-VOLTAGE SUM of the parallel strings
+      // (≈16.5 V display telemetry) — not a series stack, and not a power operand. netPowerWatts
+      // seeds the sunlight steady state (~130 W array).
       battery: {
         cells: [
           { id: 1, voltageV: 4.12, temperatureC: 21.4, stateOfChargePct: 91.2, currentDrawAmps: 0.93, status: 'nominal' },
@@ -1159,9 +1165,13 @@ export class SatelliteDigitalTwin {
     // Compute beta ≈ inclination - solar declination (declination ~23.44*sin(2π*(doy-81)/365))
     const orbitPhase = (this.state.missionTimeSeconds % (this.state.orbitalPeriodMin * 60)) / (this.state.orbitalPeriodMin * 60);
     const epochMs = this.missionStartTime + this.state.missionTimeSeconds * 1000;
-    const epochDate = new Date(epochMs);
-    const startOfYear = new Date(epochDate.getFullYear(), 0, 0);
-    const doy = Math.floor((epochDate.getTime() - startOfYear.getTime()) / 86400000);
+    // T2-6: day-of-year from the UTC calendar via the shared sunGeometry helper —
+    // was `new Date(epochDate.getFullYear(), 0, 0)`, whose LOCAL year boundary made
+    // a pinned-epoch replay host-dependent (doy 364 vs 1 for the same instant east
+    // vs west of UTC; ~0.4° of declination at the equinoxes), knifing the beta/
+    // eclipse edge. The scene derives declination through the SAME helper, so the
+    // terminator and the eclipse gate can never disagree about the day.
+    const doy = dayOfYear(epochMs);
     // W57/TD-06 fix: standard orbital beta angle (sin β = cos δ sin i sin(Ω−α) + sin δ cos i).
     // For an SSO/LEO orbit (e.g. 10:30 LTAN), (Ω−α) ≈ -22.5°.
     // "Make it real" pass: the formula moved to utils/sunGeometry.solarBetaRad
@@ -1653,15 +1663,19 @@ export class SatelliteDigitalTwin {
     // the 7.4 A sum by the 28 V bus → ~208 W demand vs ~130 W solar → SOC drained ~25 %/h
     // with no faults).
     //
-    // Topology: 4S1P Li-ion pack feeding a regulated 28 V bus; accounting is LOAD-SIDE in
-    // watts and every equation below uses exactly ONE voltage:
+    // Topology: FOUR PARALLEL cell strings feeding a regulated 28 V bus; accounting is
+    // LOAD-SIDE in watts and every equation below uses exactly ONE voltage:
     //   loadDemandWatts  = ORBITDECK_BASE_LOAD_W + fault loads (− payload when shedding) [W]
     //   totalCurrentAmps = loadDemandWatts / busVoltageV      ← 28 V BUS equation
     //   currentDrawAmps  = totalCurrentAmps / active strings  ← per-cell share (≈0.93 A)
     //   netPowerWatts    = totalSolarPower − loadDemandWatts  ← W vs W, voltage-free
-    //   SOC delta integrates Wh against the NOMINAL 4S pack voltage (14.8 V) — the only
+    //   SOC delta integrates Wh against the NOMINAL pack voltage (14.8 V) — the only
     //   place the pack voltage appears.
-    // totalVoltageV (series cell sum, ≈16.5 V) is pack telemetry and never enters the math.
+    // T2-5: totalVoltageV is the ACTIVE cell-voltage SUM (≈16.5 V display telemetry).
+    // The strings are in PARALLEL — each cell carries a share of the bus current at its
+    // own ~4.1 V — so this sum is NOT a series stack and never enters the math: reading
+    // totalVoltageV × totalCurrentAmps as pack power gives ≈61.5 W against the 105 W the
+    // bus equation actually paid. The power identity is busVoltageV × totalCurrentAmps.
     // Steady-state numbers (no faults): sunlight net ≈ +25 W (SOC charges ~8.4 %/h);
     // eclipse −105 W (−35.5 %/h on the 20 Ah × 14.8 V = 296 Wh pack).
     let loadDemandWatts = ORBITDECK_BASE_LOAD_W + batteryFaultLoadWatts;
@@ -1676,9 +1690,10 @@ export class SatelliteDigitalTwin {
     // [28 V BUS equation] I = P / V on the regulated bus.
     const busCurrentAmps = loadDemandWatts / this.state.battery.busVoltageV;
     this.state.battery.totalCurrentAmps = busCurrentAmps;
-    // Series cell-voltage sum (pack telemetry, ≈16.5 V) — deliberately not used above.
+    // Active cell-voltage SUM (parallel strings' display telemetry, ≈16.5 V) — deliberately
+    // not used above: the strings share bus current at ~4.1 V each, they do not stack.
     this.state.battery.totalVoltageV = activeCells.reduce((sum, c) => sum + c.voltageV, 0);
-    // Per-cell draw: the bus current shared across the active series strings, plus the
+    // Per-cell draw: the bus current shared across the active parallel strings, plus the
     // thermal-runaway soft-short add-on on cell 2. Offline cells draw 0 (SSR bypassed).
     const perCellShareAmps = activeCells.length > 0 ? busCurrentAmps / activeCells.length : 0;
     this.state.battery.cells.forEach((c) => {

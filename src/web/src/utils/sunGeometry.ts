@@ -55,12 +55,18 @@ export function texUnitVector(latDeg: number, lonDeg: number): [number, number, 
   return [c * Math.cos(lon), Math.sin(lat), -c * Math.sin(lon)];
 }
 
-/** Day-of-year (1..366) for a wall-clock epoch — same local-calendar
- *  convention physicsEngine uses, so scene and physics agree. */
+/** Day-of-year (1..366) for an epoch instant, on the UTC calendar — the SAME
+ *  convention physicsEngine derives its eclipse doy from, so scene and physics
+ *  agree. T2-6: this used to read the LOCAL calendar (`new Date(d.getFullYear(),
+ *  0, 0)`), which made a pinned-epoch replay host-dependent — 2026-12-31T20:00Z
+ *  is doy 365 in UTC but doy 1 in IST — shifting the declination ~0.4° and
+ *  knifing the beta/eclipse edge. UTC-only arithmetic now: same instant, same
+ *  day number, every machine. */
 export function dayOfYear(epochMs: number): number {
   const d = new Date(epochMs);
-  const startOfYear = new Date(d.getFullYear(), 0, 0);
-  return Math.floor((d.getTime() - startOfYear.getTime()) / 86400000);
+  // Date.UTC(year, 0, 0) is the UTC midnight before Jan 1 in UTC terms, so the
+  // division counts whole UTC days — and it never touches the local offset.
+  return Math.floor((epochMs - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86400000);
 }
 
 /** Solar declination δ (deg) — same 23.44° sinusoid the engine uses. */

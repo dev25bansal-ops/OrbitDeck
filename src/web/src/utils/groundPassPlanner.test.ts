@@ -6,7 +6,7 @@
  * the assertions are on SHAPE and INVARIANTS rather than magic numbers — the
  * exact geometry belongs to the propagator's test suite, not this adapter's.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { predictPasses, planCampaignPasses, toPlannerStation } from './groundPassPlanner';
 // W59: import the REGISTRY type from its real home, not via the planner's
 // `export type { GroundStation as RegistryGroundStation }` re-export. That
@@ -139,6 +139,101 @@ describe('predictPasses — shape and invariants', () => {
     // the scan loop simply sees null positions for every step.
     expect(() => predictPasses('1 GARBAGE', '2 GARBAGE', GS, T0, plusHours(2), 10)).not.toThrow();
     expect(predictPasses('1 GARBAGE', '2 GARBAGE', GS, T0, plusHours(2), 10)).toEqual([]);
+  });
+});
+
+/**
+ * T2-4 (2026-12-02 review): the null-run diagnostic could never fire. The
+ * `continue` on a null propagation skipped the streak check, so a window in
+ * which NOTHING propagated returned an empty list with zero planner-side
+ * diagnostics — "no passes" and "no data" were indistinguishable exactly
+ * where the block above claims to distinguish them.
+ *
+ * The fixture: satellite.js parses this element pair with FINITE inclination
+ * and epoch (so OrbitPropagator's construction latch does NOT reject it), but
+ * its SGP4 init flags the decayed orbit (mean motion 18 rev/day, error=6) and
+ * `propagate()` returns null for every call — measured, not assumed: 360/360
+ * in-window samples are null while the same L1 with the stock ISS line 2
+ * propagates 360/360. (Mean motion 16.5 also parses but still propagates on
+ * this satellite.js version — measured — so 18 is the fixture that actually
+ * exercises the no-data branch.)
+ */
+describe('T2-4 — a window with no propagation data is diagnosed, not silently "no passes"', () => {
+  const DEAD_L1 = L1; // finite inclination/epoch — the construction latch accepts it
+  const DEAD_L2 = '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 18.00000000123456';
+
+  /** Only the PLANNER's own diagnostics — OrbitPropagator separately warns
+   *  "unusable element set" for element sets its latch rejects, and matching
+   *  that warning would make this suite pass without the fix. */
+  const plannerWarnings = (spy: { mock: { calls: unknown[][] } }): string[] =>
+    spy.mock.calls
+      .map((c) => c.map(String).join(' '))
+      .filter((m) => m.includes('groundPassPlanner'));
+
+  it('a TLE that cannot propagate anywhere in the window emits the distinct no-data diagnostic', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const passes = predictPasses(DEAD_L1, DEAD_L2, GS, T0, plusHours(2), 10);
+      // Success shape unchanged: still an array of GroundPass.
+      expect(passes).toEqual([]);
+      const msgs = plannerWarnings(warn).join('\n');
+      // The diagnostic must say the window produced NO DATA — distinct wording
+      // from the pass-list outcome, so an operator can tell the two apart.
+      expect(msgs).toMatch(/no data|no propagation|unable to propagate/i);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('even a window shorter than the 12-sample streak threshold is diagnosed when every sample is null', () => {
+    // 3 scan steps at the default cadence: the old streak check (≥12 nulls
+    // after a non-null breaks the run) can never reach its threshold here —
+    // but "every propagation failed" is still a no-data window, not a quiet one.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const passes = predictPasses(DEAD_L1, DEAD_L2, GS, T0, new Date(T0.getTime() + 20_000), 10);
+      expect(passes).toEqual([]);
+      expect(plannerWarnings(warn).join('\n')).toMatch(/no data|no propagation|unable to propagate/i);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a healthy propagator that simply never sees the station does NOT emit the no-data diagnostic', () => {
+    // The whole point of the distinction: data was produced, the station was
+    // never visible — an empty list here is the honest "no passes".
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const impossible = { ...GS, minElevationDeg: 90 };
+      expect(predictPasses(L1, L2, impossible, T0, plusHours(2), 10)).toEqual([]);
+      expect(plannerWarnings(warn)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('an INVERTED window attempts no samples and emits no diagnostic', () => {
+    // Nothing was attempted, so "no data" would be a lie — there was no scan.
+    // (An EMPTY window [T..T] is different: the scan loop samples once at T,
+    // so with a dead TLE that single failed sample IS a no-data window and the
+    // diagnostic legitimately fires — asserted below.)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(predictPasses(DEAD_L1, DEAD_L2, GS, plusHours(2), plusHours(1), 10)).toEqual([]);
+      expect(plannerWarnings(warn)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('an empty window samples exactly once, so a dead TLE there is still diagnosed', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(predictPasses(DEAD_L1, DEAD_L2, GS, T0, T0, 10)).toEqual([]);
+      expect(plannerWarnings(warn).join('\n')).toMatch(/0 of 1 SGP4 propagations/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('a pass still open at the window end is CLOSED at windowEnd', () => {

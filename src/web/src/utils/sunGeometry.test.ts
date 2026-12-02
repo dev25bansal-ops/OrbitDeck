@@ -113,7 +113,54 @@ describe('scene clocks', () => {
 
 describe('dayOfYear', () => {
   it('returns 1 on Jan 1 and 32 on Feb 1 (non-leap)', () => {
-    expect(dayOfYear(new Date(2026, 0, 1).getTime())).toBe(1);
-    expect(dayOfYear(new Date(2026, 1, 1).getTime())).toBe(32);
+    // T2-6: the function is UTC-based, so the fixtures are pinned UTC instants
+    // — `new Date(2026, 0, 1)` was a LOCAL midnight whose doy is only 1 on
+    // hosts within ±11:59 of UTC in January, the very host-dependence removed.
+    expect(dayOfYear(Date.UTC(2026, 0, 1))).toBe(1);
+    expect(dayOfYear(Date.UTC(2026, 1, 1))).toBe(32);
+  });
+
+  // T2-6 (2026-12-02 review): the old dayOfYear derived the year boundary from
+  // the LOCAL calendar (`new Date(d.getFullYear(), 0, 0)`), so the same pinned
+  // instant produced different day numbers east and west of UTC — doy 365 vs 1
+  // for 2026-12-31T20:00Z on UTC+5:30 vs UTC-8 — shifting the declination
+  // ~0.4 deg and knifing the beta/eclipse edge. The function must be a pure
+  // function of the UTC calendar so a pinned-epoch replay is machine-identical.
+  describe('T2-6 — derivation is UTC-based, not local-calendar', () => {
+    // Instants chosen so that on THIS machine (Asia/Calcutta, UTC+5:30) the
+    // local calendar day genuinely differs from the UTC one — the assertion is
+    // a real discriminator here, not a tautology — and it states the contract
+    // that holds on every machine, including ones west of UTC.
+    const utcCases: Array<[string, number]> = [
+      ['2026-01-01T20:00:00Z', 1], // IST: already Jan 2 locally
+      ['2026-06-15T20:00:00Z', 166], // IST: already Jun 16 locally
+      ['2026-12-31T20:00:00Z', 365], // IST: already Jan 1 2027 locally
+      ['2026-03-01T00:00:00Z', 60], // UTC midnight — plain day count
+      ['2024-12-31T23:59:59Z', 366], // leap year: 366 is a real day
+    ];
+    it.each(utcCases)('dayOfYear(%s) is the UTC day number %i', (iso, expected) => {
+      expect(dayOfYear(Date.parse(iso))).toBe(expected);
+    });
+
+    it('a fixed instant yields the SAME doy on every host timezone configuration', () => {
+      // Machine-independent by construction: compare against the UTC arithmetic
+      // computed independently here (Date.UTC(year,0,0) is UTC-midnight-based,
+      // so the division is exact days on the UTC calendar for any TZ offset).
+      for (const [iso] of utcCases) {
+        const ms = Date.parse(iso);
+        const d = new Date(ms);
+        const utcStart = Date.UTC(d.getUTCFullYear(), 0, 0);
+        const independent = Math.floor((ms - utcStart) / 86_400_000);
+        expect(dayOfYear(ms)).toBe(independent);
+      }
+    });
+
+    it('never shifts the year boundary at a local-evening UTC instant', () => {
+      // The specific west-of-UTC/ east-of-UTC knife: 2026-12-31T20:00Z is
+      // 2027-01-01 01:30 in IST and 2026-12-31 12:00 in PST. Both machines must
+      // agree the day is Dec 31 — local calendar arithmetic gave IST 1.
+      expect(dayOfYear(Date.parse('2026-12-31T20:00:00Z'))).toBe(365);
+      expect(dayOfYear(Date.parse('2027-01-01T00:00:00Z'))).toBe(1);
+    });
   });
 });

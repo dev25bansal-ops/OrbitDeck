@@ -97,15 +97,23 @@ export function predictPasses(
   let maxEl = -90;
   // AUDIT P2: count consecutive null propagations from SGP4. A handful of
   // nulls near the TLE epoch edge is benign (satellite.js returns no position
-  // outside its propagation span), but a LONG unbroken run means the element
-  // set cannot propagate ANYWHERE in the window — OrbitPropagator's own
-  // constructor already warned once ("unusable element set"); this is the
+  // outside its propagation span), but a run that never breaks means the
+  // element set cannot propagate ANYWHERE in the window — OrbitPropagator's
+  // own constructor already warned once ("unusable element set"); this is the
   // planner-side symptom: every scan step is being skipped and the caller gets
   // an empty pass list that looks like "no passes" rather than "no data".
-  // Warn once per run, after the run breaks the streak, so a genuinely dead
-  // propagator is distinguishable from a station that is simply never visible.
   let nullRun = 0;
   let warnedForNullRun = false;
+  // T2-4 (2026-12-02 review): the streak warning above could never fire for a
+  // window in which NOTHING propagated — the old `continue` skipped the check
+  // on every null sample, and a trailing null run never reached a non-null
+  // sample to break it. The honest distinction is now made at the WINDOW
+  // level: count attempted vs non-null samples, and when the window had at
+  // least one sample but zero positions, emit the documented no-data
+  // diagnostic. An empty/inverted window attempts nothing and stays silent —
+  // there was no scan to fail.
+  let attemptedCount = 0;
+  let propagatedCount = 0;
   // Threshold: ≥ 12 consecutive nulls (2 minutes at the default 10 s step) is
   // well past any legitimate epoch-edge gap and well below a whole empty orbit.
   const NULL_RUN_WARN_THRESHOLD = 12;
@@ -114,12 +122,14 @@ export function predictPasses(
   // the assignments at the two update sites go with it.
 
   for (let t = windowStart.getTime(); t <= windowEnd.getTime(); t += stepSeconds * 1000) {
+    attemptedCount += 1;
     const date = new Date(t);
     const pos = prop.propagate(date);
     if (!pos) {
       nullRun += 1;
       continue;
     }
+    propagatedCount += 1;
     if (nullRun >= NULL_RUN_WARN_THRESHOLD && !warnedForNullRun) {
       warnedForNullRun = true;
       console.warn(
@@ -157,6 +167,20 @@ export function predictPasses(
       passStart = null;
       maxEl = -90;
     }
+  }
+  // T2-4: the window-level verdict the streak check structurally could not
+  // deliver. At least one sample was attempted and NONE produced a position —
+  // that is "no data", not "no passes", and it must be said out loud. (A
+  // trailing null run after successful samples is covered by the streak check
+  // only if it breaks before window end; a window that STARTED healthy and
+  // died mid-scan still produced data, so it is intentionally not re-labelled.)
+  if (attemptedCount > 0 && propagatedCount === 0) {
+    console.warn(
+      `[OrbitDeck] groundPassPlanner: no data — 0 of ${attemptedCount} SGP4 propagations ` +
+        `returned a position for ${station.id} across the window ` +
+        `[${windowStart.toISOString()} .. ${windowEnd.toISOString()}] (step ${stepSeconds}s); ` +
+        'the empty pass list means NO DATA for this window, not an absence of passes.',
+    );
   }
   // Handle pass that extends beyond window
   if (inPass && passStart) {
