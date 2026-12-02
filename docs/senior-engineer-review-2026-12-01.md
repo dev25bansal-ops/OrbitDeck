@@ -188,14 +188,14 @@ pinned with a red-first test. Statuses:
 | R-F3-M5 | server | persistence.ts listAars offset | M | **FIXED** `187f59ef` (same change as H3) |
 | R-F3-M6 | CI | ci.yml server job | M | SUSPECTED — doubled suite run may approach the 15 min cap; no breach observed |
 | R-F3-L7 | server | aarIndex.ts comments | L | OPEN — prose still says Node 20/24; both are 22 now |
-| R-ESC-1 | web | ColdEntryBanner + ModalLayer | M | IN FLIGHT  — modal-close consumed the Escape, banner then dismissed forever |
-| R-ESC-2 | web | ColdEntryBanner vs Tools menu | M | IN FLIGHT  — one Escape consumed twice (no defaultPrevented check) |
-| R-ESC-3 | web | AlarmHistoryModal capture handler | M | IN FLIGHT  — buried panel closes, visible dialog unresponsive |
-| R-HK-4 | web | isEditableOrActivatable | M | IN FLIGHT  — chords dead on any focused button/tab |
-| R-HK-5 | web | MasterAlarmPanel / VoiceIOButton | L | IN FLIGHT  — hand-rolled guards contradict the one-rule comment |
-| R-TR-1 | twin | trendRecorder + recordingStore | H | IN FLIGHT  — setRecordingClock has no production caller; loaded recordings trend flat at t=0 |
-| R-TR-2 | mcc | SubsystemStrip direct CHANNEL_EXTRACTORS | M | IN FLIGHT  — wall grades simulator while strips show recording |
-| R-TR-3 | twin | TwinCheckpointSeed / reconstructCheckpoint | L | IN FLIGHT  — producers emit version-less checkpoints; I5 guard never fires on real restore paths |
+| R-ESC-1 | web | ColdEntryBanner + ModalLayer | M | IN FLIGHT w-escape-fix — modal-close consumed the Escape, banner then dismissed forever |
+| R-ESC-2 | web | ColdEntryBanner vs Tools menu | M | IN FLIGHT w-escape-fix — one Escape consumed twice (no defaultPrevented check) |
+| R-ESC-3 | web | AlarmHistoryModal capture handler | M | IN FLIGHT w-escape-fix — buried panel closes, visible dialog unresponsive |
+| R-HK-4 | web | isEditableOrActivatable | M | IN FLIGHT w-escape-fix — chords dead on any focused button/tab |
+| R-HK-5 | web | MasterAlarmPanel / VoiceIOButton | L | IN FLIGHT w-escape-fix — hand-rolled guards contradict the one-rule comment |
+| R-TR-1 | twin | trendRecorder + recordingStore | H | IN FLIGHT w-trend-fix — setRecordingClock has no production caller; loaded recordings trend flat at t=0 |
+| R-TR-2 | mcc | SubsystemStrip direct CHANNEL_EXTRACTORS | M | IN FLIGHT w-trend-fix — wall grades simulator while strips show recording |
+| R-TR-3 | twin | TwinCheckpointSeed / reconstructCheckpoint | L | IN FLIGHT w-trend-fix — producers emit version-less checkpoints; I5 guard never fires on real restore paths |
 
 Clean negative results (scout-judged, no action): poll-vs-clock divergence is
 intended; no ?room= invite links exist (I1 routes only the documented
