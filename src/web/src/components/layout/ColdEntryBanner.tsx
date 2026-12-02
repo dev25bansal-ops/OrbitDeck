@@ -131,6 +131,13 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ placement, onN
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      // R-ESC-1/2: one Escape, one consumer. A listener that already acted
+      // (ModalLayer closing a dialog, the Tools menu closing itself) marks the
+      // event consumed — this listener runs LATER (registered at first console
+      // entry, after App's ModalLayer mount) and must not also dismiss. The
+      // isAnyModalOpen check below stays as the defence for programmatic closes
+      // and for the first-Escape-while-open case (nothing consumed it).
+      if (e.defaultPrevented) return;
       // Read per keypress (not at mount) so a modal opened mid-session is
       // honoured; the store is the single source of truth for open overlays.
       if (isAnyModalOpen()) return;

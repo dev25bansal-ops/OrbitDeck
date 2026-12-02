@@ -69,7 +69,14 @@ export const ModalLayer: React.FC<{ ctx: ModalCtx }> = ({ ctx }) => {
       const target = MODAL_DEFS
         .filter((d) => modalDefVisible(d, useModalStore.getState().open, live))
         .sort((a, b) => a.escapeOrder - b.escapeOrder)[0];
-      if (target) closeModalDef(target, live);
+      if (target) {
+        // I12 contract, second half (R-ESC-1): a consumer that ACTED on this
+        // Escape marks it consumed, so later listeners (the cold-entry banner,
+        // registered after App mount) can tell "nothing was open" apart from
+        // "an overlay just closed" and do not double-consume one keypress.
+        event.preventDefault();
+        closeModalDef(target, live);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

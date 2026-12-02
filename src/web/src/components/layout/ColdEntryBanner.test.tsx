@@ -34,6 +34,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ColdEntryBanner, type ColdEntryBannerProps } from './ColdEntryBanner';
+import { ModalLayer } from './ModalLayer';
+import { HeaderToolMenu } from './ModalChrome';
+import type { ModalCtx } from './modalRegistry';
 import { openModalId, useModalStore } from '../../state/modalStore';
 
 /** Literal copy of the component's storage key (`ColdEntryBanner.tsx:35`). If
@@ -49,6 +52,23 @@ const DECLARED_VIEWS = ['mcc', 'adopt', 'wall'] as const;
 function setUrl(search: string): void {
   window.history.replaceState(null, '', `/${search}`);
 }
+
+// ── hermetic chunks ────────────────────────────────────────────────────────
+// The modal-registry layer pulls the instructor panel eagerly and each visible
+// slot's chunk lazily (modalLayerRegistry.test.tsx precedent). Self-contained
+// factories keep vi.mock hoisting safe; the banner itself imports none of this.
+vi.mock('../../state/twinStore', () => ({
+  twinStore: { transport: { onSnapshot: () => () => {} } },
+}));
+vi.mock('../instructor/InstructorControlPanel', () => ({
+  InstructorControlPanel: () => null,
+}));
+vi.mock('../commercial/PricingModal', () => ({
+  PricingModal: () => null,
+}));
+
+/** Minimal ModalCtx — only the fields ModalLayer's paths read. */
+const makeCtx = (): ModalCtx => ({ aarRecord: null, clearAarRecord: vi.fn() }) as unknown as ModalCtx;
 
 const noop = () => undefined;
 
@@ -306,6 +326,81 @@ describe('PIN 6 · Escape does not dismiss the banner while a dialog is layered 
     openModalId('fmeca');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBeNull();
+  });
+});
+
+// ─── PIN 8 · one Escape, one consumer (I12 contract, banner half) ────────────
+//
+// THE DEFECT THIS PINS. The I3 defence above (isAnyModalOpen) only covers a
+// modal that is STILL open when the banner's listener runs. But listener order
+// is deterministic and unfavourable: ModalLayer's window listener registers at
+// App mount (App.tsx:432 — ModalLayer renders unconditionally) while the
+// banner's registers when the strip mounts on first console entry (App.tsx:314).
+// So on one Escape: ModalLayer closes the pricing modal and synchronously
+// empties the open map, THEN the banner's listener reads isAnyModalOpen() ===
+// false and dismisses itself — persisting localStorage forever. A cold visitor
+// closes the pricing dialog and loses the onboarding for good.
+//
+// The contract (I12, now extended): a keypress consumer that ACTED calls
+// event.preventDefault(); later listeners skip on event.defaultPrevented.
+// ModalLayer must mark the Escape it consumed, and the banner must check the
+// mark before acting. isAnyModalOpen stays as the defence for PROGRAMMATIC
+// closes that never saw a keypress at all.
+describe('PIN 8 · one Escape is consumed once across the real listener stack (I12)', () => {
+  /** Render the real ModalLayer (listener at mount, like App) THEN the banner
+   *  (listener later, like the console view). */
+  function mountLayerThenBanner() {
+    const layer = render(<ModalLayer ctx={makeCtx()} />);
+    const banner = mount();
+    return { layer, banner };
+  }
+
+  it('Escape with pricing open closes pricing only: banner stays, storage untouched; second Escape dismisses', () => {
+    openModalId('pricing');
+    mountLayerThenBanner();
+    expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
+    expect(useModalStore.getState().open.pricing).toBe(true);
+
+    // ONE Escape. Dispatched on document.body so it travels the real path —
+    // document listeners and then window listeners — where the ordering bug
+    // lives (fireEvent.keyDown(window) skips document targets entirely).
+    const first = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    fireEvent(document.body, first);
+
+    expect(useModalStore.getState().open.pricing, 'the pricing modal did not close').toBeUndefined();
+    expect(
+      screen.queryByTestId('cold-entry-banner'),
+      'the banner ate the Escape that closed the pricing dialog and persisted its dismissal',
+    ).not.toBeNull();
+    expect(window.localStorage.getItem(DISMISS_KEY), 'dismissal was persisted by a modal-closing Escape').toBeNull();
+    // The consumer that acted must have claimed the keypress.
+    expect(first.defaultPrevented, 'ModalLayer closed a target without preventDefault — later listeners cannot know').toBe(true);
+
+    // SECOND Escape: nothing is layered above now, so it is genuinely the banner's.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('cold-entry-banner')).toBeNull();
+    expect(window.localStorage.getItem(DISMISS_KEY)).toBe('1');
+  });
+
+  it('Escape with the Tools menu open closes the menu only (same defaultPrevented check, no second mechanism)', () => {
+    mount();
+    render(<HeaderToolMenu />);
+    expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: /Open tools menu/i }));
+    expect(screen.getByRole('menu')).toBeTruthy();
+    // The menu focuses its first row on open; a real Escape lands there and
+    // bubbles through document (menu handler) to window (banner handler).
+    const focused = (document.activeElement ?? document.body) as HTMLElement;
+
+    fireEvent.keyDown(focused, { key: 'Escape' });
+
+    expect(screen.queryByRole('menu'), 'the menu did not close').toBeNull();
+    expect(
+      screen.queryByTestId('cold-entry-banner'),
+      'the banner ate the Escape that closed the Tools menu',
+    ).not.toBeNull();
     expect(window.localStorage.getItem(DISMISS_KEY)).toBeNull();
   });
 });

@@ -19,6 +19,22 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { History, X } from 'lucide-react';
 import { useTwinAlarms } from '../../state/twinStoreHooks';
 import { queryFocusable, tabWrapTarget } from '../layout/modalFocusTrap';
+import { MODAL_DEFS, modalDefVisible } from '../layout/modalRegistry';
+import { useModalStore } from '../../state/modalStore';
+
+/**
+ * R-ESC-3: true when some OTHER registry modal is open — i.e. this captured
+ * Escape belongs to a dialog layered above the alarm history. The registry's
+ * own visibility rule is the single source of truth (no second state), and a
+ * separate instance of THIS modal does not count (a bare history modal is
+ * topmost by definition).
+ */
+function isAnotherRegistryModalOpen(): boolean {
+  const open = useModalStore.getState().open;
+  return MODAL_DEFS.some(
+    (d) => d.id !== 'alarmHistory' && modalDefVisible(d, open, { aarRecord: null } as never),
+  );
+}
 import {
   buildAlarmTimeline,
   filterTimeline,
@@ -93,6 +109,14 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
     el?.focus({ preventScroll: true });
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
+        // R-ESC-3: one Escape, one consumer — and the consumer is the TOPMOST
+        // overlay, which this capture-phase handler is not authoritative for.
+        // Acting here unconditionally closed a BURIED history panel while the
+        // visible dialog (an AAR opened above it) stayed, so Escape looked
+        // dead. Defer to the registry: if any OTHER registry modal is open it
+        // owns the keypress (ModalLayer closes it in the window/bubble phase);
+        // otherwise this instance is the topmost and closes itself as before.
+        if (isAnotherRegistryModalOpen()) return;
         e.preventDefault();
         onCloseRef.current();
         return;
