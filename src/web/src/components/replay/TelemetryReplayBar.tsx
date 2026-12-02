@@ -9,6 +9,12 @@ import type { TelemetrySnapshot } from '../../types/replay';
 // was preventDefault'd and toggled the replay transport instead of activating.
 import { isEditableOrActivatable } from '../mcc/windowUiMath';
 import { RecordingImportButton } from './RecordingImportButton';
+// R-TR-1 (2026-12-02): the ONE playback time on the console is this bar's
+// playhead. Feed it to the imported-recording store so point-in-time readers
+// (the trend recorder's sampler, the SUBSYSTEMS wall) resolve recorded values
+// at the time the operator is actually looking at, instead of a clock that sat
+// at 0 forever (see recordingStore.setRecordingClock).
+import { setRecordingClock } from '../../state/recordingStore';
 
 // The replay-frame type moved to types/replay.ts (architecture pass): state/
 // and hooks/ must not import a TYPE from a component file. Re-exported here
@@ -174,6 +180,27 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
   );
   // A07 MINOR-2: the scrubber's visible position (live rides the newest frame).
   const playheadIndex = isLive ? maxIndex : safeIndex;
+
+  // R-TR-1: drive the recording clock from the displayed playhead. This runs
+  // on every COMMIT (a playback tick re-renders the host, a scrub/drag seeks,
+  // a keyboard step seeks, LIVE rides the newest frame) and on mount — the
+  // bar is always mounted alongside the console, so a recording loaded while
+  // the bar is parked still gets its clock synced immediately. `history` is
+  // the twin's 1 Hz frame log and each frame is one 1-second step, so the
+  // frame's `timeSec` IS the playback time the strips and the BUF readout
+  // show. Layout effect, not render: a clock write is an external-store
+  // mutation (it notifies point-in-time grading surfaces) and must not run in
+  // the render phase. The store no-ops when no recording is loaded and
+  // dedupes unchanged clocks, so this is cheap per commit. The mount-time
+  // `history` is included as an input so a bar that mounts before the first
+  // frame still syncs once frames arrive.
+  const playheadFrame = isLive ? history[maxIndex] : history[safeIndex];
+  const playheadSec = playheadFrame?.timeSec;
+  useLayoutEffect(() => {
+    if (playheadSec !== undefined && Number.isFinite(playheadSec)) {
+      setRecordingClock(playheadSec);
+    }
+  }, [playheadSec]);
 
   return (
     // Below md this bar wraps: phone width cannot hold the 256 px playback

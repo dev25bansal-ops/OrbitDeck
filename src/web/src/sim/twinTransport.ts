@@ -29,7 +29,7 @@
  */
 
 import type { SatelliteState, AlarmItem, SpacecraftModel, InjectParams } from '../types/satellite';
-import { SatelliteDigitalTwin } from './physicsEngine';
+import { CHECKPOINT_VERSION, SatelliteDigitalTwin } from './physicsEngine';
 import type { PhysicsWorkerRequest, PhysicsWorkerResponse } from './physics.worker';
 
 export interface CommandResult {
@@ -103,6 +103,13 @@ export function TwinCheckpointSeed(
   const sourceCheckpoint = snapshot.checkpoint;
   return {
     checkpoint: {
+      // R-TR-3 (2026-12-02): stamp the CURRENT schema version. This payload is
+      // the one a failover twin is actually restored from, and restoreCheckpoint
+      // treats an ABSENT version as v1 under ANY CHECKPOINT_VERSION — so a
+      // version-less seed was accepted after every schema bump, defeating the
+      // 3D-I5 refusal on the one path that restores in production. The engine's
+      // own exportCheckpoint stamps the same constant (physicsEngine.ts).
+      version: CHECKPOINT_VERSION,
       state: structuredClone(snapshot.state),
       activeFaults: sourceCheckpoint ? structuredClone(sourceCheckpoint.activeFaults) : [],
       alarmSequenceId: sourceCheckpoint?.alarmSequenceId ?? 0,

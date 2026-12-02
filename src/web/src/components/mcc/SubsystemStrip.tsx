@@ -15,12 +15,30 @@
  *
  * HONESTY: a dark channel grades `nodata`, never `nominal`. An absent reading is
  * a state, not a pass.
+ *
+ * R-TR-2 (MCC review, 2026-12-02): values resolve through
+ * `channelResolver.getPanelExtractor` — the SAME seam every strip and the trend
+ * recorder use (imported recording → active profile → bundled catalog). Reading
+ * `CHANNEL_EXTRACTORS` directly meant that with a recording loaded the wall
+ * graded the SIMULATOR's live values (NOMINAL/CRITICAL lamps) while every strip
+ * and the trend bank drew the recording for the same channel id — "two
+ * surfaces, one id, different data". The recording extractor samples at the
+ * playback clock, so the wall also subscribes to the recording store's CLOCK
+ * revision: a seek must re-grade the row at the newly displayed time. When the
+ * recording has no sample for a channel at that time the extractor yields a
+ * non-finite value, which grades `nodata` — the existing NO DATA face, never an
+ * invented value and never a simulator fall-through.
  */
-import React, { useMemo } from 'react';
+import React, { useMemo, useSyncExternalStore } from 'react';
 import { SUBSYSTEMS, gradeChannel, worstGrade, type Grade } from '../../data/subsystems';
-import { getChannel, isChannelTelemetered } from '../../data/channelResolver';
-import { CHANNEL_EXTRACTORS } from '../../data/channelCatalog';
+import { getChannel, getPanelExtractor, isChannelTelemetered } from '../../data/channelResolver';
 import { useTwinSlice } from '../../state/twinStoreHooks';
+import {
+  getRecordingClockRevision,
+  getRecordingRevision,
+  subscribeRecording,
+  subscribeRecordingClock,
+} from '../../state/recordingStore';
 
 /** Grade → the token colours the rest of the console uses for the same state. */
 const GRADE_CLASS: Record<Grade, string> = {
@@ -55,19 +73,37 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
     (st) => `t${Math.floor(st.timestamp / 1000)}`,
   );
 
+  // R-TR-2: re-derive when the recording's data changes (revision) AND when the
+  // playback clock moves (clock revision). The store is a plain module-level
+  // singleton — useSyncExternalStore is the React-correct subscription, and the
+  // clock set is separate so this component re-grades at the playhead while the
+  // strip banks (keyed on `revision` only) do not re-fold their full series.
+  // The values are consumed as MEMO INPUTS below: a seek changes the clock
+  // revision while `state` stays identical, and a memo keyed on `[state]` alone
+  // would return the pre-seek rows (revision-pinning defect the REVIEW caught
+  // in this very fix). Same reason `recRevision` is a dep in ConsoleLayout's
+  // tiles: an external store needs its snapshot in the dependency list.
+  const recRevision = useSyncExternalStore(subscribeRecording, getRecordingRevision);
+  const clockRevision = useSyncExternalStore(subscribeRecordingClock, getRecordingClockRevision);
+
   const rows = useMemo(
     () =>
       SUBSYSTEMS.map((sub) => {
-        const extractor = CHANNEL_EXTRACTORS[sub.witnessChannel];
-        const raw = extractor ? extractor(state as never) : null;
+        // The panel seam, not the catalog: with a recording loaded these
+        // extract the RECORDED value at the playback clock (or a non-finite
+        // `no reading` marker when the recording omits the channel/time).
+        const extractor = getPanelExtractor(sub.witnessChannel);
+        const raw: unknown = extractor ? extractor(state as never) : null;
         const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
         const def = getChannel(sub.witnessChannel);
         // Grade every channel the subsystem owns, so one bad channel shows even
         // when the witness itself is still inside limits.
         const grades = sub.channels.map((id) => {
-          const ex = CHANNEL_EXTRACTORS[id];
+          const ex = getPanelExtractor(id);
           if (!ex || !isChannelTelemetered(id)) return 'nodata' as Grade;
-          const v = ex(state as never);
+          const v: unknown = ex(state as never);
+          // gradeChannel's own finite guard maps an absent recorded sample to
+          // nodata — the NO DATA face — never an invented value.
           return gradeChannel(id, typeof v === 'number' ? v : null);
         });
         return {
@@ -79,7 +115,7 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
           grade: worstGrade(grades),
         };
       }),
-    [state],
+    [state, recRevision, clockRevision],
   );
 
   const overall = worstGrade(rows.map((r) => r.grade));

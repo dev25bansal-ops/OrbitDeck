@@ -32,6 +32,12 @@ const h = vi.hoisted(() => ({
   /** Channel ids that are "telemetered" (i.e. have an extractor). Every other
    *  id in the subsystem list is dark. */
   telemetered: [] as string[],
+  /** What `getPanelExtractor` resolves to. Default (per test, in beforeEach)
+   *  mirrors the stubbed catalog; the R-TR-2 suite overrides it with the REAL
+   *  recording seam so the wall's grading path is exercised end to end. */
+  panelExtractor: ((_id: string) => undefined) as (
+    id: string,
+  ) => ((s: unknown) => number | null) | undefined,
 }));
 
 vi.mock('../../state/twinStoreHooks', () => ({
@@ -45,6 +51,8 @@ vi.mock('../../data/channelResolver', () => ({
   // getChannel drives unit + title; the strip tolerates an unknown def (falls
   // back to the witness id / empty unit), so undefined is a valid answer here.
   getChannel: () => undefined,
+  // R-TR-2: the strip must resolve values through the SAME seam the strips use.
+  getPanelExtractor: (id: string) => h.panelExtractor(id),
 }));
 
 vi.mock('../../data/channelCatalog', () => ({
@@ -56,6 +64,10 @@ vi.mock('../../data/channelCatalog', () => ({
 beforeEach(() => {
   h.values = {};
   h.telemetered = [];
+  // Default seam = the stubbed catalog (the pre-recording behaviour every
+  // existing case pins). The R-TR-2 cases replace this with the recording.
+  h.panelExtractor = (id) =>
+    h.telemetered.includes(id) ? () => h.values[id] ?? null : undefined;
 });
 
 afterEach(cleanup);

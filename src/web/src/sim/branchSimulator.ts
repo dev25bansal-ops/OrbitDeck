@@ -27,7 +27,7 @@
  *     is a qualitative sanity check, not a bit-exact assertion — the live
  *     run's history is sampled at 1 Hz and its events at ±0.1 s phase).
  */
-import { SatelliteDigitalTwin, TwinCheckpoint } from './physicsEngine';
+import { CHECKPOINT_VERSION, SatelliteDigitalTwin, TwinCheckpoint } from './physicsEngine';
 import type { SatelliteState, InjectParams } from '../types/satellite';
 
 /** A recorded (or proposed) mutation on the mission timeline. */
@@ -214,6 +214,13 @@ export function reconstructCheckpoint(
     }
   }
   return {
+    // R-TR-3 (2026-12-02): stamp the CURRENT schema version. This checkpoint is
+    // handed straight to restoreCheckpoint (the counterfactual fork), and an
+    // ABSENT version is accepted there as v1 under ANY CHECKPOINT_VERSION — so
+    // a version-less reconstruction silently bypassed the 3D-I5 refusal on one
+    // of the two in-tree restore paths. See TwinCheckpointSeed (twinTransport)
+    // for the other.
+    version: CHECKPOINT_VERSION,
     state: structuredClone(frameState),
     activeFaults: active,
     alarmSequenceId: 0, // branch alarm ids never surface as live alarms

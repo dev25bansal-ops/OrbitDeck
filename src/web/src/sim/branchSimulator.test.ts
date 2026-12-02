@@ -19,7 +19,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { reconstructCheckpoint, type BranchEvent } from './branchSimulator';
-import { SatelliteDigitalTwin } from './physicsEngine';
+import { CHECKPOINT_VERSION, SatelliteDigitalTwin } from './physicsEngine';
 
 const MISSION_START_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 
@@ -212,5 +212,39 @@ describe('W59: reconstructCheckpoint — load shedding latch', () => {
     expect(on.loadSheddingActive).toBe(false);
     const off = reconstructCheckpoint(frame, [shed(4, 'EPS_SHED_NONESSENTIAL_LOADS')], 10);
     expect(off.loadSheddingActive).toBe(true);
+  });
+});
+// ── R-TR-3 (2026-12-02): producers must stamp the checkpoint schema version ──
+//
+// THE DEFECT. `restoreCheckpoint` accepts an ABSENT `version` as v1 under ANY
+// CHECKPOINT_VERSION (physicsEngine.ts: "an ABSENT version is accepted as v1").
+// In-tree producers emitted version-less payloads, so the I5 refusal never
+// guarded the two paths that actually restore checkpoints. `reconstructCheckpoint`
+// is one of them; `TwinCheckpointSeed` (twinTransport.ts) is the other, pinned
+// in its own suite. Producer output must carry version === CHECKPOINT_VERSION.
+describe('R-TR-3: reconstructCheckpoint stamps the checkpoint schema version', () => {
+  it('the reconstructed checkpoint carries version === CHECKPOINT_VERSION', () => {
+    const cp = reconstructCheckpoint(frameAt(10), [
+      ev({ atMissionTimeSeconds: 4, kind: 'inject', faultType: 'RW2_BEARING_DEGRADATION' }),
+    ], 10);
+    // RED pre-fix: undefined — restoreCheckpoint then accepted it as v1 under
+    // any current schema, so the I5 refusal could never fire on this path.
+    expect(cp.version).toBe(CHECKPOINT_VERSION);
+  });
+
+  it('an events-free reconstruction carries the version too', () => {
+    // The empty-timeline path shares the same return literal; a version added
+    // on only one branch would leave the common baseline fork unguarded.
+    expect(reconstructCheckpoint(frameAt(10), [], 10).version).toBe(CHECKPOINT_VERSION);
+  });
+
+  it('the engine round-trips a reconstructed checkpoint without refusal', () => {
+    const cp = reconstructCheckpoint(frameAt(10), [], 10);
+    const twin = new SatelliteDigitalTwin(undefined, { missionStartMs: MISSION_START_MS, enableLiveFeeds: false });
+    try {
+      expect(() => twin.restoreCheckpoint(cp)).not.toThrow();
+    } finally {
+      twin.destroy();
+    }
   });
 });

@@ -25,8 +25,8 @@
  * planner, so the test proves the behaviour a user would actually see.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { AutoTwinTransport, MainThreadTwinTransport } from './twinTransport';
-import { SatelliteDigitalTwin } from './physicsEngine';
+import { AutoTwinTransport, MainThreadTwinTransport, TwinCheckpointSeed } from './twinTransport';
+import { CHECKPOINT_VERSION, SatelliteDigitalTwin } from './physicsEngine';
 import type { SpacecraftModel } from '../types/satellite';
 
 const MISSION_START = Date.UTC(2026, 0, 1, 0, 0, 0);
@@ -275,6 +275,45 @@ describe('W59: failover replay must honour a logged clearAllFaults', () => {
       expect(posted.indexOf('setSpacecraftModel')).toBeLessThan(posted.indexOf('injectFault'));
     } finally {
       auto.dispose();
+    }
+  });
+});
+// ── R-TR-3 (2026-12-02): the failover seed must stamp the schema version ────
+//
+// THE DEFECT. `TwinCheckpointSeed` (the payload a failover twin is restored
+// from) emitted a version-less checkpoint. `restoreCheckpoint` accepts an
+// absent version as v1 under ANY CHECKPOINT_VERSION, so the 3D-I5 refusal
+// never guarded this — the producer path that actually restores checkpoints in
+// production. The seed must carry the CURRENT schema version so a future
+// CHECKPOINT_VERSION bump makes `restoreCheckpoint` refuse a stale seed loudly
+// instead of defaulting fields into a wrong-but-plausible twin.
+
+describe('R-TR-3: TwinCheckpointSeed stamps the checkpoint schema version', () => {
+  it('the seed checkpoint carries version === CHECKPOINT_VERSION', () => {
+    const { snap } = healthySnapshot();
+    const seed = TwinCheckpointSeed(snap);
+    // RED pre-fix: undefined — accepted as v1 by restoreCheckpoint under any
+    // schema, so the I5 refusal was dead on the failover path.
+    expect(seed.checkpoint.version).toBe(CHECKPOINT_VERSION);
+  });
+
+  it('a seed built WITHOUT an engine checkpoint (bare frame) carries it too', () => {
+    // The engine-checkpoint-less branch builds the payload field-by-field;
+    // a version stamped on only one branch would leave failover-from-frame
+    // unguarded.
+    const { snap } = healthySnapshot();
+    const bare = { ...snap, checkpoint: undefined };
+    expect(TwinCheckpointSeed(bare).checkpoint.version).toBe(CHECKPOINT_VERSION);
+  });
+
+  it('a restored fallback accepts the seed without refusal', () => {
+    const { snap } = healthySnapshot();
+    const seed = TwinCheckpointSeed(snap);
+    const fallback = new MainThreadTwinTransport();
+    try {
+      expect(() => fallback.applyCheckpointSeed(seed)).not.toThrow();
+    } finally {
+      fallback.dispose();
     }
   });
 });

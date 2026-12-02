@@ -33,6 +33,21 @@ let clockSec = 0;
  */
 let revision = 0;
 const listeners = new Set<() => void>();
+/**
+ * R-TR-1 (2026-12-02): playhead subscribers — a SECOND, deliberately separate
+ * listener set for clock movement.
+ *
+ * The load/clear `revision` above is consumed by memo keys that rescan whole
+ * series (every docked strip folds the recording per revision). Folding clock
+ * movement into it would re-scan every strip series at the replay cadence
+ * (up to 5 Hz) for no reason — the strips draw the full recording regardless
+ * of the clock. But surfaces that grade a POINT-IN-TIME value (the wall's
+ * SubsystemStrip) must re-grade when the playhead moves. This channel carries
+ * exactly that movement and nothing else, so only point-in-time readers pay
+ * for it.
+ */
+let clockRevision = 0;
+const clockListeners = new Set<() => void>();
 
 function notify(): void {
   revision += 1;
@@ -48,6 +63,19 @@ export function subscribeRecording(listener: () => void): () => void {
 /** The current revision; a tile depends on this to recompute when data changes. */
 export function getRecordingRevision(): number {
   return revision;
+}
+
+/** Subscribe to PLAYHEAD movement (setRecordingClock). Separate from
+ *  subscribeRecording — see the clockListeners note above. */
+export function subscribeRecordingClock(listener: () => void): () => void {
+  clockListeners.add(listener);
+  return () => clockListeners.delete(listener);
+}
+
+/** Monotonic count of accepted clock changes; stable snapshot for
+ *  useSyncExternalStore consumers that re-grade at the playhead. */
+export function getRecordingClockRevision(): number {
+  return clockRevision;
 }
 
 export function loadRecording(recording: TelemetryRecording): void {
@@ -79,7 +107,14 @@ export function setRecordingClock(sec: number): void {
   // Clamp into the recording's own span. A clock past the end would sample the
   // last value forever and look like a hung console.
   const last = active.timesSec[active.timesSec.length - 1] ?? 0;
-  clockSec = Math.max(0, Math.min(last, sec));
+  const next = Math.max(0, Math.min(last, sec));
+  // Dedupe: the replay bar may call this every commit (render or tick) while
+  // the playhead has not actually moved; point-in-time readers must not
+  // re-grade for a clock that says the same thing.
+  if (!Number.isFinite(next) || next === clockSec) return;
+  clockSec = next;
+  clockRevision += 1;
+  for (const l of clockListeners) l();
 }
 
 /**
