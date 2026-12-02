@@ -173,6 +173,36 @@ Needed (each is a red-first gate for an issue above; status as of this cycle):
     exist in the goldens (3D I1). **DONE** — `parityHashTruth.test.ts` (`27407bf0`).
 13. **Restart-after-revoke** test (F7).
 
+## 7. Regression re-review (2026-12-02) — defects introduced by this session 19 fixes
+
+Three read-only scouts audited the whole session diff (98b656f4..1549c4cd).
+Findings below were introduced or exposed BY this session19 own fixes; each is
+pinned with a red-first test. Statuses:
+
+| ID | Area | file:line | Sev | Status |
+|---|---|---|---|---|
+| R-F3-H2 | server | persistence.ts listAars scan path | H | **FIXED**  — verified is now a provable equality (index open AND row count == parseable count); a driver-less read no longer grants a proof over nothing |
+| R-F3-H1 | server | persistence.ts verified grant | H | **FIXED**  — partial backfill (retention cap) fails the equality; history never disappears |
+| R-F3-H3 | server | aarIndex.ts pageIndexedAars | M | **FIXED**  — offset now counts RAW rows first, owner filter on the window (file == index) |
+| R-F3-M4 | server | aarIndex.ts trimIndexToCap | M | OPEN — retention subquery ties resolve ASC rowid vs page DESC; verified-path defused by append-withdraw, not by trim |
+| R-F3-M5 | server | persistence.ts listAars offset | M | **FIXED**  (same change as H3) |
+| R-F3-M6 | CI | ci.yml server job | M | SUSPECTED — doubled suite run may approach the 15 min cap; no breach observed |
+| R-F3-L7 | server | aarIndex.ts comments | L | OPEN — prose still says Node 20/24; both are 22 now |
+| R-ESC-1 | web | ColdEntryBanner + ModalLayer | M | IN FLIGHT  — modal-close consumed the Escape, banner then dismissed forever |
+| R-ESC-2 | web | ColdEntryBanner vs Tools menu | M | IN FLIGHT  — one Escape consumed twice (no defaultPrevented check) |
+| R-ESC-3 | web | AlarmHistoryModal capture handler | M | IN FLIGHT  — buried panel closes, visible dialog unresponsive |
+| R-HK-4 | web | isEditableOrActivatable | M | IN FLIGHT  — chords dead on any focused button/tab |
+| R-HK-5 | web | MasterAlarmPanel / VoiceIOButton | L | IN FLIGHT  — hand-rolled guards contradict the one-rule comment |
+| R-TR-1 | twin | trendRecorder + recordingStore | H | IN FLIGHT  — setRecordingClock has no production caller; loaded recordings trend flat at t=0 |
+| R-TR-2 | mcc | SubsystemStrip direct CHANNEL_EXTRACTORS | M | IN FLIGHT  — wall grades simulator while strips show recording |
+| R-TR-3 | twin | TwinCheckpointSeed / reconstructCheckpoint | L | IN FLIGHT  — producers emit version-less checkpoints; I5 guard never fires on real restore paths |
+
+Clean negative results (scout-judged, no action): poll-vs-clock divergence is
+intended; no ?room= invite links exist (I1 routes only the documented
+?profile= flow, R-WEB-6 OPEN-L — adoption guide still says the console opens
+with ?profile=); passLut fractional ms tolerated by every consumer; no
+snap.state mutation outside sim/; mint delegation loses no registry.
+
 ## 6. Beyond the brief
 
 - **Two competing onboarding surfaces**: ColdEntryBanner and LandingView
