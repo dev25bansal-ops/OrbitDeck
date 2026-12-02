@@ -191,8 +191,8 @@ pinned with a red-first test. Statuses:
 | R-ESC-1 | web | ColdEntryBanner + ModalLayer | M | **FIXED** `72a018bb` — ModalLayer preventDefaults on close; banner skips on defaultPrevented |
 | R-ESC-2 | web | ColdEntryBanner vs Tools menu | M | **FIXED** `72a018bb` — same check, no second mechanism |
 | R-ESC-3 | web | AlarmHistoryModal capture handler | M | **FIXED** `72a018bb` — defers to the registry when another modal is visible |
-| R-HK-4 | web | isEditableOrActivatable | M | OPEN — chords dead on any focused button/tab; predicate split specified (Space/Enter keep the full exemption) |
-| R-HK-5 | web | MasterAlarmPanel / VoiceIOButton | L | OPEN — hand-rolled guards contradict the one-rule comment |
+| R-HK-4 | web | isEditableOrActivatable | M | **FIXED** `4060c305` |
+| R-HK-5 | web | MasterAlarmPanel / VoiceIOButton | L | **FIXED** `4060c305` |
 | R-TR-1 | twin | trendRecorder + recordingStore | H | **FIXED** `72f4b9b4` — playhead drives the clock; red: expected 24 to be 24.5 |
 | R-TR-2 | mcc | SubsystemStrip direct CHANNEL_EXTRACTORS | M | **FIXED** `72f4b9b4` — resolves through the panel seam; memo keys on recording+clock revisions |
 | R-TR-3 | twin | TwinCheckpointSeed / reconstructCheckpoint | L | **FIXED** `72f4b9b4` — both producers stamp CHECKPOINT_VERSION |
