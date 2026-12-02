@@ -203,6 +203,29 @@ intended; no ?room= invite links exist (I1 routes only the documented
 with ?profile=); passLut fractional ms tolerated by every consumer; no
 snap.state mutation outside sim/; mint delegation loses no registry.
 
+## 8. Fresh sweeps (2026-12-02, HEAD 4060c305) — next-tier findings
+
+Three read-only sweeps at the post-fix HEAD. New findings only (catalogued
+items excluded); each cites file:line actually opened by the sweeping lead.
+
+### Twin / physics sweep (r-twin-sweep2)
+
+| ID | file:line | Sev | Pri | Status |
+|---|---|---|---|---|
+| T2-1 failover restores state but not the mission epoch — SGP4 track teleports ~76 deg, eclipse phase flips, marker slides off its own drawn track; silent | `twinTransport.ts:684-692,846-857`; `physicsEngine.ts:250,1841-1868` | **H** | P1 | IN FLIGHT `w-epoch-fix` (VERIFIED at source; the residual of 3D-I4) |
+| T2-2 restoreCheckpoint synthesizes 4 catalog recovery tails but scheduleRecoveryTailForFault defines 7 (+rw4 spin-up) — a checkpoint mid-tail restores FROZEN degraded telemetry (comms tx, bus V divided by, cell-1 sub-redline forever) | `physicsEngine.ts:1869-1897` vs `662-823` | **M** | P2 | OPEN |
+| T2-3 healthPenaltyForFault charges the fault TYPE max, not the paid amount — clearing a warn-only fault drops health 85→50, clearAllFaults pins the floor; recovery reads as worse than the fault | `physicsEngine.ts:585,609-638,1622-1624`; `twinStore.ts:1115-1118` | **M** | P2 | OPEN |
+| T2-4 groundPassPlanner null-run diagnostic can never fire (continue at 119-122 skips the check at 123) — "no passes" vs "no data" indistinguishable exactly where the block claims to fix it | `groundPassPlanner.ts:107-131` | L | P3 | OPEN |
+| T2-5 battery model contradicts itself: comment declares 4S1P (series sum voltage) while current math divides across parallel strings; V x I = 61 W vs loadDemand ~105 W | `physicsEngine.ts:61-71,499-517,1598-1610` | L | P3 | OPEN |
+| T2-6 eclipse declination derives doy from LOCAL calendar — pinned-epoch replay differs across machines west of UTC; knifes the beta edge, SoC-inclusive hash at risk | `physicsEngine.ts:1104-1112`; `sunGeometry.ts:60-69` | L | P3 | Mechanism VERIFIED; hash impact SUSPECTED |
+
+Clean negatives (checked, no action): eclipse sqrt/acos guards; inclination-0
+pass math; timer/listener teardown; Date.now() confinement; single-copy
+snapshot aliasing; Set/Map iteration determinism within a run.
+Beyond: no RW saturation model exists by construction; socketService
+room-seed restore has zero production consumers; SET_ATTITUDE_MODE accepts
+modes the loop does not model.
+
 ## 6. Beyond the brief
 
 - **Two competing onboarding surfaces**: ColdEntryBanner and LandingView
