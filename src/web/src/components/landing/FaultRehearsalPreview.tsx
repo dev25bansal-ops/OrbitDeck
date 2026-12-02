@@ -18,6 +18,8 @@
  */
 import React, { useId, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Play, RotateCcw, Terminal } from 'lucide-react';
+import { SAMPLE_AAR_RECORD } from '../../data/sampleAarRecord';
+import { baselineQualifier } from '../aar/aarEvaluatorObservations';
 
 interface Preset {
   readonly id: string;
@@ -38,7 +40,6 @@ interface Preset {
   readonly command: string;
   readonly stepHint: string;
   readonly durationS: number;
-  readonly scoreOutOf100: number;
 }
 
 const PRESETS: readonly Preset[] = [
@@ -61,7 +62,6 @@ const PRESETS: readonly Preset[] = [
     command: 'ISOLATE_RW2(backup=RW4)',
     stepHint: 'Safing RW-2 and handing torque authority to backup wheel RW-4',
     durationS: 44,
-    scoreOutOf100: 94,
   },
   {
     id: 'eps',
@@ -82,7 +82,6 @@ const PRESETS: readonly Preset[] = [
     command: 'SHED_NON_ESSENTIAL(tier=1)',
     stepHint: 'Shedding payload heaters to arrest main bus collapse',
     durationS: 38,
-    scoreOutOf100: 96,
   },
   {
     id: 'st1',
@@ -103,7 +102,6 @@ const PRESETS: readonly Preset[] = [
     command: 'SWITCH_STAR_TRACKER(active=ST2)',
     stepHint: 'Switching attitude estimator input to redundant head ST-2',
     durationS: 31,
-    scoreOutOf100: 98,
   },
 ];
 
@@ -376,7 +374,16 @@ export const FaultRehearsalPreview: React.FC<{ onOpenConsole: () => void }> = ({
             <div className="text-[11px] font-mono text-mcc-dim">
               {phase === 'recovered' ? (
                 <span className="text-mcc-nominal">
-                  Sample AAR score: {preset.scoreOutOf100} / 100 in {preset.durationS} s
+                  Sample AAR (worked example, not a live run): score {SAMPLE_AAR_RECORD.score} / 100
+                  in {SAMPLE_AAR_RECORD.durationSeconds} s
+                  <span className="block text-mcc-dim">
+                    steps {SAMPLE_AAR_RECORD.stepsCompleted} / {SAMPLE_AAR_RECORD.totalSteps} ·{' '}
+                    {SAMPLE_AAR_RECORD.mistakes.length} recorded mistake
+                    {SAMPLE_AAR_RECORD.mistakes.length === 1 ? '' : 's'} ·{' '}
+                    {SAMPLE_AAR_RECORD.durationSeconds} s vs expert{' '}
+                    {SAMPLE_AAR_RECORD.seniorBaselineComparison.expertTimeSeconds} s{' '}
+                    {baselineQualifier(SAMPLE_AAR_RECORD.seniorBaselineComparison.basis)}
+                  </span>
                 </span>
               ) : (
                 <span>Try injecting or recovering above, or run live:</span>

@@ -36,6 +36,17 @@
  *   - No trend line. The panel renders a table and three figures; it draws no
  *     chart, so there is nothing that could interpolate between points the
  *     data does not have.
+ *   - A PAGE IS NOT A HISTORY (N9). The panel requests `limit` records (50 by
+ *     default; the server hard-caps at 100), so a store holding more runs than
+ *     one page returns only its newest slice. The server's `total` is threaded
+ *     through `fetchAarHistory` so the panel can tell the two apart: when
+ *     `total` exceeds the returned page, a scope note says the figures cover
+ *     the newest N of M stored runs. Without it the tiles would present one
+ *     page as the customer's whole trajectory.
+ *   - A FAILED READ CAN BE RETRIED (N9). Every failure state carries a Retry
+ *     control that re-runs the read; "cannot read" is often transient (a
+ *     server restart, a dropped connection) and a panel with no way to try
+ *     again turns a blip into a dead end.
  *   - The baseline comparison carries its basis qualifier (`baselineQualifier`
  *     from components/aar/aarEvaluatorObservations, the same wording the
  *     debrief uses), because the expert figures are self-reported planning
@@ -52,7 +63,7 @@ export interface PilotReportProps {
 
 type View =
   | { kind: 'loading' }
-  | { kind: 'ready'; entries: AarHistoryEntry[] }
+  | { kind: 'ready'; entries: AarHistoryEntry[]; total: number | null }
   | { kind: 'failed'; reason: 'no-token' | 'http' | 'network'; status?: number };
 
 const FAILURE_TEXT: Record<'no-token' | 'http' | 'network', string> = {
@@ -154,22 +165,26 @@ function computeHeadline(entries: AarHistoryEntry[]): Headline {
 
 export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
   const [view, setView] = useState<View>({ kind: 'loading' });
+  // N9: bumped by the Retry control; the effect depends on it so a retry
+  // re-runs the same read it failed.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setView({ kind: 'loading' });
     void fetchAarHistory(limit).then((result) => {
       // A response for an unmounted panel must not touch state.
       if (cancelled) return;
       setView(
         result.ok
-          ? { kind: 'ready', entries: result.entries }
+          ? { kind: 'ready', entries: result.entries, total: result.total }
           : { kind: 'failed', reason: result.reason, status: result.status },
       );
     });
     return () => {
       cancelled = true;
     };
-  }, [limit]);
+  }, [limit, attempt]);
 
   return (
     <section
@@ -215,6 +230,16 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
               Run a local rehearsal in the console to inspect a debrief right away, or join a server room to persist runs across sessions.
             </p>
           )}
+          {/* N9: every failure is retryable — a server restart or a dropped
+              connection is transient, and a panel with no way to try again
+              turns a blip into a dead end. */}
+          <button
+            type="button"
+            onClick={() => setAttempt((n) => n + 1)}
+            className="mt-1 px-2.5 py-1 text-[11px] font-mono border border-mcc-line text-mcc-text bg-mcc-panel2 hover:bg-mcc-line transition-colors cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -226,16 +251,32 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
       )}
 
       {view.kind === 'ready' && view.entries.length > 0 && (
-        <PilotTrajectory entries={view.entries} />
+        <PilotTrajectory entries={view.entries} total={view.total} />
       )}
     </section>
   );
 };
 
-const PilotTrajectory: React.FC<{ entries: AarHistoryEntry[] }> = ({ entries }) => {
+const PilotTrajectory: React.FC<{ entries: AarHistoryEntry[]; total: number | null }> = ({
+  entries,
+  total,
+}) => {
   const headline = computeHeadline(entries);
+  // N9: the tiles are computed over `entries`, which is ONE page of the store.
+  // When the server said it holds more records than the page returned (or did
+  // not say how many it holds at all), say so — one page presented as the
+  // whole trajectory is a fabricated scope.
+  const pageIsPartial = total !== null && total > entries.length;
+  const totalUnknown = total === null;
   return (
     <>
+      {(pageIsPartial || totalUnknown) && (
+        <p data-testid="pilot-scope" className="text-[10px] text-mcc-caution mb-2">
+          {pageIsPartial
+            ? `Scope: the figures and table below cover the newest ${entries.length} of ${total} stored runs — one page, not the whole trajectory.`
+            : `Scope: the figures and table below cover the ${entries.length} stored runs this page returned; the store did not report how many exist in total.`}
+        </p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
         {headline.firstStoredRun !== null && (
           <div className="border border-mcc-line bg-mcc-panel2 p-2">

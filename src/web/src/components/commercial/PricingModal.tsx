@@ -276,8 +276,19 @@ const PlanCard: React.FC<{ plan: PlanDefinition; currentPlanId: string }> = ({ p
           </dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-mcc-dim">Purchase</dt>
-          <dd className="text-mcc-text text-right">{plan.selfServe ? 'Self-serve' : 'Quote only'}</dd>
+          <dt className="text-mcc-dim">Onboarding</dt>
+          <dd className="text-mcc-text text-right">
+            {plan.selfServe ? (
+              <>
+                <span className="block">Self-serve onboarding</span>
+                <span className="block text-[10px] text-mcc-dim font-normal normal-case leading-tight">
+                  ask us for an account — paid tiers activate through a billing event, not a cart
+                </span>
+              </>
+            ) : (
+              'Quote only'
+            )}
+          </dd>
         </div>
       </dl>
 

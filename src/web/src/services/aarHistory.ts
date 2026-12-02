@@ -48,9 +48,20 @@ export interface AarHistoryEntry {
 /**
  * Result shape follows `PersistAarResult` (./aarPersist.ts) so call sites read
  * the same in both directions: a tagged union, never a throw.
+ *
+ * `total` is the server's count of the caller's OWN stored records (the
+ * envelope documents `{ aars, total, returned, limit, offset }`; `total` counts
+ * the caller's records, not the store-wide line count). It is threaded through
+ * so a caller can tell a FULL history from one page of a longer one — the
+ * pilot report's headline tiles are computed over `entries`, and presenting
+ * them as the whole trajectory when `total > entries.length` would be a
+ * fabricated scope. When the envelope carries no finite `total` (a contract
+ * deviation; the shipped server always sends it), it is `null` — "the store
+ * did not say how many exist" — never coerced to `entries.length`, which
+ * would silently fabricate a complete history.
  */
 export type FetchAarHistoryResult =
-  | { ok: true; entries: AarHistoryEntry[] }
+  | { ok: true; entries: AarHistoryEntry[]; total: number | null }
   | { ok: false; reason: 'no-token' | 'http' | 'network'; status?: number };
 
 /** The server caps `limit` at 100 (`server.ts` GET /api/aar); mirror the clamp. */
@@ -95,13 +106,20 @@ export async function fetchAarHistory(
     return { ok: false, reason: 'http', status: res.status };
   }
 
-  const data = (await res.json().catch(() => null)) as { aars?: unknown } | null;
+  const data = (await res.json().catch(() => null)) as { aars?: unknown; total?: unknown } | null;
   if (!data || !Array.isArray(data.aars)) {
     // A 2xx whose body is not the documented envelope is a contract break —
     // report a failed read rather than an empty history.
     console.warn('[aarHistory] AAR history response was not the documented envelope.');
     return { ok: false, reason: 'http', status: res.status };
   }
+
+  // The caller's own record count, as the server stated it. Absent or
+  // non-finite → null ("the store did not say"), never a guess.
+  const total =
+    typeof data.total === 'number' && Number.isFinite(data.total) && data.total >= 0
+      ? data.total
+      : null;
 
   const entries: AarHistoryEntry[] = [];
   let skipped = 0;
@@ -130,5 +148,5 @@ export async function fetchAarHistory(
     console.warn(`[aarHistory] Skipped ${skipped} stored AAR entr${skipped === 1 ? 'y' : 'ies'} that were not renderable.`);
   }
 
-  return { ok: true, entries };
+  return { ok: true, entries, total };
 }

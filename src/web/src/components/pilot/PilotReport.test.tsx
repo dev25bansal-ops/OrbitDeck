@@ -32,7 +32,7 @@
  * path: `storedAt` values are fixed ISO strings, never `new Date()`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PilotReport } from './PilotReport';
 import type { StoredAarRecord } from '../../services/aarHistory';
 
@@ -237,6 +237,83 @@ describe('PilotReport — the three headline figures are computed from the data'
     const firstRow = screen.getByTestId('pilot-row-rec-b');
     expect(firstRow.textContent).toContain('not recorded');
     expect(firstRow.textContent).not.toContain(' 0 ');
+  });
+});
+
+describe('PilotReport — a paged store is not presented as full history (N9)', () => {
+  /*
+   * N9 (RED FIRST — both tests fail on the shipped panel): the report requests
+   * limit=50 (the server caps at 100), so on a store holding more runs the
+   * three headline tiles are computed over ONE PAGE while the panel wording
+   * presents them as the customer's whole trajectory. `fetchAarHistory` also
+   * discarded the server's `total`, so the panel could not even know the page
+   * was partial. And a failed read had no way to try again.
+   */
+  const pageOf50: FixtureEntry[] = Array.from({ length: 50 }, (_, i) => {
+    const id = `rec-page-${String(i).padStart(3, '0')}`;
+    return {
+      id,
+      storedAt: `2026-10-${String((i % 28) + 1).padStart(2, '0')}T09:00:00.000Z`,
+      record: storedRecord({ id, score: 60 + (i % 30), durationSeconds: 100 + i }),
+    };
+  });
+
+  it('states the page scope when the store holds more runs than the page returned', async () => {
+    stubFetchOk({ aars: pageOf50, total: 80, returned: 50, limit: 50, offset: 0 });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-table')).not.toBeNull();
+    });
+
+    // The panel must say the figures cover the newest 50 of 80, not "the
+    // history". Pre-fix there was no scope element at all.
+    const scope = screen.getByTestId('pilot-scope');
+    const scopeText = (scope.textContent ?? '').replace(/\s+/g, ' ');
+    expect(scopeText).toContain('80');
+    expect(scopeText).toContain('50');
+    expect(scopeText).toMatch(/stored runs/i);
+    // And it must not claim this IS the full history.
+    expect(scopeText).not.toMatch(/all stored runs|full history/i);
+  });
+
+  it('does not show a scope warning when the store confirms the page is the whole history', async () => {
+    stubFetchOk({ aars: FIXTURE, total: FIXTURE.length, returned: FIXTURE.length, limit: 50, offset: 0 });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-table')).not.toBeNull();
+    });
+    expect(screen.queryByTestId('pilot-scope')).toBeNull();
+  });
+
+  it('offers a Retry control on a failed read that re-invokes the fetch', async () => {
+    const mock = vi.fn<() => Promise<unknown>>(async () => {
+      throw new Error('Failed to fetch');
+    });
+    vi.stubGlobal('fetch', mock);
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-failure')).not.toBeNull();
+    });
+    expect(mock).toHaveBeenCalledTimes(1);
+
+    // Pre-fix: getByRole('button', { name: /retry/i }) threw "Unable to find
+    // role button /retry/i" — there was no control to try again.
+    const retry = screen.getByRole('button', { name: /retry/i });
+
+    mock.mockImplementationOnce(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ aars: FIXTURE, total: FIXTURE.length, returned: FIXTURE.length, limit: 50, offset: 0 }),
+    }));
+    fireEvent.click(retry);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-table')).not.toBeNull();
+    });
+    expect(mock).toHaveBeenCalledTimes(2);
   });
 });
 

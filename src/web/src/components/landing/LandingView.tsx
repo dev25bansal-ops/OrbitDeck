@@ -355,7 +355,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 </div>
                 <div className="flex items-baseline justify-between px-3.5 py-2.5 gap-3">
                   <dt className="text-mcc-dim">Artifact contents</dt>
-                  <dd className="text-mcc-text text-right">Score, timeline, mistakes, baseline</dd>
+                  <dd className="text-mcc-text text-right">Score, duration, mistakes, baseline</dd>
                 </div>
                 <div className="flex items-baseline justify-between px-3.5 py-2.5 gap-3">
                   <dt className="text-mcc-dim">External review</dt>

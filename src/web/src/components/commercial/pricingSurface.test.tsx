@@ -378,3 +378,36 @@ describe('pricing surface — the catalogue renders from the contract', () => {
     expect(container.textContent ?? '').toContain('365 days');
   });
 });
+
+describe('pricing surface — no self-serve PURCHASE claim (N7)', () => {
+  /*
+   * N7 (RED FIRST — fails on the shipped "Purchase: Self-serve" row): the
+   * contract's `selfServe: true` means "can be bought without talking to
+   * sales" (`src/shared/commercial.ts:325-329`), but no checkout UI and no
+   * self-service upgrade endpoint exist — the billing path is a verified
+   * provider webhook, and the adoption guide's licensing-costs.md says so
+   * itself ("There is no self-service upgrade endpoint"). The card therefore
+   * must not offer "Self-serve" under a "Purchase" heading. What is true today
+   * is self-serve ONBOARDING: an account is created by taking one, and paid
+   * tiers arrive through a billing event, not a cart. The row states that.
+   */
+  it('does not claim a self-serve purchase, and states the truthful onboarding path instead', async () => {
+    const container = await renderSurface();
+    const text = container.textContent ?? '';
+
+    // The defect: a purchase affordance that does not exist.
+    expect(text).not.toMatch(/Purchase/i);
+    expect(text).not.toMatch(/Self-serve\s*$/m);
+    expect(text).not.toMatch(/Buy now|Checkout|Add to cart/i);
+    // The truthful replacement is present on every card.
+    for (const plan of PLANS) {
+      const cardText = planCard(container, plan.id).textContent ?? '';
+      if (plan.selfServe) {
+        expect(cardText).toContain('Self-serve onboarding');
+        expect(cardText).toContain('ask us for an account');
+      } else {
+        expect(cardText).toContain('Quote only');
+      }
+    }
+  });
+});
