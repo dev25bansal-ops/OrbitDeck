@@ -66,6 +66,12 @@ vi.mock('../instructor/InstructorControlPanel', () => ({
 vi.mock('../commercial/PricingModal', () => ({
   PricingModal: () => null,
 }));
+// N3: the banner must compute its counts from the SAME modules LandingView
+// uses, not from copy typed next to the JSX. The 12-entry fixture is
+// deliberately different from the shipped 10 so a hardcoded "ten" cannot pass.
+vi.mock('../../scenarios/scenarioLibrary', () => ({
+  SCENARIO_LIBRARY: Array.from({ length: 12 }, (_, i) => ({ id: `fixture-${i}` })),
+}));
 
 /** Minimal ModalCtx — only the fields ModalLayer's paths read. */
 const makeCtx = (): ModalCtx => ({ aarRecord: null, clearAarRecord: vi.fn() }) as unknown as ModalCtx;
@@ -200,9 +206,29 @@ describe('PIN 3 · each callback fires exactly once from its own real control', 
   });
 });
 
+// ─── PIN 9 · the shipped counts are computed, not typed into the copy (N3) ────
+describe('PIN 9 · the shipped counts come from the same modules LandingView uses (N3)', () => {
+  it('renders the scenario count from SCENARIO_LIBRARY, not a hardcoded word', () => {
+    // THE DEFECT THIS PINS. The banner's second paragraph hardcoded "seven
+    // fault models, ten scenarios" while the real numbers live in
+    // SUPPORTED_FAULT_TYPES and SCENARIO_LIBRARY — the exact imports
+    // LandingView computes its own counts from. Adding or removing a scenario
+    // (or a fault) silently made the first-contact copy lie.
+    //
+    // The module is vi.mock'ed above to 12 entries; pre-fix the banner reads
+    // "ten" and this assertion fails. Non-vacuity on the other side: a banner
+    // that rendered the fixture's count by coincidence would have to contain
+    // "12" while the shipped corpus has never had twelve scenarios (the
+    // content-drift suite pins the real number at ten).
+    mount();
+    const text = renderedText();
+    expect(text).toContain('12');
+    expect(text).not.toMatch(/\bten\b/);
+  });
+});
+
 // ─── PIN 4 · the copy is honest about what the product is and is not ──────────
-describe('PIN 4 · the copy is honest about what the product is and is not', () => {
-  it('states the product, the negation and the limits — with no price or percentage claim', () => {
+describe('PIN 4 · the copy is honest about what the product is and is not', () => {  it('states the product, the negation and the limits — with no price or percentage claim', () => {
     mount();
     const text = renderedText();
 

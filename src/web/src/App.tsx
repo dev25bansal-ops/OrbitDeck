@@ -57,6 +57,38 @@ const LandingView = React.lazy(() =>
  */
 export type { AppViewMode };
 
+/**
+ * N4 (2026-12-02): drop the adoption guide's `?section=` deep link.
+ *
+ * AdoptionWorkspace writes `?section=` on every rail click and reads it on
+ * mount, but nothing ever cleared it when the visitor left the adopt view —
+ * so `open limits → navigate away → back to adopt` re-opened the register
+ * instead of the guide's first section, because the stale param outlived the
+ * visit it belonged to. App's URL-sync calls this whenever the active view is
+ * not 'adopt'; the write stays a replaceState (no history entry), and every
+ * OTHER query param is preserved — the same round-trip discipline the view
+ * and console sync already use. A fresh ?view=adopt&section=x deep link is
+ * untouched: it is read on mount, before any view change runs this.
+ *
+ * Exported so the contract is unit-tested without mounting App (which builds
+ * the twin store + worker transport).
+ */
+export function clearSectionParam(): void {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('section')) return;
+    params.delete('section');
+    const qs = params.toString();
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
+    );
+  } catch {
+    /* jsdom/private mode — URL sync is best-effort */
+  }
+}
+
 // T3D-6/T3D-7 fix: the deprecated vanilla three.js viewer (Satellite3DViewer.tsx)
 // and its VITE_USE_R3F selector flag are deleted — the R3F viewer is the only
 // viewer, so no env read is needed here anymore.
@@ -147,6 +179,11 @@ export function App() {
   // written solely while viewMode === 'mcc' (and dropped otherwise).
   useEffect(() => {
     try {
+      // N4: `?section=` belongs to the adopt view alone; leaving it must drop
+      // the param, or re-entry (and reload) re-opens the last-read section
+      // instead of the guide's first section. Runs before the early return
+      // below so a view/console pair that is already in sync still clears it.
+      if (viewMode !== 'adopt') clearSectionParam();
       const params = new URLSearchParams(window.location.search);
       // `view` is omitted ONLY for the landing front door, so it stays at bare
       // `/` (and `?view=landing` normalises to `/` after first paint). Every

@@ -18,7 +18,7 @@
  *  5. The markdown renderer produces real elements for headings, code, lists,
  *     tables and links — and never injects raw HTML.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { ADOPTION_GROUPS, ADOPTION_SECTIONS, adoptionPathFor } from '../../data/adoption/adoptionRegistry';
@@ -28,7 +28,12 @@ import { parseMarkdown } from './markdownParse';
 import { AdoptionWorkspace } from './AdoptionWorkspace';
 import { isModalOpen, closeModalId } from '../../state/modalStore';
 
-afterEach(cleanup);
+/** jsdom gives every test the same URL; reset it so a case that navigates
+ *  (the N2 link-click test writes ?section=) cannot steer the next mount. */
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 describe('adoption registry <-> compiled content parity', () => {
   it('declares at least one section', () => {
@@ -60,7 +65,11 @@ describe('adoption registry <-> compiled content parity', () => {
       // the union of every section's, checked once per real section below.
       const body = getAdoptionMarkdown(slug);
       // Markdown links whose target is a bare slug (not http, not a file path).
-      for (const m of body.matchAll(/\]\(([a-z0-9][a-z0-9-]*)\)/g)) {
+      // 2026-12-02 (N2): the original pattern only matched `](slug)`, so the
+      // TEN `](slug.md)` links in the shipped corpus were never even
+      // resolution-checked — the renderer refused both forms. `(?:\.md)?`
+      // brings the .md form under the same check (the renderer strips .md).
+      for (const m of body.matchAll(/\]\(([a-z0-9][a-z0-9_-]*)(?:\.md)?\)/g)) {
         if (!declared.has(m[1])) broken.push(`${slug} -> ${m[1]}`);
       }
     }
@@ -166,6 +175,92 @@ describe('Markdown renderer', () => {
     expect(container.textContent).toContain('bad');
     expect(container.innerHTML).not.toContain('javascript:');
   });
+
+  /**
+   * N2 (2026-12-02): THE DEAD CROSS-SECTION LINKS.
+   *
+   * Every in-guide link is written as a bare slug — `[x](lab-deployment)` or
+   * `[x](licensing-costs.md)` — because the content is a directory of markdown
+   * files. The parser accepts both, but the renderer's SAFE_HREF whitelist
+   * (https?:// | # | /…) rejected them, so 48 bare-slug and 10 .md links in the
+   * SHIPPED corpus rendered as PLAIN TEXT SPANS: the reader clicks into
+   * nothing. Pre-fix, all four assertions below fail because zero anchors
+   * render (each label is a <span>).
+   *
+   * The contract fixed here: an in-guide link is a REAL anchor whose href
+   * carries the deep link (?view=adopt&section=<slug>, .md stripped), and a
+   * click calls onNavigateSection with the slug WITHOUT a page reload
+   * (preventDefault; jsdom would throw "Not implemented: navigation" on a real
+   * anchor default).
+   */
+  it('renders bare-slug and .md guide links as real anchors that navigate in-app (N2)', () => {
+    const onNavigateSection = vi.fn();
+    const { container } = render(
+      <Markdown
+        source={'See [deploy](lab-deployment) and [cost](licensing-costs.md).'}
+        onNavigateSection={onNavigateSection}
+      />,
+    );
+
+    const links = Array.from(container.querySelectorAll('a'));
+    expect(links.map((a) => a.textContent)).toEqual(['deploy', 'cost']);
+    expect(links[0].getAttribute('href')).toBe('?view=adopt&section=lab-deployment');
+    expect(links[1].getAttribute('href')).toBe('?view=adopt&section=licensing-costs');
+
+    fireEvent.click(links[0]);
+    fireEvent.click(links[1]);
+    expect(onNavigateSection.mock.calls.map((c) => c[0])).toEqual(['lab-deployment', 'licensing-costs']);
+  });
+
+  it('keeps external links external and refuses everything else — unchanged (N2 boundary)', () => {
+    const onNavigateSection = vi.fn();
+    const { container } = render(
+      <Markdown
+        source={'[ext](https://example.com) [frag](#x) [root](/docs/x) [bad](javascript:alert(1)) [proto](//evil.example)'}
+        onNavigateSection={onNavigateSection}
+      />,
+    );
+    const links = Array.from(container.querySelectorAll('a'));
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://example.com', '#x', '/docs/x']);
+    // The two unsafe targets stay plain text, never dead anchors.
+    expect(container.textContent).toContain('bad');
+    expect(container.textContent).toContain('proto');
+    expect(container.innerHTML).not.toContain('javascript:');
+    expect(container.innerHTML).not.toContain('//evil.example');
+  });
+
+  it('renders guide links as plain text when the caller supplies no navigation (direct mounts)', () => {
+    // The component stays usable without a Workspace: a bare <Markdown> must not
+    // emit an anchor that would navigate the document and reload the page.
+    const { container } = render(<Markdown source={'[deploy](lab-deployment)'} />);
+    expect(container.querySelectorAll('a')).toHaveLength(0);
+    expect(container.textContent).toBe('deploy');
+  });
+
+  /**
+   * N2, end-to-end shape: the test gap the sweep named. The corpus test above
+   * proves every target RESOLVES; this proves the workspace RENDERS a clickable
+   * anchor for one — the shipped default section's own body — and that clicking
+   * it moves the active section without a reload.
+   */
+  it('a rendered guide body link moves the active section in AdoptionWorkspace (N2)', async () => {
+    render(<AdoptionWorkspace />);
+    const first = adoptionPathFor('universities')[0];
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(first.title);
+
+    // The default section (builder-one-pager) links to its neighbours by bare
+    // slug; the body arrives through React.lazy, hence findByRole.
+    const link = await screen.findByRole('link', { name: /licensing and cost/i });
+    fireEvent.click(link);
+
+    // The title of the licensing-costs section is now the page heading, and the
+    // URL contract was written by the same selectSlug the rail buttons use.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
+      ADOPTION_SECTIONS.find((s) => s.slug === 'licensing-costs')?.title,
+    );
+    expect(new URLSearchParams(window.location.search).get('section')).toBe('licensing-costs');
+  });
+
 });
 
 describe('AdoptionWorkspace', () => {
@@ -243,4 +338,5 @@ describe('AdoptionWorkspace', () => {
     expect(copy).toContain('spacecraftModels.ts');
     expect(copy).toContain('groundStations.ts');
   });
+
 });

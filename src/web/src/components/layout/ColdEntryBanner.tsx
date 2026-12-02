@@ -29,14 +29,18 @@
  * per keypress), so closing an opened modal never eats the onboarding.
  *
  * COPY PROVENANCE. Every number below is a build fact, not a marketing claim:
- * seven faults and ten scenarios are the shipped `SUPPORTED_FAULT_TYPES` and
- * `scenarios/library/` counts; the positioning sentence is the defensible claim
- * recorded in docs/pricing.md §6.1 (CyberRTS comparison) and §3 of
- * docs/startup-strategy.md. If those files change, this copy is wrong — the
- * ordering of the statements matches the repo's evidence discipline.
+ * the fault-model and scenario counts are COMPUTED from the same modules
+ * LandingView's hero copy uses — SUPPORTED_FAULT_TYPES (@shared/faultNames)
+ * and SCENARIO_LIBRARY (scenarios/scenarioLibrary) — so adding or removing a
+ * scenario updates first-contact copy automatically instead of letting it
+ * silently lie (N3: these used to be the hardcoded words "seven"/"ten"). The
+ * positioning sentence is the defensible claim recorded in docs/pricing.md
+ * §6.1 (CyberRTS comparison) and §3 of docs/startup-strategy.md.
  */
 import React, { useEffect, useState } from 'react';
 import { X, ArrowRight, ShieldAlert } from 'lucide-react';
+import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
+import { SCENARIO_LIBRARY } from '../../scenarios/scenarioLibrary';
 import { isAnyModalOpen } from '../../state/modalStore';
 
 const DISMISS_KEY = 'orbitdeck.coldEntry.dismissed';
@@ -165,8 +169,8 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ placement, onN
             and not connected to any real vehicle.
           </p>
           <p className="mt-1 text-[11px] leading-snug text-mcc-dim">
-            You are looking at a live rehearsal console: a running twin, seven fault models, ten
-            scenarios. Nothing here is flight data.
+            You are looking at a live rehearsal console: a running twin, {SUPPORTED_FAULT_TYPES.length} fault
+            models, {SCENARIO_LIBRARY.length} scenarios. Nothing here is flight data.
           </p>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
             <button

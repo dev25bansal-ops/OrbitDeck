@@ -17,6 +17,27 @@ const MAX_SOURCE_LENGTH = 100_000;
 const SAFE_HREF = /^(https?:\/\/|#|\/(?!\/))/;
 
 /**
+ * N2: in-guide cross-section links. The adoption corpus is a directory of
+ * markdown files, so every section links to its neighbours by BARE SLUG —
+ * `[x](lab-deployment)` or `[x](licensing-costs.md)`. Those are neither
+ * external URLs nor site paths, so they fall through SAFE_HREF; before this
+ * fix they rendered as plain text spans and 58 in-guide links were dead.
+ * A target is a section slug when it is one lowercase word and (optionally)
+ * a `.md` suffix — no scheme, no `#`, no slashes.
+ */
+const INTERNAL_SECTION = /^([a-z0-9][a-z0-9_-]*?)(\.md)?$/;
+
+/** The section slug an in-guide href names, or null when the href is not one. */
+function internalSectionSlug(href: string): string | null {
+  if (SAFE_HREF.test(href)) return null;
+  const m = INTERNAL_SECTION.exec(href);
+  return m ? m[1] : null;
+}
+
+/** N2: navigation callback for in-guide links; owned by AdoptionWorkspace. */
+export type NavigateSection = (slug: string) => void;
+
+/**
  * Single combined token regex, scanned once with exec() advancing lastIndex.
  * Groups: 1=code, 2=bold, 3=asterisk-italic, 4=underscore-italic, 5=link label, 6=link href.
  * Each alternative is anchored at the scan position by the global exec loop,
@@ -25,7 +46,7 @@ const SAFE_HREF = /^(https?:\/\/|#|\/(?!\/))/;
  */
 const INLINE_TOKEN = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|_([^_]+)_|\[([^\]]+)\]\(([^)\s]+)\)/g;
 
-function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
+function renderInline(text: string, keyPrefix = 'i', onNavigateSection?: NavigateSection): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let n = 0;
   let last = 0;
@@ -48,9 +69,9 @@ function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
         </code>,
       );
     } else if (m[2] !== undefined) {
-      nodes.push(<strong key={key} className="font-bold text-mcc-text">{renderInline(m[2], key)}</strong>);
+      nodes.push(<strong key={key} className="font-bold text-mcc-text">{renderInline(m[2], key, onNavigateSection)}</strong>);
     } else if (m[3] !== undefined || m[4] !== undefined) {
-      nodes.push(<em key={key} className="italic">{renderInline(m[3] ?? m[4]!, key)}</em>);
+      nodes.push(<em key={key} className="italic">{renderInline(m[3] ?? m[4]!, key, onNavigateSection)}</em>);
     } else if (m[5] !== undefined) {
       const label = m[5];
       const href = m[6] ?? '';
@@ -66,8 +87,31 @@ function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
           </a>,
         );
       } else {
-        // Unsafe href: render the label as plain text in a span, never a dead <a>.
-        nodes.push(<span key={key}>{label}</span>);
+        // N2: an in-guide cross-section link (`slug` or `slug.md`). When the
+        // caller supplied navigation, render a REAL anchor carrying the deep
+        // link and move the active section in place — never a document
+        // navigation. Without a callback (a bare <Markdown> mount) it must
+        // stay plain text: an anchor with a query-string href would reload
+        // the page and land nowhere.
+        const slug = internalSectionSlug(href);
+        if (slug !== null && onNavigateSection) {
+          nodes.push(
+            <a
+              key={key}
+              href={`?view=adopt&section=${slug}`}
+              className="text-mcc-info underline hover:text-mcc-text"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateSection(slug);
+              }}
+            >
+              {label}
+            </a>,
+          );
+        } else {
+          // Unsafe href: render the label as plain text in a span, never a dead <a>.
+          nodes.push(<span key={key}>{label}</span>);
+        }
       }
     }
     last = token.lastIndex;
@@ -79,19 +123,19 @@ function renderInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
 }
 
 /** Render one parsed block to a React element. */
-function renderBlock(b: Block, k: string): React.ReactNode {
+function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): React.ReactNode {
   switch (b.kind) {
     case 'heading': {
       const cls =
         b.level <= 2
           ? 'text-sm font-bold text-mcc-text mt-5 mb-2 first:mt-0'
           : 'text-xs font-bold text-mcc-text mt-4 mb-1.5';
-      return React.createElement(`h${Math.min(b.level + 1, 6)}`, { key: k, className: cls }, renderInline(b.text, k));
+      return React.createElement(`h${Math.min(b.level + 1, 6)}`, { key: k, className: cls }, renderInline(b.text, k, onNavigateSection));
     }
     case 'paragraph':
       return (
         <p key={k} className="text-[13px] leading-relaxed text-mcc-dim">
-          {renderInline(b.text, k)}
+          {renderInline(b.text, k, onNavigateSection)}
         </p>
       );
     case 'code':
@@ -106,7 +150,7 @@ function renderBlock(b: Block, k: string): React.ReactNode {
     case 'list': {
       const items = b.items.map((it, idx) => (
         <li key={`${k}-${idx}`} className="pl-1">
-          {renderInline(it, `${k}-${idx}`)}
+          {renderInline(it, `${k}-${idx}`, onNavigateSection)}
         </li>
       ));
       return b.ordered ? (
@@ -118,7 +162,7 @@ function renderBlock(b: Block, k: string): React.ReactNode {
     case 'quote':
       return (
         <blockquote key={k} className="border-l-2 border-mcc-caution pl-3 text-[13px] text-amber-200/90">
-          {renderInline(b.text, k)}
+          {renderInline(b.text, k, onNavigateSection)}
         </blockquote>
       );
     case 'rule':
@@ -131,7 +175,7 @@ function renderBlock(b: Block, k: string): React.ReactNode {
               <tr className="bg-mcc-panel2">
                 {b.header.map((h, idx) => (
                   <th key={idx} className="text-left px-2 py-1 font-bold text-mcc-text border-b border-mcc-line">
-                    {renderInline(h, `${k}-h-${idx}`)}
+                    {renderInline(h, `${k}-h-${idx}`, onNavigateSection)}
                   </th>
                 ))}
               </tr>
@@ -141,7 +185,7 @@ function renderBlock(b: Block, k: string): React.ReactNode {
                 <tr key={rIdx} className={rIdx % 2 ? 'bg-mcc-panel/40' : ''}>
                   {row.map((c, cIdx) => (
                     <td key={cIdx} className="px-2 py-1 text-mcc-dim border-b border-mcc-line/60">
-                      {renderInline(c, `${k}-${rIdx}-${cIdx}`)}
+                      {renderInline(c, `${k}-${rIdx}-${cIdx}`, onNavigateSection)}
                     </td>
                   ))}
                 </tr>
@@ -154,17 +198,36 @@ function renderBlock(b: Block, k: string): React.ReactNode {
 }
 
 /** Memoized per-block renderer so unchanged blocks are not re-rendered. */
-const BlockRenderer = React.memo(function BlockRenderer({ block, index }: { block: Block; index: number }) {
-  return <>{renderBlock(block, `b${index}`)}</>;
+const BlockRenderer = React.memo(function BlockRenderer({
+  block,
+  index,
+  onNavigateSection,
+}: {
+  block: Block;
+  index: number;
+  onNavigateSection?: NavigateSection;
+}) {
+  return <>{renderBlock(block, `b${index}`, onNavigateSection)}</>;
 });
 
 /** Render a whole markdown document. */
-export const Markdown: React.FC<{ source: string; className?: string }> = ({ source, className }) => {
+export const Markdown: React.FC<{
+  source: string;
+  className?: string;
+  /**
+   * N2: move to an in-guide section (`[x](slug)` / `[x](slug.md)` links).
+   * Without it those links render as plain text — a bare <Markdown> must not
+   * emit an anchor whose query-string href would reload the page.
+   */
+  onNavigateSection?: NavigateSection;
+}> = ({ source, className, onNavigateSection }) => {
   const capped = source.length > MAX_SOURCE_LENGTH ? source.slice(0, MAX_SOURCE_LENGTH) : source;
   const blocks = React.useMemo(() => parseMarkdown(capped), [capped]);
   const rendered = React.useMemo(
-    () => blocks.map((b, idx) => <BlockRenderer key={`b${idx}`} block={b} index={idx} />),
-    [blocks],
+    () => blocks.map((b, idx) => (
+      <BlockRenderer key={`b${idx}`} block={b} index={idx} onNavigateSection={onNavigateSection} />
+    )),
+    [blocks, onNavigateSection],
   );
   return (
     <div className={className ?? 'space-y-3'}>

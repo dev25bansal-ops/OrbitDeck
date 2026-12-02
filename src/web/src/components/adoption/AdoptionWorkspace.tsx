@@ -30,9 +30,11 @@ import { openModalId } from '../../state/modalStore';
 const AdoptionBody = React.lazy(async () => {
   const mod = await import('./adoptionContent');
   return {
-    default: ({ slug }: { slug: string }) => {
+    default: ({ slug, onNavigateSection }: { slug: string; onNavigateSection: (slug: string) => void }) => {
       const source = mod.getAdoptionMarkdown(slug);
-      return <Markdown source={source} />;
+      // N2: in-guide cross-section links (`[x](lab-deployment)`) move the
+      // active section in place through the same selectSlug the rail uses.
+      return <Markdown source={source} onNavigateSection={onNavigateSection} />;
     },
   };
 });
@@ -40,7 +42,9 @@ const AdoptionBody = React.lazy(async () => {
 const LimitsBody = React.lazy(async () => {
   const mod = await import('./adoptionContent');
   return {
-    default: () => <Markdown source={mod.getAdoptionMarkdown('__limits__')} />,
+    default: ({ onNavigateSection }: { onNavigateSection: (slug: string) => void }) => (
+      <Markdown source={mod.getAdoptionMarkdown('__limits__')} onNavigateSection={onNavigateSection} />
+    ),
   };
 });
 
@@ -230,7 +234,7 @@ export const AdoptionWorkspace: React.FC = () => {
     <footer className="sr-only">Adoption guide</footer>
                   <RouteErrorBoundary routeName={`/adopt/${active.slug}`}>
                     <Suspense fallback={<div className="text-xs text-mcc-info animate-pulse">Loading section…</div>}>
-                      <AdoptionBody slug={active.slug} />
+                      <AdoptionBody slug={active.slug} onNavigateSection={selectSlug} />
                     </Suspense>
                   </RouteErrorBoundary>
                 </>
@@ -250,7 +254,7 @@ export const AdoptionWorkspace: React.FC = () => {
               {showLimits && (
                 <RouteErrorBoundary routeName="/adopt/limits">
                   <Suspense fallback={<div className="text-xs text-mcc-info animate-pulse">Loading limits register…</div>}>
-                    <LimitsBody />
+                    <LimitsBody onNavigateSection={selectSlug} />
                   </Suspense>
                 </RouteErrorBoundary>
               )}

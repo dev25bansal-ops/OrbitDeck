@@ -105,6 +105,41 @@ export interface ModalDef {
   render: (ctx: ModalCtx, close: () => void) => ReactNode;
 }
 
+/**
+ * N1 (2026-12-02): the adoption guide's FMECA-mapping entry.
+ *
+ * The FMECA modal's "Open the adoption guide" step used to call
+ * ctx.onNavigateView('adopt') and nothing else. AdoptionWorkspace resolves a
+ * STICKY `?section=` on mount, so the visitor who had just mapped their FMECA
+ * landed on whatever section was last open — possibly the limits register —
+ * rather than the guide's own FMECA→scenario walkthrough. The callback was
+ * type-correct; the defect was the stale param. This is the slug the door
+ * writes so the next step is deterministic.
+ */
+export const FMECA_ADOPTION_SECTION = 'fmeca-to-scenario';
+
+/**
+ * N1: write the adopt deep link at the FMECA door, OVERWRITING any stale
+ * section, immediately before the view switch. Kept here (not in App) so the
+ * door and its target slug are declared together and unit-tested as a pair.
+ */
+export function setAdoptionSectionForFmeca(): void {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    params.set('view', 'adopt');
+    params.set('section', FMECA_ADOPTION_SECTION);
+    window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+    // If the workspace is ALREADY mounted (the modal was opened from inside
+    // the guide), a replaceState alone never reaches it — AdoptionWorkspace
+    // re-reads `?section=` on popstate, which is exactly the signal a
+    // same-document URL update emits. Dispatching it makes the door
+    // deterministic on both paths: fresh mount (reads the URL) and live move.
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  } catch {
+    /* jsdom/private mode — the view switch itself still works */
+  }
+}
+
 // ── lazy modal chunks (unchanged code-split discipline: each <~30KB) ────────
 const AICoPilotModal = React.lazy(() => import('../ai/AICoPilotModal').then(m => ({ default: m.AICoPilotModal })));
 const MLAnomalyMonitorModal = React.lazy(() => import('../ml/MLAnomalyMonitorModal').then(m => ({ default: m.MLAnomalyMonitorModal })));
@@ -214,6 +249,11 @@ export const MODAL_DEFS: readonly ModalDef[] = [
         onOpenAdoption={
           ctx.onNavigateView
             ? () => {
+                // N1: deterministic next step. Write the guide's FMECA entry
+                // over any stale ?section= BEFORE switching views, so the
+                // workspace's mount-time read lands there — not on the last
+                // section the visitor happened to have open.
+                setAdoptionSectionForFmeca();
                 close();
                 ctx.onNavigateView?.('adopt');
               }
