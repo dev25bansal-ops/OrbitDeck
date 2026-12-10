@@ -128,8 +128,8 @@ describe('K2-03: a malformed telemetry_signatures entry EXCLUDES the pack', () =
         {
           code: 'fault/inert-parameter',
           message: 'synthetic inert-parameter warning',
-          fault: 'BATTERY_CELL2_THERMAL_RUNAWAY',
-          keys: ['internal_short_resistance_ohm'],
+          fault: 'STAR_TRACKER_LOCK_LOSS',
+          keys: ['quaternion_noise_sigma'],
         },
       ],
     };

@@ -273,24 +273,41 @@ describe('A4: inert keys still compile and resolve byte-identically', () => {
   });
 
   it('resolveScenarioFault carries inert keys verbatim in injectParams', () => {
+    // Fixture uses STAR_TRACKER keys: still inert after Slice B (Slice C decides).
     const r = resolveScenarioFault({
-      id: 'SCN-ADCS-01',
-      faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+      id: 'SCN-ADCS-03',
+      faultType: 'STAR_TRACKER_LOCK_LOSS',
       injectParams: {
-        internal_short_resistance_ohm: 0.5,
-        exothermic_heating_rate_c_per_sec: 2.5,
-        terminal_temperature_c: 180,
-        voltage_decay_rate_v_per_sec: 0.8,
+        corrupted_pattern_matching: true,
+        tracked_stars_drop_to: 2,
+        quaternion_noise_sigma: 0.5,
       },
     });
-    expect(r.fault).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(r.fault).toBe('STAR_TRACKER_LOCK_LOSS');
     expect(r.usedAuthoredFault).toBe(true);
     expect(r.intensity).toBe(1.0);
     expect(r.injectParams).toEqual({
-      internal_short_resistance_ohm: 0.5,
-      exothermic_heating_rate_c_per_sec: 2.5,
-      terminal_temperature_c: 180,
-      voltage_decay_rate_v_per_sec: 0.8,
+      corrupted_pattern_matching: true,
+      tracked_stars_drop_to: 2,
+      quaternion_noise_sigma: 0.5,
+    });
+  });
+
+  it('G2 Slice B descope: internal_short_resistance_ohm no longer crosses for BATTERY', () => {
+    const r = resolveScenarioFault({
+      id: 'SCN-EPS-02',
+      faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+      injectParams: {
+        internal_short_resistance_ohm: 0.08,
+        exothermic_heating_rate_c_per_sec: 0.8,
+        terminal_temperature_c: 88,
+        voltage_decay_rate_v_per_sec: 0.03,
+      },
+    });
+    expect(r.injectParams).toEqual({
+      exothermic_heating_rate_c_per_sec: 0.8,
+      terminal_temperature_c: 88,
+      voltage_decay_rate_v_per_sec: 0.03,
     });
   });
 

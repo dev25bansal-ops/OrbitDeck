@@ -21,7 +21,6 @@ inject:
   fault_type: "exothermic_thermal_runaway"
   onset_time_s: 5.0
   parameters:
-    internal_short_resistance_ohm: 0.08
     exothermic_heating_rate_c_per_sec: 0.8
     terminal_temperature_c: 88.0
     voltage_decay_rate_v_per_sec: 0.03

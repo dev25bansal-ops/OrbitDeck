@@ -69,9 +69,7 @@ import { FAULT_MODELS, type FaultModel } from '../../src/scenarios/faultModels';
  * is a new fault arriving in this set by accident — adding a name here is a
  * visible diff a reviewer must approve.
  */
-const ZERO_PARAMETER_EXEMPTIONS: ReadonlySet<string> = new Set([
-  'BATTERY_CELL2_THERMAL_RUNAWAY',
-]);
+const ZERO_PARAMETER_EXEMPTIONS: ReadonlySet<string> = new Set<string>([]);
 
 /**
  * Per-fault effect epsilon: the minimum absolute change in the observable

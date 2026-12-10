@@ -88,13 +88,14 @@ const readKeys = (): string[] =>
 
 describe('NEW-FROUTE-1: the measured partition, stated in code', () => {
   it('walks every whitelisted key (guards a silently empty table)', () => {
-    expect(allKeys).toHaveLength(19);
+    expect(allKeys).toHaveLength(18);
   });
 
-  it('is exactly twelve live keys, pinned by name (G2 Slice A)', () => {
+  it('is exactly fifteen live keys, pinned by name (G2 Slice B)', () => {
     expect(readKeys().sort()).toEqual([
       'bus_voltage_floor_v',
       'drop_rate_db_per_sec',
+      'exothermic_heating_rate_c_per_sec',
       'friction_coeff_initial',
       'friction_coeff_terminal',
       'friction_rate_per_sec',
@@ -104,13 +105,15 @@ describe('NEW-FROUTE-1: the measured partition, stated in code', () => {
       'sensor_temp_drop_c_per_sec',
       'sensor_temp_floor_c',
       'terminal_pressure_bar',
+      'terminal_temperature_c',
       'tracked_stars_drop_to',
+      'voltage_decay_rate_v_per_sec',
     ]);
   });
 
-  it('reads no whitelisted key at all for BATTERY_CELL2_THERMAL_RUNAWAY', () => {
+  it('reads every whitelisted battery key (Slice B retired the zero-parameter exemption)', () => {
     for (const key of SUPPORTED_FAULT_PARAMETERS.BATTERY_CELL2_THERMAL_RUNAWAY) {
-      expect(engineReadLines(key), `${key} must not be read by the twin`).toEqual([]);
+      expect(engineReadLines(key).length, `${key} must be read by the twin`).toBeGreaterThan(0);
     }
   });
 });
@@ -198,21 +201,16 @@ describe('A4: INERT_FAULT_PARAMETERS partition invariant', () => {
     INERT_FAULT_PARAMETERS,
   ).flatMap(([fault, keys]) => keys.map((key) => [fault, key] as const));
 
-  it('states exactly the 7 inert keys, by fault (G2 Slice A: RW-2 descope)', () => {
-    expect(allInertKeys).toHaveLength(7);
+  it('states exactly the 3 inert keys, by fault (G2 Slice B: battery wired)', () => {
+    expect(allInertKeys).toHaveLength(3);
     const byFault = (fault: SupportedFaultType): string[] =>
       [...INERT_FAULT_PARAMETERS[fault]].sort();
     // G2 Slice A: friction_coeff_initial/terminal wired live; the four
     // narrative-only RW-2 keys descoped from the allow-list entirely.
     expect(byFault('RW2_BEARING_DEGRADATION')).toEqual([]);
-    expect(byFault('BATTERY_CELL2_THERMAL_RUNAWAY')).toEqual(
-      [
-        'exothermic_heating_rate_c_per_sec',
-        'internal_short_resistance_ohm',
-        'terminal_temperature_c',
-        'voltage_decay_rate_v_per_sec',
-      ],
-    );
+    // G2 Slice B: the three thermal-curve keys wired live;
+    // internal_short_resistance_ohm descoped from the allow-list entirely.
+    expect(byFault('BATTERY_CELL2_THERMAL_RUNAWAY')).toEqual([]);
     expect(byFault('STAR_TRACKER_LOCK_LOSS')).toEqual([
       'corrupted_pattern_matching',
       'quaternion_noise_sigma',
@@ -248,26 +246,30 @@ describe('A4: INERT_FAULT_PARAMETERS partition invariant', () => {
     const inertSet = new Set<string>(allInertKeys.map(([, key]) => key));
     const derivedLive = [...supportedSet].filter((key) => !inertSet.has(key)).sort();
     expect(derivedLive).toEqual(readKeys().sort());
-    expect(derivedLive).toHaveLength(12);
-    expect(inertSet.size).toBe(7);
-    expect(supportedSet.size).toBe(19);
+    expect(derivedLive).toHaveLength(15);
+    expect(inertSet.size).toBe(3);
+    expect(supportedSet.size).toBe(18);
   });
 });
 
 describe('A4: inertFaultParameterKeys (declared-key diagnostic)', () => {
   it('returns the declared inert keys, sorted, and ignores live keys', () => {
-    // Fixture uses BATTERY keys: still inert after Slice A (Slice B wires them).
+    // Fixture uses STAR_TRACKER keys: still inert after Slice B (Slice C decides).
+    expect(
+      inertFaultParameterKeys('STAR_TRACKER_LOCK_LOSS', {
+        corrupted_pattern_matching: true,
+        tracked_stars_drop_to: 1,
+        quaternion_noise_sigma: 0.25,
+      }),
+    ).toEqual(['corrupted_pattern_matching', 'quaternion_noise_sigma']);
+    // Slice B claim: the battery thermal curve is never inert now.
     expect(
       inertFaultParameterKeys('BATTERY_CELL2_THERMAL_RUNAWAY', {
-        internal_short_resistance_ohm: 0.08,
         exothermic_heating_rate_c_per_sec: 0.8,
         terminal_temperature_c: 88,
+        voltage_decay_rate_v_per_sec: 0.03,
       }),
-    ).toEqual([
-      'exothermic_heating_rate_c_per_sec',
-      'internal_short_resistance_ohm',
-      'terminal_temperature_c',
-    ]);
+    ).toEqual([]);
     // RW-2 has no inert keys left: every declared key is live or unknown.
     expect(
       inertFaultParameterKeys('RW2_BEARING_DEGRADATION', {
@@ -305,19 +307,27 @@ describe('A4: inertFaultParameterKeys (declared-key diagnostic)', () => {
 
 describe('A4: inertFaultParameterProblem (structured diagnostic)', () => {
   it('names the code, fault, keys and a human message when inert keys are declared', () => {
-    // G2 Slice A: RW-2 has no inert keys left, so the diagnostic's named
-    // example is a BATTERY key (Slice B retires this fixture again).
-    const problem = inertFaultParameterProblem('BATTERY_CELL2_THERMAL_RUNAWAY', {
-      internal_short_resistance_ohm: 0.08,
-      terminal_temperature_c: 88,
+    // G2 Slice B: battery has no inert keys left either, so the diagnostic's
+    // named example is a STAR_TRACKER pair (Slice C retires this fixture).
+    const problem = inertFaultParameterProblem('STAR_TRACKER_LOCK_LOSS', {
+      corrupted_pattern_matching: true,
+      quaternion_noise_sigma: 0.25,
     });
     expect(problem).not.toBeNull();
     expect(problem?.code).toBe('fault/inert-parameter');
-    expect(problem?.fault).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
-    expect(problem?.keys).toEqual(['internal_short_resistance_ohm', 'terminal_temperature_c']);
-    expect(problem?.message).toContain('internal_short_resistance_ohm');
-    expect(problem?.message).toContain('terminal_temperature_c');
-    expect(problem?.message).toContain('BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(problem?.fault).toBe('STAR_TRACKER_LOCK_LOSS');
+    expect(problem?.keys).toEqual(['corrupted_pattern_matching', 'quaternion_noise_sigma']);
+    expect(problem?.message).toContain('corrupted_pattern_matching');
+    expect(problem?.message).toContain('quaternion_noise_sigma');
+    expect(problem?.message).toContain('STAR_TRACKER_LOCK_LOSS');
+    // And the Slice B claim itself: the battery thermal curve is never inert.
+    expect(
+      inertFaultParameterProblem('BATTERY_CELL2_THERMAL_RUNAWAY', {
+        exothermic_heating_rate_c_per_sec: 0.8,
+        terminal_temperature_c: 88,
+        voltage_decay_rate_v_per_sec: 0.03,
+      }),
+    ).toBeNull();
     // And the Slice A claim itself: the RW-2 friction curve is never inert.
     expect(
       inertFaultParameterProblem('RW2_BEARING_DEGRADATION', {

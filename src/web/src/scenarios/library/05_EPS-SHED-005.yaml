@@ -25,15 +25,16 @@ inject:
   fault_type: exothermic_thermal_runaway   # alias → BATTERY_CELL2_THERMAL_RUNAWAY
   onset_time_s: 5.0
   intensity: 1.3   # hotter ramp than the nominal 1.0 pack: the crisis lands sooner
-  # K2-04 closing: the battery arm now READS these four keys (physicsEngine.ts
-  # BATTERY arm). This pack runs a HOTTER ramp than the nominal pack — the
-  # crisis lands sooner — expressed as a faster heating rate, not as the
-  # intensity multiplier alone, so the pack documents its own tuning.
+  # G2 Slice B (2026-12-10): the battery arm READS these three keys
+  # (physicsEngine.ts FAULT 2). This pack runs a HOTTER ramp than the nominal
+  # pack — the crisis lands sooner — expressed as a faster heating rate, not
+  # as the intensity multiplier alone, so the pack documents its own tuning.
+  # internal_short_resistance_ohm was descoped in the same slice (the arm's
+  # extra-current ramp is a fixed 0.05 A/s, WEB-B20).
   parameters:
     exothermic_heating_rate_c_per_sec: 1.04   # 0.8 × 1.3 — hotter than nominal
     voltage_decay_rate_v_per_sec: 0.039       # 0.03 × 1.3
     terminal_temperature_c: 88.0
-    internal_short_resistance_ohm: 200
 
 telemetry_signatures:
   - parameter: EPS_BAT_CELL2_TEMP_C

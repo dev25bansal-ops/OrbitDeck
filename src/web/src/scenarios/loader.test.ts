@@ -828,27 +828,27 @@ describe('A4: loader records an inert-parameter WARNING and still loads the pack
 
   it('records a fault/inert-parameter warning AND still loads a pack declaring an inert key', () => {
     const doc = clone();
-    // G2 Slice A: friction_coeff_initial is LIVE for RW2 now. The still-inert
-    // example is a BATTERY key (Slice B retires this fixture again).
+    // G2 Slice B: the battery curve is LIVE now too. The still-inert example
+    // is a STAR_TRACKER pair (Slice C retires this fixture for good).
     doc['inject'] = {
-      fault_type: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+      fault_type: 'STAR_TRACKER_LOCK_LOSS',
       intensity: 1.0,
-      parameters: { terminal_temperature_c: 88.0, voltage_decay_rate_v_per_sec: 0.03 },
+      parameters: { corrupted_pattern_matching: true, tracked_stars_drop_to: 1, quaternion_noise_sigma: 0.25 },
     };
     const source = 'test://a4-inert/warning-and-loads.yaml';
     const scenario = compileScenario(stringify(doc), source);
     expect(scenario, 'an inert key must never reject the pack').not.toBeNull();
     // The inert keys still cross verbatim into the compiled injectParams.
-    expect(scenario!.injectParams).toHaveProperty('terminal_temperature_c', 88.0);
-    expect(scenario!.injectParams).toHaveProperty('voltage_decay_rate_v_per_sec', 0.03);
+    expect(scenario!.injectParams).toHaveProperty('corrupted_pattern_matching', true);
+    expect(scenario!.injectParams).toHaveProperty('quaternion_noise_sigma', 0.25);
 
     const warnings = warningsFor(source);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0].fault).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
-    expect(warnings[0].keys).toEqual(['terminal_temperature_c', 'voltage_decay_rate_v_per_sec']);
-    expect(warnings[0].message).toContain('terminal_temperature_c');
-    expect(warnings[0].message).toContain('voltage_decay_rate_v_per_sec');
-    expect(warnings[0].message).toContain('BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(warnings[0].fault).toBe('STAR_TRACKER_LOCK_LOSS');
+    expect(warnings[0].keys).toEqual(['corrupted_pattern_matching', 'quaternion_noise_sigma']);
+    expect(warnings[0].message).toContain('corrupted_pattern_matching');
+    expect(warnings[0].message).toContain('quaternion_noise_sigma');
+    expect(warnings[0].message).toContain('STAR_TRACKER_LOCK_LOSS');
 
     // The warning is NOT a validation failure: the record for this source
     // carries no errors.

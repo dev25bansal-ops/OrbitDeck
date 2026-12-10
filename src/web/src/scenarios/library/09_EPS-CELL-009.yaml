@@ -35,15 +35,15 @@ inject:
   fault_type: BATTERY_CELL2_THERMAL_RUNAWAY
   onset_time_s: 5.0
   intensity: 1.0
-  # K2-04 closing: the battery arm now READS these four keys (physicsEngine.ts
-  # BATTERY arm). Defaults reproduce the historical ramp exactly, so declaring
-  # them explicitly documents what this pack is tuned to instead of leaving the
-  # knobs invisible.
+  # G2 Slice B (2026-12-10): the battery arm READS these three keys
+  # (physicsEngine.ts FAULT 2). Defaults reproduce the historical ramp
+  # exactly, so declaring them explicitly documents what this pack is tuned
+  # to instead of leaving the knobs invisible. (internal_short_resistance_ohm
+  # was descoped in the same slice.)
   parameters:
     exothermic_heating_rate_c_per_sec: 0.8   # 0.8 °C/s at intensity 1.0
     voltage_decay_rate_v_per_sec: 0.03       # 30 mV/s at intensity 1.0
     terminal_temperature_c: 88.0             # ceiling the cell cooks toward
-    internal_short_resistance_ohm: 200       # 200 Ω == the historical 0.05 A/s short ramp
 recommended_telemetry_lookups: [BAT_TEMPERATURE, BAT_CELL_VOLTAGE, BUS_VOLTAGE]
 telemetry_signatures:
   - parameter: EPS_BAT_CELL2_TEMP_C

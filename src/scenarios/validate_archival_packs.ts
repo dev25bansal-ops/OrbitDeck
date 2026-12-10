@@ -105,7 +105,6 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<string, readonly string
     'friction_coeff_terminal',
   ],
   BATTERY_CELL2_THERMAL_RUNAWAY: [
-    'internal_short_resistance_ohm',
     'exothermic_heating_rate_c_per_sec',
     'terminal_temperature_c',
     'voltage_decay_rate_v_per_sec',

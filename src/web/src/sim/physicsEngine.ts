@@ -1451,8 +1451,16 @@ export class SatelliteDigitalTwin {
       const cell2 = this.state.battery.cells.find(c => c.id === 2);
 
       if (cell2 && cell2.status !== 'offline') {
-        cell2.temperatureC = Math.min(88.0, 21.8 + elapsedSec * 0.8 * fault.intensity);
-        cell2.voltageV = Math.max(2.1, 4.11 - elapsedSec * 0.03 * fault.intensity);
+        // G2 Slice B: authored thermal-runaway curve — heating rate, terminal
+        // temperature cap and voltage decay are pack parameters now (defaults
+        // are the historical literals 0.8 / 88.0 / 0.03, so packs that declare
+        // none fly bit-identically). internal_short_resistance_ohm descoped:
+        // the extra-current ramp below stays a fixed 0.05 A/s (WEB-B20).
+        const heatingRate = typeof fault.params.exothermic_heating_rate_c_per_sec === 'number' ? fault.params.exothermic_heating_rate_c_per_sec : 0.8;
+        const terminalTempC = typeof fault.params.terminal_temperature_c === 'number' ? fault.params.terminal_temperature_c : 88.0;
+        const voltageDecay = typeof fault.params.voltage_decay_rate_v_per_sec === 'number' ? fault.params.voltage_decay_rate_v_per_sec : 0.03;
+        cell2.temperatureC = Math.min(terminalTempC, 21.8 + elapsedSec * heatingRate * fault.intensity);
+        cell2.voltageV = Math.max(2.1, 4.11 - elapsedSec * voltageDecay * fault.intensity);
         // WEB-B20: the runaway cell sinks extra current (internal soft short) on top of its
         // computed per-cell share — section 4 applies this add-on. Kept the 0.05 A/s ramp.
         batteryCell2ExtraAmps = Math.min(2.0, elapsedSec * 0.05) * fault.intensity;

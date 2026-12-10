@@ -21,8 +21,8 @@ import type { SupportedFaultType } from '@shared/faultNames';
  *   `Record<SupportedFaultType, FaultModel>`, so widening `SUPPORTED_FAULT_TYPES`
  *   without registering the new fault is a COMPILE error, not a review miss.
  * - `consumedParameters` — the keys the ENGINE ARM reads, not the allow-list in
- *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 19 keys of which 12 are
- *   live as of G2's Slice A). `defaultValue` is the literal fallback
+ *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 18 keys of which 15 are
+ *   live as of G2 Slice B). `defaultValue` is the literal fallback
  *   baked into the arm, so the
  *   registry states the same number the engine falls back to; `unit` labels the
  *   physical quantity for the contributor docs.
@@ -35,18 +35,15 @@ import type { SupportedFaultType } from '@shared/faultNames';
  *   restricted to ids that exist in `CHANNEL_CATALOG` AND have an extractor in
  *   `CHANNEL_EXTRACTORS` (the honesty rule: a NO DATA strip is not rehearsable).
  *
- * ## The battery zero-parameter exemption (spec §3.2.1), decided here
+ * ## The battery zero-parameter exemption — RETIRED (G2 Slice B, 2026-12-10)
  *
- * `BATTERY_CELL2_THERMAL_RUNAWAY` reads no `fault.params.<key>` at all: its arm
- * (`physicsEngine.ts` FAULT 2 block) ramps cell-2 temperature, voltage, current
- * and bus load from fixed constants times intensity. It is still a real,
- * alarming, observable and recoverable fault, so it registers with an EMPTY
- * `consumedParameters` array and is named in the contract test's
- * `ZERO_PARAMETER_EXEMPTIONS`. That exemption is the designed exception, not an
- * oversight — extending the set is a visible diff a reviewer must approve. Do
- * not invent a parameter here to satisfy the non-vacuity assertion: a key this
- * arm does not read would be the exact "declared but inert" defect the
- * registry exists to make unshippable.
+ * Spec §3.2.1 exempted `BATTERY_CELL2_THERMAL_RUNAWAY` from non-vacuity because
+ * its arm read no `fault.params.<key>` at all. Slice B wired the arm's three
+ * hardcoded quantities (0.8 °C/s heating, 88 °C cap, 0.03 V/s decay — the exact
+ * literals the packs declared), so the exemption set is now EMPTY and every
+ * registered fault declares at least one consumed parameter. The exemption
+ * mechanism stays in the contract test as an empty set: re-adding an entry is
+ * a visible diff a reviewer must approve.
  */
 
 export interface FaultModelParameter {
@@ -73,9 +70,9 @@ export interface FaultModel {
 
 /**
  * The seven shipped fault models. Every consumed key below is a real
- * `fault.params.<key>` access in `physicsEngine.ts`, and the same twelve
+ * `fault.params.<key>` access in `physicsEngine.ts`, and the same fifteen
  * citations are measured there and pinned by
- * `src/scenarios/faultRouting.test.ts` ("is exactly twelve live keys, pinned by
+ * `src/scenarios/faultRouting.test.ts` ("is exactly fifteen live keys, pinned by
  * name" + "cites the current physicsEngine read line for every active key").
  * If an arm moves, that suite goes red first; this registry is then re-measured
  * in the same pass rather than trusted.
@@ -100,9 +97,14 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
 
   BATTERY_CELL2_THERMAL_RUNAWAY: {
     type: 'BATTERY_CELL2_THERMAL_RUNAWAY',
-    // ZERO-PARAMETER EXEMPTION (see the module docblock). The arm reads no
-    // params key; its ramp is fixed constants times intensity. Do not invent one.
-    consumedParameters: [],
+    consumedParameters: [
+      // physicsEngine.ts:1459 — heatingRate = fault.params.exothermic_heating_rate_c_per_sec ?? 0.8
+      { key: 'exothermic_heating_rate_c_per_sec', unit: '°C/s', defaultValue: 0.8 },
+      // physicsEngine.ts:1460 — terminalTempC = fault.params.terminal_temperature_c ?? 88.0
+      { key: 'terminal_temperature_c', unit: '°C', defaultValue: 88.0 },
+      // physicsEngine.ts:1461 — voltageDecay = fault.params.voltage_decay_rate_v_per_sec ?? 0.03
+      { key: 'voltage_decay_rate_v_per_sec', unit: 'V/s', defaultValue: 0.03 },
+    ],
     alarms: ['bat_cell2_critical', 'bat_cell2_warn'],
     recoveryCommands: ['EPS_ISOLATE_BATTERY_CELL'],
     // The fault BY ID heats cell #2; the catalog ships a channel that reads
@@ -113,7 +115,7 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   STAR_TRACKER_LOCK_LOSS: {
     type: 'STAR_TRACKER_LOCK_LOSS',
     consumedParameters: [
-      // physicsEngine.ts:1490 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
+      // physicsEngine.ts:1498 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
       { key: 'tracked_stars_drop_to', unit: 'count', defaultValue: 1 },
     ],
     alarms: ['st1_loss'],
@@ -127,9 +129,9 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   PROPULSION_OVERPRESSURE: {
     type: 'PROPULSION_OVERPRESSURE',
     consumedParameters: [
-      // physicsEngine.ts:1511 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
+      // physicsEngine.ts:1519 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
       { key: 'pressure_ramp_rate_bar_per_sec', unit: 'bar/s', defaultValue: 0.12 },
-      // physicsEngine.ts:1512 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
+      // physicsEngine.ts:1520 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
       { key: 'terminal_pressure_bar', unit: 'bar', defaultValue: 24.5 },
     ],
     alarms: ['prop_overpressure_warn'],

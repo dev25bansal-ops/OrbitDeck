@@ -241,3 +241,44 @@ describe('G2 Slice A — RW-2 friction-curve parameters are consumed, not decora
     expect(shifted - stock).toBeGreaterThan(0.01);
   });
 });
+
+// G2 Slice B sensitivity: the battery thermal-curve keys must CHANGE the
+// trajectory when authored differently. The exhibit that matters: pack
+// 05_EPS-SHED-005 declares a ×1.3 hotter ramp than pack 02 — before this
+// slice that difference was inert text. Defaults are the historical
+// literals, so the no-params run matches the explicit pack-02 values.
+describe('G2 Slice B — battery thermal-curve parameters are consumed, not decorative', () => {
+  const cell2TempAfter = (
+    params: Parameters<SatelliteDigitalTwin['injectFault']>[2],
+    ticks = 250,
+  ): number => {
+    const twin = makeTwin();
+    twin.injectFault('BATTERY_CELL2_THERMAL_RUNAWAY', 1.0, params);
+    for (let i = 0; i < ticks; i++) twin.update(0.1);
+    const value = channelValue(twin.getStateRef(), 'eps-batt-t2') as number;
+    twin.destroy();
+    return value;
+  };
+
+  it('defaults are bit-identical to the historical literals (pack-02 values explicit)', () => {
+    const implicit = cell2TempAfter({});
+    const explicit = cell2TempAfter({
+      exothermic_heating_rate_c_per_sec: 0.8,
+      terminal_temperature_c: 88.0,
+      voltage_decay_rate_v_per_sec: 0.03,
+    });
+    expect(Math.abs(explicit - implicit)).toBeLessThan(1e-9);
+  });
+
+  it("pack 05's ×1.3 heating rate runs measurably hotter than pack 02's nominal", () => {
+    const hot = cell2TempAfter({ exothermic_heating_rate_c_per_sec: 1.04 }, 100);
+    const nominal = cell2TempAfter({}, 100);
+    expect(hot - nominal).toBeGreaterThan(EFFECT_EPSILON.BATTERY_CELL2_THERMAL_RUNAWAY);
+  });
+
+  it('a lower authored terminal cap saturates the cell temperature lower', () => {
+    const capped = cell2TempAfter({ terminal_temperature_c: 40.0 });
+    const stock = cell2TempAfter({});
+    expect(capped).toBeLessThan(stock - EFFECT_EPSILON.BATTERY_CELL2_THERMAL_RUNAWAY);
+  });
+});
