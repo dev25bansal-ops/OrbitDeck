@@ -159,8 +159,8 @@ jobs:
       - name: Unit tests (vitest run, + JSON reporter)
         run: npm run test:json
 
-      # D-14: coverage thresholds exist in vite.config.ts (lines 70 /
-      # branches 60) but were never evaluated. Run them for real; keep the
+      # D-14: coverage thresholds exist in vite.config.ts (lines 68 /
+      # branches 58) but were never evaluated. Run them for real; keep the
       # numbers honest by failing when measured coverage drops below them.
       - name: Coverage thresholds (vitest --coverage)
         run: npm run test:coverage

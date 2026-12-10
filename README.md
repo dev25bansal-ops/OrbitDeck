@@ -360,13 +360,10 @@ RS256 keypair is set (fail-closed).
 
 Server tests must run with `--no-file-parallelism` because parallel workers collide
 on port 4000. The CI workflow runs both typechecks (app + tests project), oxlint,
-both unit suites, web-only coverage thresholds (lines 68 / branches 58 — enforced since
-Wave 34 in the web job; current measured coverage: `health.json`). The server suite has
-no coverage gate at all: measured 2026-10-01 there is no `coverage` key in
-`src/server/package.json` or `src/server/vitest.config.ts`, and the CI coverage step runs
-in the web job only. Setting server floors is an owner decision, not a number the fleet
-invents — see `COMPREHENSIVE_ANALYSIS_2026-09-17.md` P0 row for the unscored half of that
-item., both builds, a campaign-parity
+both unit suites, coverage thresholds in both jobs (web lines 68 / branches 58 in
+`vite.config.ts`; server lines 80 / branches 72 / functions 73 / statements 78 in
+`src/server/vitest.config.ts`, run with `--coverage` in the merged single pass;
+current measured coverage: `health.json`). Both builds, a campaign-parity
 check (authoritative: `tests/unit/campaignYamlParity.test.ts` compiles the
 canonical YAML and 3-way-normalization-compares it against both JSON copies,
 with a byte-compare between the two JSON files as the backup gate), a
