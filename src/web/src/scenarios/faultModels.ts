@@ -21,8 +21,8 @@ import type { SupportedFaultType } from '@shared/faultNames';
  *   `Record<SupportedFaultType, FaultModel>`, so widening `SUPPORTED_FAULT_TYPES`
  *   without registering the new fault is a COMPILE error, not a review miss.
  * - `consumedParameters` — the keys the ENGINE ARM reads, not the allow-list in
- *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 18 keys of which 15 are
- *   live as of G2 Slice B). `defaultValue` is the literal fallback
+ *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 16 keys of which 16 are
+ *   live as of G2 Slice C). `defaultValue` is the literal fallback
  *   baked into the arm, so the
  *   registry states the same number the engine falls back to; `unit` labels the
  *   physical quantity for the contributor docs.
@@ -70,9 +70,9 @@ export interface FaultModel {
 
 /**
  * The seven shipped fault models. Every consumed key below is a real
- * `fault.params.<key>` access in `physicsEngine.ts`, and the same fifteen
+ * `fault.params.<key>` access in `physicsEngine.ts`, and the same sixteen
  * citations are measured there and pinned by
- * `src/scenarios/faultRouting.test.ts` ("is exactly fifteen live keys, pinned by
+ * `src/scenarios/faultRouting.test.ts` ("is exactly sixteen live keys, pinned by
  * name" + "cites the current physicsEngine read line for every active key").
  * If an arm moves, that suite goes red first; this registry is then re-measured
  * in the same pass rather than trusted.
@@ -133,6 +133,8 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
       { key: 'pressure_ramp_rate_bar_per_sec', unit: 'bar/s', defaultValue: 0.12 },
       // physicsEngine.ts:1520 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
       { key: 'terminal_pressure_bar', unit: 'bar', defaultValue: 24.5 },
+      // physicsEngine.ts:1528 — burstThreshold = fault.params.burst_threshold_bar ?? 30.0
+      { key: 'burst_threshold_bar', unit: 'bar', defaultValue: 30.0 },
     ],
     alarms: ['prop_overpressure_warn'],
     recoveryCommands: ['PROPULSION_PURGE_VALVE'],

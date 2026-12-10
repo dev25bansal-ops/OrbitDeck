@@ -110,9 +110,7 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<string, readonly string
     'voltage_decay_rate_v_per_sec',
   ],
   STAR_TRACKER_LOCK_LOSS: [
-    'corrupted_pattern_matching',
     'tracked_stars_drop_to',
-    'quaternion_noise_sigma',
   ],
   PROPULSION_OVERPRESSURE: [
     'pressure_ramp_rate_bar_per_sec',

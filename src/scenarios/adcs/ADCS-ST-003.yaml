@@ -21,9 +21,7 @@ inject:
   fault_type: "seu_radiation_bit_flip"
   onset_time_s: 5.0
   parameters:
-    corrupted_pattern_matching: true
     tracked_stars_drop_to: 1
-    quaternion_noise_sigma: 0.25
 
 telemetry_signatures:
   - parameter: "ADCS_ST1_TRACKED_STARS"

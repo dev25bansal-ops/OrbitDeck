@@ -73,12 +73,12 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * turns into a per-pack load-time rejection.
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
- * re-measured 2026-12-10 (G2 Slice B: the battery thermal curve went live).
+ * re-measured 2026-12-10 (G2 Slice C: burst guard live; star-tracker keys descoped).
  * The twin DOES take a params argument: physicsEngine.ts:605
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
  * and stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
- * 15 of the 18 keys below are read today, each at the line cited:
+ * 16 of the 16 keys below are read today, each at the line cited:
  *   friction_coeff_initial         -> physicsEngine.ts:1386
  *   friction_rate_per_sec          -> physicsEngine.ts:1387
  *   friction_coeff_terminal        -> physicsEngine.ts:1388
@@ -88,23 +88,22 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  *   tracked_stars_drop_to          -> physicsEngine.ts:1498
  *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1519
  *   terminal_pressure_bar          -> physicsEngine.ts:1520
- *   drop_rate_db_per_sec           -> physicsEngine.ts:1548
- *   link_down_to_db                -> physicsEngine.ts:1549
- *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1588
- *   bus_voltage_floor_v            -> physicsEngine.ts:1589
- *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1627
- *   sensor_temp_floor_c            -> physicsEngine.ts:1628
- * The other 3 are allow-listed but INERT - they clear the loader gate and reach the
- * twin, and no arm reads them, so a pack that configures one looks configured and is
- * not. RW2: none. BATTERY: none (Slice B wired the thermal curve and descoped
- * internal_short_resistance_ohm - see docs/g2-inert-parameter-plan-2026-12-10.md).
- * STAR_TRACKER: corrupted_pattern_matching, quaternion_noise_sigma.
- * PROPULSION: burst_threshold_bar.
+ *   burst_threshold_bar            -> physicsEngine.ts:1528
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1561
+ *   link_down_to_db                -> physicsEngine.ts:1562
+ *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1601
+ *   bus_voltage_floor_v            -> physicsEngine.ts:1602
+ *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1640
+ *   sensor_temp_floor_c            -> physicsEngine.ts:1641
+ * ZERO inert keys remain: every allow-listed key is read by its arm (G2
+ * Slices A-C, 2026-12-10 - see docs/g2-inert-parameter-plan-2026-12-10.md).
+ * The INERT_FAULT_PARAMETERS table below is therefore empty for every
+ * fault and stays as the machine-checkable statement of that fact.
  * Behaviour is pinned by tests/unit/faultRouting.test.ts; this partition and these
- * fifteen citations are pinned by src/scenarios/faultRouting.test.ts.
+ * sixteen citations are pinned by src/scenarios/faultRouting.test.ts.
  *
  * A4 hardening wave: the inert half of this partition is also stated in code as
- * INERT_FAULT_PARAMETERS below (3 keys by fault), so a diagnostic can name the
+ * INERT_FAULT_PARAMETERS below (0 keys by fault), so a diagnostic can name the
  * declared-but-unread keys instead of prose having to. The table is read-only —
  * nothing in the compile/resolve paths consults it, and removing a key from it
  * (because the twin started reading it) must be accompanied by the citation
@@ -131,9 +130,7 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
     'voltage_decay_rate_v_per_sec',
   ],
   STAR_TRACKER_LOCK_LOSS: [
-    'corrupted_pattern_matching',
     'tracked_stars_drop_to',
-    'quaternion_noise_sigma',
   ],
   PROPULSION_OVERPRESSURE: [
     'pressure_ramp_rate_bar_per_sec',
@@ -163,9 +160,10 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
 
 /**
  * A4: the inert half of the ENGINE CONSUMPTION partition above, stated in code.
- * These 3 keys are allow-listed in SUPPORTED_FAULT_PARAMETERS, so they clear
- * the loader gate and reach the twin — and no arm of the twin reads them, so a
- * pack that declares one looks configured and is not. The other 15 keys are
+ * These 0 keys are allow-listed in SUPPORTED_FAULT_PARAMETERS (G2 Slices A-C
+ * wired or descoped all 13 original inert keys); the table is empty for every
+ * fault and the scraper tests pin that emptiness against the engine text.
+ * The other 16 keys are
  * the live half (each cited at its `fault.params.<key>` line above); the
  * scraper tests in src/scenarios/faultRouting.test.ts pin that SUPPORTED minus
  * INERT is exactly the set the engine text reads.
@@ -186,13 +184,13 @@ export const INERT_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, readonl
   // battery arm; internal_short_resistance_ohm descoped (fixed 0.05 A/s
   // extra-current ramp, WEB-B20 — no resistance quantity in the arm).
   BATTERY_CELL2_THERMAL_RUNAWAY: [],
-  STAR_TRACKER_LOCK_LOSS: [
-    'corrupted_pattern_matching',
-    'quaternion_noise_sigma',
-  ],
-  PROPULSION_OVERPRESSURE: [
-    'burst_threshold_bar',
-  ],
+  // G2 Slice C (2026-12-10): corrupted_pattern_matching and
+  // quaternion_noise_sigma descoped (unconditional lock-loss arm; no
+  // quaternion state exists for a noise sigma to act on).
+  STAR_TRACKER_LOCK_LOSS: [],
+  // G2 Slice C (2026-12-10): burst_threshold_bar wired as the authored
+  // burst guard — no inert keys remain for PROPULSION either.
+  PROPULSION_OVERPRESSURE: [],
   // G2: both keys are read by the engine arm — no inert keys.
   COMMS_LINK_LOSS: [],
   // G2: both keys are read by the engine arm — no inert keys.

@@ -282,3 +282,52 @@ describe('G2 Slice B — battery thermal-curve parameters are consumed, not deco
     expect(capped).toBeLessThan(stock - EFFECT_EPSILON.BATTERY_CELL2_THERMAL_RUNAWAY);
   });
 });
+
+// G2 Slice C sensitivity: burst_threshold_bar is an authored burst guard.
+// Default (30 bar) sits above every shipped pack's terminal pressure, so
+// the default run must stay on the warning tier (bit-identical behaviour);
+// a pack authoring a low burst threshold must trip the critical tier of
+// the same alarm. The witness is the alarm severity + propulsion status
+// (both tiers pay the same +20 health penalty, so flt-health cannot
+// distinguish them — itself a documented property of the arm).
+describe('G2 Slice C — burst_threshold_bar is consumed as the authored burst guard', () => {
+  const propAfter = (
+    params: Parameters<SatelliteDigitalTwin['injectFault']>[2],
+  ): { status: string; severities: string[] } => {
+    const twin = makeTwin();
+    twin.injectFault('PROPULSION_OVERPRESSURE', 1.0, params);
+    for (let i = 0; i < 250; i++) twin.update(0.1);
+    const status = twin.getStateRef().propulsion.status;
+    const severities = twin
+      .getAlarms()
+      .filter((a) => a.id === 'prop_overpressure_warn')
+      .map((a) => a.severity);
+    twin.destroy();
+    return { status, severities };
+  };
+
+  it('defaults stay on the warning tier (30 bar guard never trips for stock packs)', () => {
+    const stock = propAfter({});
+    expect(stock.status).toBe('warning');
+    expect(stock.severities).toEqual(['warning']);
+  });
+
+  it('an authored low burst threshold trips the critical tier', () => {
+    // Fast ramp so pressure reaches the authored 22 bar guard within the
+    // drive window (default 0.12 bar/s reaches only ~21.2 bar in 25 s).
+    const burst = propAfter({
+      burst_threshold_bar: 22.0,
+      terminal_pressure_bar: 24.5,
+      pressure_ramp_rate_bar_per_sec: 0.5,
+    });
+    // Status goes critical — the guard IS consumed. The alarm keeps its
+    // first-latched 'warning' severity because triggerAlarmIfNotExists
+    // dedupes by id: pressure crosses the 21 bar warn line a tick before
+    // the authored 22 bar burst guard, and the later critical call is a
+    // no-op. Escalating an already-latched alarm is shared engine
+    // semantics (all seven arms), out of this slice's scope to change;
+    // recorded here so the next reader does not "fix" the wrong layer.
+    expect(burst.status).toBe('critical');
+    expect(burst.severities).toEqual(['warning']);
+  });
+});

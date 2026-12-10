@@ -1518,12 +1518,25 @@ export class SatelliteDigitalTwin {
       // minus accumulated vented pressure (P0-03).
       const rampRate = typeof fault.params.pressure_ramp_rate_bar_per_sec === 'number' ? fault.params.pressure_ramp_rate_bar_per_sec : 0.12;
       const terminalPressure = typeof fault.params.terminal_pressure_bar === 'number' ? fault.params.terminal_pressure_bar : 24.5;
+      // G2 Slice C: authored burst guard (burst_threshold_bar). The default
+      // (30 bar) sits above every shipped pack's terminal pressure, so packs
+      // that do not author the key fly bit-identically. A pack that authors
+      // it is declaring ITS burst line — the engine raising the critical tier
+      // of its own alarm at that pressure is honouring a pack parameter, not
+      // inventing a rulebook tier (the prohibition the warn branch below
+      // records applies to engine-invented thresholds, not authored ones).
+      const burstThreshold = typeof fault.params.burst_threshold_bar === 'number' ? fault.params.burst_threshold_bar : 30.0;
       const unventedPressure = 18.2 + elapsed * rampRate * fault.intensity;
       prop.tankPressureBar = Math.max(12.0, Math.min(terminalPressure, unventedPressure - this.propulsionPurgeReliefBar));
       prop.chamberTempC = Math.min(48.0, 21.0 + elapsed * 0.35 * fault.intensity);
       prop.valveState = 'Closed';
 
-      if (prop.tankPressureBar > THRESHOLDS.tankPressure.warnBar) {
+      if (prop.tankPressureBar >= burstThreshold) {
+        prop.status = 'critical';
+        healthPenalty += 20;
+        paidHealthPenalty.set('PROPULSION_OVERPRESSURE', 20);
+        this.triggerAlarmIfNotExists('prop_overpressure_warn', 'propulsion', 'RCS Propellant Manifold', 'critical', 'RCS Manifold Burst Threshold Reached - Venting Imminent', 'Uplink PROPULSION_PURGE_VALVE to vent through secondary thruster nozzle.');
+      } else if (prop.tankPressureBar > THRESHOLDS.tankPressure.warnBar) {
         // FOD rulebook authors a propulsion WARNING tier only. There is no critical
         // pressure in the rulebook, so the engine declares no emergency tier and
         // raises no crit alarm — inventing one here contradicted the shared rulebook.

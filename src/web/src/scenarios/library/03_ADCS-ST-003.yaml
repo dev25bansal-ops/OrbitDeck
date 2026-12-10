@@ -17,13 +17,12 @@ inject:
   fault_type: seu_radiation_bit_flip   # alias → STAR_TRACKER_LOCK_LOSS
   onset_time_s: 5.0
   parameters:
-    corrupted_pattern_matching: true
     tracked_stars_drop_to: 1
-    quaternion_noise_sigma: 0.25
-    # K2-01 honesty note: the twin's STAR_TRACKER_LOCK_LOSS arm (physicsEngine.ts)
-    # reads ONLY tracked_stars_drop_to; it sets st1.locked = false,
-    # st1.validRate = false and st1.status = 'critical' unconditionally. The other
-    # two keys are declared-and-allow-listed (faultRouting.ts SUPPORTED_FAULT_PARAMETERS)
+    # G2 Slice C (2026-12-10): corrupted_pattern_matching and
+    # quaternion_noise_sigma descoped — the arm is unconditional lock loss
+    # (locked=false, validRate=false, status='critical') and has no
+    # quaternion state for a noise sigma to act on. tracked_stars_drop_to is
+    # the one key the arm reads.
     # but not yet consumed by any physics code. Do not read them as tuned behaviour.
 
 telemetry_signatures:

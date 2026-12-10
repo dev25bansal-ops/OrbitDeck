@@ -826,34 +826,27 @@ describe('A4: loader records an inert-parameter WARNING and still loads the pack
       .flatMap((d) => d.warnings ?? [])
       .filter((w) => w.code === 'fault/inert-parameter');
 
-  it('records a fault/inert-parameter warning AND still loads a pack declaring an inert key', () => {
+  it('records NO fault/inert-parameter warning now that zero inert keys remain (G2 Slice C)', () => {
     const doc = clone();
-    // G2 Slice B: the battery curve is LIVE now too. The still-inert example
-    // is a STAR_TRACKER pair (Slice C retires this fixture for good).
+    // G2 Slice C closed the inert set: every allow-listed key across all
+    // seven faults is read by its arm, so a pack declaring only allow-listed
+    // keys loads with NO inert warning. (The descoped 2026 keys are now
+    // unknown-key rejections — a louder, honest failure than a warning.)
     doc['inject'] = {
       fault_type: 'STAR_TRACKER_LOCK_LOSS',
       intensity: 1.0,
-      parameters: { corrupted_pattern_matching: true, tracked_stars_drop_to: 1, quaternion_noise_sigma: 0.25 },
+      parameters: { tracked_stars_drop_to: 1 },
     };
     const source = 'test://a4-inert/warning-and-loads.yaml';
     const scenario = compileScenario(stringify(doc), source);
-    expect(scenario, 'an inert key must never reject the pack').not.toBeNull();
-    // The inert keys still cross verbatim into the compiled injectParams.
-    expect(scenario!.injectParams).toHaveProperty('corrupted_pattern_matching', true);
-    expect(scenario!.injectParams).toHaveProperty('quaternion_noise_sigma', 0.25);
+    expect(scenario, 'a live-only pack must load').not.toBeNull();
+    expect(scenario!.injectParams).toHaveProperty('tracked_stars_drop_to', 1);
 
-    const warnings = warningsFor(source);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0].fault).toBe('STAR_TRACKER_LOCK_LOSS');
-    expect(warnings[0].keys).toEqual(['corrupted_pattern_matching', 'quaternion_noise_sigma']);
-    expect(warnings[0].message).toContain('corrupted_pattern_matching');
-    expect(warnings[0].message).toContain('quaternion_noise_sigma');
-    expect(warnings[0].message).toContain('STAR_TRACKER_LOCK_LOSS');
+    expect(warningsFor(source)).toEqual([]);
 
-    // The warning is NOT a validation failure: the record for this source
-    // carries no errors.
+    // The warning is NOT a validation failure: any record for this source
+    // carries no errors (a clean load may record nothing at all).
     const records = loaderDiagnostics.filter((d) => d.source === source);
-    expect(records.length).toBeGreaterThanOrEqual(1);
     for (const record of records) expect(record.errors).toEqual([]);
   });
 

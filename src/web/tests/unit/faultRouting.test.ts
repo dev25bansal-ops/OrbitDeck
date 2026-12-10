@@ -263,7 +263,7 @@ describe('A4: inert keys still compile and resolve byte-identically', () => {
     });
   });
 
-  it('compileInjectBlock keeps a propulsion pack declaring only the inert key', () => {
+  it('compileInjectBlock keeps a propulsion pack declaring only the burst key (live since Slice C)', () => {
     const compiled = compileInjectBlock({
       fault_type: 'PROPULSION_OVERPRESSURE',
       parameters: { burst_threshold_bar: 26 },
@@ -272,8 +272,7 @@ describe('A4: inert keys still compile and resolve byte-identically', () => {
     expect(compiled.numericParams).toEqual({ burst_threshold_bar: 26 });
   });
 
-  it('resolveScenarioFault carries inert keys verbatim in injectParams', () => {
-    // Fixture uses STAR_TRACKER keys: still inert after Slice B (Slice C decides).
+  it('G2 Slice C descope: corrupted_pattern_matching and quaternion_noise_sigma no longer cross for STAR_TRACKER', () => {
     const r = resolveScenarioFault({
       id: 'SCN-ADCS-03',
       faultType: 'STAR_TRACKER_LOCK_LOSS',
@@ -286,11 +285,7 @@ describe('A4: inert keys still compile and resolve byte-identically', () => {
     expect(r.fault).toBe('STAR_TRACKER_LOCK_LOSS');
     expect(r.usedAuthoredFault).toBe(true);
     expect(r.intensity).toBe(1.0);
-    expect(r.injectParams).toEqual({
-      corrupted_pattern_matching: true,
-      tracked_stars_drop_to: 2,
-      quaternion_noise_sigma: 0.5,
-    });
+    expect(r.injectParams).toEqual({ tracked_stars_drop_to: 2 });
   });
 
   it('G2 Slice B descope: internal_short_resistance_ohm no longer crosses for BATTERY', () => {

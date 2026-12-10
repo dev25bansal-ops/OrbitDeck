@@ -92,8 +92,8 @@ describe('K2-04: normalizeInjectParams binds the copy to the fault it is handed'
   });
 
   it('always allows intensity - it is an inject-block field, not a fault parameter', () => {
-    const out = normalizeInjectParams({ intensity: 0.5, quaternion_noise_sigma: 0.25 }, 'STAR_TRACKER_LOCK_LOSS');
-    expect(out).toEqual({ intensity: 0.5, quaternion_noise_sigma: 0.25 });
+    const out = normalizeInjectParams({ intensity: 0.5, tracked_stars_drop_to: 2 }, 'STAR_TRACKER_LOCK_LOSS');
+    expect(out).toEqual({ intensity: 0.5, tracked_stars_drop_to: 2 });
   });
 });
 
