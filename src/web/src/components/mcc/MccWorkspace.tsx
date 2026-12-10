@@ -282,7 +282,12 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
         </div>
       ) : (
         <div className="grid shrink-0 min-w-0 gap-6 pb-2">
-          <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          {/* Two columns from lg (1024px), not xl: below xl the rail —
+              which holds BEGIN COUNTDOWN — stacked below the whole console,
+              so the desk card's "Press BEGIN COUNTDOWN…" instruction pointed
+              at a button under the fold. At lg the rail sits beside the
+              desk and the instruction resolves on screen. */}
+          <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             {/* Keep ConsoleLayout's existing mcc-console-* landmark and
                 mount its contents only for the selected position. */}
             <section
@@ -304,6 +309,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             ))}
 
             <aside
+              id="flight-director-rail"
               className="grid min-w-0 gap-4"
               aria-label="Flight director rail"
             >

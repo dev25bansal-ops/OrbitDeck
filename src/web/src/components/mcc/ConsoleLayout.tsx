@@ -505,8 +505,14 @@ const ConsoleStatus: React.FC<{ callsign: string; title: string; blurb: string }
         </p>
         {!clock.running && (
           <p className="mt-1 text-[13px] leading-relaxed text-mcc-dim">
-            Press <strong className="text-mcc-text">BEGIN COUNTDOWN</strong> in PSLV Launch /
-            LEOP Sequence to start the run.
+            Press <strong className="text-mcc-text">BEGIN COUNTDOWN</strong> in the{' '}
+            <a
+              href="#flight-director-rail"
+              className="font-medium text-mcc-info underline decoration-mcc-line-strong underline-offset-2 hover:text-mcc-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mcc-info"
+            >
+              Flight operations panel
+            </a>{' '}
+            to start the run.
           </p>
         )}
       </div>

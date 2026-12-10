@@ -183,8 +183,13 @@ const MissionReadouts: React.FC<{ station: SatelliteState['activeGroundStation']
     <>
       {/* Compact readout below 1440px: link dot + station + next AOS, so the
           station/link/AOS facts survive the narrow header. The wall clocks
-          stay wide-only (they need the 1 Hz tick this component gates). */}
-      <div className="flex min-w-0 items-center gap-2 text-sm text-mcc-dim min-[1440px]:hidden">
+          stay wide-only (they need the 1 Hz tick this component gates).
+          Hidden below lg: at ~800px the row is brand + readout + select +
+          Fleet + voice/mute + Tools, and the select's min-content crushed
+          the readout into the controls (overlap around the Fleet label).
+          The full readout returns at lg+; below that the station facts
+          live in the MCC status card and ground track. */}
+      <div className="hidden min-w-0 items-center gap-2 text-sm text-mcc-dim lg:flex min-[1440px]:hidden">
         <span
           aria-hidden="true"
           className={`size-2 shrink-0 rounded-full ${live ? 'bg-mcc-nominal' : 'bg-mcc-faint'}`}
@@ -397,7 +402,7 @@ export const MissionHeader = memo(({
           <span className="border-l border-mcc-line pl-3 text-sm font-medium text-mcc-dim">{activeView?.[4]}</span>
         </div>
         <MissionReadouts station={satelliteState?.activeGroundStation} />
-        <div className="ml-auto flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:flex-1 sm:justify-end xl:flex-none">
+        <div className="ml-auto flex w-full min-w-0 items-center justify-between gap-2 lg:w-auto lg:flex-1 lg:justify-end xl:flex-none">
           {spacecraftControls}
           {consoleControls}
         </div>
