@@ -8,8 +8,8 @@
  * There is no dangerouslySetInnerHTML here — every node is a React element,
  * and raw HTML in the source text is escaped and shown verbatim.
  */
-import React from 'react';
-import { parseMarkdown, type Block } from './markdownParse';
+import React, { useState } from 'react';
+import { parseMarkdown, type Block, type ListItem } from './markdownParse';
 
 const MAX_SOURCE_LENGTH = 100_000;
 
@@ -126,39 +126,25 @@ function renderInline(text: string, keyPrefix = 'i', onNavigateSection?: Navigat
 function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): React.ReactNode {
   switch (b.kind) {
     case 'heading': {
+      // H1..H4 in the source become h2..h5 — the workspace supplies the h1.
       const cls =
-        b.level <= 2
-          ? 'mt-9 mb-3 font-display text-2xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
-          : 'mt-6 mb-2 text-lg font-semibold leading-snug text-brief-ink';
+        b.level === 1
+          ? 'mt-9 mb-3 font-display text-3xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
+          : b.level === 2
+            ? 'mt-9 mb-3 font-display text-2xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
+            : 'mt-6 mb-2 text-lg font-semibold leading-snug text-brief-ink';
       return React.createElement(`h${Math.min(b.level + 1, 6)}`, { key: k, className: cls }, renderInline(b.text, k, onNavigateSection));
     }
     case 'paragraph':
       return (
-        <p key={k} className="text-base leading-relaxed text-brief-muted">
+        <p key={k} className="text-base leading-relaxed text-brief-ink">
           {renderInline(b.text, k, onNavigateSection)}
         </p>
       );
     case 'code':
-      return (
-        <pre
-          key={k}
-          className="max-w-full overflow-x-auto rounded-lg border border-brief-line bg-brief-tint p-4 [overflow-wrap:normal] font-mono text-[13px] leading-relaxed text-brief-ink"
-        >
-          <code>{b.code}</code>
-        </pre>
-      );
-    case 'list': {
-      const items = b.items.map((it, idx) => (
-        <li key={`${k}-${idx}`} className="pl-1">
-          {renderInline(it, `${k}-${idx}`, onNavigateSection)}
-        </li>
-      ));
-      return b.ordered ? (
-        <ol key={k} className="list-decimal space-y-2 pl-6 text-base leading-relaxed text-brief-muted">{items}</ol>
-      ) : (
-        <ul key={k} className="list-disc space-y-2 pl-6 text-base leading-relaxed text-brief-muted">{items}</ul>
-      );
-    }
+      return <CodeBlock key={k} blockKey={k} code={b.code} />;
+    case 'list':
+      return renderList(b.items, k, onNavigateSection);
     case 'quote':
       return (
         <blockquote key={k} className="rounded-r-md border-l-2 border-brief-mark bg-brief-tint px-4 py-3 text-base leading-relaxed text-brief-ink">
@@ -184,7 +170,7 @@ function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): 
               {b.rows.map((row, rIdx) => (
                 <tr key={rIdx} className="border-b border-brief-line even:bg-brief-paper last:border-b-0">
                   {row.map((c, cIdx) => (
-                    <td key={cIdx} className="px-3 py-2.5 align-top text-brief-muted">
+                    <td key={cIdx} className="px-3 py-2.5 align-top text-brief-ink">
                       {renderInline(c, `${k}-${rIdx}-${cIdx}`, onNavigateSection)}
                     </td>
                   ))}
@@ -195,6 +181,66 @@ function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): 
         </div>
       );
   }
+}
+
+const CodeBlock: React.FC<{ blockKey: string; code: string }> = ({ blockKey, code }) => {
+  const [copied, setCopied] = useState(false);
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+      /* clipboard unavailable (non-secure context): the code stays selectable. */
+    }
+  };
+  return (
+    <div key={blockKey} className="relative max-w-full">
+      <pre className="max-w-full overflow-x-auto rounded-lg border border-brief-line bg-brief-tint p-4 pr-20 whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-[13px] leading-relaxed text-brief-ink">
+        <code>{code}</code>
+      </pre>
+      <button
+        type="button"
+        onClick={() => void copyCode()}
+        aria-live="polite"
+        className="absolute right-2 top-2 min-h-8 rounded-md border border-brief-line bg-brief-sheet px-2.5 text-sm font-semibold text-brief-mark hover:text-brief-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark"
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  );
+};
+
+/** Group consecutive same-kind items into one <ol>/<ul>; nest children inside their parent <li>. */
+function renderList(items: ListItem[], k: string, onNavigateSection?: NavigateSection): React.ReactNode {
+  const nodes: React.ReactNode[] = [];
+  let run: ListItem[] = [];
+  let runOrdered = false;
+  const flush = () => {
+    if (run.length === 0) return;
+    const lis = run.map((it, idx) => (
+      <li key={`${k}-li-${idx}-${it.text.slice(0, 24)}`} className="pl-1">
+        {renderInline(it.text, `${k}-li-${idx}`, onNavigateSection)}
+        {it.children.length > 0 && renderList(it.children, `${k}-li-${idx}-nested`, onNavigateSection)}
+      </li>
+    ));
+    nodes.push(
+      runOrdered ? (
+        <ol key={`${k}-ol-${nodes.length}`} className="list-decimal space-y-2 pl-6 text-base leading-relaxed text-brief-ink">{lis}</ol>
+      ) : (
+        <ul key={`${k}-ul-${nodes.length}`} className="list-disc space-y-2 pl-6 text-base leading-relaxed text-brief-ink">{lis}</ul>
+      ),
+    );
+    run = [];
+  };
+  for (const it of items) {
+    if (run.length > 0 && it.ordered !== runOrdered) flush();
+    runOrdered = it.ordered;
+    run.push(it);
+  }
+  flush();
+  return <React.Fragment key={k}>{nodes}</React.Fragment>;
 }
 
 /** Memoized per-block renderer so unchanged blocks are not re-rendered. */

@@ -463,8 +463,9 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         ref={logRef}
         data-testid="vo-transcript"
         role="log"
+        tabIndex={0}
         aria-label="Loop transcript"
-        className={`mcc-inset overflow-auto flex-1 min-h-0 min-w-0 ${compact ? 'max-h-full' : 'max-h-64'} flex flex-col divide-y divide-mcc-line/60`}
+        className={`mcc-inset overflow-auto flex-1 min-h-0 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info ${compact ? 'max-h-full' : 'max-h-64'} flex flex-col divide-y divide-mcc-line/60`}
       >
         {transcript.length === 0 && !hasTranscriptQuery && (
           <p className="text-sm text-mcc-dim px-3 py-4">

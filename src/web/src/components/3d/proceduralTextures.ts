@@ -259,6 +259,7 @@ export function getSilverMLITexture(): THREE.CanvasTexture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(2, 2);
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   textureCache.set(cacheKey, texture);
   return texture;
@@ -335,6 +336,7 @@ export function getSolarCellTexture(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   textureCache.set(cacheKey, texture);
   return texture;
@@ -371,6 +373,7 @@ export function getCarbonFiberTexture(): THREE.CanvasTexture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(6, 6);
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   textureCache.set(cacheKey, texture);
   return texture;

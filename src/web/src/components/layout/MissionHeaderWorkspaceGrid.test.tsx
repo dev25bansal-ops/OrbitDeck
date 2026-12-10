@@ -10,7 +10,7 @@
  *
  * Pinned here:
  *  1. The four view-mode toggles are a single-select group: exactly one reports
- *     `aria-pressed`, and clicking one moves the selection.
+ *     `aria-current="page"`, and clicking one moves the selection.
  *  2. The spacecraft `<select>` is labelled and maps its value to onSelectSpacecraft.
  *  3. Every registry nav button renders with an accessible name and opens its modal.
  *  4. The audio mute toggle reflects and reports its state.
@@ -109,17 +109,17 @@ function renderHeader(over: Record<string, unknown> = {}) {
 }
 
 describe('MissionHeader — view-mode toggle group', () => {
-  it('reports exactly one view mode as pressed', () => {
+  it('reports exactly one view mode as current', () => {
     const { container } = renderHeader();
-    const pressed = container.querySelectorAll('button[aria-pressed="true"]');
-    // '3d' is the active view mode; the audio toggle is a separate boolean and is
-    // NOT part of the view group, so scope to the buttons the header names as views.
     const viewButtons = Array.from(container.querySelectorAll('button[aria-label^="Switch to"]'));
     expect(viewButtons).toHaveLength(4);
-    const pressedViews = viewButtons.filter((b) => b.getAttribute('aria-pressed') === 'true');
-    expect(pressedViews).toHaveLength(1);
-    expect(pressedViews[0].textContent).toContain('3D Twin');
-    expect(pressed.length).toBeGreaterThanOrEqual(1);
+    const currentViews = viewButtons.filter((b) => b.getAttribute('aria-current') === 'page');
+    expect(currentViews).toHaveLength(1);
+    expect(currentViews[0].textContent).toContain('3D Twin');
+    // Toggle semantics are gone from the view group: no view button carries
+    // aria-pressed (the audio toggle elsewhere in the header still does).
+    const pressedViews = viewButtons.filter((b) => b.hasAttribute('aria-pressed'));
+    expect(pressedViews).toHaveLength(0);
   });
 
   it('clicking a view mode calls setViewMode with that mode', () => {
@@ -142,9 +142,9 @@ describe('MissionHeader — view-mode toggle group', () => {
 
   it('reflects a non-default viewMode', () => {
     const { container } = renderHeader({ viewMode: 'mcc' });
-    const pressed = Array.from(container.querySelectorAll('button[aria-pressed="true"]'));
-    expect(pressed).toHaveLength(1);
-    expect(pressed[0].textContent).toContain('MCC');
+    const current = Array.from(container.querySelectorAll('button[aria-current="page"]'));
+    expect(current).toHaveLength(1);
+    expect(current[0].textContent).toContain('MCC');
   });
 });
 
@@ -432,7 +432,7 @@ describe('MissionHeader — the landing front door carries no flight-only tools 
     fireEvent.click(initial);
     const selected = screen.getByRole('button', { name });
     expect(selected).not.toBe(initial);
-    expect(selected.getAttribute('aria-pressed')).toBe('true');
+    expect(selected.getAttribute('aria-current')).toBe('page');
     expect(document.activeElement).toBe(selected);
   });
 

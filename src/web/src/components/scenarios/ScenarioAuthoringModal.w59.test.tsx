@@ -147,6 +147,12 @@ afterEach(() => {
   cleanup();
 });
 
+/** Two-step publish: the first click arms, the second click publishes. */
+function clickPublishArmThenConfirm(): void {
+  fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
+  fireEvent.click(screen.getByRole('button', { name: /click again to publish/i }));
+}
+
 describe('W59 — an edited document cannot be published on the old verdict', () => {
   it('re-runs the flight test after the YAML is edited, instead of reusing the old PASS', async () => {
     render(<ScenarioAuthoringModal onAddCustomScenario={() => undefined} onClose={() => undefined} />);
@@ -167,7 +173,7 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     expect(body()).toContain('Edited — changes not re-tested');
 
     // 3. Publish. The gate must NOT reuse the old report.
-    fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
+    clickPublishArmThenConfirm();
     // RED pre-fix: flightMock stayed at 1 — the old verdict authorised the new text.
     await waitFor(() => expect(flightMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
@@ -182,7 +188,7 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     typeYaml(editedId);
     await waitFor(() => expect(body()).toContain('Edited — changes not re-tested'));
 
-    fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
+    clickPublishArmThenConfirm();
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
     // The POST body is the edited text; the id is derived from it.
     expect(publishMock.mock.calls[0][0]).toBe('scn-adcs-09');
@@ -200,7 +206,7 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     // A no-op "edit" that re-enters the identical text must not invalidate the verdict:
     // typeYaml sets the same string, so `testedYaml === yamlCode` still holds.
     typeYaml(editor().value);
-    fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
+    clickPublishArmThenConfirm();
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
     expect(flightMock).toHaveBeenCalledTimes(1);
   });
@@ -216,7 +222,7 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     await waitFor(() => expect(body()).toContain('Edited — changes not re-tested'));
     flightMock.mockResolvedValueOnce({ ...PASSING_REPORT, pass: false, verdict: 'step step_detect unreachable' });
 
-    fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
+    clickPublishArmThenConfirm();
 
     // RED pre-fix: the stale PASS authorised the publish and this never happened.
     await waitFor(() =>
@@ -233,7 +239,7 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     // therefore pinned that bug; they are now stringContaining (see the note there).
     render(<ScenarioAuthoringModal onAddCustomScenario={() => undefined} onClose={() => undefined} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
+    clickPublishArmThenConfirm();
 
     await waitFor(() =>
       expect(toastMock).toHaveBeenCalledWith(expect.stringContaining('pack flight-tested (1 steps reachable)'), 'success'),
@@ -268,7 +274,7 @@ describe('W59 (ADV-06) · a flight-test run that produces NO verdict blocks publ
     // is not merely failing.
     flightMock.mockRejectedValueOnce(new FlightTestTimeoutError());
 
-    fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
+    clickPublishArmThenConfirm();
 
     // The operator is told the run produced no verdict (error, not success)…
     await waitFor(() =>

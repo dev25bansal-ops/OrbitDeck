@@ -547,8 +547,9 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         ref={logRef}
         data-testid="cmd-log"
         role="log"
+        tabIndex={0}
         aria-label="Command log"
-        className="mcc-inset overflow-auto flex-1 min-h-0 min-w-0 px-3 py-2 flex flex-col divide-y divide-mcc-line/60"
+        className="mcc-inset overflow-auto flex-1 min-h-0 min-w-0 px-3 py-2 flex flex-col divide-y divide-mcc-line/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
       >
         {log.length === 0 && (
           <p className="text-sm text-mcc-dim py-3">

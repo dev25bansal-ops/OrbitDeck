@@ -281,7 +281,8 @@ describe('StripChart — the canvas draw loop', () => {
     const clipIndex = ops.findIndex((c) => c.op === 'clip');
     expect(clipIndex).toBeGreaterThan(0);
     // The outline draws its own rect first; the trace's clipping path must still match the plot.
-    expect(ops[clipIndex - 1]).toMatchObject({ op: 'rect', args: [34, 2, 640 - 34 - 2, 96 - 2 - 4] });
+    // PAD_L widened 34→44 with the formatted axis ticks (polish pass).
+    expect(ops[clipIndex - 1]).toMatchObject({ op: 'rect', args: [44, 2, 640 - 44 - 2, 96 - 2 - 4] });
   });
 
   it('erases a gap ahead of the write head and draws the head itself', () => {
@@ -292,7 +293,8 @@ describe('StripChart — the canvas draw loop', () => {
     expect(plotFills.length).toBeGreaterThan(0);
     for (const f of plotFills) {
       const [x, , w] = f.args as [number, number, number, number];
-      expect(x).toBeGreaterThanOrEqual(34);
+      // PAD_L is the canvas gutter (44 after the tick-format polish).
+      expect(x).toBeGreaterThanOrEqual(44);
       expect(x + w).toBeLessThanOrEqual(640);
     }
     // The head itself is the 1 px marker at the right of the erase gap.

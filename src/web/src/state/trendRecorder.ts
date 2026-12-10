@@ -401,7 +401,13 @@ export class TrendRecorder {
     }
     if (changed) {
       this.version += 1;
-      for (const sub of [...this.listeners]) sub.fn();
+      for (const sub of [...this.listeners]) {
+        try {
+          sub.fn();
+        } catch (err) {
+          console.error('[trendRecorder] subscriber failed', err);
+        }
+      }
     }
   };
 
@@ -520,7 +526,13 @@ export class TrendRecorder {
     this.lastFrameTs = null;
     this.lastHistory = null;
     this.version += 1;
-    for (const sub of [...this.listeners]) sub.fn();
+    for (const sub of [...this.listeners]) {
+      try {
+        sub.fn();
+      } catch (err) {
+        console.error('[trendRecorder] subscriber failed', err);
+      }
+    }
   };
 }
 

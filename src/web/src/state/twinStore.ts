@@ -614,7 +614,7 @@ class TwinStore {
    *  One throwing scenario or AAR subscriber used to abort the rest of its set,
    *  leaving the remaining hooks on stale data with nothing logged. */
   private notify(set: Set<Subscription>, surface: string): void {
-    for (const sub of set) {
+    for (const sub of [...set]) {
       try {
         sub.fn(this.snap);
       } catch (e) {
@@ -688,6 +688,10 @@ class TwinStore {
     // Rebind: dispose() above unsubscribed us, and the new transport needs a
     // handler or the store stays dark. See bindSnapshotStream's header.
     this.bindSnapshotStream();
+    // Same StrictMode hole for the room surface: bindRoomListeners ran only
+    // in the constructor, so the unsubscribe above left multiplayer mirrors,
+    // host commands and remote effects silently dead after a remount.
+    this.unsubscribeRoom = this.bindRoomListeners();
   };
 
   // ── ADV-01: mission-event journal ───────────────────────────────────────

@@ -684,14 +684,19 @@ export const SatelliteModel = React.memo(function SatelliteModel({
           />
         </mesh>
 
-        {/* Structural Edge Framing Rails (Anodized Aluminum 6061-T6) */}
+        {/* Structural Edge Framing Rails (Anodized Aluminum 6061-T6). NOT a
+            permanent cage: this slightly-larger wireframe shell used to be
+            hardcoded `wireframe={true}` in every shading mode, so a second
+            ghost box floated around the bus in standard/thermal views too.
+            It now follows the same shading-mode plumbing as every other bus
+            mesh — visible only in wireframe (CAD) mode. */}
         <mesh position={[0, 0, 0]}>
           <boxGeometry args={isCubeSat ? [1.12, 1.12, 1.92] : [1.42, 1.32, 1.82]} />
           <meshStandardMaterial
             color={0x64748b}
             metalness={0.9}
             roughness={0.2}
-            wireframe={true}
+            wireframe={wireframe}
           />
         </mesh>
 

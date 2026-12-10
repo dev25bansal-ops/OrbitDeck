@@ -4,7 +4,7 @@ import { FDIRScenario } from '../../types/satellite';
 // handler (healthPenaltyForFault returns 0), so the button only faked a critical alarm.
 import {
   Sliders, Activity, Flame, Radio, ShieldCheck, Check, ChevronRight, PlusCircle,
-  Zap, Antenna, Thermometer,
+  Zap, Antenna, Thermometer, X,
 } from 'lucide-react';
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
 import { getActiveFaultSelection } from '../../data/channelResolver';
@@ -68,6 +68,9 @@ interface InstructorControlPanelProps {
   onInjectManualFault: (faultType: string, intensity: number) => void;
   onClearAllFaults: () => void;
   onOpenAuthoringStudio?: () => void;
+  /** Closes the docked panel (same store close the Escape chain uses). Optional
+   *  so standalone renders/tests without a host close over the store flag. */
+  onClose?: () => void;
 }
 
 export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
@@ -77,6 +80,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
   onInjectManualFault,
   onClearAllFaults,
   onOpenAuthoringStudio,
+  onClose,
 }) => {
   const [intensity, setIntensity] = useState(1.0);
 
@@ -107,15 +111,27 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <p className="mt-1 text-[13px] text-mcc-dim">Select a rehearsal or inject a simulated fault.</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClearAllFaults}
-          aria-label="Reset nominal telemetry and clear all faults"
-          className="od-control"
-        >
-          <ShieldCheck className="w-3.5 h-3.5 text-mcc-nominal" />
-          <span>Reset Nominal</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={onClearAllFaults}
+            aria-label="Reset nominal telemetry and clear all faults"
+            className="od-control"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-mcc-nominal" />
+            <span>Reset Nominal</span>
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="od-icon-button shrink-0"
+            >
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-6">
@@ -139,7 +155,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
           </div>
 
           <div className="space-y-1.5 rounded-lg border border-mcc-line bg-mcc-void/50 p-1.5">
-            {!scenarios?.length && <p className="p-3 text-[13px] text-mcc-dim">No curated scenarios are available.</p>}
+            {!scenarios?.length && <p className="p-3 text-[13px] text-mcc-dim">No scenarios loaded. Load a scenario pack to begin.</p>}
             {(scenarios ?? []).map(sc => {
               const isSelected = Boolean(activeScenario && sc.id === activeScenario.id);
               return (

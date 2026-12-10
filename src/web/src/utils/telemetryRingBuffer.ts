@@ -23,7 +23,16 @@ export class TelemetryRingBuffer {
     this.timeBuffer[this.head] = timeSec;
     const len = Math.min(channelValues.length, this.channels);
     for (let i = 0; i < len; i++) {
-      this.buffer[offset + i] = channelValues[i] ?? 0;
+      // Absent (undefined/null/hole) is "no data" — NaN is the buffer's
+      // existing encoding for it (twinStore ingest, CSV export empty cell,
+      // ML guards skip non-finite). Coercing to 0 wrote plausible zeros.
+      this.buffer[offset + i] = channelValues[i] ?? Number.NaN;
+    }
+    // Short pushes: channels beyond `len` were never written this frame.
+    // Record NaN rather than leaving the previous frame's residue (or a
+    // fresh slot's 0) masquerading as this frame's reading.
+    for (let i = len; i < this.channels; i++) {
+      this.buffer[offset + i] = Number.NaN;
     }
     this.head = (this.head + 1) % this.capacity;
     if (this.count < this.capacity) {

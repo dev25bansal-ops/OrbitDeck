@@ -499,6 +499,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
           <p className="max-w-[38ch] text-[13px] text-mcc-dim">Signed export requires a stored run and gateway signing keys. The record hash is a separate browser check.</p>
           <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={printCertificate}
               aria-label="Print qualification certificate"
               className="print-hidden od-control"
@@ -507,6 +508,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
               <span>Print</span>
             </button>
             <button
+              type="button"
               onClick={exportCertificate}
               aria-label="Download qualification certificate"
               className="print-hidden od-control od-control-primary"
@@ -515,6 +517,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
               <span>Export PDF</span>
             </button>
             <button
+              type="button"
               onClick={exportSignedCertificate}
               disabled={signing}
               aria-label="Download RS256-signed verification bundle"

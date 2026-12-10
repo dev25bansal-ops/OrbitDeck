@@ -9,7 +9,7 @@ import { test, expect } from './_fixtures';
 //    console-tab-{FLIGHT|GNC|EPS|TTC|COMMS|SCIENCE} (role="tab", aria-selected).
 //  - App.tsx: URL round-trip keeps ?view= and ?console= (lowercase) in the
 //    address bar via replaceState, so a reload re-opens the same desk.
-//  - MissionHeader.tsx: view buttons carry aria-label + aria-pressed.
+//  - MissionHeader.tsx: view buttons carry aria-label + aria-current="page" on the active view.
 
 const TAB_IDS = ['FLIGHT', 'GNC', 'EPS', 'TTC', 'COMMS', 'SCIENCE'] as const;
 
@@ -39,18 +39,18 @@ test('clicking the EPS tab writes console=eps into the URL and survives reload',
   await expect(page.getByTestId('console-tab-FLIGHT')).toHaveAttribute('aria-selected', 'false');
 });
 
-test('header ground-track toggle leaves MCC: workspace unmounts, MCC button aria-pressed=false', async ({ page }) => {
+test('header ground-track toggle leaves MCC: workspace unmounts, MCC button loses aria-current', async ({ page }) => {
   await page.goto('/?view=mcc');
   await expect(page.getByTestId('mcc-workspace')).toBeVisible({ timeout: 10000 });
   const mccButton = page.getByRole('button', { name: 'Switch to MCC console workspace' });
-  await expect(mccButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(mccButton).toHaveAttribute('aria-current', 'page');
 
   await page.getByRole('button', { name: 'Switch to ground-track map view' }).click();
   // App swaps the whole main region (viewMode === 'mcc' ? MccWorkspace : WorkspaceGrid),
   // so the workspace and its tab bar are GONE, not merely hidden.
   await expect(page.getByTestId('mcc-workspace')).toHaveCount(0);
   await expect(page.getByTestId('console-tab-EPS')).toHaveCount(0);
-  await expect(mccButton).toHaveAttribute('aria-pressed', 'false');
+  await expect(mccButton).not.toHaveAttribute('aria-current', 'page');
   // Positive control: the ground-track view really took over.
   await expect(page.getByText(/2D ORBITAL GROUND TRACK/i)).toBeVisible({ timeout: 8000 });
 });

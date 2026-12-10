@@ -28,6 +28,8 @@ import {
   COLOR_OCEAN_BLUE,
   COLOR_DEEP_BLUE,
   COLOR_DEEP_SPACE_BG,
+  COLOR_VEL_VEC_GREEN,
+  SUBSATELLITE_DOT_RADIUS,
 } from './tuning';
 
 /**
@@ -362,11 +364,26 @@ export default function RealisticSpaceEnvironment({
   const ambientRef = useRef<THREE.AmbientLight>(null);
   const glareRef = useRef<THREE.Sprite>(null);
   const earthMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  // Sub-satellite marker (W101 ground-track dot): a small skin-hugging disc
+  // mounted INSIDE the Earth group (below) and driven by the earth mesh's own
+  // quaternion through the parent chain — the earth group carries no
+  // rotation, the earth MESH does, so the dot lives in the mesh's LOCAL
+  // (skin) frame: its position is static in that frame and the globe's
+  // quaternion carries it onto the live sub-satellite point, exactly like
+  // the texture under it. (It deliberately does NOT reuse the caller's
+  // earthSpinSyncRef group — that ref belongs to the GroundStationCones
+  // wrapper in the viewer; two groups sharing one ref would make the
+  // globe-sync write land on whichever group attached last.) Uses the
+  // long-dormant tuning.ts SUBSATELLITE_DOT_RADIUS.
+  const subSatDotRef = useRef<THREE.Mesh>(null);
   const cloudDriftRef = useRef(0);
   // Ground-track anchor: live SGP4 longitude is real-time; the scene runs at
   // preview speed, so geography is extrapolated from this anchor. Re-armed
   // whenever the spacecraft model or the compression factor changes.
   const lonAnchorRef = useRef(0);
+  // Anchor latitude, captured with the longitude at re-arm time: the
+  // sub-satellite dot's skin-frame texel is this (lat, lon) pair.
+  const latAnchorRef = useRef(0);
   const anchorKeyRef = useRef('');
   // Sub-solar anchor: mission start is local noon at the anchor longitude
   // (the engine's phase-0 convention); the sun then walks west at 15°/hour
@@ -395,6 +412,7 @@ export default function RealisticSpaceEnvironment({
     qRoll: new THREE.Quaternion(),
     qGlobe: new THREE.Quaternion(),
     up: new THREE.Vector3(0, 1, 0),
+    dotNormal: new THREE.Vector3(),
     earthCenter: new THREE.Vector3(...EARTH_GROUP_POSITION),
   }), []);
   // W59: latch for "the globe orientation computed this frame is usable". The
@@ -531,9 +549,13 @@ export default function RealisticSpaceEnvironment({
     );
 
     // ENH-02: skip fetching textures for layers the tier does not render.
+    // The clouds JPG stores the PNG's alpha channel as luminance (the RGB of
+    // the PNG was constant white wherever alpha > 0), so it binds as
+    // `alphaMap` below — JPEG has no alpha channel. Linear colour space:
+    // an alpha value must not go through sRGB decode.
     if (cloudLayer) load(
-      '/textures/earth/earth_clouds_2048.png', 'clouds',
-      (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
+      '/textures/earth/earth_clouds_2048.jpg', 'clouds',
+      (t) => { t.anisotropy = 8; },
       setPhotoCloudsMap
     );
 
@@ -553,7 +575,7 @@ export default function RealisticSpaceEnvironment({
     );
 
     if (nightLights) load(
-      '/textures/earth/earth_lights_2048.png', 'lights',
+      '/textures/earth/earth_lights_2048.jpg', 'lights',
       (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
       setPhotoLightsMap
     );
@@ -737,6 +759,15 @@ export default function RealisticSpaceEnvironment({
     sceneSunState.live = false;
   }, []);
 
+  // Sub-satellite dot: sits INSIDE the earth mesh (see the JSX), so no
+  // per-frame placement is needed — the earth mesh's quaternion carries it.
+  // It is placed once per anchor re-arm in the frame loop below (see the
+  // anchor re-arm block), NOT by a React effect: the anchor key lives only
+  // in that loop, and an effect keyed on [stateRef, timeCompression] never
+  // re-ran on a spacecraft swap, stranding the dot on the old model's texel
+  // (reviewer finding #6, polish wave). A missing placement leaves the dot
+  // at the mesh origin (invisible inside the globe), which is fail-safe.
+
   /**
    * LIVE SUN & GEOGRAPHY (the "make it real" pass).
    *
@@ -775,7 +806,9 @@ export default function RealisticSpaceEnvironment({
     // falls back to a fixed sentinel, which re-arms cleanly instead of wedging.
     const newAnchorKey =
       anchorKey(s.spacecraftModel.id, timeCompression) ?? 'invalid-anchor';
+    let anchorChangedThisFrame = false;
     if (anchorKeyRef.current !== newAnchorKey) {
+      anchorChangedThisFrame = true;
       const prev = anchorKeyRef.current !== '';
       anchorKeyRef.current = newAnchorKey;
       // W59: only re-anchor from FINITE telemetry. Seeking into an empty history
@@ -783,7 +816,13 @@ export default function RealisticSpaceEnvironment({
       // lonAnchorRef permanently poisoned the globe's orientation for the rest of
       // the session (the anchor is only ever overwritten on a key change).
       const lonFinite = Number.isFinite(s.longitudeDeg);
-      if (lonFinite) lonAnchorRef.current = s.longitudeDeg;
+      if (lonFinite) {
+        lonAnchorRef.current = s.longitudeDeg;
+        // Anchor texel for the sub-satellite dot (skin frame). Captured only
+        // with a finite longitude so a NaN seek frame cannot poison it —
+        // same guard discipline as the longitude anchor itself.
+        if (Number.isFinite(s.latitudeDeg)) latAnchorRef.current = s.latitudeDeg;
+      }
       if (prev) {
         // keep continuity: current sun lon = old anchor drifted to now
         sunAnchorRef.current = {
@@ -832,6 +871,32 @@ export default function RealisticSpaceEnvironment({
       }
       // Ground-station footprint discs ride the same orientation.
       earthSpinSyncRef?.current?.quaternion.copy(scratch.qGlobe);
+      // Sub-satellite dot placement on anchor re-arm (see the re-arm block
+      // above for why this lives in the frame loop, not a React effect): put
+      // the dot on the anchor texel in its skin frame, +Y normal radial like
+      // the footprint discs. Inert test hosts (plain DOM tags without the
+      // Object3D transform API) are guarded on the API surface, as every
+      // other imperative write in this file guards its ref target.
+      if (anchorChangedThisFrame) {
+        const dot = subSatDotRef.current;
+        if (dot && typeof dot.position?.set === 'function' && typeof dot.quaternion?.setFromUnitVectors === 'function') {
+          const [ux, uy, uz] = texUnitVector(latAnchorRef.current, lonAnchorRef.current);
+          if (Number.isFinite(ux + uy + uz)) {
+            const skinR = SCENE_EARTH_RADIUS * 1.002;
+            dot.position.set(ux * skinR, uy * skinR, uz * skinR);
+            scratch.dotNormal.set(ux, uy, uz);
+            dot.quaternion.setFromUnitVectors(scratch.up, scratch.dotNormal);
+          }
+        }
+      }
+      // Sub-satellite dot: mounted INSIDE the earth mesh (see the JSX), so
+      // the quaternion copy above already carries it onto the live
+      // sub-satellite point — in the mesh's local skin frame it is STATIC
+      // between anchor re-arms. Placement happens only on an anchor change
+      // (the re-arm block above), from the anchor texel itself, so a
+      // spacecraft swap can never strand it on the old model's geography
+      // (reviewer finding #6). Zero per-frame allocation in steady state:
+      // scratch vectors only, and the guard runs before any write.
     }
 
     // ── Sun: the sub-solar point (δ today, λ☉ drifting west at 15°/hour
@@ -876,8 +941,14 @@ export default function RealisticSpaceEnvironment({
       const umbra = isInEarthUmbra(sunDir, earthCenterTuple, umbraCos);
 
       if (sunRef.current) sunRef.current.intensity = umbra ? 0.05 : 3.4;
-      if (fillRef.current) fillRef.current.intensity = umbra ? 0.16 : 0.42;
-      if (ambientRef.current) ambientRef.current.intensity = umbra ? 0.09 : 0.26;
+      // Near-vacuum day levels (audit): these per-frame writes used to drive
+      // fill 0.42 / ambient 0.26 — flat grey-blue night sides piled on top of
+      // ACES 1.45 exposure + IBL up to 1.5. The day values now match the
+      // JSX seeds below (fill 0.12 / ambient 0.14-class near-vacuum); the
+      // IBL (scene.environment) plus earthshine fill carry the shadow side.
+      // Umbra values unchanged.
+      if (fillRef.current) fillRef.current.intensity = umbra ? 0.16 : 0.12;
+      if (ambientRef.current) ambientRef.current.intensity = umbra ? 0.09 : 0.08;
       if (glareRef.current) glareRef.current.visible = !umbra;
       // City lights: always on — the day side simply overwhelms them with
       // sunlight; the night side shows them (that is how the real Earth
@@ -898,10 +969,13 @@ export default function RealisticSpaceEnvironment({
           pre-first-frame seed. */}
       <directionalLight ref={sunRef} position={[15, 12, 18]} intensity={3.4} color={0xfff8e7} />
       {/* Weak anti-sun fill (starlight/earthshine stand-in) — was a 0.45
-          cyan light that washed the night side; now 12% and neutral. */}
+          cyan light that washed the night side; the frame loop drives the
+          day value at the same 0.12 (see the umbra/day write above). */}
       <directionalLight ref={fillRef} position={[-12, -8, -12]} intensity={0.12} color={0x93b4d6} />
       {/* Near-vacuum ambient: space is DARK — the old 0.65 sky-blue ambient
-          is what made the unlit hemisphere read as a flat cyan balloon. */}
+          is what made the unlit hemisphere read as a flat cyan balloon.
+          The frame loop drives the day value at 0.08; this 0.14-class seed
+          only covers the pre-first-frame paint. */}
       <ambientLight ref={ambientRef} intensity={0.14} color={0x8fa8c4} />
 
       {/* Sun glare sprite — rides the live sun direction; visibility is
@@ -953,6 +1027,30 @@ export default function RealisticSpaceEnvironment({
             metalness={0.05}
             envMapIntensity={0.65}
           />
+          {/* W101 sub-satellite ground-track dot (audit item 10, minimal
+              honest version): mounted as a CHILD of the earth mesh so it
+              inherits the globe quaternion every frame — in this local
+              skin frame its placement is static (the mount effect below
+              puts it at the first-frame sub-satellite point and orients
+              its +Y normal radially, like the footprint discs), and the
+              globe rotation carries it onto the live sub-point, exactly
+              like the texture under it. Rides at 1.002R with renderOrder 2
+              (above the cones' 1) and depthWrite off. The fading TRAIL is
+              a deferred feature: 3d/ has no trail/ground-track buffer
+              infrastructure to hook (grep-verified); the integration point
+              is this ref + texUnitVector placement extended to a ring
+              buffer of past sub-points sampled from the frame loop's
+              extrapolated lon/lat. */}
+          <mesh ref={subSatDotRef} renderOrder={2}>
+            <circleGeometry args={[SUBSATELLITE_DOT_RADIUS, 24]} />
+            <meshBasicMaterial
+              color={COLOR_VEL_VEC_GREEN}
+              transparent
+              opacity={0.85}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
         </mesh>
         {/* Photorealistic drifting cloud layer: semi-transparent true satellite cloud cover.
             ENH-02 tier 0/1: the whole 64×64 transparent overdraw sphere is skipped. */}
@@ -960,7 +1058,8 @@ export default function RealisticSpaceEnvironment({
         <mesh ref={cloudSphereRef} scale={1.008}>
           <sphereGeometry args={[SCENE_EARTH_RADIUS, 64, 64]} />
           <meshStandardMaterial
-            map={photoCloudsMap || earthClouds || undefined}
+            map={photoCloudsMap ? undefined : (earthClouds || undefined)}
+            alphaMap={photoCloudsMap || undefined}
             color={0xffffff}
             transparent
             opacity={photoCloudsMap ? 0.52 : 0.45}

@@ -67,10 +67,12 @@ const flightMock = vi.mocked(flightTestScenarioAsync);
 
 const PUBLISH_OK = { ok: true, errors: [], message: 'Pack "scn-adcs-05" published to the server.' };
 
+/** Two-step publish: the first click arms, the second click publishes. */
 function renderAndClickPublish() {
   render(<ScenarioAuthoringModal onAddCustomScenario={() => undefined} onClose={() => undefined} />);
   const button = screen.getByRole('button', { name: /save to server/i });
   fireEvent.click(button);
+  fireEvent.click(screen.getByRole('button', { name: /click again to publish/i }));
   return button;
 }
 

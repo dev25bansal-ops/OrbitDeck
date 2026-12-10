@@ -97,7 +97,7 @@ describe('N4 · ?section= does not outlive the adopt view', () => {
     setUrl('?view=adopt&section=__limits__');
     render(<AdoptionWorkspace />);
     // The register is open (the sticky param is in force).
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Limits register');
 
     // Leave the view: App's URL-sync runs clearSectionParam before writing the
     // new ?view= (the same helper call sits at the top of that effect).
@@ -122,9 +122,9 @@ describe('N4 · ?section= does not outlive the adopt view', () => {
   it('a fresh ?view=adopt&section=__limits__ opens the limits register (pin kept green)', async () => {
     setUrl('?view=adopt&section=__limits__');
     render(<AdoptionWorkspace />);
-    // The register renders without the section header; its own body arrives
-    // through the lazy limits chunk.
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    // The register renders under its own header; its body arrives through the
+    // lazy limits chunk.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Limits register');
     expect(
       await screen.findByText(/Most real anomalies will not map onto seven faults/i, {}, { timeout: 5000 }),
     ).toBeDefined();
@@ -165,7 +165,7 @@ describe('N1 · the FMECA door opens the guide at its FMECA entry, never a stale
     // re-reads ?section= on popstate, which the door dispatches.
     setUrl('?view=adopt&section=__limits__');
     render(<AdoptionWorkspace />);
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull(); // limits open
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Limits register'); // limits open
 
     // The door's action, with the workspace alive. The door dispatches a
     // popstate; act() lets React flush the workspace's state update.

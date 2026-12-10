@@ -508,6 +508,12 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
             <span className="inline-block w-0 h-0 border-l-[5px] border-r-[5px] border-b-[8px] border-l-transparent border-r-transparent border-b-mcc-nominal" />
             Station in view
           </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-4 border-t-2 border-dotted border-mcc-info opacity-45" /> Next pass projection
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-4 border-t-2 border-dotted border-mcc-caution opacity-50" /> Day/night terminator
+          </span>
           <span className="sm:ml-auto">{stationSet.length} stations</span>
         </div>
       )}

@@ -9,7 +9,7 @@
  * chrome = how that truth paints.
  */
 import React, { Suspense } from 'react';
-import { ChevronDown, Wrench, PanelsTopLeft } from 'lucide-react';
+import { ChevronDown, Wrench, PanelsTopLeft, TriangleAlert, X } from 'lucide-react';
 import { openModalId, useModalStore, type ModalId } from '../../state/modalStore';
 import { Modal } from './Modal';
 import { RouteErrorBoundary } from '../ErrorBoundary/RouteErrorBoundary';
@@ -19,10 +19,10 @@ import { closeModalDef, getModalDef, NAV_HEADER } from './modalRegistry';
 /** Neutral chrome for a menu row: no per-tool hue. Colour in this console is
  *  reserved for flight severity, so a tool's identity is its icon + label. */
 const MENU_ROW =
-  'flex w-full min-w-0 min-h-10 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm leading-snug ' +
+  'flex w-full min-w-0 min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm leading-snug ' +
   'text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel2 transition-colors ' +
   'focus-visible:bg-mcc-panel2 focus-visible:text-mcc-text ' +
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent';
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mcc-info';
 
 /**
  * Header tool menu — one quiet trigger, then every tool as a menu row.
@@ -122,7 +122,7 @@ export const HeaderToolMenu: React.FC = () => {
         aria-haspopup="menu"
         aria-controls={open ? menuId : undefined}
         aria-label="Open tools menu"
-        className="od-control min-h-9 gap-1.5 px-2.5"
+        className="od-control min-h-11 gap-1.5 px-2.5"
       >
         <Wrench className="hidden size-4 sm:block" aria-hidden="true" />
         <span>Tools</span>
@@ -191,62 +191,64 @@ const ToolMenuRow: React.FC<{ def: ModalDef; onOpenDialog: (id: ModalId) => void
       <Icon className="size-4 shrink-0 text-mcc-faint" aria-hidden="true" />
       <span>{TOOL_LABELS[def.id as ModalId] ?? nav.label}</span>
       {toggle && isOpen && (
-        <span className="ml-auto text-[13px] text-mcc-caution">On</span>
+        <span className="ml-auto text-sm text-mcc-caution">On</span>
       )}
     </button>
   );
 };
 
-/**
- * Single nav button — retained for any caller that still renders one trigger
- * in place (the menu above covers the header). Neutral styling now; the
- * per-tool `nav.className` in the registry is no longer used for painting.
- */
-export const ModalNavButton: React.FC<{ def: ModalDef }> = ({ def }) =>
-  def.nav?.toggle ? <ToggleNavButton def={def} /> : <OpenNavButton def={def} />;
-
-const OpenNavButton: React.FC<{ def: ModalDef }> = ({ def }) => {
-  const nav = def.nav!;
-  const Icon = nav.icon;
-  return (
-    <button
-      type="button"
-      onClick={() => openModalId(def.id as ModalId)}
-      aria-label={nav.ariaLabel}
-      className="od-control shrink-0 whitespace-nowrap"
-      title={nav.title}
-    >
-      <Icon className="size-4" aria-hidden="true" />
-      <span>{nav.label}</span>
-    </button>
-  );
-};
-
-const ToggleNavButton: React.FC<{ def: ModalDef }> = ({ def }) => {
-  const nav = def.nav!;
-  const Icon = nav.icon;
-  const open = useModalStore((s) => s.open[def.id as ModalId] === true);
-  return (
-    <button
-      type="button"
-      onClick={() => useModalStore.getState().toggleModal(def.id as ModalId)}
-      aria-label={nav.ariaLabel}
-      aria-pressed={open}
-      className="od-control shrink-0 whitespace-nowrap aria-pressed:border-mcc-info"
-      title={nav.title}
-    >
-      <Icon className="size-4" aria-hidden="true" />
-      <span>{nav.label}</span>
-    </button>
-  );
-};
-
 export const ToolLoading: React.FC<{ title?: string }> = ({ title }) => (
-  <div role="status" className="od-dialog-surface pointer-events-none fixed inset-x-4 bottom-4 z-40 flex items-center gap-3 px-4 py-3 sm:left-auto sm:right-6 sm:w-80">
+  <div role="status" className="od-dialog-surface pointer-events-none fixed inset-x-4 bottom-4 z-40 flex items-center gap-3 px-4 py-3 sm:left-6 sm:right-auto sm:w-80">
     <PanelsTopLeft className="size-5 shrink-0 text-mcc-info" aria-hidden="true" />
     <div className="min-w-0">
       <p className="text-sm font-semibold">Opening rehearsal tool…</p>
-      {title && <p className="mt-1 text-[13px] leading-snug text-mcc-dim">{title}</p>}
+      {title && <p className="mt-1 text-sm leading-snug text-mcc-dim">{title}</p>}
+    </div>
+  </div>
+);
+
+/**
+ * ModalErrorPanel — the ONE shared error chrome for a dialog body that failed.
+ *
+ * Replaces three divergent fallbacks: the CCSDS fallback had no dismiss control
+ * at all, the ML fallback was bare text buttons without an X, and the shell's
+ * RouteErrorBoundary panel is a third shape (left as-is: migrating it is a
+ * contract-test risk owned by the route-error wave; its Retry/routeName copy is
+ * not touched here). This panel gives every body fallback the same contract:
+ * header icon + title, a plain-language message slot, X close, Retry and Dismiss.
+ * The caller supplies the behaviours; rendering through the shared <Modal> host
+ * keeps trap/restore.
+ */
+export const ModalErrorPanel: React.FC<{
+  title: string;
+  message: string;
+  onClose: () => void;
+  onRetry?: () => void;
+}> = ({ title, message, onClose, onRetry }) => (
+  <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 text-[13px]">
+    <div className="od-dialog-surface w-full max-w-md" role="alert">
+      <div className="od-dialog-header flex items-start justify-between gap-3 px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <TriangleAlert className="size-5 shrink-0 text-mcc-caution" aria-hidden="true" />
+          <h2 className="min-w-0 break-words text-base font-semibold text-mcc-text">{title}</h2>
+        </div>
+        <button type="button" onClick={onClose} aria-label="Close" className="od-icon-button shrink-0">
+          <X className="size-5" aria-hidden="true" />
+        </button>
+      </div>
+      <div className="space-y-3 px-4 py-4 sm:px-5">
+        <p className="max-w-prose text-sm leading-relaxed text-mcc-dim">{message}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {onRetry && (
+            <button type="button" onClick={onRetry} className="od-control od-control-primary">
+              Retry
+            </button>
+          )}
+          <button type="button" onClick={onClose} className="od-control">
+            Dismiss
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 );
@@ -267,7 +269,7 @@ export const ModalSlot: React.FC<{ def: ModalDef; ctx: ModalCtx }> = ({ def, ctx
   }
   return (
     <Suspense fallback={<ToolLoading title={def.title} />}>
-      <Modal title={def.title}>
+      <Modal title={def.title} onClose={close}>
         <RouteErrorBoundary routeName={def.routeName} dialogTitle={def.title} onDismiss={close}>
           {node}
         </RouteErrorBoundary>

@@ -384,23 +384,23 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             }
           } else {
             // NEW-AIC-CATCH-SILENT: non-2xx and a non-SSE content-type both used to fall
-            // through to the local router without a word to the operator.
-            gatewayNotice = !proxyRes.ok
-              ? `gateway rejected the request (HTTP ${proxyRes.status}); answering locally`
-              : 'gateway replied without a text/event-stream body; answering locally';
+            // through to the local router without a word to the operator. The operator
+            // sees the plain notice; the HTTP status / content-type detail goes to the
+            // console via the existing console.warn below.
+            console.warn(`[SARASWATI] ${!proxyRes.ok ? `gateway rejected the request (HTTP ${proxyRes.status})` : 'gateway replied without a text/event-stream body'}`);
+            gatewayNotice = 'Gateway unavailable — answered locally. Send again to retry.';
           }
         } else {
           // NEW-AIC-CATCH-SILENT: case (a) — the cached mint produced no token.
-          gatewayNotice = 'no cached session token; answering locally';
+          gatewayNotice = 'Gateway unavailable — answered locally. Send again to retry.';
         }
       } catch (err) {
         // NEW-AIC-CATCH-SILENT: cases (b)/(d) — a rejected fetch or a mid-stream throw.
         // When the stream had already started, the local router must not stack a second
         // half-answer on the truncated one, so the interruption is surfaced, not retried
         // (retry / truncation marking is the NEW-AIC-TRUNC-STREAM product decision).
-        gatewayNotice = usedProxy
-          ? `gateway stream interrupted mid-answer (${err instanceof Error ? err.message : String(err)})`
-          : `gateway request failed (${err instanceof Error ? err.message : String(err)}); answering locally`;
+        console.warn(`[SARASWATI] gateway ${usedProxy ? 'stream interrupted mid-answer' : 'request failed'} (${err instanceof Error ? err.message : String(err)})`);
+        gatewayNotice = 'Gateway unavailable — answered locally. Send again to retry.';
       }
 
       // NEW-AIC-CATCH-SILENT: emitted at the same loudness this file already uses for its

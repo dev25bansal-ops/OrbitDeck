@@ -38,6 +38,7 @@
  */
 import type { AARRecord } from '../types/satellite';
 import { getApiToken } from './apiAuth';
+import { deadlineSignal, SERVICE_FETCH_TIMEOUT_MS } from './httpDeadline';
 
 /** The POST contract the server validates (`AarRecordSchema`, server.ts:2752). */
 export interface PersistedAarBody {
@@ -161,6 +162,7 @@ export async function persistAar(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
+      signal: deadlineSignal(SERVICE_FETCH_TIMEOUT_MS),
     });
   } catch (err) {
     console.warn('[aarPersist] AAR POST failed (network): the record is not durable on this run.', err);
@@ -236,6 +238,7 @@ export async function exportSignedAar(
     res = await doFetch(`/api/aar/${encodeURIComponent(id)}/export-signed${qs}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
+      signal: deadlineSignal(SERVICE_FETCH_TIMEOUT_MS),
     });
   } catch (err) {
     console.warn('[aarPersist] Signed export failed (network).', err);

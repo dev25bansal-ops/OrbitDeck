@@ -11,13 +11,14 @@ describe('TelemetryRingBuffer (I1 fix)', () => {
     expect(r.getFrame(0)!.values[0]).toBe(2);
   });
 
-  it('maintains 32 channels zero-fill', () => {
+  it('maintains 32 channels; unwritten channels read as no-data (NaN)', () => {
     const r = new TelemetryRingBuffer(600, 32);
     r.push(0, [1, 2, 3]);
     const f = r.getFrame(0)!;
     expect(f.values.length).toBe(32);
     expect(f.values[0]).toBe(1);
-    expect(f.values[31]).toBe(0);
+    // Channels the push never supplied are absent data — NaN, not a plausible 0.
+    expect(Number.isNaN(f.values[31])).toBe(true);
   });
 
   it('clear resets head', () => {
@@ -89,24 +90,26 @@ describe('TelemetryRingBuffer — wraparound and indexing (W31)', () => {
     expect(Array.from(f.values)).toEqual([1, 2, 3, 4]); // channels 5-7 silently dropped
   });
 
-  it('push with a shorter array zero-fills only never-written slots; reused slots keep stale values', () => {
-    // Known semantics (W31 work package): push writes min(len, channels) values and
-    // intentionally does NOT clear the tail — a fresh Float64Array slot reads as 0,
-    // but a slot reused after a longer push retains the previous high-channel values.
+  it('push with a shorter array leaves unwritten channels as no-data (NaN), never stale residue or zero', () => {
+    // push writes min(len, channels) values this frame; every channel it did
+    // not write is absent data and must record NaN — a reused slot must not
+    // surface the previous frame's values, and a fresh slot must not surface
+    // a plausible zero.
     const r = new TelemetryRingBuffer(1, 4);
     r.push(0, [10, 20, 30, 40]);
     r.push(1, [11]); // shorter array onto the SAME (only) slot after wrap
     const f = r.getFrame(0)!;
     expect(f.values[0]).toBe(11);          // newest value written
-    expect(f.values[1]).toBe(20);          // stale from the previous longer push
-    expect(f.values[2]).toBe(30);
-    expect(f.values[3]).toBe(40);
+    expect(Number.isNaN(f.values[1])).toBe(true); // unwritten this frame → no-data
+    expect(Number.isNaN(f.values[2])).toBe(true);
+    expect(Number.isNaN(f.values[3])).toBe(true);
 
-    // Contrast: a fresh (never-written) slot reads as exact zeros — the behaviour the
-    // 32-channel zero-fill test above pins.
+    // A fresh (never-written) slot likewise: supplied value present, rest no-data.
     const fresh = new TelemetryRingBuffer(2, 4);
     fresh.push(0, [7]);
-    expect(Array.from(fresh.getFrame(0)!.values)).toEqual([7, 0, 0, 0]);
+    const fv = fresh.getFrame(0)!.values;
+    expect(fv[0]).toBe(7);
+    expect(Number.isNaN(fv[1]) && Number.isNaN(fv[2]) && Number.isNaN(fv[3])).toBe(true);
   });
 
   it('clear + refill re-enters the fill-phase indexing mode', () => {

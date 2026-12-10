@@ -40,6 +40,8 @@ import {
   subscribeRecordingClock,
 } from '../../state/recordingStore';
 
+import { formatStripValue } from './stripMath';
+
 /** Grade → the token colours the rest of the console uses for the same state. */
 const GRADE_CLASS: Record<Grade, string> = {
   nominal: 'text-mcc-nominal',
@@ -126,7 +128,7 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
       aria-label="Subsystem health"
       data-testid="subsystem-strip"
     >
-      <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-mcc-line px-3 py-2.5">
+      <header className="mcc-tile-head flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-2.5">
         <h2 className="text-sm font-semibold text-mcc-text">Subsystem health</h2>
         <div className="flex items-baseline gap-2">
           <span className="text-xs text-mcc-dim">Overall</span>
@@ -148,7 +150,7 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
               <p className="truncate text-xs text-mcc-dim" title={r.title}>{r.title}</p>
             </div>
             <span className="whitespace-nowrap font-mono text-[13px] tabular-nums text-mcc-text">
-              {r.value === null ? '—' : `${r.value.toFixed(r.unit === 'V' || r.unit === 'A' ? 2 : 1)}`}
+              {r.value === null ? '—' : formatStripValue(r.value)}
               <span className="ml-1 text-xs text-mcc-dim">{r.unit}</span>
             </span>
             <span className={`justify-self-end whitespace-nowrap text-[12px] font-semibold ${GRADE_CLASS[r.grade]}`}>

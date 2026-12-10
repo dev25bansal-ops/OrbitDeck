@@ -305,12 +305,12 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     expect(text()).toContain('Live stream poll failed: stream poll threw');
   });
 
-  it('replaces the permanent "Connecting..." with a no-frames-received state once metadata settled', async () => {
+  it('replaces the permanent "Connecting…" with a no-frames-received state once metadata settled', async () => {
     const { text } = await mountAndSettle();
 
     // Metadata has resolved (isLoading false) and no frame has been received yet.
-    // RED pre-fix: the card read `Connecting...` for the rest of the session.
-    expect(text()).not.toContain('Connecting...');
+    // RED pre-fix: the card read `Connecting…` for the rest of the session.
+    expect(text()).not.toContain('Connecting…');
     expect(text()).toContain('No frame received yet');
   });
 
@@ -320,7 +320,7 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     await tick(500);
 
     expect(text()).toContain('Channel: NODATA');
-    expect(text()).not.toContain('Connecting...');
+    expect(text()).not.toContain('Connecting…');
   });
 
   it('renders no fault panel at all when every request answered (control)', async () => {

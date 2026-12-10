@@ -257,15 +257,16 @@ describe('window action controls call through to the store', () => {
     expect(windowManager.getSnapshot().windows.length).toBe(0);
   });
 
-  it('every control is a native type=button with an accessible name and glyph', () => {
+  it('every control is a native type=button with an accessible name and a lucide icon', () => {
     mount();
     for (const btn of [closeBtn(), minBtn(), maxBtn(), splitBtn()]) {
       expect(btn.tagName).toBe('BUTTON');
       expect(btn.getAttribute('type')).toBe('button');
       expect((btn.getAttribute('aria-label') ?? '').length).toBeGreaterThan(0);
+      // Chrome buttons render lucide icons (svg), not font glyphs (\u00d7/\u25a1/\u2013/\u29c9).
+      expect(btn.querySelector('svg')).not.toBeNull();
+      expect(btn.textContent).toBe('');
     }
-    expect(closeBtn().textContent).toBe('\u00d7');
-    expect(maxBtn().textContent).toBe('\u25a1');
   });
 
   it('Enter/Space reach the handler through the click the browser synthesises', () => {

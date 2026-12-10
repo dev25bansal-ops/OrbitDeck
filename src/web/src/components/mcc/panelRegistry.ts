@@ -20,6 +20,7 @@
 import React, { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { TelemetrySnapshot } from '../../types/replay';
 import { subscribeRecording, getRecordingRevision } from '../../state/recordingStore';
+import { subscribeProfileChanged, getProfileRevision } from '../../data/channelResolver';
 
 // ── contract ─────────────────────────────────────────────────────────────────
 
@@ -261,12 +262,16 @@ export const PANEL_REGISTRY: Record<string, PanelDef> = {
         // other. useSyncExternalStore is the React-correct external-store
         // subscription; the revision is the snapshot it compares.
         const recRevision = React.useSyncExternalStore(subscribeRecording, getRecordingRevision);
+        // Profile revision: same G3-class trap as recRevision — buildPanelChannels
+        // resolves defs through channelResolver, so a profile settling after first
+        // render (main.tsx no longer awaits it) must re-derive the channels.
+        const profileRevision = React.useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
         // memo per position and per history frame: strips advance at 1 Hz.
         const channels = React.useMemo(
           () => sampling.buildPanelChannels(posId, history),
-          // recRevision is intentional: see the comment above.
+          // recRevision/profileRevision are intentional: see the comments above.
           // eslint-disable-next-line react-hooks/exhaustive-deps
-          [posId, history, recRevision],
+          [posId, history, recRevision, profileRevision],
         );
         return React.createElement(strips.StackedStripPanel, {
           subsystem: posId,

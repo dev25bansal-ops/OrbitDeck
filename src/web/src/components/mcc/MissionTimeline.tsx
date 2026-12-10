@@ -396,8 +396,11 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
   const eff: TimelineWindow = win ?? autoWindow(nowS, tl);
 
   // Pixel width from the box (SVG text must not stretch with viewBox).
+  // Starts UNMEASURED (0): seeding 720 painted a 720px SVG on first paint —
+  // wider than narrow tiles — until the measure effect corrected it. The SVG
+  // below renders nothing until widthPx > 0.
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const [widthPx, setWidthPx] = useState(720);
+  const [widthPx, setWidthPx] = useState(0);
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -615,6 +618,8 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
           never stretches) — when the docked box is shorter than the lane
           stack, scroll the lane area instead of silently clipping lanes. */}
       <div ref={wrapRef} className="mcc-inset flex-1 min-h-0 min-w-0 overflow-auto border-0">
+        {widthPx > 0 && (
+        <>
         {/* role="group", NOT role="img": an image role collapses this whole
             subtree to a single label and removes every milestone, pass, hold
             and tick label from the accessibility tree. */}
@@ -775,6 +780,8 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
             </g>
           )}
         </svg>
+        </>
+        )}
       </div>
     </section>
   );

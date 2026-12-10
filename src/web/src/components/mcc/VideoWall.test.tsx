@@ -107,6 +107,16 @@ vi.mock('./MasterAlarmPanel', () => ({
 }));
 vi.mock('./LaunchSequencer', () => ({
   LaunchSequencer: () => <div data-testid="tile-sequencer" />,
+  // VideoWall's clock hero reads the shared phase-label map; the stub must
+  // provide it or the mock throws on access.
+  PHASE_LABEL: {
+    PRELAUNCH: 'PRE-LAUNCH',
+    COUNTDOWN: 'COUNTDOWN',
+    HELD: 'HELD',
+    ASCENT: 'ASCENT',
+    NOMINAL_OPS: 'NOMINAL OPS',
+    LEOP: 'LEOP',
+  } as Record<string, string>,
 }));
 vi.mock('./PassLutTable', () => ({
   PassLutTable: () => <div data-testid="tile-lut" />,

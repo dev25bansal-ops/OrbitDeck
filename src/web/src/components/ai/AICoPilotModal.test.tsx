@@ -535,11 +535,13 @@ describe('gateway-loss reason (NEW-AIC-CATCH-SILENT)', () => {
     mountCoPilot();
     await askCoPilot('is the reaction wheel healthy');
     // Pre-fix: no notice element — the local answer appeared with no explanation.
-    expect(screen.getByText(/no cached session token/)).not.toBeNull();
+    // The operator sees the plain gateway notice, never the technical reason.
+    expect(screen.getByText(/Gateway unavailable — answered locally\. Send again to retry\./)).not.toBeNull();
+    expect(screen.queryByText(/no cached session token/)).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(0);
     // The banner is dismissable and does not linger once read.
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss gateway notice' }));
-    expect(screen.queryByText(/no cached session token/)).toBeNull();
+    expect(screen.queryByText(/Gateway unavailable/)).toBeNull();
   });
 
   it('names a rejected fetch and still runs the local router', async () => {
@@ -547,7 +549,8 @@ describe('gateway-loss reason (NEW-AIC-CATCH-SILENT)', () => {
     // `fetchMock` throws by default — that IS the rejected-fetch case (b).
     mountCoPilot();
     await askCoPilot('is the reaction wheel healthy');
-    expect(screen.getByText(/gateway request failed/)).not.toBeNull();
+    expect(screen.getByText(/Gateway unavailable — answered locally\. Send again to retry\./)).not.toBeNull();
+    expect(screen.queryByText(/gateway request failed/)).toBeNull();
     expect(badgeCaption()).toBe('SpaceOps Local Simulator Active (no LLM call)');
     expect(document.body.textContent ?? '').toContain('[SARASWATI simulated tool-use]');
   });
@@ -557,7 +560,9 @@ describe('gateway-loss reason (NEW-AIC-CATCH-SILENT)', () => {
     fetchMock.mockResolvedValue(rejectedGateway(429));
     mountCoPilot();
     await askCoPilot('is the reaction wheel healthy');
-    expect(screen.getByText(/HTTP 429/)).not.toBeNull();
+    expect(screen.getByText(/Gateway unavailable — answered locally\. Send again to retry\./)).not.toBeNull();
+    // The HTTP status is a console-only detail now, never operator-facing copy.
+    expect(screen.queryByText(/HTTP 429/)).toBeNull();
   });
 
   it('surfaces a non-SSE content-type instead of the old silent skip', async () => {
@@ -565,7 +570,8 @@ describe('gateway-loss reason (NEW-AIC-CATCH-SILENT)', () => {
     fetchMock.mockResolvedValue(wrongTypeGateway());
     mountCoPilot();
     await askCoPilot('is the reaction wheel healthy');
-    expect(screen.getByText(/without a text\/event-stream body/)).not.toBeNull();
+    expect(screen.getByText(/Gateway unavailable — answered locally\. Send again to retry\./)).not.toBeNull();
+    expect(screen.queryByText(/text\/event-stream/)).toBeNull();
   });
 
   it('reports a mid-stream throw as an interruption, keeping the partial text', async () => {
@@ -575,7 +581,8 @@ describe('gateway-loss reason (NEW-AIC-CATCH-SILENT)', () => {
     );
     mountCoPilot();
     await askCoPilot('is the reaction wheel healthy');
-    expect(screen.getByText(/gateway stream interrupted mid-answer/)).not.toBeNull();
+    expect(screen.getByText(/Gateway unavailable — answered locally\. Send again to retry\./)).not.toBeNull();
+    expect(screen.queryByText(/gateway stream interrupted/)).toBeNull();
     // The gateway caption stays; the partial reply is not overwritten by a local answer.
     expect(badgeCaption()).toBe('SpaceOps Gateway Tool-Use Stream Active');
     expect(document.body.textContent ?? '').toContain('first chunk!');

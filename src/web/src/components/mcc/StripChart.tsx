@@ -25,16 +25,16 @@
  *  - zero React re-renders per frame: telemetry arrives via props into a
  *    ref the draw loop reads.
  *
- * Annotation (a11y): the canvas is role="img" + aria-label and stays
- * decorative. Pointer click-to-annotate lives in the aria-hidden
- * StripAnnotationLayer overlay (visual duplicate of this canvas). The
- * accessible path is the "Annotate this strip" button below the canvas:
- * one real button per strip, which calls the same onAdd(tMs, value)
- * callback the pointer layer uses, with tMs pinned to the latest sample
- * (now) and value pinned to the latest reading. Marker display stays
- * entirely in the pointer layer; this component renders no markers.
+ * Annotation: REMOVED (polish pass). The `onAnnotate` prop, the
+ * StripAnnotationLayer mount (hardcoded `annotations={[]}` — no marker ever
+ * rendered) and the "Annotate this strip" button had NO production caller:
+ * the only mounter (StackedStripPanel) never passed the prop, so the whole
+ * path was dead UI behind an opt-in nobody took. The layer component itself
+ * (`StripAnnotationLayer.tsx`) and its suites stay — re-wiring it means
+ * passing REAL annotation state from a caller in the same change, not
+ * mounting an empty layer. The canvas remains role="img" + aria-label.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import {
   advanceSweepClock,
   downsampleSamples,
@@ -43,6 +43,7 @@ import {
   sampleToY,
   selectWindowSamples,
   STRIP_DECIMAL_DROP_ABS,
+  formatStripValue,
   sweepGapSegments,
   wrapTimeToX,
   type StripLimits,
@@ -56,25 +57,8 @@ import {
   stripPaperCacheKey,
   type StripPaperInputs,
 } from './stripPaperCache';
-import { StripAnnotationLayer } from './StripAnnotationLayer';
 
 export type { StripLimits, StripRange, StripSample };
-
-/**
- * What a keyboard annotation carries. Mirrors the pointer layer's
- * onAdd(stripId, tMs, value) signature minus the stripId: this component
- * mounts exactly one strip, so the parent knows which strip it is by
- * construction. tMs is the latest sample's epoch ms (the "now" edge of the
- * sweep window); value is the latest reading in engineering units.
- *
- * Data consumed directly: `samples` (via the `latest` sample below) and
- * `range` (validated to land inside the plot domain before onAdd fires).
- * `title`/`unit` are used for the button's accessible name.
- */
-export interface StripAnnotationAction {
-  tMs: number;
-  value: number;
-}
 
 export interface StripChartProps {
   /** Channel label, e.g. "RW-2 MOTOR CURRENT". */
@@ -91,18 +75,6 @@ export interface StripChartProps {
   windowS: number;
   /** Nominal operating value — dashed green reference line. */
   nominalValue?: number;
-  /**
-   * Accessible annotation entry point. When provided, the component mounts
-   * the aria-hidden StripAnnotationLayer over the canvas (pointer
-   * click-to-annotate) AND renders one real "Annotate this strip" button
-   * per strip (keyboard/screen-reader path, per the NEW-SAL-3 contract in
-   * StripAnnotationLayer's header). The button pins tMs to the latest
-   * sample and value to the latest reading; when samples are empty or the
-   * latest reading is non-finite the button is disabled rather than
-   * emitting a fabricated annotation. When omitted, no overlay and no
-   * button are rendered — the chart is read-only visual.
-   */
-  onAnnotate?: (action: StripAnnotationAction) => void;
 }
 
 /* Canvas paint uses literals matching the Flight Test operating palette.
@@ -122,7 +94,7 @@ export const STRIP_INK = {
 const C = STRIP_INK;
 
 const GAP_PX = 26; // erase gap ahead of the write head
-const PAD_L = 34; // left gutter for min/max labels
+const PAD_L = 44; // left gutter for min/max labels (widened from 34 so formatted ticks fit)
 const PAD_B = 4; // bottom sliver
 const MAX_DPR = 2;
 
@@ -162,15 +134,15 @@ export function paintStripGrid(
   pctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   pctx.textAlign = 'right';
   pctx.textBaseline = 'top';
-  pctx.fillText(String(rng.max), plotX - 4, plotY + 1, plotX - 5);
+  pctx.fillText(formatStripValue(rng.max), plotX - 4, plotY + 1, plotX - 5);
   pctx.textBaseline = 'bottom';
-  pctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1, plotX - 5);
+  pctx.fillText(formatStripValue(rng.min), plotX - 4, plotY + plotH - 1, plotX - 5);
 }
 
 /** Paint sweep labels outside the canvas so the plot and hit areas stay unchanged. */
 export function StripSweepAxis({ windowS }: { windowS: number }) {
   return (
-    <div className="@container rounded-b-md bg-mcc-void px-1 pb-1 pl-[34px]" aria-hidden>
+    <div className="@container rounded-b-md bg-mcc-void px-1 pb-1 pl-[44px]" aria-hidden>
       <div className="relative h-5 font-mono text-xs tabular-nums text-mcc-dim">
         {Array.from({ length: 6 }, (_, i) => (
           <span
@@ -263,7 +235,6 @@ export function StripChart({
   limits,
   windowS,
   nominalValue,
-  onAnnotate,
 }: StripChartProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -574,48 +545,13 @@ export function StripChart({
   const readout =
     latest == null || !Number.isFinite(latest.value)
       ? '----'
-      : latest.value.toFixed(Math.abs(latest.value) >= DECIMAL_DROP_ABS ? 0 : 1);
+      : formatStripValue(latest.value);
 
-  // MCC audit: canvas width via ResizeObserver into state (MissionTimeline:401
-  // pattern) — reading canvasRef.current?.clientWidth during render was a
-  // ref-during-render anti-pattern (and never updated on resize). The dead
-  // canvasWrapRef is removed (its <div> keeps the relative class, no ref needed).
+  // MCC audit: the positioned host below keeps `measureRef` attached (the
+  // NEW-SAL-5 mount contract pins this host shape for a future annotation
+  // layer re-mount); the ResizeObserver width state that fed the removed
+  // layer is gone with it — no consumer remains.
   const measureRef = useRef<HTMLDivElement | null>(null);
-  const [canvasWidthPx, setCanvasWidthPx] = useState(0);
-  useEffect(() => {
-    const el = measureRef.current;
-    if (!el) return;
-    const read = (): void => {
-      const w = el.getBoundingClientRect().width;
-      if (w > 0) setCanvasWidthPx(w);
-    };
-    read();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(read);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // Annotate wiring.
-  //
-  // Pointer path: StripAnnotationLayer mounted with strips=[this strip] and
-  // onAdd wired to the same StripAnnotationAction shape the keyboard button
-  // emits. The layer's tMs is an offset inside the sweep window
-  // ([-windowMs, 0]) while the button emits an absolute epoch ms; the two
-  // are deliberately different domains and the parent receives the button's
-  // absolute form. The layer is aria-hidden by design (it duplicates this
-  // canvas's role="img" surface), so the button below is the a11y path.
-  const strips = useMemo(
-    () => [
-      {
-        id: title,
-        rangeMax: range.max,
-        rangeMin: range.min,
-        color: C.trace,
-      },
-    ],
-    [title, range],
-  );
 
   return (
     <div ref={wrapRef} className="min-w-0 px-3 py-2.5">
@@ -646,7 +582,8 @@ export function StripChart({
       <div ref={measureRef} className="relative">
         <canvas
           ref={canvasRef}
-          className="block h-24 w-full rounded-t-md bg-mcc-void"
+          tabIndex={0}
+          className="block h-24 w-full rounded-t-md bg-mcc-void focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
           role="img"
           aria-label={`${title} strip chart, latest ${readout} ${unit}${redline ? ', REDLINE' : ''}`}
         />
@@ -658,37 +595,8 @@ export function StripChart({
             <span className="rounded-md bg-mcc-panel px-3 py-1.5 text-[13px] font-semibold text-mcc-dim">No telemetry samples</span>
           </div>
         )}
-        {onAnnotate && (
-          <StripAnnotationLayer
-            strips={strips}
-            annotations={[]}
-            plotHeightPx={96}
-            widthPx={canvasWidthPx}
-            windowMs={windowS * 1000}
-            onAdd={(_stripId, _tMs, value) => {
-              if (latest != null && Number.isFinite(latest.tMs) && Number.isFinite(value)) {
-                onAnnotate({ tMs: latest.tMs, value });
-              }
-            }}
-          />
-        )}
       </div>
       <StripSweepAxis windowS={windowS} />
-      {onAnnotate && (
-        <button
-          type="button"
-          aria-label={`Annotate ${title} at latest reading ${readout} ${unit}`}
-          disabled={latest == null || !Number.isFinite(latest.value) || !Number.isFinite(latest.tMs)}
-          onClick={() => {
-            if (latest != null && Number.isFinite(latest.value) && Number.isFinite(latest.tMs)) {
-              onAnnotate({ tMs: latest.tMs, value: latest.value });
-            }
-          }}
-          className="od-control mt-2"
-        >
-          Annotate this strip
-        </button>
-      )}
     </div>
   );
 }

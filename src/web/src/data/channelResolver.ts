@@ -29,6 +29,27 @@ import { hasRecording, recordingExtractor } from '../state/recordingStore';
 let activeProfile: SpacecraftProfile | null = null;
 
 /**
+ * Profile-version subscription (useSyncExternalStore-safe, mirroring
+ * recordingStore's revision pattern). Boot now renders App immediately with
+ * the bundled catalog and swaps the profile in when the fetch settles
+ * (main.tsx ProfileGate) — a bare re-render cannot reach panels whose defs
+ * are memoized without the profile in their deps, so consumers that might
+ * resolve early subscribe here and key their memos on the revision. The
+ * revision is a monotonic counter, referentially stable between publishes.
+ */
+let profileRevision = 0;
+const profileListeners = new Set<() => void>();
+export function subscribeProfileChanged(onStoreChange: () => void): () => void {
+  profileListeners.add(onStoreChange);
+  return () => {
+    profileListeners.delete(onStoreChange);
+  };
+}
+export function getProfileRevision(): number {
+  return profileRevision;
+}
+
+/**
  * Activate a compiled profile. Called once at boot by the profile loader after
  * `compileSpacecraftProfile` returns a non-null profile; the loader must call
  * `setActiveProfile(null)` (and surface a visible diagnostic) when the fetch
@@ -37,6 +58,8 @@ let activeProfile: SpacecraftProfile | null = null;
  */
 export function setActiveProfile(profile: SpacecraftProfile | null): void {
   activeProfile = profile;
+  profileRevision++;
+  for (const listener of [...profileListeners]) listener();
 }
 
 /** The profile currently driving resolution, or null for the bundled catalog. */

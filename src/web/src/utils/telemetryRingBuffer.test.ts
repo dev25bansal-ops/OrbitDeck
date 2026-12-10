@@ -88,12 +88,14 @@ describe('TelemetryRingBuffer — clear', () => {
 });
 
 describe('TelemetryRingBuffer — W59 short-push staleness', () => {
-  it('a short push leaves the untouched channels holding the PREVIOUS frame', () => {
+  it('a short push records no-data (NaN) in the unwritten channels, not the previous frame', () => {
     // W59 BUG: push() writes only min(len, channels) entries and never clears
     // the rest of the slot. The live twin (twinStore.ts) pushes 12 values into
     // a 32-channel ring, so channels 12..31 are permanently the residue of
     // whatever frame occupied the slot before — a plausible-looking number
-    // that belongs to a DIFFERENT instant.
+    // that belongs to a DIFFERENT instant. Absent channels now record NaN,
+    // the buffer's existing no-data encoding (CSV export emits an empty
+    // cell; the ML guards skip non-finite values).
     const r = new TelemetryRingBuffer(3, 4);
     r.push(1, [1, 1, 1, 1]);
     r.push(2, [2, 2, 2, 2]);
@@ -102,26 +104,25 @@ describe('TelemetryRingBuffer — W59 short-push staleness', () => {
     r.push(4, [4, 4]);
     const newest = r.getFrame(2)!;
     expect(newest.timeSec).toBe(4);
-    // Channels 0,1 are this frame; 2,3 are frame 1's values, not zeros.
-    expect(Array.from(newest.values)).toEqual([4, 4, 1, 1]);
+    // Channels 0,1 are this frame; 2,3 were never written this frame → NaN.
+    expect(Array.from(newest.values)).toEqual([4, 4, Number.NaN, Number.NaN]);
   });
 
-  it('a short push on a fresh slot leaves ZEROS in the untouched channels', () => {
+  it('a short push on a fresh slot leaves no-data (NaN), not zeros, in the unwritten channels', () => {
     const r = new TelemetryRingBuffer(4, 3);
     r.push(1, [7, 7]);
-    expect(Array.from(r.getFrame(0)!.values)).toEqual([7, 7, 0]);
+    expect(Array.from(r.getFrame(0)!.values)).toEqual([7, 7, Number.NaN]);
   });
 
-  it('PINNED: the stale residue is observable, so the contract is explicit', () => {
-    // This documents today's behaviour rather than endorsing it: the two cases
-    // above differ (stale real value vs zero) purely as a function of what the
-    // evicted frame held. Any fix that zero-fills the tail will change this,
-    // which is exactly the point of pinning it.
+  it('PINNED: unwritten channels are NaN regardless of what the evicted frame held', () => {
+    // This documents the fixed behaviour: the two cases above differ only in
+    // what was written this frame — an unwritten channel is no-data either
+    // way, never the previous frame's residue and never a plausible zero.
     const r = new TelemetryRingBuffer(2, 3);
     r.push(1, [5, 5, 5]);
     r.push(2, [6, 6, 6]);
     r.push(3, [7, 7]); // reuses the slot holding frame 1
-    expect(Array.from(r.getFrame(1)!.values)).toEqual([7, 7, 5]);
+    expect(Array.from(r.getFrame(1)!.values)).toEqual([7, 7, Number.NaN]);
   });
 });
 
@@ -141,14 +142,14 @@ describe('TelemetryRingBuffer — degenerate and hostile input', () => {
     expect(f.values.length).toBe(0);
   });
 
-  it('a missing (undefined) channel is stored as 0, never NaN', () => {
+  it('a missing (undefined) channel is stored as NaN (no-data), never 0', () => {
     const r = new TelemetryRingBuffer(2, 3);
-    // W59: `push` does `channelValues[i] ?? 0`, so a dropped channel becomes 0
-    // rather than `undefined` reaching the Float64Array — where it would
-    // itself coerce to NaN. An explicit `undefined` is observationally
-    // identical to a sparse hole and does not trip the no-sparse-arrays lint.
+    // `push` records absent channels as NaN — the buffer's no-data encoding.
+    // An explicit `undefined` is observationally identical to a sparse hole
+    // and does not trip the no-sparse-arrays lint. 0 would be a plausible
+    // reading for data that was never supplied.
     r.push(1, [1, undefined as unknown as number, 3]);
-    expect(Array.from(r.getFrame(0)!.values)).toEqual([1, 0, 3]);
+    expect(Array.from(r.getFrame(0)!.values)).toEqual([1, Number.NaN, 3]);
   });
 
   it('stores non-finite values verbatim (no silent sanitisation)', () => {

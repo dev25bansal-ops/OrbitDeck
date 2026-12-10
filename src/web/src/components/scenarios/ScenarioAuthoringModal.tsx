@@ -89,10 +89,27 @@ success_criteria:
 interface YamlValidationResult {
   valid: boolean;
   error: string | null;
+  /** All user-facing problems, paths stripped; `error` is the first of these. */
+  errors: string[];
   /** Parsed YAML mapping (metadata mirror for the form), null when unparseable. */
   data: Record<string, unknown> | null;
   /** Compiled canonical scenario — present exactly when `valid` is true. */
   compiled: FDIRScenario | null;
+}
+
+/** Strip internal file paths (e.g. `shared/faultNames.ts`) from a diagnostic. */
+function stripInternalPaths(message: string): string {
+  return message
+    .replace(/\s*(?:in|from|at)\s+[\w./-]+\.(?:ts|tsx|js|mjs)\b(?=[:\s,;).]|$)/gi, '')
+    .replace(/[\w.-]+\/(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|mjs)\b/g, 'the fault list')
+    .replace(/shared\/faultNames\.ts/g, 'the fault list')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function formatElapsed(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
 export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
@@ -130,13 +147,43 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   // comment above — this is what makes "flight-tested" a claim about the document
   // that is about to be published rather than about whatever was authored earlier.
   const [testedYaml, setTestedYaml] = useState<string | null>(null);
+  const [publishArmed, setPublishArmed] = useState(false);
+  const [flightElapsedS, setFlightElapsedS] = useState(0);
+  const flightStartedAtRef = React.useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!flightTest.running) {
+      flightStartedAtRef.current = null;
+      return undefined;
+    }
+    flightStartedAtRef.current = Date.now();
+    setFlightElapsedS(0);
+    const id = window.setInterval(() => {
+      if (flightStartedAtRef.current !== null) {
+        setFlightElapsedS(Math.floor((Date.now() - flightStartedAtRef.current) / 1000));
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [flightTest.running]);
+
+  useEffect(() => {
+    setPublishArmed(false);
+  }, [yamlCode]);
 
   /** Single validation/compile path over an explicit text (see A11 steps below). */
   const validateYaml = (text: string): YamlValidationResult => {
-    const invalid = (error: string): YamlValidationResult => ({ valid: false, error, data: null, compiled: null });
+    const invalid = (errors: string[] | string): YamlValidationResult => {
+      const list = (Array.isArray(errors) ? errors : [errors]).map(stripInternalPaths).filter(Boolean);
+      return { valid: false, error: list[0] ?? 'Invalid scenario.', errors: list, data: null, compiled: null };
+    };
     try {
       const doc = parseDocument(text);
-      if (doc.errors.length) return invalid(doc.errors[0].message);
+      if (doc.errors.length) {
+        return invalid(doc.errors.map((e) => {
+          const line = e.linePos?.[0]?.line;
+          return line ? `Line ${line}: ${e.message}` : e.message;
+        }));
+      }
       const data = doc.toJSON() as Record<string, unknown> | null;
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
         return invalid('Scenario must be a YAML mapping.');
@@ -148,16 +195,16 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
         return invalid('Legacy DSL — migrate to steps: the canonical schema requires steps/success_criteria (fdir_checklist/acceptance_criteria are no longer accepted).');
       }
       const schemaErrors = validateScenarioAgainstSchema(data);
-      if (schemaErrors.length) return invalid(schemaErrors[0]);
+      if (schemaErrors.length) return invalid(schemaErrors);
       if (!normalizeFaultType(inject.fault_type)) {
-        return invalid(`/inject/fault_type: "${String(inject.fault_type)}" is not a supported fault (supported: ${SUPPORTED_FAULT_TYPES.join(', ')} and the alias names in shared/faultNames.ts).`);
+        return invalid(`/inject/fault_type: "${String(inject.fault_type)}" is not a supported fault (supported: ${SUPPORTED_FAULT_TYPES.join(', ')} and the alias names in the fault list).`);
       }
       const compiled = compileScenario(text, 'authoring://modal');
       if (!compiled) {
         // Unreachable in practice (schema + fault checks passed); never a silent PASS.
         return invalid('Scenario failed canonical compilation — see loader diagnostics.');
       }
-      return { valid: true, error: null, data, compiled };
+      return { valid: true, error: null, errors: [], data, compiled };
     } catch (error) {
       return invalid(error instanceof Error ? error.message : 'Invalid YAML.');
     }
@@ -185,6 +232,14 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
     const value = yamlValidation.data?.[key];
     return value === undefined || value === null ? '—' : String(value);
   };
+
+  const disabledHint = !yamlValidation.valid
+    ? 'Fix the scenario errors above to continue.'
+    : flightTest.running
+      ? 'Flight test running…'
+      : isPublishing
+        ? 'Publishing to server…'
+        : null;
 
   const handleSaveScenario = () => {
     const compiled = validationNow().compiled;
@@ -402,14 +457,24 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
               <div className="my-3 min-w-0 space-y-2 break-words rounded-md border border-mcc-line bg-mcc-void/50 p-3 text-[13px]">
                 <div className={`flex items-start gap-2 ${yamlValidation.valid ? 'text-mcc-nominal' : 'text-mcc-critical'}`}>
                   {yamlValidation.valid ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
-                  <span className="min-w-0">Schema Check: <strong className="font-semibold">{yamlValidation.valid ? 'Pass (YAML + canonical scenario schema + supported fault)' : yamlValidation.error}</strong></span>
+                  <span className="min-w-0">Schema Check: <strong className="font-semibold">{yamlValidation.valid ? 'Pass (YAML + canonical scenario schema + supported fault)' : 'Needs attention'}</strong></span>
                 </div>
+                {!yamlValidation.valid && yamlValidation.errors.length > 0 && (
+                  <ul className="space-y-1 text-mcc-critical">
+                    {yamlValidation.errors.map((error, index) => <li key={index}>{error}</li>)}
+                  </ul>
+                )}
                 {serverErrors.length > 0 && (
                   <ul className="space-y-1 text-mcc-critical">
                     {serverErrors.map((error, index) => <li key={index}>Server: {error}</li>)}
                   </ul>
                 )}
-                {flightTest.status && <p role="status" className="text-mcc-dim">{flightTest.status}</p>}
+                {flightTest.status && (
+                  <p role="status" className="text-mcc-dim">
+                    {flightTest.status}
+                    {flightTest.running && ` (${formatElapsed(flightElapsedS)})`}
+                  </p>
+                )}
                 {flightTest.report && (
                   // A result only describes the exact document tested; editing invalidates the badge.
                   <details>
@@ -448,13 +513,20 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handlePublishToServer}
+                  onClick={() => {
+                    if (!publishArmed) {
+                      setPublishArmed(true);
+                      return;
+                    }
+                    setPublishArmed(false);
+                    void handlePublishToServer();
+                  }}
                   disabled={!yamlValidation.valid || isPublishing}
                   className="od-control"
                   title="Publish this scenario to the server and reload the library (instructor access required)"
                 >
                   <UploadCloud className="size-4 shrink-0" aria-hidden="true" />
-                  {isPublishing ? 'Publishing…' : 'Save to Server'}
+                  {isPublishing ? 'Publishing…' : publishArmed ? 'Click again to publish' : 'Save to Server'}
                 </button>
                 <button
                   type="button"
@@ -467,6 +539,10 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
                 </button>
                 <button type="button" onClick={onClose} className="od-control sm:ml-auto">Cancel</button>
               </div>
+              {disabledHint && <p className="mt-2 text-[13px] text-mcc-dim">{disabledHint}</p>}
+              {publishArmed && yamlValidation.valid && !isPublishing && (
+                <p className="mt-2 text-[13px] text-mcc-caution">Save to Server will publish this pack and reload the library. Click “Click again to publish” to confirm.</p>
+              )}
             </section>
             <section className="min-w-0 border-t border-mcc-line p-4 sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-l lg:border-t-0" aria-label="Parsed scenario preview">
               <h3 className="text-base font-semibold">Scenario metadata</h3>
@@ -487,8 +563,8 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
                 ))}
               </dl>
               <div className="mt-4 border-t border-mcc-line pt-3 text-[13px] text-mcc-dim">
-                <p className="font-semibold text-mcc-text">Simulink parameter mapping compatible</p>
-                <p className="mt-1">Scenario YAML compiles to injection vectors executed by the in-browser physics engine. This build does not use an external solver.</p>
+                <p className="font-semibold text-mcc-text">Simulink parameters — compatible.</p>
+                <p className="mt-1">OrbitDeck runs the scenario in the browser; no external solver is used.</p>
               </div>
             </section>
           </div>

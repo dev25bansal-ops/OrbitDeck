@@ -284,6 +284,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
         {/* Modal Footer */}
         <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-mcc-line px-4 py-3 sm:px-7">
           <button
+            type="button"
             onClick={() => {
               if (onOpenCertificate) {
                 onOpenCertificate();
@@ -317,6 +318,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={onRestart}
               className="od-control"
             >
@@ -324,6 +326,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
               <span>Re-run Scenario</span>
             </button>
             <button
+              type="button"
               onClick={onClose}
               className="od-control"
             >

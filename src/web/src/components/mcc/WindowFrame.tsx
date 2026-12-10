@@ -11,21 +11,30 @@
  *
  * A11Y — keyboard parity for move/resize (was pointer-only, handles aria-hidden):
  *  - the title bar element is the keyboard MOVE control: tabIndex=0,
- *    role="slider", aria-label "Move window", aria-valuetext with the current
- *    x/y. Arrow keys nudge 4 px, Shift+arrows nudge 16 px, each step clamped
- *    via clampDragRect + moveWindow (same path as pointer drag). Focus raises
- *    the window (focusWindow) on focus, matching pointerdown behaviour.
+ *    role="button" + aria-roledescription "window move handle",
+ *    aria-label "Move window", and the live x/y mirrored into an sr-only
+ *    role="status" region referenced via aria-describedby — aria-valuetext
+ *    alone is ignored on a generic element, so nudges must be announced
+ *    through the live region (reviewer finding #7). NO slider role: a 2-D
+ *    position control is not a slider (one axis, one value), and an honest
+ *    aria-valuenow/min/max needs a single axis. Arrow keys nudge 4 px,
+ *    Shift+arrows nudge 16 px, each step clamped via clampDragRect +
+ *    moveWindow (same path as pointer drag). Focus raises the window
+ *    (focusWindow) on focus, matching pointerdown.
  *  - each resize handle is role="separator" + tabIndex=0 + aria-label per edge
- *    + aria-valuetext with current w/h. Arrows resize in the handle's edge
- *    directions: e/w move width, n/s move height, corners both; Shift = 16 px
- *    steps vs 4 px. Each step goes through resizeRect + resizeWindow (same
- *    pure math + min-size clamp as the pointer path).
+ *    + aria-valuemin/max/now (width axis for e/w, height for n/s, both for
+ *    corners — the separator carries the primary axis) + aria-valuetext with
+ *    current w/h. Arrows resize in the handle's edge directions: e/w move
+ *    width, n/s move height, corners both; Shift = 16 px steps vs 4 px. Each
+ *    step goes through resizeRect + resizeWindow (same pure math + min-size
+ *    clamp as the pointer path).
  *
  * Visual language: dark MCC chrome — bg-mcc-panel body, elevated panel2 title
  * bar when active, 1px cyan (mcc-info) accent ring when focused, dimmed title
  * when not.
  */
 import React, { Suspense, useEffect, useRef, useState } from 'react';
+import { Columns2, Copy, Minus, Square, X } from 'lucide-react';
 import {
   snapZoneFor,
   windowManager,
@@ -34,6 +43,7 @@ import {
   type WindowState,
 } from '../../state/windowManager';
 import { getPanelComponent, PANEL_REGISTRY } from './panelRegistry';
+import { TileFallback } from './ConsoleLayout';
 import { nextFlyoutFocus } from './flyoutFocus';
 import {
   clampDragRect,
@@ -58,14 +68,16 @@ export interface WindowFrameProps {
 const FALLBACK_MIN: { w: number; h: number } = { w: 280, h: 160 };
 
 const RESIZE_HANDLES: ReadonlyArray<{ edge: ResizeEdge; className: string; label: string }> = [
-  { edge: 'n', className: 'top-0 inset-x-3 h-1.5 cursor-ns-resize', label: 'Resize north' },
-  { edge: 's', className: 'bottom-0 inset-x-3 h-1.5 cursor-ns-resize', label: 'Resize south' },
-  { edge: 'e', className: 'right-0 inset-y-3 w-1.5 cursor-ew-resize', label: 'Resize east' },
-  { edge: 'w', className: 'left-0 inset-y-3 w-1.5 cursor-ew-resize', label: 'Resize west' },
-  { edge: 'ne', className: 'top-0 right-0 size-3 cursor-ne-resize rounded-tr-lg border-t-2 border-r-2', label: 'Resize north-east' },
-  { edge: 'nw', className: 'top-0 left-0 size-3 cursor-nw-resize rounded-tl-lg border-t-2 border-l-2', label: 'Resize north-west' },
-  { edge: 'se', className: 'bottom-0 right-0 size-3 cursor-se-resize rounded-br-lg border-b-2 border-r-2', label: 'Resize south-east' },
-  { edge: 'sw', className: 'bottom-0 left-0 size-3 cursor-sw-resize rounded-bl-lg border-b-2 border-l-2', label: 'Resize south-west' },
+  // Hit area is widened with transparent padding (see the render below): the
+  // VISIBLE grip stays 6px/12px, the pointer/keyboard target does not.
+  { edge: 'n', className: 'top-0 inset-x-3 h-1.5 cursor-ns-resize px-3 -mt-1.5 pt-1.5', label: 'Resize north' },
+  { edge: 's', className: 'bottom-0 inset-x-3 h-1.5 cursor-ns-resize px-3 -mb-1.5 pb-1.5', label: 'Resize south' },
+  { edge: 'e', className: 'right-0 inset-y-3 w-1.5 cursor-ew-resize py-3 -mr-1.5 pr-1.5', label: 'Resize east' },
+  { edge: 'w', className: 'left-0 inset-y-3 w-1.5 cursor-ew-resize py-3 -ml-1.5 pl-1.5', label: 'Resize west' },
+  { edge: 'ne', className: 'top-0 right-0 size-3 cursor-ne-resize rounded-tr-lg border-t-2 border-r-2 opacity-0 group-hover/window:opacity-100 focus-visible:opacity-100 p-1.5 -mt-1.5 -mr-1.5', label: 'Resize north-east' },
+  { edge: 'nw', className: 'top-0 left-0 size-3 cursor-nw-resize rounded-tl-lg border-t-2 border-l-2 opacity-0 group-hover/window:opacity-100 focus-visible:opacity-100 p-1.5 -mt-1.5 -ml-1.5', label: 'Resize north-west' },
+  { edge: 'se', className: 'bottom-0 right-0 size-3 cursor-se-resize rounded-br-lg border-b-2 border-r-2 opacity-0 group-hover/window:opacity-100 focus-visible:opacity-100 p-1.5 -mb-1.5 -mr-1.5', label: 'Resize south-east' },
+  { edge: 'sw', className: 'bottom-0 left-0 size-3 cursor-sw-resize rounded-bl-lg border-b-2 border-l-2 opacity-0 group-hover/window:opacity-100 focus-visible:opacity-100 p-1.5 -mb-1.5 -ml-1.5', label: 'Resize south-west' },
 ];
 
 /** Keyboard step sizes: plain arrows nudge 4 px, Shift+arrows 16 px. */
@@ -157,9 +169,10 @@ interface DragSession {
   liveMoved: boolean;
 }
 
-/** m7 (A01 audit): keyboard-focus ring on the chrome buttons. */
+/** m7 (A01 audit): keyboard-focus ring on the chrome buttons — ring-2 so the
+ *  indicator is not the 1px hairline the rest of the console dropped. */
 const FOCUS_RING =
-  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info';
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-info';
 
 const TITLE_BTN = 'od-icon-button size-7 shrink-0 text-base leading-none @xs:size-8';
 
@@ -453,7 +466,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       data-active={active ? '1' : '0'}
       role="group"
       aria-label={win.title}
-      className={`@container absolute flex min-w-0 flex-col rounded-lg border bg-mcc-panel ${
+      className={`group/window @container absolute flex min-w-0 flex-col rounded-lg border bg-mcc-panel ${
         active
           ? 'border-mcc-info/70 shadow-lg'
           : 'border-mcc-line shadow-sm'
@@ -490,12 +503,17 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       {/* ── title bar: drag handle + window buttons ─────────────────────── */}
       <header
         // Keyboard move control: arrows nudge the window, Shift+arrows jump
-        // further. role="slider" exposes the position to AT; aria-valuetext
-        // carries the live x/y. Pointer drag and double-click are unchanged.
-        role="slider"
+        // further. NO slider role (see the header note): a two-axis position
+        // is not a slider. aria-valuetext alone is IGNORED on a generic
+        // element (it renders only for slider/spinbutton-class widgets), so
+        // the live x/y is mirrored into the sr-only region below and pointed
+        // at via aria-describedby — nudges stay operable AND announced
+        // (reviewer finding #7, polish wave).
         tabIndex={0}
+        role="button"
+        aria-roledescription="window move handle"
         aria-label={`Move ${win.title}`}
-        aria-valuetext={`x ${Math.round(win.rect.x)}, y ${Math.round(win.rect.y)}`}
+        aria-describedby={`${win.id}-move-pos`}
         aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
         className={`flex min-h-11 shrink-0 select-none items-center gap-2 rounded-t-lg border-b border-mcc-line px-2 ${FOCUS_RING} ${win.maximized ? '' : 'cursor-move'} ${
           active ? 'bg-mcc-panel2' : 'bg-mcc-panel'
@@ -520,6 +538,11 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         <svg aria-hidden="true" width="12" height="16" viewBox="0 0 12 16" className={`shrink-0 ${active ? 'text-mcc-info' : 'text-mcc-faint'}`}>
           <path d="M4 3h.01M8 3h.01M4 8h.01M8 8h.01M4 13h.01M8 13h.01" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>
+        {/* Live position mirror for the move handle (see the header comment):
+            role="status" announces each keyboard nudge's new x/y. */}
+        <span id={`${win.id}-move-pos`} role="status" aria-live="polite" className="sr-only">
+          {`x ${Math.round(win.rect.x)}, y ${Math.round(win.rect.y)}`}
+        </span>
         <span
           className={`min-w-0 flex-1 truncate text-[13px] font-semibold ${
             active ? 'text-mcc-text' : 'text-mcc-dim'
@@ -543,7 +566,11 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
             className={`${TITLE_BTN} ${splitOpen ? 'border-mcc-info/70 text-mcc-text' : ''}`}
             onClick={() => setSplitOpen((o) => !o)}
           >
-            ⧉
+            {win.maximized ? (
+              <Copy className="size-3.5" aria-hidden />
+            ) : (
+              <Columns2 className="size-3.5" aria-hidden />
+            )}
           </button>
           {splitOpen && (
             <div
@@ -571,7 +598,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
             className={TITLE_BTN}
             onClick={() => windowManager.toggleMinimize(win.id)}
           >
-            –
+            <Minus className="size-3.5" aria-hidden />
           </button>
           <button
             type="button"
@@ -579,7 +606,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
             className={TITLE_BTN}
             onClick={() => windowManager.toggleMaximize(win.id)}
           >
-            □
+            <Square className="size-3.5" aria-hidden />
           </button>
           <button
             type="button"
@@ -587,7 +614,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
             className={`${TITLE_BTN} hover:border-mcc-critical/70 hover:text-mcc-critical`}
             onClick={() => windowManager.closeWindow(win.id)}
           >
-            ×
+            <X className="size-3.5" aria-hidden />
           </button>
         </div>
       </header>
@@ -595,7 +622,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       {/* ── panel body (lazy, Suspense) ─────────────────────────────────── */}
       <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-b-lg bg-mcc-void">
         {PanelComponent ? (
-          <Suspense fallback={<div className="p-3 text-sm text-mcc-dim">Loading panel…</div>}>
+          <Suspense fallback={<TileFallback title="panel" />}>
             {/* W59: JSX form only. `getPanelComponent` returns a
                 LazyExoticComponent (see panelRegistry's lazyCache) — it must be
                 RENDERED as an element, never invoked. See PanelComponent above.
@@ -627,20 +654,31 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
 
       {/* ── 8 resize handles (hidden while maximized) ───────────────────── */}
       {!win.maximized &&
-        RESIZE_HANDLES.map(({ edge, className, label }) => (
-          <div
-            key={edge}
-            role="separator"
-            tabIndex={0}
-            aria-label={`${label} ${win.title}`}
-            aria-valuetext={`width ${Math.round(win.rect.w)}, height ${Math.round(win.rect.h)}`}
-            aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
-            data-resize-edge={edge}
-            className={`absolute border-mcc-line-strong hover:border-mcc-info hover:bg-mcc-info/20 focus-visible:border-mcc-info ${className} ${FOCUS_RING}`}
-            onPointerDown={beginDrag('resize', edge)}
-            onKeyDown={onResizeKeyDown(edge)}
-          />
-        ))}
+        RESIZE_HANDLES.map(({ edge, className, label }) => {
+          // Numeric separator values: the managed axis feet on the viewport;
+          // corners manage both axes, so they carry width as the primary and
+          // quote both in aria-valuetext (existing contract).
+          const horizontal = edge.includes('e') || edge.includes('w');
+          return (
+            <div
+              key={edge}
+              role="separator"
+              tabIndex={0}
+              aria-label={`${label} ${win.title}`}
+              aria-valuemin={horizontal ? Math.round(minSize.w) : Math.round(minSize.h)}
+              aria-valuemax={horizontal ? Math.round(viewport.w) : Math.round(viewport.h)}
+              aria-valuenow={
+                horizontal ? Math.round(win.rect.w) : Math.round(win.rect.h)
+              }
+              aria-valuetext={`width ${Math.round(win.rect.w)}, height ${Math.round(win.rect.h)}`}
+              aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
+              data-resize-edge={edge}
+              className={`absolute border-mcc-line-strong hover:border-mcc-info hover:bg-mcc-info/20 focus-visible:border-mcc-info ${className} ${FOCUS_RING}`}
+              onPointerDown={beginDrag('resize', edge)}
+              onKeyDown={onResizeKeyDown(edge)}
+            />
+          );
+        })}
     </section>
   );
 };

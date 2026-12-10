@@ -20,11 +20,18 @@
  * These functions are kept out of markdown.tsx so that module stays
  * component-only and Vite fast refresh keeps working on it.
  */
+export interface ListItem {
+  text: string;
+  /** Marker kind of THIS item (`1.` vs `-`); the renderer groups runs of it. */
+  ordered: boolean;
+  children: ListItem[];
+}
+
 export type Block =
   | { kind: 'heading'; level: 1 | 2 | 3 | 4; text: string }
   | { kind: 'paragraph'; text: string }
   | { kind: 'code'; lang: string; code: string }
-  | { kind: 'list'; ordered: boolean; items: string[] }
+  | { kind: 'list'; ordered: boolean; items: ListItem[] }
   | { kind: 'quote'; text: string }
   | { kind: 'rule' }
   | { kind: 'table'; header: string[]; rows: string[][] };
@@ -100,27 +107,50 @@ export function parseMarkdown(src: string): Block[] {
       continue;
     }
 
-    const ordered = /^\s*\d+[.)]\s+/.test(line);
-    const bullet = /^\s*[-*+]\s+/.test(line);
-    if (ordered || bullet) {
-      const items: string[] = [];
-      const re = ordered ? /^\s*\d+[.)]\s+(.*)$/ : /^\s*[-*+]\s+(.*)$/;
+    // Lists — indent-based nesting. LIMITS: level is derived from leading
+    // whitespace (tabs count as 2 spaces), so a stray extra space deepens a
+    // level; mixed ordered/unordered children under one parent keep each
+    // item's own marker kind and the renderer groups consecutive runs.
+    const listItem = (l: string): { indent: number; ordered: boolean; text: string } | null => {
+      const m = l.match(/^([ \t]*)(?:(\d+)[.)]|[-*+])\s+(.*)$/);
+      if (!m) return null;
+      return { indent: m[1].replace(/\t/g, '  ').length, ordered: m[2] !== undefined, text: m[3] };
+    };
+    if (listItem(line)) {
+      const flat: Array<{ indent: number; ordered: boolean; text: string }> = [];
       while (i < lines.length) {
-        const m = lines[i].match(re);
-        if (m) {
-          items.push(m[1]);
+        const item = listItem(lines[i]);
+        if (item) {
+          flat.push(item);
           i += 1;
           continue;
         }
         // A continuation line (indented, not a new item, not blank) joins the item.
-        if (items.length > 0 && /^\s{2,}\S/.test(lines[i]) && !isBlank(lines[i])) {
-          items[items.length - 1] += ' ' + lines[i].trim();
+        if (flat.length > 0 && /^\s{2,}\S/.test(lines[i]) && !isBlank(lines[i])) {
+          flat[flat.length - 1].text += ' ' + lines[i].trim();
           i += 1;
           continue;
         }
         break;
       }
-      blocks.push({ kind: 'list', ordered, items });
+      const baseIndent = flat[0].indent;
+      const buildLevel = (start: number, levelIndent: number): { items: ListItem[]; next: number } => {
+        const items: ListItem[] = [];
+        let j = start;
+        while (j < flat.length && flat[j].indent >= levelIndent) {
+          if (flat[j].indent > levelIndent && items.length > 0) {
+            const child = buildLevel(j, flat[j].indent);
+            items[items.length - 1].children.push(...child.items);
+            j = child.next;
+            continue;
+          }
+          items.push({ text: flat[j].text, ordered: flat[j].ordered, children: [] });
+          j += 1;
+        }
+        return { items, next: j };
+      };
+      const { items } = buildLevel(0, baseIndent);
+      blocks.push({ kind: 'list', ordered: flat[0].ordered, items });
       continue;
     }
 

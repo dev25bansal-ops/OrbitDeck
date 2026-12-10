@@ -5,6 +5,8 @@
  */
 type ToastVariant = 'info' | 'success' | 'warning' | 'error';
 
+const MAX_VISIBLE_TOASTS = 5;
+
 export function showToast(message: string, variant: ToastVariant = 'info') {
   try {
     const existing = document.getElementById('orbitdeck-toast-root');
@@ -23,6 +25,14 @@ export function showToast(message: string, variant: ToastVariant = 'info') {
       document.body.appendChild(r);
       return r;
     })();
+
+    // Coalesce an identical consecutive message (same variant + text as the
+    // newest visible toast): RBAC rejections and other repeat offenders can
+    // otherwise stack indistinguishable copies. Skip adding a duplicate.
+    const last = root.lastElementChild;
+    if (last?.textContent === message && (last as HTMLElement).dataset.toastVariant === variant) {
+      return;
+    }
 
     const el = document.createElement('div');
     el.setAttribute('role', 'status');
@@ -52,8 +62,14 @@ export function showToast(message: string, variant: ToastVariant = 'info') {
     el.style.color = p.fg;
     el.style.borderColor = p.border;
     el.textContent = message;
+    el.dataset.toastVariant = variant;
 
     root.appendChild(el);
+    // Cap the visible stack: drop the OLDEST beyond the cap so a burst (e.g.
+    // repeated RBAC rejections) cannot bury the console under toasts.
+    while (root.children.length > MAX_VISIBLE_TOASTS) {
+      root.firstElementChild?.remove();
+    }
     // animate in
     requestAnimationFrame(() => {
       el.style.opacity = '1';

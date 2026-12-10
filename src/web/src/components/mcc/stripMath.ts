@@ -295,3 +295,16 @@ export function isRedlineExceeded(
  * in the 100..1000 band, which is exactly where the two panels disagreed.
  */
 export const STRIP_DECIMAL_DROP_ABS = 1000;
+
+/**
+ * Compact engineering-precision formatting for strip readouts: one decimal
+ * below {@link STRIP_DECIMAL_DROP_ABS}, whole figures from there up. The ONE
+ * formatter every strip surface uses — StripChart's digital readout and axis
+ * labels, TrendRecorder's readout/stats, and SubsystemStrip's witness values —
+ * so the same channel can never read two ways on the same console. (The
+ * SubsystemStrip wall previously rounded V/A to two decimals and everything
+ * else to one, a private rule that bypassed this shared formatter.)
+ */
+export function formatStripValue(v: number): string {
+  return Math.abs(v) >= STRIP_DECIMAL_DROP_ABS ? v.toFixed(0) : v.toFixed(1);
+}

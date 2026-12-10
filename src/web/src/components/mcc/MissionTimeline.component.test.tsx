@@ -85,6 +85,15 @@ vi.mock('./launchSequence', async (importOriginal) => {
 
 // ── jsdom gaps ───────────────────────────────────────────────────────────────
 beforeEach(() => {
+  // jsdom layout reports clientWidth 0, so the timeline now starts UNMEASURED
+  // and paints no SVG until its measure effect reads a width (polish pass:
+  // the old 720px seed overflowed narrow tiles on first paint). Stub a
+  // width on HTMLElement so the effect can measure — the same pattern the
+  // StripChart/TrendRecorder suites use for their canvases.
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get() { return 800; },
+  });
   slices = { state: {}, history: [], alarms: [] };
   stateKey = 'cold';
   // jsdom has no ResizeObserver. The component's own effect guards on

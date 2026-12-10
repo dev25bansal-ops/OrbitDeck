@@ -54,7 +54,7 @@ test('a small-satellite team can scope and export a pilot from the homepage on m
   await expect(mapper.getByText('Exact vocabulary match', { exact: false })).toBeVisible();
   await expect(mapper.getByText('Suggested from wording', { exact: false })).toBeVisible();
   const gap = mapper.getByRole('listitem').filter({ hasText: 'Solar array deployment hinge stuck' });
-  await expect(gap.getByText('No match found from this wording.')).toBeVisible();
+  await expect(gap.getByText('No matching fault model found for this line. Try different wording or add a synonym.')).toBeVisible();
 
   const [download] = await Promise.all([page.waitForEvent('download'), exportNotes.click()]);
   expect(download.suggestedFilename()).toBe('orbitdeck-pilot-coverage.txt');

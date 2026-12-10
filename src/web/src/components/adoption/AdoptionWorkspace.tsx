@@ -52,6 +52,43 @@ const AudienceIcon: React.FC<{ audience: AdoptionAudience; className?: string }>
   return <ShieldAlert className={className} />;
 };
 
+/** Human label for a repo-relative evidence path (e.g. spacecraftModels.ts → "Spacecraft models"). */
+function evidenceLabel(path: string): string {
+  const base = path.split('/').pop() ?? path;
+  const known: Record<string, string> = {
+    'spacecraftModels.ts': 'Spacecraft models',
+    'physicsEngine.ts': 'Physics engine',
+    'groundStations.ts': 'Ground stations',
+    'scenarioLibrary.ts': 'Scenario library',
+    'faultNames.ts': 'Fault models',
+    'scenarioSchema.ts': 'Scenario schema',
+    'commercial.ts': 'Plans and licensing',
+    'loader.ts': 'Scenario loader',
+    'faultRouting.ts': 'Fault routing',
+    'scoring.ts': 'Scoring',
+    'campaignOrchestrator.ts': 'Campaign runner',
+    'passLut.ts': 'Pass planner',
+    'telemetryRingBuffer.ts': 'Telemetry buffer',
+    'server.ts': 'Server',
+    'auth.ts': 'Authentication',
+    'roomEvents.ts': 'Room sessions',
+    'channels.ts': 'Telemetry channels',
+    'channelCatalog.ts': 'Channel catalogue',
+    'spacecraftProfile.ts': 'Spacecraft profiles',
+    'mlAnomalyDetectorService.ts': 'Anomaly detector',
+    'commandVocabulary.ts': 'Command vocabulary',
+    'README.md': 'Project overview',
+    'LICENSE': 'Licence',
+    'docker-compose.yml': 'Deployment',
+    'Dockerfile': 'Container build',
+    'COLLABORATION.md': 'Contributing guide',
+  };
+  if (known[base]) return known[base];
+  const dir = path.split('/').slice(0, -1).join(' / ');
+  const stem = base.replace(/\.(ts|tsx|js|jsx|md|json|ya?ml|yml)$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+  return dir ? `${stem || base} (${dir})` : stem || base;
+}
+
 /** Resolve the initial slug from the URL once, so a deep link survives a reload. */
 function initialSlug(): string {
   try {
@@ -64,10 +101,20 @@ function initialSlug(): string {
   return ADOPTION_SECTIONS[0]?.slug ?? '';
 }
 
+function requestedSlug(): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get('section');
+  } catch {
+    return null;
+  }
+}
+
 export const AdoptionWorkspace: React.FC = () => {
   const [audience, setAudience] = useState<AdoptionAudience>('universities');
   const [activeSlug, setActiveSlug] = useState<string>(initialSlug);
   const [showLimits, setShowLimits] = useState(false);
+  const [sectionNotFound, setSectionNotFound] = useState<string | null>(null);
+  const [lastSectionSlug, setLastSectionSlug] = useState<string>(initialSlug);
   const articleRef = React.useRef<HTMLElement>(null);
 
   const path = useMemo(() => adoptionPathFor(audience === 'both' ? 'universities' : audience), [audience]);
@@ -75,6 +122,40 @@ export const AdoptionWorkspace: React.FC = () => {
     () => ADOPTION_SECTIONS.find((s) => s.slug === activeSlug),
     [activeSlug],
   );
+  const firstSection = path[0];
+
+  const selectSlug = (slug: string) => {
+    if (!ADOPTION_SECTIONS.some((s) => s.slug === slug)) {
+      setSectionNotFound(slug);
+      if (import.meta.env.DEV) console.warn(`[AdoptionWorkspace] unknown section slug: ${slug}`);
+      return;
+    }
+    setSectionNotFound(null);
+    setActiveSlug(slug);
+    setLastSectionSlug(slug);
+    setShowLimits(false);
+    revealArticle();
+    try {
+      const params = new URLSearchParams(window.location.search);
+      params.set('view', 'adopt');
+      params.set('section', slug);
+      window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+    } catch {
+      /* best-effort */
+    }
+  };
+
+  const changeAudience = (next: AdoptionAudience) => {
+    setAudience(next);
+    const nextPath = adoptionPathFor(next === 'both' ? 'universities' : next);
+    const fromUrl = requestedSlug();
+    const target =
+      (fromUrl && nextPath.some((s) => s.slug === fromUrl) ? fromUrl : undefined) ??
+      (nextPath.some((s) => s.slug === activeSlug) ? activeSlug : undefined) ??
+      nextPath[0]?.slug;
+    if (target && target !== activeSlug) selectSlug(target);
+    else setSectionNotFound(null);
+  };
 
   // A `?section=` change made while the app is already mounted (a link copied
   // from another seat, or a same-origin pushState) must move the view, not
@@ -86,12 +167,18 @@ export const AdoptionWorkspace: React.FC = () => {
         const wanted = new URLSearchParams(window.location.search).get('section');
         if (!wanted) return;
         if (wanted === '__limits__') {
+          setSectionNotFound(null);
           setShowLimits(true);
           return;
         }
         if (ADOPTION_SECTIONS.some((s) => s.slug === wanted)) {
+          setSectionNotFound(null);
           setShowLimits(false);
           setActiveSlug(wanted);
+          setLastSectionSlug(wanted);
+        } else {
+          setSectionNotFound(wanted);
+          if (import.meta.env.DEV) console.warn(`[AdoptionWorkspace] unknown section slug: ${wanted}`);
         }
       } catch {
         /* best-effort */
@@ -107,23 +194,8 @@ export const AdoptionWorkspace: React.FC = () => {
     articleRef.current?.scrollIntoView?.({ block: 'start' });
   };
 
-  // Keep the deep link in step with the live selection (ENH-02's contract):
-  // replaceState, never a navigation, so the back button is untouched.
-  const selectSlug = (slug: string) => {
-    setActiveSlug(slug);
-    setShowLimits(false);
-    revealArticle();
-    try {
-      const params = new URLSearchParams(window.location.search);
-      params.set('view', 'adopt');
-      params.set('section', slug);
-      window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
-    } catch {
-      /* best-effort */
-    }
-  };
-
   const openLimits = () => {
+    setSectionNotFound(null);
     setShowLimits(true);
     revealArticle();
     try {
@@ -171,7 +243,7 @@ export const AdoptionWorkspace: React.FC = () => {
                 <button
                   key={a.id}
                   type="button"
-                  onClick={() => setAudience(a.id)}
+                  onClick={() => changeAudience(a.id)}
                   aria-pressed={audience === a.id}
                   className={`flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-sm leading-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark ${
                     audience === a.id
@@ -195,7 +267,7 @@ export const AdoptionWorkspace: React.FC = () => {
                   <p className="mb-2 mt-1 text-sm leading-snug text-brief-muted">{group.blurb}</p>
                   <ul className="space-y-0.5">
                     {items.map((s) => {
-                      const isActive = !showLimits && s.slug === activeSlug;
+                      const isActive = s.slug === (showLimits || sectionNotFound ? lastSectionSlug : activeSlug);
                       return (
                         <li key={s.slug}>
                           <button
@@ -228,7 +300,25 @@ export const AdoptionWorkspace: React.FC = () => {
           className="min-w-0 scroll-mt-4 rounded-lg border border-brief-line bg-brief-sheet px-4 py-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark sm:p-8"
         >
           <div className="mx-auto min-w-0 max-w-[71ch] [overflow-wrap:anywhere]">
-            {!showLimits && active && (
+            {sectionNotFound && (
+              <div className="text-base leading-relaxed text-brief-ink">
+                <h1 className="mb-3 font-display text-3xl font-semibold leading-tight tracking-tight">Section not found</h1>
+                <p>
+                  We couldn’t find “{sectionNotFound}” in this guide. It may have moved, or the link may be out of date.
+                </p>
+                {firstSection && (
+                  <button
+                    type="button"
+                    onClick={() => selectSlug(firstSection.slug)}
+                    className="od-public-button od-public-primary mt-5"
+                  >
+                    Start at {firstSection.title}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!sectionNotFound && !showLimits && active && (
               <>
                 <header className="mb-6 border-b border-brief-line pb-6">
                   <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-brief-mark">
@@ -247,23 +337,46 @@ export const AdoptionWorkspace: React.FC = () => {
               </>
             )}
 
-            {!showLimits && !active && (
-              <div className="text-base leading-relaxed text-brief-muted">
-                <p className="mb-2 font-semibold text-brief-ink">No adoption sections are installed in this build.</p>
-                <p>
-                  The registry at <code className="text-brief-mark">src/web/src/data/adoption/adoptionRegistry.ts</code> is
-                  empty. Run <code className="text-brief-mark">npm run adoption:build</code> in{' '}
-                  <code className="text-brief-mark">src/web</code> to compile the section content, then rebuild.
-                </p>
+            {!sectionNotFound && !showLimits && !active && (
+              <div className="text-base leading-relaxed text-brief-ink">
+                <h1 className="mb-3 font-display text-3xl font-semibold leading-tight tracking-tight">Section not found</h1>
+                <p>This guide section isn’t available in this build.</p>
+                {firstSection && (
+                  <button
+                    type="button"
+                    onClick={() => selectSlug(firstSection.slug)}
+                    className="od-public-button od-public-primary mt-5"
+                  >
+                    Start at {firstSection.title}
+                  </button>
+                )}
+                {import.meta.env.DEV && (
+                  <p className="mt-4 text-sm text-brief-muted">
+                    Developer note: no matching entry in the adoption registry (
+                    <code className="text-brief-mark">src/web/src/data/adoption/adoptionRegistry.ts</code>).
+                  </p>
+                )}
               </div>
             )}
 
-            {showLimits && (
-              <RouteErrorBoundary routeName="/adopt/limits">
-                <Suspense fallback={<p role="status" className="text-base text-brief-muted">Loading limits register…</p>}>
-                  <LimitsBody onNavigateSection={selectSlug} />
-                </Suspense>
-              </RouteErrorBoundary>
+            {!sectionNotFound && showLimits && (
+              <>
+                <header className="mb-6 flex flex-wrap items-start justify-between gap-3 border-b border-brief-line pb-6">
+                  <h1 className="font-display text-3xl font-semibold leading-tight tracking-tight">Limits register</h1>
+                  <button
+                    type="button"
+                    onClick={() => selectSlug(lastSectionSlug)}
+                    className="od-public-button"
+                  >
+                    Back to guide
+                  </button>
+                </header>
+                <RouteErrorBoundary routeName="/adopt/limits">
+                  <Suspense fallback={<p role="status" className="text-base text-brief-muted">Loading limits register…</p>}>
+                    <LimitsBody onNavigateSection={selectSlug} />
+                  </Suspense>
+                </RouteErrorBoundary>
+              </>
             )}
           </div>
         </article>
@@ -275,13 +388,13 @@ export const AdoptionWorkspace: React.FC = () => {
               <p>{ADOPTION_AUDIENCES.find((a) => a.id === audience)?.blurb}</p>
             </div>
 
-            {!showLimits && active && (
+            {!sectionNotFound && !showLimits && active && (
               <div className="py-4">
                 <h2 className="mb-1.5 text-base font-semibold text-brief-ink">Grounded in</h2>
-                <ul className="space-y-1.5 font-mono text-[13px] text-brief-mark [overflow-wrap:anywhere]">
-                  {active.evidence.map((e) => <li key={e}>{e}</li>)}
+                <ul className="space-y-1.5">
+                  {active.evidence.map((e) => <li key={e}>{evidenceLabel(e)}</li>)}
                 </ul>
-                <p className="mt-2">If a claim on this page is not backed by one of these files, it is a bug — please report it.</p>
+                <p className="mt-2">If a claim on this page is not backed by the product, it is a bug — please report it.</p>
               </div>
             )}
 
@@ -308,9 +421,9 @@ export const AdoptionWorkspace: React.FC = () => {
                 Dhruva P-30, ISRO IMS-1) and the real ISTRAC ground network as its station list, so a team rehearses
                 against the operators and passes it actually flies.
               </p>
-              <ul className="mt-2 space-y-1.5 font-mono text-[13px] text-brief-mark [overflow-wrap:anywhere]">
-                <li>src/web/src/sim/spacecraftModels.ts</li>
-                <li>src/web/src/data/groundStations.ts</li>
+              <ul className="mt-2 space-y-1.5">
+                <li>Spacecraft models</li>
+                <li>Ground stations</li>
               </ul>
             </div>
           </div>

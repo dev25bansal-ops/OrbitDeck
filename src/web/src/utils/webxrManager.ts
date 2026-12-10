@@ -12,7 +12,7 @@ import { showToast } from './toast';
 // @shared/commandVocabulary). The pre-fix hand-rolled 2-command subset here
 // had silently diverged from the 9-command flight vocabulary, so 7 of 9
 // commands were inexpressible in AR.
-import { matchCommandPhrase } from '../services/voiceIOService';
+import { isAffirmation, matchCommandPhrase } from '../services/voiceIOService';
 
 export interface ThermalOverlayData {
   id: string;
@@ -225,14 +225,14 @@ class WebXRManager {
         // command matching. This avoids executing a wrong command when the
         // operator answered a previous ambiguity.
         if (this.pendingConfirmCommand) {
-          const affirmed = /^confirm|confirmed|execute|yes|yeah|yep$/i.test(stripped);
-          if (affirmed) {
+          if (isAffirmation(stripped)) {
+            const pending = this.pendingConfirmCommand;
             this.pendingConfirmCommand = null;
             showToast(`Voice APPS-42: ${stripped} confirmed`, 'success');
-            onCommand?.(stripped);
+            onCommand?.(pending);
             return;
           }
-          if (/^no|cancel$/.test(stripped)) {
+          if (!isAffirmation(stripped) && /^(no|cancel)\b/.test(stripped)) {
             this.pendingConfirmCommand = null;
             console.log('[Web Speech] voice confirm cancelled');
             return;

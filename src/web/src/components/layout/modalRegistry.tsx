@@ -303,6 +303,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
           onInjectManualFault={(f, i) => ctx.twinRef.current.injectFault(f, i)}
           onClearAllFaults={() => ctx.twinRef.current.clearAllFaults()}
           onOpenAuthoringStudio={() => { close(); openModalId('authoring'); }}
+          onClose={close}
         />
       </div>
     ),

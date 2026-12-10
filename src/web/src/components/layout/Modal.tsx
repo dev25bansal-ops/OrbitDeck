@@ -101,9 +101,12 @@ export interface ModalProps {
   /** Visibility predicate for the focusable query; defaults to getClientRects.
    *  Exists for test hosts without real layout (jsdom). Constant in production. */
   visibilityFilter?: (el: HTMLElement) => boolean;
+  /** Close callback for backdrop (self-click) dismissal. When omitted, backdrop
+   *  clicks do not dismiss — the shared shell has no close of its own to call. */
+  onClose?: () => void;
 }
 
-export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter }) => {
+export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter, onClose }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const titleId = React.useId();
   // Kept in a ref so the mount-once listeners always read the current predicate
@@ -134,6 +137,52 @@ export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter 
   React.useLayoutEffect(() => {
     visibilityRef.current = visibilityFilter ?? DEFAULT_VISIBLE;
   });
+
+  // Latest onClose in a ref (written at commit, never during render — BUG-01
+  // discipline) so the backdrop listener below binds once and never closes with
+  // a stale callback.
+  const onCloseRef = React.useRef(onClose);
+  React.useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  // Backdrop dismissal. This primitive is a zero-size wrapper; the painted overlay
+  // is each body's own `.od-dialog-backdrop` root. Dismissal requires the press
+  // AND the release to land on the same backdrop root (mousedown target recorded,
+  // mouseup must match) — a mousedown-only close would discard in-progress work
+  // (typed YAML in ScenarioAuthoringModal) the instant a press near the surface
+  // edge never completes as a click (reviewer finding #4, polish wave). Only the
+  // topmost dialog responds, so a covered dialog's backdrop cannot be hit anyway.
+  // Escape handling is unchanged (ModalLayer owns it).
+  React.useEffect(() => {
+    let pressTarget: Element | null = null;
+    const isBackdropRoot = (target: EventTarget | null, container: HTMLElement): boolean => {
+      if (!(target instanceof Element)) return false;
+      return (target === container || target.classList.contains('od-dialog-backdrop')) && container.contains(target);
+    };
+    const onDocumentMouseDown = (event: MouseEvent) => {
+      const container = containerRef.current;
+      if (!container || !onCloseRef.current) return;
+      if (topmostDialog() !== container) return;
+      pressTarget = isBackdropRoot(event.target, container) ? event.target as Element : null;
+    };
+    const onDocumentMouseUp = (event: MouseEvent) => {
+      const close = onCloseRef.current;
+      const pressed = pressTarget;
+      pressTarget = null;
+      if (!close || !pressed) return;
+      const container = containerRef.current;
+      if (!container) return;
+      if (topmostDialog() !== container) return;
+      if (event.target === pressed && isBackdropRoot(event.target, container)) close();
+    };
+    document.addEventListener('mousedown', onDocumentMouseDown);
+    document.addEventListener('mouseup', onDocumentMouseUp);
+    return () => {
+      document.removeEventListener('mousedown', onDocumentMouseDown);
+      document.removeEventListener('mouseup', onDocumentMouseUp);
+    };
+  }, []);
 
   // FEAT-14: autofocus the dialog boundary on open; restore focus to whoever
   // held it before the dialog mounted (e.g. the header button that opened it).

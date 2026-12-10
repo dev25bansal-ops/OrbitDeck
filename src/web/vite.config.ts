@@ -38,8 +38,28 @@ export default defineConfig({
     strictPort: true,
     host: true,
     fs: {
-      // M-11 fix: allow importing vault markdowns via ?raw from outside web root (OrbitDeckVault)
-      allow: ['.', '..', '../..', '../../..', '../../../..', '../../../../..'],
+      // M-11 (scoped): the only outside-root reads are the shared package
+      // (src/shared, via the @shared alias above), the archival scenario
+      // templates (src/scenarios, globbed by loader.test.ts), and the
+      // MLAnomalyMonitorModal import of src/models/ml/mlMetadataHonesty.
+      // The old allow list climbed five levels to the repo root, exposing
+      // every file in the checkout to ?raw / fs serving; these three
+      // directories are the actual vault-equivalent needs. host stays true
+      // (the Browser preview pane binds the dev server on the LAN address).
+      //
+      // The '.' entry is load-bearing: an explicit allow list REPLACES
+      // Vite's default (root + workspace roots), it does not extend it.
+      // Without the web root listed, every top-level source module — the
+      // entry included, and every lazy chunk behind it — 403s in dev
+      // ("outside of Vite serving allow list"). Tests and the production
+      // build never enforce fs.allow, so only a live dev-server check
+      // catches this.
+      allow: [
+        fileURLToPath(new URL('.', import.meta.url)),
+        fileURLToPath(new URL('../shared', import.meta.url)),
+        fileURLToPath(new URL('../scenarios', import.meta.url)),
+        fileURLToPath(new URL('../../models/ml', import.meta.url)),
+      ],
     },
     proxy: {
       '/api': {
@@ -61,7 +81,10 @@ export default defineConfig({
   },
   worker: { format: 'es' },
   build: {
-    target: 'esnext',
+    // 'es2022' (was 'esnext'): every evergreen browser supports ES2022;
+    // 'esnext' promised no floor at all, so a syntax slip would ship
+    // silently to older engines. No browserslist rework (out of scope).
+    target: 'es2022',
     // PERF-01 triage: three-vendor (~1.1 MB) is deliberately >500 KB and lazy-only
     // (React.lazy 3D viewer); LineChart (~350 KB) and jspdf (~400 KB) are also
     // lazy-only dynamic chunks. Keeping the default 500 KB warning would train

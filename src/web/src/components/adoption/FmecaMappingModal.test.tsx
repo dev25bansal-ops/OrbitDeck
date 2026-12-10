@@ -22,11 +22,13 @@ describe('Pilot coverage mapper', () => {
     const sample = button('Load sample lines');
     expect(button('Map my FMECA').disabled).toBe(true);
     expect(queryDownload()).toBeNull();
+    expect(box.placeholder).toContain('POWER_RAIL_FAILURE');
 
     fireEvent.change(box, { target: { value: 'Antenna deployment failure' } });
-    expect(sample.disabled).toBe(true);
+    // The sample button stays available: an explicit click replaces the text.
+    expect(sample.disabled).toBe(false);
     fireEvent.click(sample);
-    expect(box.value).toBe('Antenna deployment failure');
+    expect(box.value).toBe(samples.join('\n'));
 
     fireEvent.change(box, { target: { value: '' } });
     fireEvent.click(sample);
@@ -55,7 +57,7 @@ describe('Pilot coverage mapper', () => {
     expect(results.getByText(/exact vocabulary match/i)).toBeTruthy();
     expect(results.getByText(/suggested from wording/i)).toBeTruthy();
     expect(results.getByText(samples[2])).toBeTruthy();
-    expect(results.getByText('No match found from this wording.')).toBeTruthy();
+    expect(results.getByText('No matching fault model found for this line. Try different wording or add a synonym.')).toBeTruthy();
     expect(results.getByText(/not verified coverage/i)).toBeTruthy();
     expect(queryDownload()).not.toBeNull();
     expect(screen.getByText(/mapping stays in this tab/i).textContent).toMatch(/downloaded notes include your input/i);

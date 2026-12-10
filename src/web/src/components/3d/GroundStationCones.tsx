@@ -129,6 +129,20 @@ export const GroundStationCones: React.FC<GroundStationConesProps> = ({
 
   const placements = useMemo(() => buildPlacements(SCENE_EARTH_RADIUS), []);
 
+  // TODO(spherical-cap footprints): the discs are FLAT CircleGeometry tangent
+  // at each station (positions lifted to 1.002R, normals radial). At the
+  // 550 km default the footprint arc is psi*R ≈ 0.40*36 ≈ 14.5 scene units on
+  // a 36-unit globe, so the flat disc's rim floats ≈ R(1/cos(psi) − 1) ≈ 2.7
+  // units above the surface — visibly hovering at the limb. The correct
+  // geometry is a spherical cap: a SphereGeometry(R*1.002, w, h, 0, 2π, 0, psi)
+  // slice whose +Y pole is oriented onto the station's radial normal (the
+  // quaternion `buildPlacements` already computes), centred at the globe
+  // centre rather than at the surface point. Deferred deliberately (audit
+  // item 9): it changes the shared-geometry contract this file's tests pin
+  // (CircleGeometry radius/segments/vertex layout) AND the placement frame
+  // (mesh position moves from the surface point to the globe centre), so it
+  // needs its own geometry-builder change in groundStationConeGeometry.ts +
+  // GroundStationCones.test.tsx updates in one pass — not a drive-by.
   // One shared disc geometry for every station; disposed on unmount/rebuild.
   // null at tier 0 — the layer is skipped, but the hook still runs (order).
   const discGeometry = useMemo(

@@ -418,7 +418,7 @@ describe('PilotReport — empty and failed reads are different, and both are hon
     });
 
     const text = panelText();
-    expect(text).toContain('HTTP 503');
+    expect(text).toContain('Stored runs could not be loaded (server returned 503). Check the connection and retry.');
     expect(text).not.toContain('No stored runs yet');
     expect(screen.queryByTestId('pilot-best-score')).toBeNull();
     expect(screen.queryByTestId('pilot-table')).toBeNull();

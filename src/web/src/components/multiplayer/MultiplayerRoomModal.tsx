@@ -98,6 +98,76 @@ const UNMOUNT_NOTICES: Record<SeatMode, string> = {
   follow: 'Multiplayer room closed — this seat was FOLLOWING the host twin: follow stopped and the gateway link was dropped.',
 };
 
+/**
+ * Plain-English next step for each code the gateway (and the client-side
+ * socketService transport) can actually put on the room `error` channel —
+ * server `socket.emit('error', …)` sites in server.ts / roomAdmission.ts,
+ * the entitlement codes joined from @shared/commercial, and socketService's
+ * own AUTH / CONNECT transport notices. An unlisted code falls back to a
+ * generic sentence; the raw code is never rendered.
+ */
+const GATEWAY_ERROR_MESSAGES: Record<string, string> = {
+  RATE_LIMITED: 'Rate limited — wait a moment, then try again.',
+  VALIDATION_ERROR: 'The room details were not accepted. Check the values and try again.',
+  AUTH: 'Room authentication failed. Reconnect and try again.',
+  CONNECT: 'Could not connect to the room gateway. Check the connection and try again.',
+  UNAUTHENTICATED: 'You are not signed in for the room gateway. Reconnect and try again.',
+  ROOM_NOT_FOUND: 'That room was not found. Check the room ID and try again.',
+  NOT_FOUND: 'That room was not found. Check the room ID and try again.',
+  ROOM_HAS_INSTRUCTOR: 'That room already has an instructor. Join as a trainee or observer, or ask the instructor to hand over the seat.',
+  HANDOVER_NOT_AUTHORIZED: 'Instructor handover for this room has not been authorized. Ask the room creator to authorize you.',
+  JOIN_DENIED: 'Joining that room was refused. Check the room ID and your seat, then try again.',
+  NO_INSTRUCTOR: 'That room has no instructor present yet. Ask the instructor to join first, then try again.',
+  ROOM_FULL: 'That room is full. Ask the instructor for another room, then try again.',
+  ROOM_EXPIRED: 'That room has ended. Create a new room and try again.',
+  CAPACITY: 'The room gateway is at capacity. Wait a moment, then try again.',
+  FORBIDDEN: 'Your seat is not allowed to do that. Use a seat with the right permission, or ask the instructor.',
+  INSTRUCTOR_REQUIRED: 'Only an instructor seat can do that. Switch to the instructor seat and try again.',
+  NOT_AUTHORIZED: 'Your seat is not allowed to do that. Use a seat with the right permission, or ask the instructor.',
+  NOT_IN_ROOM: 'You are not in that room. Join the room first, then try again.',
+  NO_HOST: 'No console is hosting physics in this room yet. A seat needs to enable Host physics first.',
+  HOST_TAKEN: 'Another seat is already hosting physics in this room. Follow that host instead.',
+  FAULTS_FULL: 'Too many faults are active. Clear faults before injecting another.',
+  ROOM_QUOTA: 'Room quota exceeded. Close an unused room or wait before creating another.',
+  PACK_QUOTA: 'Pack quota exceeded. Remove an unused pack or contact your administrator.',
+  ENTITLEMENT_DENIED: 'Your plan does not allow this action.',
+  PLAN_LIMIT_ROOMS: 'Your plan has reached its live-room limit.',
+  PLAN_LIMIT_SEATS: 'Your plan has reached its named-seat limit.',
+  PLAN_LIMIT_TRAINEES: 'Your plan has reached its trainee limit for this room.',
+  PLAN_FEATURE_REQUIRED: 'This capability is not part of your plan.',
+  PLAN_INACTIVE: 'This subscription is not active.',
+  ACCOUNT_REQUIRED: 'This action needs an organisation account.',
+};
+
+/** The user's own click failed before the gateway answered: name the step that failed, in plain words. */
+const JOIN_ERROR_MESSAGES: Array<readonly [RegExp, string]> = [
+  [/^No room token available|^Room connect timed out|^Room connection aborted|disconnected before membership/i, 'Could not connect to the room gateway. Check the connection and try again.'],
+  [/^Token mint failed \(HTTP 401\)|^Room authentication failed/i, 'Room authentication failed. Reconnect and try again.'],
+  [/^Join timed out|^Join failed:/i, 'Something went wrong joining the room. Please try again.'],
+  [/^Token mint failed \(HTTP (\d+)\)$/i, 'Could not connect to the room gateway (server returned $1). Check the connection and try again.'],
+];
+
+/**
+ * Turn a failure from this seat's own click (createRoom / joinRoom /
+ * getRoomConnection rejections) into a plain next step. A server-supplied
+ * `res.error` (createRoom's refusal body) is already a sentence — keep it.
+ */
+function describeLocalError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  for (const [pattern, text] of JOIN_ERROR_MESSAGES) {
+    const match = raw.match(pattern);
+    if (match) {
+      // Whole-sentence replacement (with $n group substitution), never a
+      // substring splice that would leave a technical tail behind.
+      return match.reduce(
+        (out, group, i) => (i > 0 && group !== undefined ? out.replace(`\$${i}`, group) : out),
+        text,
+      );
+    }
+  }
+  return raw || 'Something went wrong joining the room. Please try again.';
+}
+
 // W59: onClose stays in the props contract — modalRegistry wires it to the shared
 // Modal's `close`. The shared Modal chrome owns Escape; the body now also renders
 // its own named close control (bare-overlay audit: the prop was renamed `_onClose`
@@ -126,13 +196,12 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   // Mirror the connection state into React (the service holds the socket).
   useEffect(() => onRoomConnectionChange(setConnected), []);
   useEffect(() => onSessionState(setSession), []);
-  // W59: surface gateway-side refusals. `message` is optional in RoomErrorPayload
-  // (shared/roomEvents.ts:145-155) — the gateway's zod validation errors carry only
-  // `{ code, details }` — so the code is always shown and the detail is appended only
-  // when the gateway actually sent one. Silent-on-arrival was the defect.
+  // W59: surface gateway-side refusals with a plain-English next step; the raw
+  // machine code is never rendered. `message` is optional in RoomErrorPayload
+  // (shared/roomEvents.ts:145-155) — the gateway's zod validation errors carry
+  // only `{ code, details }`. Silent-on-arrival was the defect.
   useEffect(() => onRoomError((err) => {
-    const detail = err.message ? ` ${err.message}` : '';
-    setGatewayError(`${err.code}:${detail}`.trimEnd());
+    setGatewayError(GATEWAY_ERROR_MESSAGES[err.code] ?? 'Something went wrong joining the room. Please try again.');
   }), []);
 
   // Async room actions can settle after the shared modal closes. Teardown drops
@@ -263,7 +332,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       setPhase('connected');
       showToast(`Connected to session gateway as ${role}.`, 'success');
     } catch (err) {
-      if (mountedRef.current) setLastError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setLastError(describeLocalError(err));
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -276,7 +345,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       const res = await createRoom({ roomId });
       if (!mountedRef.current) return;
       if (!res.ok) {
-        setLastError(res.error ?? `Could not create room (HTTP ${res.status})`);
+        setLastError(res.error ?? `Could not create the room (server returned ${res.status}). Check the connection and try again.`);
         return;
       }
       await joinRoom(roomId);
@@ -284,7 +353,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       setPhase('joined');
       showToast(`Room ${roomId} created — you are the instructor seat.`, 'success');
     } catch (err) {
-      if (mountedRef.current) setLastError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setLastError(describeLocalError(err));
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -299,7 +368,7 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
       setPhase('joined');
       showToast(`Joined room ${roomId} as ${role}.`, 'success');
     } catch (err) {
-      if (mountedRef.current) setLastError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setLastError(describeLocalError(err));
     } finally {
       if (mountedRef.current) setBusy(false);
     }

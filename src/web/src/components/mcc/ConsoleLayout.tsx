@@ -27,7 +27,7 @@ import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { Modal } from '../layout/Modal';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import type { TelemetrySnapshot } from '../../types/replay';
-import { getChannel } from '../../data/channelResolver';
+import { getChannel, subscribeProfileChanged, getProfileRevision } from '../../data/channelResolver';
 import { subscribeRecording, getRecordingRevision } from '../../state/recordingStore';
 import { twinStore } from '../../state/twinStore';
 import {
@@ -38,6 +38,7 @@ import {
   useTwinTicker,
 } from '../../state/twinStoreHooks';
 import { MasterAlarmPanel } from './MasterAlarmPanel';
+import { PHASE_LABEL } from './LaunchSequencer';
 import { StackedStripPanel, type StripChannel } from './StackedStripPanel';
 import {
   getConsolePosition,
@@ -164,7 +165,13 @@ const TileFrame: React.FC<{ title: string; children: React.ReactNode; className?
   </section>
 );
 
-const TileFallback: React.FC<{ title: string }> = ({ title }) => (
+/**
+ * The ONE Suspense/loading fallback for the MCC folder — bordered tile so a
+ * loading panel reads as a reserved panel, not a stray line of text.
+ * Exported for WindowFrame (floating windows) and MccWorkspace (window-mode
+ * shell) so every mcc/ surface shows the same face while a lazy panel loads.
+ */
+export const TileFallback: React.FC<{ title: string }> = ({ title }) => (
   <div className="h-full min-h-24 flex items-center justify-center border border-dashed border-mcc-line rounded bg-mcc-void">
     <span className="text-sm text-mcc-dim">
       Loading {title}…
@@ -176,7 +183,7 @@ const TileFallback: React.FC<{ title: string }> = ({ title }) => (
 const NoDataStrip: React.FC<{ def: ChannelDef }> = ({ def }) => (
   <div
     data-testid={`strip-nodata-${def.id}`}
-    className="border-b border-mcc-line px-4 py-2.5 last:border-b-0"
+    className="border-b border-mcc-line px-3 py-2.5 last:border-b-0"
   >
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
       <span className="min-w-0 text-[13px] font-medium text-mcc-text">{def.title}</span>
@@ -190,9 +197,17 @@ const NoDataStrip: React.FC<{ def: ChannelDef }> = ({ def }) => (
 // ── tile renderers ───────────────────────────────────────────────────────────
 
 const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = ({ panel, history }) => {
+  // Profile revision: boot renders with the bundled catalog and swaps the
+  // active profile in when the fetch settles (main.tsx). Without this dep the
+  // defs memo below survives the swap with bundled title/range/limits forever
+  // (reviewer finding #1, polish wave) — same subscription pattern as the
+  // recording revision directly underneath.
+  const profileRevision = useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
   const defs = useMemo(
     () => (panel.channelIds ?? []).map((id) => getChannel(id)).filter((d): d is ChannelDef => d !== undefined),
-    [panel.channelIds],
+    // profileRevision is intentional: see the comment above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [panel.channelIds, profileRevision],
   );
   // G3: recompute when a recording loads or clears. Without this the memo below
   // is keyed on [defs, history] — neither of which changes on load — so the
@@ -257,7 +272,7 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
           aria-label={`${title} engineering strips — ${dead.length} channel${dead.length === 1 ? '' : 's'} not telemetered`}
         >
           {live.length === 0 && (
-            <header className="mcc-tile-head flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-2.5">
+            <header className="mcc-tile-head flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2.5">
               <h3 className="text-sm font-semibold text-mcc-text">
                 {title}
               </h3>
@@ -281,7 +296,7 @@ const BigClockTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   return (
     <TileFrame title={panel.title ?? 'MISSION CLOCK'}>
       <div className="mcc-inset flex flex-col items-start gap-2 p-4">
-        <span className="text-[13px] font-medium text-mcc-dim">{clock.phase}</span>
+        <span className="text-[13px] font-medium text-mcc-dim">{PHASE_LABEL[clock.phase]}</span>
         <span
           data-testid="big-clock-primary"
           className={`mcc-readout text-[clamp(1.5rem,5cqw,2.25rem)] font-semibold leading-none tracking-tight ${
@@ -508,7 +523,7 @@ const ConsoleStatus: React.FC<{ callsign: string; title: string; blurb: string }
         <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[12px]">
           <div><dt className="text-mcc-dim">TET</dt><dd className="mcc-readout tabular-nums">{clock.tetDisplay}</dd></div>
           <div><dt className="text-mcc-dim">MET</dt><dd className="mcc-readout tabular-nums">{clock.metDisplay}</dd></div>
-          <div><dt className="text-mcc-dim">Phase</dt><dd className="text-mcc-text">{clock.phase}</dd></div>
+          <div><dt className="text-mcc-dim">Phase</dt><dd className="text-mcc-text">{PHASE_LABEL[clock.phase]}</dd></div>
           <div><dt className="text-mcc-dim">Status</dt><dd className={clock.running ? 'text-mcc-nominal' : 'text-mcc-faint'}>{clock.running ? 'Running' : 'Stopped'}</dd></div>
         </dl>
       </div>

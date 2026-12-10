@@ -46,9 +46,9 @@ export const FirstDrillHint: React.FC<FirstDrillHintProps> = ({ visible, onDismi
     >
       <div className="grid min-w-0 grid-cols-[1fr_auto] items-start gap-x-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-mcc-text">This is the drill fault.</h2>
+          <h2 className="text-base font-semibold text-mcc-text">This is the injected fault.</h2>
           <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-mcc-dim">
-            Watch the wheel current climb — that spike is the fault arriving.
+            Watch for the telemetry change that follows.
           </p>
           <p className="mt-1 text-[13px] leading-relaxed text-mcc-dim">
             Open the alarm and work the checklist on the right.

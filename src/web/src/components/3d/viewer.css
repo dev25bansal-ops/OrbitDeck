@@ -25,7 +25,13 @@
   position: relative;
   flex: 1 0 auto;
   min-width: 0;
-  min-height: 16rem;
+  /* No min-height floor: the panel owns the height (height:100% on
+     .od-imaging + flex:1 on the plate), so a 16rem floor forced the
+     header/plate/control sandwich to overflow its pane on short viewports
+     instead of the canvas shrinking — the audit's header/footer sandwich.
+     The flex chain keeps the canvas at its pane's height whenever the pane
+     is taller than the controls. */
+  min-height: 0;
 }
 
 .od-imaging-canvas > * { position: absolute; inset: 0; }

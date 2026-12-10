@@ -7,6 +7,7 @@ import { AARRecord, InjectParams } from '../../types/satellite';
 // panel cannot drift into describing the same planning estimate differently. It
 // lives with the panel that renders it in full detail.
 import { baselineQualifier } from '../aar/aarEvaluatorObservations';
+import { queryFocusable, tabWrapTarget } from '../layout/modalFocusTrap';
 // W59: twinStore is imported but never read — this panel drives the campaign
 // exclusively through the twinRef proxy handed in by the parent (ENH-03 worker
 // mode), so a direct store import would bypass that indirection.
@@ -63,6 +64,43 @@ interface CampaignRunnerProps {
  */
 export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, onClose, hostedByModal = false }) => {
   const headingId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  // Standalone trap: copied from mcc/AlarmHistoryModal.tsx (the standalone
+  // pattern). Hosted renders are owned by the shared <Modal> shell and the
+  // registry Escape chain, so this effect stands down then. Escape in
+  // standalone defers to any other open registry modal via that chain;
+  // here it simply closes this dialog and marks the keypress consumed.
+  useEffect(() => {
+    if (hostedByModal) return;
+    const el = dialogRef.current;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    el?.focus({ preventScroll: true });
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab' || !el) return;
+      const focusables = queryFocusable(el);
+      const target = tabWrapTarget(el, focusables, document.activeElement, e.shiftKey);
+      if (target) {
+        e.preventDefault();
+        target.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, [hostedByModal]);
   const orchestratorRef = useRef<CampaignOrchestrator | null>(null);
   const mountedRef = useRef(true);
   const [progress, setProgress] = useState<CampaignProgress | null>(null);
@@ -195,8 +233,8 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
   };
 
   return (
-    <div role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
-      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div ref={dialogRef} tabIndex={hostedByModal ? undefined : -1} role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
+      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 focus:outline-none">
       <div className="od-dialog-surface bg-mcc-panel max-w-5xl w-full h-[min(86dvh,52rem)] min-w-0 flex flex-col overflow-hidden text-sm">
         <div className="od-dialog-header px-4 sm:px-6 py-4 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -209,7 +247,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
               <p className="mt-1 text-[13px] text-mcc-dim">AAR expert {campaign.aar_baseline.expert_time_seconds}s vs avg {campaign.aar_baseline.average_operator_time_seconds}s{campaign.aar_baseline.basis ? ' (planning estimate)' : ''}</p>
             </div>
           </div>
-          <button onClick={onClose} aria-label="Close campaign runner" className="od-icon-button shrink-0">
+          <button type="button" onClick={onClose} aria-label="Close campaign runner" className="od-icon-button shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -230,6 +268,7 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
             </div>
             <div role="group" aria-label="Campaign playback" className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={handleStart}
                 disabled={isStartDisabled}
                 className={`od-control ${!isStartDisabled ? 'od-control-primary' : ''}`}
@@ -237,15 +276,15 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
                 <Play className="w-3.5 h-3.5" />
                 <span>Start Campaign</span>
               </button>
-              <button onClick={handlePause} disabled={!isRunning} className="od-control">
+              <button type="button" onClick={handlePause} disabled={!isRunning} className="od-control">
                 <Pause className="w-3.5 h-3.5" />
                 <span>Pause</span>
               </button>
-              <button onClick={handleResume} disabled={isResumeDisabled} className={`od-control ${!isResumeDisabled ? 'od-control-primary' : ''}`}>
+              <button type="button" onClick={handleResume} disabled={isResumeDisabled} className={`od-control ${!isResumeDisabled ? 'od-control-primary' : ''}`}>
                 <Play className="w-3.5 h-3.5" />
                 <span>Resume</span>
               </button>
-              <button onClick={handleCompleteCurrent} disabled={!canCompleteCurrent} className={`od-control ${isRunning && canCompleteCurrent ? 'od-control-primary' : ''}`}>
+              <button type="button" onClick={handleCompleteCurrent} disabled={!canCompleteCurrent} className={`od-control ${isRunning && canCompleteCurrent ? 'od-control-primary' : ''}`}>
                 <Award className="w-3.5 h-3.5" />
                 <span>Complete Current (AAR)</span>
               </button>

@@ -37,9 +37,6 @@ import { AfterActionReviewModal } from './AfterActionReviewModal';
 import { QualificationCertificateModal } from './QualificationCertificateModal';
 import type { AARRecord } from '../../types/satellite';
 
-// `canvas-confetti` needs a 2D context jsdom has no; it fires on MOUNT for a passing score.
-vi.mock('canvas-confetti', () => ({ default: vi.fn() }));
-
 // jsPDF probes canvas metrics for font measurement; silence just that probe.
 globalThis.HTMLCanvasElement.prototype.getContext = () => null;
 

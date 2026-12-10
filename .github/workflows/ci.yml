@@ -445,6 +445,30 @@ jobs:
           check_budget "*.glb" $((300 * 1024)) "GLB model"
           check_budget "*.onnx" $((800 * 1024)) "ONNX model"
 
+      # Public payload beyond public/models was ungated: textures, brief
+      # media and fonts ship verbatim to every visitor. Gate their COMBINED
+      # total at ~20% above the measured post-fix total (2,605,568 B:
+      # textures 1,579,343 + brief 951,326 + fonts 74,899), so a re-encoded
+      # texture or a new multi-MB asset cannot slip in unnoticed. The
+      # models gate above covers per-file maxima; this covers the sum.
+      - name: Asset budget gate — public textures+brief+fonts total <= 3126682 B
+        run: |
+          LIMIT=3126682
+          TOTAL=0
+          for d in public/textures public/brief public/fonts; do
+            while IFS= read -r -d '' f; do
+              SIZE=$(wc -c < "$f")
+              echo "$f: $SIZE bytes"
+              TOTAL=$((TOTAL + SIZE))
+            done < <(find "$d" -type f -print0)
+          done
+          echo "public textures+brief+fonts total: $TOTAL bytes (budget $LIMIT bytes)"
+          if [ "$TOTAL" -gt "$LIMIT" ]; then
+            echo "::error::Public payload budget exceeded: textures+brief+fonts = $TOTAL bytes; budget is $LIMIT bytes (~20% above the measured 2605568 B baseline)"
+            exit 1
+          fi
+          echo "Public payload budget OK: $TOTAL bytes <= $LIMIT bytes"
+
       # Wave 40: hand the health evidence (vitest json, dist sizes, coverage
       # summary) to the health-report job. outputs/ is gitignored — the
       # artifact is the transport, docs/continuous-build/health.json in git

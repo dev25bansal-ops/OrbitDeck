@@ -762,6 +762,15 @@ const CanvasStage: React.FC<{
           ref={controlsRef}
           enableDamping
           dampingFactor={0.05}
+          // Pan discipline: LVLH pans the target off the (origin-pinned)
+          // satellite into empty space with nothing to re-anchor it, so pan
+          // is OFF there. In ECI pan stays available (the follow cam and the
+          // Earth-centred overview both re-anchor the target), and the
+          // three-stdlib build drei wraps has NO maxTargetRadius/cursor clamp
+          // (verified against its .d.ts — that API exists only in three's own
+          // examples OrbitControls), so ECI panning is bounded only by the
+          // target re-anchoring in FollowCamRig / applyFrameModePose.
+          enablePan={frameMode !== 'lvlh'}
           minDistance={2.0}
           maxDistance={
             frameMode === 'eci' || clampAnimating || cinematicActive
@@ -912,6 +921,16 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     clampRef.current = null;
     setClampAnimating(false);
     setActivePreset(null);
+    // Reduced-motion gate: the 20 s camera dolly is exactly the kind of
+    // sustained non-essential motion `prefers-reduced-motion` exists to
+    // suppress. Fall back to the static Free preset (an instant pose, no
+    // flight) instead of starting the dolly. Checked at click time so an
+    // OS-setting change mid-session is honoured on the next press.
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setCinematicActive(false);
+      setCameraPreset('default');
+      return;
+    }
     setCinematicActive(true);
   }, []);
   const handleEnterVr = useCallback(async () => {
@@ -1034,8 +1053,24 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     const cam = controlsRef.current.object;
     // AUDIT 2.1c: preset vectors live in tuning.ts (single source of truth,
     // also reused as cinematic keyframes).
-    cam.position.set(...CAMERA_PRESET_POSITIONS[preset]);
-    controlsRef.current.target.set(0, 0, 0);
+    //
+    // ECI: the satellite orbits at ~EARTH_GROUP_POSITION + orbit radius
+    // (e.g. [0,-42,-22]-ish), NOT at the origin. Anchoring an ECI preset on
+    // (0,0,0) framed empty space and pointed the camera away from the twin.
+    // Resolve the preset RELATIVE to the satellite's live world position
+    // (satelliteWorldPosRef, published by OrbitalMotionRig every frame) so
+    // the close-up presets still land on the spacecraft in either frame.
+    // LVLH: the rig pins the satellite at the origin, so the preset vectors
+    // are used verbatim — unchanged behaviour.
+    if (frameMode === 'eci' && satelliteWorldPosRef.current) {
+      const [px, py, pz] = CAMERA_PRESET_POSITIONS[preset];
+      const sat = satelliteWorldPosRef.current;
+      cam.position.set(sat.x + px, sat.y + py, sat.z + pz);
+      controlsRef.current.target.copy(sat);
+    } else {
+      cam.position.set(...CAMERA_PRESET_POSITIONS[preset]);
+      controlsRef.current.target.set(0, 0, 0);
+    }
     controlsRef.current.update();
     setActivePreset(preset);
   };

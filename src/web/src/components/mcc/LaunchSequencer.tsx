@@ -63,13 +63,29 @@ export interface LaunchSequencerProps {
 
 // ── chrome maps ─────────────────────────────────────────────────────────────
 
+/**
+ * Humanized mission-phase labels — the ONE phase-label map for the MCC folder.
+ * Exported so sibling surfaces (ConsoleLayout's status band, VideoWall's clock
+ * hero) render the same words instead of the raw enum ("NOMINAL_OPS"). Keep
+ * the chip colours here too; a consumer that only needs the word reads
+ * `PHASE_LABEL[phase]`.
+ */
+export const PHASE_LABEL: Record<MissionPhase, string> = {
+  PRELAUNCH: 'PRE-LAUNCH',
+  COUNTDOWN: 'COUNTDOWN',
+  HELD: 'HELD',
+  ASCENT: 'ASCENT',
+  NOMINAL_OPS: 'NOMINAL OPS',
+  LEOP: 'LEOP',
+};
+
 const PHASE_CHIP: Record<MissionPhase, { label: string; cls: string }> = {
-  PRELAUNCH: { label: 'PRE-LAUNCH', cls: 'border-mcc-line text-mcc-dim' },
-  COUNTDOWN: { label: 'COUNTDOWN', cls: 'border-mcc-info text-mcc-info' },
-  HELD: { label: 'HELD', cls: 'border-mcc-caution text-mcc-caution' },
-  ASCENT: { label: 'ASCENT', cls: 'border-mcc-info text-mcc-info' },
-  NOMINAL_OPS: { label: 'NOMINAL OPS', cls: 'border-mcc-nominal text-mcc-nominal' },
-  LEOP: { label: 'LEOP', cls: 'border-mcc-info text-mcc-info' },
+  PRELAUNCH: { label: PHASE_LABEL.PRELAUNCH, cls: 'border-mcc-line text-mcc-dim' },
+  COUNTDOWN: { label: PHASE_LABEL.COUNTDOWN, cls: 'border-mcc-info text-mcc-info' },
+  HELD: { label: PHASE_LABEL.HELD, cls: 'border-mcc-caution text-mcc-caution' },
+  ASCENT: { label: PHASE_LABEL.ASCENT, cls: 'border-mcc-info text-mcc-info' },
+  NOMINAL_OPS: { label: PHASE_LABEL.NOMINAL_OPS, cls: 'border-mcc-nominal text-mcc-nominal' },
+  LEOP: { label: PHASE_LABEL.LEOP, cls: 'border-mcc-info text-mcc-info' },
 };
 
 const KindIcon: React.FC<{ kind: MilestoneKind; className: string }> = ({ kind, className }) => {
@@ -148,7 +164,7 @@ const MilestoneRow: React.FC<{ row: MilestoneViewRow; conflict?: GoNoGoConflict 
         />
       )}
       <span className={`shrink-0 font-mono text-xs text-right tabular-nums ${ROW_TEXT[status]}`}>
-        {status === 'DONE' ? 'PASS' : status === 'PENDING' ? '—' : `T-${Math.max(0, Math.ceil(deltaS))}s`}
+        {status === 'DONE' ? 'PASS' : status === 'PENDING' ? '—' : Number.isFinite(deltaS) ? formatOffsetLabel(m.tOffsetS - Math.max(0, Math.ceil(deltaS))) : '—'}
       </span>
       {/* A05 MINOR-8: the row's state is carried by colour + icon only —
           spell it out for assistive tech. */}

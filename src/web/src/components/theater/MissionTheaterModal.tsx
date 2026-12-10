@@ -150,7 +150,7 @@ const EventLog = React.memo(function EventLog({ events }: { events: RoomJournal[
     <section className="evidence-section space-y-3">
       <h3 className="evidence-section-title">Event journal ({events.length})</h3>
       {events.length === 0 ? (
-        <p className="evidence-note text-mcc-dim">No events recorded.</p>
+        <p className="evidence-note text-mcc-dim">No events recorded — nothing was logged for this session.</p>
       ) : (
         <div className="max-h-56 overflow-y-auto rounded-lg border border-mcc-line bg-mcc-void" role="region" aria-label="Recorded events" tabIndex={0}>
           <ol className="list-decimal divide-y divide-mcc-line ps-10 text-[13px] leading-relaxed text-mcc-dim marker:text-mcc-faint">

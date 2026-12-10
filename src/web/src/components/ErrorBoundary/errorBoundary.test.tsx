@@ -21,7 +21,7 @@
  *  5. onRetry/onDismiss are OPTIONAL: with no callbacks the buttons still clear the
  *     boundary rather than throwing.
  *  6. A custom `fallback` prop fully replaces the default panel.
- *  7. The root boundary's "Retry In Place" clears state WITHOUT the destructive
+ *  7. The root boundary's "Retry" clears state WITHOUT the destructive
  *     window.location.reload — the two CTAs must not be confused for each other.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -95,9 +95,9 @@ describe('ErrorBoundary (root) — catches and recovers in place', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('"Retry In Place" re-renders children without reloading the page', () => {
+  it('"Retry" re-renders children without reloading the page', () => {
     // The root boundary's two CTAs mean different things: Hard Reload is a REAL
-    // window.location.reload (loses the twin/ring buffer/AAR), Retry In Place
+    // window.location.reload (loses the twin/ring buffer/AAR), Retry
     // re-renders the subtree in memory. This pins that the state-preserving one
     // does NOT navigate — an operator under pressure must be able to choose it.
     const reload = vi.fn();
@@ -111,9 +111,9 @@ describe('ErrorBoundary (root) — catches and recovers in place', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
 
     failing = false;
-    fireEvent.click(screen.getByText('Retry In Place'));
+    fireEvent.click(screen.getByText('Retry'));
     expect(screen.getByText('recovered content')).toBeTruthy();
-    expect(reload, 'Retry In Place must not hard-reload the console').not.toHaveBeenCalled();
+    expect(reload, 'Retry must not hard-reload the console').not.toHaveBeenCalled();
   });
 
   it('re-catches a child that throws again on retry', () => {
@@ -124,7 +124,7 @@ describe('ErrorBoundary (root) — catches and recovers in place', () => {
         </ErrorBoundary>,
       );
     });
-    fireEvent.click(screen.getByText('Retry In Place'));
+    fireEvent.click(screen.getByText('Retry'));
     // Still contained: the second failure is caught, not propagated.
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('still broken');
@@ -154,7 +154,8 @@ describe('RouteErrorBoundary — per-route containment', () => {
     });
     const alert = screen.getByRole('alert');
     expect(alert.getAttribute('data-route-error')).toBe('/ai');
-    expect(alert.textContent).toContain('/ai');
+    // The route name is carried by data-route-error (the stable machine
+    // contract), not printed in the button copy any more.
     expect(alert.textContent).toContain('copilot failure');
   });
 
@@ -177,7 +178,7 @@ describe('RouteErrorBoundary — per-route containment', () => {
       </RouteErrorBoundary>
     ));
     failing = false;
-    fireEvent.click(screen.getByText('Retry /console'));
+    fireEvent.click(screen.getByText('Retry this section'));
     expect(screen.getByText('recovered content')).toBeTruthy();
   });
 
@@ -206,7 +207,7 @@ describe('RouteErrorBoundary — per-route containment', () => {
         </RouteErrorBoundary>,
       );
     });
-    fireEvent.click(screen.getByText('Retry /mcc'));
+    fireEvent.click(screen.getByText('Retry this section'));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -238,7 +239,7 @@ describe('RouteErrorBoundary — per-route containment', () => {
         </div>,
       );
     });
-    expect(screen.getByRole('alert').textContent).toContain('/3d');
+    expect(screen.getByRole('alert').getAttribute('data-route-error')).toBe('/3d');
     expect(screen.getByText('telemetry alive')).toBeTruthy();
   });
 

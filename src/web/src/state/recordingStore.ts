@@ -51,7 +51,13 @@ const clockListeners = new Set<() => void>();
 
 function notify(): void {
   revision += 1;
-  for (const l of listeners) l();
+  for (const l of [...listeners]) {
+    try {
+      l();
+    } catch (err) {
+      console.error('[recordingStore] subscriber failed', err);
+    }
+  }
 }
 
 /** Subscribe to load/clear. Returns an unsubscribe function. */
@@ -114,7 +120,13 @@ export function setRecordingClock(sec: number): void {
   if (!Number.isFinite(next) || next === clockSec) return;
   clockSec = next;
   clockRevision += 1;
-  for (const l of clockListeners) l();
+  for (const l of [...clockListeners]) {
+    try {
+      l();
+    } catch (err) {
+      console.error('[recordingStore] clock subscriber failed', err);
+    }
+  }
 }
 
 /**
@@ -130,8 +142,9 @@ export function setRecordingClock(sec: number): void {
  */
 export function recordingExtractor(channel: string): ((state: unknown) => number) | undefined {
   if (!active || !active.samples.has(channel)) return undefined;
+  const recording = active;
   return () => {
-    const v = sampleAt(active!, channel, clockSec);
+    const v = sampleAt(recording, channel, clockSec);
     // A missing sample must not become 0: return NaN and let the panel's own
     // finite-guard render it as no-reading. Returning 0 would draw a real line
     // at zero for data that does not exist.

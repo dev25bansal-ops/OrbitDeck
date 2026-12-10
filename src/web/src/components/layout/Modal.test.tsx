@@ -21,7 +21,7 @@
  * `visibilityFilter` prop: jsdom never lays out, so `getClientRects()` is always
  * empty and the default rect-based filter would silently zero the trap list.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Modal } from './Modal';
 import { queryFocusable, tabWrapTarget } from './modalFocusTrap';
@@ -382,6 +382,55 @@ describe('FEAT-14: focus restore on close', () => {
       document.activeElement,
       'a double unmount stranded focus off the original opener',
     ).toBe(opener);
+  });
+});
+
+describe('backdrop dismissal (modal-chrome pass)', () => {
+  it('closes only when press AND release land on the painted backdrop root', () => {
+    const onClose = vi.fn();
+    const { container } = render(
+      <Modal title="Backdrop dialog" onClose={onClose} visibilityFilter={() => true}>
+        <div className="od-dialog-backdrop fixed inset-0 z-50">
+          <div className="od-dialog-surface">
+            <button>inside surface</button>
+          </div>
+        </div>
+      </Modal>,
+    );
+    const backdrop = container.querySelector('.od-dialog-backdrop') as HTMLElement;
+    const surface = screen.getByText('inside surface');
+    expect(backdrop).not.toBeNull();
+    // Press inside the surface, release on the backdrop: not a click — no close.
+    fireEvent.mouseDown(surface);
+    fireEvent.mouseUp(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+    // Press on the backdrop, release inside the surface: cancelled drag — no close.
+    fireEvent.mouseDown(backdrop);
+    fireEvent.mouseUp(surface);
+    expect(onClose).not.toHaveBeenCalled();
+    // Press + release both on the backdrop root: a true backdrop click — closes.
+    fireEvent.mouseDown(backdrop);
+    fireEvent.mouseUp(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the dialog mounted and untouched without an onClose callback', () => {
+    const { container } = render(
+      <Modal title="No close dialog" visibilityFilter={() => true}>
+        <div className="od-dialog-backdrop fixed inset-0 z-50">
+          <button>inside</button>
+        </div>
+      </Modal>,
+    );
+    const backdrop = container.querySelector('.od-dialog-backdrop') as HTMLElement;
+    // A close attempt against a callback-less dialog must be inert, not merely
+    // non-throwing: the dialog stays mounted with its content intact.
+    expect(() => {
+      fireEvent.mouseDown(backdrop);
+      fireEvent.mouseUp(backdrop);
+    }).not.toThrow();
+    expect(screen.getByRole('dialog')).not.toBeNull();
+    expect(screen.getByText('inside')).not.toBeNull();
   });
 });
 

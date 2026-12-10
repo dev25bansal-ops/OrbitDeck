@@ -52,6 +52,7 @@ import {
   sampleToY,
   sweepGapSegments,
   STRIP_DECIMAL_DROP_ABS,
+  formatStripValue,
   type StripSample,
   // W59: `type SweepClock` moved to `ownedSweepClock.ts` with the D-41 reseed
   // rule that is the only consumer of it here (advanceSweepClock still infers
@@ -96,9 +97,9 @@ const SECONDARY_COLOR = 'rgba(133, 206, 215, 0.55)';
  * them read one value two ways the instant the shared constant moves.
  */
 
-/** Compact engineering precision: one decimal, dropped from four figures up. */
-const fmtValue = (v: number): string =>
-  Math.abs(v) >= STRIP_DECIMAL_DROP_ABS ? v.toFixed(0) : v.toFixed(1);
+/** Compact engineering precision: one decimal, dropped from four figures up.
+ *  Delegates to the shared stripMath formatter so this panel cannot drift. */
+const fmtValue = (v: number): string => formatStripValue(v);
 
 /** Stats readout formatting: compact engineering precision, empty -> dashes. */
 const fmt = (v: number, n: number): string =>
@@ -479,7 +480,8 @@ function OverlayStripChart({
       </div>
       <canvas
         ref={canvasRef}
-        className="block h-24 w-full rounded-t-md bg-mcc-void"
+        tabIndex={0}
+        className="block h-24 w-full rounded-t-md bg-mcc-void focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
         role="img"
         aria-label={`${primaryDef.title} strip chart${secondary.length > 0 ? ` with ${secondary.length} normalized overlay traces` : ''}, latest ${readout} ${unit}`}
       />
@@ -579,7 +581,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
       className={`mcc-panel flex min-h-0 min-w-0 flex-col overflow-hidden ${className}`}
       aria-label="Trend recorder"
     >
-      <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-2 border-b border-mcc-line px-3 py-2.5">
+      <header className="mcc-tile-head flex shrink-0 flex-wrap items-baseline justify-between gap-2 px-4 py-2.5">
         <h2 className="text-sm font-semibold text-mcc-text">Trend recorder</h2>
         <span
           className={`flex items-center gap-1.5 text-[13px] font-semibold ${isRecording ? 'text-mcc-crew' : 'text-mcc-dim'}`}
@@ -591,7 +593,11 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         </span>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+      <div
+        tabIndex={0}
+        aria-label="Trend recorder controls and traces"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
+      >
         <div role="group" aria-label="Trend channel" className="shrink-0">
           <p className="mb-1.5 text-[13px] font-semibold text-mcc-dim" aria-hidden>Channels</p>
           <div className="flex flex-wrap gap-1.5">

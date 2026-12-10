@@ -133,19 +133,19 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ placement, onN
     <section
       aria-label="About OrbitDeck"
       data-testid="cold-entry-banner"
-      className="max-h-[46dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-mcc-line bg-mcc-panel px-4 py-3 sm:px-6 lg:px-8"
+      className="shrink-0 border-b border-mcc-line bg-mcc-panel px-4 py-3 sm:px-6 lg:px-8"
     >
       <div className="grid min-w-0 grid-cols-[1fr_auto] gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.9fr)_auto] lg:gap-x-6">
         <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-mcc-text">
+          <p className="flex items-center gap-2 text-base font-semibold text-mcc-text">
             <FlaskConical className="size-4 shrink-0 text-mcc-info" aria-hidden="true" />
             OrbitDeck rehearses satellite faults.
-          </h2>
-          <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-mcc-dim">
+          </p>
+          <p className="mt-1 max-w-prose text-sm leading-relaxed text-mcc-dim">
             Inject faults, follow procedures and review a scored record. Built for the team building the spacecraft, before launch.
             Not a mission control system and not connected to any real vehicle.
           </p>
-          <p className="mt-1 text-[13px] leading-relaxed text-mcc-dim">
+          <p className="mt-1 text-sm leading-relaxed text-mcc-dim">
             <span className="font-semibold text-mcc-text">Simulation only.</span>{' '}
             {SUPPORTED_FAULT_TYPES.length} fault models, {SCENARIO_LIBRARY.length} scenarios. Nothing here is flight data.
           </p>
@@ -161,10 +161,10 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ placement, onN
         </button>
         <div className="col-span-full min-w-0 border-t border-mcc-line pt-2 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <button type="button" onClick={() => onNavigate('mcc')} className="od-control od-control-primary min-h-8 gap-2 px-3 py-1.5">
+            <button type="button" onClick={() => onNavigate('mcc')} className="od-control od-control-primary min-h-11 gap-2 px-3 py-1.5">
               Open the MCC console <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
             </button>
-            <p className="max-w-[42ch] flex-1 basis-40 text-[13px] leading-snug text-mcc-dim">
+            <p className="max-w-[42ch] flex-1 basis-40 text-sm leading-snug text-mcc-dim">
               Follow the checklist for a fault drill. To start the separate flight clock, use Begin countdown on the Flight desk.
             </p>
           </div>
@@ -174,7 +174,7 @@ export const ColdEntryBanner: React.FC<ColdEntryBannerProps> = ({ placement, onN
                 key={label}
                 type="button"
                 onClick={onClick}
-                className="min-h-7 rounded-sm text-left text-[13px] font-medium text-mcc-info hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mcc-info"
+                className="min-h-11 rounded-sm px-1 text-left text-sm font-medium text-mcc-info hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mcc-info"
               >
                 {label}
               </button>

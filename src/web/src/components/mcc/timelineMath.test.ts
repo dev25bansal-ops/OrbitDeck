@@ -791,7 +791,7 @@ describe('LANE_COLOR / LANE_EMPTY (lane → theme token and placeholder tables)'
       LAUNCH: 'NO LAUNCH NODES',
       LEOP: 'NO LEOP NODES',
       OPS: 'NO CAMPAIGN SCENARIOS',
-      GS: 'NO PASSES COMPUTED',
+      GS: 'NONE IN WINDOW',
       REV: 'NO ORBIT REVOLUTIONS',
     });
     // MissionTimeline.tsx:667 renders {LANE_EMPTY[lane]} verbatim: an empty

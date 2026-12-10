@@ -176,8 +176,9 @@ function singleMaterial(m: THREE.Line | THREE.Mesh): THREE.Material {
 
 /**
  * The `visible` prop R3F would read for the named group. `undefined` means the
- * element carries no `visible` prop at all — three treats that as "render",
- * which is exactly why BodyAxes is unconditionally visible.
+ * element carries no `visible` prop at all — three treats that as "render".
+ * Both groups now carry the `showVectors` gate (audit item 5: the body axes
+ * used to render unconditionally and ignore the Vectors toggle).
  */
 function groupVisibility(name: string): unknown {
   const hits = hosts.filter((x) => x.tag === 'group' && x.props.name === name);
@@ -223,18 +224,19 @@ describe('GuidanceVectors — mount contract', () => {
     }
   });
 
-  it('renders both the OrbitalVectors group and the always-visible BodyAxes group', () => {
+  it('renders both the OrbitalVectors group and the BodyAxes group, both gated by showVectors', () => {
     render(<GuidanceVectors stateRef={{ current: makeState() }} showVectors={false} />);
     expect(groupVisibility('OrbitalVectors')).toBe(false);
-    expect(groupVisibility('BodyAxes')).toBeUndefined();
+    expect(groupVisibility('BodyAxes')).toBe(false);
   });
 
-  it('showVectors=false hides the guidance group but leaves the axes un-gated', () => {
+  it('showVectors=false hides BOTH the guidance group and the body axes (audit item 5)', () => {
     render(<GuidanceVectors stateRef={{ current: makeState() }} showVectors={false} />);
     expect(groupVisibility('OrbitalVectors')).toBe(false);
-    // BodyAxes carries no `visible` prop at all — three treats a missing prop
-    // as "render", which is why it is unconditionally visible.
-    expect(groupVisibility('BodyAxes')).toBeUndefined();
+    // The axes used to carry no `visible` prop at all — three treats a missing
+    // prop as "render", so the Vectors toggle left the RGB axes on screen.
+    // They now ride the same `!!showVectors` gate as the guidance trio.
+    expect(groupVisibility('BodyAxes')).toBe(false);
   });
 
   it('showVectors=true flips ONLY the visibility flag — same six objects, no remount', () => {
@@ -248,6 +250,7 @@ describe('GuidanceVectors — mount contract', () => {
     expect(rec.built).toHaveLength(6);
     for (let i = 0; i < 6; i++) expect(rec.built[i]).toBe(before[i]);
     expect(groupVisibility('OrbitalVectors')).toBe(true);
+    expect(groupVisibility('BodyAxes')).toBe(true);
 
     // And the frame loop still drives the SAME objects the arrows are rendered
     // from — a remount would have left the new arrows unposed.
@@ -260,6 +263,7 @@ describe('GuidanceVectors — mount contract', () => {
     rerender(<GuidanceVectors stateRef={ref} showVectors={false} />);
     expect(rec.built).toHaveLength(6);
     expect(groupVisibility('OrbitalVectors')).toBe(false);
+    expect(groupVisibility('BodyAxes')).toBe(false);
   });
 
   it('an undefined showVectors coerces to hidden, not visible', () => {
@@ -270,6 +274,7 @@ describe('GuidanceVectors — mount contract', () => {
       />,
     );
     expect(groupVisibility('OrbitalVectors')).toBe(false);
+    expect(groupVisibility('BodyAxes')).toBe(false);
   });
 
   it('registers exactly one useFrame callback', () => {

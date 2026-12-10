@@ -69,13 +69,16 @@ export interface PassLutTableProps {
 
 // Rem-based tracks keep sans headings aligned with mono values. The duration
 // track fits HH:MM:SS; even extended station codes can wrap without clipping.
+// NO fixed min-width: a `min-w-[27rem]` floor forced horizontal scroll inside
+// narrow tiles and hid Peak elev./Status behind the scroll. The grid now
+// fills the tile; the AOS UTC column hides below sm (its value is the least
+// load-bearing of the six) so Duration/Peak elev./Status always fit.
 const passTracks = (showMet: boolean): string =>
   showMet
     ? 'minmax(3rem,1fr) 5rem 4.25rem 3.75rem 3.25rem 3.5rem'
     : 'minmax(3rem,1fr) 4.25rem 3.75rem 3.25rem 3.5rem';
-const passWidth = (showMet: boolean): string => showMet ? 'min-w-[27rem]' : 'min-w-[21.5rem]';
 const passGrid = (showMet: boolean): string =>
-  `grid items-center gap-x-2 border-l-2 px-3 ${passWidth(showMet)}`;
+  `grid items-center gap-x-2 border-l-2 px-3`;
 
 const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) => {
   const isNow = row.status === 'now';
@@ -106,7 +109,7 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
           {row.aosTPlus}
         </span>
       )}
-      <span role="cell">{row.aosUtc}Z</span>
+      <span role="cell" className="hidden sm:block">{row.aosUtc}Z</span>
       <span role="cell" className="text-right">
         {row.durationLabel}
       </span>
@@ -172,7 +175,7 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
       >
         <span role="columnheader">Station</span>
         {showMet && <span role="columnheader">AOS T+</span>}
-        <span role="columnheader">AOS UTC</span>
+        <span role="columnheader" className="hidden sm:block">AOS UTC</span>
         <span role="columnheader" className="text-right">
           Duration
         </span>
@@ -200,10 +203,7 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
           </p>
         </div>
       ) : (
-        <div
-          role="rowgroup"
-          className={`${passWidth(showMet)} divide-y divide-mcc-line`}
-        >
+        <div role="rowgroup" className="divide-y divide-mcc-line">
           {rows.map((row) => (
             <LutLine key={`${row.stationId}-${row.aosMs}`} row={row} showMet={showMet} />
           ))}

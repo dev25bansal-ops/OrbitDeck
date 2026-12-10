@@ -207,10 +207,6 @@
 :where(.od-public-button):focus-visible { outline-color: var(--color-brief-mark); }
 
 /* Reduced-motion applies to every route and tool, including lazy dialog content. */
-@keyframes pulse-glow {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: .6; transform: scale(1.05); }
-}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

@@ -351,7 +351,7 @@ describe('W59 (THEATER-2) · events and the empty-mirror state', () => {
     stubFetch(journal({ events: [] }));
     render(<MissionTheaterModal onClose={() => undefined} initialRoomId="room-w59" />);
     fireEvent.click(screen.getByRole('button', { name: 'LOAD JOURNAL' }));
-    await waitFor(() => expect(bodyText()).toContain('No events recorded'));
+    await waitFor(() => expect(bodyText()).toContain('No events recorded — nothing was logged for this session.'));
   });
 });
 

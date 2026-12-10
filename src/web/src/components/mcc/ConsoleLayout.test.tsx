@@ -812,7 +812,7 @@ describe('ConsoleLayout · mission clock tiles', () => {
     expect(placard.textContent).toBe('T+000:12:34');
     expect(placard.classList.contains('text-mcc-info')).toBe(true);
     const aside = screen.getByTestId('console-callsign').closest('aside');
-    expect(aside?.textContent ?? '').toContain('NOMINAL_OPS');
+    expect(aside?.textContent ?? '').toContain('NOMINAL OPS');
     expect(aside?.textContent ?? '').toContain('T+000:12:34');
     expect(aside?.textContent ?? '').toContain('001:12:24');
   });

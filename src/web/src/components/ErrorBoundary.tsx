@@ -34,7 +34,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   private handleRetry = () => {
     // BUG-10 fix: this really is a hard reload — the twin, ring buffer, replay
     // history and AAR all live in JS memory and are lost. The old comment claimed
-    // a "soft reload keeps ring buffer in memory", which was never true. Retry In Place
+    // a "soft reload keeps ring buffer in memory", which was never true. Retry
     // (below) avoids a full reload: it re-renders children in place.
     window.location.reload();
   };
@@ -62,7 +62,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
                   onClick={() => this.setState({ hasError: false, error: null })}
                   className="od-control od-control-primary"
                 >
-                  Retry In Place
+                  Retry
                 </button>
                 <button type="button" onClick={this.handleRetry} className="od-control">
                   Hard Reload

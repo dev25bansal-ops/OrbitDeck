@@ -868,12 +868,14 @@ export const LANE_COLOR: Record<TimelineLane, string> = {
   REV: 'var(--color-mcc-dim)', // W6C: quiet structural strip, not an alert
 };
 
-/** Empty-lane placeholder text. */
+/** Empty-lane placeholder text. GS reads "none in window": the lane is empty
+ *  when no pass segment falls in the CURRENT window, which is not the same
+ *  claim as "no passes were computed" (passes may exist outside the window). */
 export const LANE_EMPTY: Record<TimelineLane, string> = {
   LAUNCH: 'NO LAUNCH NODES',
   LEOP: 'NO LEOP NODES',
   OPS: 'NO CAMPAIGN SCENARIOS',
-  GS: 'NO PASSES COMPUTED',
+  GS: 'NONE IN WINDOW',
   REV: 'NO ORBIT REVOLUTIONS',
 };
 

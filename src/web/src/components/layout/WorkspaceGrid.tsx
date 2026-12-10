@@ -281,6 +281,9 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
           : 'xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1.1fr)_minmax(0,0.65fr)]'
       }`}
     >
+      {/* The console workspace's single document h1 (sr-only: the visible
+          chrome names the view). Every view root owns exactly one h1 — the
+          header brand is deliberately not a heading (reviewer finding #3). */}
       <h1 className="sr-only">Mission Console Workspace</h1>
       {activeScenario ? [checklist, telemetry, viewport] : [viewport, telemetry, checklist]}
     </main>

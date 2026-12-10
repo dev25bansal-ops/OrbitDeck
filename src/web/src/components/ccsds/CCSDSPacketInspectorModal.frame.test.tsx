@@ -481,7 +481,12 @@ describe('W59 · the inspector is operable from the keyboard and names its contr
   // select a packet and the hex dump, CRC verdict and calibrated engineering values all
   // stayed pinned to whatever the generator emitted last. That is the inspector's entire
   // reason to exist, unreachable without a pointing device.
-  it('puts every packet row in the tab order and names it', () => {
+  //
+  // Roving tabindex (2026-12 modal-chrome pass): every row at tabIndex 0 meant up to
+  // 41 Tab stops for one table. Only the selected row is now a Tab stop; the rest are
+  // -1 and reachable via ArrowUp/Down. aria-selected was dropped with the grid roles —
+  // selection is carried by the label suffix and the roving stop instead.
+  it('puts only the selected packet row in the tab order (roving tabindex) and names it', () => {
     vi.useFakeTimers();
     try {
       const random = vi.spyOn(Math, 'random');
@@ -500,11 +505,14 @@ describe('W59 · the inspector is operable from the keyboard and names its contr
       // about. The corpus is asserted non-empty first.
       expect(rows.length).toBeGreaterThan(0);
 
+      const tabbable = rows.filter((r) => (r as HTMLElement).tabIndex === 0);
+      expect(tabbable.length, 'exactly one packet row must be in the Tab order').toBe(1);
+
       for (const row of rows) {
         const el = row as HTMLElement;
-        // Reachable by Tab (0, not -1) and announced as selectable.
-        expect(el.tabIndex).toBe(0);
-        expect(el.getAttribute('aria-selected')).not.toBeNull();
+        // Roving: selected row 0, others -1; no grid-context aria-selected.
+        expect([0, -1]).toContain(el.tabIndex);
+        expect(el.getAttribute('aria-selected')).toBeNull();
         // Named: a screen reader must not have to read five bare cells to learn this is
         // an ADCS frame. The label carries the packet name AND its APID.
         const label = el.getAttribute('aria-label') ?? '';
@@ -540,16 +548,50 @@ describe('W59 · the inspector is operable from the keyboard and names its contr
       act(() => { vi.advanceTimersByTime(800); });
       const rows = Array.from(document.querySelectorAll('tbody tr')) as HTMLElement[];
       const target = rows[rows.length - 1];
-      const before = document.querySelector('tbody tr[aria-selected="true"]');
+      const before = document.querySelector('tbody tr[tabindex="0"]');
 
       act(() => {
         fireEvent.keyDown(target, init);
       });
 
-      const after = document.querySelector('tbody tr[aria-selected="true"]');
+      const after = document.querySelector('tbody tr[tabindex="0"]');
       expect(after).not.toBeNull();
       expect(after).not.toBe(before);
-      expect(after?.getAttribute('aria-label')).toBe(target.getAttribute('aria-label'));
+      expect(after?.getAttribute('aria-label')).toContain(target.getAttribute('aria-label')?.replace(/, selected$/, '') ?? '');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Roving arrows: ArrowDown from the selected (Tab-stop) row moves selection and
+  // focus to the next row; the Tab stop follows.
+  it('moves selection and focus with ArrowDown (roving tabindex)', async () => {
+    vi.useFakeTimers();
+    try {
+      const random = vi.spyOn(Math, 'random');
+      let calls = 0;
+      random.mockImplementation(() => {
+        calls += 1;
+        return calls === 1 ? 0 : 0.5;
+      });
+
+      render(<CCSDSPacketInspectorModal state={BASE} onClose={() => undefined} />);
+      act(() => { vi.advanceTimersByTime(800); });
+
+      const rows = Array.from(document.querySelectorAll('tbody tr')) as HTMLElement[];
+      expect(rows.length).toBeGreaterThan(1);
+      const selected = document.querySelector('tbody tr[tabindex="0"]') as HTMLElement;
+      const idx = rows.indexOf(selected);
+      const next = rows[idx + 1];
+      expect(next).toBeTruthy();
+
+      act(() => { fireEvent.keyDown(selected, { key: 'ArrowDown' }); });
+      // moveSelection focuses in requestAnimationFrame; fake timers do not drive rAF
+      // in jsdom, so flush it explicitly.
+      await act(async () => { vi.advanceTimersByTime(50); });
+
+      const after = document.querySelector('tbody tr[tabindex="0"]') as HTMLElement;
+      expect(after).toBe(next);
     } finally {
       vi.useRealTimers();
     }

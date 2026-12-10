@@ -4,6 +4,7 @@ import {
   Terminal, Filter, CheckCircle2, AlertTriangle, X
 } from 'lucide-react';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { ModalErrorPanel } from '../layout/ModalChrome';
 // NEW-CCS-1: the RW-2 fault gate is the single exported predicate (K1-15,
 // saraswatiToolUseService.ts:118). Imported here rather than re-stated: the local
 // 2-clause copy dropped `frictionCoeff > 0.03` and so under-flagged ADCS anomalies.
@@ -65,12 +66,20 @@ interface PacketRowProps {
   pkt: CCSDSPacket;
   isSelected: boolean;
   onSelect: (pkt: CCSDSPacket) => void;
+  /** Roving tabindex: only the selected row is a Tab stop; arrows move selection. */
+  tabIndex: number;
+  onMove: (index: number) => void;
+  index: number;
 }
 
-const PacketRow = React.memo(({ pkt, isSelected, onSelect }: PacketRowProps) => (
-  <tr key={pkt.packetId} tabIndex={0} aria-selected={isSelected} aria-label={`Inspect packet ${pkt.apidName}, APID 0x${pkt.apid.toString(16).toUpperCase()}, sequence ${pkt.sequenceCount}${pkt.hasAnomaly ? ', anomaly' : ''}${pkt.crcPassed ? '' : ', CRC failed'}`}
+const PacketRow = React.memo(({ pkt, isSelected, onSelect, tabIndex, onMove, index }: PacketRowProps) => (
+  <tr key={pkt.packetId} tabIndex={tabIndex} data-packet-id={pkt.packetId} aria-label={`Inspect packet ${pkt.apidName}, APID 0x${pkt.apid.toString(16).toUpperCase()}, sequence ${pkt.sequenceCount}${pkt.hasAnomaly ? ', anomaly' : ''}${pkt.crcPassed ? '' : ', CRC failed'}${isSelected ? ', selected' : ''}`}
     onClick={() => onSelect(pkt)}
-    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(pkt); } }}
+    onKeyDown={(e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(pkt); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); onMove(index + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); onMove(index - 1); }
+    }}
     className={`cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent ${isSelected ? 'bg-mcc-info/15 text-mcc-text' : 'text-mcc-dim hover:bg-mcc-panel2'}`}>
     <td className={`border-l-2 px-2 py-2.5 font-mono tabular-nums whitespace-nowrap text-mcc-text ${isSelected ? 'border-mcc-info' : 'border-transparent'}`}>{pkt.timestamp}</td>
     <td className="px-2 py-2.5 font-mono tabular-nums text-mcc-text whitespace-nowrap">0x{pkt.apid.toString(16).toUpperCase()}</td>
@@ -305,14 +314,32 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
     }
   }, [selectedApid, activePacket]);
 
+  // Roving tabindex: ArrowUp/Down moves selection + focus to the adjacent row.
+  // Focus is moved in the commit after selection lands (the row's tabindex flips
+  // in the same render), so it must target the post-render DOM node. The lookup
+  // is scoped to THIS modal's table wrapper and keyed by packet id — a global
+  // `tbody tr` index breaks when dialogs stack over other tables or the packet
+  // stream regenerates between keydown and the next frame (reviewer finding #5).
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const moveSelection = (index: number) => {
+    const target = filteredPackets[Math.max(0, Math.min(index, filteredPackets.length - 1))];
+    if (!target) return;
+    setActivePacket(target);
+    const packetId = target.packetId;
+    requestAnimationFrame(() => {
+      tableScrollRef.current
+        ?.querySelector<HTMLElement>(`tr[data-packet-id="${packetId}"]`)
+        ?.focus();
+    });
+  };
+
   return (
     <ErrorBoundary fallback={
-      <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 text-[13px]">
-        <div className="od-dialog-surface w-full max-w-md p-5">
-          <h2 className="text-lg font-semibold text-mcc-caution">CCSDS Packet Inspector Unavailable</h2>
-          <p className="mt-2 text-mcc-dim">CCSDS decoder state error. Telemetry + 3D viewer are still active.</p>
-        </div>
-      </div>
+      <ModalErrorPanel
+        title="CCSDS Packet Inspector Unavailable"
+        message="CCSDS decoder state error. Telemetry + 3D viewer are still active."
+        onClose={onClose}
+      />
     }>
       <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
         <div className="od-dialog-surface max-w-6xl w-full min-w-0 h-[88dvh] flex flex-col overflow-hidden text-[13px]">
@@ -321,7 +348,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
               <p className="flex items-center gap-2 font-medium text-mcc-dim">
                 <Terminal className="size-4 shrink-0" aria-hidden="true" /> Synthetic TM Stream
               </p>
-              <h1 className="mt-1 text-xl sm:text-2xl font-semibold leading-tight text-mcc-text">CCSDS Packet Inspector</h1>
+              <h2 className="mt-1 text-xl sm:text-2xl font-semibold leading-tight text-mcc-text">CCSDS 133.0-B-2 Space Packet Protocol (SPP) Telemetry Stream Inspector</h2>
               <p className="mt-1 text-mcc-dim">CCSDS 133.0-B-2 Space Packet Protocol · state fields are illustrative, not decoded from payload bytes.</p>
             </div>
             <button type="button" onClick={onClose} aria-label="Close CCSDS packet inspector" className="od-icon-button shrink-0">
@@ -379,7 +406,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                     <span>Framing: <strong className="font-semibold text-mcc-text">CCSDS TM/SPP only</strong></span>
                   </div>
                 </div>
-                <div role="region" aria-label="CCSDS packet table" tabIndex={0} className="min-w-0 max-h-[min(36dvh,18rem)] lg:max-h-none lg:flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent">
+                <div ref={tableScrollRef} role="region" aria-label="CCSDS packet table" tabIndex={0} className="min-w-0 max-h-[min(36dvh,18rem)] lg:max-h-none lg:flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent">
                   <table className="min-w-[29rem] w-full table-fixed text-left">
                     <thead className="sticky top-0 bg-mcc-panel2 text-mcc-text font-semibold">
                       <tr>
@@ -391,8 +418,16 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-mcc-line">
-                      {filteredPackets.map(pkt => (
-                        <PacketRow key={pkt.packetId} pkt={pkt} isSelected={displayPacket?.packetId === pkt.packetId} onSelect={setActivePacket} />
+                      {filteredPackets.map((pkt, index) => (
+                        <PacketRow
+                          key={pkt.packetId}
+                          pkt={pkt}
+                          index={index}
+                          isSelected={displayPacket?.packetId === pkt.packetId}
+                          tabIndex={displayPacket?.packetId === pkt.packetId ? 0 : -1}
+                          onSelect={setActivePacket}
+                          onMove={moveSelection}
+                        />
                       ))}
                     </tbody>
                   </table>

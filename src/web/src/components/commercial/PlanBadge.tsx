@@ -104,6 +104,7 @@ export function PlanBadge({ entitlements, onClick, appearance = 'console', class
       {suspended ? (
         <span className={isPaper ? 'underline decoration-2 underline-offset-2' : 'text-mcc-critical'} title={`Subscription status: ${live.status}`}>
           {live.status}
+          <span className="sr-only"> — subscription status: {live.status}</span>
         </span>
       ) : null}
       {seats ? <span className={`font-normal tabular-nums ${quiet}`}>{seats}</span> : null}
@@ -127,7 +128,7 @@ export function PlanBadge({ entitlements, onClick, appearance = 'console', class
   }
 
   return (
-    <span title={title} aria-label={`Current plan: ${label}`} className={`${base} ${className ?? ''}`}>
+    <span role="note" title={title} aria-label={`Current plan: ${label}`} className={`${base} ${className ?? ''}`}>
       {inner}
     </span>
   );

@@ -139,7 +139,7 @@ type TelemetryState = {
   /** @deprecated test-only; see the `__test` block below. */
   _markLive: (at: string) => void;
   /** @deprecated test-only; see the `__test` block below. */
-  _markFailed: () => void;
+  _markFailed: (err?: unknown) => void;
   /** @deprecated test-only; see the `__test` block below. */
   _markDatasetsMissing: (missing: boolean) => void;
   /** @deprecated test-only; see the `__test` block below. */
@@ -156,7 +156,7 @@ type TelemetryState = {
 export const __test = {
   setSnapshot: (next: TelemetrySnapshot) => setSnapshot(next),
   markLive: (at: string) => markLive(at),
-  markFailed: () => markFailed(),
+  markFailed: (err?: unknown) => markFailed(err),
   markDatasetsMissing: (missing: boolean) => markDatasetsMissing(missing),
   reset: () => reset(),
 };
@@ -186,7 +186,7 @@ function markLive(at: string): void {
   }));
 }
 
-function markFailed(): void {
+function markFailed(err?: unknown): void {
   useTelemetryStore.setState((s) => {
     const consecutiveFailures = s.feed.consecutiveFailures + 1;
     return {
@@ -195,6 +195,14 @@ function markFailed(): void {
         live: false,
         stale: consecutiveFailures >= TELEMETRY_STALE_AFTER_FAILURES,
         consecutiveFailures,
+        lastError:
+          err instanceof Error
+            ? err.message
+            : typeof err === 'string' && err.length > 0
+              ? err
+              : err !== undefined
+                ? String(err)
+                : 'live telemetry poll failed',
       },
     };
   });
@@ -216,32 +224,8 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
   snapshot: EMPTY_SNAPSHOT,
   feed: INITIAL_FEED_STATE,
   _setSnapshot: (next) => set({ snapshot: next }),
-  _markLive: (at) =>
-    set((s) => ({
-      feed: {
-        ...s.feed,
-        live: true,
-        stale: false,
-        consecutiveFailures: 0,
-        lastSuccessAt: at,
-        // A successful poll proves the gateway is answering, so a previously
-        // recorded "datasets missing" cannot still be true — clear it so a
-        // mid-session dataset install is picked up without a reload.
-        datasetsMissing: false,
-      },
-    })),
-  _markFailed: () =>
-    set((s) => {
-      const consecutiveFailures = s.feed.consecutiveFailures + 1;
-      return {
-        feed: {
-          ...s.feed,
-          live: false,
-          stale: consecutiveFailures >= TELEMETRY_STALE_AFTER_FAILURES,
-          consecutiveFailures,
-        },
-      };
-    }),
+  _markLive: (at) => markLive(at),
+  _markFailed: (err) => markFailed(err),
   _markDatasetsMissing: (missing) =>
     set((s) => ({ feed: { ...s.feed, datasetsMissing: missing } })),
   _reset: () =>
@@ -369,7 +353,9 @@ export async function refreshTelemetrySnapshot(): Promise<void> {
       // it, the catch's own `_markFailed` would push consecutiveFailures to 2
       // after ONE failed poll, i.e. STALE one poll below the real threshold.
       failedMarked = true;
-      useTelemetryStore.getState()._markFailed();
+      useTelemetryStore.getState()._markFailed(
+        new Error('live telemetry poll returned no data (datasets absent, warming, or gateway down)'),
+      );
       return;
     }
     const fetchedAt = new Date().toISOString();
@@ -426,7 +412,7 @@ export async function refreshTelemetrySnapshot(): Promise<void> {
     // is contained here and the failure is reported rather than swallowed.
     try {
       if (!snapshotCommitted && !failedMarked) {
-        useTelemetryStore.getState()._markFailed();
+        useTelemetryStore.getState()._markFailed(err);
       }
     } catch (markErr) {
       console.error('[telemetryStore] could not record the poll failure.', markErr);

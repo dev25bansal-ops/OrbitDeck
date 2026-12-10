@@ -1,9 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF, Html } from '@react-three/drei';
-import { Box } from 'lucide-react';
-import './viewer.css';
+import { useGLTF } from '@react-three/drei';
 import type { SatelliteState } from '../../types/satellite';
 import { SatelliteModel, type ViewShading } from './SatelliteModel';
 import { useQualityFeature } from './viewerContexts';
@@ -669,34 +667,19 @@ class GltfLoadBoundary extends React.Component<
   }
 }
 
-/**
- * Audit Med-1: Suspense fallback for the 283 KB satellite GLB. The old
- * `fallback={null}` painted a blank canvas while three.js fetched/parsed the
- * model (283 KB ~ several frames on slow links). Show a lightweight loading
- * status via drei `Html` — no procedural 3D work (the previous procedural
- * fallback built 30+ primitives + textures then immediately discarded them).
- */
-function GltfLoadingFallback() {
-  return (
-    <Html center>
-      <div
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-        aria-label="Loading satellite twin"
-        className="mcc-panel od-imaging-loading flex items-center gap-2.5 px-3 py-2.5 text-[13px] font-semibold text-mcc-text"
-      >
-        <Box className="size-5 shrink-0 text-mcc-dim" aria-hidden="true" />
-        <span>Loading satellite model…</span>
-      </div>
-    </Html>
-  );
-}
-
 export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (props) => {
   const [glbOk, setGlbOk] = useState<boolean | null>(null);
   useEffect(() => {
     let cancelled = false;
+    // Preload in PARALLEL with the probe: the HEAD round-trip used to gate the
+    // real fetch, so the GLB only STARTED downloading after the probe
+    // resolved — dead network time on the critical path. preload() is
+    // fire-and-forget (it just warms drei's cache; a 404 caches a rejection
+    // that the boundary below then handles as the procedural fallback).
+    // Guarded: drei's preload is a static on the real useGLTF, but test
+    // mocks replace the module with a bare hook (no .preload) — a missing
+    // preload degrades to the old probe-gated fetch instead of throwing.
+    if (typeof useGLTF.preload === 'function') useGLTF.preload(GLB_URL);
     checkAssetAvailable(GLB_URL).then((ok) => {
       if (!cancelled) setGlbOk(ok);
     });
@@ -705,19 +688,18 @@ export const SatelliteModelGltfOrProcedural: React.FC<SatelliteModelProps> = (pr
     };
   }, []);
 
-  if (glbOk === null || glbOk === false) {
+  // glbOk === null (probe pending): keep the procedural model MOUNTED as the
+  // Suspense fallback instead of swapping it out for an Html loading box and
+  // then popping the GLB in — the old three-state flicker (procedural ->
+  // loading box -> GLB). With the preload racing the probe, the GLB is
+  // usually already parsed by the time the probe resolves, so the swap is
+  // invisible; while it is not, the procedural model simply stays on screen.
+  if (glbOk === false) {
     return <SatelliteModel {...props} />;
   }
   return (
     <GltfLoadBoundary fallback={<SatelliteModel {...props} />}>
-      {/* AUDIT FIX: the Suspense fallback used to mount the FULL procedural
-          model — on first paint the app built 30+ primitives, every PBR
-          texture and the Kapton worker request, then immediately unmounted
-          it when the GLB resolved (double heavy work on the critical path).
-          A blank frame while the cached 283 KB GLB parses is honest and
-          nearly free; the boundary fallback (procedural) still covers a
-          genuine load failure. */}
-      <Suspense fallback={<GltfLoadingFallback />}>
+      <Suspense fallback={<SatelliteModel {...props} />}>
         <GltfSatellite {...props} />
       </Suspense>
     </GltfLoadBoundary>

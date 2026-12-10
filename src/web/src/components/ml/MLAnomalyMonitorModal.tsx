@@ -5,6 +5,7 @@ import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAI
 import { getJoinedRoomId } from '../../services/socketService';
 import { TelemetryRingBuffer } from '../../utils/telemetryRingBuffer';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { ModalErrorPanel } from '../layout/ModalChrome';
 import mlTrainedModelsMetadata from '../../data/mlTrainedModelsMetadata.json';
 import {
   distinctEvaluationDates,
@@ -492,17 +493,12 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
 
   return (
     <ErrorBoundary key={attemptKey} fallback={
-      <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="od-dialog-surface w-full max-w-md p-5 sm:p-6 text-[13px]">
-          <p className="font-semibold text-mcc-caution">Model engine unavailable</p>
-          <h2 className="mt-1 text-xl font-semibold">ML anomaly monitor</h2>
-          <p className="mt-2 text-mcc-dim">ONNX session initialization failed. Telemetry and the 3D viewer are still active.</p>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button type="button" onClick={retry} className="od-control od-control-primary">Retry</button>
-            <button type="button" onClick={onClose} aria-label="Close NASA ML anomaly monitor (error state)" className="od-control">Close</button>
-          </div>
-        </div>
-      </div>
+      <ModalErrorPanel
+        title="ML anomaly monitor"
+        message="Model engine unavailable. ONNX session initialization failed. Telemetry and the 3D viewer are still active."
+        onClose={onClose}
+        onRetry={retry}
+      />
     }>
     <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="od-dialog-surface w-full max-w-5xl h-[min(88dvh,60rem)] flex flex-col overflow-hidden text-[13px]">

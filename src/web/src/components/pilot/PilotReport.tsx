@@ -74,7 +74,7 @@ const FAILURE_TEXT: Record<'no-token' | 'http' | 'network', string> = {
 
 function failureMessage(reason: 'no-token' | 'http' | 'network', status?: number): string {
   if (reason === 'http' && status !== undefined) {
-    return `The AAR store answered HTTP ${status} — stored runs could not be read.`;
+    return `Stored runs could not be loaded (server returned ${status}). Check the connection and retry.`;
   }
   return FAILURE_TEXT[reason];
 }

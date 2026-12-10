@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { SPACECRAFT_MODELS } from '../../sim/spacecraftModels';
 import { SatelliteState, SpacecraftModel, finiteCountdownSeconds, isStationInPassByGeometry } from '../../types/satellite';
 import {
@@ -29,7 +29,7 @@ const MissionClockChip: React.FC = () => {
         {cold ? 'MET —' : display}
       </span>
       {held && (
-        <span className="text-[13px] font-semibold text-mcc-caution">
+        <span className="text-sm font-semibold text-mcc-caution">
           Held
         </span>
       )}
@@ -95,7 +95,7 @@ const SessionExpiryChip: React.FC = () => {
   const critical = ms < 2 * 60 * 1000;
   return (
     <span
-      className={`inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 border text-[13px] leading-tight font-semibold ${
+      className={`inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 border text-sm leading-tight font-semibold ${
         critical
           ? 'bg-mcc-critical/15 border-mcc-critical/50 text-mcc-critical'
           : 'bg-mcc-caution/15 border-mcc-caution/50 text-mcc-caution'
@@ -127,7 +127,7 @@ const VIEW_LINKS = [
   ['wall', 'Wall', MonitorPlay, 'Switch to video wall big-screen mode', 'Video wall'],
 ] as const;
 
-/** Wall clocks run only while the operational readouts are visible (≥1440px). */
+/** Wall clocks run only while the operational readouts are visible (≥1440px wide variant). */
 const MissionReadouts: React.FC<{ station: SatelliteState['activeGroundStation'] }> = ({ station }) => {
   const [missionClockUtc, setMissionClockUtc] = useState('');
   const [missionClockIst, setMissionClockIst] = useState('');
@@ -180,7 +180,26 @@ const MissionReadouts: React.FC<{ station: SatelliteState['activeGroundStation']
   const passLeftSeconds = finiteCountdownSeconds(station?.passDurationSeconds);
   const aosSeconds = finiteCountdownSeconds(station?.nextPassInSeconds);
   return (
-    <div className="hidden min-w-0 items-center gap-4 text-[13px] text-mcc-dim min-[1440px]:flex">
+    <>
+      {/* Compact readout below 1440px: link dot + station + next AOS, so the
+          station/link/AOS facts survive the narrow header. The wall clocks
+          stay wide-only (they need the 1 Hz tick this component gates). */}
+      <div className="flex min-w-0 items-center gap-2 text-sm text-mcc-dim min-[1440px]:hidden">
+        <span
+          aria-hidden="true"
+          className={`size-2 shrink-0 rounded-full ${live ? 'bg-mcc-nominal' : 'bg-mcc-faint'}`}
+        />
+        <span className="truncate" title={station?.name}>{station?.name ?? 'No Ground Station'}</span>
+        <span className="sr-only">{live ? 'LINK LIVE' : 'NO LINK'}</span>
+        {station && (
+          <span className="shrink-0 whitespace-nowrap font-mono text-mcc-faint tabular-nums">
+            {live
+              ? (passLeftSeconds !== null ? `PASS ${Math.max(0, Math.ceil(passLeftSeconds))}s LEFT` : '')
+              : (aosSeconds !== null ? `(AOS ${Math.max(0, Math.ceil(aosSeconds))}s)` : '')}
+          </span>
+        )}
+      </div>
+      <div className="hidden min-w-0 items-center gap-4 text-sm text-mcc-dim min-[1440px]:flex">
       <div className="flex items-center gap-2 whitespace-nowrap font-mono tabular-nums">
         <Clock className="size-4 shrink-0" aria-hidden="true" />
         {/* Read on demand rather than re-announcing every second. */}
@@ -204,13 +223,14 @@ const MissionReadouts: React.FC<{ station: SatelliteState['activeGroundStation']
           </span>
         )}
       </div>
-    </div>
+      </div>
+    </>
   );
 };
 
-export const MissionHeader: React.FC<MissionHeaderProps> = ({
+export const MissionHeader = memo(({
   satelliteState, viewMode, setViewMode, isAudioMuted, onToggleAudio, onSelectSpacecraft,
-}) => {
+}: MissionHeaderProps) => {
   const isAdopt = viewMode === 'adopt';
   const isPublic = viewMode === 'landing' || isAdopt;
   const activeView = VIEW_LINKS.find(([mode]) => mode === viewMode);
@@ -229,18 +249,25 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
     pendingFocus.current = null;
   }, [viewMode]);
   const brand = (
-    <button
-      type="button"
-      data-view-target="landing"
-      onClick={() => navigate('landing')}
-      aria-label="OrbitDeck home"
-      className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
-    >
-      <span className={`grid size-8 shrink-0 place-items-center rounded-md ${isPublic ? 'bg-brief-ink text-brief-sheet' : 'border border-mcc-line bg-mcc-panel2 text-mcc-text'}`}>
-        <Orbit className="size-5" aria-hidden="true" />
-      </span>
-      <span className="text-lg font-semibold leading-none">OrbitDeck</span>
-    </button>
+    // NOT a heading: each view root owns the document's single h1 (Landing
+    // hero, adoption section, MCC workspace). A brand h1 here produced two
+    // h1s on every public/console view (reviewer finding #3, polish wave) —
+    // the original defect this pass set out to fix was a banner h2 preceding
+    // any h1, which the view roots' own h1s already satisfy.
+    <div className="shrink-0">
+      <button
+        type="button"
+        data-view-target="landing"
+        onClick={() => navigate('landing')}
+        aria-label="OrbitDeck home"
+        className={`flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 ${isPublic ? 'focus-visible:outline-brief-mark' : 'focus-visible:outline-mcc-info'}`}
+      >
+        <span className={`grid size-8 shrink-0 place-items-center rounded-md ${isPublic ? 'bg-brief-ink text-brief-sheet' : 'border border-mcc-line bg-mcc-panel2 text-mcc-text'}`}>
+          <Orbit className="size-5" aria-hidden="true" />
+        </span>
+        <span className="text-lg font-semibold leading-none">OrbitDeck</span>
+      </button>
+    </div>
   );
   const views = (
     <nav aria-label="Primary views" className={isPublic
@@ -248,20 +275,21 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
       : 'grid w-full grid-cols-[auto_auto_auto_auto] justify-between gap-1 sm:flex sm:w-auto sm:justify-start sm:gap-2'}
     >
       {VIEW_LINKS.map(([mode, label, Icon, ariaLabel]) => (
+       <span key={mode} className="contents">
         <button
-          key={mode}
           type="button"
           data-view-target={mode}
           onClick={() => navigate(mode)}
           aria-label={ariaLabel}
-          aria-pressed={viewMode === mode}
+          aria-current={viewMode === mode ? 'page' : undefined}
           className={isPublic
-            ? `min-h-9 rounded-md px-1 text-[13px] font-semibold hover:text-brief-mark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark ${mode === 'mcc' ? 'od-public-button px-2.5' : 'text-brief-muted'}`
-            : `flex min-h-9 items-center justify-center gap-1.5 rounded-md border px-1.5 text-[13px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-mcc-info sm:px-3 ${viewMode === mode ? 'border-mcc-line-strong bg-mcc-panel2 text-mcc-text' : 'border-transparent text-mcc-dim hover:bg-mcc-panel2 hover:text-mcc-text'}`}
+            ? `min-h-11 rounded-md px-1 text-sm font-semibold hover:text-brief-mark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark ${mode === 'mcc' ? 'od-public-button px-2.5' : 'text-brief-muted'}`
+            : `flex min-h-11 items-center justify-center gap-1.5 rounded-md border px-1.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mcc-info sm:px-3 ${viewMode === mode ? 'border-mcc-line-strong bg-mcc-panel2 text-mcc-text' : 'border-transparent text-mcc-dim hover:bg-mcc-panel2 hover:text-mcc-text'}`}
         >
           {!isPublic && <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden="true" />}
           {isPublic && mode === 'mcc' ? 'MCC console' : label}
         </button>
+       </span>
       ))}
     </nav>
   );
@@ -275,7 +303,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
           const model = SPACECRAFT_MODELS.find((item) => item.id === e.target.value);
           if (model) onSelectSpacecraft(model);
         }}
-        className="min-h-9 min-w-0 flex-1 cursor-pointer rounded-md border border-mcc-line bg-mcc-panel2 px-2 text-[13px] text-mcc-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-mcc-info sm:max-w-64"
+        className="min-h-11 min-w-0 flex-1 cursor-pointer rounded-md border border-mcc-line bg-mcc-panel2 px-2 text-sm text-mcc-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mcc-info sm:max-w-64"
       >
         {SPACECRAFT_MODELS.map((model) => (
           <option key={model.id} value={model.id}>{model.name} ({model.category})</option>
@@ -286,7 +314,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         onClick={() => openModalId('fleet')}
         aria-label="Open constellation fleet overview"
         title="Fleet overview"
-        className="od-control min-h-9 shrink-0 gap-1.5 px-2"
+        className="od-control min-h-11 shrink-0 gap-1.5 px-2"
       >
         <Satellite className="size-4" aria-hidden="true" />
         <span className="hidden sm:inline">Fleet</span>
@@ -301,7 +329,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
         onClick={onToggleAudio}
         aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
         aria-pressed={isAudioMuted}
-        className="od-icon-button size-9 shrink-0"
+        className="od-icon-button size-11 shrink-0"
         title={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
       >
         {isAudioMuted ? <VolumeX className="size-4" aria-hidden="true" /> : <Volume2 className="size-4" aria-hidden="true" />}
@@ -314,7 +342,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
   if (isPublic) {
     return (
       <header ref={headerRef} className="relative z-20 shrink-0 border-b border-brief-line bg-brief-sheet text-brief-ink">
-        <div className="mx-auto flex max-w-[90rem] flex-wrap items-center justify-between gap-x-8 gap-y-2 px-4 py-2.5 sm:px-6 md:py-3.5 lg:px-8">
+        <div className="mx-auto flex max-w-[78rem] flex-wrap items-center justify-between gap-x-8 gap-y-2 px-4 py-2.5 sm:px-6 md:py-3.5 lg:px-8">
           <div className="flex min-w-0 flex-1 basis-full items-center justify-between gap-3 md:basis-auto md:justify-start md:gap-5">
             {brand}
             <button
@@ -322,20 +350,39 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
               aria-current={isAdopt ? 'page' : undefined}
               data-view-target="adopt"
               onClick={() => navigate('adopt')}
-              className="inline-flex min-h-9 items-center gap-2 rounded-md text-[13px] font-semibold text-brief-mark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark md:border-l md:border-brief-line md:pl-5"
+              className="inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-brief-mark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark md:border-l md:border-brief-line md:pl-5"
             >
               <BookOpen className="size-4" aria-hidden="true" /> Adoption guide
             </button>
           </div>
           {views}
         </div>
+        {/* Adopt-only utility strip (brief tokens — NOT the old dark console
+            strip the polish wave removed): an evaluator arriving on a shared
+            ?view=adopt link keeps spacecraft switch, Fleet, audio, voice,
+            Tools modals and the session-expiry warning reachable without
+            leaving the guide (reviewer finding #2). Landing stays clean —
+            the front door never needed console controls. */}
         {isAdopt && (
-          // Preserve controls available on adoption deep links in a separate strip.
-          <div className="flex flex-wrap items-center gap-2 border-t border-mcc-line bg-mcc-panel px-4 py-1.5 text-mcc-text sm:px-6 lg:px-8">
-            {spacecraftControls}
-            <MissionReadouts station={satelliteState?.activeGroundStation} />
-            <SessionExpiryChip />
-            <div className="ml-auto">{consoleControls}</div>
+          <div className="border-t border-brief-line">
+            <div className="mx-auto flex max-w-[78rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-6 lg:px-8">
+              {spacecraftControls}
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleAudio}
+                  aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+                  aria-pressed={isAudioMuted}
+                  className="od-icon-button size-11 shrink-0"
+                  title={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+                >
+                  {isAudioMuted ? <VolumeX className="size-4" aria-hidden="true" /> : <Volume2 className="size-4" aria-hidden="true" />}
+                </button>
+                <VoiceIOButton />
+                <HeaderToolMenu />
+                <SessionExpiryChip />
+              </div>
+            </div>
           </div>
         )}
       </header>
@@ -347,7 +394,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 px-4 py-2 sm:px-6 lg:px-8">
         <div className="flex basis-full items-center gap-3 sm:basis-auto">
           {brand}
-          <span className="border-l border-mcc-line pl-3 text-[13px] font-medium text-mcc-dim">{activeView?.[4]}</span>
+          <span className="border-l border-mcc-line pl-3 text-sm font-medium text-mcc-dim">{activeView?.[4]}</span>
         </div>
         <MissionReadouts station={satelliteState?.activeGroundStation} />
         <div className="ml-auto flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:flex-1 sm:justify-end xl:flex-none">
@@ -361,4 +408,4 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
       </div>
     </header>
   );
-};
+});

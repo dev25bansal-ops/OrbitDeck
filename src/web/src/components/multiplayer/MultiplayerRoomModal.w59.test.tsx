@@ -181,7 +181,7 @@ describe('W59 — an uplink is confirmed only when the gateway actually carried 
 });
 
 describe('W59 — gateway-side refusals reach the operator', () => {
-  it('renders a RATE_LIMITED refusal pushed by the gateway', async () => {
+  it('renders a plain-English refusal for a RATE_LIMITED error pushed by the gateway', async () => {
     await joinWithLiveLink();
     expect(screen.queryAllByRole('alert')).toHaveLength(0);
 
@@ -190,20 +190,22 @@ describe('W59 — gateway-side refusals reach the operator', () => {
     act(() => socketMock.emitError({ code: 'RATE_LIMITED', message: 'Room join rate limited: max 10 per 60s' }));
 
     const alert = screen.getAllByRole('alert').map((n) => n.textContent ?? '').join(' | ');
-    expect(alert).toContain('RATE_LIMITED');
-    expect(alert).toContain('Room join rate limited');
+    expect(alert).toContain('Rate limited — wait a moment, then try again.');
+    // The raw machine code is never rendered to the operator.
+    expect(alert).not.toContain('RATE_LIMITED');
   });
 
-  it('shows the code alone when the gateway omits a message (zod validation errors carry only details)', async () => {
+  it('shows the plain-English sentence when the gateway omits a message (zod validation errors carry only details)', async () => {
     // RoomErrorPayload.message is OPTIONAL by contract (shared/roomEvents.ts:145-155) —
     // the gateway's validation errors send `{ code, details }` and nothing else.
     await joinWithLiveLink();
     act(() => socketMock.emitError({ code: 'VALIDATION_ERROR', details: { roomId: ['too small'] } }));
 
     const alert = screen.getAllByRole('alert').map((n) => n.textContent ?? '').join(' | ');
-    expect(alert).toContain('VALIDATION_ERROR');
-    // Must not render "undefined" or a dangling separator where the message would be.
+    expect(alert).toContain('The room details were not accepted. Check the values and try again.');
+    // Must not render "undefined" or the raw code where the message would be.
     expect(alert).not.toContain('undefined');
+    expect(alert).not.toContain('VALIDATION_ERROR');
   });
 
   it('clears a stale gateway refusal once a send succeeds again', async () => {

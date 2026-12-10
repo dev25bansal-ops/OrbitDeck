@@ -80,8 +80,8 @@ describe('FirstDrillHint', () => {
 
     const text = document.body.textContent ?? '';
     expect(text.length).toBeGreaterThan(0);
-    expect(screen.getByText(/This is the drill fault/i)).toBeTruthy();
-    expect(screen.getByText(/wheel current climb/i)).toBeTruthy();
+    expect(screen.getByText(/This is the injected fault/i)).toBeTruthy();
+    expect(screen.getByText(/telemetry change that follows/i)).toBeTruthy();
   });
 
   it('names the next action (checklist/alarm) in plain language', () => {
@@ -96,19 +96,19 @@ describe('FirstDrillHint', () => {
     render(<FirstDrillHint visible={true} onDismiss={onDismiss} />);
 
     // Present before dismissal (non-vacuous negative below).
-    expect(screen.getByText(/This is the drill fault/i)).toBeTruthy();
+    expect(screen.getByText(/This is the injected fault/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss first-drill hint' }));
 
     expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/This is the drill fault/i)).toBeNull();
+    expect(screen.queryByText(/This is the injected fault/i)).toBeNull();
     expect(screen.queryByText(/checklist on the right/i)).toBeNull();
   });
 
   it('renders nothing when visible is false', () => {
     render(<FirstDrillHint visible={false} onDismiss={noop} />);
 
-    expect(screen.queryByText(/This is the drill fault/i)).toBeNull();
+    expect(screen.queryByText(/This is the injected fault/i)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Dismiss first-drill hint' })).toBeNull();
   });
 });

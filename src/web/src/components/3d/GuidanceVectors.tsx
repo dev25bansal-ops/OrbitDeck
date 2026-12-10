@@ -10,9 +10,17 @@
  * so the arrows are model-independent and the toggle is honest everywhere.
  *
  * Rendered contents:
- *  - body axes (X red / Y green / Z blue): always visible (mount-stable);
- *  - guidance trio: only while `showVectors` — objects persist (created
- *    once, disposed on unmount), visibility is the render gate.
+ *  - body axes (X red / Y green / Z blue) + guidance trio (Sun / Nadir /
+ *    Velocity): BOTH gated by `showVectors` — the axes used to render
+ *    unconditionally, so turning the Vectors toggle off left three stray
+ *    RGB arrows on screen. Objects persist (created once, disposed on
+ *    unmount), visibility is the render gate.
+ *
+ * NOTE (deferred): the arrows are THREE.ArrowHelper 1px lines. Replacing
+ * them with cylinder+cone meshes for constant screen thickness is a
+ * contained follow-up in this file, but it changes the disposal contract
+ * (A16-M4) and the frame-loop pose helpers, so it is not bundled with the
+ * toggle fix above.
  *
  * Frame loop: arrows are re-oriented from the LIVE attitude each frame via
  * the shared state ref (zero React renders for 10 Hz data), with scratch
@@ -213,8 +221,12 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
         <primitive object={arrowHelpers.nadirArrow} />
         <primitive object={arrowHelpers.velArrow} />
       </group>
-      {/* 9. BODY-FRAME AXES INDICATOR (X red, Y green, Z blue) */}
-      <group name="BodyAxes">
+      {/* 9. BODY-FRAME AXES INDICATOR (X red, Y green, Z blue) — gated by the
+          SAME `showVectors` toggle as the guidance trio (audit): these used
+          to render unconditionally, so the Vectors toggle never actually
+          cleared the axes. `!!` coercion mirrors the trio above (a strict
+          `visible === false` check in three's renderer). */}
+      <group name="BodyAxes" visible={!!showVectors}>
         <primitive object={bodyAxes.x} />
         <primitive object={bodyAxes.y} />
         <primitive object={bodyAxes.z} />

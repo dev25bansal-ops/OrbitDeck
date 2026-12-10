@@ -253,6 +253,8 @@ class LiveTelemetryService {
    * pattern as `opssatRefreshWarned`.
    */
   private issProxyWarned = false;
+  private kpIndexWarned = false;
+  private xrayFluxWarned = false;
   private liveStreamsWarned = false;
   private fleetTlesWarned = false;
   private esaAdbCatalogWarned = false;
@@ -340,12 +342,18 @@ class LiveTelemetryService {
       // shape, this still parses correctly.
       const parsed = parseKpFromNoaa(data);
       if (parsed !== null) {
+        this.kpIndexWarned = false;
         this.cachedKpValue = parsed;
         this.cachedKpSetAtMs = Date.now();
         return this.cachedKpValue;
       }
-    } catch {
-      // Fallback gracefully — NOAA rate limited or offline
+    } catch (err) {
+      if (!this.kpIndexWarned) {
+        this.kpIndexWarned = true;
+        console.warn(
+          `[LiveTelemetry] Kp index fetch failed (${err instanceof Error ? err.message : String(err)}); serving the cached value.`,
+        );
+      }
     }
     return this.getCachedKp();
   }
@@ -383,12 +391,18 @@ class LiveTelemetryService {
         else if (val >= 1e-6) fluxClass = 'C';
         else if (val >= 1e-7) fluxClass = 'B';
         else fluxClass = 'A';
+        this.xrayFluxWarned = false;
         this.cachedXrayValue = { fluxClass, fluxMagnitude: val };
         this.cachedXraySetAtMs = Date.now();
         return this.cachedXrayValue;
       }
-    } catch {
-      // Fallback gracefully — SWPC rate limited
+    } catch (err) {
+      if (!this.xrayFluxWarned) {
+        this.xrayFluxWarned = true;
+        console.warn(
+          `[LiveTelemetry] X-ray flux fetch failed (${err instanceof Error ? err.message : String(err)}); serving the cached value.`,
+        );
+      }
     }
     return this.getCachedXray();
   }

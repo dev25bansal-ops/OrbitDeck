@@ -24,7 +24,7 @@ import { MasterAlarmPanel } from './MasterAlarmPanel';
 // M10 integration: the concurrent-build window is closed — both sibling
 // modules shipped (798f558), so the wall docks them directly with LIVE data.
 import { GroundTrackWall } from './GroundTrackWall';
-import { LaunchSequencer } from './LaunchSequencer';
+import { LaunchSequencer, PHASE_LABEL } from './LaunchSequencer';
 import { PassLutTable } from './PassLutTable';
 import { GROUND_STATIONS } from '../../data/groundStations';
 import { SubsystemStrip } from './SubsystemStrip';
@@ -134,7 +134,7 @@ const ClockHero: React.FC = React.memo(function ClockHero() {
       </div>
       <dl className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 text-[13px]">
         <div><dt className="text-mcc-dim">TET</dt><dd className="mcc-readout">{clock.tetDisplay}</dd></div>
-        <div><dt className="text-mcc-dim">Phase</dt><dd className="font-medium">{clock.phase}</dd></div>
+        <div><dt className="text-mcc-dim">Phase</dt><dd className="font-medium">{PHASE_LABEL[clock.phase]}</dd></div>
       </dl>
       <span
         className={`rounded-md border px-2 py-1 text-[13px] font-medium ${
@@ -201,7 +201,7 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       tabIndex={-1}
       data-testid="video-wall"
       aria-label="Mission control video wall"
-      className={`min-h-0 min-w-0 overflow-y-auto bg-mcc-void px-4 py-4 outline-none lg:px-6 ${className}`}
+      className={`min-h-0 min-w-0 overflow-y-auto bg-mcc-void px-4 py-4 lg:px-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info ${className}`}
     >
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3 lg:mb-6">
         <div>

@@ -74,6 +74,7 @@ export const FmecaMappingModal: React.FC<FmecaMappingModalProps> = ({ onClose, o
                 autoComplete="off"
                 spellCheck={false}
                 rows={5}
+                placeholder={"One failure mode per line, for example:\nPOWER_RAIL_FAILURE\nDropout on the downlink"}
                 className="mt-3 block min-h-28 w-full min-w-0 resize-y rounded-md border border-brief-line bg-brief-paper p-3 font-mono text-base leading-relaxed text-brief-ink"
               />
               <p id="fmeca-input-privacy" className="mt-3 flex items-start gap-2 text-sm leading-relaxed text-brief-muted">
@@ -91,10 +92,9 @@ export const FmecaMappingModal: React.FC<FmecaMappingModalProps> = ({ onClose, o
                 </button>
                 <button
                   type="button"
-                  disabled={hasInput}
                   onClick={() => {
-                    if (hasInput) return;
                     setRaw(SAMPLE_LINES);
+                    setReport(null);
                     inputRef.current?.focus();
                   }}
                   className="od-public-button"
@@ -175,7 +175,7 @@ export const FmecaMappingModal: React.FC<FmecaMappingModalProps> = ({ onClose, o
                         {unmappedRows.map((m, i) => (
                           <li key={`u-${i}`} className="space-y-1.5 p-3 text-sm leading-relaxed [overflow-wrap:anywhere] sm:px-4">
                             <p className="font-semibold">{m.line}</p>
-                            <p className="text-brief-muted">No match found from this wording.</p>
+                            <p className="text-brief-muted">No matching fault model found for this line. Try different wording or add a synonym.</p>
                           </li>
                         ))}
                       </ul>

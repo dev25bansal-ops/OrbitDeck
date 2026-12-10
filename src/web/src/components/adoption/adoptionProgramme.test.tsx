@@ -150,6 +150,16 @@ describe('Markdown renderer', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
   });
 
+  it('renders nested lists and a copyable, wrapping code block', () => {
+    const src = ['- parent', '  - child a', '  - child b', '- sibling', '', '```', 'a very long code line that goes on and on and on and on and on', '```'].join('\n');
+    const { container } = render(<Markdown source={src} />);
+    const lists = container.querySelectorAll('ul');
+    expect(lists.length).toBeGreaterThanOrEqual(2);
+    expect(lists[1].textContent).toContain('child a');
+    expect(container.querySelector('pre')?.className).toContain('whitespace-pre-wrap');
+    expect(screen.getByRole('button', { name: /copy/i })).toBeDefined();
+  });
+
   it('escapes raw HTML instead of injecting it', () => {
     // No dangerouslySetInnerHTML anywhere: markup arrives as text.
     const { container } = render(<Markdown source={'<img src=x onerror=alert(1)> plain'} />);
@@ -325,7 +335,7 @@ describe('AdoptionWorkspace', () => {
    * nothing and this test goes red. The ISTRAC content of the station registry
    * itself is pinned separately by data/groundStations.freeze.test.ts.
    */
-  it('the Indian-operations claim cites the files that back it', () => {
+  it('the Indian-operations claim cites the registries that back it', () => {
     render(<AdoptionWorkspace />);
     const aside = screen.getByRole('complementary', { name: /section evidence/i });
     const copy = aside.textContent ?? '';
@@ -334,11 +344,42 @@ describe('AdoptionWorkspace', () => {
     for (const name of ['Pixxel Firefly', 'GalaxEye Drishti', 'Dhruva', 'ISRO IMS-1']) {
       expect(copy, `copy names ${name}`).toContain(name);
     }
-    // …and cite the two registries that prove it, so a reader can check. The
-    // separate groundStations.freeze test pins the ISTRAC content of the
-    // station registry; this pins that the copy points at it.
-    expect(copy).toContain('spacecraftModels.ts');
-    expect(copy).toContain('groundStations.ts');
+    // …and name the registries in human terms, without raw repo paths.
+    expect(copy).toContain('Spacecraft models');
+    expect(copy).toContain('Ground stations');
+    expect(copy).not.toContain('spacecraftModels.ts');
+    expect(copy).not.toContain('groundStations.ts');
+  });
+
+  it('shows a friendly not-found state for an unknown ?section= slug, with no build instructions', () => {
+    window.history.replaceState(null, '', '/?view=adopt&section=does-not-exist');
+    render(<AdoptionWorkspace />);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Section not found');
+    expect(document.body.textContent ?? '').not.toContain('npm run adoption:build');
+    expect(screen.getByRole('button', { name: /start at/i })).toBeDefined();
+  });
+
+  it('moves to the first section of the new path when the audience changes away from the current section', () => {
+    window.history.replaceState(null, '', '/?view=adopt&section=curriculum-integration');
+    render(<AdoptionWorkspace />);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
+      ADOPTION_SECTIONS.find((s) => s.slug === 'curriculum-integration')?.title,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /mission team/i }));
+    const firstTeamPath = adoptionPathFor('teams')[0];
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(firstTeamPath.title);
+    expect(screen.getByRole('button', { name: new RegExp(firstTeamPath.title.slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it('shows a limits header with a way back that keeps the previous section highlighted', async () => {
+    render(<AdoptionWorkspace />);
+    const first = adoptionPathFor('universities')[0];
+    fireEvent.click(screen.getByRole('button', { name: /limits register/i }));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Limits register');
+    expect(screen.getByRole('button', { name: /back to guide/i }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('button', { name: new RegExp(first.title.slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: /back to guide/i }));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(first.title);
   });
 
 });

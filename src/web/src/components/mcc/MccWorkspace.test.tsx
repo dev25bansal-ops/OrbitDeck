@@ -72,6 +72,10 @@ vi.mock('./ConsoleLayout', () => ({
     h.consoleLayoutProps = props;
     return React.createElement('div', { 'data-testid': 'console-layout-stub' });
   },
+  // MccWorkspace renders the shared loading tile as its window-mode Suspense
+  // fallback; the stub must provide it or the mock throws on access.
+  TileFallback: (props: { title: string }) =>
+    React.createElement('div', { 'data-testid': 'tile-fallback-stub' }, `Loading ${props.title}…`),
 }));
 
 vi.mock('./LaunchSequencer', () => ({

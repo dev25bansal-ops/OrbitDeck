@@ -243,7 +243,11 @@ describe('RealisticSpaceEnvironment frame loop — the NaN latch is wired', () =
     // longitude into it during a history seek therefore poisoned the globe's
     // geography for the rest of the session.
     expect(envFrame).toContain('const lonFinite = Number.isFinite(s.longitudeDeg);');
-    expect(envFrame).toContain('if (lonFinite) lonAnchorRef.current = s.longitudeDeg;');
+    // The anchor write now sits inside the lonFinite block (the dot's latitude
+    // capture shares the guard — reviewer finding #6 fix); the guard itself is
+    // the contract, so pin the block opening + the write inside it.
+    expect(envFrame).toContain('if (lonFinite) {');
+    expect(envFrame).toContain('lonAnchorRef.current = s.longitudeDeg;');
     expect(envFrame).toContain('} else if (lonFinite) {');
   });
 

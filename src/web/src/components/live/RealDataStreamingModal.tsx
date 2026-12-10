@@ -310,7 +310,7 @@ const AdbCard = React.memo(function AdbCard({ catalog, frame, labels, taxonomy }
                 </div>
               )
             ) : (
-              <div className="mt-1 text-mcc-dim">Waiting for the channel walk to select a channel…</div>
+              <div className="mt-1 text-mcc-dim">Selecting a channel…</div>
             )}
           </>
         ) : (
@@ -620,7 +620,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const liveFrame = esaIngest === 'frame-received' ? esaFeed : null;
   const esaChannelLabel = esaFeed?.channel ?? '—';
   const esaChannelStateLabel = esaIngest === 'awaiting-first-frame'
-    ? (isLoading ? 'Connecting...' : 'No frame received yet')
+    ? (isLoading ? 'Connecting…' : 'No frame received yet')
     : '—';
   // FIFTH INPUT — OPS-SAT cache staleness. The reader stamps `opssatCacheSetAtMs` on every good
   // page landing; this reads that gate so the header can distinguish "OPS-SAT frozen" from

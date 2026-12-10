@@ -97,7 +97,7 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={this.handleRetry} className={brief ? 'od-public-button od-public-primary' : 'od-control od-control-primary'}>
-                {needsReload ? 'Reload console' : `Retry ${routeName}`}
+                {needsReload ? 'Reload console' : 'Retry this section'}
               </button>
               <button type="button" onClick={this.handleDismiss} className={brief ? 'od-public-button' : 'od-control'}>
                 Dismiss

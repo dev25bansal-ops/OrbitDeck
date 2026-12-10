@@ -37,7 +37,7 @@ import {
 } from './consolePositions';
 import { initialsOf, occupantLabel } from './seatOccupancy';
 import { useSeatOccupancy } from '../../hooks/useSeatOccupancy';
-import { ConsoleLayout } from './ConsoleLayout';
+import { ConsoleLayout, TileFallback } from './ConsoleLayout';
 import { LaunchSequencer } from './LaunchSequencer';
 import { GoNoGoPoll } from './GoNoGoPoll';
 import { MissionTimeline } from './MissionTimeline';
@@ -158,7 +158,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
     <main
       id="main-content"
       tabIndex={-1}
-      className={`flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 lg:gap-6 lg:px-6 ${className} outline-none`}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 lg:gap-6 lg:px-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info ${className}`}
       data-testid="mcc-workspace"
     >
       <header className="flex shrink-0 flex-wrap items-end justify-between gap-x-5 gap-y-3">
@@ -228,6 +228,14 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
                   {p.callsign}
                 </span>
                 <span className="sr-only text-[13px] leading-tight text-mcc-dim lg:not-sr-only lg:block">{p.title}</span>
+                {/* The occupant's NAME must reach assistive tech, not only the
+                    title tooltip: render it sr-only for other-seated seats
+                    (the "You" badge below already speaks for the own seat). */}
+                {occ && !occ.isMe && (
+                  <span data-testid={`seat-occupant-${p.id}`} className="sr-only">
+                    {`Seated: ${occ.occupant}`}
+                  </span>
+                )}
                 {occ?.isMe && (
                   <span
                     data-testid={`seat-you-${p.id}`}
@@ -267,13 +275,7 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
               </div>
             }
           >
-            <React.Suspense
-              fallback={
-                <div className="h-full flex items-center justify-center text-sm text-mcc-dim">
-                  Starting window manager…
-                </div>
-              }
-            >
+            <React.Suspense fallback={<TileFallback title="window manager" />}>
               <WindowManagerShell positionId={position} className="flex-1" />
             </React.Suspense>
           </RouteErrorBoundary>
