@@ -48,6 +48,20 @@ jobs:
       - name: Typecheck (tsc --noEmit)
         run: npx tsc --noEmit
 
+      # Throwaway RS256 keypair for the signed-path suites
+      # (aarSignedExport, w56JournalSigning). Those suites skipIf the keys
+      # are absent — correct for keyless checkouts, but in CI that meant the
+      # entire signing surface reported green without ever executing. CI
+      # runners ship openssl; the pair is generated per-run and discarded,
+      # never a secret. The assertions after generation fail LOUDLY if
+      # provisioning breaks, instead of letting the suites silently skip.
+      - name: Provision throwaway RS256 keys for signed-path suites
+        run: |
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out keys/jwt_private.pem 2>/dev/null
+          openssl rsa -pubout -in keys/jwt_private.pem -out keys/jwt_public.pem 2>/dev/null
+          test -s keys/jwt_private.pem && test -s keys/jwt_public.pem
+          echo "RS256 keypair provisioned — signed suites will execute (not skip)"
+
       # R-F3-M6: ONE suite pass evaluates coverage floors AND writes the JSON
       # reporter artifact. Before this, the suite ran TWICE back-to-back
       # (test:json, then a second --coverage run): at the measured ~6 min per
