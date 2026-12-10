@@ -137,13 +137,21 @@ describe('compileInjectBlock (ScenarioAuthoringModal compile path)', () => {
       fault_type: 'RW2_BEARING_DEGRADATION',
       intensity: 1.5,
       onset_time_s: 12,
-      parameters: { noise_variance_rpm: 85.0, current_ripple_amps: 0.22 },
+      parameters: { friction_coeff_initial: 0.011, friction_rate_per_sec: 0.0015, friction_coeff_terminal: 0.085 },
     });
     expect(compiled.faultType).toBe('RW2_BEARING_DEGRADATION');
     expect(compiled.declaredFaultType).toBeUndefined();
     expect(compiled.onsetTimeS).toBe(12);
     expect(compiled.intensity).toBe(1.5);
-    expect(compiled.numericParams).toEqual({ noise_variance_rpm: 85, current_ripple_amps: 0.22 });
+    expect(compiled.numericParams).toEqual({ friction_coeff_initial: 0.011, friction_rate_per_sec: 0.0015, friction_coeff_terminal: 0.085 });
+  });
+
+  it('G2 Slice A descope: descoped RW-2 keys are dropped by the per-fault contract', () => {
+    const compiled = compileInjectBlock({
+      fault_type: 'RW2_BEARING_DEGRADATION',
+      parameters: { motor_torque_constant_kt: 0.035, thermal_coupling_c_per_amp: 18.5, noise_variance_rpm: 85, current_ripple_amps: 0.22 },
+    });
+    expect(compiled.numericParams).toEqual({});
   });
 
   it('rejects an unsupported fault_type but surfaces the raw declaration for the warning toast', () => {
@@ -186,7 +194,7 @@ describe('compileInjectBlock (ScenarioAuthoringModal compile path)', () => {
   it('preserves finite numeric and boolean parameters and drops unsupported values', () => {
     const compiled = compileInjectBlock({
       parameters: {
-        noise_variance_rpm: 85,
+        friction_rate_per_sec: 85,
         label: 'jitter',
         nested: { a: 1 },
         ratio: '0.5',
@@ -194,7 +202,7 @@ describe('compileInjectBlock (ScenarioAuthoringModal compile path)', () => {
       },
     });
     expect(compiled.numericParams).toEqual({
-      noise_variance_rpm: 85,
+      friction_rate_per_sec: 85,
       ratio: 0.5,
       corrupted_pattern_matching: true,
     });

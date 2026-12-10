@@ -21,8 +21,6 @@ inject:
     friction_coeff_initial: 0.011
     friction_rate_per_sec: 0.0015
     friction_coeff_terminal: 0.085
-    motor_torque_constant_kt: 0.035
-    thermal_coupling_c_per_amp: 18.5
 
 telemetry_signatures:
   - parameter: ADCS_RW2_CURRENT_AMPS

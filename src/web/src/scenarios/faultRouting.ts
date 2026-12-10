@@ -73,44 +73,38 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * turns into a per-pack load-time rejection.
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
- * re-measured 2026-11-26 (wave 13, after the G2 SENSOR_RAIL_DROPOUT arm landed).
+ * re-measured 2026-12-10 (G2 Slice A: the RW-2 friction curve went live).
  * The twin DOES take a params argument: physicsEngine.ts:605
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
- * and :612 stores a copy on the active fault, which the arms read as
+ * and stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
- * 10 of the 23 keys below are read today, each at the line cited:
- *   friction_rate_per_sec          -> physicsEngine.ts:1382
- *   tracked_stars_drop_to          -> physicsEngine.ts:1484
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1505
- *   terminal_pressure_bar          -> physicsEngine.ts:1506
- *   drop_rate_db_per_sec           -> physicsEngine.ts:1534
- *   link_down_to_db                -> physicsEngine.ts:1535
- *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1574
- *   bus_voltage_floor_v            -> physicsEngine.ts:1575
- *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1613
- *   sensor_temp_floor_c            -> physicsEngine.ts:1614
- * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
+ * 12 of the 19 keys below are read today, each at the line cited:
+ *   friction_coeff_initial         -> physicsEngine.ts:1386
+ *   friction_rate_per_sec          -> physicsEngine.ts:1387
+ *   friction_coeff_terminal        -> physicsEngine.ts:1388
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1490
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1511
+ *   terminal_pressure_bar          -> physicsEngine.ts:1512
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1540
+ *   link_down_to_db                -> physicsEngine.ts:1541
+ *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1580
+ *   bus_voltage_floor_v            -> physicsEngine.ts:1581
+ *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1619
+ *   sensor_temp_floor_c            -> physicsEngine.ts:1620
+ * The other 7 are allow-listed but INERT - they clear the loader gate and reach the
  * twin, and no arm reads them, so a pack that configures one looks configured and is
- * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
- * thermal_coupling_c_per_amp, noise_variance_rpm, current_ripple_amps. BATTERY (reads
- * no params key at all): internal_short_resistance_ohm,
+ * not. RW2: none (Slice A wired the friction curve and descoped
+ * motor_torque_constant_kt, thermal_coupling_c_per_amp, noise_variance_rpm and
+ * current_ripple_amps - see docs/g2-inert-parameter-plan-2026-12-10.md).
+ * BATTERY (reads no params key at all): internal_short_resistance_ohm,
  * exothermic_heating_rate_c_per_sec, terminal_temperature_c,
  * voltage_decay_rate_v_per_sec. STAR_TRACKER: corrupted_pattern_matching,
- * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:1383`
- * hardcodes `Math.min(0.085, 0.011 + ...)` - the same numbers the shipped pack
- * declares for friction_coeff_initial/friction_coeff_terminal - so that pack agrees
- * with the twin by coincidence of value, not by being read. This is NEW-FRICT-1 from
- * this side (the authored 0.085 terminal friction is inert); it is not a licence to
- * delete the key. Making the twin consume the other 13 is owned by another folder,
- * and shrinking this table to the then-4 live keys is NOT a doc fix - it also gates the
- * server-side validator and every shipped pack, so a reduction is a product decision.
- * (The "4" is the count when this argument was written, kept as-is deliberately: it is
- * the size of the reduction that was proposed, not a claim about today's 10 live keys.)
+ * quaternion_noise_sigma. PROPULSION: burst_threshold_bar.
  * Behaviour is pinned by tests/unit/faultRouting.test.ts; this partition and these
- * ten citations are pinned by src/scenarios/faultRouting.test.ts.
+ * twelve citations are pinned by src/scenarios/faultRouting.test.ts.
  *
  * A4 hardening wave: the inert half of this partition is also stated in code as
- * INERT_FAULT_PARAMETERS below (13 keys by fault), so a diagnostic can name the
+ * INERT_FAULT_PARAMETERS below (7 keys by fault), so a diagnostic can name the
  * declared-but-unread keys instead of prose having to. The table is read-only —
  * nothing in the compile/resolve paths consults it, and removing a key from it
  * (because the twin started reading it) must be accompanied by the citation
@@ -130,10 +124,6 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
     'friction_coeff_initial',
     'friction_rate_per_sec',
     'friction_coeff_terminal',
-    'motor_torque_constant_kt',
-    'thermal_coupling_c_per_amp',
-    'noise_variance_rpm',
-    'current_ripple_amps',
   ],
   BATTERY_CELL2_THERMAL_RUNAWAY: [
     'internal_short_resistance_ohm',
@@ -174,9 +164,9 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
 
 /**
  * A4: the inert half of the ENGINE CONSUMPTION partition above, stated in code.
- * These 13 keys are allow-listed in SUPPORTED_FAULT_PARAMETERS, so they clear
+ * These 7 keys are allow-listed in SUPPORTED_FAULT_PARAMETERS, so they clear
  * the loader gate and reach the twin — and no arm of the twin reads them, so a
- * pack that declares one looks configured and is not. The other 10 keys are
+ * pack that declares one looks configured and is not. The other 12 keys are
  * the live half (each cited at its `fault.params.<key>` line above); the
  * scraper tests in src/scenarios/faultRouting.test.ts pin that SUPPORTED minus
  * INERT is exactly the set the engine text reads.
@@ -189,14 +179,10 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
  * partition tests fail until BOTH changes land together.
  */
 export const INERT_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, readonly string[]>> = {
-  RW2_BEARING_DEGRADATION: [
-    'friction_coeff_initial',
-    'friction_coeff_terminal',
-    'motor_torque_constant_kt',
-    'thermal_coupling_c_per_amp',
-    'noise_variance_rpm',
-    'current_ripple_amps',
-  ],
+  // G2 Slice A (2026-12-10): friction_coeff_initial/terminal wired into the
+  // RW-2 arm; motor_torque_constant_kt, thermal_coupling_c_per_amp,
+  // noise_variance_rpm and current_ripple_amps descoped (see plan doc).
+  RW2_BEARING_DEGRADATION: [],
   BATTERY_CELL2_THERMAL_RUNAWAY: [
     'internal_short_resistance_ohm',
     'exothermic_heating_rate_c_per_sec',

@@ -21,8 +21,8 @@ import type { SupportedFaultType } from '@shared/faultNames';
  *   `Record<SupportedFaultType, FaultModel>`, so widening `SUPPORTED_FAULT_TYPES`
  *   without registering the new fault is a COMPILE error, not a review miss.
  * - `consumedParameters` — the keys the ENGINE ARM reads, not the allow-list in
- *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 23 keys of which 10 are
- *   live as of G2's SENSOR_RAIL_DROPOUT). `defaultValue` is the literal fallback
+ *   `faultRouting.ts` (`SUPPORTED_FAULT_PARAMETERS`, 19 keys of which 12 are
+ *   live as of G2's Slice A). `defaultValue` is the literal fallback
  *   baked into the arm, so the
  *   registry states the same number the engine falls back to; `unit` labels the
  *   physical quantity for the contributor docs.
@@ -73,9 +73,9 @@ export interface FaultModel {
 
 /**
  * The seven shipped fault models. Every consumed key below is a real
- * `fault.params.<key>` access in `physicsEngine.ts`, and the same ten
+ * `fault.params.<key>` access in `physicsEngine.ts`, and the same twelve
  * citations are measured there and pinned by
- * `src/scenarios/faultRouting.test.ts` ("is exactly ten live keys, pinned by
+ * `src/scenarios/faultRouting.test.ts` ("is exactly twelve live keys, pinned by
  * name" + "cites the current physicsEngine read line for every active key").
  * If an arm moves, that suite goes red first; this registry is then re-measured
  * in the same pass rather than trusted.
@@ -84,8 +84,12 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   RW2_BEARING_DEGRADATION: {
     type: 'RW2_BEARING_DEGRADATION',
     consumedParameters: [
-      // physicsEngine.ts:1180 — frictionCoeff = min(0.085, 0.011 + elapsed * rate * intensity)
+      // physicsEngine.ts FAULT 1 — frictionInitial = fault.params.friction_coeff_initial ?? 0.011
+      { key: 'friction_coeff_initial', unit: 'dimensionless', defaultValue: 0.011 },
+      // physicsEngine.ts:1387 — frictionRate = fault.params.friction_rate_per_sec ?? 0.0015
       { key: 'friction_rate_per_sec', unit: '1/s', defaultValue: 0.0015 },
+      // physicsEngine.ts FAULT 1 — frictionTerminal = fault.params.friction_coeff_terminal ?? 0.085
+      { key: 'friction_coeff_terminal', unit: 'dimensionless', defaultValue: 0.085 },
     ],
     alarms: ['adcs_rw2_critical', 'adcs_rw2_warn'],
     recoveryCommands: ['ADCS_SWITCH_WHEEL_SPARE'],
@@ -109,7 +113,7 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   STAR_TRACKER_LOCK_LOSS: {
     type: 'STAR_TRACKER_LOCK_LOSS',
     consumedParameters: [
-      // physicsEngine.ts:1278 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
+      // physicsEngine.ts:1490 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
       { key: 'tracked_stars_drop_to', unit: 'count', defaultValue: 1 },
     ],
     alarms: ['st1_loss'],
@@ -123,9 +127,9 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   PROPULSION_OVERPRESSURE: {
     type: 'PROPULSION_OVERPRESSURE',
     consumedParameters: [
-      // physicsEngine.ts:1298 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
+      // physicsEngine.ts:1511 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
       { key: 'pressure_ramp_rate_bar_per_sec', unit: 'bar/s', defaultValue: 0.12 },
-      // physicsEngine.ts:1299 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
+      // physicsEngine.ts:1512 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
       { key: 'terminal_pressure_bar', unit: 'bar', defaultValue: 24.5 },
     ],
     alarms: ['prop_overpressure_warn'],

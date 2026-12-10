@@ -191,7 +191,7 @@ Reading the anomaly *labels* is a shipped feature (see `ccsds-integration`); rea
 
 **There is no `procedure` key.** The only step container is `steps`; the authoring modal rejects the legacy `fdir_checklist` shape with "Legacy DSL — migrate to steps" (`src/web/src/components/scenarios/ScenarioAuthoringModal.tsx:141-143`).
 
-**Thirteen of the twenty-three allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts`:121-163 lists 23 keys, but only ten are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v`, `sensor_temp_drop_c_per_sec` and `sensor_temp_floor_c`; the battery fault reads none. `inject.target_component` is schema-declared and never read.
+**Seven of the nineteen allow-listed fault parameters are inert.** `src/web/src/scenarios/faultRouting.ts` lists 19 keys, but only twelve are read by the physics engine: `friction_coeff_initial`, `friction_rate_per_sec`, `friction_coeff_terminal`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec`, `bus_voltage_floor_v`, `sensor_temp_drop_c_per_sec` and `sensor_temp_floor_c`; the battery fault reads none of its four keys yet. `inject.target_component` is schema-declared and never read.
 
 **Only seven faults exist**, so much of an FMECA will not map directly; see [fault taxonomy mapping](fault-taxonomy-mapping).
 

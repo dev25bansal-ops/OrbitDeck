@@ -1378,12 +1378,18 @@ export class SatelliteDigitalTwin {
       const rw2 = this.state.reactionWheels.find(w => w.id === 2);
 
       if (rw2 && rw2.isActive) {
-        // Authored ramp rate (friction_rate_per_sec) with the historical 0.0015 default.
+        // G2 Slice A: authored friction curve — initial coefficient, ramp rate and
+        // saturation cap are all pack parameters now (defaults are the historical
+        // literals 0.011 / 0.0015 / 0.085, so a pack that declares none of them
+        // flies bit-identically to before). Current/temperature offsets re-base
+        // on the authored initial coefficient, not on the old literal.
+        const frictionInitial = typeof fault.params.friction_coeff_initial === 'number' ? fault.params.friction_coeff_initial : 0.011;
         const frictionRate = typeof fault.params.friction_rate_per_sec === 'number' ? fault.params.friction_rate_per_sec : 0.0015;
-        rw2.frictionCoeff = Math.min(0.085, 0.011 + elapsedSec * frictionRate * fault.intensity);
+        const frictionTerminal = typeof fault.params.friction_coeff_terminal === 'number' ? fault.params.friction_coeff_terminal : 0.085;
+        rw2.frictionCoeff = Math.min(frictionTerminal, frictionInitial + elapsedSec * frictionRate * fault.intensity);
         // H-5 / P1-06 fix: deterministic noise seeded by integer-rounded missionTime
-        rw2.currentDrawAmps = 0.38 + (rw2.frictionCoeff - 0.011) * 35.0 + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 11) * 0.08 - 0.04);
-        rw2.temperatureC = Math.min(78.0, 24.1 + (rw2.frictionCoeff - 0.011) * 650.0);
+        rw2.currentDrawAmps = 0.38 + (rw2.frictionCoeff - frictionInitial) * 35.0 + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 11) * 0.08 - 0.04);
+        rw2.temperatureC = Math.min(78.0, 24.1 + (rw2.frictionCoeff - frictionInitial) * 650.0);
         rw2.speedRpm = Math.max(0, 1800 - (rw2.frictionCoeff > 0.03 ? (rw2.frictionCoeff - 0.03) * 12000 : 0) + (this.seededRandom(Math.round(this.state.missionTimeSeconds * 1000) + 13) * 40 - 20));
 
         if (rw2.currentDrawAmps > THRESHOLDS.rw2Current.critAmps || rw2.temperatureC > THRESHOLDS.rw2Temp.critC) {

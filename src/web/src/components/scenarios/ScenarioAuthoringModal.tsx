@@ -50,8 +50,9 @@ inject:
   onset_time_s: 5.0
   intensity: 1.0
   parameters:
-    noise_variance_rpm: 85.0
-    current_ripple_amps: 0.22
+    friction_coeff_initial: 0.011
+    friction_rate_per_sec: 0.0015
+    friction_coeff_terminal: 0.085
 
 steps:
   - id: step_detect_jitter

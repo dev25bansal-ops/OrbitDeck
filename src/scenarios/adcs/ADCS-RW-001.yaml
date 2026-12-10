@@ -27,18 +27,13 @@ inject:
   onset_time_s: 5.0
 
   parameters:
-    # The first three ARE implemented by the compiled twin
-    # (orbitdeck_twin_model.cpp: mu0 = 0.011, +0.0015/s ramp, terminal 0.085).
-    # SCENARIO-NARRATIVE ONLY (K7-18): the twin maps friction straight to current
-    # (I = 0.38 + (mu - 0.011)*35 A) and to temperature (T = 23.5 +
-    # (mu - 0.011)*650 C, capped 78 C). It implements NO motor torque constant and
-    # NO I-driven thermal coupling, so these two values drive nothing. Retained
-    # for provenance; do not read them as twin configuration.
+    # G2 Slice A (2026-12-10): the three friction keys are read by the web
+    # twin's RW-2 arm (fault.params.*). motor_torque_constant_kt and
+    # thermal_coupling_c_per_amp were descoped the same day — narrative-only
+    # values with no twin quantity (K7-18) — and removed from the allow-list.
     friction_coeff_initial: 0.011
     friction_rate_per_sec: 0.0015
     friction_coeff_terminal: 0.085
-    motor_torque_constant_kt: 0.035     # Nm/A
-    thermal_coupling_c_per_amp: 18.5
 
 # K7-18: the current thresholds below are NOT free text. 0.35 / 0.45 / 0.55 /
 # 0.85 are pinned to FOD_THRESHOLDS.adcs.rwCurrent in src/shared/fodThresholds.ts

@@ -189,3 +189,55 @@ describe.each(models.map((m) => [m.type, m] as const))('G2 registry — %s', (ty
     }
   });
 });
+
+// G2 Slice A sensitivity: the two newly-consumed RW-2 keys must CHANGE the
+// trajectory when authored differently — a key that is read but whose value
+// cancels out is exactly the vacuity the registry exists to refuse (spec D2.2).
+// Defaults are the historical literals, so the no-params run must match a twin
+// injected with the pack-01 values written out explicitly.
+describe('G2 Slice A — RW-2 friction-curve parameters are consumed, not decorative', () => {
+  const rw2CurrentAfter = (params: Parameters<SatelliteDigitalTwin['injectFault']>[2], ticks = 250): number => {
+    const twin = makeTwin();
+    twin.injectFault('RW2_BEARING_DEGRADATION', 1.0, params);
+    for (let i = 0; i < ticks; i++) twin.update(0.1);
+    const value = channelValue(twin.getStateRef(), 'gnc-rw2-current') as number;
+    twin.destroy();
+    return value;
+  };
+
+  it('defaults are bit-identical to the historical literals (pack-01 values explicit)', () => {
+    const implicit = rw2CurrentAfter({});
+    const explicit = rw2CurrentAfter({
+      friction_coeff_initial: 0.011,
+      friction_rate_per_sec: 0.0015,
+      friction_coeff_terminal: 0.085,
+    });
+    expect(Math.abs(explicit - implicit)).toBeLessThan(1e-9);
+  });
+
+  it('a lower authored terminal coefficient saturates the current lower than default', () => {
+    const capped = rw2CurrentAfter({ friction_coeff_terminal: 0.03 });
+    const stock = rw2CurrentAfter({});
+    expect(capped).toBeLessThan(stock - EFFECT_EPSILON.RW2_BEARING_DEGRADATION);
+  });
+
+  it('a higher authored initial coefficient shifts the friction state up (read mid-ramp)', () => {
+    // Witness choice matters and is itself the finding: currentDrawAmps is
+    // computed from (frictionCoeff - frictionInitial), so it is INVARIANT to
+    // the initial coefficient by construction — the shift shows in the
+    // friction state itself (and in speed droop above the 0.03 knee), not in
+    // gnc-rw2-current. Assert on the wheel state directly.
+    const frictionAfter = (params: Parameters<SatelliteDigitalTwin['injectFault']>[2]): number => {
+      const twin = makeTwin();
+      twin.injectFault('RW2_BEARING_DEGRADATION', 1.0, params);
+      for (let i = 0; i < 100; i++) twin.update(0.1);
+      const rw2 = twin.getStateRef().reactionWheels.find((w) => w.id === 2);
+      const value = rw2?.frictionCoeff ?? NaN;
+      twin.destroy();
+      return value;
+    };
+    const shifted = frictionAfter({ friction_coeff_initial: 0.03 });
+    const stock = frictionAfter({});
+    expect(shifted - stock).toBeGreaterThan(0.01);
+  });
+});

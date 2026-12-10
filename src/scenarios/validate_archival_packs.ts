@@ -103,10 +103,6 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<string, readonly string
     'friction_coeff_initial',
     'friction_rate_per_sec',
     'friction_coeff_terminal',
-    'motor_torque_constant_kt',
-    'thermal_coupling_c_per_amp',
-    'noise_variance_rpm',
-    'current_ripple_amps',
   ],
   BATTERY_CELL2_THERMAL_RUNAWAY: [
     'internal_short_resistance_ohm',

@@ -828,25 +828,27 @@ describe('A4: loader records an inert-parameter WARNING and still loads the pack
 
   it('records a fault/inert-parameter warning AND still loads a pack declaring an inert key', () => {
     const doc = clone();
-    // friction_coeff_initial is inert for RW2_BEARING_DEGRADATION
-    // (INERT_FAULT_PARAMETERS); friction_rate_per_sec is the live key.
+    // G2 Slice A: friction_coeff_initial is LIVE for RW2 now. The still-inert
+    // example is a BATTERY key (Slice B retires this fixture again).
     doc['inject'] = {
-      fault_type: 'RW2_BEARING_DEGRADATION',
+      fault_type: 'BATTERY_CELL2_THERMAL_RUNAWAY',
       intensity: 1.0,
-      parameters: { friction_coeff_initial: 0.011, friction_rate_per_sec: 0.0015 },
+      parameters: { terminal_temperature_c: 88.0, voltage_decay_rate_v_per_sec: 0.03 },
     };
     const source = 'test://a4-inert/warning-and-loads.yaml';
     const scenario = compileScenario(stringify(doc), source);
     expect(scenario, 'an inert key must never reject the pack').not.toBeNull();
-    // The inert key still crosses verbatim into the compiled injectParams.
-    expect(scenario!.injectParams).toHaveProperty('friction_coeff_initial', 0.011);
+    // The inert keys still cross verbatim into the compiled injectParams.
+    expect(scenario!.injectParams).toHaveProperty('terminal_temperature_c', 88.0);
+    expect(scenario!.injectParams).toHaveProperty('voltage_decay_rate_v_per_sec', 0.03);
 
     const warnings = warningsFor(source);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0].fault).toBe('RW2_BEARING_DEGRADATION');
-    expect(warnings[0].keys).toEqual(['friction_coeff_initial']);
-    expect(warnings[0].message).toContain('friction_coeff_initial');
-    expect(warnings[0].message).toContain('RW2_BEARING_DEGRADATION');
+    expect(warnings[0].fault).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(warnings[0].keys).toEqual(['terminal_temperature_c', 'voltage_decay_rate_v_per_sec']);
+    expect(warnings[0].message).toContain('terminal_temperature_c');
+    expect(warnings[0].message).toContain('voltage_decay_rate_v_per_sec');
+    expect(warnings[0].message).toContain('BATTERY_CELL2_THERMAL_RUNAWAY');
 
     // The warning is NOT a validation failure: the record for this source
     // carries no errors.

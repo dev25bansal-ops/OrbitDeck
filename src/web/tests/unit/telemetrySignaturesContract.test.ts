@@ -128,8 +128,8 @@ describe('K2-03: a malformed telemetry_signatures entry EXCLUDES the pack', () =
         {
           code: 'fault/inert-parameter',
           message: 'synthetic inert-parameter warning',
-          fault: 'RW2_BEARING_DEGRADATION',
-          keys: ['motor_torque_constant_kt'],
+          fault: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+          keys: ['internal_short_resistance_ohm'],
         },
       ],
     };

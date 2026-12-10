@@ -88,13 +88,15 @@ const readKeys = (): string[] =>
 
 describe('NEW-FROUTE-1: the measured partition, stated in code', () => {
   it('walks every whitelisted key (guards a silently empty table)', () => {
-    expect(allKeys).toHaveLength(23);
+    expect(allKeys).toHaveLength(19);
   });
 
-  it('is exactly ten live keys, pinned by name', () => {
+  it('is exactly twelve live keys, pinned by name (G2 Slice A)', () => {
     expect(readKeys().sort()).toEqual([
       'bus_voltage_floor_v',
       'drop_rate_db_per_sec',
+      'friction_coeff_initial',
+      'friction_coeff_terminal',
       'friction_rate_per_sec',
       'link_down_to_db',
       'pressure_ramp_rate_bar_per_sec',
@@ -196,20 +198,13 @@ describe('A4: INERT_FAULT_PARAMETERS partition invariant', () => {
     INERT_FAULT_PARAMETERS,
   ).flatMap(([fault, keys]) => keys.map((key) => [fault, key] as const));
 
-  it('states exactly the 13 inert keys, by fault', () => {
-    expect(allInertKeys).toHaveLength(13);
+  it('states exactly the 7 inert keys, by fault (G2 Slice A: RW-2 descope)', () => {
+    expect(allInertKeys).toHaveLength(7);
     const byFault = (fault: SupportedFaultType): string[] =>
       [...INERT_FAULT_PARAMETERS[fault]].sort();
-    expect(byFault('RW2_BEARING_DEGRADATION')).toEqual(
-      [
-        'current_ripple_amps',
-        'friction_coeff_initial',
-        'friction_coeff_terminal',
-        'motor_torque_constant_kt',
-        'noise_variance_rpm',
-        'thermal_coupling_c_per_amp',
-      ],
-    );
+    // G2 Slice A: friction_coeff_initial/terminal wired live; the four
+    // narrative-only RW-2 keys descoped from the allow-list entirely.
+    expect(byFault('RW2_BEARING_DEGRADATION')).toEqual([]);
     expect(byFault('BATTERY_CELL2_THERMAL_RUNAWAY')).toEqual(
       [
         'exothermic_heating_rate_c_per_sec',
@@ -253,22 +248,34 @@ describe('A4: INERT_FAULT_PARAMETERS partition invariant', () => {
     const inertSet = new Set<string>(allInertKeys.map(([, key]) => key));
     const derivedLive = [...supportedSet].filter((key) => !inertSet.has(key)).sort();
     expect(derivedLive).toEqual(readKeys().sort());
-    expect(derivedLive).toHaveLength(10);
-    expect(inertSet.size).toBe(13);
-    expect(supportedSet.size).toBe(23);
+    expect(derivedLive).toHaveLength(12);
+    expect(inertSet.size).toBe(7);
+    expect(supportedSet.size).toBe(19);
   });
 });
 
 describe('A4: inertFaultParameterKeys (declared-key diagnostic)', () => {
   it('returns the declared inert keys, sorted, and ignores live keys', () => {
+    // Fixture uses BATTERY keys: still inert after Slice A (Slice B wires them).
+    expect(
+      inertFaultParameterKeys('BATTERY_CELL2_THERMAL_RUNAWAY', {
+        internal_short_resistance_ohm: 0.08,
+        exothermic_heating_rate_c_per_sec: 0.8,
+        terminal_temperature_c: 88,
+      }),
+    ).toEqual([
+      'exothermic_heating_rate_c_per_sec',
+      'internal_short_resistance_ohm',
+      'terminal_temperature_c',
+    ]);
+    // RW-2 has no inert keys left: every declared key is live or unknown.
     expect(
       inertFaultParameterKeys('RW2_BEARING_DEGRADATION', {
-        noise_variance_rpm: 85,
         friction_rate_per_sec: 0.01,
-        current_ripple_amps: 0.22,
-        friction_coeff_initial: 0.085,
+        friction_coeff_initial: 0.011,
+        friction_coeff_terminal: 0.085,
       }),
-    ).toEqual(['current_ripple_amps', 'friction_coeff_initial', 'noise_variance_rpm']);
+    ).toEqual([]);
   });
 
   it('returns [] when only live keys are declared', () => {
@@ -298,18 +305,27 @@ describe('A4: inertFaultParameterKeys (declared-key diagnostic)', () => {
 
 describe('A4: inertFaultParameterProblem (structured diagnostic)', () => {
   it('names the code, fault, keys and a human message when inert keys are declared', () => {
-    const problem = inertFaultParameterProblem('RW2_BEARING_DEGRADATION', {
-      friction_coeff_terminal: 0.085,
-      friction_rate_per_sec: 0.01,
-      friction_coeff_initial: 0.011,
+    // G2 Slice A: RW-2 has no inert keys left, so the diagnostic's named
+    // example is a BATTERY key (Slice B retires this fixture again).
+    const problem = inertFaultParameterProblem('BATTERY_CELL2_THERMAL_RUNAWAY', {
+      internal_short_resistance_ohm: 0.08,
+      terminal_temperature_c: 88,
     });
     expect(problem).not.toBeNull();
     expect(problem?.code).toBe('fault/inert-parameter');
-    expect(problem?.fault).toBe('RW2_BEARING_DEGRADATION');
-    expect(problem?.keys).toEqual(['friction_coeff_initial', 'friction_coeff_terminal']);
-    expect(problem?.message).toContain('friction_coeff_initial');
-    expect(problem?.message).toContain('friction_coeff_terminal');
-    expect(problem?.message).toContain('RW2_BEARING_DEGRADATION');
+    expect(problem?.fault).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(problem?.keys).toEqual(['internal_short_resistance_ohm', 'terminal_temperature_c']);
+    expect(problem?.message).toContain('internal_short_resistance_ohm');
+    expect(problem?.message).toContain('terminal_temperature_c');
+    expect(problem?.message).toContain('BATTERY_CELL2_THERMAL_RUNAWAY');
+    // And the Slice A claim itself: the RW-2 friction curve is never inert.
+    expect(
+      inertFaultParameterProblem('RW2_BEARING_DEGRADATION', {
+        friction_coeff_terminal: 0.085,
+        friction_rate_per_sec: 0.01,
+        friction_coeff_initial: 0.011,
+      }),
+    ).toBeNull();
   });
 
   it('returns null when no inert keys are declared', () => {

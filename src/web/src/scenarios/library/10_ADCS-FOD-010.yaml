@@ -53,12 +53,13 @@ inject:
   #   speedRpm         = 1800 - (frictionCoeff > 0.03 ? (frictionCoeff - 0.03) * 12000 : 0)
   # so 0.00016 * 0.25 = 4.0e-5 per second of mission time, an effective ramp of
   # 4.0e-5 (the engine's historical default for this key is 0.0015, which is ~37x
-  # faster and would blow straight through the critical line). The other six RW
-  # keys the loader ALLOWS (friction_coeff_initial, friction_coeff_terminal,
+  # faster and would blow straight through the critical line). The other two
+  # friction-curve keys (friction_coeff_initial, friction_coeff_terminal) are
+  # live since G2 Slice A but stay at their defaults here — this pack tunes
+  # only the ramp rate, deliberately: a knob that does nothing is worse than
+  # no knob, because the pack then looks tuned and is not. (The four keys
   # motor_torque_constant_kt, thermal_coupling_c_per_amp, noise_variance_rpm,
-  # current_ripple_amps) are declared-but-inert here, so this pack declares none
-  # of them: a knob that does nothing is worse than no knob, because the pack then
-  # looks tuned and is not.
+  # current_ripple_amps were descoped from the allow-list in the same slice.)
   parameters:
     friction_rate_per_sec: 0.00016
 recommended_telemetry_lookups: [RW_CURRENT_DRAW, RW_TEMPERATURE, ATTITUDE_RATES]
