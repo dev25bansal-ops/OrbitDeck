@@ -57,10 +57,21 @@ const ENGINE_PATH = path.resolve(
  * guard below inspects the battery-warning gate rather than the whole file
  * (physicsEngine.ts legitimately contains 35 elsewhere: the payload
  * maxTempLimitC, the RW-2 friction model, the health penalty).
+ *
+ * The anchor is the nearest `triggerAlarmIfNotExists('<alarmId>'` CALL, not the
+ * first line merely mentioning the id (fault-arm declaration lists such as
+ * BATTERY_CELL2_THERMAL_RUNAWAY: ['bat_cell2_warn', ...] also mention it). The
+ * backward walk stops at the first line that OPENS a conditional — an `else if`
+ * whose continuation line ends in `{`, or an `if` line ending in `{`. A bare
+ * `else` line opening onto its own nested `if` must not stop the walk for
+ * that nested `if`'s call (the walk steps over non-conditional lines and
+ * anchors on the nested `if`), so both shapes are handled by construction.
  */
 const gateBlock = (source: string, alarmId: string): string => {
   const lines = source.split(/\r?\n/);
-  const anchor = lines.findIndex((l) => l.includes(alarmId));
+  const anchor = lines.findIndex(
+    (l) => l.includes(`triggerAlarmIfNotExists('${alarmId}'`) || l.includes(`triggerAlarmIfNotExists("${alarmId}"`),
+  );
   if (anchor < 0) throw new Error(`physicsEngine.ts: no line raises ${alarmId}`);
   let start = anchor;
   while (start > 0 && !/^\s*\}?\s*(else\s+)?if\s*\(/.test(lines[start]!)) start--;
