@@ -110,9 +110,10 @@
 #
 # NODE VERSION
 # ------------
-# node-version: 20 — matches .github/workflows/ci.yml EXACTLY (every setup-node
-# there uses `node-version: 20`; e.g. ci.yml:33). We deliberately do NOT introduce
-# a second Node major into CI; both tools are plain modern Node ESM.
+# node-version: 22 — matches .github/workflows/ci.yml (every setup-node there),
+# where 22 is load-bearing: the AAR index uses node:sqlite (Node >= 22.5, per the
+# ci.yml server job comment). Both tools boot this server, so this gate runs the
+# same Node as the main CI and the Dockerfile (node:22-alpine).
 #
 # EXPECTED RUNTIME
 # ----------------
@@ -184,10 +185,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node 20 (matches ci.yml exactly)
+      - name: Setup Node 22 (matches ci.yml exactly)
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           # Same npm cache key as ci.yml (both lockfiles) so the SRD gate and the
           # main CI share one warm cache.
           cache: npm
